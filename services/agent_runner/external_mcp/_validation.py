@@ -92,21 +92,6 @@ class McpArgs:
             out.append(item)
         return tuple(out)
 
-    @staticmethod
-    def target(args: Mapping[str, object], key: str) -> int | str:
-        value = args.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-        if isinstance(value, int) and not isinstance(value, bool):
-            return value
-        raise ValueError(f"Expected integer alias or UUID string for {key!r}")
-
-    @classmethod
-    def opt_target(cls, args: Mapping[str, object], key: str) -> int | str | None:
-        if args.get(key) is None:
-            return None
-        return cls.target(args, key)
-
 
 def _validate_ask_options(raw_options: object, index: int) -> list[dict[str, object]]:
     if not is_object_list(raw_options) or not 1 <= len(raw_options) <= 20:

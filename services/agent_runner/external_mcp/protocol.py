@@ -104,23 +104,6 @@ class ClusterMcpBackend(Protocol):
         client: ClientScope | None = None,
     ) -> dict[str, object]: ...
 
-    async def send_message(
-        self,
-        to: int | str,
-        content: str,
-        *,
-        from_agent_uuid: str,
-        operation_key: str | None = None,
-    ) -> dict[str, object]: ...
-
-    async def spawn_agent(
-        self, params: Mapping[str, object], *, spawner: str
-    ) -> dict[str, object]: ...
-
-    async def interrupt_agent(
-        self, target: int | str, *, message: str | None = None, operation_key: str | None = None
-    ) -> dict[str, object]: ...
-
     async def create_subscription(
         self,
         agent_uuid: str,
@@ -466,32 +449,6 @@ class McpService:
             return await self.backend.set_steps(caller_uuid, steps, goal=goal, client=client)
         raise ValueError(f"Unknown tool: {name}")
 
-    async def _dispatch_agent_tool(
-        self, name: str, args: Mapping[str, object], ctx: _CallerContext
-    ) -> dict[str, object] | None:
-        if name == "send_message":
-            caller_uuid = await self._require_caller_uuid(args, ctx)
-            return await self.backend.send_message(
-                McpArgs.target(args, "to"),
-                McpArgs.req_str(args, "content"),
-                from_agent_uuid=caller_uuid,
-                operation_key=McpArgs.opt_str(args, "operation_key"),
-            )
-        if name == "spawn_agent":
-            caller_uuid = await self._require_caller_uuid(args, ctx)
-            _ = McpArgs.req_str(args, "model")
-            _ = McpArgs.opt_bool(args, "display_to_user")
-            _ = McpArgs.opt_target(args, "fork_from")
-            spawn_args = {key: value for key, value in args.items() if key != "caller"}
-            return await self.backend.spawn_agent(spawn_args, spawner=caller_uuid)
-        if name == "interrupt_agent":
-            return await self.backend.interrupt_agent(
-                McpArgs.target(args, "agent"),
-                message=McpArgs.opt_str(args, "message"),
-                operation_key=McpArgs.opt_str(args, "operation_key"),
-            )
-        return None
-
     async def _dispatch_tool(
         self, name: str, args: Mapping[str, object], ctx: _CallerContext
     ) -> dict[str, object]:
@@ -503,9 +460,6 @@ class McpService:
             return await self.backend.register_agent(McpArgs.req_str(args, "label"))
         if name in _SELF_SCOPED_TOOLS:
             return await self._dispatch_scoped_tool(name, args, ctx)
-        res = await self._dispatch_agent_tool(name, args, ctx)
-        if res is not None:
-            return res
         raise ValueError(f"Unknown tool: {name}")
 
     async def _dispatch_scoped_tool(

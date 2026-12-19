@@ -1,3 +1,9 @@
+# meiva:note
+# The Unix-socket host SDK server: authenticates a launched agent or schedule process, checks its
+# SDK grants and active claim, and routes capability rows through `sdk_routes` to the registered
+# capability service.
+# meiva:link services/agent_runner/agent_host/invocation/host_runtime/capabilities/README.md
+
 import asyncio
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
@@ -5,7 +11,7 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 from sqlite3 import Connection, Error
-from typing import Protocol
+from typing import Protocol, assert_never
 from uuid import UUID
 
 import psutil
@@ -30,7 +36,6 @@ from base.agents.incarnation.host_sdk import (
     HostSDKResult,
     HostShellCall,
     IdentifyCaller,
-    InterruptAgent,
     ListShellSessions,
     QuestionClosed,
     QuestionsAsked,
@@ -39,12 +44,8 @@ from base.agents.incarnation.host_sdk import (
     RenewShellSession,
     RestartQueued,
     RestartSelf,
-    SendAccepted,
-    SendToAgent,
     SetSteps,
     ShellSessionReleased,
-    SpawnAccepted,
-    SpawnAgent,
     StepsUpdatedResult,
 )
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberConflictError
@@ -75,7 +76,6 @@ from ..interactions.sdk_contracts import (
     sdk_allowed,
 )
 from ..interactions.steps import HostSteps
-from ..peer.agent_calls import AgentPeerCalls
 from .self_timeline import HostSelfTimeline
 
 _REQUEST_TIMEOUT = 3.0
@@ -96,7 +96,7 @@ def _can_identify(disabled: tuple[str, ...]) -> bool:
     return all(sdk_allowed(disabled, name) for name in ("self.AGENT_ID", "self.AGENT_UUID"))
 
 
-_DispatchRequest = IdentifyCaller | SendToAgent | AskUser | CloseUserQuestion | SetSteps
+_DispatchRequest = IdentifyCaller | AskUser | CloseUserQuestion | SetSteps
 
 
 class HostSDKServer:
@@ -125,7 +125,6 @@ class HostSDKServer:
         self._shells = shells
         self._steps = steps
         self._births: ManagedBirthService | None = None
-        self._peer_calls: AgentPeerCalls | None = None
         self.timeline = HostSelfTimeline()
         self._external_bridge: HostExternalMcpBridge | None = None
         self.restart: Callable[[UUID, RestartSelf, Callable[[], None]], Awaitable[None]] | None = (
@@ -139,11 +138,6 @@ class HostSDKServer:
     def _require_capability_service(self) -> None:
         if self._external_bridge is None:
             raise RuntimeError("Host capabilities require a registered capability service")
-
-    def register_peer_calls(self, service: AgentPeerCalls) -> None:
-        if self._peer_calls is not None:
-            raise RuntimeError("Agent peer calls are already registered")
-        self._peer_calls = service
 
     def register_managed_births(self, service: ManagedBirthService) -> None:
         if self._births is not None:
@@ -177,13 +171,7 @@ class HostSDKServer:
         )
 
     def _provider_peer_tools(self) -> tuple[str, ...]:
-        available = provider_tools(service_available=self._external_bridge is not None)
-        point_calls = self._peer_calls is not None and (
-            self._aliases is not None or self._births is not None
-        )
-        if point_calls and "interrupt" not in available:
-            return (*available, "interrupt")
-        return available
+        return provider_tools(service_available=self._external_bridge is not None)
 
     @contextmanager
     def register_native_child(
@@ -266,46 +254,11 @@ class HostSDKServer:
                 return launch
         raise UnverifiedCallerError("Peer has no live SDK registration")
 
-    def _resolve_agent_number(self, number: int) -> UUID | None:
-        if self._external_bridge is not None:
-            return self._external_bridge.resolve_alias(number)
-        return self._resolve_cluster_number(number)
-
-    def _resolve_cluster_number(self, number: int) -> UUID | None:
-        imported = None if self._aliases is None else self._aliases.by_alias.get(number)
-        if imported is not None or self._births is None:
-            return imported
-        return self._births.lookup(number)
-
     def _agent_number(self, agent: UUID) -> int | None:
         imported = None if self._aliases is None else self._aliases.by_agent.get(agent)
         if imported is not None or self._births is None:
             return imported
         return self._births.number(agent)
-
-    def _dispatch_send(
-        self, launch: LaunchSession, agent: UUID, request: SendToAgent
-    ) -> HostSDKResult | HostSDKRefusal:
-        if not sdk_allowed(launch.disabled, "agents.send_message"):
-            return HostSDKRefusal(reason="unauthorized")
-        if self._delivery is None:
-            raise NotCurrentHostError("This host has no agent delivery configured")
-        target = request.target
-        self._require_active(launch)
-        if isinstance(target, int):
-            resolved = self._resolve_agent_number(target)
-            if resolved is None:
-                return HostSDKRefusal(reason="unknown_alias")
-            target = resolved
-        _ = self._delivery.enqueue(
-            agent,
-            target,
-            OperationKey(request.operation_key),
-            request.content,
-            kind="chat",
-            authorize_source=partial(self._require_registered, launch),
-        )
-        return SendAccepted()
 
     def _dispatch(
         self, launch: LaunchSession | ScheduleProcess, peer: OwnedProcess, request: _DispatchRequest
@@ -329,7 +282,7 @@ class HostSDKServer:
             return CallerIdentity(
                 agent=agent, workspace=launch.workspace, alias=self._agent_number(agent)
             )
-        return self._dispatch_send(launch, agent, request)
+        assert_never(request)
 
     def _claim_authorizer(
         self, launch: LaunchSession, peer: OwnedProcess, message: str
@@ -410,52 +363,6 @@ class HostSDKServer:
         )
         return BackgroundShellCompleted(delivered=delivered)
 
-    async def _spawn_child(
-        self, launch: LaunchSession | ScheduleProcess, peer: OwnedProcess, request: SpawnAgent
-    ) -> HostSDKResult | HostSDKRefusal:
-        births = self._births
-        if not isinstance(launch, LaunchSession) or births is None:
-            return HostSDKRefusal(reason="unauthorized")
-        if not sdk_allowed(launch.disabled, "agents.spawn"):
-            return HostSDKRefusal(reason="unauthorized")
-        parent = launch.agent
-        target = births.resolve_machine(request.machine)
-        scope = partial(self._birth_scope, launch, peer)
-        if target == self._writes.node.local_node:
-            return SpawnAccepted(alias=await births.create_child(parent, request, scope))
-        if self._peer_calls is None:
-            return HostSDKRefusal(reason="unavailable")
-
-        def authorize_local() -> int | None:
-            with scope():
-                _ = births.authorize_remote_spawn(parent, request)
-            return self._agent_number(parent)
-
-        parent_alias = await asyncio.to_thread(authorize_local)
-        alias = await self._peer_calls.spawn_remote(
-            parent, parent_alias, target, request, partial(self._require_registered, launch)
-        )
-        return SpawnAccepted(alias=alias)
-
-    async def _agent_call(
-        self, launch: LaunchSession | ScheduleProcess, request: InterruptAgent
-    ) -> HostSDKResult | HostSDKRefusal:
-        if not isinstance(launch, LaunchSession) or not sdk_allowed(
-            launch.disabled, "agents.interrupt"
-        ):
-            return HostSDKRefusal(reason="unauthorized")
-        await asyncio.to_thread(self._require_active, launch)
-        target = request.target
-        if isinstance(target, int):
-            target = await asyncio.to_thread(self._resolve_agent_number, target)
-        if target is None:
-            return HostSDKRefusal(reason="unknown_alias")
-        if self._peer_calls is None:
-            return HostSDKRefusal(reason="unavailable")
-        return await self._peer_calls.call(
-            launch.agent, target, request, partial(self._require_registered, launch)
-        )
-
     async def _capability(
         self,
         launch: LaunchSession | ScheduleProcess,
@@ -470,6 +377,7 @@ class HostSDKServer:
                 allowed=partial(sdk_allowed, launch.disabled),
                 require_active=partial(self._require_active, launch),
                 authorize_source=partial(self._require_registered, launch),
+                spawn_scope=partial(self._birth_scope, launch, peer),
             )
         else:
             caller = ScheduleProcessCaller(
@@ -554,10 +462,6 @@ class HostSDKServer:
             return await self.timeline.read(launch, request, partial(self._require_active, launch))
         if isinstance(request, RestartSelf):
             return await self._restart_self(launch, peer, request)
-        if isinstance(request, SpawnAgent):
-            return await self._spawn_child(launch, peer, request)
-        if isinstance(request, InterruptAgent):
-            return await self._agent_call(launch, request)
         if sdk_routes.is_capability_request(request):
             return await self._capability(launch, peer, request)
         return await self._dispatch_with_notification(launch, peer, request)

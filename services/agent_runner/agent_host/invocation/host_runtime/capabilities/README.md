@@ -22,6 +22,9 @@ connector mount those same rows.
 | Read a peer's status | `read_peer_status(target, caller)` | `ReadAgentStatus` | `get_status` | `meiva.agents.get_status` |
 | Read a peer's last message | `read_peer_message(target, caller)` | `ReadAgentLastMessage` | `get_last_message` | `meiva.agents.get_last_message` |
 | List cluster machines | `list_machines()` | (none) | `list_machines` | (none) |
+| Send an agent-to-agent message | `send_message(target, content, caller, operation_key=...)` | `SendToAgent` | `send_message` | `meiva.agents.send_message` |
+| Spawn or fork a worker | `spawn_agent(request, caller)` | `SpawnAgent` | `spawn_agent` | `meiva.agents.spawn` |
+| Interrupt a peer turn | `interrupt_agent(target, caller, message=..., operation_key=...)` | `InterruptAgent` | `interrupt_agent` | `meiva.agents.interrupt` |
 | List the caller's / node's schedules | `list_schedules(caller)` | `ReadScheduleDirectory` | `list_schedules` | `meiva.schedules.list` |
 | Read one schedule | `get_schedule(id, caller)` | `ReadScheduleDetails` | `get_schedule` | `meiva.schedules.get` |
 | Create a schedule | `create_schedule(spec, creator=...)` | `CreateSchedule` | `create_schedule` | `meiva.schedules.at` / `cron` / `every` |
@@ -40,19 +43,28 @@ direct MCP self-tool with the other UI/self operations in the next cut.
 - `bindings.py` is the one operation table. Each `OperationBinding` row carries
   the stable operation key, description, optional typed SDK route (strict request
   class, allowed principal, grant metadata/rule, dispatch) and optional typed MCP
-  tool (strict query and result models, callable). `OPERATIONS` rejects duplicate
-  keys, request types or empty rows at composition; `sdk_routes.py` and
-  `mcp_tools` mount the same rows. The MCP descriptors are generated from the
+  tool (strict query and result models, caller rule, callable). `OPERATIONS`
+  rejects duplicate keys, request types or empty rows at composition, and an MCP
+  query whose `caller` field disagrees with its row's caller rule; `mcp_tools`
+  enforces that rule before dispatch, verifying a supplied or required `caller`
+  through the bridge. `sdk_routes.py` and `mcp_tools` mount the same rows. The
+  MCP descriptors are generated from the
   shared base contracts
   (`base/api_contracts/schedule_capability.py`, `memory_search.py`,
   `agent_roster.py`, `peer_capability.py`).
-- `peer.py` holds the `PeerAccess` port the bridge supplies and the peer-read
+- `peer.py` holds the `PeerAccess` port the bridge supplies and the peer
   helpers: row resolution over the host directory, on-demand status and last
-  message reads (local turn/attached state or node/agent peer calls), and the
-  cluster machine snapshot.
+  message reads (local turn/attached state or node/agent peer calls), the
+  external-MCP send/spawn/interrupt effects moved from the deleted
+  `interactions/mcp_ops/external_mcp_ops.py`, and the cluster machine
+  snapshot. The service never imports the `/mcp` bridge or its interactions.
 - `schedule_process.py` holds the SDK session record of one running schedule
   script: its authenticated process identity, schedule id, nominal slot, and the
   ordinal/call state its reserved sends use.
+- `mcp_caller.py` holds the MCP caller rule shape check and admission: the
+  operation table rejects a query model whose `caller` field disagrees with its
+  row's rule, and `mcp_tools` verifies any supplied or required `caller` before
+  dispatch.
 - `decisions.py` (strict) decides which agent a new schedule targets, that it
   runs on this host, and how a stored schedule row reads as a
   `meiva.schedules.Schedule`.
@@ -80,11 +92,17 @@ direct MCP self-tool with the other UI/self operations in the next cut.
   live-claim check) or `ScheduleProcessCaller` (a schedule process, with its
   running-slot check). It checks that the principal class matches the row,
   checks an agent row's grant (`schedules.<trigger>`, `schedules.<operation>`,
-  `schedules.list`, `schedules.get`, `memory.search`, `agents.get_status`,
-  `agents.get_last_message`; the birth chain is ungated), checks that the
-  caller is still active before the dispatch, and mounts the row's dispatch.
-  The binding handlers map `LookupError` to the refusal the client turns back into one
-  (`unknown_alias`, `schedule_not_found`). The
+  `schedules.list`, `schedules.get`, `memory.search`, `agents.list_agents`,
+  `agents.get_status`, `agents.get_last_message`, `agents.send_message`,
+  `agents.spawn`, `agents.interrupt`; the birth chain is ungated), checks that
+  the caller is still active before the dispatch, and mounts the row's dispatch.
+  `spawn_agent` keeps its active check inside the birth scope (`spawn_scope`),
+  so a handed-off caller still gets `unauthorized` rather than `unavailable`.
+  SDK peer effects receive the caller's live claim (`authorize_source`) and
+  birth scope (`spawn_scope`) hooks through `AgentCaller`.
+  The binding handlers map `UnknownAgentError` to `unknown_alias` and
+  `ScheduleNotFoundError` to `schedule_not_found`; any other failure, including
+  an internal `LookupError` from an effect, reaches the SDK as `unavailable`. The
   directory row keeps its service-unavailable reason (`unavailable` versus
   `cluster_unavailable`); the directory, peer-read and schedule-send rows
   recheck the active claim after the call.
@@ -118,16 +136,33 @@ direct MCP self-tool with the other UI/self operations in the next cut.
 - The birth chain lists the ancestors that have an agent number on this host,
   nearest first. `machine` is this host's node for an ancestor this host runs,
   and `None` for any other ancestor.
-- Peer reads are addressed and identified by UUID/alias/label only; a peer row
-  carries no agent kind or harness. MCP `get_status`, `get_last_message` and
-  `list_machines` take strict arguments, need bearer authentication and no
-  `caller`; `list_machines` is MCP-only. `get_status` reads an attached
-  Antigravity home's live status once on demand and reports `unavailable` when
-  it cannot be observed, while a remote status read maps peer failures and a
-  missing peer route to `unavailable`. Over the socket, `get_status` and
-  `get_last_message` require an agent principal (a schedule process is
-  refused), honor the `agents.get_status` / `agents.get_last_message` grants,
-  and recheck the live claim after the read.
+- Peer operations are addressed and identified by UUID/alias/label only; a peer
+  row carries no agent kind or harness. MCP `get_status`, `get_last_message`,
+  `send_message`, `spawn_agent`, `interrupt_agent` and `list_machines` take
+  strict generated schemas, need bearer authentication and reject unknown fields
+  and wrong types; `list_machines` is MCP-only. Only `send_message` and
+  `spawn_agent` require a verified `caller` (header agreement plus a known
+  agent); reads and `interrupt_agent` take no `caller`. `get_status` reads an
+  attached Antigravity home's live status once on demand and reports
+  `unavailable` when it cannot be observed, while a remote status read maps peer
+  failures and a missing peer route to `unavailable`. Over the socket, all peer
+  operations require an agent principal (a schedule process is refused), honor
+  their `agents.*` grants, and the reads recheck the live claim after the read.
+  An SDK `send_message` or `interrupt_agent` passes a UUID target straight to
+  delivery or peer calls, whose locator can find a remote agent not yet in the
+  local summaries, and resolves only legacy aliases through `routing`.
+  The external `/mcp` effects resolve every target through `routing` because
+  their delivery routes by local summaries and route snapshots, not a locator.
+  `send_message` enqueues through the agent outbox as `agent:<caller>` for an
+  SDK agent, while the MCP external path accepts locally or delivers through the
+  node/remote route with a generated key when absent. `spawn_agent` uses the
+  live birth scope for SDK local children and remote spawn authorization; the
+  external path resolves `fork_from`, records the spawner and returns the
+  strict result fields (remote `uuid` may be null, absent `fork_from` omitted).
+  `interrupt_agent` uses the SDK peer-call intent/replay path for an agent and
+  the external node path for a verified or callerless MCP request, whose local
+  message/queue and cancel paths or remote default reason keep their distinct
+  effect semantics.
 - A running schedule process reserves an ordinal and sends a message to any
   cluster agent by its legacy number. Only the process the engine lists as the
   run's current slot is admitted; an ordinary agent socket caller is refused,
@@ -147,5 +182,7 @@ and the socket routes over a real Unix socket, with a child interpreter calling
 service tests cover peer status, last message and machine reads; the bridge and
 external MCP tests drive the same operation table through authenticated `/mcp`
 calls and verify the generated descriptors. The SDK authority and socket tests
-drive the peer-read and schedule-process rows through the real socket with a
-running schedule slot and a bridge-mounted service.
+drive the peer-read, peer-effect and schedule-process rows through the real
+socket with a running schedule slot and a bridge-mounted service. The peer
+socket, bridge and direct service tests cover the strict contracts, caller
+claims, birth scope, remote status/spawn/interrupt calls and exact result keys.

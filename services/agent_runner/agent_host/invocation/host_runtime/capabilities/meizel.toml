@@ -1,7 +1,8 @@
 exports = ["bindings.py", "directory.py", "memory.py", "peer.py", "schedule_engine.py", "schedule_process.py", "sdk_routes.py", "service.py", "tests"]
 
 [uses]
-"bindings.py" = ["decisions.py", "peer.py", "reads.py", "schedule_process.py", "service.py"]
+"bindings.py" = ["decisions.py", "mcp_caller.py", "peer.py", "reads.py", "schedule_process.py", "service.py"]
+"mcp_caller.py" = ["service.py"]
 "schedule_rows.py" = ["decisions.py"]
 "sdk_routes.py" = ["bindings.py", "service.py"]
 "service.py" = ["decisions.py", "directory.py", "memory.py", "peer.py", "reads.py", "schedule_process.py", "schedule_rows.py"]

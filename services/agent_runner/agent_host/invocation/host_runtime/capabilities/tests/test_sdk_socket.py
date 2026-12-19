@@ -8,15 +8,16 @@ import json
 import os
 import sys
 from collections.abc import AsyncGenerator, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractContextManager, asynccontextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from sqlite3 import Connection
 from tempfile import TemporaryDirectory
+from uuid import UUID
 
 import pytest
 
-from base.agents.inbox.host_write import NotCurrentHostError
+from base.agents.inbox.host_write import NotCurrentHostError, OperationKey
 from base.agents.incarnation.host_capability_wire import (
     BornAncestor,
     CreateSchedule,
@@ -30,10 +31,13 @@ from base.agents.incarnation.host_sdk import (
     HostSDKError,
     HostSDKRefusal,
     HostSDKRequest,
+    InterruptAgent,
     ReadAgentLastMessage,
     ReadAgentStatus,
     ReadScheduleDetails,
     ReadScheduleDirectory,
+    SendToAgent,
+    SpawnAgent,
 )
 from base.api_contracts.peer_capability import AgentMessageRow, AgentStatusRow
 from base.host.boundary.json_values import is_object_dict
@@ -59,9 +63,12 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
 from .service_fixture import (
     CHILD,
     GRANDCHILD,
+    REMOTE,
     ROOT,
     CapabilityHost,
+    RecordedBirths,
     RecordedCalls,
+    RecordedDelivery,
     RecordedPeer,
     capability_host,
 )
@@ -76,6 +83,7 @@ async def _serving(
     disabled: tuple[str, ...] = (),
     require_active: Callable[[], None] | None = None,
     authorize_source: Callable[[Connection], None] | None = None,
+    spawn_scope: Callable[[], AbstractContextManager[None]] | None = None,
     peer: RecordedPeer | None = None,
 ) -> AsyncGenerator[tuple[Path, CapabilityHost]]:
     memory_root = tmp_path / "memory"
@@ -86,6 +94,9 @@ async def _serving(
     claim: Callable[[Connection], None] = (
         (lambda _conn: None) if authorize_source is None else authorize_source
     )
+    scope: Callable[[], AbstractContextManager[None]] = (
+        nullcontext if spawn_scope is None else spawn_scope
+    )
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         request = HOST_SDK_REQUEST.validate_json(await reader.readline())
@@ -93,15 +104,19 @@ async def _serving(
         try:
             answer = await sdk_routes.dispatch(
                 host.service,
-                AgentCaller(GRANDCHILD, lambda name: name not in disabled, active, claim),
+                AgentCaller(GRANDCHILD, lambda name: name not in disabled, active, claim, scope),
                 request,
             )
         except PermissionError:
             answer = HostSDKRefusal(reason="unauthorized")
         except AmbiguousAgentAliasError as exc:
             answer = HostSDKRefusal(reason="ambiguous_alias", candidates=exc.candidates)
+        except LookupError:
+            answer = HostSDKRefusal(reason="unavailable")
         except NotCurrentHostError:
             answer = HostSDKRefusal(reason="unavailable")
+        except ValueError:
+            answer = HostSDKRefusal(reason="invalid_request")
         writer.write(answer.model_dump_json().encode() + b"\n")
         await writer.drain()
         writer.close()
@@ -285,8 +300,36 @@ async def test_peer_reads_recheck_active_after_the_service_call(tmp_path: Path) 
     assert calls == 2
 
 
-async def test_a_remote_peer_read_requires_its_live_source_claim(tmp_path: Path) -> None:
-    calls = RecordedCalls(status="running")
+def _read_remote_status(client: HostSDKClient) -> AgentStatusRow:
+    return client.agent_status(GRANDCHILD)
+
+
+def _read_remote_last_message(client: HostSDKClient) -> AgentMessageRow:
+    return client.agent_last_message(GRANDCHILD)
+
+
+@pytest.mark.parametrize(
+    ("call", "request_type", "expected"),
+    [
+        (
+            _read_remote_status,
+            ReadAgentStatus,
+            AgentStatusRow(uuid=str(GRANDCHILD), alias=407, label=None, status="running"),
+        ),
+        (
+            _read_remote_last_message,
+            ReadAgentLastMessage,
+            AgentMessageRow(uuid=str(GRANDCHILD), alias=407, label=None, text="remote reply"),
+        ),
+    ],
+)
+async def test_a_remote_peer_read_requires_its_live_source_claim(
+    tmp_path: Path,
+    call: Callable[[HostSDKClient], AgentStatusRow | AgentMessageRow],
+    request_type: type[ReadAgentStatus | ReadAgentLastMessage],
+    expected: AgentStatusRow | AgentMessageRow,
+) -> None:
+    calls = RecordedCalls(status="running", last_message="remote reply")
     peer = RecordedPeer(calls=calls)
     (tmp_path / "denied").mkdir()
     (tmp_path / "allowed").mkdir()
@@ -299,15 +342,15 @@ async def test_a_remote_peer_read_requires_its_live_source_claim(tmp_path: Path)
     ) as (path, _host):
         client = HostSDKClient(path)
         with pytest.raises(HostSDKError, match="unauthorized"):
-            _ = await asyncio.to_thread(client.agent_status, GRANDCHILD)
+            _ = await asyncio.to_thread(call, client)
 
     async with _serving(tmp_path / "allowed", peer=peer) as (path, _host):
         client = HostSDKClient(path)
-        status = await asyncio.to_thread(client.agent_status, GRANDCHILD)
-    assert status == AgentStatusRow(uuid=str(GRANDCHILD), alias=407, label=None, status="running")
+        row = await asyncio.to_thread(call, client)
+    assert row == expected
     assert peer.calls is not None
     source, target, request = peer.calls.requests[0]
-    assert (source, target, type(request)) == (GRANDCHILD, GRANDCHILD, ReadAgentStatus)
+    assert (source, target, type(request)) == (GRANDCHILD, GRANDCHILD, request_type)
 
 
 async def test_peer_reads_refuse_unknown_and_ambiguous_aliases(tmp_path: Path) -> None:
@@ -328,3 +371,301 @@ async def test_an_agent_caller_cannot_reserve_or_send_schedule_messages(tmp_path
             _ = await asyncio.to_thread(client.reserve_schedule_call, 407)
         with pytest.raises(HostSDKError, match="unauthorized"):
             await asyncio.to_thread(client.send_from_schedule, 407, "tick", ordinal=1)
+
+
+class _RefusingScope:
+    def __enter__(self) -> None:
+        raise PermissionError("fixture scope refused")
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+
+class _RecordingScope:
+    def __init__(self, events: list[str]) -> None:
+        self.events = events
+
+    def __enter__(self) -> None:
+        self.events.append("entered")
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+
+def _refusing_scope() -> _RefusingScope:
+    return _RefusingScope()
+
+
+type _ClientCall = Callable[[HostSDKClient], object]
+
+
+async def _refused_client_call(
+    tmp_path: Path,
+    name: str,
+    call: _ClientCall,
+    *,
+    authorize_source: Callable[[Connection], None] | None = None,
+    spawn_scope: Callable[[], AbstractContextManager[None]] | None = None,
+) -> None:
+    births = RecordedBirths(machines={None: "mini", "air": "air"})
+    peer = RecordedPeer(
+        births=births,
+        delivery=RecordedDelivery(),
+        calls=RecordedCalls(interrupted=True),
+    )
+    async with _serving(
+        tmp_path / name,
+        peer=peer,
+        authorize_source=authorize_source,
+        spawn_scope=spawn_scope,
+    ) as (path, _host):
+        client = HostSDKClient(path)
+        with pytest.raises(HostSDKError, match="unauthorized"):
+            _ = await asyncio.to_thread(call, client)
+
+
+async def test_the_socket_sends_spawns_and_interrupts_through_the_capability_service(
+    tmp_path: Path,
+) -> None:
+    births = RecordedBirths(machines={None: "mini", "air": "air"})
+    calls = RecordedCalls(interrupted=True, spawn_alias=601)
+    peer = RecordedPeer(
+        births=births,
+        delivery=RecordedDelivery(),
+        calls=calls,
+        allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000900"),
+    )
+    claims: list[object] = []
+    scopes: list[str] = []
+
+    def claim(conn: Connection) -> None:
+        claims.append(conn)
+
+    def scope() -> AbstractContextManager[None]:
+        return _RecordingScope(scopes)
+
+    async with _serving(tmp_path, peer=peer, authorize_source=claim, spawn_scope=scope) as (
+        path,
+        _host,
+    ):
+        client = HostSDKClient(path)
+        await asyncio.to_thread(client.send, 405, "hello", operation_key="sdk-send")
+        local_alias = await asyncio.to_thread(client.spawn, SpawnAgent(model="m", prompt="go"))
+        remote_alias = await asyncio.to_thread(
+            client.spawn,
+            SpawnAgent(model="m", machine="air", operation_key="sdk-remote"),
+        )
+        interrupted = await asyncio.to_thread(
+            client.interrupt, 405, "stop", operation_key="sdk-interrupt"
+        )
+    assert peer.delivery is not None
+    assert peer.delivery.enqueued == [(GRANDCHILD, ROOT, OperationKey("sdk-send"), "hello", "chat")]
+    assert local_alias == 501
+    assert remote_alias == 601
+    assert births.children[0][0] == GRANDCHILD
+    assert births.remote_authorized[0][0] == GRANDCHILD
+    assert calls.spawned_remote[0][:3] == (GRANDCHILD, 407, "air")
+    assert interrupted is True
+    assert calls.requests[-1] == (
+        GRANDCHILD,
+        ROOT,
+        InterruptAgent(target=ROOT, message="stop", operation_key="sdk-interrupt"),
+    )
+    assert len(claims) == 3
+    assert scopes == ["entered", "entered"]
+
+
+async def test_the_socket_sends_and_interrupts_an_unknown_remote_uuid(tmp_path: Path) -> None:
+    delivery = RecordedDelivery()
+    calls = RecordedCalls(interrupted=True)
+    peer = RecordedPeer(delivery=delivery, calls=calls)
+    async with _serving(tmp_path, peer=peer) as (path, _host):
+        client = HostSDKClient(path)
+        await asyncio.to_thread(client.send, REMOTE, "hi", operation_key="sdk-remote-send")
+        interrupted = await asyncio.to_thread(
+            client.interrupt, REMOTE, "stop", operation_key="sdk-remote-interrupt"
+        )
+    assert interrupted is True
+    assert delivery.enqueued == [
+        (GRANDCHILD, REMOTE, OperationKey("sdk-remote-send"), "hi", "chat")
+    ]
+    assert calls.requests == [
+        (
+            GRANDCHILD,
+            REMOTE,
+            InterruptAgent(target=REMOTE, message="stop", operation_key="sdk-remote-interrupt"),
+        )
+    ]
+
+
+async def test_peer_effects_refuse_disabled_grants_and_schedule_processes(
+    tmp_path: Path,
+) -> None:
+    calls: tuple[tuple[str, _ClientCall], ...] = (
+        ("agents.send_message", lambda client: client.send(405, "hi", operation_key="k")),
+        ("agents.spawn", lambda client: client.spawn(SpawnAgent(model="m"))),
+        ("agents.interrupt", lambda client: client.interrupt(405, "stop")),
+    )
+    for grant, call in calls:
+        async with _serving(tmp_path / grant, disabled=(grant,)) as (path, _host):
+            client = HostSDKClient(path)
+            with pytest.raises(HostSDKError, match="unauthorized"):
+                _ = await asyncio.to_thread(call, client)
+    host = capability_host(tmp_path / "schedule")
+    process = ScheduleProcess(
+        OwnedProcess(pid=123, birth=1.0, starttime=7),
+        3,
+        datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
+    )
+    caller = ScheduleProcessCaller(process, process.process, lambda: None)
+    for request in (
+        SendToAgent(target=405, operation_key="k", content="hi"),
+        SpawnAgent(model="m"),
+        InterruptAgent(target=405, message="stop"),
+    ):
+        assert await sdk_routes.dispatch(host.service, caller, request) == HostSDKRefusal(
+            reason="unauthorized"
+        )
+
+
+async def test_peer_effects_refuse_unknown_and_ambiguous_aliases_and_bad_machines(
+    tmp_path: Path,
+) -> None:
+    births = RecordedBirths(machines={None: "mini"})
+    peer = RecordedPeer(
+        births=births,
+        delivery=RecordedDelivery(),
+        calls=RecordedCalls(interrupted=True),
+    )
+    async with _serving(tmp_path, peer=peer) as (path, host):
+        client = HostSDKClient(path)
+        with pytest.raises(HostSDKError, match="unknown_alias"):
+            _ = await asyncio.to_thread(client.send, 999, "hi", operation_key="k")
+        with pytest.raises(HostSDKError, match="unknown_alias"):
+            _ = await asyncio.to_thread(client.interrupt, 999, "stop")
+        with pytest.raises(HostSDKError, match="invalid_request"):
+            _ = await asyncio.to_thread(
+                client.spawn, SpawnAgent(model="m", machine="no-such-machine")
+            )
+        host.agents.ambiguous.add(405)
+        with pytest.raises(HostSDKError, match="ambiguous"):
+            _ = await asyncio.to_thread(client.send, 405, "hi", operation_key="k")
+        with pytest.raises(HostSDKError, match="ambiguous"):
+            _ = await asyncio.to_thread(client.interrupt, 405, "stop")
+
+
+async def test_peer_effects_report_unavailable_without_their_service_handles(
+    tmp_path: Path,
+) -> None:
+    births = RecordedBirths(machines={None: "mini", "air": "air"})
+    async with _serving(tmp_path / "no-calls", peer=RecordedPeer(births=births)) as (path, _host):
+        client = HostSDKClient(path)
+        with pytest.raises(HostSDKError, match="unavailable"):
+            _ = await asyncio.to_thread(client.send, 405, "hi", operation_key="k")
+        with pytest.raises(HostSDKError, match="unavailable"):
+            _ = await asyncio.to_thread(client.spawn, SpawnAgent(model="m", machine="air"))
+        with pytest.raises(HostSDKError, match="unavailable"):
+            _ = await asyncio.to_thread(client.interrupt, 405, "stop")
+    async with _serving(tmp_path / "no-births") as (path, _host):
+        client = HostSDKClient(path)
+        with pytest.raises(HostSDKError, match="unauthorized"):
+            _ = await asyncio.to_thread(client.spawn, SpawnAgent(model="m"))
+
+
+class _InternalLookupDelivery(RecordedDelivery):
+    def enqueue(
+        self,
+        source: UUID,
+        target: UUID,
+        operation_key: OperationKey,
+        content: str,
+        *,
+        kind: str = "message",
+        payload_json: str | None = None,
+        authorize_source: Callable[[Connection], None] | None = None,
+    ) -> object:
+        del source, target, operation_key, content, kind, payload_json, authorize_source
+        raise LookupError("internal delivery failure")
+
+
+async def test_peer_effect_internal_lookup_errors_stay_unavailable(tmp_path: Path) -> None:
+    calls = RecordedCalls(interrupt_exception=LookupError("internal peer failure"))
+    peer = RecordedPeer(delivery=_InternalLookupDelivery(), calls=calls)
+    async with _serving(tmp_path, peer=peer) as (path, _host):
+        client = HostSDKClient(path)
+        with pytest.raises(HostSDKError, match="unavailable"):
+            _ = await asyncio.to_thread(client.send, 405, "hi", operation_key="k")
+        with pytest.raises(HostSDKError, match="unavailable"):
+            _ = await asyncio.to_thread(client.interrupt, 405, "stop")
+
+
+async def test_peer_effect_claims_scope_and_active_checks_gate_the_call(tmp_path: Path) -> None:
+    def refuse(_conn: Connection) -> None:
+        raise PermissionError("provider process is no longer registered")
+
+    await _refused_client_call(
+        tmp_path,
+        "send-claim",
+        lambda client: client.send(405, "hi", operation_key="k"),
+        authorize_source=refuse,
+    )
+    await _refused_client_call(
+        tmp_path,
+        "interrupt-claim",
+        lambda client: client.interrupt(405, "stop"),
+        authorize_source=refuse,
+    )
+    await _refused_client_call(
+        tmp_path,
+        "local-scope",
+        lambda client: client.spawn(SpawnAgent(model="m")),
+        spawn_scope=_refusing_scope,
+    )
+    await _refused_client_call(
+        tmp_path,
+        "remote-scope",
+        lambda client: client.spawn(SpawnAgent(model="m", machine="air")),
+        spawn_scope=_refusing_scope,
+    )
+    births = RecordedBirths(
+        machines={None: "mini", "air": "air"},
+        authorize_remote_exception=PermissionError("remote birth refused"),
+    )
+    denied_remote = RecordedPeer(
+        births=births,
+        delivery=RecordedDelivery(),
+        calls=RecordedCalls(interrupted=True),
+    )
+    async with _serving(tmp_path / "remote-denied", peer=denied_remote) as (path, _host):
+        client = HostSDKClient(path)
+        with pytest.raises(HostSDKError, match="unauthorized"):
+            _ = await asyncio.to_thread(client.spawn, SpawnAgent(model="m", machine="air"))
+    active_calls: tuple[tuple[str, _ClientCall], ...] = (
+        ("send-active", lambda client: client.send(405, "hi", operation_key="k")),
+        ("interrupt-active", lambda client: client.interrupt(405, "stop")),
+    )
+
+    def inactive() -> None:
+        raise NotCurrentHostError("handoff during call")
+
+    for name, call in active_calls:
+        births = RecordedBirths(machines={None: "mini"})
+        peer = RecordedPeer(births=births, delivery=RecordedDelivery(), calls=RecordedCalls())
+        async with _serving(tmp_path / name, peer=peer, require_active=inactive) as (path, _host):
+            client = HostSDKClient(path)
+            with pytest.raises(HostSDKError, match="unavailable"):
+                _ = await asyncio.to_thread(call, client)
+
+    spawn_births = RecordedBirths(machines={None: "mini"})
+    spawn_peer = RecordedPeer(
+        births=spawn_births, delivery=RecordedDelivery(), calls=RecordedCalls()
+    )
+    async with _serving(
+        tmp_path / "spawn-active",
+        peer=spawn_peer,
+        require_active=inactive,
+        spawn_scope=_refusing_scope,
+    ) as (path, _host):
+        client = HostSDKClient(path)
+        with pytest.raises(HostSDKError, match="unauthorized"):
+            _ = await asyncio.to_thread(client.spawn, SpawnAgent(model="m"))
