@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from base.lm.harness.antigravity.transcript.parse import (
     ParseState,
-    completed_checkpoint,
     parse_row,
     parse_rows,
     wire_id,
@@ -17,7 +16,6 @@ from base.lm.harness.antigravity.transcript.paths import cli_record_root, record
 __all__ = [
     "ParseState",
     "cli_record_root",
-    "completed_checkpoint",
     "parse_row",
     "parse_rows",
     "record_paths",

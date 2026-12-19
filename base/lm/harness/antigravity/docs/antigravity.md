@@ -101,16 +101,20 @@ The explicit `skip_permissions` setting asks the CLI to auto-approve.
 ## Compaction and context usage
 
 `AgySession.compact()` sends `session/prompt` on the active conversation with
-`[{"type":"text","text":"/compact"}]` and flushes the write. It does not register a caller
-input; the adapter watches the parent transcript for a completed `CHECKPOINT` row
-(`status: "DONE"`) and emits `ContextCompacted` live, both during a prompt and while
-idle. Checkpoint rows already present when a conversation is first loaded are treated as
-history and are not replayed as events.
+`[{"type":"text","text":"/compact"}]` and registers the ACP request id. It does not
+register a caller input; it waits for both the ACP result and a completed `CHECKPOINT` row
+(`status: "DONE"`) parsed as `Compaction`, emits `ContextCompacted` live, and raises
+`CompactWhileRunningError` immediately while a turn is active and `HarnessCompactError` on
+an ACP error, failed result, missing checkpoint or transport exit. Checkpoint rows already
+present when a conversation is first loaded are treated as history and are not replayed
+as events; a replaced or truncated transcript re-baselines the watcher instead of replaying
+or miscounting its checkpoints.
 
 Every ACP `usage_update` emits `ContextUsage` from `used` and `size` (the window is `None`
 when `size` is absent or invalid). `AgySession.context_usage()` returns the last emitted
-reading. The adapter's existing startup gate requires `agy` 1.5.14 or later, which also
-has `/compact` over ACP.
+reading. `compact()` requires `agy` 1.5.0 or later, the first release with `agy acp`, which
+dispatches `/compact` over ACP; the adapter's existing startup gate already requires
+`agy` 1.5.14 or later for lossless steering.
 
 ## Background updates and sidecar reads
 

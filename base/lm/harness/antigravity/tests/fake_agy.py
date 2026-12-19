@@ -26,6 +26,7 @@ from base.lm.harness.antigravity.tests.fake_wire import (
     USAGE,
     after_release,
     background_notice,
+    compact_command,
     declare_child,
     frame,
     message,
@@ -454,9 +455,7 @@ def followup_prompt(transcript: Path, request: int, command: str) -> None:
 
 def complete_followup(transcript: Path, request: int, command: str) -> None:
     if command == "/compact":
-        record(transcript, {"type": "CHECKPOINT", "status": "DONE", "content": "compacted"})
-        update("usage_update", used=10, size=100)
-        result(request)
+        compact_command(transcript, request)
         return
     if command == "same-tool":
         record_native_tool(transcript, "foreground-tool")

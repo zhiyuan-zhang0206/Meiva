@@ -12,8 +12,8 @@ It carries MMH's prepared input and turn controls down and the harness event str
 
 The adapters implement one contract, `protocol.HarnessSession`: `start(resume)` /
 `close()` / `events()` / `deliver()` / `steer()` / `interrupt()` / `compact()` /
-`context_usage()` plus the existing `reconcile()` and `background_work()`. They are
-expected to preserve ten invariants the host relies on:
+`context_usage()` and `background_work()`. They are expected to preserve ten invariants the
+host relies on:
 
 1. an input is handed over with `deliver()` and reported only by events; the session
    keeps no queue, and the caller decides what to hand over next;
@@ -41,9 +41,13 @@ expected to preserve ten invariants the host relies on:
    error names the pids and can be asked again whether any still runs. An unobservable
    tree remains explicitly unknown; it is not proof that every descendant exited.
 10. `compact()` asks the CLI to compact its own context through the provider's own
-    channel, and progress/completion is reported by `ContextCompacted`; `context_usage()`
-    returns the last `ContextUsage` reading the CLI reported, and the event names the
-    whole prompt's used tokens (cache included) and the model window when the CLI names it.
+    channel. It returns only after the CLI confirms the compaction and the session has
+    emitted `ContextCompacted`; while a turn is active it raises `CompactWhileRunningError`
+    immediately without queueing. A rejection, failure, missing compaction or CLI exit
+    raises `HarnessCompactError`. Neither error is an event; the compact's own result never
+    settles, opens or bills a harness turn. `context_usage()` returns the last
+    `ContextUsage` reading the CLI reported, and the event names the whole prompt's used
+    tokens (cache included) and the model window when the CLI names it.
 
 ## What an interrupt stops
 
@@ -163,7 +167,14 @@ Antigravity watches its transcript for a completed `CHECKPOINT` row (historical
 checkpoints present before the session starts are not replayed). `ContextUsage` is emitted
 whenever the provider reports a new reading; `session.context_usage()` returns the last
 one. Codex's `thread/compact/start` is verified in the 0.166.0 app-server schema and
-Antigravity requires `agy` 1.5.14 or later, matching the adapter's startup version gate.
+Antigravity dispatches `/compact` over ACP since `agy` 1.5.0 (the first ACP release), below
+the adapter's 1.5.14 startup gate; `compact()` carries its own 1.5.0 version check.
+
+`HarnessCompactError` and its `CompactWhileRunningError` subclass are exported from
+`base.lm.harness`. Each adapter waits for both its CLI confirmation and its
+`ContextCompacted` emission, and attributes the compaction itself to the pending operation:
+Claude routes the slash-command `ResultMessage`, Codex attributes the compaction turn and
+`contextCompaction` item, and Antigravity awaits the registered ACP request result.
 
 ## Linux OOM isolation
 

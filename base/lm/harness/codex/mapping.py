@@ -8,6 +8,7 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.events import (
     BridgeEvent,
     ContextCompacted,
+    ContextUsage,
     ReasoningText,
     TextDelta,
     ToolResult,
@@ -110,16 +111,37 @@ def assistant_text(item: RequestParams, *, final_only: bool = False) -> str | No
 # The other two adapters translate into the same shape; see `Usage` in
 # `base/lm/harness/events.py`.
 # meiva:link base/lm/harness/docs/harness.md
-def usage_from(params: RequestParams) -> Usage:
-    last = _as_object(_as_object(params.get("tokenUsage")).get("last"))
-    if not last:
-        return Usage()
-    return Usage(
-        input_tokens=_as_int(last.get("inputTokens")) or 0,
-        output_tokens=_as_int(last.get("outputTokens")) or 0,
-        cache_creation_input_tokens=_as_int(last.get("cacheWriteInputTokens")) or 0,
-        cache_read_input_tokens=_as_int(last.get("cachedInputTokens")) or 0,
+@dataclass(frozen=True, slots=True)
+class TokenUsage:
+    usage: Usage
+    context: ContextUsage | None
+
+
+def token_usage_from(params: RequestParams, *, turn_id: str | None = None) -> TokenUsage:
+    token_usage = _as_object(params.get("tokenUsage"))
+    last = _as_object(token_usage.get("last"))
+    usage = (
+        Usage(
+            input_tokens=_as_int(last.get("inputTokens")) or 0,
+            output_tokens=_as_int(last.get("outputTokens")) or 0,
+            cache_creation_input_tokens=_as_int(last.get("cacheWriteInputTokens")) or 0,
+            cache_read_input_tokens=_as_int(last.get("cachedInputTokens")) or 0,
+        )
+        if last
+        else Usage()
     )
+    used = _as_int(last.get("totalTokens"))
+    window = _as_int(token_usage.get("modelContextWindow"))
+    context = (
+        None
+        if used is None or used < 0
+        else ContextUsage(
+            used_tokens=used,
+            window_tokens=window if window is not None and window > 0 else None,
+            turn_id=turn_id,
+        )
+    )
+    return TokenUsage(usage=usage, context=context)
 
 
 @dataclass(frozen=True, slots=True)

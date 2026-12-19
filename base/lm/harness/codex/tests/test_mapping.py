@@ -6,7 +6,7 @@ from base.lm.harness.codex.mapping import (
     assistant_text,
     item_event,
     text_delta,
-    usage_from,
+    token_usage_from,
 )
 from base.lm.harness.events import (
     ContextCompacted,
@@ -184,7 +184,7 @@ def test_assistant_text_and_phase() -> None:
 
 
 def test_usage_reads_the_last_turn_breakdown() -> None:
-    usage = usage_from(
+    usage = token_usage_from(
         {
             "tokenUsage": {
                 "last": {
@@ -195,7 +195,7 @@ def test_usage_reads_the_last_turn_breakdown() -> None:
                 }
             }
         }
-    )
+    ).usage
     assert usage.input_tokens == 12
     assert usage.cache_read_input_tokens == 3
     assert usage.cache_creation_input_tokens == 1
