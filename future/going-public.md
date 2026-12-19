@@ -33,9 +33,6 @@ Status of the gaps left by the swap:
   PRs, and the backend/frontend jobs own the heavy checks directly. Only the
   warn-only hook-installation check is local-only; see the
   [CI runbook](../docs/conventions/runbook.md#ci-continuous-integration).
-- **No `check_cross_branch_migrations`.** `scripts/content_lint/check_cross_branch_migrations.py`
-  exists and nothing calls it, so migration-set drift between concurrently open
-  branches is unchecked.
 
 Closed since the swap: **job timeouts** — CI jobs carry
 `timeout-minutes` (2026-08-14), so a hung job stops at its cap rather than

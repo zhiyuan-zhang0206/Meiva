@@ -8,6 +8,3 @@ exports = ["computer.py", "node_client.py", "parsers.py", "pty.py", "tests"]
 
 [purity]
 "__init__.py" = "strict"
-
-[debt.ambient-read]
-"node_client.py#home pathlib.Path.expanduser" = { count = 2, owner = "#9879", until = "waits for the checkpoint codec to take its jitter source and the host-config lookup to take the home directory from the composition root" }

@@ -487,20 +487,16 @@ def read_config(path: Path, *, home: Path) -> NodeConfig:
 def read_deploy_config(path: Path, *, home: Path) -> DeployHostConfig:
     """Read the host bootstrap and roster structure without loading Agent provider settings."""
     raw = read_host_json(path, home=home)
-    stored = read_stored_registry(registry_database(home), normalize_agents=False)
-    return DeployHostConfig.model_validate_json(
-        _host_config_json(raw, stored, home=home, normalize_agents=False)
-    )
+    stored = read_stored_registry(registry_database(home))
+    return DeployHostConfig.model_validate_json(_host_config_json(raw, stored, home=home))
 
 
 def config_from_host_json(raw: bytes, stored: StoredRegistry | None, *, home: Path) -> NodeConfig:
     return NodeConfig.model_validate_json(_host_config_json(raw, stored, home=home))
 
 
-def _host_config_json(
-    raw: bytes, stored: StoredRegistry | None, *, home: Path, normalize_agents: bool = True
-) -> str:
-    document = host_json_document(raw, home=home, normalize_agents=normalize_agents)
+def _host_config_json(raw: bytes, stored: StoredRegistry | None, *, home: Path) -> str:
+    document = host_json_document(raw, home=home)
     if stored is None:
         if "agents" not in document:
             raise ValueError("host.json is a node bootstrap but host.db has no Agent registry")

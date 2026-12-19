@@ -15,7 +15,7 @@ and a private local operator token file inside the home. Generate the token
 from at least 32 random bytes. Restrict its mode to `0600`. Use a provider configuration
 directory provisioned for this node and the intended workspace.
 
-Configure the node in `<node-home>/node.json`. The following fields are the minimal
+Configure the node in `<node-home>/host.json`. The following fields are the minimal
 shape for a fresh single-node Agent. Replace every placeholder with evidence or
 paths for the node being enrolled.
 
@@ -84,7 +84,7 @@ turn-level no-progress cancellation disabled so a quiet model or tool step
 can settle through its own protocol. Individual RPC, model, tool, interrupt,
 and process-cleanup safeguards still apply.
 
-Remove `turn_timeout_s` from any custom `node.json` before staging this
+Remove `turn_timeout_s` from any custom `host.json` before staging this
 release. The strict configuration rejects the retired key. Regenerate the
 managed configuration digest from the staged file when the deployment pins
 it. A configuration that omitted the key requires no edit.
@@ -285,7 +285,7 @@ error. That Agent stays offline while the Host serves its other Agents.
 ```bash
 MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
   -m services.agent_runner.agent_host.invocation.host_runtime \
-  --home "$NODE_HOME" --config "$NODE_HOME/node.json"
+  --home "$NODE_HOME" --config "$NODE_HOME/host.json"
 ```
 
 ### Offline managed provider credentials
@@ -302,7 +302,7 @@ Before starting the selected candidate, check the configured credentials:
 ```bash
 MEIVA_HOME="$HOME/.meiva" "$REPO/.venv/bin/python" \
   -m services.agent_runner.agent_host.invocation.host_runtime \
-  --home "$NODE_HOME" --config "$NODE_HOME/node.json" \
+  --home "$NODE_HOME" --config "$NODE_HOME/host.json" \
   --check-managed-provider-credentials
 ```
 
@@ -328,7 +328,7 @@ parent directory outside the node's authority and run directories.
 ```bash
 MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
   -m services.agent_runner.agent_host.invocation.host_runtime.birth \
-  --home "$NODE_HOME" --config "$NODE_HOME/node.json" \
+  --home "$NODE_HOME" --config "$NODE_HOME/host.json" \
   --node-key-file "$NODE_HOME/node-key" --workspace-root "$WORKSPACE_ROOT" \
   --operation-key first-new-agent
 ```
@@ -883,13 +883,6 @@ schedule.
   directory or the other schedules.
 - **Time zone.** Every row stores an IANA zone. A schedule created without one takes the host's
   system zone; creation fails when the system zone has no IANA name.
-- **First start after the switch.** Every host has imported its legacy schedule tables; the
-  import is gone and the empty legacy tables an `agent.db` may still hold are not read. The host
-  drops the retired keys (`machine_schedules`,
-  `enable_schedules`, `schedule_script_digests`, `schedule_message_targets`) from `host.json`
-  (copy: `host.json.pre-schedule-import`) and from the registry bodies. Loading a configuration
-  that still carries them reads them as absent and writes nothing. Rolling back is manual: stop
-  the host and restore the copies.
 
 An external Agent's first turn opens a new provider session. On restart or
 handoff, the host verifies the most recent completed turn and its provider

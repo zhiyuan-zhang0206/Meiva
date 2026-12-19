@@ -22,7 +22,7 @@ what was named, verify afterward. A one-off operational action needs no PR or CI
 roundtrip; open one only when the user asks for permanent repo code. Everything below
 is the default when the user has said nothing.
 
-Host config lives in `~/.meiva/host/host.json` (legacy fallback: node.json).
+Host config lives in `~/.meiva/host/host.json`.
 
 ## Role
 

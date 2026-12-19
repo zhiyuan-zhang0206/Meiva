@@ -14,9 +14,9 @@ Two labels define a host in a multi-machine deployment, both resolved by
 
 Source for both: the composition root's `GeneralSettings` (or, until its last root moves, its
 `ConfigBoot`; the CLI's source is the `node` of the host's `host.json`, `cli/database/host_node.py`), supplied by `base.cluster.machine.configured.ConfiguredMachineIdentity(source)`, else fail loud
-(`MachineNameMissing` / `MachineRoleMissing`); there is no second channel. The role comes from three
+(`MachineNameMissing` / `MachineRoleMissing`); there is no second channel. The role comes from two
 *independent* booleans — `MEIVA_MACHINE_SERVE_GATEWAY` /
-`MEIVA_MACHINE_SERVE_AGENT_RUNNER` / `MEIVA_MACHINE_SERVE_OBSERVABILITY_STATION` —
+`MEIVA_MACHINE_SERVE_AGENT_RUNNER` —
 so a single box is not a third role, just the relevant flags true.
 
 There is **no TTY prompt**: a missing value fails loud with `MachineNameMissing` /

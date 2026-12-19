@@ -15,7 +15,6 @@ from base.agents.inbox.host_write import (
     AgentFrozenError,
     DeliveryResult,
     InboundRequest,
-    LegacyOperatorRetryError,
     NotCurrentHostError,
     OperationKey,
     OperationKeyConflictError,
@@ -138,14 +137,6 @@ _ERROR_RESPONSES: tuple[tuple[type[Exception], int, dict[str, object]], ...] = (
     (PriorChatPageUnavailableError, 503, {"error": "prior message page is unavailable"}),
     (HistoryEvidenceUnavailableError, 503, {"error": "migration history evidence is unavailable"}),
     (HostTurnNotFoundError, 404, {"error": "turn has not been claimed"}),
-    (
-        LegacyOperatorRetryError,
-        409,
-        {
-            "error": "legacy operator operation is fenced for reconciliation",
-            "code": "legacy_operation_fenced",
-        },
-    ),
     (AttachmentConflictError, 409, {"error": "attachment operation identifies different content"}),
     (OperationKeyConflictError, 409, {"error": "operation key identifies another message"}),
     (ValueError, 400, {"error": "invalid request values"}),

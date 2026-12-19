@@ -29,7 +29,6 @@ def test_role_never_requires_name_and_delivery_owners_are_independent() -> None:
     prior_config.set_field("machine_name", "")
     prior_config.set_field("machine_serve_gateway", True)
     prior_config.set_field("machine_serve_agent_runner", False)
-    prior_config.set_field("machine_serve_observability_station", False)
     prior = ConfiguredMachineIdentity(prior_config)
     assert prior.role() == frozenset({"gateway"})
     with pytest.raises(MachineNameMissing):

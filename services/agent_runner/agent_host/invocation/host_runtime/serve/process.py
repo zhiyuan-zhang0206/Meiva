@@ -39,7 +39,6 @@ from ..capabilities.schedule_engine import (
     release_builtins,
     run_schedule_engine,
     script_launch,
-    strip_retired_config,
 )
 from ..config import AgentConfig
 from ..interactions.activity import (
@@ -280,11 +279,6 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         lambda _: {},
     )
     writes = boot.open_writer(instance, local_node=config.node, darwin=process.darwin)
-    await asyncio.to_thread(
-        strip_retired_config,
-        HostRegistry(home, darwin=process.darwin, now=process.clock.now),
-        process.config_path,
-    )
     runtime = RuntimeStore(writes, config)
     resume_config = await asyncio.to_thread(runtime.load)
     balances = await asyncio.to_thread(

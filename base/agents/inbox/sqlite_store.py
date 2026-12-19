@@ -9,14 +9,12 @@ from base.agents.inbox.host_write import (
     DeliveryReceipt,
     DeliveryResult,
     InboundRequest,
-    LegacyOperatorRetryError,
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
     inbox_operation_id,
     request_digest,
 )
-from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
 
@@ -96,12 +94,6 @@ def read_inbound_replay(conn: Connection, request: InboundRequest) -> DeliveryRe
 
 
 def insert_inbound(conn: Connection, request: InboundRequest, *, digest: str) -> DeliveryReceipt:
-    if (
-        request.kind == "chat"
-        and request.principal.value.startswith("operator:")
-        and not _is_node_operator_chat_key(request.operation_key.value)
-    ):
-        raise LegacyOperatorRetryError("new operator chat requires a current Node operation key")
     operation_id = inbox_operation_id(request.agent, request.principal, request.operation_key)
     query = conn.execute(
         """
@@ -170,14 +162,6 @@ def read_inbound_received_times(conn: Connection, inbox_ids: tuple[int, ...]) ->
             case _:
                 raise ValueError("Malformed inbox receipt timestamp")
     return times
-
-
-def _is_node_operator_chat_key(key: str) -> bool:
-    try:
-        identifier = UUID(key.removeprefix(NODE_SEND_OPERATION_PREFIX))
-    except ValueError:
-        return False
-    return identifier.version == 4 and key == f"{NODE_SEND_OPERATION_PREFIX}{identifier}"
 
 
 @dataclass(frozen=True, slots=True)

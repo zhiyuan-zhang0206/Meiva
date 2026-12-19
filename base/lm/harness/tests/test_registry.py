@@ -8,7 +8,6 @@ import pytest
 
 from base.lm.harness import FileSessionRegistry, SessionRecord
 from base.lm.harness.registry import (
-    backfill_record_fields,
     migrate_single_slot_records,
     unreadable_records,
 )
@@ -274,20 +273,6 @@ def test_the_generation_survives_a_roundtrip_and_a_record_without_it_is_refused(
         _ = registry.load(6984, harness=HARNESS)
 
 
-def test_converge_gives_an_older_record_generation_zero_once(tmp_path: Path) -> None:
-    registry = FileSessionRegistry(tmp_path / "sessions")
-    registry.save(record())
-    path = registry.path(6984, HARNESS)
-    payload = json.loads(path.read_text())
-    del payload["generation"]
-    path.write_text(json.dumps(payload))
-
-    assert backfill_record_fields(tmp_path / "sessions") == [path]
-    assert backfill_record_fields(tmp_path / "sessions") == []
-    loaded = registry.load(6984, harness=HARNESS)
-    assert loaded is not None and loaded.generation == 0
-
-
 def test_a_home_with_a_single_slot_record_or_an_unreadable_one_is_reported(tmp_path: Path) -> None:
     root = tmp_path / "sessions"
     assert unreadable_records(root) == []
@@ -323,6 +308,5 @@ def test_a_record_still_carrying_retired_fields_loads_and_is_saved_without_them(
     loaded = registry.load(6984, harness=HARNESS)
     assert loaded == record(6984)
     assert unreadable_records(root) == []
-    assert backfill_record_fields(root) == []
     registry.save(record(6984))
     assert set(json.loads(path.read_text())) & {"background", "context_digests"} == set()

@@ -209,8 +209,8 @@ async def test_capture_without_a_browser_records_nothing() -> None:
 # ── the reapply the flag cannot promise ────────────────────────────────────
 
 
-def test_layout_spec_preserves_a_short_title_group_and_carries_pins_in_recorded_order() -> None:
-    title = "M #7"
+def test_layout_spec_preserves_a_group_title_and_carries_pins_in_recorded_order() -> None:
+    title = "Meiva #7"
     ledger = _ledger(
         _tab("https://a.example/", pinned=True, index=0),
         _tab("https://b.example/", index=1, group=title),
