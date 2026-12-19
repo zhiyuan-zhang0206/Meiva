@@ -1,8 +1,11 @@
 exports = ["boot.py", "instance.py", "stdio.py"]
 
 [uses]
-"tests" = ["stdio.py"]
+"tests" = ["instance.py", "stdio.py"]
 
 [purity]
 "__init__.py" = "strict"
 "boot.py" = "strict"
+
+[roots]
+"instance.py" = { kinds = ["pid"], why = "acquires this host's instance lock and records the holding process's own captured native birth so another process can verify the local socket peer against the running host" }

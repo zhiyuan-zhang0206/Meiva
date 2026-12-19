@@ -37,7 +37,7 @@ DESCRIPTION = (
 # names the certificate, and restore the backup if any step fails.
 #
 # A loaded helper is never replaced in place, so the operator stops this home
-# first (`meiva stop --yes`, which also takes meiva-root and its agents down); the
+# first (`meiva stop --yes`, which also stops this home's agent host and its agents); the
 # build refuses while the job is still loaded, by design.
 #
 # A rehearsal names its own home by exporting `MEIVA_HOME` before the command --
@@ -45,8 +45,8 @@ DESCRIPTION = (
 #
 # Re-run this command in its own session and return at once.
 #
-# `switch --retire` stops the helper, which is the parent of this home's
-# meiva-root: a process inside that tree would be killed halfway through the
+# `switch --retire` stops the helper, which is the permission ancestor of this
+# home's processes: a process inside that tree would be killed halfway through the
 # swap. A new session survives the teardown, and its log is the only evidence
 # left on the host -- `$MEIVA_HOME/logs`, where a recovery session looks -- so the
 # path is printed before anything else happens.

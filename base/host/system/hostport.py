@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import os
 import pwd
 import shutil
 import socket
@@ -30,7 +31,6 @@ from types import MappingProxyType
 
 from base.host.proc import CommandRunner, run_bounded
 from base.native_process.os_platform import Platform
-from base.native_process.root_control.client import current_uid
 
 __all__ = [
     "Host",
@@ -48,7 +48,7 @@ def local_hostname() -> str:
 # meiva:note
 # The running process's real uid, account name and home directory from the OS account database.
 def process_account() -> tuple[int, str, Path]:
-    uid = current_uid()
+    uid = os.getuid()
     entry = pwd.getpwuid(uid)
     return uid, entry.pw_name, Path(entry.pw_dir)
 
@@ -85,6 +85,6 @@ class Host:
             run=run_bounded,
             which=shutil.which,
             platform=Platform.current(),
-            uid=current_uid(),
+            uid=os.getuid(),
             environ=environ,
         )

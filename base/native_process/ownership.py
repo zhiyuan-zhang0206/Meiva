@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import math
 import os
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -21,7 +22,7 @@ import psutil
 from base.native_process import pidfd
 from base.native_process.kernel_identity import native_boot_id, pid_starttime_ticks
 from base.native_process.os_platform import is_macos
-from base.native_process.untyped import object_of
+from base.native_process.untyped import is_object_dict, object_of
 
 
 class _MonotonicCreateTimeProc(Protocol):
@@ -127,6 +128,32 @@ class OwnedProcess:
     pid: int
     birth: float
     starttime: int | None
+
+    def record(self) -> dict[str, object]:
+        """The serialized host-owned identity record of this captured process."""
+        return {"pid": self.pid, "create_time": self.birth, "starttime": self.starttime}
+
+    @classmethod
+    def from_record(cls, value: object) -> OwnedProcess:
+        """Validate a host-owned native identity record fail-fast."""
+        if not is_object_dict(value):
+            raise TypeError("native identity record must be an object")
+        pid, birth, starttime = value.get("pid"), value.get("create_time"), value.get("starttime")
+        if (
+            isinstance(pid, bool)
+            or not isinstance(pid, int)
+            or pid <= 1
+            or isinstance(birth, bool)
+            or not isinstance(birth, (int, float))
+            or birth <= 0
+            or not math.isfinite(birth)
+            or (
+                starttime is not None
+                and (isinstance(starttime, bool) or not isinstance(starttime, int) or starttime < 0)
+            )
+        ):
+            raise ValueError("native identity record lacks a captured process birth")
+        return cls(pid, float(birth), starttime)
 
     @classmethod
     def capture(

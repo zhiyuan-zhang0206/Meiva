@@ -1,10 +1,13 @@
 import asyncio
+import fcntl
+import json
 import os
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 from itertools import count
 from pathlib import Path
 
+import psutil
 import pytest
 from mcp.types import CallToolResult, TextContent
 from pydantic import field_serializer
@@ -18,8 +21,8 @@ from base.agents.context.browser_identity import (
 from base.clock.tests.fakes import system_clock
 from base.host.remote_hosts import RemoteHostConfig
 from base.host.tests.short_tmp import short_tmp as short_tmp
-from base.native_process.root_control.tests.status_root import serve
-from base.paths import run_dir
+from base.native_process.ownership import OwnedProcess
+from base.paths import agent_host_lock_path
 from services.desktop.browser.routing.remote_files import MAX_FILE_BYTES, CallerFiles
 from services.desktop.browser.routing.ssh_browser import SshBrowser
 from services.desktop.browser.routing.staging import BrowserStaging
@@ -41,31 +44,39 @@ def test_identify_names_the_registered_agent_until_revoked() -> None:
         authority.dispatch({"method": "issue", "token": "0", "target": "", "purpose": PURPOSE})
 
 
-async def test_source_identity_is_answered_by_the_supervised_socket(short_tmp: Path) -> None:
-    run_dir(short_tmp).mkdir(parents=True)
+async def test_source_identity_is_answered_by_the_host_owned_socket(short_tmp: Path) -> None:
     sequence = count()
     authority = BrowserAuthority(new_token=lambda: str(next(sequence)))
     authority.register(101, "given-to-hosted-agent")
-    async with await serve_browser_authority(short_tmp, authority), asyncio.timeout(8.0):
-        with serve(home=short_tmp) as root:
-            process = root["root"]
-            unit = {
-                "id": "agent-host",
-                "state": "running",
-                "pid": process["pid"],
-                "create_time": process["create_time"],
-                "starttime": process["starttime"],
-            }
-            root["units"].append(unit)
+    lock_path = agent_host_lock_path(short_tmp)
+    lock_path.parent.mkdir(parents=True)
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    record_path = agent_host_lock_path(short_tmp)
+    record_path.write_text(
+        json.dumps(OwnedProcess.capture(psutil.Process()).record()), encoding="utf-8"
+    )
+    try:
+        async with await serve_browser_authority(short_tmp, authority), asyncio.timeout(8.0):
             response = await asyncio.to_thread(
                 hosted_browser_identity, short_tmp, "identify", "given-to-hosted-agent", ""
             )
             assert response["agent_id"] == 101
-            unit["pid"] = process["pid"] + 1
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+            record["pid"] += 1
+            record_path.write_text(json.dumps(record), encoding="utf-8")
             with pytest.raises(ValueError, match="does not belong"):
                 await asyncio.to_thread(
                     hosted_browser_identity, short_tmp, "identify", "given-to-hosted-agent", ""
                 )
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+
+def test_source_identity_requires_a_running_host(short_tmp: Path) -> None:
+    with pytest.raises(ValueError, match="running agent-host"):
+        hosted_browser_identity(short_tmp, "identify", "token", "")
 
 
 def test_workspace_parent_replacement_cannot_redirect_atomic_write(tmp_path: Path) -> None:

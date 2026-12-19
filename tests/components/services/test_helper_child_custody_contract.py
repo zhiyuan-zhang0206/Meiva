@@ -155,7 +155,7 @@ def _helper_environment(home: Path, run_dir: Path, sock: Path) -> dict[str, str]
     env = dict(os.environ)
     env.update(
         MEIVA_PERMISSIONS_HELPER_SOCKET=str(sock),
-        MEIVA_PERMISSIONS_HELPER_ROOT_SEED=str(run_dir / "seed.json"),
+        MEIVA_PERMISSIONS_HELPER_RUN_DIR=str(run_dir),
     )
     return env
 

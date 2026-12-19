@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import json
 import socket
 from collections.abc import Callable
 from pathlib import Path
 
-from base.host.boundary.json_values import is_object_dict, is_object_list
+import psutil
+
+from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.native_process.root_control.client import RootClient, native_identity, peer_pid
-from base.paths import root_run_dir, run_dir
+from base.native_process.ownership import OwnedProcess
+from base.native_process.unix_peer import peer_pid
+from base.paths import agent_host_lock_path, run_dir
 
 BROWSER_CALLER_ENV = "MEIVA_BROWSER_CALLER"
 PURPOSE = "chrome.call_tool"
@@ -77,29 +81,46 @@ async def serve_browser_authority(home: Path, authority: BrowserAuthority) -> as
     return await asyncio.start_unix_server(handle, path=path, limit=4096)
 
 
+# meiva:note
+# The running agent host's captured native identity, read from the host-owned
+# instance lock record. The lock must still be held: a stale record left by a
+# dead host does not make the socket its own.
+def _running_host_identity(home: Path) -> OwnedProcess:
+    lock = agent_host_lock_path(home)
+    try:
+        handle = lock.open("rb")
+    except OSError as exc:
+        raise ValueError("Chrome identity requires a running agent-host") from exc
+    with handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            held = True
+        else:
+            held = False
+        if not held:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+            raise ValueError("Chrome identity requires a running agent-host")
+        try:
+            raw = object_of(json.loads, handle.read().decode("utf-8"))
+        except (OSError, UnicodeError, ValueError) as exc:
+            raise ValueError("Chrome identity requires a running agent-host") from exc
+    if not is_object_dict(raw):
+        raise ValueError("Chrome identity requires a running agent-host")
+    try:
+        return OwnedProcess.from_record(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Chrome identity requires a running agent-host") from exc
+
+
 def hosted_browser_identity(home: Path, method: str, token: str, target: str) -> dict[str, object]:
-    root = RootClient(root_run_dir(home) / "meiva-root.sock", timeout=2).status()
-    result = root.get("result")
-    units = result.get("units") if is_object_dict(result) else None
-    if root.get("ok") is not True or not is_object_list(units):
-        raise ValueError("Chrome identity requires a supervised agent-host")
-    host = next(
-        (unit for unit in units if is_object_dict(unit) and unit.get("id") == "agent-host"), None
-    )
-    if not is_object_dict(host):
-        raise ValueError("Chrome identity requires a supervised agent-host")
-    identity = native_identity(
-        {
-            "pid": host.get("pid"),
-            "create_time": host.get("create_time"),
-            "starttime": host.get("starttime"),
-        }
-    )
+    identity = _running_host_identity(home)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
         channel.settimeout(2)
         channel.connect(str(run_dir(home) / _PRIVATE_SOCKET_NAME))
-        if peer_pid(channel) != identity.pid or not identity.live():
-            raise ValueError("Chrome identity socket does not belong to the supervised agent-host")
+        peer = OwnedProcess.capture(psutil.Process(peer_pid(channel)))
+        if not identity.same_birth(peer) or not identity.live():
+            raise ValueError("Chrome identity socket does not belong to the running agent-host")
         packet = {"method": method, "token": token, "target": target, "purpose": PURPOSE}
         channel.sendall(json.dumps(packet).encode() + b"\n")
         with channel.makefile("rb") as stream:

@@ -167,7 +167,6 @@ db = [
 "base.native_process.os_platform.Platform.current()" = "reads sys.platform and platform.machine()"
 
 [ambient-readers.pid]
-"base.native_process.root_control.client.current_uid()" = "returns os.getuid()"
 "base.paths.private_dir.is_foreign_owned()" = "compares with os.geteuid() when no euid is passed"
 
 [ambient-readers.clock]

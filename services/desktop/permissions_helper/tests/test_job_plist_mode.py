@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from base.host.system.cron.mechanics import LAUNCHD_PLIST_MODE, write_launchd_plist
+from base.paths import permissions_helper_run_dir
 from services.desktop.permissions_helper import launchd_job as jobs
 
 
@@ -41,7 +42,7 @@ def _body(home: Path, *, executable: str = "/private/test/MeivaPermissionsHelper
             "ProgramArguments": [executable],
             "EnvironmentVariables": {
                 "MEIVA_PERMISSIONS_HELPER_SOCKET": str(home / "run/permissions-helper.9223.sock"),
-                "MEIVA_PERMISSIONS_HELPER_ROOT_SEED": str(home / "run/meiva-root/seed.json"),
+                "MEIVA_PERMISSIONS_HELPER_RUN_DIR": str(permissions_helper_run_dir(home)),
             },
         }
     )

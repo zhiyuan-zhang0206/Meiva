@@ -467,7 +467,6 @@ def test_a_flat_retention_with_no_age_and_no_configured_default_is_refused(
         ("meiva-otel-collector.out.log", "other"),
         ("meiva-agent-host.out.log", "agent"),
         ("meiva-agent_host.out.log", "agent"),
-        ("meiva-root.out.log", "ops"),
     ],
 )
 def test_service_stdout_names_are_managed_and_follow_service_family_rules(
@@ -482,16 +481,15 @@ def test_service_stdout_names_are_managed_and_follow_service_family_rules(
 
 
 # meiva:note
-# `agent_host` and `meiva-root` arrive here without the `meiva-` prefix and with an
-# underscore, so the `agent-` prefix rule missed them and the files that carry the
-# evidence for a failed turn were the first ones deleted. The unknown name is the
-# negative case: the catch-all must stay, or a typo would silently gain 30 days.
+# `agent_host` arrives here without the `meiva-` prefix and with an underscore, so
+# the `agent-` prefix rule missed it and the files that carry the evidence for a
+# failed turn were the first ones deleted. The unknown name is the negative case:
+# the catch-all must stay, or a typo would silently gain 30 days.
 # meiva:link cli/commands/observability/docs/log-maintenance.md
 @pytest.mark.parametrize(
     ("name", "family"),
     [
         ("agent_host.2026-10-20_00-33-19_718373.log", "agent"),
-        ("meiva-root.2026-10-19_08-00-05_763203.log", "ops"),
         ("browser-mcp.2026-10-23_12-10-19_089545.log", "ops"),
         ("computer-mcp.2026-10-23_13-10-34_139253.log", "ops"),
         ("wibble.2026-10-20_00-33-19_718373.log", "other"),

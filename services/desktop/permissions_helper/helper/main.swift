@@ -2143,10 +2143,9 @@ func axAct(_ req: [String: Any]) throws -> [String: Any] {
 
 // MARK: - Helper stop intent
 
-/// Environment variable the launchd job sets to `<home>/run/meiva-root/seed.json`. Only its
-/// directory is read: that run dir holds the durable `helper-stopped` intent. The file named
-/// here no longer exists.
-private let helperRunDirPathEnvironment = "MEIVA_PERMISSIONS_HELPER_ROOT_SEED"
+/// Environment variable the launchd job sets to this home's permissions-helper run directory.
+/// That directory holds the durable `helper-stopped` intent.
+private let helperRunDirPathEnvironment = "MEIVA_PERMISSIONS_HELPER_RUN_DIR"
 
 /// The durable stop intent of an acknowledged helper shutdown: a restarted helper exits
 /// instead of serving again until the job is unregistered.
@@ -2193,11 +2192,10 @@ struct StopIntent {
 
 func helperRunDir() throws -> String {
     guard let path = ProcessInfo.processInfo.environment[helperRunDirPathEnvironment],
-          (path as NSString).isAbsolutePath,
-          (path as NSString).lastPathComponent == "seed.json" else {
+          (path as NSString).isAbsolutePath else {
         throw OpError.bad("helper lacks its home-bound run dir path")
     }
-    return (path as NSString).deletingLastPathComponent
+    return path
 }
 
 func helperShouldExitBeforeStart() throws -> Bool {
@@ -3224,7 +3222,8 @@ func serveConnection(_ conn: Int32, listenFD fd: Int32, path: String) {
         let req = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
         if let req = req {
             writeJSONLine(conn, dispatchRouted(req))
-            if withChildOwnership({ helperStopping }) {
+            if req["method"] as? String == "helper_shutdown",
+               withChildOwnership({ helperStopping }) {
                 close(conn)
                 close(fd)
                 unlink(path)
