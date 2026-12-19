@@ -7,10 +7,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
+from pydantic import BaseModel, ValidationError
 
-from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.host.boundary.untyped import object_of
-from base.host.net.peer_exchange import PeerHTTPStatusError
+from base.host.net.peer_exchange import post_peer_bytes_sync
 from base.native_process.loaded_commit import ReleaseRecord
 
 from .contracts import HostLayout, Monotonic, Sleep, SubprocessRunner
@@ -21,9 +20,13 @@ from .wire import (
     DEPLOY_ACTIVATE_PATH,
     DEPLOY_PREPARE_PATH,
     DEPLOY_STATUS_PATH,
+    MAX_DEPLOY_REPLY_BYTES,
     DeployAction,
     DeployActionRequest,
+    DeployActivateReply,
+    DeployPrepareReply,
     DeployPrepareRequest,
+    DeployStatusReply,
     ReleaseAnnouncement,
 )
 
@@ -31,8 +34,8 @@ _log = logging.getLogger(__name__)
 _TERMINAL_STATUSES = frozenset({"active", "failed"})
 
 
-def _terminal(doc: dict[str, object]) -> bool:
-    return doc.get("status") in _TERMINAL_STATUSES
+def _terminal(reply: DeployStatusReply) -> bool:
+    return reply.status in _TERMINAL_STATUSES
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,31 +105,27 @@ def build_release_announcement(
     )
 
 
-def _post_json(
+def _post_json[T: BaseModel](
     client: httpx.Client,
     url: str,
     payload: bytes,
     *,
+    reply: type[T],
     bearer_token: str | None,
-    peer_host: str,
     timeout_s: float,
-) -> dict[str, object]:
-    headers = {"Content-Type": "application/json", "Accept-Encoding": "identity"}
-    if bearer_token is not None:
-        headers["Authorization"] = f"Bearer {bearer_token}"
-    headers["X-Meiva-Peer-Host"] = peer_host
-    response = client.post(url, content=payload, headers=headers, timeout=timeout_s)
-    if response.status_code != 200:
-        detail = response.text.strip()
-        raise (
-            PeerHTTPStatusError(response.status_code)
-            if not detail
-            else RuntimeError(f"HTTP {response.status_code} from {url}: {detail}")
-        )
-    parsed = object_of(json.loads, response.text)
-    if not is_object_dict(parsed):
-        raise ValueError(f"Expected JSON object from {url}")
-    return dict(parsed)
+) -> T:
+    raw = post_peer_bytes_sync(
+        client,
+        url,
+        payload,
+        limit=MAX_DEPLOY_REPLY_BYTES,
+        timeout_s=timeout_s,
+        bearer_token=bearer_token,
+    )
+    try:
+        return reply.model_validate_json(raw)
+    except ValidationError as exc:
+        raise ValueError(f"invalid peer reply from {url}") from exc
 
 
 def prepare_target_via_peer(
@@ -139,7 +138,7 @@ def prepare_target_via_peer(
     prepare_timeout_s: float = 600.0,
     force_rebuild: bool = False,
     recorder: StageRecorder | None = None,
-) -> dict[str, object]:
+) -> DeployPrepareReply:
     """Ask the target to fetch the release bundle, materialize it and build pooled deps."""
     prepare_doc = DeployPrepareRequest(
         announcement=announcement, wait=True, force_rebuild=force_rebuild
@@ -149,8 +148,8 @@ def prepare_target_via_peer(
             client,
             f"{target_peer_url.rstrip('/')}{DEPLOY_PREPARE_PATH}",
             json.dumps(prepare_doc).encode("utf-8"),
+            reply=DeployPrepareReply,
             bearer_token=controller.bearer_token,
-            peer_host=controller.node,
             timeout_s=prepare_timeout_s,
         )
     _record_bundle_transfer(recorder, prepared, target_node)
@@ -172,7 +171,7 @@ def activate_and_wait_via_peer(
     sleep: Sleep,
     poll_s: float = 0.5,
     recorder: StageRecorder | None = None,
-) -> dict[str, object]:
+) -> DeployStatusReply:
     """Trigger activation of a prepared release and poll until its status is terminal."""
     base = target_peer_url.rstrip("/")
     act = _action_request(
@@ -189,8 +188,8 @@ def activate_and_wait_via_peer(
             client,
             f"{base}{DEPLOY_ACTIVATE_PATH}",
             act.model_dump_json().encode("utf-8"),
+            reply=DeployActivateReply,
             bearer_token=controller.bearer_token,
-            peer_host=controller.node,
             timeout_s=30.0,
         )
     with _scope(recorder, "status_poll", target=target_node):
@@ -214,14 +213,14 @@ def status_via_peer(
     target_host: str,
     target_peer_url: str,
     release_id: str,
-) -> dict[str, object]:
+) -> DeployStatusReply:
     status = _action_request(target_host, "status", release_id)
     return _post_json(
         client,
         f"{target_peer_url.rstrip('/')}{DEPLOY_STATUS_PATH}",
         status.model_dump_json().encode("utf-8"),
+        reply=DeployStatusReply,
         bearer_token=controller.bearer_token,
-        peer_host=controller.node,
         timeout_s=5.0,
     )
 
@@ -243,7 +242,7 @@ def deploy_target_via_peer(
     poll_s: float = 0.5,
     force_rebuild: bool = False,
     recorder: StageRecorder | None = None,
-) -> dict[str, object]:
+) -> DeployStatusReply:
     _ = prepare_target_via_peer(
         client=client,
         controller=controller,
@@ -280,12 +279,12 @@ def _scope(
 
 
 def _record_bundle_transfer(
-    recorder: StageRecorder | None, prepared: dict[str, object], target_node: str
+    recorder: StageRecorder | None, prepared: DeployPrepareReply, target_node: str
 ) -> None:
     """Report the target-observed bundle fetch as the controller's upload time for this host."""
     if recorder is None:
         return
-    fetched = _bundle_fetch_seconds(prepared.get("stages"))
+    fetched = _bundle_fetch_seconds(prepared)
     if fetched:
         recorder.add(
             "bundle_upload",
@@ -295,16 +294,8 @@ def _record_bundle_transfer(
         )
 
 
-def _bundle_fetch_seconds(stages: object) -> list[float]:
-    if not is_object_list(stages):
-        return []
-    found: list[float] = []
-    for stage in stages:
-        if is_object_dict(stage) and stage.get("name") == "bundle_fetch":
-            duration = stage.get("duration_s")
-            if isinstance(duration, int | float):
-                found.append(float(duration))
-    return found
+def _bundle_fetch_seconds(prepared: DeployPrepareReply) -> list[float]:
+    return [stage.duration_s for stage in prepared.stages or () if stage.name == "bundle_fetch"]
 
 
 def _action_request(
@@ -335,19 +326,19 @@ def _poll_terminal_status(
     monotonic: Monotonic,
     sleep: Sleep,
     poll_s: float,
-) -> dict[str, object]:
+) -> DeployStatusReply:
     deadline = monotonic() + budget_s
     while True:
         try:
-            doc = status_via_peer(
+            reply = status_via_peer(
                 client=client,
                 controller=controller,
                 target_host=target_host,
                 target_peer_url=base,
                 release_id=release_id,
             )
-            if _terminal(doc):
-                return doc
+            if _terminal(reply):
+                return reply
         except (httpx.HTTPError, ConnectionError, RuntimeError) as exc:
             _log.debug("Transient poll failure while waiting for %s: %s", target_host, exc)
         if monotonic() >= deadline:

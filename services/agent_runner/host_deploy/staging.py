@@ -10,7 +10,7 @@ from typing import Literal
 import httpx
 
 from base.daemon.http_transport import STREAM_CHUNK_BYTES
-from base.host.net.peer_exchange import PeerHTTPStatusError
+from base.host.net.peer_exchange import PeerHTTPStatusError, peer_headers
 
 from .config import LocalDeployConfig
 from .contracts import (
@@ -112,15 +112,10 @@ async def stream_bundle_to_disk(
     expected_sha256: str,
     expected_bytes: int,
     bearer_token: str | None = None,
-    peer_host: str | None = None,
 ) -> None:
     dest_tar.parent.mkdir(parents=True, exist_ok=True)
     part_path = dest_tar.with_name(dest_tar.name + ".part")
-    headers = {"Content-Type": "application/json", "Accept-Encoding": "identity"}
-    if bearer_token is not None:
-        headers["Authorization"] = f"Bearer {bearer_token}"
-    if peer_host is not None:
-        headers["X-Meiva-Peer-Host"] = peer_host
+    headers = peer_headers(bearer_token)
     payload = request.model_dump_json().encode("utf-8")
     try:
         await _download_bundle_part(

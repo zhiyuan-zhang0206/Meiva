@@ -102,7 +102,6 @@ async def start_peer_worker(
         endpoints.__getitem__,
         partial(resolve_peer_endpoint, peer),
         bearer_token=bearer_token,
-        local_node=writes.node.local_node,
     )
     directory = PeerDirectory(exchange, writes.node.local_node, frozenset(endpoints))
     delivery = AgentMessageDelivery(writes, wake_outbox, directory)

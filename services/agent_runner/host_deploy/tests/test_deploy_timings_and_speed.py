@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter
 
+from base.host.net.peer_exchange import HostQuiesceReply
 from base.host.system.process_supervisor import ProcessStatus, ServiceRef, ServiceState
 from base.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from base.native_process.loaded_commit import RELEASE_RECORD
@@ -396,6 +397,19 @@ def test_reap_skips_updater_that_is_still_pruning(tmp_path: Path) -> None:
     assert (agents / f"{label}.plist").exists()
 
 
+def _quiesce_reply(
+    *, ready_at: str | None = None, quiesce_started_at: str | None = None
+) -> dict[str, object]:
+    return HostQuiesceReply(
+        ok=True,
+        quiescing=True,
+        drained=True,
+        running_turns=0,
+        ready_at=ready_at or "2026-12-16T12:00:01.500000+00:00",
+        quiesce_started_at=quiesce_started_at,
+    ).model_dump(mode="json")
+
+
 def _activate(
     tmp_path: Path,
     *,
@@ -429,7 +443,7 @@ def _activate(
         url: str, body: dict[str, object] | object, _t: str | None, _s: float
     ) -> tuple[int, dict[str, object]]:
         seen.append((url, dict(TypeAdapter(dict[str, object]).validate_python(body))))
-        return post_status, post_body or {"ready_at": _NOW.timestamp() + 1.5}
+        return post_status, post_body or _quiesce_reply()
 
     res = run_transient_update(
         spec,
@@ -481,7 +495,7 @@ def test_update_renders_and_installs_sidecar_specs_before_restart(
         run_subprocess=_probe_commands(layout),
         probe_health=lambda _u, _t: (True, "n" * 40),
         probe_url=lambda _u, _t: True,
-        http_post=lambda _u, _b, _t, _s: (200, {"ready_at": _NOW.timestamp() + 1.5}),
+        http_post=lambda _u, _b, _t, _s: (200, _quiesce_reply()),
         diff_paths=lambda *_a, **_k: (),
     )
     doc = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
@@ -522,7 +536,7 @@ def test_update_fails_before_any_change_when_a_sidecar_spec_cannot_be_built(
         run_subprocess=_probe_commands(layout),
         probe_health=lambda _u, _t: (True, "n" * 40),
         probe_url=lambda _u, _t: True,
-        http_post=lambda _u, _b, _t, _s: (200, {"ready_at": _NOW.timestamp() + 1.5}),
+        http_post=lambda _u, _b, _t, _s: (200, _quiesce_reply()),
         diff_paths=lambda *_a, **_k: (),
     )
     doc = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
@@ -612,10 +626,10 @@ def test_failed_web_readiness_leaves_the_tree_on_the_new_release(tmp_path: Path)
 
 
 def test_iso_timestamps_from_quiesce_endpoint_give_internal_downtime(tmp_path: Path) -> None:
-    body: dict[str, object] = {
-        "quiesce_started_at": "2026-12-16T12:00:00Z",
-        "ready_at": "2026-12-16T12:00:02.500000+00:00",
-    }
+    body = _quiesce_reply(
+        quiesce_started_at="2026-12-16T12:00:00Z",
+        ready_at="2026-12-16T12:00:02.500000+00:00",
+    )
     res, _calls, doc, _layout = _activate(
         tmp_path, changed=("services/agent_runner/x.py",), post_body=body
     )

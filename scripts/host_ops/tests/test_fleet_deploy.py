@@ -18,7 +18,12 @@ from scripts.host_ops.host_deploy import (
     load_fleet_config,
 )
 from scripts.host_ops.host_deploy.deploy_report import render_fleet_timings
-from services.agent_runner.host_deploy import DeployActionRequest, PeerControllerConfig
+from services.agent_runner.host_deploy import (
+    DeployActionRequest,
+    DeployPrepareReply,
+    DeployStatusReply,
+    PeerControllerConfig,
+)
 from services.agent_runner.host_deploy.git_store import BundleInfo, StagedBundles
 
 _SAMPLE_SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
@@ -92,6 +97,20 @@ def _git_runner(argv: Sequence[str], _stdin: bytes | None = None, /) -> tuple[in
     return 0, _SAMPLE_SHA + "\n", ""
 
 
+def _status_reply(doc: dict[str, object]) -> DeployStatusReply:
+    return DeployStatusReply.model_validate(
+        {
+            "release_id": _RELEASE,
+            "status": "active",
+            "current_target": None,
+            "previous_target": None,
+            "message": "ok",
+            "updated_at": "2026-12-20T00:00:00Z",
+            **doc,
+        }
+    )
+
+
 def _bundles(base: str | None) -> StagedBundles:
     full = BundleInfo(Path("/x/full.bundle"), "a" * 64, 1000)
     delta = None if base is None else BundleInfo(Path("/x/delta.bundle"), "b" * 64, 100)
@@ -137,14 +156,21 @@ def _run_fleet(
         calls.bases.append(base)
         return _bundles(base)
 
-    def prepare(**kw: object) -> dict[str, object]:
+    def prepare(**kw: object) -> DeployPrepareReply:
         node = str(kw["target_node"])
         time.sleep(delay_s)
         if node == fail_prepare:
             raise RuntimeError("uv sync failed")
         with calls.lock:
             calls.prepared.append(node)
-        return {"bundle_kind": "delta", "cache_hits": ["venv", "node_modules"]}
+        return DeployPrepareReply(
+            release_id=_RELEASE,
+            status="staged",
+            commit_sha=_SAMPLE_SHA,
+            message="prepared",
+            bundle_kind="delta",
+            cache_hits=("venv", "node_modules"),
+        )
 
     active: dict[str, object] = {
         "status": "active",
@@ -154,7 +180,7 @@ def _run_fleet(
         "restarted_services": ["host", "web"],
     }
 
-    def activate(**kw: object) -> dict[str, object]:
+    def activate(**kw: object) -> DeployStatusReply:
         node = str(kw["target_node"])
         time.sleep(delay_s)
         with calls.lock:
@@ -163,7 +189,7 @@ def _run_fleet(
             raise TimeoutError("host never answered")
         if node == activate_error:
             raise RuntimeError("HTTP 409: deployment rel already in progress")
-        return (activate_docs or {}).get(node) or {**active, **(activate_doc or {})}
+        return _status_reply((activate_docs or {}).get(node) or {**active, **(activate_doc or {})})
 
     def transact(request: httpx.Request) -> httpx.Response:
         action = DeployActionRequest.model_validate_json(request.content)
@@ -171,7 +197,9 @@ def _run_fleet(
             calls.sent_actions.add(action.action)
             calls.status_reads.append(action.target_node)
         if status_docs is not None and (doc := status_docs.get(action.target_node)) is not None:
-            return httpx.Response(200, json=doc, request=request)
+            return httpx.Response(
+                200, json=_status_reply(doc).model_dump(mode="json"), request=request
+            )
         raise httpx.ConnectError("host is unreachable", request=request)
 
     with httpx.Client(transport=httpx.MockTransport(transact)) as client:

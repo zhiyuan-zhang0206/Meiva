@@ -27,6 +27,7 @@ from base.daemon.http_transport import RouteHandler
 from base.db.sqlite.write import read_transaction
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.host.net.peer_exchange import HostQuiesceReply, PeerErrorReply
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
@@ -774,9 +775,10 @@ def _now() -> datetime:
 async def _call(route: RouteHandler, body: dict[str, object]) -> dict[str, object]:
     status, raw, _content_type = await route(json.dumps(body).encode())
     assert status == 200
+    reply = HostQuiesceReply.model_validate_json(raw)
     payload = object_of(json.loads, raw)
     assert is_object_dict(payload)
-    return payload
+    return reply.model_dump(mode="json")
 
 
 async def test_status_only_does_not_begin_quiesce() -> None:
@@ -814,4 +816,9 @@ async def test_quiesce_times_out_with_a_running_turn() -> None:
 
 async def test_quiesce_rejects_a_malformed_body() -> None:
     route = quiesce_route(QuiesceGate(_now), lambda: 0)
-    assert (await route(b"[1]"))[0] == 400 and (await route(b"{"))[0] == 400
+    for body in (b"[1]", b"{", b'{"extra":1}', b'{"timeout_s":-1}', b'{"status_only":"yes"}'):
+        status, raw, _content_type = await route(body)
+        assert status == 400
+        assert PeerErrorReply.model_validate_json(raw) == PeerErrorReply(
+            error="invalid quiesce request"
+        )

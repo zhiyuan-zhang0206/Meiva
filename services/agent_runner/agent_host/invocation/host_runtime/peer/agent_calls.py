@@ -35,10 +35,9 @@ from base.api_contracts.live_chat import (
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.db.sqlite.schemas.host import HOST_DB
-from base.host.net.peer_exchange import PeerHTTPStatusError
+from base.host.net.peer_exchange import NOT_HOME_STATUS, PeerHTTPStatusError, PeerNotHomeReply
 
 from ...agent_message_delivery import AgentHome, AgentMessageDelivery, PeerMessageExchange
-from ...agent_message_http import NOT_HOME_STATUS
 from ...agent_message_wire import AgentMessagePacket
 from ...external.host_projection_reads import ProjectionReader
 from ...host_local import HostLocalWrites, HostScopeCheck
@@ -256,7 +255,13 @@ class AgentPeerCalls:
         except PeerHTTPStatusError as exc:
             self._forget(target)
             if exc.status == NOT_HOME_STATUS:
-                raise NotHomeError(target, None) from exc
+                try:
+                    not_home = PeerNotHomeReply.model_validate_json(exc.body)
+                except ValueError as error:
+                    raise PeerContractError(
+                        "Agent operation not_home reply has no valid body"
+                    ) from error
+                raise NotHomeError(target, not_home.host_node) from exc
             raise
         except ConnectionError:
             self._forget(target)

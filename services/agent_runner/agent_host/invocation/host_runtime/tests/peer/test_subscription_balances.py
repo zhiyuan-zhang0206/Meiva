@@ -8,14 +8,19 @@ from pathlib import Path
 from shlex import quote
 from typing import cast
 
+import httpx
+
 from base.api_contracts.status import (
     LiveSubscriptionBalances,
     SubscriptionAccount,
     SubscriptionBalance,
     SubscriptionWindow,
 )
+from base.host.net.peer_exchange import PeerErrorReply
 from base.lm.harness import RateLimitObserved
+from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.host_runtime.peer.host_status import (
+    HostStatusAck,
     HostStatusPeer,
     HostStatusService,
 )
@@ -720,3 +725,47 @@ async def test_read_balances_merges_three_models_across_any_host() -> None:
         ("codex", "codex", "mini"),
     ]
     assert merged.unavailable_nodes == ()
+
+
+async def test_host_status_peer_routes_validate_requests_replies_and_failures() -> None:
+    now = datetime(2026, 12, 14, 3, tzinfo=UTC)
+    reply_body: list[bytes] = [b'{"ok":true}']
+    seen_headers: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_headers.append({k.lower(): v for k, v in request.headers.items()})
+        return httpx.Response(200, content=reply_body[0])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False) as client:
+        exchange = AgentMessagePeerExchange(client, lambda _node: httpx.URL("http://air.ts.net"))
+        peer = HostStatusPeer(
+            "mini",
+            frozenset({"air"}),
+            exchange,
+            lambda: now,
+            local_balances=lambda: (_ for _ in ()).throw(OSError("gone")),
+        )
+        observation = await peer.observe("air")
+        assert observation.state == "responding"
+        assert "x-meiva-peer-host" not in seen_headers[0]
+
+        reply_body[0] = b'{"ok":false}'
+        assert (await peer.observe("air")).state == "unavailable"
+
+        status, body, _ = await peer.receive(b"{}")
+        assert status == 200 and HostStatusAck.model_validate_json(body).ok is True
+        status, body, _ = await peer.receive(b"nope")
+        assert (status, PeerErrorReply.model_validate_json(body)) == (
+            400,
+            PeerErrorReply(error="host status takes no parameters"),
+        )
+        status, body, _ = await peer.receive_balances(b"nope")
+        assert (status, PeerErrorReply.model_validate_json(body)) == (
+            400,
+            PeerErrorReply(error="subscription balances take no parameters"),
+        )
+        status, body, _ = await peer.receive_balances(b"{}")
+        assert (status, PeerErrorReply.model_validate_json(body)) == (
+            503,
+            PeerErrorReply(error="subscription balances are unavailable"),
+        )

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import json
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
@@ -13,8 +12,6 @@ from typing import Final
 
 import httpx
 
-from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import post_peer_bytes
 
 from .migrate import host_db_connection
@@ -25,7 +22,12 @@ from .outbox import (
     mark_peer_unreachable,
     read_peer_cursor,
 )
-from .sync_route import HOST_SYNC_MAX_RESPONSE_BYTES, HOST_SYNC_PATH
+from .sync_route import (
+    HOST_SYNC_MAX_RESPONSE_BYTES,
+    HOST_SYNC_PATH,
+    HostSyncReply,
+    HostSyncRequest,
+)
 
 _log = logging.getLogger(__name__)
 _MAX_PAGES_PER_POLL: Final[int] = 20
@@ -42,24 +44,8 @@ def _format_utc(now: datetime) -> str:
 
 
 def _parse_sync_response(raw: bytes) -> tuple[str, tuple[OutboxEvent, ...], int]:
-    parsed = object_of(json.loads, raw.decode("utf-8"))
-    if not is_object_dict(parsed):
-        raise TypeError("host-sync response must be a JSON object")
-    host = parsed.get("host")
-    raw_events = parsed.get("events")
-    head_seq = parsed.get("head_seq")
-    if not isinstance(host, str) or not host:
-        raise ValueError("host-sync response missing valid host")
-    if not is_object_list(raw_events):
-        raise TypeError("host-sync response events must be a list")
-    if isinstance(head_seq, bool) or not isinstance(head_seq, int) or head_seq < 0:
-        raise ValueError("host-sync response head_seq must be a non-negative integer")
-    events: list[OutboxEvent] = []
-    for item in raw_events:
-        if not is_object_dict(item):
-            raise TypeError("host-sync event entry must be an object")
-        events.append(OutboxEvent.from_wire(item))
-    return host, tuple(events), head_seq
+    reply = HostSyncReply.model_validate_json(raw)
+    return reply.host, tuple(item.event() for item in reply.events), reply.head_seq
 
 
 @dataclass(slots=True)
@@ -124,10 +110,11 @@ class HostSyncClient:
                 )
             url = endpoint.copy_with(path=HOST_SYNC_PATH, query=None, fragment=None)
             for _ in range(_MAX_PAGES_PER_POLL):
-                request_bytes = json.dumps(
-                    {"since_seq": since_seq, "limit": self.batch_limit},
-                    separators=(",", ":"),
-                ).encode("utf-8")
+                request_bytes = (
+                    HostSyncRequest(since_seq=since_seq, limit=self.batch_limit)
+                    .model_dump_json()
+                    .encode("utf-8")
+                )
                 reply_bytes = await asyncio.wait_for(
                     post_peer_bytes(
                         self.client,
@@ -135,7 +122,6 @@ class HostSyncClient:
                         request_bytes,
                         limit=HOST_SYNC_MAX_RESPONSE_BYTES,
                         bearer_token=self.bearer_token,
-                        peer_host=self.local_host,
                     ),
                     timeout=self.request_timeout_s,
                 )

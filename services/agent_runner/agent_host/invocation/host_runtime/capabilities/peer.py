@@ -58,6 +58,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 
 from ..host_db import read_all_peer_cursors, read_cluster_agent_summaries
 from ..peer.agent_calls import NODE_CALLER
+from ..peer.host_deliver import HostDeliverReply
 
 _log = logging.getLogger(__name__)
 
@@ -161,7 +162,7 @@ class HostDeliverFn(Protocol):
         kind: str = "chat",
         payload_json: str | None = None,
         delivery: InboxDelivery | None = None,
-    ) -> Awaitable[dict[str, object]]: ...
+    ) -> Awaitable[HostDeliverReply]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -424,8 +425,7 @@ async def send_external_message(
             payload_json=payload_json,
             delivery=delivery,
         )
-        inbox_id = res.get("inbox_id")
-        return inbox_id if isinstance(inbox_id, int) and not isinstance(inbox_id, bool) else None
+        return res.inbox_id
     raise RuntimeError(
         f"Cannot route message to remote host {target_node}: peer delivery unavailable"
     )

@@ -24,8 +24,10 @@ from services.agent_runner.agent_host.invocation.host_local import HostLocalWrit
 from ...capabilities.user.capability import user_payload, user_request_agent
 from ...capabilities.user.contracts import user_json
 from ...capabilities.user.table import UserBinding
-from ...peer.user_relay import NOT_HOSTED_HERE, ApplyUser, local_host_scope
+from ...peer.user_relay import ApplyUser, local_host_scope
 from ...peer.user_wire import UserAction
+
+NOT_HOSTED_HERE = "agent is not hosted on this node"
 
 type JSONAnswer = tuple[int, bytes, str]
 type Forward = Callable[[UserAction, UUID, bytes], Awaitable[JSONAnswer | None]]

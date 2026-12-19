@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -41,20 +40,19 @@ from .wire import (
     DEPLOY_STATUS_PATH,
     DeployAction,
     DeployActionRequest,
+    DeployActivateReply,
+    DeployPrepareReply,
     DeployPrepareRequest,
+    DeployStatusReply,
     DeployWireError,
     ReleaseAnnouncement,
-    json_error,
+    deploy_error,
     verify_deploy_action,
 )
 
 _JSON = "application/json"
 MAX_DEPLOY_CONTROL_BYTES = 64 * 1024
 _ACTIVE_STATUSES = frozenset({"scheduled", "activating"})
-
-
-def _json_ok(payload: dict[str, object]) -> tuple[int, bytes, str]:
-    return 200, json.dumps(payload, separators=(",", ":")).encode("utf-8"), _JSON
 
 
 @dataclass(slots=True)
@@ -91,6 +89,7 @@ class PeerDeployService:
 
     async def handle_bundle(self, raw: bytes) -> RouteAnswer:
         try:
+            _ = self._require_deploy_config()
             request = DeployActionRequest.model_validate_json(raw)
             req = verify_deploy_action(
                 request,
@@ -98,14 +97,14 @@ class PeerDeployService:
                 local_node=self.local_node,
             )
         except ValidationError:
-            return 400, json_error("invalid deploy-bundle request"), _JSON
+            return 400, deploy_error("invalid deploy-bundle request"), _JSON
         except DeployWireError as exc:
-            return exc.status, json_error(str(exc)), _JSON
+            return exc.status, deploy_error(str(exc)), _JSON
 
         layout = HostLayout(self.host_home.resolve())
         bundle_path = layout.deploy_artifacts_dir / req.release_id / f"{req.bundle_kind}.bundle"
         if not bundle_path.is_file():
-            return 404, json_error(f"bundle artifact not found for {req.release_id}"), _JSON
+            return 404, deploy_error(f"bundle artifact not found for {req.release_id}"), _JSON
         handle = bundle_path.open("rb")
         length = bundle_path.stat().st_size
         return 200, FileBody(handle=handle, length=length), "application/octet-stream"
@@ -158,7 +157,6 @@ class PeerDeployService:
             expected_sha256=expected_sha,
             expected_bytes=expected_bytes,
             bearer_token=self.bearer_token,
-            peer_host=this_host,
         )
 
     async def handle_prepare(self, raw: bytes) -> RouteAnswer:
@@ -167,9 +165,9 @@ class PeerDeployService:
             payload = DeployPrepareRequest.model_validate_json(raw)
             announcement = payload.announcement
         except ValidationError:
-            return 400, json_error("invalid deploy-prepare request"), _JSON
+            return 400, deploy_error("invalid deploy-prepare request"), _JSON
         except DeployWireError as exc:
-            return exc.status, json_error(str(exc)), _JSON
+            return exc.status, deploy_error(str(exc)), _JSON
 
         layout = HostLayout(self.host_home.resolve())
         existing_status = read_deploy_status(
@@ -178,7 +176,7 @@ class PeerDeployService:
         if existing_status is not None and existing_status.get("status") in _ACTIVE_STATUSES:
             return (
                 409,
-                json_error(f"release {announcement.release_id} activation is in progress"),
+                deploy_error(f"release {announcement.release_id} activation is in progress"),
                 _JSON,
             )
 
@@ -214,9 +212,9 @@ class PeerDeployService:
                     "ok": False,
                 },
             )
-            return 500, json_error(str(exc), extra={"release_id": announcement.release_id}), _JSON
+            return 500, deploy_error(str(exc), release_id=announcement.release_id), _JSON
         staged_doc = read_deploy_status(layout.deploy_runs_dir / f"{announcement.release_id}.json")
-        return _json_ok(
+        reply = DeployPrepareReply.model_validate(
             {
                 "release_id": res.release_id,
                 "status": res.status,
@@ -225,6 +223,7 @@ class PeerDeployService:
                 **_timing_summary(staged_doc),
             }
         )
+        return 200, reply.model_dump_json(exclude_none=True).encode("utf-8"), _JSON
 
     def _has_active_deployment(self, layout: HostLayout) -> str | None:
         if not layout.deploy_runs_dir.is_dir():
@@ -263,23 +262,23 @@ class PeerDeployService:
             request = DeployActionRequest.model_validate_json(raw)
             req = self._verify_action(request, "activate")
         except ValidationError:
-            return 400, json_error("invalid deploy-activate request"), _JSON
+            return 400, deploy_error("invalid deploy-activate request"), _JSON
         except DeployWireError as exc:
-            return exc.status, json_error(str(exc)), _JSON
+            return exc.status, deploy_error(str(exc)), _JSON
 
         return self._schedule_activation(cfg, req)
 
     def _schedule_activation(self, cfg: LocalDeployConfig, req: DeployActionRequest) -> RouteAnswer:
         layout = HostLayout(self.host_home.resolve())
         if active_id := self._has_active_deployment(layout):
-            return 409, json_error(f"deployment {active_id} is already in progress"), _JSON
+            return 409, deploy_error(f"deployment {active_id} is already in progress"), _JSON
 
         try:
             updater_python, updater_source, record_sha = self._resolve_updater_runtime(
                 layout, req.release_id
             )
         except DeployWireError as exc:
-            return exc.status, json_error(str(exc)), _JSON
+            return exc.status, deploy_error(str(exc)), _JSON
 
         status_doc = read_deploy_status(layout.deploy_runs_dir / f"{req.release_id}.json")
         release_id = req.release_id
@@ -378,17 +377,15 @@ class PeerDeployService:
                 now=self.clock(),
                 extra={"commit_sha": commit_sha, "ok": False},
             )
-            return 500, json_error(failed.message), _JSON
+            return 500, deploy_error(failed.message), _JSON
 
-        return _json_ok(
-            {
-                "release_id": release_id,
-                "status": "scheduled",
-                "deploy_label": deploy_label,
-                "plist_path": str(plist_path),
-                "message": scheduled.message,
-            }
+        reply = DeployActivateReply(
+            release_id=release_id,
+            deploy_label=deploy_label,
+            plist_path=str(plist_path),
+            message=scheduled.message,
         )
+        return 200, reply.model_dump_json().encode("utf-8"), _JSON
 
     async def handle_status(self, raw: bytes) -> RouteAnswer:
         try:
@@ -396,23 +393,24 @@ class PeerDeployService:
             request = DeployActionRequest.model_validate_json(raw)
             req = self._verify_action(request, "status")
         except ValidationError:
-            return 400, json_error("invalid deploy-status request"), _JSON
+            return 400, deploy_error("invalid deploy-status request"), _JSON
         except DeployWireError as exc:
-            return exc.status, json_error(str(exc)), _JSON
+            return exc.status, deploy_error(str(exc)), _JSON
 
         layout = HostLayout(self.host_home.resolve())
         doc = read_deploy_status(layout.deploy_runs_dir / f"{req.release_id}.json")
         if doc is None:
-            return 404, json_error(f"deploy status not found for {req.release_id}"), _JSON
+            return 404, deploy_error(f"deploy status not found for {req.release_id}"), _JSON
         current = read_symlink_target(layout.current_link)
         previous = read_symlink_target(layout.previous_link)
-        return _json_ok(
+        reply = DeployStatusReply.model_validate(
             {
                 **doc,
                 "current_target": str(current) if current else None,
                 "previous_target": str(previous) if previous else None,
             }
         )
+        return 200, reply.model_dump_json(exclude_unset=True).encode("utf-8"), _JSON
 
 
 def _timing_summary(doc: dict[str, object] | None) -> dict[str, object]:

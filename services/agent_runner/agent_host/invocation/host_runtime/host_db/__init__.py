@@ -34,6 +34,9 @@ from .sync_route import (
     HOST_SYNC_MAX_REQUEST_BYTES,
     HOST_SYNC_MAX_RESPONSE_BYTES,
     HOST_SYNC_PATH,
+    HostSyncEvent,
+    HostSyncReply,
+    HostSyncRequest,
     host_sync_peer_route,
 )
 from .usage_balances import (
@@ -65,6 +68,9 @@ __all__ = [
     "ClusterUsageSummary",
     "HostAttentionService",
     "HostSyncClient",
+    "HostSyncEvent",
+    "HostSyncReply",
+    "HostSyncRequest",
     "OutboxEvent",
     "PeerSyncCursor",
     "PeerSyncTarget",

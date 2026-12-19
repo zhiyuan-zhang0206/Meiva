@@ -15,6 +15,7 @@ from pydantic import TypeAdapter
 
 from base.daemon.http_transport import start_daemon_http
 from base.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
+from services.agent_runner.host_deploy.config import LocalDeployConfig
 from services.agent_runner.host_deploy.contracts import HostLayout
 from services.agent_runner.host_deploy.fs_ops import (
     atomic_symlink,
@@ -144,7 +145,11 @@ async def test_stream_bundle_via_filebody_and_verify_sha(
         local_node="air",
         port=18281,
         uid=501,
-        deploy_config=None,
+        deploy_config=LocalDeployConfig(
+            python_bin=tmp_path / "python",
+            uv_bin=tmp_path / "uv",
+            host_label="io.meiva.host.air",
+        ),
         supervisor=FakeProcessSupervisor(),
         clock=lambda: now,
     )
@@ -177,7 +182,6 @@ async def test_stream_bundle_via_filebody_and_verify_sha(
                 expected_sha256=expected_sha,
                 expected_bytes=len(tar_bytes),
                 bearer_token=token,
-                peer_host="mini",
             )
             assert dest.read_bytes() == tar_bytes
 
@@ -192,7 +196,6 @@ async def test_stream_bundle_via_filebody_and_verify_sha(
                     expected_sha256="0" * 64,
                     expected_bytes=len(tar_bytes),
                     bearer_token=token,
-                    peer_host="mini",
                 )
             assert not bad_dest.exists()
     finally:

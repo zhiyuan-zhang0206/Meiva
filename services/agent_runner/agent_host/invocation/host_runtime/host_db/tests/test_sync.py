@@ -26,6 +26,8 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db.sync_clien
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.sync_route import (
     HOST_SYNC_PATH,
+    HostSyncReply,
+    HostSyncRequest,
     host_sync_peer_route,
 )
 
@@ -242,7 +244,7 @@ def _assert_converged(db_a: Path, db_b: Path) -> None:
         assert spans_a == spans_b == [("span-a1",), ("span-b1",)]
 
 
-def test_post_peer_bytes_optional_bearer_and_peer_host_headers() -> None:
+def test_post_peer_bytes_carries_only_the_cluster_bearer_token() -> None:
     seen_headers: list[dict[str, str]] = []
     sample_token = "-".join(("cluster", "auth", "sample"))
 
@@ -261,7 +263,6 @@ def test_post_peer_bytes_optional_bearer_and_peer_host_headers() -> None:
                 b"{}",
                 limit=1024,
                 bearer_token=sample_token,
-                peer_host="main-mini",
             )
 
     asyncio.run(_run())
@@ -270,7 +271,21 @@ def test_post_peer_bytes_optional_bearer_and_peer_host_headers() -> None:
     assert "authorization" not in seen_headers[0]
     assert "x-meiva-peer-host" not in seen_headers[0]
     assert seen_headers[1]["authorization"] == f"Bearer {sample_token}"
-    assert seen_headers[1]["x-meiva-peer-host"] == "main-mini"
+    assert "x-meiva-peer-host" not in seen_headers[1]
+
+
+async def test_host_sync_route_validates_requests_and_replies(tmp_path: Path) -> None:
+    db = ensure_host_db(tmp_path / "state")
+    route = host_sync_peer_route(db, local_host="host-a")
+    assert HostSyncRequest().model_dump() == {"since_seq": 0, "limit": 200}
+    for bad in (b"", b"[]", b'{"since_seq": -1}', b'{"limit": 0}', b'{"extra": 1}'):
+        status, body, content_type = await route.handler(bad)
+        assert (status, content_type) == (400, "application/json")
+        assert b"invalid host-sync request" in body
+    status, body, content_type = await route.handler(b'{"since_seq": 0, "limit": 1}')
+    assert (status, content_type) == (200, "application/json")
+    reply = HostSyncReply.model_validate_json(body)
+    assert (reply.host, reply.events, reply.head_seq) == ("host-a", (), 0)
 
 
 async def test_two_host_partition_and_reconnect_convergence(tmp_path: Path) -> None:
@@ -281,14 +296,12 @@ async def test_two_host_partition_and_reconnect_convergence(tmp_path: Path) -> N
 
     partitioned = True
     sample_token = "-".join(("shared", "cluster", "sample"))
-    received_auth: list[tuple[str | None, str | None]] = []
 
     async def transport_handler(request: httpx.Request) -> httpx.Response:
         if partitioned:
             raise httpx.ConnectError("simulated home/office network partition")
-        received_auth.append(
-            (request.headers.get("authorization"), request.headers.get("x-meiva-peer-host"))
-        )
+        assert "x-meiva-peer-host" not in request.headers
+        assert request.headers.get("authorization") == f"Bearer {sample_token}"
         assert request.url.path == HOST_SYNC_PATH
         route = route_a if request.url.host == "host-a.ts.net" else route_b
         status, body, content_type = await route.handler(request.content)
@@ -339,8 +352,6 @@ async def test_two_host_partition_and_reconnect_convergence(tmp_path: Path) -> N
 
         assert res_a == {"host-b": 4} and res_b == {"host-a": 4}
         assert changes_a == [("host-b", 4)] and changes_b == [("host-a", 4)]
-        assert (f"Bearer {sample_token}", "host-a") in received_auth
-        assert (f"Bearer {sample_token}", "host-b") in received_auth
 
         _assert_converged(db_a, db_b)
         assert await client_a.sync_all_once() == {"host-b": 0}

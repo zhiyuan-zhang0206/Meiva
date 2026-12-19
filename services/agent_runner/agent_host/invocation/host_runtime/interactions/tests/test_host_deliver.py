@@ -67,6 +67,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_label i
 from services.agent_runner.agent_host.invocation.host_runtime.peer.host_deliver import (
     HOST_DELIVER_PATH,
     HostDeliverClient,
+    HostDeliverReply,
     host_deliver_peer_route,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.peer_worker import (
@@ -183,13 +184,13 @@ async def _probe_peer_auth(port: int) -> None:
         wrong = await probe.post(
             url,
             content=_raw_envelope(),
-            headers={"Authorization": "Bearer wrong-token", "X-Meiva-Peer-Host": "air"},
+            headers={"Authorization": "Bearer wrong-token"},
         )
         assert wrong.status_code == 401
         outsider = await probe.post(
             url,
             content=_raw_envelope(sender_node="evil"),
-            headers={"Authorization": f"Bearer {_TOKEN}", "X-Meiva-Peer-Host": "evil"},
+            headers={"Authorization": f"Bearer {_TOKEN}"},
         )
         assert outsider.status_code == 403
 
@@ -222,9 +223,9 @@ async def test_host_deliver_round_trip_and_idempotency(tmp_path: Path) -> None:
             content="Check build",
             payload_json=meta,
         )
-        assert first["delivered"] is True
-        assert first["host"] == "mini"
-        assert isinstance(first["inbox_id"], int)
+        assert first.delivered is True
+        assert first.host == "mini"
+        assert isinstance(first.inbox_id, int)
         assert waker.woken == [AGENT]
 
         replay = await deliver_client.deliver(
@@ -252,7 +253,7 @@ async def test_host_deliver_round_trip_and_idempotency(tmp_path: Path) -> None:
         row = object_of(
             conn.execute(
                 "SELECT principal, content, payload_json, delivery FROM host_inbox WHERE id = ?",
-                (first["inbox_id"],),
+                (first.inbox_id,),
             ).fetchone
         )
         assert row == (f"external:{ext_uuid}", "Check build", meta, "steer")
@@ -295,7 +296,7 @@ async def test_host_deliver_stores_the_chosen_delivery_and_rejects_unknown(
     with read_transaction(tmp_path / str(AGENT) / "agent.db", timeout_s=2.0) as conn:
         row = object_of(
             conn.execute(
-                "SELECT delivery FROM host_inbox WHERE id = ?", (delivered["inbox_id"],)
+                "SELECT delivery FROM host_inbox WHERE id = ?", (delivered.inbox_id,)
             ).fetchone
         )
     assert row == (stored,)
@@ -332,8 +333,11 @@ async def test_host_deliver_admits_only_members_for_agents_this_node_hosts(
     assert status == 404
 
     record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
-    status, _, _ = await route.handler(_raw_envelope())
-    assert status == 409
+    status, body, _ = await route.handler(_raw_envelope())
+    assert (status, json.loads(body)) == (
+        421,
+        {"code": "not_home", "host_node": "air"},
+    )
 
 
 async def test_peer_worker_serves_host_deliver_over_http(
@@ -407,8 +411,8 @@ async def test_peer_worker_serves_host_deliver_over_http(
                 operation_key="http-op-1",
                 content="Over HTTP",
             )
-            assert res["delivered"] is True
-            assert res["host"] == "mini"
+            assert res.delivered is True
+            assert res.host == "mini"
             assert mini_waker.woken == [AGENT]
         finally:
             stop.set()
@@ -505,7 +509,7 @@ async def test_bridge_delivers_from_an_ordinary_identity_to_a_peer(tmp_path: Pat
         kind: str = "chat",
         payload_json: str | None = None,
         delivery: InboxDelivery | None = None,
-    ) -> dict[str, object]:
+    ) -> HostDeliverReply:
         delivered_calls.append(
             {
                 "target_node": target_node,
@@ -518,7 +522,7 @@ async def test_bridge_delivers_from_an_ordinary_identity_to_a_peer(tmp_path: Pat
                 "delivery": delivery,
             }
         )
-        return {"delivered": True, "inbox_id": 77, "host": target_node}
+        return HostDeliverReply(delivered=True, inbox_id=77, host=target_node)
 
     bridge = HostExternalMcpBridge(
         host_db_path=ensure_host_db(tmp_path / "state"),

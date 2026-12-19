@@ -1,17 +1,22 @@
 """Intake fence for a draining Agent Host: no new turn claims, wait for running turns."""
 
 import asyncio
-import json
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Final
 
+from pydantic import ValidationError
+
 from base.daemon.http_transport import RouteHandler
-from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.untyped import object_of
+from base.host.net.peer_exchange import (
+    HostQuiesceReply,
+    HostQuiesceRequest,
+    PeerErrorReply,
+)
 
 HOST_QUIESCE_PATH: Final[str] = "/host-local/quiesce"
 _MAX_WAIT_S: Final[float] = 300.0
+_JSON: Final[str] = "application/json"
 
 
 class QuiesceGate:
@@ -65,33 +70,28 @@ def _iso(value: datetime | None) -> str | None:
 
 def quiesce_route(gate: QuiesceGate, running_count: Callable[[], int]) -> RouteHandler:
     async def handle(body: bytes) -> tuple[int, bytes, str]:
-        request: object
         try:
-            request = object_of(json.loads, body) if body.strip() else {}
-        except ValueError:
-            request = None
-        if not is_object_dict(request):
-            return 400, b'{"error":"invalid quiesce request"}', "application/json"
-        status_only = request.get("status_only") is True
-        timeout = request.get("timeout_s", 0.0)
-        seconds = 0.0
-        if not isinstance(timeout, bool) and isinstance(timeout, int | float):
-            seconds = float(timeout)
-        wait_s = max(0.0, min(seconds, _MAX_WAIT_S))
-        if not status_only:
+            request = HostQuiesceRequest.model_validate_json(body)
+        except ValidationError:
+            return (
+                400,
+                PeerErrorReply(error="invalid quiesce request").model_dump_json().encode(),
+                _JSON,
+            )
+        if not request.status_only:
             was_quiescing = gate.is_quiescing()
             _ = gate.begin()
             if not was_quiescing:
                 gate.updating.set()
-            _ = await gate.wait_drained(running_count, wait_s)
-        payload = {
-            "ok": True,
-            "quiescing": gate.is_quiescing(),
-            "drained": running_count() == 0,
-            "running_turns": running_count(),
-            "ready_at": _iso(gate.ready_at),
-            "quiesce_started_at": _iso(gate.quiesce_started_at),
-        }
-        return 200, json.dumps(payload).encode(), "application/json"
+            _ = await gate.wait_drained(running_count, min(request.timeout_s, _MAX_WAIT_S))
+        reply = HostQuiesceReply(
+            ok=True,
+            quiescing=gate.is_quiescing(),
+            drained=running_count() == 0,
+            running_turns=running_count(),
+            ready_at=_iso(gate.ready_at),
+            quiesce_started_at=_iso(gate.quiesce_started_at),
+        )
+        return 200, reply.model_dump_json().encode(), _JSON
 
     return handle

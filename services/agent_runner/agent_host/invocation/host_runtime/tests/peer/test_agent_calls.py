@@ -755,7 +755,7 @@ async def test_a_not_home_answer_refreshes_the_directory_once(tmp_path: Path) ->
         async def exchange(packet: AgentMessagePacket) -> AgentMessagePacket:
             addressed.append(packet.audience)
             if packet.audience == "laptop-air":
-                raise PeerHTTPStatusError(421)
+                raise PeerHTTPStatusError(421, b'{"code":"not_home","host_node":"laptop-air"}')
             return await forward(packet)
 
         calls = AgentPeerCalls(

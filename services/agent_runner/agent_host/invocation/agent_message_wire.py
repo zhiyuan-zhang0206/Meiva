@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+from base64 import b64decode, b64encode
 from dataclasses import dataclass
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import UUID7, BaseModel, ConfigDict, Field, ValidationError
 
 from base.agents.inbox.host_write import (
     InboundRequest,
@@ -25,6 +26,7 @@ INBOX_ACCEPT = "inbox.accept"
 INBOX_ACCEPT_NODE = "inbox.accept-node"
 INBOX_ACK = "inbox.ack"
 MAX_AGENT_MESSAGE_BODY_BYTES = 256 * 1024
+MAX_AGENT_MESSAGE_PACKET_BYTES = 1024 * 1024
 
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
@@ -107,3 +109,46 @@ class AgentMessagePacket:
                 }
             )
         )
+
+
+class AgentMessagePacketEnvelope(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    sender: str
+    audience: str
+    agent: UUID7
+    action: str
+    body: str
+
+
+def encode_agent_message(packet: AgentMessagePacket) -> bytes:
+    raw = (
+        AgentMessagePacketEnvelope(
+            sender=packet.sender,
+            audience=packet.audience,
+            agent=packet.agent,
+            action=packet.action,
+            body=b64encode(packet.body).decode("ascii"),
+        )
+        .model_dump_json()
+        .encode()
+    )
+    if len(raw) > MAX_AGENT_MESSAGE_PACKET_BYTES:
+        raise PeerContractError("agent message peer packet exceeds the limit")
+    return raw
+
+
+def decode_agent_message(raw: bytes) -> AgentMessagePacket:
+    if len(raw) > MAX_AGENT_MESSAGE_PACKET_BYTES:
+        raise PeerContractError("agent message peer packet exceeds the limit")
+    try:
+        packet = AgentMessagePacketEnvelope.model_validate_json(raw)
+        return AgentMessagePacket(
+            packet.sender,
+            packet.audience,
+            packet.agent,
+            packet.action,
+            b64decode(packet.body, validate=True),
+        )
+    except ValueError as exc:
+        raise PeerContractError("invalid agent message peer packet") from exc

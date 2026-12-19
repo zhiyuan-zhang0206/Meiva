@@ -7,20 +7,24 @@ from sqlite3 import Error as SQLiteError
 from typing import Protocol
 from uuid import UUID
 
-from pydantic import UUID7, BaseModel, ConfigDict
-
 from base.api_contracts.live_chat import LiveAgentParent, LiveSubagent
-from base.cluster.authority.peer_contract.trust import canonical_json
+from base.host.net.peer_exchange import PeerErrorReply
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 
 from .listener import PeerRoute
 from .user_activity import UserActivity
-from .user_wire import LiveUserAgent, RosterFocus, WorkerObservation
+from .user_wire import (
+    USER_WORKERS_PEER_PATH,
+    USER_WORKERS_REPLY_LIMIT,
+    USER_WORKERS_REQUEST_LIMIT,
+    LiveUserAgent,
+    RosterFocus,
+    UserWorkersReply,
+    UserWorkersRequest,
+    WorkerObservation,
+)
 
 _log = logging.getLogger(__name__)
-USER_WORKERS_PEER_PATH = "/host-local/user-workers"
-USER_WORKERS_REQUEST_LIMIT = 64 << 10
-USER_WORKERS_REPLY_LIMIT = 1 << 20
 _JSON = "application/json"
 
 
@@ -45,21 +49,6 @@ class ReadRemoteWorkerObservations(Protocol):
     ) -> tuple[WorkerObservation, ...]: ...
 
 
-class _WorkersWire(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True, strict=True, hide_input_in_errors=True)
-
-    def wire(self) -> bytes:
-        return canonical_json(self.model_dump(mode="json"))
-
-
-class UserWorkersRequest(_WorkersWire):
-    roots: tuple[UUID7, ...]
-
-
-class UserWorkersReply(_WorkersWire):
-    workers: tuple[WorkerObservation, ...]
-
-
 @dataclass(frozen=True, slots=True)
 class UserWorkersPeer:
     node: str
@@ -74,7 +63,7 @@ class UserWorkersPeer:
     ) -> tuple[WorkerObservation, ...]:
         if not roots or target_node == self.node:
             return ()
-        payload = UserWorkersRequest(roots=roots).wire()
+        payload = UserWorkersRequest(roots=roots).model_dump_json().encode("utf-8")
         raw = await self.exchange.post_peer(
             target_node, USER_WORKERS_PEER_PATH, payload, limit=USER_WORKERS_REPLY_LIMIT
         )
@@ -85,15 +74,31 @@ class UserWorkersPeer:
 
     async def receive(self, raw: bytes) -> tuple[int, bytes, str]:
         if len(raw) > USER_WORKERS_REQUEST_LIMIT:
-            return 413, b'{"error":"user workers request exceeds its limit"}', _JSON
+            return (
+                413,
+                PeerErrorReply(error="user workers request exceeds its limit")
+                .model_dump_json()
+                .encode(),
+                _JSON,
+            )
         try:
             request = UserWorkersRequest.model_validate_json(raw)
         except ValueError:
-            return 400, b'{"error":"invalid user workers request"}', _JSON
+            return (
+                400,
+                PeerErrorReply(error="invalid user workers request").model_dump_json().encode(),
+                _JSON,
+            )
         workers = await self.activity.children(*request.roots)
-        body = UserWorkersReply(workers=workers).wire()
+        body = UserWorkersReply(workers=workers).model_dump_json().encode("utf-8")
         if len(body) > USER_WORKERS_REPLY_LIMIT:
-            return 503, b'{"error":"user workers reply exceeds its limit"}', _JSON
+            return (
+                503,
+                PeerErrorReply(error="user workers reply exceeds its limit")
+                .model_dump_json()
+                .encode(),
+                _JSON,
+            )
         return 200, body, _JSON
 
 

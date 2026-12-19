@@ -14,8 +14,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, Literal, overload
 
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
+from base.host.net.peer_exchange import (
+    HostQuiesceReply,
+    HostQuiesceRequest,
+)
 from base.host.system.process_supervisor import ProcessSupervisor, ServiceRef, UnitSpec
 from base.host.system.systemd_supervisor import SystemdSupervisor
 from base.native_process.os_platform import Platform, file_lock
@@ -294,15 +298,23 @@ class _Activation:
         token = read_local_token(Path(spec.config_path), spec.local_token_file)
         url = f"http://127.0.0.1:{spec.port}/host-local/quiesce"
         started = self.clock().timestamp()
+        request = HostQuiesceRequest(timeout_s=spec.drain_timeout_s)
         body: dict[str, object] = {}
         try:
             status, body = self.http_post(
-                url, {"timeout_s": spec.drain_timeout_s}, token, spec.drain_timeout_s + 5.0
+                url,
+                request.model_dump(mode="json", exclude_defaults=True),
+                token,
+                spec.drain_timeout_s + 5.0,
             )
         except OSError:
             status = 0
         if status == 200:
-            self.quiesce_started_at = _parse_ts(body.get("quiesce_started_at")) or started
+            try:
+                reply = HostQuiesceReply.model_validate(body)
+            except ValidationError as exc:
+                raise RuntimeError("host quiesce reply does not match its contract") from exc
+            self.quiesce_started_at = _parse_ts(reply.quiesce_started_at) or started
         elif status in (0, 404):
             self._wait_for_drain()
         else:
@@ -311,16 +323,23 @@ class _Activation:
     def _ready_at(self) -> float | None:
         spec = self.spec
         token = read_local_token(Path(spec.config_path), spec.local_token_file)
+        request = HostQuiesceRequest(status_only=True)
         try:
             status, body = self.http_post(
                 f"http://127.0.0.1:{spec.port}/host-local/quiesce",
-                {"status_only": True},
+                request.model_dump(mode="json", exclude_defaults=True),
                 token,
                 5.0,
             )
         except OSError:
             return None
-        return _parse_ts(body.get("ready_at")) if status == 200 else None
+        if status != 200:
+            return None
+        try:
+            reply = HostQuiesceReply.model_validate(body)
+        except ValidationError:
+            return None
+        return _parse_ts(reply.ready_at)
 
     def host_healthy(self, expected_sha: str | None) -> bool:
         """One probe of the host's local and browser `/healthz`, at `expected_sha` when given."""

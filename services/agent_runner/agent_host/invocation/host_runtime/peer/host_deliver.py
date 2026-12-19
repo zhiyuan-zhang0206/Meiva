@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from typing import Annotated, Literal
 from uuid import UUID
 
 import httpx
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from base.agents.inbox.host_write import (
     InboundRequest,
@@ -19,9 +19,12 @@ from base.agents.inbox.host_write import (
 )
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.inbox_delivery import InboxDelivery, StrictInboxDelivery, delivery_argument
-from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.untyped import object_of
-from base.host.net.peer_exchange import post_peer_bytes
+from base.host.net.peer_exchange import (
+    NOT_HOME_STATUS,
+    PeerErrorReply,
+    PeerNotHomeReply,
+    post_peer_bytes,
+)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 
 from .listener import PeerRoute
@@ -30,6 +33,14 @@ HOST_DELIVER_PATH = "/host-local/host-deliver"
 MAX_HOST_DELIVER_BYTES = 256 * 1024
 _MAX_REPLY_BYTES = 16 * 1024
 _JSON = "application/json"
+
+
+class HostDeliverReply(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    delivered: Literal[True]
+    inbox_id: Annotated[int, Field(gt=0)]
+    host: str
 
 
 class HostDeliverEnvelope(BaseModel):
@@ -52,7 +63,7 @@ class HostDeliverEnvelope(BaseModel):
 
 
 def _error_json(message: str) -> bytes:
-    return json.dumps({"error": message}, separators=(",", ":")).encode("utf-8")
+    return PeerErrorReply(error=message).model_dump_json().encode("utf-8")
 
 
 def _sender_is_member(writes: HostLocalWrites, sender_node: str, *, local_node: str) -> bool:
@@ -78,8 +89,9 @@ def _handle_host_deliver_sync(
         place = writes.read_route_snapshot(target_uuid)
     except NotCurrentHostError:
         return 404, _error_json("target agent is not owned locally"), _JSON
-    if place.host_node != local_node:
-        return 409, _error_json("target agent is owned by another node"), _JSON
+    if (host_name := place.host_node) != local_node:
+        body = PeerNotHomeReply(host_node=host_name).model_dump_json().encode("utf-8")
+        return NOT_HOME_STATUS, body, _JSON
     try:
         request = InboundRequest(
             target_uuid,
@@ -98,12 +110,12 @@ def _handle_host_deliver_sync(
         return 403, _error_json("sender principal is not authorized"), _JSON
     except (OperationKeyConflictError, NotCurrentHostError):
         return 409, _error_json("target agent delivery conflict or ownership changed"), _JSON
-    reply = {
-        "delivered": True,
-        "inbox_id": accepted.receipt.inbox_id,
-        "host": local_node,
-    }
-    return 200, json.dumps(reply, separators=(",", ":")).encode("utf-8"), _JSON
+    reply = HostDeliverReply(
+        delivered=True,
+        inbox_id=accepted.receipt.inbox_id,
+        host=local_node,
+    )
+    return 200, reply.model_dump_json().encode("utf-8"), _JSON
 
 
 def host_deliver_peer_route(writes: HostLocalWrites, *, local_node: str) -> PeerRoute:
@@ -134,7 +146,7 @@ class HostDeliverClient:
         kind: str = "chat",
         payload_json: str | None = None,
         delivery: InboxDelivery | None = None,
-    ) -> dict[str, object]:
+    ) -> HostDeliverReply:
         endpoint = self.endpoints.get(target_node)
         if endpoint is None:
             raise ConnectionError(f"target host {target_node!r} has no configured peer endpoint")
@@ -159,9 +171,5 @@ class HostDeliverClient:
             payload_bytes,
             limit=_MAX_REPLY_BYTES,
             bearer_token=self.bearer_token,
-            peer_host=self.local_node,
         )
-        parsed = object_of(json.loads, reply_bytes.decode("utf-8"))
-        if not is_object_dict(parsed):
-            raise ValueError("host-deliver response must be a JSON object")
-        return dict(parsed)
+        return HostDeliverReply.model_validate_json(reply_bytes)

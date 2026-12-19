@@ -1,13 +1,78 @@
+from __future__ import annotations
+
+from typing import Annotated, Final, Literal
+
 import httpx
+from pydantic import BaseModel, ConfigDict, Field
+
+NOT_HOME_STATUS: Final[int] = 421
+
+
+class _Wire(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+
+class PeerErrorReply(_Wire):
+    """The error body every host-local peer route returns on a refusal."""
+
+    error: Annotated[str, Field(min_length=1)]
+
+
+class PeerNotHomeReply(_Wire):
+    """`not_home`: the addressed Agent's host is another node (when known)."""
+
+    code: Literal["not_home"] = "not_home"
+    host_node: str | None = None
+
+
+class HostQuiesceRequest(_Wire):
+    timeout_s: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 0.0
+    status_only: bool = False
+
+
+class HostQuiesceReply(_Wire):
+    ok: bool
+    quiescing: bool
+    drained: bool
+    running_turns: Annotated[int, Field(ge=0)]
+    ready_at: str | None = None
+    quiesce_started_at: str | None = None
 
 
 class PeerHTTPStatusError(ConnectionError):
-    def __init__(self, status: int) -> None:
+    def __init__(self, status: int, body: bytes = b"") -> None:
         super().__init__("peer refused or could not satisfy the request")
         self.status = status
+        self.body = body
 
 
 class PeerReplyTooLargeError(ValueError): ...
+
+
+def peer_headers(bearer_token: str | None) -> dict[str, str]:
+    """The one header set every peer request carries; sender identity rides the body."""
+    headers = {"Content-Type": "application/json", "Accept-Encoding": "identity"}
+    if bearer_token is not None:
+        headers["Authorization"] = f"Bearer {bearer_token}"
+    return headers
+
+
+def _read_error_body(response: httpx.Response, limit: int) -> bytes:
+    raw = bytearray()
+    for part in response.iter_bytes(chunk_size=65536):
+        if len(raw) + len(part) > limit:
+            break
+        raw.extend(part)
+    return bytes(raw)
+
+
+async def _read_error_body_async(response: httpx.Response, limit: int) -> bytes:
+    raw = bytearray()
+    async for part in response.aiter_bytes(chunk_size=65536):
+        if len(raw) + len(part) > limit:
+            break
+        raw.extend(part)
+    return bytes(raw)
 
 
 async def post_peer_bytes(
@@ -17,28 +82,54 @@ async def post_peer_bytes(
     *,
     limit: int,
     bearer_token: str | None = None,
-    peer_host: str | None = None,
 ) -> bytes:
-    headers = {"Content-Type": "application/json", "Accept-Encoding": "identity"}
-    if bearer_token is not None:
-        headers["Authorization"] = f"Bearer {bearer_token}"
-    if peer_host is not None:
-        headers["X-Meiva-Peer-Host"] = peer_host
     raw = bytearray()
     try:
         async with client.stream(
             "POST",
             url,
             content=payload,
-            headers=headers,
+            headers=peer_headers(bearer_token),
             follow_redirects=False,
         ) as response:
             if response.status_code != 200:
-                raise PeerHTTPStatusError(response.status_code)
-            async for part in response.aiter_raw(chunk_size=65536):
+                body = await _read_error_body_async(response, limit)
+                raise PeerHTTPStatusError(response.status_code, body)
+            async for part in response.aiter_bytes(chunk_size=65536):
                 if len(raw) + len(part) > limit:
                     raise PeerReplyTooLargeError("peer reply exceeds the limit")
                 raw.extend(part)
     except httpx.RequestError as exc:
-        raise ConnectionError("peer exchange failed") from exc
+        raise ConnectionError(str(exc)) from exc
+    return bytes(raw)
+
+
+def post_peer_bytes_sync(
+    client: httpx.Client,
+    url: str | httpx.URL,
+    payload: bytes,
+    *,
+    limit: int,
+    timeout_s: float,
+    bearer_token: str | None = None,
+) -> bytes:
+    raw = bytearray()
+    try:
+        with client.stream(
+            "POST",
+            url,
+            content=payload,
+            headers=peer_headers(bearer_token),
+            timeout=timeout_s,
+            follow_redirects=False,
+        ) as response:
+            if response.status_code != 200:
+                body = _read_error_body(response, limit)
+                raise PeerHTTPStatusError(response.status_code, body)
+            for part in response.iter_bytes(chunk_size=65536):
+                if len(raw) + len(part) > limit:
+                    raise PeerReplyTooLargeError("peer reply exceeds the limit")
+                raw.extend(part)
+    except httpx.RequestError as exc:
+        raise ConnectionError(str(exc)) from exc
     return bytes(raw)

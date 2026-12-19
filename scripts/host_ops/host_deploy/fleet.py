@@ -17,11 +17,12 @@ from pathlib import Path
 
 import httpx
 
-from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.native_process.code_version import first_parent_count
 from base.native_process.loaded_commit import ReleaseRecord
 from services.agent_runner.host_deploy import (
     Clock,
+    DeployPrepareReply,
+    DeployStatusReply,
     Monotonic,
     PeerControllerConfig,
     ReleaseAnnouncement,
@@ -66,9 +67,9 @@ from .fleet_config import (
 _HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 
 BundleStager = Callable[[PeerControllerConfig, Path, str, str, str | None], StagedBundles]
-PrepareFn = Callable[..., dict[str, object]]
-ActivateFn = Callable[..., dict[str, object]]
-StatusFn = Callable[..., dict[str, object]]
+PrepareFn = Callable[..., DeployPrepareReply]
+ActivateFn = Callable[..., DeployStatusReply]
+StatusFn = Callable[..., DeployStatusReply]
 
 
 def default_bundle_stager(
@@ -160,17 +161,10 @@ def _resolve_controller(
     return load_peer_controller(raw)
 
 
-def _str_tuple(raw: object) -> tuple[str, ...]:
-    return tuple(x for x in raw if isinstance(x, str)) if is_object_list(raw) else ()
-
-
-def _seconds(raw: object) -> float | None:
-    return float(raw) if isinstance(raw, int | float) and not isinstance(raw, bool) else None
-
-
-def _target_stages(doc: dict[str, object]) -> list[StageRecord]:
-    raw = doc.get("stages")
-    return [dict(s) for s in raw if is_object_dict(s)] if is_object_list(raw) else []
+def _target_stages(doc: DeployPrepareReply | DeployStatusReply | None) -> list[StageRecord]:
+    if doc is None or doc.stages is None:
+        return []
+    return [dict(stage.model_dump(mode="json")) for stage in doc.stages]
 
 
 def _plan_host(
@@ -208,8 +202,8 @@ class _HostRun:
     def __init__(self, target: FleetHostTarget, peer_host: str, peer_url: str, rec: StageRecorder):
         self.target, self.peer_host, self.peer_url, self.rec = target, peer_host, peer_url, rec
         self.announcement: ReleaseAnnouncement | None = None
-        self.prepared: dict[str, object] = {}
-        self.final: dict[str, object] | None = None
+        self.prepared: DeployPrepareReply | None = None
+        self.final: DeployStatusReply | None = None
         self.error: str | None = None
         self.phase_s: dict[str, float] = {}
 
@@ -300,17 +294,17 @@ def _confirm(run: _HostRun, ctx: _Ctx) -> None:
     _timed(run, "status", ctx, step)
 
 
-def _points_to(doc: dict[str, object], release_id: str) -> bool:
-    current = doc.get("current_target")
-    return isinstance(current, str) and Path(current).name == release_id
+def _points_to(doc: DeployStatusReply, release_id: str) -> bool:
+    current = doc.current_target
+    return current is not None and Path(current).name == release_id
 
 
 def _updated(run: _HostRun, release_id: str) -> bool:
     doc = run.final
     return (
         doc is not None
-        and doc.get("status") == "active"
-        and doc.get("ok") is True
+        and doc.status == "active"
+        and doc.ok is True
         and _points_to(doc, release_id)
     )
 
@@ -570,37 +564,72 @@ def _outcome(run: _HostRun, release_id: str) -> str:
         return "ok"
     if run.final is None:
         return "unreachable or unconfirmed"
-    return "failed" if run.final.get("status") == "failed" else "unconfirmed"
+    return "failed" if run.final.status == "failed" else "unconfirmed"
 
 
-def _target_or_none(doc: dict[str, object], key: str) -> str | None:
-    value = doc.get(key)
-    return value if isinstance(value, str) else None
+def _host_message(doc: DeployStatusReply | None, outcome: str, error: str | None) -> str:
+    message = outcome if doc is None else doc.message or outcome
+    if error is not None:
+        message = f"{message} ({error})" if doc is not None and doc.message else error
+    return message
+
+
+def _doc_timing(doc: DeployStatusReply | None) -> tuple[float | None, float | None]:
+    if doc is None:
+        return None, None
+    return doc.host_downtime_external_s, doc.host_downtime_internal_s
+
+
+def _doc_targets(
+    doc: DeployStatusReply | None,
+) -> tuple[str | None, str | None, str | None]:
+    if doc is None:
+        return None, None, None
+    return doc.current_target, doc.previous_target, doc.failed_service
+
+
+def _doc_services(
+    doc: DeployStatusReply | None,
+) -> tuple[tuple[str, ...], tuple[str, ...], bool]:
+    if doc is None:
+        return (), (), False
+    return (
+        doc.restarted_services or (),
+        doc.skipped_services or (),
+        doc.quiesced is True,
+    )
+
+
+def _prepared_values(prepared: DeployPrepareReply | None) -> tuple[str | None, tuple[str, ...]]:
+    if prepared is None:
+        return None, ()
+    return prepared.bundle_kind, prepared.cache_hits or ()
 
 
 def _host_result(run: _HostRun, *, release_id: str) -> HostRolloutResult:
-    doc = run.final or {}
+    doc = run.final
     stages = [*run.rec.stages(), *_target_stages(run.prepared), *_target_stages(doc)]
     outcome = _outcome(run, release_id)
-    message = str(doc.get("message") or outcome)
-    if run.error is not None:
-        message = f"{message} ({run.error})" if doc.get("message") else run.error
+    restarted, skipped, quiesced = _doc_services(doc)
+    external_s, internal_s = _doc_timing(doc)
+    current, previous, failed = _doc_targets(doc)
+    bundle_kind, cache_hits = _prepared_values(run.prepared)
     return HostRolloutResult(
         run.target.name,
         ok=outcome == "ok",
-        message=message,
-        restarted_services=_str_tuple(doc.get("restarted_services")),
-        skipped_services=_str_tuple(doc.get("skipped_services")),
-        bundle_kind=str(kind) if isinstance(kind := run.prepared.get("bundle_kind"), str) else None,
-        cache_hits=_str_tuple(run.prepared.get("cache_hits")),
-        host_downtime_external_s=_seconds(doc.get("host_downtime_external_s")),
-        host_downtime_internal_s=_seconds(doc.get("host_downtime_internal_s")),
+        message=_host_message(doc, outcome, run.error),
+        restarted_services=restarted,
+        skipped_services=skipped,
+        bundle_kind=bundle_kind,
+        cache_hits=cache_hits,
+        host_downtime_external_s=external_s,
+        host_downtime_internal_s=internal_s,
         stages=tuple(stages),
         timings=summarize_timings(stages),
         outcome=outcome,
         phase_s=dict(run.phase_s),
-        current_target=_target_or_none(doc, "current_target"),
-        previous_target=_target_or_none(doc, "previous_target"),
-        failed_service=_target_or_none(doc, "failed_service"),
-        quiesced=doc.get("quiesced") is True,
+        current_target=current,
+        previous_target=previous,
+        failed_service=failed,
+        quiesced=quiesced,
     )

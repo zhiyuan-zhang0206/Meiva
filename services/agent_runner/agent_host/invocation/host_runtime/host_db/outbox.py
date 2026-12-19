@@ -36,30 +36,6 @@ class OutboxEvent:
             raise TypeError("outbox payload must be a JSON object")
         return parsed
 
-    def to_wire(self) -> dict[str, object]:
-        return {
-            "seq": self.seq,
-            "kind": self.kind,
-            "entity_key": self.entity_key,
-            "payload_json": self.payload_json,
-            "updated_at": self.updated_at,
-        }
-
-    @classmethod
-    def from_wire(cls, raw: Mapping[str, object]) -> OutboxEvent:
-        seq = _req_int(raw, "seq")
-        kind = _req_str(raw, "kind")
-        entity_key = _req_str(raw, "entity_key")
-        payload_json = _req_str(raw, "payload_json")
-        updated_at = _req_str(raw, "updated_at")
-        return cls(
-            seq=seq,
-            kind=kind,
-            entity_key=entity_key,
-            payload_json=payload_json,
-            updated_at=updated_at,
-        )
-
 
 @dataclass(frozen=True, slots=True)
 class PeerSyncCursor:

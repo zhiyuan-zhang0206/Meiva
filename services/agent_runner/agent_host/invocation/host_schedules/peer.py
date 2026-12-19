@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pydantic import ValidationError
 
 from base.cluster.authority.peer_contract.trust import PeerContractError
-from base.host.net.peer_exchange import PeerHTTPStatusError
+from base.host.net.peer_exchange import PeerErrorReply, PeerHTTPStatusError
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 
 from .contracts import (
@@ -16,7 +16,8 @@ from .contracts import (
     HostSchedulePeerRequest,
     HostSchedulesSnapshot,
     RouteAnswer,
-    json_reply,
+    error_reply,
+    validate_peer_reply,
 )
 
 _PEER_REQUEST_LIMIT = 16_384
@@ -58,7 +59,7 @@ class HostSchedulesPeer:
 
     async def forward(self, node: str, request: HostSchedulePeerRequest) -> RouteAnswer:
         if node not in self.endpoints:
-            return json_reply(503, {"error": f"host {node!r} is unreachable"})
+            return error_reply(503, f"host {node!r} is unreachable")
         payload = request.model_dump_json().encode()
         try:
             async with asyncio.timeout(PEER_QUERY_TIMEOUT_S):
@@ -66,22 +67,26 @@ class HostSchedulesPeer:
                     node, HOST_SCHEDULES_PEER_PATH, payload, limit=_PEER_REPLY_LIMIT
                 )
         except PeerHTTPStatusError as exc:
-            if exc.status in {400, 404, 409, 413}:
-                return json_reply(
-                    exc.status, {"error": f"remote schedule request failed ({exc.status})"}
-                )
-            return json_reply(503, {"error": f"host {node!r} is unreachable"})
+            try:
+                _ = PeerErrorReply.model_validate_json(exc.body)
+            except ValueError:
+                return error_reply(503, f"host {node!r} is unreachable")
+            return exc.status, exc.body, JSON_MEDIA
         except (OSError, ValueError, TimeoutError):
-            return json_reply(503, {"error": f"host {node!r} is unreachable"})
-        return 200, raw, JSON_MEDIA
+            return error_reply(503, f"host {node!r} is unreachable")
+        try:
+            body = validate_peer_reply(request.action, raw)
+        except ValueError:
+            return error_reply(503, f"host {node!r} returned an invalid schedule reply")
+        return 200, body, JSON_MEDIA
 
     async def receive(self, raw: bytes) -> RouteAnswer:
         if len(raw) > _PEER_REQUEST_LIMIT:
-            return json_reply(413, {"error": "schedule request exceeds its limit"})
+            return error_reply(413, "schedule request exceeds its limit")
         try:
             request = HostSchedulePeerRequest.model_validate_json(raw)
         except ValidationError:
-            return json_reply(400, {"error": "invalid host schedule peer request"})
+            return error_reply(400, "invalid host schedule peer request")
         if request.target is not None and request.target.host != self.node:
-            return json_reply(400, {"error": "schedule request targets another host"})
+            return error_reply(400, "schedule request targets another host")
         return await self.handle_local(request)

@@ -46,10 +46,16 @@ from services.agent_runner.host_deploy.updater import (
 )
 from services.agent_runner.host_deploy.wire import (
     DEPLOY_ACTIVATE_PATH,
+    DEPLOY_BUNDLE_PATH,
     DEPLOY_PREPARE_PATH,
     DEPLOY_STATUS_PATH,
+    DeployAction,
     DeployActionRequest,
+    DeployActivateReply,
+    DeployErrorReply,
+    DeployPrepareReply,
     DeployPrepareRequest,
+    DeployStatusReply,
     ReleaseAnnouncement,
 )
 
@@ -152,6 +158,17 @@ async def test_peer_deploy_fails_closed_without_deploy_config(
                 bundle_bytes=10,
                 source_node="air",
             )
+            bundle_req = DeployActionRequest(
+                target_node="mini",
+                action="bundle",
+                release_id="rel-v2",
+            )
+            bundle_resp = await client.post(
+                f"http://127.0.0.1:{port}{DEPLOY_BUNDLE_PATH}",
+                content=bundle_req.model_dump_json().encode(),
+            )
+            assert bundle_resp.status_code == 403
+
             prep = DeployPrepareRequest(announcement=ann)
             resp = await client.post(
                 f"http://127.0.0.1:{port}{DEPLOY_PREPARE_PATH}",
@@ -701,3 +718,167 @@ async def test_deploy_activate_succeeds_with_toolchain_symlinked_venv(
     finally:
         server.close()
         await server.wait_closed()
+
+
+def test_deploy_reply_models_are_closed() -> None:
+    prepare = DeployPrepareReply(
+        release_id="rel-v2",
+        status="staged",
+        commit_sha=_COMMIT_V2,
+        message="Staged release rel-v2",
+        bundle_kind="full",
+        cache_hits=("venv",),
+    )
+    assert DeployPrepareReply.model_validate_json(prepare.model_dump_json()) == prepare
+    activate = DeployActivateReply(
+        release_id="rel-v2",
+        deploy_label="io.meiva.deploy.mini.rel-v2",
+        plist_path="/srv/meiva/deploy.plist",
+        message="Scheduled",
+    )
+    assert DeployActivateReply.model_validate_json(activate.model_dump_json()) == activate
+    status = DeployStatusReply(
+        release_id="rel-v2",
+        status="active",
+        current_target="/releases/rel-v2",
+        previous_target=None,
+        message="Activated",
+        updated_at="2026-12-16T12:00:00Z",
+        ok=True,
+    )
+    assert DeployStatusReply.model_validate_json(status.model_dump_json()) == status
+    for model, payload in (
+        (DeployPrepareReply, '{"release_id":"rel-v2"}'),
+        (DeployActivateReply, '{"release_id":"rel-v2","status":"active"}'),
+        (DeployStatusReply, '{"release_id":"rel-v2","extra":1}'),
+        (DeployErrorReply, '{"error":"x","extra":1}'),
+    ):
+        with pytest.raises(ValueError):
+            _ = model.model_validate_json(payload)
+
+
+def _deploy_action(target: str, name: DeployAction, release_id: str = "rel-v2") -> bytes:
+    return (
+        DeployActionRequest(
+            target_node=target,
+            action=name,
+            release_id=release_id,
+        )
+        .model_dump_json()
+        .encode()
+    )
+
+
+@pytest.fixture
+async def deploy_peer_http(tmp_path: Path, unused_tcp_port_factory: Callable[[], int]):
+    now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
+    port = unused_tcp_port_factory()
+    layout, _home, _agent_db, svc, _agents_dir, _supervisor = _setup_activate_fixture(tmp_path, now)
+    (layout.deploy_artifacts_dir / "rel-v2").mkdir(parents=True)
+    _ = (layout.deploy_artifacts_dir / "rel-v2" / "full.bundle").write_bytes(b"bundle")
+    table = build_deploy_route_table(svc)
+    server = await start_daemon_http(
+        host="127.0.0.1",
+        port=port,
+        health_response=lambda: (200, b'{"ok":true}'),
+        extra_routes={("POST", p): h for p, h, _ in table},
+        body_limits={("POST", p): lim for p, _, lim in table},
+    )
+    try:
+        yield port
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+async def test_deploy_peer_http_routes_reject_invalid_requests(
+    deploy_peer_http: int,
+) -> None:
+    port = deploy_peer_http
+    async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
+        await _wait_ready(client, port)
+        base = f"http://127.0.0.1:{port}"
+        for path, expected in (
+            (DEPLOY_BUNDLE_PATH, "invalid deploy-bundle request"),
+            (DEPLOY_PREPARE_PATH, "invalid deploy-prepare request"),
+            (DEPLOY_ACTIVATE_PATH, "invalid deploy-activate request"),
+            (DEPLOY_STATUS_PATH, "invalid deploy-status request"),
+        ):
+            bad = await client.post(f"{base}{path}", content=b"{}")
+            assert (bad.status_code, DeployErrorReply.model_validate_json(bad.content)) == (
+                400,
+                DeployErrorReply(error=expected),
+            )
+        wrong = await client.post(
+            f"{base}{DEPLOY_BUNDLE_PATH}", content=_deploy_action("air", "bundle")
+        )
+        assert wrong.status_code == 403
+        assert DeployErrorReply.model_validate_json(wrong.content).error
+        mismatch = await client.post(
+            f"{base}{DEPLOY_BUNDLE_PATH}", content=_deploy_action("mini", "status")
+        )
+        assert mismatch.status_code == 400
+        missing_bundle = await client.post(
+            f"{base}{DEPLOY_BUNDLE_PATH}", content=_deploy_action("mini", "bundle", "rel-missing")
+        )
+        assert missing_bundle.status_code == 404
+        served = await client.post(
+            f"{base}{DEPLOY_BUNDLE_PATH}", content=_deploy_action("mini", "bundle")
+        )
+        assert (served.status_code, served.content) == (200, b"bundle")
+        missing_status = await client.post(
+            f"{base}{DEPLOY_STATUS_PATH}", content=_deploy_action("mini", "status", "rel-missing")
+        )
+        assert missing_status.status_code == 404
+
+
+async def test_deploy_peer_http_prepare_failure_keeps_release_id(
+    deploy_peer_http: int,
+) -> None:
+    port = deploy_peer_http
+    ann = ReleaseAnnouncement(
+        release_id="rel-missing",
+        commit_sha=_COMMIT_V2,
+        bundle_sha256="a" * 64,
+        bundle_bytes=10,
+        source_node="mini",
+    )
+    async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
+        await _wait_ready(client, port)
+        failed = await client.post(
+            f"http://127.0.0.1:{port}{DEPLOY_PREPARE_PATH}",
+            content=DeployPrepareRequest(announcement=ann).model_dump_json().encode(),
+        )
+        assert failed.status_code == 500
+        assert DeployErrorReply.model_validate_json(failed.content).release_id == "rel-missing"
+
+
+async def test_deploy_peer_http_activate_and_status_reply_models(
+    deploy_peer_http: int,
+) -> None:
+    port = deploy_peer_http
+    base = f"http://127.0.0.1:{port}"
+    async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
+        await _wait_ready(client, port)
+        missing_release = await client.post(
+            f"{base}{DEPLOY_ACTIVATE_PATH}",
+            content=_deploy_action("mini", "activate", "rel-missing"),
+        )
+        assert missing_release.status_code == 409
+        scheduled = await client.post(
+            f"{base}{DEPLOY_ACTIVATE_PATH}", content=_deploy_action("mini", "activate")
+        )
+        assert scheduled.status_code == 200
+        activate_reply = DeployActivateReply.model_validate_json(scheduled.content)
+        assert (activate_reply.release_id, activate_reply.status) == ("rel-v2", "scheduled")
+        duplicate = await client.post(
+            f"{base}{DEPLOY_ACTIVATE_PATH}", content=_deploy_action("mini", "activate")
+        )
+        assert duplicate.status_code == 409
+        status_resp = await client.post(
+            f"{base}{DEPLOY_STATUS_PATH}", content=_deploy_action("mini", "status")
+        )
+        assert status_resp.status_code == 200
+        status_reply = DeployStatusReply.model_validate_json(status_resp.content)
+        assert status_reply.release_id == "rel-v2" and status_reply.status == "scheduled"
+        assert status_reply.deploy_label == activate_reply.deploy_label

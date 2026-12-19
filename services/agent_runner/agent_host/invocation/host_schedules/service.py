@@ -29,6 +29,7 @@ from .contracts import (
     creator_uuid_of,
     dump_runs_json,
     entry_of,
+    error_reply,
     json_reply,
     read_tail_lines,
     run_view_of,
@@ -150,7 +151,7 @@ class HostSchedulesService:
         try:
             names = self._peer_names()
         except (ValueError, NotCurrentHostError, SQLiteError):
-            return json_reply(503, {"error": "host schedules are unavailable"})
+            return error_reply(503, "host schedules are unavailable")
         local_task = self._read_local_entries()
         if self.peer is None or not names:
             local = await local_task
@@ -192,11 +193,11 @@ class HostSchedulesService:
         try:
             names = self._peer_names()
         except (ValueError, NotCurrentHostError, SQLiteError):
-            return json_reply(503, {"error": "host schedules are unavailable"})
+            return error_reply(503, "host schedules are unavailable")
         if target.host not in names:
-            return json_reply(404, {"error": f"unknown schedule host {target.host!r}"})
+            return error_reply(404, f"unknown schedule host {target.host!r}")
         if self.peer is None:
-            return json_reply(503, {"error": f"host {target.host!r} is unreachable"})
+            return error_reply(503, f"host {target.host!r} is unreachable")
         return await self.peer.forward(target.host, request)
 
     async def _read_local_entries(self) -> _Local:
@@ -352,17 +353,17 @@ class HostSchedulesService:
     async def _execute_local_target(self, request: HostSchedulePeerRequest) -> RouteAnswer:
         target = request.target
         if target is None:
-            return json_reply(400, {"error": "schedule target is required"})
+            return error_reply(400, "schedule target is required")
         try:
             return await self._run_target_action(
                 request.action, target, request.limit, request.lines
             )
         except LookupError as exc:
-            return json_reply(404, {"error": str(exc)})
+            return error_reply(404, str(exc))
         except (ScheduleConflictError, ValueError) as exc:
-            return json_reply(409, {"error": str(exc)})
+            return error_reply(409, str(exc))
         except (NotCurrentHostError, SQLiteError, OSError):
-            return json_reply(503, {"error": "local schedule state is unavailable"})
+            return error_reply(503, "local schedule state is unavailable")
 
     async def _run_target_action(
         self, action: HostScheduleAction, target: HostScheduleTarget, limit: int, lines: int
@@ -380,7 +381,7 @@ class HostSchedulesService:
             return json_reply(200, await asyncio.to_thread(self._entry, scope, target.id))
         if action == "delete":
             await asyncio.to_thread(self.engine.delete, scope, target.id)
-            return json_reply(200, ScheduleDeleteReply().model_dump(mode="json"))
+            return json_reply(200, ScheduleDeleteReply())
         if action == "runs":
             return (
                 200,

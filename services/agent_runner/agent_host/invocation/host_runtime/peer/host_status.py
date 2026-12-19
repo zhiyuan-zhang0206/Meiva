@@ -8,6 +8,9 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
 
 from base.agents.inbox.host_write import NotCurrentHostError
 from base.api_contracts.status import (
@@ -18,6 +21,7 @@ from base.api_contracts.status import (
     SubscriptionBalance,
 )
 from base.cluster.authority.peer_contract.trust import PeerContractError
+from base.host.net.peer_exchange import PeerErrorReply
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 
 from ..config import HostConfig
@@ -35,6 +39,17 @@ _PEER_REFRESH_INTERVAL = timedelta(seconds=60)
 _PEER_FAILURE_RETRY_INTERVAL = timedelta(seconds=2)
 
 type _Answer = tuple[int, bytes, str]
+_JSON = "application/json"
+
+
+class HostStatusAck(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    ok: Literal[True] = True
+
+
+def _error(status: int, message: str) -> _Answer:
+    return status, PeerErrorReply(error=message).model_dump_json().encode("utf-8"), _JSON
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,7 +71,10 @@ class HostStatusPeer:
         if node in self.endpoints:
             try:
                 async with asyncio.timeout(_QUERY_TIMEOUT_S):
-                    _ = await self.exchange.post_peer(node, HOST_STATUS_PEER_PATH, b"{}", limit=256)
+                    raw = await self.exchange.post_peer(
+                        node, HOST_STATUS_PEER_PATH, b"{}", limit=256
+                    )
+                _ = HostStatusAck.model_validate_json(raw)
                 state = "responding"
             except (OSError, ValueError):
                 state = "unavailable"
@@ -79,18 +97,18 @@ class HostStatusPeer:
 
     async def receive(self, raw: bytes) -> _Answer:
         if raw != b"{}":
-            return 400, b'{"error":"host status takes no parameters"}', "application/json"
-        return 200, b'{"ok":true}', "application/json"
+            return _error(400, "host status takes no parameters")
+        return 200, HostStatusAck().model_dump_json().encode("utf-8"), _JSON
 
     async def receive_balances(self, raw: bytes) -> _Answer:
         if raw != b"{}":
-            return 400, b'{"error":"subscription balances take no parameters"}', "application/json"
+            return _error(400, "subscription balances take no parameters")
         try:
             entries = await asyncio.to_thread(self.local_balances)
         except OSError:
-            return 503, b'{"error":"subscription balances are unavailable"}', "application/json"
+            return _error(503, "subscription balances are unavailable")
         result = LiveSubscriptionBalances(observed_at=self.clock(), entries=entries)
-        return 200, result.model_dump_json().encode(), "application/json"
+        return 200, result.model_dump_json().encode(), _JSON
 
 
 class _PeerBalanceCache:
@@ -118,9 +136,9 @@ class HostStatusService:
         try:
             peers = await self._collect()
         except (ValueError, NotCurrentHostError, SQLiteError):
-            return 503, b'{"error":"host status is unavailable"}', "application/json"
+            return _error(503, "host status is unavailable")
         result = LiveHostStatus(node=self.node, observed_at=self.clock(), peers=peers)
-        return 200, result.model_dump_json().encode(), "application/json"
+        return 200, result.model_dump_json().encode(), _JSON
 
     async def _collect(self) -> tuple[LiveHostPeerObservation, ...]:
         names = self._peer_names()
@@ -177,8 +195,8 @@ class HostStatusService:
                 names, local, remote, failed=failed, replicated=replicated
             )
         except (ValueError, OSError, NotCurrentHostError, SQLiteError):
-            return 503, b'{"error":"subscription balances are unavailable"}', "application/json"
-        return 200, result.model_dump_json().encode(), "application/json"
+            return _error(503, "subscription balances are unavailable")
+        return 200, result.model_dump_json().encode(), _JSON
 
     def _cached_peers(
         self, names: list[str]

@@ -23,6 +23,11 @@ from base.cluster.authority.peer_contract.trust import PeerContractError, canoni
 from base.daemon.health import RouteHandler
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.host.net.peer_exchange import (
+    PeerErrorReply,
+    PeerHTTPStatusError,
+    PeerNotHomeReply,
+)
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
@@ -97,24 +102,30 @@ _JSON_OBJECT: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValu
 _JSON_CONTENT = "application/json"
 _EXCHANGE_TIMEOUT = 5.0
 _LINEAGE_BATCH = 1_024
-_UNAVAILABLE: JSONAnswer = (
-    503,
-    b'{"error":"user peer unavailable; operation outcome may be unconfirmed"}',
-    _JSON_CONTENT,
-)
-_NOT_FOUND: JSONAnswer = (
-    404,
-    b'{"error":"agent is not hosted on any cluster node"}',
-    _JSON_CONTENT,
-)
-NOT_HOSTED_HERE = "agent is not hosted on this node"
-_NOT_HOME = "not_home"
-_PEER_REFUSED: JSONAnswer = (403, b'{"error":"user peer refused"}', _JSON_CONTENT)
-_PLACEMENT_CHANGED: JSONAnswer = (
-    409,
-    b'{"error":"user placement has changed"}',
-    _JSON_CONTENT,
-)
+
+
+def _error_answer(status: int, message: str) -> JSONAnswer:
+    return (
+        status,
+        PeerErrorReply(error=message).model_dump_json().encode("utf-8"),
+        _JSON_CONTENT,
+    )
+
+
+def _unavailable() -> JSONAnswer:
+    return _error_answer(503, "user peer unavailable; operation outcome may be unconfirmed")
+
+
+def _not_found() -> JSONAnswer:
+    return _error_answer(404, "agent is not hosted on any cluster node")
+
+
+def _peer_refused() -> JSONAnswer:
+    return _error_answer(403, "user peer refused")
+
+
+def _placement_changed() -> JSONAnswer:
+    return _error_answer(409, "user placement has changed")
 
 
 class UserReplyVerificationError(PeerContractError):
@@ -251,15 +262,15 @@ class UserRelay:
         try:
             call = ScopedUserCall.model_validate_json(raw)
             if call.values.get("agent") != str(call.agent):
-                return 400, b'{"error":"user request targets a different Agent"}', _JSON_CONTENT
+                return _error_answer(400, "user request targets a different Agent")
         except ValueError:
-            return 400, b'{"error":"invalid user request"}', _JSON_CONTENT
+            return _error_answer(400, "invalid user request")
         raw_values = canonical_json(dict[str, object](call.values))
         answer = await self.forward(call.action, call.agent, raw_values)
         if answer is not None:
             return answer
         if not self._hosted_here(call.agent):
-            return _NOT_FOUND
+            return _not_found()
         return await self._apply_here(call.action, call.agent, raw_values)
 
     async def _apply_here(self, action: UserAction, agent: UUID, raw: bytes) -> JSONAnswer:
@@ -268,11 +279,11 @@ class UserRelay:
             lambda: list(self.writes.read_roster_placements((agent,)))
         )
         if not any(p.host_node == local for p in placements):
-            return _PLACEMENT_CHANGED
+            return _placement_changed()
         try:
             return await self.apply(action, agent, raw, self._local_scope())
         except NotCurrentHostError:
-            return _PLACEMENT_CHANGED
+            return _placement_changed()
 
     async def forward(
         self,
@@ -288,11 +299,13 @@ class UserRelay:
         except NotCurrentHostError:
             if action == "workspace_files":
                 return 409, b'{"code":"file_generation_changed"}', _JSON_CONTENT
-            return _UNAVAILABLE
+            return _unavailable()
+        except PeerHTTPStatusError as exc:
+            return _peer_refusal(exc, action)
         except UserReplyVerificationError:
-            return _PEER_REFUSED if action == "workspace_files" else _UNAVAILABLE
+            return _peer_refused() if action == "workspace_files" else _unavailable()
         except (OSError, SQLiteError, ValueError):
-            return _UNAVAILABLE
+            return _unavailable()
 
     async def _forward_remote(
         self,
@@ -312,7 +325,7 @@ class UserRelay:
             route = self._route(agent)
             refreshed = True
         if route is None:
-            return _UNAVAILABLE if unreachable else None
+            return _unavailable() if unreachable else None
         values = _JSON_OBJECT.validate_json(raw)
         answer = await self._remote(route, action, values)
         if _stale_route(answer) and agent in directory.homes and not refreshed:
@@ -328,7 +341,7 @@ class UserRelay:
         try:
             focus = _roster_focus(raw)
         except ValueError:
-            return 400, b'{"error":"user live roster takes only a focus"}', _JSON_CONTENT
+            return _error_answer(400, "user live roster takes only a focus")
         try:
             routes = self._listed(await self._local_routes(), focus)
             remote, failed = await self._peer_rosters(focus)
@@ -344,7 +357,7 @@ class UserRelay:
                 peer_nodes=self.peer_nodes,
             )
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            return _UNAVAILABLE
+            return _unavailable()
         parents = await self._roster_parents(current, local_children)
         agents = visible_roster(current, local_children, focus=focus, parent_links=parents)
         roster = AgentRosterPage[dict[str, object]](
@@ -406,39 +419,39 @@ class UserRelay:
 
     async def receive_lineage(self, raw: bytes) -> JSONAnswer:
         if len(raw) > MAX_USER_REQUEST:
-            return _PEER_REFUSED
+            return _peer_refused()
         try:
             request = PeerLineageRequest.model_validate_json(raw)
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            return _PEER_REFUSED
+            return _peer_refused()
         if request.ingress == self._this_host or not self._is_known_host(request.ingress):
-            return _PEER_REFUSED
+            return _peer_refused()
         links = lineage_links(request.agents, self._local_parent_links())
         body = PeerLineageReply(parents=links).wire()
-        return (200, body, _JSON_CONTENT) if len(body) <= MAX_USER_REPLY else _UNAVAILABLE
+        return (200, body, _JSON_CONTENT) if len(body) <= MAX_USER_REPLY else _unavailable()
 
     async def receive_notifications(self, raw: bytes) -> JSONAnswer:
         if len(raw) > MAX_USER_REQUEST:
-            return _PEER_REFUSED
+            return _peer_refused()
         try:
             request = PeerNotificationsRequest.model_validate_json(raw)
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            return _PEER_REFUSED
+            return _peer_refused()
         if not self._trusted_ingress(request.ingress):
-            return _PEER_REFUSED
+            return _peer_refused()
         local = self.local_notifications
         if local is None:
-            return _UNAVAILABLE
+            return _unavailable()
         try:
             snapshot = await local()
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            return _UNAVAILABLE
+            return _unavailable()
         reply = PeerNotificationsReply(
             node=self._this_host,
             notifications=snapshot.notifications,
         ).wire()
         if len(reply) > MAX_USER_REPLY:
-            return _UNAVAILABLE
+            return _unavailable()
         return 200, reply, _JSON_CONTENT
 
     async def peer_notifications(self) -> PeerNotificationRead:
@@ -593,7 +606,7 @@ class UserRelay:
 
     async def receive_agents(self, raw: bytes) -> JSONAnswer:
         if await self._member(raw) is None or self.agent_rows is None:
-            return _PEER_REFUSED
+            return _peer_refused()
         try:
             rows = await self.agent_rows()
         except (NotCurrentHostError, OSError, SQLiteError, ValueError) as error:
@@ -630,11 +643,11 @@ class UserRelay:
 
     async def receive_directory(self, raw: bytes) -> JSONAnswer:
         if await self._member(raw) is None:
-            return _PEER_REFUSED
+            return _peer_refused()
         try:
             routes = await self._local_routes()
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            return _UNAVAILABLE
+            return _unavailable()
         reply = PeerDirectoryReply(
             node=self._this_host,
             agents=tuple(PeerHostedAgent(agent=r.agent) for r in routes),
@@ -644,17 +657,17 @@ class UserRelay:
     async def receive_roster(self, raw: bytes) -> JSONAnswer:
         request = await self._member(raw)
         if request is None:
-            return _PEER_REFUSED
+            return _peer_refused()
         try:
             routes = self._listed(await self._local_routes(), request.focus)
             rows = await asyncio.gather(*(self._peer_row(route) for route in routes))
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            return _UNAVAILABLE
+            return _unavailable()
         reply = PeerRosterReply[LiveUserAgent](
             node=self._this_host, agents=tuple(row for row in rows if row is not None)
         ).wire()
         if len(reply) > MAX_USER_REPLY:
-            return _UNAVAILABLE
+            return _unavailable()
         return 200, reply, _JSON_CONTENT
 
     async def _peer_row(self, route: AgentRoute) -> LiveUserAgent | None:
@@ -674,11 +687,11 @@ class UserRelay:
         try:
             call = PeerUserRequest.model_validate_json(raw)
             if len(raw) > _action_request_limit(call.action):
-                return 413, b'{"error":"user relay request exceeds its limit"}', _JSON_CONTENT
+                return _error_answer(413, "user relay request exceeds its limit")
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            return _PEER_REFUSED
+            return _peer_refused()
         if call.ingress == local or not self._is_known_host(call.ingress):
-            return _PEER_REFUSED
+            return _peer_refused()
         try:
             target = await asyncio.to_thread(self.writes.read_route_snapshot, call.agent)
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
@@ -695,29 +708,39 @@ class UserRelay:
             values = _JSON_OBJECT.validate_json(body)
             response = UserReply.model_validate({"status": status, "values": values}).wire()
         except ValueError:
-            return _UNAVAILABLE
+            return _unavailable()
         if len(response) > MAX_USER_REPLY:
-            return _UNAVAILABLE
+            return _unavailable()
         return 200, response, _JSON_CONTENT
 
 
 # meiva:note
 # The peer's answer says the directory's route was stale and nothing was applied: the peer is not
-# the Agent's host (`not_home`; an older peer says only `NOT_HOSTED_HERE`). It refuses before it
-# applies the action, so the relay refreshes the directory and asks once more.
+# the Agent's host (`not_home`). It refuses before it applies the action, so the relay refreshes the
+# directory and asks once more.
 def _stale_route(answer: UserReply) -> bool:
-    return answer.status == 404 and (
-        answer.values.get("code") == _NOT_HOME or answer.values.get("error") == NOT_HOSTED_HERE
-    )
+    if answer.status != 404:
+        return False
+    try:
+        _ = PeerNotHomeReply.model_validate(answer.values)
+    except ValidationError:
+        return False
+    return True
 
 
-def _not_home(host_node: str | None) -> JSONAnswer:
-    values: dict[str, JsonValue] = {
-        "error": NOT_HOSTED_HERE,
-        "code": _NOT_HOME,
-        "host_node": host_node,
-    }
+def _not_home(host_name: str | None) -> JSONAnswer:
+    values = PeerNotHomeReply(host_node=host_name).model_dump(mode="json")
     return 200, UserReply(status=404, values=values).wire(), _JSON_CONTENT
+
+
+def _peer_refusal(exc: PeerHTTPStatusError, action: UserAction) -> JSONAnswer:
+    if exc.body:
+        try:
+            values = _JSON_OBJECT.validate_json(exc.body)
+        except ValueError:
+            return _unavailable()
+        return exc.status, canonical_json(dict[str, object](values)), _JSON_CONTENT
+    return _peer_refused() if action == "workspace_files" else _unavailable()
 
 
 def _roster_focus(raw: bytes) -> RosterFocus | None:
@@ -814,7 +837,7 @@ _RELAY_LOG = logging.getLogger(__name__)
 def _agents_failed(reason: str) -> JSONAnswer:
     """A peer's agent listing failed: logged here, and its reason returned to the asking host."""
     _RELAY_LOG.error("User peer agent listing failed: %s", reason)
-    return 500, canonical_json({"error": reason[:2048]}), _JSON_CONTENT
+    return _error_answer(500, reason[:2048])
 
 
 def notify_inserted_user_send(

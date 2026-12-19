@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-import json
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 DEPLOY_BUNDLE_PATH = "/host-local/deploy-bundle"
 DEPLOY_PREPARE_PATH = "/host-local/deploy-prepare"
 DEPLOY_ACTIVATE_PATH = "/host-local/deploy-activate"
 DEPLOY_STATUS_PATH = "/host-local/deploy-status"
+MAX_DEPLOY_REPLY_BYTES = 1 << 20
 
 type DeployAction = Literal["bundle", "activate", "status"]
 
@@ -27,6 +27,31 @@ class DeployWireError(ValueError):
 
 class _StrictWire(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+
+class _ReplyWire(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class DeployStageRecord(_ReplyWire):
+    leg: str
+    name: str
+    started_at: str
+    ended_at: str
+    duration_s: float
+    status: str
+    meta: dict[str, JsonValue]
+
+
+class DeployPruneRecord(_ReplyWire):
+    status: str
+    prune_s: float | None = None
+    removed: dict[str, list[str]]
+
+
+class DeployErrorReply(_ReplyWire):
+    error: str
+    release_id: ReleaseIdStr | None = None
 
 
 class ReleaseAnnouncement(_StrictWire):
@@ -77,6 +102,53 @@ class DeployActionRequest(_StrictWire):
         return self
 
 
+class DeployPrepareReply(_ReplyWire):
+    release_id: ReleaseIdStr
+    status: str
+    commit_sha: GitSha
+    message: str
+    stages: tuple[DeployStageRecord, ...] | None = None
+    timings: dict[str, float] | None = None
+    cache_hits: tuple[str, ...] | None = None
+    bundle_kind: Literal["full", "delta"] | None = None
+
+
+class DeployActivateReply(_StrictWire):
+    release_id: ReleaseIdStr
+    status: Literal["scheduled"] = "scheduled"
+    deploy_label: str
+    plist_path: str
+    message: str
+
+
+class DeployStatusReply(_ReplyWire):
+    release_id: ReleaseIdStr
+    status: str
+    current_target: str | None
+    previous_target: str | None
+    message: str
+    updated_at: str
+    commit_sha: str | None = None
+    ok: bool | None = None
+    deploy_label: str | None = None
+    bundle_kind: Literal["full", "delta"] | None = None
+    cache_hits: tuple[str, ...] | None = None
+    skipped_components: tuple[str, ...] | None = None
+    web_unchanged: bool | None = None
+    stages: tuple[DeployStageRecord, ...] | None = None
+    timings: dict[str, float] | None = None
+    prune: DeployPruneRecord | None = None
+    prune_pending: bool | None = None
+    restarted_services: tuple[str, ...] | None = None
+    skipped_services: tuple[str, ...] | None = None
+    failed_service: str | None = None
+    quiesced: bool | None = None
+    host_downtime_external_s: float | None = None
+    host_downtime_internal_s: float | None = None
+    changed_paths_count: int | None = None
+    host_plist_reloaded: bool | None = None
+
+
 def verify_deploy_action(
     request: DeployActionRequest,
     *,
@@ -90,8 +162,9 @@ def verify_deploy_action(
     return request
 
 
-def json_error(message: str, *, extra: dict[str, object] | None = None) -> bytes:
-    body: dict[str, object] = {"error": message}
-    if extra:
-        body.update(extra)
-    return json.dumps(body, separators=(",", ":")).encode("utf-8")
+def deploy_error(message: str, *, release_id: str | None = None) -> bytes:
+    return (
+        DeployErrorReply(error=message, release_id=release_id)
+        .model_dump_json(exclude_none=True)
+        .encode("utf-8")
+    )

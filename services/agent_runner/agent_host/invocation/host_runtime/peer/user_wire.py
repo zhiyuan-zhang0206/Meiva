@@ -1,4 +1,4 @@
-from typing import Annotated, Literal, Self
+from typing import Annotated, Self
 from uuid import UUID
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue, model_validator
@@ -26,8 +26,11 @@ USER_ROSTER_PATH = "/host-local/user-peer-roster"
 USER_LINEAGE_PATH = "/host-local/user-peer-lineage"
 USER_AGENTS_PATH = "/host-local/user-peer-agents"
 USER_NOTIFICATIONS_PATH = "/host-local/user-peer-notifications"
+USER_WORKERS_PEER_PATH = "/host-local/user-workers"
 MAX_USER_REQUEST = 64 << 10
 MAX_USER_REPLY = 8 << 20
+USER_WORKERS_REQUEST_LIMIT = 64 << 10
+USER_WORKERS_REPLY_LIMIT = 1 << 20
 
 __all__ = [
     "MAX_USER_REPLY",
@@ -38,6 +41,9 @@ __all__ = [
     "USER_NOTIFICATIONS_PATH",
     "USER_PEER_PATH",
     "USER_ROSTER_PATH",
+    "USER_WORKERS_PEER_PATH",
+    "USER_WORKERS_REPLY_LIMIT",
+    "USER_WORKERS_REQUEST_LIMIT",
     "ActiveSchedule",
     "Digest",
     "LiveHostModel",
@@ -61,12 +67,14 @@ __all__ = [
     "ScopedUserCall",
     "UserAction",
     "UserReply",
+    "UserWorkersReply",
+    "UserWorkersRequest",
     "WorkerObservation",
     "live_operations",
 ]
 
 type Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
-type ReplyStatus = Literal[200, 400, 404, 409, 503]
+type ReplyStatus = Annotated[int, Field(ge=200, le=599)]
 type HostID = NodeID
 
 
@@ -89,6 +97,14 @@ class PeerUserRequest(_Wire):
 class UserReply(_Wire):
     status: ReplyStatus
     values: dict[str, JsonValue]
+
+
+class UserWorkersRequest(_Wire):
+    roots: tuple[UUID7, ...]
+
+
+class UserWorkersReply(_Wire):
+    workers: tuple[WorkerObservation, ...]
 
 
 class RosterFocus(_Wire):

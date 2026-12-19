@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from hashlib import sha256
 from pathlib import Path
 from typing import Literal
@@ -34,7 +33,13 @@ from base.api_contracts.web.schedules import (
 from base.api_contracts.web.schedules import (
     HostScheduleTarget as HostScheduleTarget,
 )
-from base.api_contracts.web.schedules import ScheduleRunView, schedule_key
+from base.api_contracts.web.schedules import (
+    ScheduleDeleteReply,
+    ScheduleLogsView,
+    ScheduleRunView,
+    schedule_key,
+)
+from base.host.net.peer_exchange import PeerErrorReply
 
 from .plan import RunState
 from .store import RunRow, ScheduleRow
@@ -69,10 +74,28 @@ class HostSchedulePeerRequest(BaseModel):
         return self
 
 
-def json_reply(status: int, payload: object) -> RouteAnswer:
-    if isinstance(payload, BaseModel):
-        return status, payload.model_dump_json().encode(), JSON_MEDIA
-    return status, json.dumps(payload).encode(), JSON_MEDIA
+def json_reply(status: int, payload: BaseModel) -> RouteAnswer:
+    return status, payload.model_dump_json().encode(), JSON_MEDIA
+
+
+def error_reply(status: int, message: str) -> RouteAnswer:
+    return status, PeerErrorReply(error=message).model_dump_json().encode(), JSON_MEDIA
+
+
+def validate_peer_reply(action: HostScheduleAction, raw: bytes) -> bytes:
+    """Validate one remote reply against the action's owner model; returns the original bytes."""
+    match action:
+        case "list":
+            _ = HostSchedulesSnapshot.model_validate_json(raw)
+        case "get" | "start" | "stop" | "run_now":
+            _ = HostScheduleEntry.model_validate_json(raw)
+        case "delete":
+            _ = ScheduleDeleteReply.model_validate_json(raw)
+        case "runs":
+            _ = _RUNS_ADAPTER.validate_json(raw)
+        case "logs":
+            _ = ScheduleLogsView.model_validate_json(raw)
+    return raw
 
 
 def dump_runs_json(runs: tuple[ScheduleRunView, ...]) -> bytes:

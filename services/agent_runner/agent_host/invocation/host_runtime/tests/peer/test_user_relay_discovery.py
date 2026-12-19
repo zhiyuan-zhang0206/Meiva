@@ -3,7 +3,7 @@
 import hashlib
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
@@ -20,6 +20,8 @@ from base.api_contracts.user_delivery import StepItemIn
 from base.cluster.authority.peer_contract.tests.ids import CLUSTER
 from base.cluster.authority.peer_contract.trust import canonical_json
 from base.cluster.authority.tests.hosting_fixture import record_host, record_local
+from base.host.net.peer_exchange import PeerErrorReply, PeerNotHomeReply
+from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentHome
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
@@ -30,13 +32,15 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.user_activity
     UserActivity,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.user_relay import (
-    NOT_HOSTED_HERE,
     UserRelay,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.user_wire import (
     USER_DIRECTORY_PATH,
     USER_PEER_PATH,
     USER_ROSTER_PATH,
+    PeerDirectoryReply,
+    PeerHostedAgent,
+    UserReply,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.routes import (
     LocalRoutes,
@@ -262,6 +266,115 @@ async def test_host_refuses_non_members_and_answers_only_for_its_own_agents(
             200,
             {
                 "status": 404,
-                "values": {"error": NOT_HOSTED_HERE, "code": "not_home", "host_node": "laptop-air"},
+                "values": {"code": "not_home", "host_node": "laptop-air"},
             },
         )
+
+
+async def test_user_peer_preserves_every_wrapped_handler_status(tmp_path: Path) -> None:
+    host = _node(tmp_path / "mini", "mini")
+    (tmp_path / "mini" / str(_SPAWNED)).mkdir()
+    host.activate(_SPAWNED)
+    record_local(host.node.host_db, host.node.local_node, _SPAWNED)
+    routes = _routes(host, {_SPAWNED: Harness.CLAUDE_CODE})
+    base_relay = _relay(host, routes, [_SPAWNED], None)
+    call = canonical_json(
+        {"ingress": "air", "agent": str(_SPAWNED), "action": "steps", "values": {}}
+    )
+    for handler_status in (200, 400, 403, 404, 409, 413, 500, 503):
+
+        async def apply(
+            _action: object,
+            _agent: object,
+            _raw: bytes,
+            _authorize: object,
+            status: int = handler_status,
+        ) -> tuple[int, bytes, str]:
+            return status, canonical_json({"handler_status": status}), "application/json"
+
+        relay = replace(base_relay, apply=apply)  # type: ignore[arg-type]
+        status, body, _ = await relay.receive(call)
+        assert status == 200
+        assert _JSON.validate_json(body) == {
+            "status": handler_status,
+            "values": {"handler_status": handler_status},
+        }
+
+
+@dataclass
+class _Scenario:
+    kind: str = ""
+    peer_calls: int = 0
+
+
+async def test_user_relay_forward_preserves_statuses_and_only_new_not_home_refreshes(
+    tmp_path: Path,
+) -> None:
+    writes = _node(tmp_path / "air", "air")
+    routes = _routes(writes, {})
+    scenario = _Scenario()
+    directory_requests = 0
+    peer_requests = 0
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal directory_requests, peer_requests
+        if request.url.path == USER_DIRECTORY_PATH:
+            directory_requests += 1
+            reply = PeerDirectoryReply(node="mini", agents=(PeerHostedAgent(agent=_SPAWNED),))
+            return httpx.Response(200, stream=httpx.ByteStream(reply.wire()))
+        assert request.url.path == USER_PEER_PATH
+        peer_requests += 1
+        scenario.peer_calls += 1
+        kind = scenario.kind
+        if kind == "wrapped":
+            reply = UserReply(status=413, values={"error": "too big"})
+            return httpx.Response(200, stream=httpx.ByteStream(reply.wire()))
+        if kind == "http":
+            body = PeerErrorReply(error="peer too big").model_dump_json().encode()
+            return httpx.Response(413, stream=httpx.ByteStream(body))
+        if kind == "old_not_home":
+            reply = UserReply(status=404, values={"error": "agent is not hosted on this node"})
+            return httpx.Response(200, stream=httpx.ByteStream(reply.wire()))
+        if kind == "new_not_home":
+            if scenario.peer_calls == 1:
+                reply = UserReply(
+                    status=404,
+                    values=PeerNotHomeReply(host_node="mini").model_dump(mode="json"),
+                )
+            else:
+                reply = UserReply(status=200, values={"ok": True})
+            return httpx.Response(200, stream=httpx.ByteStream(reply.wire()))
+        raise AssertionError(f"unexpected scenario {kind!r}")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        exchange = AgentMessagePeerExchange(client, lambda _node: httpx.URL("http://mini.ts.net"))
+
+        def fresh_relay(*, cached: bool = False) -> UserRelay:
+            relay = _relay(writes, routes, [], exchange, frozenset({"mini"}))
+            assert relay.directory is not None
+            if cached:
+                relay.directory.homes[_SPAWNED] = AgentHome("mini")
+            return relay
+
+        async def run(kind: str, *, cached: bool) -> tuple[int, dict[str, object], int, int]:
+            scenario.kind, scenario.peer_calls = kind, 0
+            directory_before, peer_before = directory_requests, peer_requests
+            answer = await fresh_relay(cached=cached).forward("steps", _SPAWNED, b"{}")
+            assert answer is not None
+            status, body, _ = answer
+            return (
+                status,
+                _JSON.validate_json(body),
+                directory_requests - directory_before,
+                peer_requests - peer_before,
+            )
+
+        assert await run("wrapped", cached=False) == (413, {"error": "too big"}, 1, 1)
+        assert await run("http", cached=False) == (413, {"error": "peer too big"}, 1, 1)
+        assert await run("old_not_home", cached=True) == (
+            404,
+            {"error": "agent is not hosted on this node"},
+            0,
+            1,
+        )
+        assert await run("new_not_home", cached=True) == (200, {"ok": True}, 1, 2)
