@@ -65,6 +65,14 @@ command) and the compact button (the framework's automatic compaction) coexist:
 typing `/compact` is unambiguously the Command; the button is a separate
 control. There is no name to resolve — the surface disambiguates.
 
+For an external harness, the host executes the exact operator `/compact`
+composer command through the resident session's own compaction operation
+instead of expanding the native prompt. The message remains a queued chat row,
+so while a turn runs it waits for the next turn like any queue row rather than
+steering; its settlement reports success or the compaction failure's detail to
+the operator. `meiva.self.compact(summary)` remains the native Meiva mechanism
+and refuses external callers with a pointer to `/compact`.
+
 If typed ergonomics for control ops are ever wanted, that is a **separate
 palette** (its own prefix or menu), kept out of the message-command `/`
 namespace — not a special case inside it.

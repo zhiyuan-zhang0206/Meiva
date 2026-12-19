@@ -94,7 +94,11 @@ def setting_values() -> SettingValues:
 # meiva:note
 # A `(domain, field)` reader returning the owning default, with optional `domain__field=value`
 # overrides for one test.
+# meiva:link tests/docs/test-fixtures/history-dump-isolation.md
 def defaults(**changes: Any) -> Callable[[str, str], Any]:
+    # The suite isolates two production defaults: history dumping stays off and a normal
+    # execution times out at 60s so timeout tests stay short. Production owns the defaults.
+    suite: dict[str, object] = {"history_dump_enabled": False, "exec_timeout_seconds": 60.0}
     explicit: dict[str, object] = {}
     for key, value in changes.items():
         domain, _, field = key.partition("__")
@@ -110,6 +114,8 @@ def defaults(**changes: Any) -> Callable[[str, str], Any]:
     def read(domain: str, field: str) -> Any:
         if field in explicit:
             return explicit[field]
+        if field in suite:
+            return suite[field]
         return agent_default_reader(domain, field)
 
     return read

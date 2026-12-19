@@ -12,15 +12,13 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, JsonValue
 
 from base.agents.incarnation.identity import parse_agent_uuid
-from base.api_contracts.agent_contract import Harness, harness_capabilities
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.web.commands import CommandItem
 from base.host.env.agent_slices import agent_default_reader
 from base.packages.composer_commands import CommandCatalog
-from base.packages.skills.names import match_key
 from base.packages.skills.tree import Skill
 from meiva import skills as meiva_skills
 
-_HARNESS_FORBIDDEN_COMMANDS = frozenset({"compact"})
 type JSONAnswer = tuple[int, bytes, str]
 type SkillLoader = Callable[[Path, Mapping[str, str]], Sequence[Skill]]
 type CommandsForward = Callable[[Literal["commands"], UUID, bytes], Awaitable[JSONAnswer | None]]
@@ -50,15 +48,12 @@ def list_host_commands(
     *,
     home: Path,
     environ: Mapping[str, str],
-    allow_compact: bool = True,
     load_skills: SkillLoader = _default_load_skills,
 ) -> list[CommandItem]:
     skills_fn = partial(load_skills, home, environ)
     catalog = CommandCatalog.system(skills=skills_fn, home=home, read_field=agent_default_reader)
     items: list[CommandItem] = []
     for cmd in catalog.discover():
-        if not allow_compact and match_key(cmd["name"]) in _HARNESS_FORBIDDEN_COMMANDS:
-            continue
         items.append(
             CommandItem(
                 name=cmd["name"],
@@ -75,21 +70,19 @@ class HostCommands:
     environ: Mapping[str, str]
     load_skills: SkillLoader = _default_load_skills
 
-    def list_items(self, *, allow_compact: bool = True) -> list[CommandItem]:
+    def list_items(self) -> list[CommandItem]:
         return list_host_commands(
             home=self.home,
             environ=self.environ,
-            allow_compact=allow_compact,
             load_skills=self.load_skills,
         )
 
     def for_agent(self, *, harness: Harness | None) -> list[CommandItem]:
-        return self.list_items(
-            allow_compact=harness is not None and harness_capabilities(harness).can_compact
-        )
+        _ = harness
+        return self.list_items()
 
-    def response(self, *, allow_compact: bool = True) -> JSONAnswer:
-        items = self.list_items(allow_compact=allow_compact)
+    def response(self) -> JSONAnswer:
+        items = self.list_items()
         return _json(200, {"commands": [item.model_dump(mode="json") for item in items]})
 
     def agent_response(self, *, harness: Harness | None) -> JSONAnswer:
@@ -97,10 +90,10 @@ class HostCommands:
         return _json(200, {"commands": [item.model_dump(mode="json") for item in items]})
 
 
-async def _local_response(commands: HostCommands | None, *, allow_compact: bool) -> JSONAnswer:
+async def _local_response(commands: HostCommands | None) -> JSONAnswer:
     if commands is None:
         return _json(200, {"commands": []})
-    return await asyncio.to_thread(commands.response, allow_compact=allow_compact)
+    return await asyncio.to_thread(commands.response)
 
 
 async def read_host_commands(
@@ -114,10 +107,10 @@ async def read_host_commands(
 ) -> JSONAnswer:
     query = _CommandsQuery.model_validate_json(body)
     if query.agent is None:
-        return await _local_response(commands, allow_compact=True)
+        return await _local_response(commands)
     agent = parse_agent_uuid(query.agent)
     if resolve_external is not None and await asyncio.to_thread(resolve_external, str(agent)):
-        return await _local_response(commands, allow_compact=False)
+        return await _local_response(commands)
     if operator is not None:
         result = await operator("commands", agent, body)
         if result is not None:
@@ -166,7 +159,7 @@ def wrap_scoped_commands(
         if resolve_external is not None and await asyncio.to_thread(
             resolve_external, str(call.agent)
         ):
-            return await _local_response(commands, allow_compact=False)
+            return await _local_response(commands)
         result = await base(body)
         if result[0] == 503 and commands is not None:
             return await asyncio.to_thread(commands.agent_response, harness=agents.get(call.agent))

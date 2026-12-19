@@ -14,7 +14,7 @@ import psutil
 
 from base.agents.inbox.host_write import NotCurrentHostError
 from base.api_contracts.agent_contract import Harness
-from base.lm.harness import HarnessInput
+from base.lm.harness import ContextUsage, HarnessCompactError, HarnessInput
 from base.lm.harness.base_session import SessionClock
 from base.lm.harness.delivery import InputPreparation
 from base.lm.harness.session import BackgroundItem
@@ -34,7 +34,10 @@ from services.agent_runner.agent_host.invocation.provider.codex_resident import 
     HostCodexResident,
     OpenCodexSession,
 )
-from services.agent_runner.agent_host.invocation.provider.context_window import WindowRequest
+from services.agent_runner.agent_host.invocation.provider.context_window import (
+    ContextUsageStore,
+    WindowRequest,
+)
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
     HostHarnessOutcome,
@@ -108,6 +111,7 @@ class HostResidents:
         record_writer: Callable[[UUID, int | None], None] | None = None,
         open_codex: OpenCodexSession = open_host_codex_session,
         prices: PriceBook | None = None,
+        context_usage: ContextUsageStore | None = None,
     ) -> None:
         self._writes, self._clock = writes, clock
         # Prices the model calls of a turn the CLI ran by itself.
@@ -126,6 +130,7 @@ class HostResidents:
         self._stopped: dict[UUID, tuple[str, ...]] = {}
         self._tasks: asyncio.TaskGroup | None = None
         self._closes: asyncio.TaskGroup | None = None
+        self._context_usage = context_usage or ContextUsageStore()
         self.on_cli_turn: CliTurnObserver | None = None
 
     def bind(self, tasks: asyncio.TaskGroup | None) -> None:
@@ -221,6 +226,25 @@ class HostResidents:
         """Take the background work a stop ended under the agent's turn, for that turn's note."""
         return self._stopped.pop(agent, ())
 
+    def context_usage(self, agent: UUID) -> ContextUsage | None:
+        return self._context_usage.get(agent)
+
+    async def compact(
+        self,
+        agent: UUID,
+        config: HostHarnessConfig,
+        input: HarnessInput,
+        resume: str | None,
+        *,
+        draft: VisibleDraft | None,
+    ) -> str:
+        opened = await self._resident(agent, config, input, resume, draft)
+        if isinstance(opened, HostHarnessOutcome):
+            raise HarnessCompactError(opened.detail or RESIDENT_UNAVAILABLE)
+        if self._record_writer is not None:
+            await asyncio.to_thread(self._record_writer, agent, opened.pid)
+        return await opened.compact()
+
     def interrupt(self, agent: UUID) -> bool:
         """End the agent's foreground turn in band and keep its CLI; False when none can take it."""
         resident = self._live.get(agent)
@@ -288,6 +312,7 @@ class HostResidents:
         draft: VisibleDraft | None,
     ) -> Resident | HostHarnessOutcome:
         ended = partial(self._retire_soon, agent)
+        on_context_usage = partial(self._context_usage.record, agent)
         live_reply = draft is not None
         if config.harness is Harness.CODEX:
             return HostCodexResident(
@@ -296,6 +321,7 @@ class HostResidents:
                 identity=identity,
                 provider_home=config.provider_home,
                 ended=ended,
+                on_context_usage=on_context_usage,
             )
         if config.harness is not Harness.CLAUDE_CODE:
             raise ValueError(f"No resident CLI for harness {config.harness}")
@@ -308,6 +334,7 @@ class HostResidents:
             live_reply=live_reply,
             report=partial(self._report, agent, config),
             ended=ended,
+            on_context_usage=on_context_usage,
         )
 
     async def _report(
