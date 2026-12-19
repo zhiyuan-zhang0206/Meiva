@@ -1,4 +1,5 @@
 exports = ["configuration.py"]
 
 [uses]
+"test_lifecycle.py" = ["_lifecycle_child.py"]
 "test_port_lease.py" = ["_lease_child.py", "_lease_root_child.py"]

@@ -7,7 +7,7 @@ exports = ["agents", "api_contracts", "clock", "cluster", "daemon", "db", "host"
 "cluster" = ["api_contracts", "db", "host", "log", "native_process", "paths"]
 "daemon" = ["clock", "cluster", "host", "log", "native_process", "paths"]
 "db" = ["host"]
-"host" = ["log", "native_process", "paths"]
+"host" = ["clock", "log", "native_process", "paths"]
 "lm" = ["api_contracts", "clock", "host", "log", "native_process", "telemetry"]
 
 "log" = ["paths"]

@@ -1,0 +1,460 @@
+# meiva:note
+# The small effect helpers that execute the pure process-lifecycle plans from
+# `base/host/env/process_lifecycle.py`: bounded one-shot commands whose timeout bounds the whole
+# tree, signal/target stop helpers (grace -> SIGKILL -> bounded wait/reap), per-kind fd-limit
+# application, and the host-death pipe watch. Protocol/SDK/pty/exec-domain drivers stay in their
+# adapters and consume the owner's table values; this module is not a process framework.
+# meiva:link base/host/env/docs/registry.md
+
+from __future__ import annotations
+
+import contextlib
+import math
+import os
+import signal
+import subprocess
+import threading
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Literal, Unpack, overload
+
+import psutil
+
+from base.clock import Timers
+from base.host.env.process_lifecycle import (
+    FdLimit,
+    ProcessKind,
+    SidecarKind,
+    StopPlan,
+    StopReason,
+    StopRequest,
+    StopTarget,
+    fd_limit,
+    spawn_plan,
+    stop_plan,
+)
+from base.host.proc import PopenOptions
+from base.host.proc import run_bounded as _tree_run_bounded
+from base.native_process.os_platform import DAEMON_FD_LIMIT, raise_fd_limit
+from base.native_process.ownership import OwnedProcess, capture_tree
+from base.native_process.process_control import SYSTEM_PROCESS_CONTROL, ProcessControl
+
+__all__ = [
+    "HostDeathWatch",
+    "StopOutcome",
+    "StopResult",
+    "apply_fd_limit",
+    "host_death_watch",
+    "run_bounded",
+    "run_one_shot",
+    "signal_target",
+    "stop",
+    "stop_process",
+]
+
+_FORBIDDEN_SPAWN_OPTIONS: frozenset[str] = frozenset(
+    {"start_new_session", "process_group", "preexec_fn", "creationflags"}
+)
+_STOP_POLL_S = 0.02
+
+
+class StopOutcome(StrEnum):
+    GRACEFUL = "graceful"
+    FORCED = "forced"
+    SURVIVED = "survived"
+
+
+@dataclass(frozen=True, slots=True)
+class StopResult:
+    outcome: StopOutcome
+    returncode: int | None = None
+    survivors: tuple[int, ...] = ()
+
+
+def _positive_timeout(timeout_s: float) -> float:
+    if (
+        isinstance(timeout_s, bool)
+        or not isinstance(timeout_s, (int, float))
+        or not math.isfinite(float(timeout_s))
+        or timeout_s <= 0
+    ):
+        raise ValueError(f"timeout_s must be a positive finite number, got {timeout_s!r}")
+    return float(timeout_s)
+
+
+@overload
+def run_bounded(
+    kind: ProcessKind | str,
+    argv: Sequence[str],
+    timeout_s: float,
+    *,
+    harness: str | None = None,
+    sidecar: SidecarKind | None = None,
+    capture_output: bool = False,
+    input: bytes | str | None = None,
+    text: Literal[True],
+    **popen_kwargs: Unpack[PopenOptions],
+) -> subprocess.CompletedProcess[str]: ...
+
+
+@overload
+def run_bounded(
+    kind: ProcessKind | str,
+    argv: Sequence[str],
+    timeout_s: float,
+    *,
+    harness: str | None = None,
+    sidecar: SidecarKind | None = None,
+    capture_output: bool = False,
+    input: bytes | str | None = None,
+    text: Literal[False] | None = None,
+    **popen_kwargs: Unpack[PopenOptions],
+) -> subprocess.CompletedProcess[bytes]: ...
+
+
+def run_bounded(
+    kind: ProcessKind | str,
+    argv: Sequence[str],
+    timeout_s: float,
+    *,
+    harness: str | None = None,
+    sidecar: SidecarKind | None = None,
+    capture_output: bool = False,
+    input: bytes | str | None = None,
+    text: bool | None = None,
+    **popen_kwargs: Unpack[PopenOptions],
+) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
+    """Run one bounded one-shot command under its kind's spawn plan.
+
+    Session ownership comes only from the process table (`start_new_session` is true only for
+    `OWN_SESSION` kinds); a caller-supplied grouping/session option is refused. The existing
+    tested tree-bounded `base.host.proc.run_bounded` mechanics execute the bound: on expiry the
+    whole captured tree dies before `TimeoutExpired` propagates, with partial output preserved.
+    """
+    plan = spawn_plan(kind, harness=harness, sidecar=sidecar)
+    timeout = _positive_timeout(timeout_s)
+    for name in _FORBIDDEN_SPAWN_OPTIONS:
+        if name in popen_kwargs:
+            raise ValueError(f"the process lifecycle owns {name}, not the caller")
+    options = PopenOptions(**popen_kwargs)
+    options["start_new_session"] = plan.start_new_session
+    return _tree_run_bounded(
+        argv,
+        timeout=timeout,
+        capture_output=capture_output,
+        input=input,
+        text=text,
+        **options,
+    )
+
+
+# The design's timeout column also names the owner entry `run_one_shot`; both names are the same
+# bounded one-shot helper.
+run_one_shot = run_bounded
+
+
+def signal_target(
+    target: StopTarget | str,
+    pid: int,
+    signum: int,
+    *,
+    process_control: ProcessControl = SYSTEM_PROCESS_CONTROL,
+    members: Sequence[OwnedProcess] = (),
+) -> bool:
+    """Send `signum` to one owned target; an absent or refused target is not an error.
+
+    `GROUP` targets the process group `pid`; `PID` targets the process `pid`; `OBSERVED_TREE`
+    signals the captured birth-validated members (falling back to `pid` when no members were
+    captured). Returns whether at least one signal delivery was attempted.
+    """
+    if not isinstance(target, StopTarget):
+        raise ValueError(f"unknown stop target: {target!r}")  # noqa: TRY004
+    if target is StopTarget.GROUP:
+        try:
+            process_control.killpg(pid, signum)
+        except (ProcessLookupError, PermissionError):
+            return False
+        return True
+    if target is StopTarget.PID:
+        try:
+            process_control.kill(pid, signum)
+        except (ProcessLookupError, PermissionError):
+            return False
+        return True
+    if not members:
+        return signal_target(StopTarget.PID, pid, signum, process_control=process_control)
+    delivered = False
+    for identity in members:
+        with contextlib.suppress(psutil.Error, OSError):
+            if identity.send_signal(signum):
+                delivered = True
+    return delivered
+
+
+def _capture_tree_members(pid: int) -> tuple[OwnedProcess, ...]:
+    try:
+        root = OwnedProcess.capture(psutil.Process(pid))
+    except psutil.Error:
+        return ()
+    try:
+        return tuple(capture_tree(root))
+    except psutil.Error:
+        return ()
+
+
+def _capture_root(pid: int) -> tuple[OwnedProcess, ...]:
+    try:
+        return (OwnedProcess.capture(psutil.Process(pid)),)
+    except psutil.Error:
+        return ()
+
+
+def _initial_members(target: StopTarget, pid: int) -> tuple[OwnedProcess, ...]:
+    if target is StopTarget.OBSERVED_TREE:
+        return _capture_tree_members(pid)
+    if target is StopTarget.GROUP:
+        return _capture_tree_members(pid)
+    return _capture_root(pid)
+
+
+def _members_alive(members: Sequence[OwnedProcess]) -> bool:
+    return any(identity.live() for identity in members)
+
+
+def _target_alive(
+    target: StopTarget,
+    pid: int,
+    *,
+    process: subprocess.Popen[bytes] | subprocess.Popen[str] | None,
+    process_control: ProcessControl,
+    members: Sequence[OwnedProcess],
+) -> bool:
+    if target is StopTarget.GROUP:
+        if members:
+            return _members_alive(members)
+        if process is not None and process.poll() is None:
+            return True
+        try:
+            process_control.killpg(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
+    if target is StopTarget.OBSERVED_TREE:
+        return _members_alive(members)
+    if process is not None:
+        return process.poll() is None
+    if members:
+        return _members_alive(members)
+    try:
+        process_control.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _wait_until_exited(alive: Callable[[], bool], timeout_s: float, timers: Timers) -> bool:
+    deadline = timers.monotonic() + max(0.0, timeout_s)
+    while True:
+        if not alive():
+            return True
+        remaining = deadline - timers.monotonic()
+        if remaining <= 0:
+            return False
+        timers.sleep(min(_STOP_POLL_S, remaining))
+
+
+def _reap(
+    process: subprocess.Popen[bytes] | subprocess.Popen[str] | None,
+    timeout_s: float,
+) -> int | None:
+    if process is None:
+        return None
+    if process.returncode is not None:
+        return process.returncode
+    try:
+        return process.wait(timeout=max(0.0, timeout_s))
+    except subprocess.TimeoutExpired:
+        return None
+
+
+def _send(
+    target: StopTarget,
+    pid: int,
+    signum: int,
+    *,
+    process_control: ProcessControl,
+    members: Sequence[OwnedProcess],
+) -> None:
+    _ = signal_target(target, pid, signum, process_control=process_control, members=members)
+
+
+SyncProcess = subprocess.Popen[bytes] | subprocess.Popen[str]
+
+
+def _process_target(
+    target: int | SyncProcess, process: SyncProcess | None
+) -> tuple[int, SyncProcess | None]:
+    if isinstance(target, subprocess.Popen):
+        if process is not None and process is not target:
+            raise ValueError("pass the process once, not both as handle and process")
+        return int(target.pid), target
+    return target, process
+
+
+def stop_process(
+    target: int | SyncProcess,
+    *,
+    plan: StopPlan,
+    timers: Timers,
+    process_control: ProcessControl = SYSTEM_PROCESS_CONTROL,
+    process: SyncProcess | None = None,
+    request: Callable[[], None] | None = None,
+) -> StopResult:
+    """Execute one pure stop plan against a real process/target.
+
+    Protocol/SDK/pty close requests are adapter-owned: when the plan names one, the owning
+    adapter passes its `request` hook (or a sync `Popen` with stdin for `STDIN_EOF`). The helper
+    then waits the request grace, signals the target, waits the kind's grace, escalates with the
+    kill signal, waits the kill bound, and reaps a direct child handle. It never signals a group
+    that an inherited/unit child shares with its parent.
+    """
+    pid, process = _process_target(target, process)
+    stop_target = plan.target
+    members = _initial_members(stop_target, pid)
+
+    def alive() -> bool:
+        return _target_alive(
+            stop_target,
+            pid,
+            process=process,
+            process_control=process_control,
+            members=members,
+        )
+
+    if plan.request is not StopRequest.NONE:
+        if request is not None:
+            request()
+        elif (
+            plan.request is StopRequest.STDIN_EOF
+            and process is not None
+            and process.stdin is not None
+        ):
+            with contextlib.suppress(OSError, ValueError):
+                process.stdin.close()
+        else:
+            raise ValueError(
+                f"{plan.request.value} stop requires the owning adapter's request hook"
+            )
+        if _wait_until_exited(alive, plan.request_grace_s, timers):
+            return StopResult(StopOutcome.GRACEFUL, _reap(process, plan.kill_wait_s))
+
+    if not alive():
+        return StopResult(StopOutcome.GRACEFUL, _reap(process, plan.kill_wait_s))
+
+    _send(
+        stop_target,
+        pid,
+        plan.signal,
+        process_control=process_control,
+        members=members,
+    )
+    if _wait_until_exited(alive, plan.grace_s, timers):
+        return StopResult(StopOutcome.GRACEFUL, _reap(process, plan.kill_wait_s))
+
+    _send(
+        stop_target,
+        pid,
+        plan.kill_signal,
+        process_control=process_control,
+        members=members,
+    )
+    if _wait_until_exited(alive, plan.kill_wait_s, timers):
+        return StopResult(StopOutcome.FORCED, _reap(process, plan.kill_wait_s))
+
+    survivors = tuple(identity.pid for identity in members if identity.live())
+    if not survivors and alive():
+        survivors = (pid,)
+    return StopResult(StopOutcome.SURVIVED, _reap(process, 0.0), survivors)
+
+
+def stop(
+    kind: ProcessKind | str,
+    target: int | SyncProcess,
+    reason: StopReason | str = StopReason.STOP,
+    *,
+    harness: str | None = None,
+    sidecar: SidecarKind | None = None,
+    process: SyncProcess | None = None,
+    request: Callable[[], None] | None = None,
+    timers: Timers,
+    process_control: ProcessControl = SYSTEM_PROCESS_CONTROL,
+) -> StopResult:
+    """Resolve the kind/reason stop plan and execute it against the real target."""
+    plan = stop_plan(kind, reason, harness=harness, sidecar=sidecar)
+    return stop_process(
+        target,
+        plan=plan,
+        timers=timers,
+        process_control=process_control,
+        process=process,
+        request=request,
+    )
+
+
+def apply_fd_limit(
+    kind: ProcessKind | str,
+    *,
+    harness: str | None = None,
+    sidecar: SidecarKind | None = None,
+) -> int | None:
+    """Apply the kind's soft open-file limit at its process entry; None means inherit."""
+    if fd_limit(kind, harness=harness, sidecar=sidecar) is not FdLimit.DAEMON_FD_LIMIT:
+        return None
+    return raise_fd_limit(DAEMON_FD_LIMIT)
+
+
+class HostDeathWatch(threading.Thread):
+    """Block on the host-controlled pipe; EOF kills this process and its group if it leads one."""
+
+    def __init__(self, control: int) -> None:
+        super().__init__(name="parent-stdin-death-watch", daemon=True)
+        self._control = control
+
+    def run(self) -> None:
+        with contextlib.suppress(OSError):
+            while os.read(self._control, 4096):
+                pass
+        _signal_own_death()
+
+
+def _signal_own_death() -> None:
+    pid = os.getpid()
+    pgrp = os.getpgrp()
+    if pgrp == pid:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            SYSTEM_PROCESS_CONTROL.killpg(pgrp, int(signal.SIGKILL))
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        SYSTEM_PROCESS_CONTROL.kill(pid, int(signal.SIGKILL))
+
+
+def host_death_watch() -> HostDeathWatch:
+    """Arm the host-death watch before anything else.
+
+    The host spawns a child with a pipe on stdin and keeps the write end until it has reaped it,
+    so EOF means the host is gone (or is closing a reaped child). The control pipe moves to a
+    duplicate that only the watch reads; fd 0 becomes /dev/null so user code never sees it. A
+    child that leads its own session group takes the group with it; a non-leader kills only
+    itself and never the parent's group.
+    """
+    control = os.dup(0)
+    devnull = os.open(os.devnull, os.O_RDONLY)
+    _ = os.dup2(devnull, 0)
+    os.close(devnull)
+    watch = HostDeathWatch(control)
+    watch.start()
+    return watch

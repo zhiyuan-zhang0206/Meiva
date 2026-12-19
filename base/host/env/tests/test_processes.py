@@ -86,6 +86,7 @@ _FACT_TEMPLATES: dict[ProcessKind, dict[str, str]] = {
     ProcessKind.HOST: {"MEIVA_MACHINE_NAME": "mini"},
     ProcessKind.DEPLOY: {"PYTHONPATH": "{launch}"},
     ProcessKind.DEPLOY_CHILD: {},
+    ProcessKind.DEPLOY_DETACHED: {},
     ProcessKind.MEIVA_HARNESS: {"MEIVA_MACHINE_NAME": "mini", "TZ": "UTC"},
     ProcessKind.EXEC_CHILD: {
         "MEIVA_PROCESS_PROFILE": "agent",
@@ -95,6 +96,7 @@ _FACT_TEMPLATES: dict[ProcessKind, dict[str, str]] = {
     ProcessKind.SDK_PROCESS: {},
     ProcessKind.EXTERNAL_CLI: {},
     ProcessKind.EXTERNAL_PROBE: {},
+    ProcessKind.SCHEDULE_JOB: {},
     ProcessKind.SCHEDULE: {
         "MEIVA_MACHINE_NAME": "mini",
         "TZ": "UTC",
@@ -109,7 +111,13 @@ _FACT_TEMPLATES: dict[ProcessKind, dict[str, str]] = {
     },
     ProcessKind.MCP_DAEMON: {},
     ProcessKind.MCP_WRAPPER: {},
+    ProcessKind.HELPER_CHILD: {},
+    ProcessKind.MCP_CHILD: {},
     ProcessKind.EXTERNAL_BRIDGE: {},
+    ProcessKind.TOOL: {},
+    ProcessKind.CHROME: {},
+    ProcessKind.BROWSER_COMPANION: {},
+    ProcessKind.SSH_TUNNEL: {},
     ProcessKind.DESKTOP: {},
 }
 
@@ -123,7 +131,11 @@ def _facts_for(kind: ProcessKind, *, sidecar: SidecarKind | None, root: Path) ->
 def _cases() -> list[tuple[ProcessKind, SidecarKind | None, str | None]]:
     cases: list[tuple[ProcessKind, SidecarKind | None, str | None]] = []
     for kind in ProcessKind:
-        if kind is ProcessKind.EXTERNAL_CLI or kind is ProcessKind.EXTERNAL_PROBE:
+        if kind in (
+            ProcessKind.EXTERNAL_CLI,
+            ProcessKind.EXTERNAL_PROBE,
+            ProcessKind.SCHEDULE_JOB,
+        ):
             cases.extend((kind, None, harness) for harness in _EXTERNAL_HARNESSES)
         elif kind is ProcessKind.SIDECAR:
             cases.extend((kind, sidecar, None) for sidecar in SidecarKind)
@@ -169,7 +181,11 @@ def _assert_recipe_shape(kind: ProcessKind, recipe: object) -> None:
     assert not (recipe.os_keys & FORBIDDEN_ENV_NAMES), kind
     assert recipe.host_home_env != recipe.meiva_home_env, kind
     if recipe.agent_auth_env:
-        assert kind in (ProcessKind.EXTERNAL_CLI, ProcessKind.EXTERNAL_PROBE)
+        assert kind in (
+            ProcessKind.EXTERNAL_CLI,
+            ProcessKind.EXTERNAL_PROBE,
+            ProcessKind.SCHEDULE_JOB,
+        )
     names = set(recipe.os_keys) | {name for name, _ in recipe.fixed_env}
     names.update(fact.name for fact in recipe.launch_facts)
     names.update(name for name in (recipe.host_home_env, recipe.meiva_home_env) if name is not None)

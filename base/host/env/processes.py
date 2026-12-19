@@ -6,8 +6,9 @@
 # file in place, and external CLIs receive zero credential environment and have their own ambient
 # auth/config-dir variables removed or blanked.
 #
-# The row type is the extension point for the process-lifecycle table: a later lifecycle PR adds its
-# columns to `ProcessRecipe` with defaults and reads them from the same `PROCESS_RECIPES` rows.
+# The closed `ProcessKind` vocabulary and the process-lifecycle columns (`Lifecycle`) are
+# owned by `base/host/env/process_lifecycle.py`; effect helpers execute those plans in
+# `base/host/env/lifecycle.py`.
 # meiva:link docs/conventions/data/reachability-and-credentials.md
 
 from __future__ import annotations
@@ -33,21 +34,81 @@ from base.host.env.agent_env import (
 )
 from base.host.env.credential_contract import CREDENTIAL_NAMES
 from base.host.env.harness_paths import harness_child_path, harness_unit_path
+from base.host.env.process_lifecycle import (
+    DEPLOY_DETACHED_TIMEOUT_S,
+    DEPLOY_GIT_TIMEOUT_S,
+    DEPLOY_PREFLIGHT_TIMEOUT_S,
+    DEPLOY_TIMEOUTS,
+    DEPLOY_UV_PNPM_TIMEOUT_S,
+    EXTERNAL_HARNESSES,
+    DeployOperation,
+    DurableRecord,
+    FdLimit,
+    Group,
+    HostDeath,
+    Lifecycle,
+    ProcessKind,
+    RestartOwner,
+    SidecarKind,
+    SpawnPlan,
+    StdioTarget,
+    StopPlan,
+    StopReason,
+    StopRequest,
+    StopSpec,
+    StopTarget,
+    TimeoutPolicy,
+    UnitPolicy,
+    deploy_timeout_s,
+    fd_limit,
+    lifecycle_for,
+    spawn_plan,
+    stop_plan,
+    unit_lifecycle,
+)
 from base.paths.host_home import HOST_HOME_ENV
 
 __all__ = [
     "BASE_OS_KEYS",
+    "DEPLOY_DETACHED_TIMEOUT_S",
+    "DEPLOY_GIT_TIMEOUT_S",
+    "DEPLOY_PREFLIGHT_TIMEOUT_S",
+    "DEPLOY_TIMEOUTS",
+    "DEPLOY_UV_PNPM_TIMEOUT_S",
+    "EXTERNAL_HARNESSES",
     "EXTERNAL_OS_KEYS",
     "NETWORK_PROXY_KEYS",
+    "DeployOperation",
+    "DurableRecord",
+    "FdLimit",
+    "Group",
+    "HostDeath",
+    "Lifecycle",
     "ProcessHomes",
     "ProcessKind",
     "ProcessRecipe",
+    "RestartOwner",
     "SidecarKind",
+    "SpawnPlan",
+    "StdioTarget",
+    "StopPlan",
+    "StopReason",
+    "StopRequest",
+    "StopSpec",
+    "StopTarget",
+    "TimeoutPolicy",
+    "UnitPolicy",
     "agent_auth_env_names",
     "closed_cli_environment",
+    "deploy_timeout_s",
     "external_cli_base_environment",
+    "fd_limit",
+    "lifecycle_for",
     "probe_environment",
     "process_environment",
+    "spawn_plan",
+    "stop_plan",
+    "unit_lifecycle",
     "with_launch_facts",
 ]
 
@@ -105,26 +166,6 @@ XDG_DBUS_KEYS: Final[frozenset[str]] = frozenset(
 EXTERNAL_OS_KEYS: Final[frozenset[str]] = BASE_OS_KEYS | XDG_DBUS_KEYS
 
 
-class ProcessKind(StrEnum):
-    HOST = "host"
-    DEPLOY = "deploy"
-    DEPLOY_CHILD = "deploy_child"
-    MEIVA_HARNESS = "meiva_harness"
-    EXEC_CHILD = "exec_child"
-    SDK_PROCESS = "sdk_process"
-    EXTERNAL_CLI = "external_cli"
-    EXTERNAL_PROBE = "external_probe"
-    SCHEDULE = "schedule"
-    AGENT_SHELL = "agent_shell"
-    WEB = "web"
-    SIDECAR = "sidecar"
-    PERMISSIONS_HELPER = "permissions_helper"
-    MCP_DAEMON = "mcp_daemon"
-    MCP_WRAPPER = "mcp_wrapper"
-    EXTERNAL_BRIDGE = "external_bridge"
-    DESKTOP = "desktop"
-
-
 @dataclass(frozen=True, slots=True)
 class ProcessHomes:
     """The three distinct homes every recipe takes as values: account, host and Meiva."""
@@ -132,15 +173,6 @@ class ProcessHomes:
     user_home: Path
     host_home: Path
     meiva_home: Path
-
-
-class SidecarKind(StrEnum):
-    BROWSER = "browser"
-    COMPUTER_MCP = "computer-mcp"
-    PTY_SESSIONS = "pty-sessions"
-    EMBEDDINGGEMMA = "embeddinggemma"
-    MEMORY_INDEXER = "memory-indexer"
-    MEMORY_SEARCH = "memory-search"
 
 
 class PathMode(StrEnum):
@@ -280,6 +312,39 @@ class ProcessRecipe:
 _BASE = BASE_OS_KEYS
 _EXTERNAL = EXTERNAL_OS_KEYS
 
+_DEPLOY_CHILD_RECIPE = ProcessRecipe(
+    os_keys=_BASE,
+    path_mode=PathMode.UNCHANGED,
+    launch_facts=(
+        LaunchFact("PYTHONPATH", _PATH_LIST_FACT, required=False),
+        LaunchFact("UV_CACHE_DIR", _PATH_FACT, required=False),
+        LaunchFact("UV_PROJECT_ENVIRONMENT", _PATH_FACT, required=False),
+        LaunchFact("NODE_ENV", required=False),
+        LaunchFact("NEXT_TELEMETRY_DISABLED", required=False),
+        LaunchFact(GATEWAY_URL_ENV, required=False),
+        LaunchFact("MEIVA_TURBOPACK_ROOT", _PATH_FACT, required=False),
+        LaunchFact("NEXT_PUBLIC_GATEWAY_PORT", _INTEGER_FACT, required=False),
+        LaunchFact("GIT_ALTERNATE_OBJECT_DIRECTORIES", _PATH_LIST_FACT, required=False),
+    ),
+    host_home_env=HOST_HOME_ENV,
+    meiva_home_env=MEIVA_HOME_ENV,
+)
+
+_EXTERNAL_PROBE_RECIPE = ProcessRecipe(
+    os_keys=_EXTERNAL,
+    path_mode=PathMode.HARNESS_CHILD,
+    host_home_env=HOST_HOME_ENV,
+    meiva_home_env=MEIVA_HOME_ENV,
+    agent_auth_env=AGENT_AUTH_ENV,
+)
+
+_BASE_RECIPE = ProcessRecipe(
+    os_keys=_BASE,
+    path_mode=PathMode.UNCHANGED,
+    host_home_env=HOST_HOME_ENV,
+    meiva_home_env=MEIVA_HOME_ENV,
+)
+
 PROCESS_RECIPES: Final[Mapping[ProcessKind, ProcessRecipe]] = MappingProxyType(
     {
         ProcessKind.HOST: ProcessRecipe(
@@ -297,23 +362,8 @@ PROCESS_RECIPES: Final[Mapping[ProcessKind, ProcessRecipe]] = MappingProxyType(
             host_home_env=HOST_HOME_ENV,
             meiva_home_env=MEIVA_HOME_ENV,
         ),
-        ProcessKind.DEPLOY_CHILD: ProcessRecipe(
-            os_keys=_BASE,
-            path_mode=PathMode.UNCHANGED,
-            launch_facts=(
-                LaunchFact("PYTHONPATH", _PATH_LIST_FACT, required=False),
-                LaunchFact("UV_CACHE_DIR", _PATH_FACT, required=False),
-                LaunchFact("UV_PROJECT_ENVIRONMENT", _PATH_FACT, required=False),
-                LaunchFact("NODE_ENV", required=False),
-                LaunchFact("NEXT_TELEMETRY_DISABLED", required=False),
-                LaunchFact(GATEWAY_URL_ENV, required=False),
-                LaunchFact("MEIVA_TURBOPACK_ROOT", _PATH_FACT, required=False),
-                LaunchFact("NEXT_PUBLIC_GATEWAY_PORT", _INTEGER_FACT, required=False),
-                LaunchFact("GIT_ALTERNATE_OBJECT_DIRECTORIES", _PATH_LIST_FACT, required=False),
-            ),
-            host_home_env=HOST_HOME_ENV,
-            meiva_home_env=MEIVA_HOME_ENV,
-        ),
+        ProcessKind.DEPLOY_CHILD: _DEPLOY_CHILD_RECIPE,
+        ProcessKind.DEPLOY_DETACHED: _DEPLOY_CHILD_RECIPE,
         ProcessKind.MEIVA_HARNESS: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNCHANGED,
@@ -356,13 +406,8 @@ PROCESS_RECIPES: Final[Mapping[ProcessKind, ProcessRecipe]] = MappingProxyType(
             meiva_home_env=MEIVA_HOME_ENV,
             agent_auth_env=AGENT_AUTH_ENV,
         ),
-        ProcessKind.EXTERNAL_PROBE: ProcessRecipe(
-            os_keys=_EXTERNAL,
-            path_mode=PathMode.HARNESS_CHILD,
-            host_home_env=HOST_HOME_ENV,
-            meiva_home_env=MEIVA_HOME_ENV,
-            agent_auth_env=AGENT_AUTH_ENV,
-        ),
+        ProcessKind.EXTERNAL_PROBE: _EXTERNAL_PROBE_RECIPE,
+        ProcessKind.SCHEDULE_JOB: _EXTERNAL_PROBE_RECIPE,
         ProcessKind.SCHEDULE: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNCHANGED,
@@ -436,6 +481,8 @@ PROCESS_RECIPES: Final[Mapping[ProcessKind, ProcessRecipe]] = MappingProxyType(
             host_home_env=HOST_HOME_ENV,
             meiva_home_env=MEIVA_HOME_ENV,
         ),
+        ProcessKind.HELPER_CHILD: _BASE_RECIPE,
+        ProcessKind.MCP_CHILD: _BASE_RECIPE,
         ProcessKind.EXTERNAL_BRIDGE: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNIT,
@@ -443,6 +490,10 @@ PROCESS_RECIPES: Final[Mapping[ProcessKind, ProcessRecipe]] = MappingProxyType(
             meiva_home_env=MEIVA_HOME_ENV,
             fixed_env=(("PYTHONUNBUFFERED", "1"),),
         ),
+        ProcessKind.TOOL: _BASE_RECIPE,
+        ProcessKind.CHROME: _BASE_RECIPE,
+        ProcessKind.BROWSER_COMPANION: _BASE_RECIPE,
+        ProcessKind.SSH_TUNNEL: _BASE_RECIPE,
         ProcessKind.DESKTOP: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNCHANGED,
@@ -521,7 +572,11 @@ def _recipe_for(
         except ValueError:
             raise ValueError(f"unknown process kind: {kind!r}") from None
     recipe = PROCESS_RECIPES[resolved]
-    external = resolved in (ProcessKind.EXTERNAL_CLI, ProcessKind.EXTERNAL_PROBE)
+    external = resolved in (
+        ProcessKind.EXTERNAL_CLI,
+        ProcessKind.EXTERNAL_PROBE,
+        ProcessKind.SCHEDULE_JOB,
+    )
     rule = _resolve_harness(harness, required=external)
     if not external and harness is not None:
         raise ValueError(
@@ -724,7 +779,7 @@ def closed_cli_environment(
     for name in rule.blank:
         result[name] = ""
     for name in rule.remove:
-        result.pop(name, None)
+        _ = result.pop(name, None)
     # The closure may add only empty blanks for parent keys; any non-empty credential value is a bug
     # in the recipe/closure boundary and fails fast.
     leaked = sorted(name for name in CREDENTIAL_NAMES if result.get(name, "") != "")

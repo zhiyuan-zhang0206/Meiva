@@ -56,3 +56,19 @@ OPS_DRAIN_S = 15.0
 # Legacy stop margin retained beside the stop clocks after the root supervisor was
 # retired; nothing in the current tree reads it.
 STOP_MARGIN_S = 5.0
+
+
+# meiva:note
+# The process-lifecycle stop ladder's shared bounds (table rows in
+# `base/host/env/process_lifecycle.py`): default child stop grace, the short 2 s grace
+# used by exec/probe/schedule-job/helper-child/ssh rows, the 3 s tool tree grace, the
+# browser companion's 20 s shutdown ceiling, the schedule script's no-grace group stop,
+# the launchd unit stop grace, and the request-before-signal wait for stdin-EOF/SDK closes.
+STOP_DEFAULT_GRACE_S = 5.0
+STOP_SHORT_GRACE_S = 2.0
+STOP_TOOL_GRACE_S = 3.0
+STOP_BROWSER_COMPANION_GRACE_S = 20.0
+STOP_SCHEDULE_GRACE_S = 0.0
+STOP_UNIT_GRACE_S = 30.0
+STOP_REQUEST_GRACE_S = 5.0
+NO_STOP_REQUEST_GRACE_S = 0.0
