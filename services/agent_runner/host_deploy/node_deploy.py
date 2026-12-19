@@ -426,7 +426,7 @@ class CoreHostDeployer:
             _ = shutil.copy2(self.config_path, backup_dir / self.config_path.name)
         state_dir = self.home / "state"
         if self.backup_host_db:
-            for name in ("host.db", "node.db", "runtime-overrides.sqlite3"):
+            for name in ("host.db", "runtime-overrides.sqlite3"):
                 db = state_dir / name
                 if db.is_file():
                     sqlite_backup(db, backup_dir / name, darwin=self.darwin)
@@ -793,7 +793,7 @@ def create_activation_backups(
     if config_path.is_file():
         _ = shutil.copy2(config_path, backup_dir / config_path.name)
     if backup_host_db:
-        for name in ("host.db", "node.db", "runtime-overrides.sqlite3"):
+        for name in ("host.db", "runtime-overrides.sqlite3"):
             db = state_dir / name
             if db.is_file():
                 sqlite_backup(db, backup_dir / name, darwin=darwin)

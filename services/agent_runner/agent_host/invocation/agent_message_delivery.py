@@ -607,7 +607,7 @@ class AgentMessageDelivery:
         self, source: OutboxSource, *, write: bool = True
     ) -> Generator[tuple[Connection, ClusterTrust]]:
         if source is None:
-            with self._node_transaction(write=write) as found:
+            with self._host_transaction(write=write) as found:
                 yield found
             return
         with self.writes.node.commit_gate:
@@ -634,14 +634,14 @@ class AgentMessageDelivery:
                 yield conn, trust
 
     @contextmanager
-    def _node_transaction(self, *, write: bool) -> Generator[tuple[Connection, ClusterTrust]]:
+    def _host_transaction(self, *, write: bool) -> Generator[tuple[Connection, ClusterTrust]]:
         node = self.writes.node
         with node.commit_gate:
             trust = self.writes.read_membership_snapshot()
             transaction = (
-                self._write(node.node_database)
+                self._write(node.host_db)
                 if write
-                else read_transaction(node.node_database, timeout_s=node.timeout_s)
+                else read_transaction(node.host_db, timeout_s=node.timeout_s)
             )
             with transaction as conn:
                 if write:

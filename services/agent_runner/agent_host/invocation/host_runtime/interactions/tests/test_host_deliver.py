@@ -102,7 +102,7 @@ def _setup_host(
     )
     waker = _WakeRecorder()
     writes = HostLocalWrites(
-        HostLocalNode(directory, directory / "node.db", log, node_name, False, 2.0, Lock()),
+        HostLocalNode(directory, directory / "host.db", log, node_name, False, 2.0, Lock()),
         lambda principal, agent: (
             agent == AGENT and principal.value.startswith(("external:", "agent:"))
         ),
@@ -111,7 +111,7 @@ def _setup_host(
     writes.append_membership(genesis)
     if node_name == "mini":
         writes.activate(AGENT, (signed_origin("mini"),))
-        record_local(writes.node.node_database, writes.node.local_node, AGENT)
+        record_local(writes.node.host_db, writes.node.local_node, AGENT)
     return writes, waker
 
 

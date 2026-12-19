@@ -344,11 +344,11 @@ async def _seed_reconcile_agy_routes(
         def wake(self, agent: UUID) -> None:
             wakes.append(agent)
 
-    node = HostLocalNode(home, home / "node.db", log, "mini", False, 0, Lock())
+    node = HostLocalNode(home, home / "host.db", log, "mini", False, 0, Lock())
     writes = HostLocalWrites(node, lambda _principal, agent: agent == AGENT, _RecordingWake())
     writes.append_membership(genesis)
     writes.activate(AGENT, (signed_origin(),))
-    record_local(writes.node.node_database, writes.node.local_node, AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, AGENT)
 
     fixture = Path(__file__).parents[2] / "provider/tests/host_agy_cli.py"
     executable = home / "agy"

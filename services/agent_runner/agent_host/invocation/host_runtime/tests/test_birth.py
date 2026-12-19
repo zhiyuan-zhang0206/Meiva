@@ -413,28 +413,6 @@ def test_birth_does_not_reuse_key_for_different_config_or_stale_membership(tmp_p
             registry=fixture_registry(request.home),
         )
 
-    preferred_root = tmp_path / "host-preferred"
-    preferred_root.mkdir()
-    preferred_req, _ = birth_fixture(preferred_root)
-    (preferred_req.home / "state").mkdir(parents=True, exist_ok=True)
-    with write_transaction(
-        preferred_req.home / "state" / "node.db", darwin=False, timeout_s=2
-    ) as conn:
-        log.create_schema(conn)
-        log.append(conn, genesis)
-    with write_transaction(
-        preferred_req.home / "state" / "host.db", darwin=False, timeout_s=2
-    ) as conn:
-        log.create_schema(conn)
-        log.append(conn, genesis)
-        log.append(conn, head)
-    with pytest.raises(PeerContractError, match="does not extend the committed head"):
-        _ = configure_birth(
-            replace(preferred_req, operation_key=OperationKey("stale-host-db")),
-            allocate_agent=lambda: _BIRTH_AGENT,
-            registry=fixture_registry(preferred_req.home),
-        )
-
 
 def test_birth_requires_daemon_instance_lock(tmp_path: Path) -> None:
     request, _ = birth_fixture(tmp_path)

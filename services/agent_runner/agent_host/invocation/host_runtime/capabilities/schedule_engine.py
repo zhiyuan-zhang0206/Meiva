@@ -127,7 +127,7 @@ def reconcile_builtins_at_start(
     node = writes.node
     with (
         node.commit_gate,
-        write_transaction(node.node_database, darwin=node.darwin, timeout_s=node.timeout_s) as conn,
+        write_transaction(node.host_db, darwin=node.darwin, timeout_s=node.timeout_s) as conn,
     ):
         done = reconcile_builtins(conn, declared, timezone=timezone, now=now)
     if done.kept:
@@ -156,16 +156,16 @@ class HostScheduleDatabases:
     active: Callable[[], Iterable[UUID]]
 
     @contextmanager
-    def node_transaction(self, *, write: bool) -> Generator[sqlite3.Connection]:
+    def host_transaction(self, *, write: bool) -> Generator[sqlite3.Connection]:
         node = self.writes.node
         with node.commit_gate:
             if write:
                 with write_transaction(
-                    node.node_database, darwin=node.darwin, timeout_s=node.timeout_s
+                    node.host_db, darwin=node.darwin, timeout_s=node.timeout_s
                 ) as conn:
                     yield conn
             else:
-                with read_transaction(node.node_database, timeout_s=node.timeout_s) as conn:
+                with read_transaction(node.host_db, timeout_s=node.timeout_s) as conn:
                     yield conn
 
     def agent_transaction(

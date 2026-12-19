@@ -84,7 +84,7 @@ def _make_bridge(
     writes = HostLocalWrites(
         HostLocalNode(
             agents_dir,
-            root / "node.db",
+            root / "host.db",
             MembershipLog(CLUSTER, public_key(KEYS["operator"]), genesis),
             node,
             False,
@@ -97,7 +97,7 @@ def _make_bridge(
     writes.append_membership(genesis_doc)
     if node == "mini":
         writes.activate(AGENT, (signed_origin("mini"),))
-        record_local(writes.node.node_database, writes.node.local_node, AGENT)
+        record_local(writes.node.host_db, writes.node.local_node, AGENT)
 
     async def no_turn(_turn: HostTurnInput) -> HostTurnResult:
         raise AssertionError("not expected")

@@ -52,7 +52,7 @@ class _Databases:
             yield conn
             _ = conn.execute("COMMIT")
 
-    def node_transaction(self, *, write: bool) -> AbstractContextManager[sqlite3.Connection]:
+    def host_transaction(self, *, write: bool) -> AbstractContextManager[sqlite3.Connection]:
         del write
         return self._open(self._path(None))
 
@@ -149,7 +149,7 @@ def _script(text: str, *, timeout: int = 60) -> NewSchedule:
 def _settle(rig: _Rig, schedule_id: int) -> RunState:
     for _ in range(200):
         _ = rig.engine.tick()
-        with rig.databases.node_transaction(write=False) as conn:
+        with rig.databases.host_transaction(write=False) as conn:
             [run] = recent_runs(conn, schedule_id, limit=1)
         if run.state is not RunState.RUNNING:
             return run.state
@@ -221,7 +221,7 @@ def test_a_script_runs_in_its_directory_and_settles_by_exit_status(rig: _Rig) ->
 
     bad = rig.engine.create(None, _script("raise SystemExit(3)"))
     assert _settle(rig, bad.id) is RunState.FAILED
-    with rig.databases.node_transaction(write=False) as conn:
+    with rig.databases.host_transaction(write=False) as conn:
         [run] = recent_runs(conn, bad.id, limit=1)
     assert run.error == "exit status 3"
 
@@ -231,7 +231,7 @@ def test_a_failed_run_shows_what_its_script_printed(rig: _Rig) -> None:
     row = rig.engine.create(None, _script(script))
     assert _settle(rig, row.id) is RunState.FAILED
 
-    with rig.databases.node_transaction(write=False) as conn:
+    with rig.databases.host_transaction(write=False) as conn:
         [run] = recent_runs(conn, row.id, limit=1)
     assert run.error is not None and run.error.startswith("exit status 1: ")
     assert "loading arbiter" in run.error
@@ -264,7 +264,7 @@ def test_a_builtin_the_release_does_not_ship_is_refused(rig: _Rig) -> None:
     _ = rig.engine.tick()
     after = rig.engine.read(None, row.id)
     assert after.last_error is not None and "not in the running release" in after.last_error
-    with rig.databases.node_transaction(write=False) as conn:
+    with rig.databases.host_transaction(write=False) as conn:
         assert recent_runs(conn, row.id, limit=1) == ()
 
 
@@ -283,18 +283,18 @@ def test_a_slot_due_while_the_run_is_running_is_skipped(rig: _Rig) -> None:
     after = rig.engine.read(None, row.id)
     assert after.last_error is not None and after.last_error.startswith("overrun")
     rig.engine.stop()
-    with rig.databases.node_transaction(write=False) as conn:
+    with rig.databases.host_transaction(write=False) as conn:
         [run] = recent_runs(conn, row.id, limit=1)
     assert run.state is RunState.INTERRUPTED and run.error == "host stopped"
 
 
 def test_recover_interrupts_a_run_left_by_a_previous_host(rig: _Rig) -> None:
     row = rig.engine.create(None, _script("print('x')"))
-    with rig.databases.node_transaction(write=True) as conn:
+    with rig.databases.host_transaction(write=True) as conn:
         install_node_schedule_schema(conn)
         start_run(conn, row.id, _T0, pgid=2**30, now=_T0)
     rig.engine.recover()
-    with rig.databases.node_transaction(write=False) as conn:
+    with rig.databases.host_transaction(write=False) as conn:
         [run] = recent_runs(conn, row.id, limit=1)
     assert run.state is RunState.INTERRUPTED and run.error == "host restarted"
 

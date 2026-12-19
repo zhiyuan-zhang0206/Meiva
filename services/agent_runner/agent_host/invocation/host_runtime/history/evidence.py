@@ -225,7 +225,7 @@ def read_history(
 def _read_history_trust(writes: HostLocalWrites) -> ClusterTrust | None:
     node = writes.node
     try:
-        with read_transaction(node.node_database, timeout_s=node.timeout_s) as conn:
+        with read_transaction(node.host_db, timeout_s=node.timeout_s) as conn:
             return node.membership.read(conn)
     except (OSError, ValueError, Error, PeerContractError) as exc:
         raise HistoryEvidenceUnavailableError(

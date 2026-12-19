@@ -318,10 +318,10 @@ def _install_membership(
     node = writes.node
     log = node.membership
     offered = verify_configured_membership(log, documents)
-    if node.node_database.is_file():
+    if node.host_db.is_file():
         with (
             node.commit_gate,
-            read_transaction(node.node_database, timeout_s=node.timeout_s) as probe,
+            read_transaction(node.host_db, timeout_s=node.timeout_s) as probe,
         ):
             if _has_tables(probe, "membership_log", "membership_head"):
                 held = log.read(probe)
@@ -332,9 +332,7 @@ def _install_membership(
                     return offered
     with (
         node.commit_gate,
-        write_transaction(
-            node.node_database, darwin=node.darwin, timeout_s=node.timeout_s
-        ) as connection,
+        write_transaction(node.host_db, darwin=node.darwin, timeout_s=node.timeout_s) as connection,
     ):
         log.create_schema(connection)
         version = require_membership_prefix(log.read(connection), documents)

@@ -713,7 +713,7 @@ async def configure_operator_peers(
     agent_rows: ReadAgentRows | None = None,
 ) -> tuple[OperatorWorkersPeer | None, OperatorRelay]:
     archived = await asyncio.to_thread(
-        read_archived_parents, writes.node.node_database, timeout_s=writes.node.timeout_s
+        read_archived_parents, writes.node.host_db, timeout_s=writes.node.timeout_s
     )
     workers = build_operator_workers(config.node, activity, exchange)
     relay = configure_operator_relay(

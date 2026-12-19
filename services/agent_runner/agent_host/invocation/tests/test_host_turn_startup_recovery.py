@@ -62,7 +62,7 @@ def _host(path: Path) -> HostLocalWrites:
     log = MembershipLog(
         CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
     )
-    config = HostLocalNode(path, path / "node.db", log, "mini", False, 2, Lock())
+    config = HostLocalNode(path, path / "host.db", log, "mini", False, 2, Lock())
     return HostLocalWrites(config, lambda _, target: target == AGENT, _Wake())
 
 
@@ -128,7 +128,7 @@ async def test_startup_recovery_settles_interrupted_and_proved_claude_turns(tmp_
     writes = _host(home)
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
-    record_local(writes.node.node_database, writes.node.local_node, AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, AGENT)
     first = writes.accept(_inbound("Interrupted before completion")).receipt
     second = writes.accept(_inbound("Completed on disk before restart")).receipt
     third = writes.accept(_inbound("Queued after restart")).receipt
@@ -225,7 +225,7 @@ async def test_startup_recovery_ignores_execution_uncertain_and_clears_legacy_da
     writes = _host(home)
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
-    record_local(writes.node.node_database, writes.node.local_node, AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, AGENT)
     legacy = writes.accept(_inbound("Legacy daemon restart")).receipt
 
     async def crash(_turn: HostTurnInput) -> HostTurnResult:

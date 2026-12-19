@@ -64,7 +64,7 @@ def _setup_bridge(root: Path, now_box: list[datetime]) -> tuple[HostExternalMcpB
     writes = HostLocalWrites(
         HostLocalNode(
             agents_dir,
-            root / "node.db",
+            root / "host.db",
             MembershipLog(
                 CLUSTER, public_key(KEYS["operator"]), body_digest(genesis_doc.signing_bytes())
             ),

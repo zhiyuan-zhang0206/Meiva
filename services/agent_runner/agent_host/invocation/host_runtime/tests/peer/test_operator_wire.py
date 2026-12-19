@@ -104,7 +104,7 @@ def _build_node(home: Path, node_name: str, *, host_node: str) -> HostLocalWrite
     log = MembershipLog(
         CLUSTER, public_key(KEYS[OPERATOR]), verify_document(membership).revision.digest
     )
-    node = HostLocalNode(home, home / "node.db", log, node_name, False, 2, Lock())
+    node = HostLocalNode(home, home / "host.db", log, node_name, False, 2, Lock())
     writes = HostLocalWrites(node, lambda _principal, _agent: True, _NoWake())
     writes.append_membership(membership)
     (home / str(_RELAY_AGENT)).mkdir(parents=True, exist_ok=True)
@@ -118,7 +118,7 @@ def _build_node(home: Path, node_name: str, *, host_node: str) -> HostLocalWrite
     )
     if node_name == host_node:
         writes.activate(_RELAY_AGENT, (origin,))
-        record_local(writes.node.node_database, writes.node.local_node, _RELAY_AGENT)
+        record_local(writes.node.host_db, writes.node.local_node, _RELAY_AGENT)
     else:
         writes.observe(_RELAY_AGENT, (origin,))
     return writes

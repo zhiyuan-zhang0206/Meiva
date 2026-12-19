@@ -80,11 +80,11 @@ def _host(home: Path) -> HostLocalWrites:
     log = MembershipLog(
         CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
     )
-    node = HostLocalNode(home, home / "node.db", log, "mini", False, 0, Lock())
+    node = HostLocalNode(home, home / "host.db", log, "mini", False, 0, Lock())
     writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, _Wake())
     writes.append_membership(genesis)
     writes.activate(AGENT, (signed_origin(),))
-    record_local(writes.node.node_database, writes.node.local_node, AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, AGENT)
     _ = writes.accept(
         InboundRequest(
             AGENT,
@@ -214,7 +214,7 @@ async def test_sdk_refuses_the_process_once_its_agent_moved(tmp_path: Path) -> N
         registration = await _settled_turn(writes, sdk, cli.pid, _config(home))
         assert await _request(cli, b"identity") == str(AGENT)
 
-        record_host(writes.node.node_database, AGENT, "air", local_node=writes.node.local_node)
+        record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
         assert (await _request(cli, b"identity")).endswith("unavailable")
         assert (await _request(cli, b"set_steps")).endswith("unavailable")
         registration.close()

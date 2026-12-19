@@ -131,7 +131,7 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(
         assert worker is not None
         _ = ensure_placement_directory(writes, entry.agent)
         writes.activate(entry.agent, entry.chain())
-        record_local(writes.node.node_database, writes.node.local_node, entry.agent)
+        record_local(writes.node.host_db, writes.node.local_node, entry.agent)
         roster[entry.agent] = entry.harness
         identities[entry.agent] = worker
 
@@ -711,7 +711,7 @@ async def test_operator_live_agents_projects_harness_subagents_and_unified_shell
         assert worker is not None
         _ = ensure_placement_directory(writes, entry.agent)
         writes.activate(entry.agent, entry.chain())
-        record_local(writes.node.node_database, writes.node.local_node, entry.agent)
+        record_local(writes.node.host_db, writes.node.local_node, entry.agent)
         roster[entry.agent] = entry.harness
         identities[entry.agent] = worker
 

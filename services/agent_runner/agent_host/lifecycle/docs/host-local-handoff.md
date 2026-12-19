@@ -42,7 +42,7 @@ node command with that node's home, name and the same private key file used
 by the host runtime. The file holds the lowercase hexadecimal key and must
 be inside the node home with owner-only permissions.
 The operator key and genesis digest are the pinned public values used to
-verify the committed membership already in `state/node.db`.
+verify the committed membership already in `state/host.db`.
 
 ```bash
 python -m services.agent_runner.agent_host.invocation.handoff \

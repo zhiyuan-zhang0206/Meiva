@@ -105,7 +105,7 @@ def _delivery(
     genesis = signed_membership(revoked=revoked)
     log = MembershipLog(CLUSTER, public_key(KEYS[OPERATOR]), body_digest(genesis.signing_bytes()))
     writes = HostLocalWrites(
-        HostLocalNode(path, path / "node.db", log, node, False, 2, Lock()),
+        HostLocalNode(path, path / "host.db", log, node, False, 2, Lock()),
         lambda _principal, _target: True,
         _NoWake(),
     )
@@ -116,9 +116,7 @@ def _delivery(
 def _activate(delivery: AgentMessageDelivery, chain: tuple[PlacementLink, ...]) -> None:
     _database(delivery, chain[-1].agent).parent.mkdir(exist_ok=True)
     delivery.writes.activate(chain[-1].agent, chain)
-    record_local(
-        delivery.writes.node.node_database, delivery.writes.node.local_node, chain[-1].agent
-    )
+    record_local(delivery.writes.node.host_db, delivery.writes.node.local_node, chain[-1].agent)
 
 
 def _pair(path: Path) -> tuple[AgentMessageDelivery, AgentMessageDelivery, _Directory]:
@@ -171,7 +169,7 @@ def _move(previous: AgentMessageDelivery, successor: AgentMessageDelivery) -> No
     )
     previous.writes.observe(AGENT, (origin, handoff))
     successor.writes.activate(AGENT, (origin, handoff))
-    record_local(successor.writes.node.node_database, successor.writes.node.local_node, AGENT)
+    record_local(successor.writes.node.host_db, successor.writes.node.local_node, AGENT)
 
 
 def _port(server: Server) -> int:
@@ -462,8 +460,8 @@ def test_an_agent_without_a_placement_chain_is_hosted_by_its_registry_row(
     with write_transaction(database, darwin=False, timeout_s=2) as conn:
         AgentAuthorityStore(CLUSTER, AGENT, local_node="air").create_schema(conn)
         install_inbox_schema(conn)
-    node_db = target.writes.node.node_database
-    record_host(node_db, AGENT, "mini", local_node="air")
+    host_db = target.writes.node.host_db
+    record_host(host_db, AGENT, "mini", local_node="air")
     assert target.local_home(AGENT) is None
     with (
         pytest.raises(NotHomeError) as refused,
@@ -472,7 +470,7 @@ def test_an_agent_without_a_placement_chain_is_hosted_by_its_registry_row(
         pass
     assert refused.value.host_node == "mini"
 
-    record_local(node_db, "air", AGENT)
+    record_local(host_db, "air", AGENT)
     assert target.local_home(AGENT) == AgentHome("air")
     reply = target.receive(
         AgentMessagePacket("mini", "air", OTHER_AGENT, INBOX_ACCEPT, _inbound("chainless"))
