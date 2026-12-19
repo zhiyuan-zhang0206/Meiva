@@ -19,7 +19,7 @@ def send_message(
 ### Semantics
 
 - **Delivery** — accepts the message and wakes the target if idle. The call returns without waiting for a reply.
-- **Steer or queue** — `delivery="steer"` (the default) joins the peer's running turn; `delivery="queue"` waits for its next turn. An idle peer starts a turn either way.
+- **Steer or queue** — every send is appended to the peer's pending queue in arrival order. `delivery="steer"` (the default) also asks a running turn to take all pending messages together at its next tool-call boundary; `delivery="queue"` only enqueues for the next steer or turn end. An idle peer starts one turn with its pending queue either way.
 - Address any peer by UUID or numeric alias. In a Node turn, supply an operation key and keep it for retries.
 
 ### Typical Use

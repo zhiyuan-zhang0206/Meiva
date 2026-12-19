@@ -179,9 +179,11 @@ sessions) remain direct SDK rows for the next cut.
   `send_message` enqueues through the agent outbox as `agent:<caller>` for an
   SDK agent, while the MCP external path accepts locally or delivers through the
   node/remote route with a generated key when absent. Both paths accept the
-  optional strict `delivery` choice (`steer` joins a running turn, `queue`
-  waits for the next turn) and carry it into the target's `InboundRequest`;
-  an omitted choice is normalized only there, to `steer`. `spawn_agent` uses the
+  optional strict `delivery` choice (`steer` also asks a running turn to flush
+  all pending messages together at its next tool-call boundary, `queue` only
+  enqueues for the next steer or turn end) and carry it into the target's
+  `InboundRequest`; an omitted choice is normalized only there, to `steer`.
+  `spawn_agent` uses the
   live birth scope for SDK local children and remote spawn authorization; the
   external path resolves `fork_from`, records the spawner and returns the
   strict result fields (remote `uuid` may be null, absent `fork_from` omitted).

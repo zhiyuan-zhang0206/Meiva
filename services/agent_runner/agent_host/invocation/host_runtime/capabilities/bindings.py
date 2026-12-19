@@ -373,7 +373,9 @@ SEND_MESSAGE = OperationBinding(
     key="send_message",
     description=(
         "Send an agent-to-agent message to any agent by numeric alias or UUID string. "
-        "Optional delivery is steer (default) to join a running turn, or queue to wait for the next turn. "
+        "Every send is appended to the target's pending queue in arrival order. Optional delivery "
+        "is steer (default) to also ask a running turn to flush all pending messages together at "
+        "its next tool-call boundary, or queue to only enqueue for the next steer or turn end. "
         "If a numeric alias matches multiple agents, fails with candidate UUIDs so you can address by UUID. "
         "Strictly for inter-agent communication; do NOT use this to talk to the human user "
         "(use display_to_user or ask instead)."

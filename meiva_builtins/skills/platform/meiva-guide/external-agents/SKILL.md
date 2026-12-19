@@ -100,7 +100,10 @@ question in the user's persistent queue. There is no public `meiva.attach` call.
   replies, schedule fires, and other MMH notices are enclosed in `<system_note>`
   and `</system_note>`, with the purpose and sender on the first line inside
   the tags. Identify peer agents by UUID, alias, and label. Chat inputs can
-  steer an active harness session or wake an idle agent for its next turn.
+  join the agent's pending queue in arrival order: a `steer` send also flushes
+  all pending messages together into an active harness session at its next
+  tool boundary, a `queue` send waits for the next steer or turn end, and any
+  input wakes an idle agent for its next turn.
 - **Inspect progress on the timeline:** Read `meiva.agents.get_last_message(agent_id).text`
   or `meiva agents timeline <id> [--limit N]`.
 - **Switch an existing agent's harness:** An idle agent can

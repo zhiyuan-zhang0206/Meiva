@@ -63,8 +63,9 @@ class SendMessageQuery(_Strict):
     delivery: StrictInboxDelivery | None = Field(
         default=None,
         description=(
-            "How the message reaches the target: `steer` (the default) joins a running turn, "
-            "`queue` waits for the next turn."
+            "Every message is appended to the target's pending queue in arrival order. `steer` "
+            "(the default) also asks a running turn to flush all pending messages together at its "
+            "next tool-call boundary; `queue` only enqueues for the next steer or turn end."
         ),
     )
 

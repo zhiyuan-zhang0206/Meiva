@@ -1,4 +1,4 @@
-"""A sender chooses whether a mid-turn message steers or waits for the next turn."""
+"""The superseded turn executor keeps its per-row delivery behavior until step 9 replaces it."""
 
 from __future__ import annotations
 
@@ -142,7 +142,7 @@ async def test_queue_delivery_when_idle_starts_the_turn(tmp_path: Path) -> None:
     assert seen == [only]
 
 
-async def test_queue_ahead_does_not_block_a_later_steer_and_stays_claimable(
+async def test_legacy_executor_queue_then_steer_reservation(
     tmp_path: Path,
 ) -> None:
     writes = _host(tmp_path.resolve())
@@ -172,7 +172,7 @@ async def test_queue_ahead_does_not_block_a_later_steer_and_stays_claimable(
     wake = asyncio.Event()
     running = asyncio.create_task(turns.run_next(AGENT, wake=wake))
     await started.wait()
-    queued = _accept(writes, "queued ahead", InboxDelivery.QUEUE)
+    queued = _accept(writes, "queued before steer", InboxDelivery.QUEUE)
     steered = _accept(writes, "steer after queue", InboxDelivery.STEER)
     probe.set()
     await release.wait()
@@ -190,7 +190,7 @@ async def test_queue_ahead_does_not_block_a_later_steer_and_stays_claimable(
     assert await turns.run_next(AGENT, wake=wake) is None
 
 
-async def test_steer_ahead_of_a_queue_joins_and_the_queue_runs_next(tmp_path: Path) -> None:
+async def test_legacy_executor_steer_then_queue_reservation(tmp_path: Path) -> None:
     writes = _host(tmp_path.resolve())
     first = _accept(writes, "running", InboxDelivery.STEER)
     started, probe, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
@@ -218,7 +218,7 @@ async def test_steer_ahead_of_a_queue_joins_and_the_queue_runs_next(tmp_path: Pa
     wake = asyncio.Event()
     running = asyncio.create_task(turns.run_next(AGENT, wake=wake))
     await started.wait()
-    steered = _accept(writes, "steer ahead", InboxDelivery.STEER)
+    steered = _accept(writes, "steer before queue", InboxDelivery.STEER)
     queued = _accept(writes, "queue after steer", InboxDelivery.QUEUE)
     probe.set()
     await release.wait()

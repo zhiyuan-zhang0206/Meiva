@@ -12,10 +12,13 @@
   agents it left out. `timeline ID [--limit N] [--after CURSOR]` reads
   the agent's recent conversation as JSON; `--after` is the opaque cursor from the response's
   `next_cursor`. `send ID TEXT` delivers operator chat (`--source user`, the only provenance the gateway
-  takes) and wakes an idle agent. By default the message steers into a running turn when the
-  harness can steer; `--queue` waits for the running turn to end and starts the next turn with
-  the waiting queued input(s) in inbox order. With no running turn both behave the same. A new
-  send needs `--new-operation`, which prints its retry key
+  takes) and wakes an idle agent. Every send is appended to the agent's pending queue in arrival
+  order. The default `steer` also asks a running turn to take all pending messages together at its
+  next tool-call boundary, in arrival order (earlier `queue` messages included); `--queue` only
+  enqueues, so the message waits for the next `steer` or the turn's end. Messages arriving after
+  a flush stay pending until the next `steer` or turn end. When the agent is idle, pending
+  messages start one turn together; when a turn ends, all still-pending messages start the next
+  turn together in arrival order. A new send needs `--new-operation`, which prints its retry key
   before submission; after a lost response, repeat the send with `--client-message-id KEY` to
   recover the original delivery instead of sending twice.
 - `meiva agents label ID TEXT` sets the label an agent shows everywhere: `ls`, the web roster,
@@ -84,9 +87,10 @@ meiva agents --node-config /absolute/path/to/connection.json send 42 "Check in" 
   Node timeline JSON page, ordered by each row's timeline key. Use its
   `next_cursor` as `--after` for the next page. The page size is 1 to 64 entries.
 - `send` accepts the same targets and publishes operator chat with `--source user`. It defaults
-  to `steer`, joining a running turn when the harness can steer; pass `--queue` to wait for the
-  running turn to end so the message becomes part of the next turn's input. With no running
-  turn both deliver the same way.
+  to `steer`, flushing all pending messages together into the running turn at its next tool-call
+  boundary in arrival order; pass `--queue` to only enqueue, so the message waits for the next
+  `steer` or the turn's end. With no running turn both start the pending queue as one turn, in
+  arrival order.
   Choose and keep a `--client-message-id` before sending. After an ambiguous
   result, repeat the same message and key; the JSON receipt reports the
   original inbox entry on replay.

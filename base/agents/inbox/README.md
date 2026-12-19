@@ -61,16 +61,17 @@ receipt visible in one local transaction, wakes the scheduler, then answers with
   goes to that same target. The receiver rejects a request for any other agent (`WrongTargetError`).
 - **Delivery choice**: every inbox row stores `delivery: steer | queue` (default `steer`, strict
   enum). Peer `send_message` paths (SDK outbox and peer packet, external `/mcp` local acceptance
-  and host-deliver) carry an optional choice into the same `InboundRequest`. A `steer` row joins
-  the running turn when the harness can steer, even when `queue` rows
-  are waiting ahead of it in the inbox. A `queue` row never joins a running turn. Queue rows that
-  are waiting when the running turn ends start the next turn together, in inbox order, as that
-  one turn's input (one turn, not one turn each). With no running turn both choices behave alike.
-  The old turn executor applies the steering rule (its steering reservation skips `queue` rows and
-  keeps an earlier unstarted queue row claimable) but runs waiting queue rows one per turn; the
-  admission-free delivery loop of step 9 replaces it and must implement both rules: write `steer`
-  inputs to the CLI immediately, hold `queue` inputs while a turn is open, and deliver all held
-  `queue` inputs together in inbox order when that turn closes. The value is stored with the
+  and host-deliver) carry an optional choice into the same `InboundRequest`. Every incoming
+  message, whatever its mode, is appended to the agent's pending queue in arrival order. `queue`
+  only enqueues; `steer` also asks the running harness to take all pending messages at its next
+  tool-call boundary. On a flush every pending message — earlier `queue` rows included — is
+  delivered together in arrival order, so the order the agent receives equals chronological order
+  and the timeline shows the same order; nothing jumps ahead. Messages arriving after a flush
+  stay pending until the next `steer` or the turn's end. A pending queue on an idle agent starts
+  one turn together; all rows still pending when a turn ends start the next turn together, in
+  arrival order. The old turn executor still runs the superseded one-row steering behavior and
+  runs waiting queue rows one per turn; the admission-free delivery loop of step 9 replaces it
+  and must implement the rule above. The value is stored with the
   committed row; retrying the same operation keeps the original row.
 - **Host facts**: the writer reads `HostFacts` inside the write transaction and runs
   `require_inbound_authority` before any receipt lookup. The facts contain the agent this database
