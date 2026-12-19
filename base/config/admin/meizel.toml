@@ -1,6 +1,0 @@
-exports = ["metadata.py"]
-
-[purity]
-"." = "strict"
-"__init__.py" = "strict"
-"metadata.py" = "strict"

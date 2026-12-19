@@ -57,7 +57,7 @@ that follows it: a transfer still running at exit is cut and the client's
 
 Bounds, each with its reason. These are transport hygiene fixed in this module because it
 never reads settings; the one limit that shapes what a user sees, the open-range slice, is
-configuration (`settings.to_user`, see `base/config/docs/to-user-limits.md`).
+configuration (`base/agents/to_user/limits.py`).
 
 - First request: header within 2 s, declared body within 10 s. They bound a peer that opens the
   port and sends nothing, or one byte at a time, so it cannot hold a handler task; real callers

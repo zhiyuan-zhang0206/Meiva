@@ -1,4 +1,4 @@
-# Numeric limits: config by default, exceptions marked
+# Numeric limits: owner constants by default, exceptions marked
 
 How this repo treats a number that bounds behavior — a limit, cap, size, count,
 or window. Read before adding or reviewing one.
@@ -8,19 +8,22 @@ where a reader will ask "why this value?" and an operator may want to move it.
 Numbers that are not limits (slices like `[1:]`, format widths, arithmetic) are
 out of scope.
 
-## The default: config, one declaration, reason in the description
+## The default: one owner constant, reason at the value
 
-A user- or operator-tunable value is a field under `base/config/` (declared
-once, per the registry doctrine in `base/config/config_registry.py`), with:
+A user- or operator-tunable value is a constant in the owning module, with:
 
-- `description` stating **why the default is that number** and what changing it
+- a comment stating **why the default is that number** and what changing it
   does — the reason lives with the value, not in a doc beside it;
-- `restart_required` naming the process kind that must restart;
+- for a per-agent setting, a default next to its `AgentSlices` field in
+  `base/host/env/agent_slices.py` and a per-agent overlay entry where the agent
+  boundary validates it;
 - consumers that resolve the value **at call time**, and a parity invariant: an
-  unconfigured cluster behaves exactly as before the field existed.
+  unconfigured node behaves exactly as before the constant existed.
 
-The display domain (`base/config/domains/display.py`, task #3696) is the reference
-shape: user-facing windows and page defaults, each with its reasoning inline.
+The agent-slice defaults (`base/host/env/agent_slices.py`) and model-tuning floor
+(`base/lm/registry.py`) are the reference shape. The retired config plane's
+per-field metadata no longer exists: a tunable with an operator use case gets a
+`host.db` row and a CLI instead of a new global registry.
 
 ## The exception: a literal that stays
 

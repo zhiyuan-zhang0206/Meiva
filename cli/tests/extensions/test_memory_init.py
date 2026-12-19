@@ -15,7 +15,6 @@ from cli import parsers as _parsers
 from cli.commands.extensions.parsers import mcp as _mcp
 from cli.database.runtime import CommandRuntime
 from cli.database.tests.command_inputs import command_runtime as command_runtime
-from cli.database.tests.command_inputs import set_env
 
 
 def test_the_retired_gateway_verbs_are_gone() -> None:
@@ -52,7 +51,6 @@ def test_init_keep_local_provisions_the_local_pool(
 def test_init_without_a_remote_or_keep_local_exits_1_and_says_why(
     unit_home: Path, command_runtime: CommandRuntime, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    set_env(command_runtime, "MEIVA_MEMORY_KEEP_LOCAL", "true")
     args = _parsers.parse_args(["memory", "init"])
     args.runtime = command_runtime
 

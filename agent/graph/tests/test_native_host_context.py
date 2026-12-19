@@ -18,7 +18,7 @@ from base.agents.questions.model import OpenQuestion
 from base.agents.tests.langgraph_views import command_update
 from base.api_contracts.question import QuestionType, TextQuestion
 from base.clock.tests.fakes import system_clock
-from base.config.tests.configuration import defaults, fixture_slices
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
 from base.paths import skills_dir
 

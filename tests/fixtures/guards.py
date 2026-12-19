@@ -113,23 +113,6 @@ def mcp_oauth_sdk_is_unpatched() -> Iterator[None]:
     unwrap()
 
 
-@pytest.fixture(autouse=True)
-def _pin_permissions_helper_port(request: pytest.FixtureRequest) -> None:
-    """Keep the session helper port across runtime config changes."""
-    module = sys.modules.get("base.config")
-    if module is not None and "Settings" in vars(module):
-        from tests.fixtures.env_bootstrap import permissions_helper_port
-
-        previous_port = module.get_field("permissions_helper_port")
-        module.set_field("permissions_helper_port", permissions_helper_port)
-
-        def restore() -> None:
-            if isinstance(getattr(module, "settings", None), module.Settings):
-                module.set_field("permissions_helper_port", previous_port)
-
-        request.addfinalizer(restore)
-
-
 @pytest.fixture
 def sdk_metering() -> Iterator[None]:
     """An unrelated test has no SDK recorder ledger; consumers override this locally."""
@@ -365,7 +348,7 @@ def homes_get_their_own_ports(
     (`cli.start_identity._new_record`), and those are the numbers the operator's
     cluster on the same box binds. A test home that recorded them could later bring
     up storage, probe or dial the real cluster, and its endpoint would read as the
-    real home's (`dotenv_boot._endpoint_key` tells homes apart by port). Every test
+    real home's. Every test
     home therefore records the session's kernel-assigned table instead; the table
     itself is pinned by `base/cluster/tests/test_fixed_ports.py`.
 

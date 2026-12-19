@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from base.agents.lifecycle import release_browser_pages
-from base.config.domains.services.settings import ServiceSettings
+from base.host.env.port_table import FIXED_PORTS
 from base.paths import chrome_mcp_socket
 
 
@@ -29,7 +29,7 @@ def browser_home() -> Iterator[Path]:
 async def _serve(
     home: Path, reply: dict[str, Any], received: list[dict[str, Any]]
 ) -> tuple[asyncio.Server, Path]:
-    sock = chrome_mcp_socket(home, ServiceSettings.from_environment({}).browser_cdp_port)
+    sock = chrome_mcp_socket(home, FIXED_PORTS["browser"])
     sock.parent.mkdir(parents=True, exist_ok=True)
 
     async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:

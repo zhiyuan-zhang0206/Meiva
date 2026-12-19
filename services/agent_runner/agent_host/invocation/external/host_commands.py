@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.agent_contract import Harness, harness_capabilities
 from base.api_contracts.web.commands import CommandItem
+from base.host.env.agent_slices import agent_default_reader
 from base.packages.composer_commands import CommandCatalog
 from base.packages.skills.names import match_key
 from base.packages.skills.tree import Skill
@@ -45,21 +46,6 @@ def _default_load_skills(home: Path, environ: Mapping[str, str]) -> Sequence[Ski
     return meiva_skills.names_under(home=home, environ=environ)
 
 
-# meiva:note
-# The catalog reads code defaults; no `.env`, home configuration or launch environment override is
-# parsed through the retired config plane.
-def config_default_reader() -> Callable[[str, str], object]:
-    from base.config.environment_read import field_defaults
-    from base.host.env.config_lite_table import FIELD_DOMAINS
-
-    defaults = field_defaults(FIELD_DOMAINS)
-
-    def read(_domain: str, name: str) -> object:
-        return defaults[name]
-
-    return read
-
-
 def list_host_commands(
     *,
     home: Path,
@@ -68,7 +54,7 @@ def list_host_commands(
     load_skills: SkillLoader = _default_load_skills,
 ) -> list[CommandItem]:
     skills_fn = partial(load_skills, home, environ)
-    catalog = CommandCatalog.system(skills=skills_fn, home=home, read_field=config_default_reader())
+    catalog = CommandCatalog.system(skills=skills_fn, home=home, read_field=agent_default_reader)
     items: list[CommandItem] = []
     for cmd in catalog.discover():
         if not allow_compact and match_key(cmd["name"]) in _HARNESS_FORBIDDEN_COMMANDS:
@@ -209,6 +195,6 @@ async def expand_external_slash_input(
     catalog = CommandCatalog.system(
         skills=partial(loader, meiva_home, config.environ),
         home=meiva_home,
-        read_field=config_default_reader(),
+        read_field=agent_default_reader,
     )
     return await asyncio.to_thread(catalog.expand_for_external, content)

@@ -46,14 +46,11 @@
 
 from __future__ import annotations
 
-import io
 import os
 import re
 import shlex
 from collections.abc import Mapping
 from pathlib import Path
-
-from dotenv import dotenv_values
 
 from base.host.env.harness_binaries import MACOS_GNU_BIN_DIRS
 from base.host.system.backend import get_backend
@@ -106,16 +103,8 @@ def normalize_service_path(value: str, *, excluded: tuple[Path, ...] = ()) -> st
 
 
 def admit_service_path(value: str, *, excluded: tuple[Path, ...] = ()) -> str:
-    """Normalize host tools and require exact persistence through the home file."""
-    normalized = normalize_service_path(value, excluded=excluded)
-    decoded = dotenv_values(
-        stream=io.StringIO(f"MEIVA_SERVICE_PATH={normalized}\n"), interpolate=False
-    )
-    if "${" in normalized or decoded["MEIVA_SERVICE_PATH"] != normalized:
-        raise ValueError(
-            "managed service PATH must round-trip literally through home configuration"
-        )
-    return normalized
+    """Normalize the managed service PATH the host launch declares."""
+    return normalize_service_path(value, excluded=excluded)
 
 
 def managed_service_env(

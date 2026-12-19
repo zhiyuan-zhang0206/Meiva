@@ -23,6 +23,7 @@ import pytest
 from base.clock import SYSTEM_TIMERS
 from base.sessions import posixproc
 from base.sessions.backend import PosixProcSessionBackend, PtySessionBackend, get_shell_backend
+from base.sessions.helperproc import HelperSettings
 from base.sessions.protocol import SessionBackend
 from base.sessions.tests.poll_until import poll_until
 
@@ -353,15 +354,12 @@ def test_get_shell_backend_returns_pty_backend(tmp_path: Path) -> None:
     the self-hosted PTY supervisor —
     distinct from the get_backend() one (service sessions
     live on the native backend; interactive shells on the PTY one)."""
-    from base.config.domains.services.settings import ServiceSettings
     from base.sessions.backend import get_backend
 
     shell = get_shell_backend(home=tmp_path)
     assert isinstance(shell, PtySessionBackend)
     assert isinstance(shell, SessionBackend)
     assert not isinstance(
-        get_backend(
-            timers=SYSTEM_TIMERS, home=tmp_path, services=ServiceSettings.from_environment({})
-        ),
+        get_backend(timers=SYSTEM_TIMERS, home=tmp_path, services=HelperSettings()),
         PtySessionBackend,
     )

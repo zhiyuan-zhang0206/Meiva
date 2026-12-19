@@ -66,8 +66,8 @@ There is no writer: an agent writes notes with `meiva.files.write` (see [Memory 
   Vault root when both enabled and given a nonblank URL; see
   [Vault and optional Git LFS](memory-pool-scaffold.md#vault-and-optional-git-lfs).
 - Pool path: `$MEIVA_HOME/vault/memory`, resolved per access; no `MEIVA_MEMORY_POOL` variable.
-- `settings.passive_memory_recall_enabled`: passive recall feature toggle (default in [Memory Recall — Passive Memory Recall](memory-recall.md))
-- `settings.agent.memory_inherit_depth`: ancestor hops a descendant inherits `memory/INHERIT.md` from (per-agent, default 1; 0 disables). Size guardrails: `memory_inherit_max_block_chars` / `memory_inherit_max_total_chars` (0 disables one)
+- `passive_memory_recall_enabled` on the agent slices: passive recall feature toggle (default in [Memory Recall — Passive Memory Recall](memory-recall.md))
+- `memory_inherit_depth` on the agent slices: ancestor hops a descendant inherits `memory/INHERIT.md` from (per-agent, default 1; 0 disables). Size guardrails: `memory_inherit_max_block_chars` / `memory_inherit_max_total_chars` (0 disables one)
 
 ## Notes
 

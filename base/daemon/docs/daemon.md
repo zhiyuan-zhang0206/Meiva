@@ -42,7 +42,7 @@ import time. A completed unit refreshes progress, while a permanent wedge stays
 failed even after another beat. Wall-clock success/error timestamps retain their
 existing owner and are separate from monotonic staleness.
 
-Endpoint tests read real `ServiceSettings` built from an explicit environment. Health-probe tests serve real loopback HTTP, malformed
+Endpoint tests read explicit health-port values from their test environment. Health-probe tests serve real loopback HTTP, malformed
 status lines and actual pidfile errors, so the public fail-closed wrapper and
 its narrow inner parser are exercised together. A temporary Git repository
 advances after the loaded image is captured to prove health responses retain the

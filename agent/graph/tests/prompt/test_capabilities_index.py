@@ -1,16 +1,14 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
 from pathlib import Path
-from typing import cast
 
 import pytest
 
 from agent.graph.tests.prompt.skill_support import skill_view, write_skill
 from base.agents.context.extensions import EMPTY
-from base.config import FIELD_INFOS
-from base.config.tests.configuration import defaults, fixture_slices
+from base.host.env.agent_slices import setting_default
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home, skills_dir
 from meiva.input_composer.prompt.capabilities import McpServer, capabilities_section
@@ -42,9 +40,7 @@ def _delegation_check(root: Path, *, inject: list[str], servers: tuple[McpServer
 
 
 def test_inject_default_is_the_full_catalog_with_workflow_subtree_unfolded() -> None:
-    factory = FIELD_INFOS["skills_to_inject_into_system_prompt"].default_factory
-    assert factory is not None
-    assert cast(Callable[[], list[str]], factory)() == ["*", "meiva-workflow.*"]
+    assert setting_default("skills_to_inject_into_system_prompt") == ["*", "meiva-workflow.*"]
 
 
 def test_default_index_lists_every_loaded_skill_with_its_skill_md_path(tmp_path: Path) -> None:

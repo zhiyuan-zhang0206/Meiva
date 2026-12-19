@@ -1,33 +1,14 @@
 # meiva:note
-# The operations that change this process itself: its home. Each is for a program's top level and nothing else calls them; they are the only
-# code in `base.host.env` that writes `os.environ` directly, so this module
-# is the root of that kind. `dotenv_boot` works on the mapping it is given and never imports it.
-# A later step can make each function take the mapping and let the program entries pass
-# `os.environ`, which would leave this module no root of its own.
+# The operation that points this process tree at a fresh temporary home. It is for a program's
+# top level and nothing else calls it; it is the only code in `base.host.env` that writes
+# `os.environ` directly.
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
 
-__all__ = ["boot_process_environment", "enter_scratch_home"]
-
-
-# meiva:note
-# The startup read of a program that owns its process: load `home`'s `.env` (and `mirror.env`)
-# into the process environment under the env-authority pass and return the resulting environment with `MEIVA_HOME` naming `home`. The process's own
-# `MEIVA_HOME` is only defaulted (the load's `setdefault`), never replaced. The root builds the
-# configuration values it needs from that mapping (`<Domain>Settings.from_environment(env)`);
-# nothing below it reads the process environment.
-#
-# Children inherit the loaded environment, as they inherited it from the configuration owner this
-# replaces.
-def boot_process_environment(home: Path) -> dict[str, str]:
-    # Imported here: `enter_scratch_home` is used by stdlib-only CI scripts that lack python-dotenv.
-    from base.host.env.dotenv_boot import load_meiva_env
-
-    load_meiva_env(os.environ, home=home)
-    return {**os.environ, "MEIVA_HOME": str(home)}
+__all__ = ["enter_scratch_home"]
 
 
 # meiva:note

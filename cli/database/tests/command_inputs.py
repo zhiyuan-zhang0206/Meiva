@@ -16,24 +16,13 @@ from base.paths import meiva_home, repo_root
 from base.paths.tests.fake_scratch import FakeScratch
 from base.sessions.tests.refuse_helper import refuse_helper
 from cli.database.host_node import HostNodeFields
-from cli.database.runtime import BootedEnvironment, CommandRuntime, Terminal, UserSession
+from cli.database.runtime import CommandRuntime, Terminal, UserSession
 
 __all__ = [
     "command_machine",
     "command_runtime",
     "inert_terminal",
-    "set_env",
 ]
-
-
-# meiva:note
-# Set one value in a test invocation's environment, the mapping its commands read configuration
-# from (`CommandRuntime.environment`). The fixture's environment already holds its mapping.
-def set_env(runtime: CommandRuntime, name: str, value: str) -> None:
-    values = runtime.environment.values
-    if values is None:
-        raise RuntimeError("the test runtime's environment is not booted")
-    values[name] = value
 
 
 # meiva:note
@@ -59,7 +48,6 @@ def command_runtime(tmp_path: Path) -> CommandRuntime:
     """
     timers = ManualTimers()
     return CommandRuntime(
-        environment=BootedEnvironment.of(os.environ, home=meiva_home()),
         pid=os.getppid(),
         home=meiva_home(),
         machine=ConfiguredMachineIdentity(

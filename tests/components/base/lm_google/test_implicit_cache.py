@@ -8,9 +8,9 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 
 from agent.graph.llm_stream.stream import stream_message
-from base.config.tests.configuration import defaults
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.env.agent_slices import AgentSlices, ModelOverrides
+from base.host.env.tests.configuration import defaults
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.factory import build_chat_model

@@ -5,7 +5,7 @@ from collections.abc import Iterator
 import pytest
 
 from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
-from base.config.service_read import ConfigAuthority
+from base.host.env.tests.configuration import SettingValues
 from base.lm.catalog import ModelCatalog
 from base.packages.tests.model_catalog import inert_keys
 from meiva.sdk_surface.installation import Installation
@@ -15,14 +15,12 @@ __all__ = ["model_installation", "sdk_model_owner"]
 
 
 @pytest.fixture
-def model_installation(
-    model_catalog: ModelCatalog, config_authority: ConfigAuthority
-) -> Installation:
+def model_installation(model_catalog: ModelCatalog, setting_values: SettingValues) -> Installation:
     """Return an explicit SDK owner; the caller chooses when to install it."""
     return Installation.bare(
         catalog=model_catalog,
         provider_keys=inert_keys(model_catalog),
-        authority=config_authority,
+        authority=setting_values,
         sampling=fixed_sampling_owner(),
     )
 

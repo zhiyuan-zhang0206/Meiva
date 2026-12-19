@@ -15,7 +15,6 @@ from pydantic import SecretStr
 
 import meiva
 from base.clock.tests.seeded_rng import seeded_rng
-from base.config.domains.web import WebSettings
 from meiva.sdk_surface.pure.plans.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
 from meiva.tests.namespaces.web._web_helpers import WAITED_ATTEMPTS, Received, Reply, WebHarness
 from meiva.tests.namespaces.web._web_helpers import loopback as loopback
@@ -304,4 +303,6 @@ def test_search_max_concurrent_caps_inflight(web_harness: WebHarness) -> None:
 
 
 def test_the_default_brave_settings_are_unchanged() -> None:
-    assert WebSettings.from_environment({}).web_search_provider == "brave"
+    from meiva.web import wiring
+
+    assert wiring.SEARCH_PROVIDER == "brave"

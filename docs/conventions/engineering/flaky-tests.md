@@ -125,8 +125,8 @@ non-pytest script that imports application modules from a worktree.
 
 **Lintability — lintable now.** The
 [fixture-scope lint](../../../scripts/lint/fixture_scope.py) rejects session-scoped
-process-global mutation outside `tests/fixtures/provisioning.py`, and the existing
-`no_os_environ.py` catches source-side environment writes. Hermetic
+process-global mutation outside `tests/fixtures/provisioning.py`, and it catches
+source-side environment writes. Hermetic
 durable-marker reads remain a review heuristic and new-rule candidate; see
 [the testing guide](../../../tests/README.md#host-isolation-what-a-test-run-may-touch).
 

@@ -16,7 +16,7 @@ from base.agents.incarnation.host_sdk import (
     SpawnAccepted,
     SpawnAgent,
 )
-from base.config.tests.config_authority import config_authority as config_authority
+from base.host.env.tests.configuration import setting_values as setting_values
 from base.packages.tests.model_catalog import model_catalog as model_catalog
 from base.paths.tests.homes import unit_home as unit_home
 from meiva.tests.fixtures.host_sdk import bound_host

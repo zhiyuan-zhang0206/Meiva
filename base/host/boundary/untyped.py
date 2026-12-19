@@ -1,7 +1,7 @@
 # meiva:note
 # A call whose answer the standard library or a stub types as `Any`, read as `object`.
 #
-# `json.loads`, `yaml.safe_load`, `httpx.Response.json` and `ConfigBoot.get_field` return `Any`. A
+# `json.loads`, `yaml.safe_load`, `httpx.Response.json` and boundary readers return `Any`. A
 # function passed as an argument keeps its signature outside the callee, so this accepts it as
 # `Callable[P, object]` and hands back `object`: the caller narrows with `isinstance` (or
 # `base.host.boundary.json_values`) instead of holding an unchecked value, and the `Any` is never bound

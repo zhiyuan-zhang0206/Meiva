@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
-from base.host.env.agent_slices import AgentSlices
+from base.host.env.agent_slices import AgentSlices, setting_default
 
 
 # meiva:note
@@ -33,6 +33,22 @@ class ToUserLimits:
     chain_depth: int
     resource_bytes: int
     open_range_bytes: int
+
+
+def _int_default(name: str) -> int:
+    value = setting_default(name)
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise TypeError(f"agent setting {name!r} is not an integer")
+    return value
+
+
+DEFAULT_TO_USER_LIMITS = ToUserLimits(
+    document_bytes=_int_default("max_document_bytes"),
+    references=_int_default("max_references"),
+    chain_depth=_int_default("max_chain_depth"),
+    resource_bytes=_int_default("max_resource_bytes"),
+    open_range_bytes=_int_default("max_open_range_bytes"),
+)
 
 
 # meiva:note

@@ -2,7 +2,7 @@
 # `meiva` CLI argparse surface — per-domain parser builders + their `_h_*` handlers.
 #
 # `cli.main` imports this package at module level (settings-free: nothing here imports runtime
-# command modules / ``base.config``, so ``meiva --help`` builds the tree on a host with no .env)
+# command modules / configuration, so ``meiva --help`` builds the tree on a host with no .env)
 # and calls :func:`build_parser` from ``main()``. Each builder binds its own module's handler
 # directly (``set_defaults(func=_h_x)``); a handler is exercised by parsing an argv and calling the
 # bound ``func`` with the namespace the entry would have built. Handlers lazy-import their

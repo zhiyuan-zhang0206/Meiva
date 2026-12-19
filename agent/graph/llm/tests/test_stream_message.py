@@ -14,8 +14,8 @@ from agent.graph.llm.tests.llm_support import ScriptedModel, end_turn_chunk
 from agent.graph.llm_stream.stream import stream_message
 from agent.llm.errors import LLMStreamStallTimeoutError, LLMStreamTruncatedError
 from base.agents.observation.turn_progress import TurnProgress
-from base.config.tests.configuration import defaults, fixture_slices
 from base.host.env.agent_slices import AgentSlices
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
 
 _STAGE_SECONDS = 0.3

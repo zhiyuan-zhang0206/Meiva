@@ -8,10 +8,10 @@ from base.agents.messages.envelope import inbound_head, wrap_inbound
 from base.agents.messages.kwargs import MeivaMsgType, NoteTag
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock.tests.fakes import system_clock
-from base.config import settings
+from base.host.env.tests.configuration import setting_bool
 
 _INPUTS = TimestampPolicy.from_clock(
-    system_clock(), timestamps_enabled=settings.general.message_timestamps
+    system_clock(), timestamps_enabled=setting_bool("message_timestamps")
 )
 
 

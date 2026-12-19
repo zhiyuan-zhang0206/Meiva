@@ -13,7 +13,7 @@ Two labels define a host in a multi-machine deployment, both resolved by
   Test the required capability with membership in this owner's set.
 
 Source for both: the composition root's `GeneralSettings` (or, until its last root moves, its
-`ConfigBoot`; the CLI's source is the `node` of the host's `host.json`, `cli/database/host_node.py`), supplied by `base.cluster.machine.configured.ConfiguredMachineIdentity(source)`, else fail loud
+the host's `host.json` `node`, read by `cli/database/host_node.py`), supplied by `base.cluster.machine.configured.ConfiguredMachineIdentity(source)`, else fail loud
 (`MachineNameMissing` / `MachineRoleMissing`); there is no second channel. The role comes from two
 *independent* booleans — `MEIVA_MACHINE_SERVE_GATEWAY` /
 `MEIVA_MACHINE_SERVE_AGENT_RUNNER` —
@@ -25,8 +25,8 @@ There is **no TTY prompt**: a missing value fails loud with `MachineNameMissing`
 ## The capabilities
 
 `ConfiguredMachineIdentity(source)` wraps a composition root's `GeneralSettings` (any
-`MachineFields`) or `ConfigBoot` and lazily reads name, capabilities, reachable host, and
-description. Construction performs no configuration reads; a `ConfigBoot` source is prepared only at
+`MachineFields`) or a callable returning one and lazily reads name, capabilities, reachable host, and
+description. Construction performs no reads; a callable source is consulted only at
 the first field read. The value module (`base.cluster.machine.identity`) is settings-free; the
 configured owner states the fields it reads as a Protocol, so importing a machine or pipeline type
 does not build the settings models.

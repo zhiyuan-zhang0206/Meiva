@@ -201,9 +201,8 @@ def test_restart_helper_prints_the_operator_sentence(capsys: pytest.CaptureFixtu
 
 # meiva:note
 # The verb describes its host from the invocation's own runtime: the home it operates (the record and
-# the scratch directory live there), the helper its platform decided, the environment the
-# configuration reads now (not the one the command host started with), its clock and the id it draws
-# from its generator.
+# the scratch directory live there), the helper its platform decided, the launch environment, its
+# clock and the id it draws from its generator.
 def test_the_verb_describes_the_host_from_the_invocation_runtime(
     command_runtime: CommandRuntime, tmp_path: Path
 ) -> None:
@@ -231,20 +230,11 @@ def test_the_verb_describes_the_host_from_the_invocation_runtime(
         python=sys.executable,
         home=home,
         user_home=runtime.session.user_home,
-        environ=runtime.host_after_config().environ,
-        helper=None,
-        timers=runtime.timers,
-    ).env
-    from_the_hosts_launch = onboarding.gate_host(
-        python=sys.executable,
-        home=home,
-        user_home=runtime.session.user_home,
         environ=runtime.host.environ,
         helper=None,
         timers=runtime.timers,
     ).env
     assert env == forwarded
-    assert env != from_the_hosts_launch
 
 
 # meiva:note

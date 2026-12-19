@@ -17,14 +17,11 @@ from base.agents.to_user.host_links import LinkedFilePolicy
 from base.api_contracts.agent_contract import Harness, ProbedHarnessModel
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance
 from base.host.credentials import HostCredentials
-from base.host.env.agent_slices import AgentSlices
+from base.host.env.agent_slices import AgentSlices, agent_default_reader
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.providers.registry import build_model_catalog
 from meiva.input_composer.startup import ComposerSettings
-from services.agent_runner.agent_host.invocation.external.host_commands import (
-    config_default_reader,
-)
 from services.agent_runner.agent_host.invocation.host_turn_types import ExternalHarnessHandoff
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     ClaudeRateLimitObserver,
@@ -56,7 +53,7 @@ class InputSettings:
     def load(cls, home: Path, credentials: HostCredentials) -> InputSettings:
         catalog = build_model_catalog(home=home)
         keys = ProviderKeys(credentials.secrets)
-        return cls(catalog, keys, config_default_reader())
+        return cls(catalog, keys, agent_default_reader)
 
     def for_agent(self, entry: AgentConfig) -> ComposerSettings:
         slices = AgentSlices.resolve(

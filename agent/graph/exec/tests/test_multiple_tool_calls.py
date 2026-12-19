@@ -31,10 +31,10 @@ from base.agents.context.extensions import ExtensionRegistry, FeatureContributio
 from base.agents.context.identity import AgentIdentity
 from base.agents.messages.kwargs import read_meiva_kwargs
 from base.clock.tests.fakes import system_clock
-from base.config.tests.configuration import defaults, fixture_slices
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_mapping
 from base.host.env.agent_slices import AgentSlices
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home, resolve_meiva_home

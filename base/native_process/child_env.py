@@ -1,6 +1,6 @@
 """Small process-environment primitives for child processes.
 
-Runtime configuration belongs in ``base.config``. These helpers are only for
+Runtime configuration belongs with its owner module. These helpers are only for
 process mechanics that Settings cannot represent: copying the complete live
 environment into a child, or reducing it to the mechanics a daemon may keep.
 """

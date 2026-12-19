@@ -18,16 +18,6 @@ _CONCRETE_BACKENDS = {
 
 def _run_fresh_daemon_import(tmp_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
     """Import the daemon in a fresh interpreter with an isolated unit home."""
-    (tmp_path / ".env").write_text(
-        "MEIVA_MACHINE_NAME=test-box\n"
-        "MEIVA_MACHINE_SERVE_GATEWAY=true\n"
-        "MEIVA_MACHINE_SERVE_AGENT_RUNNER=true\n"
-        "MEIVA_DB_URL=postgresql://unprovisioned@127.0.0.1:1/unprovisioned\n"
-        "MEIVA_REDIS_URL=redis://127.0.0.1:1/0\n"
-        "MEIVA_CLUSTER_SECRET=test-cluster-secret\n"
-        "MEIVA_PGBOUNCER_ENABLED=false\n"
-        "MEIVA_TRANSPORT_ENCRYPTION=overlay\n"
-    )
     env = os.environ.copy()
     env["MEIVA_HOME"] = str(tmp_path)
     env.pop("MEIVA_PROCESS_PROFILE", None)

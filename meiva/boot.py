@@ -37,8 +37,7 @@ from base.clock.system_zone import system_clock
 from base.cluster.machine import MachineFacts, MachineIdentityReader
 from base.host.boundary.untyped import object_mapping
 from base.host.env.agent_env import AGENT_ID_ENV
-from base.host.env.agent_slices import CHILD_SETTING_NAMES, LaunchedFields
-from base.host.env.config_lite_table import FIELD_DOMAINS
+from base.host.env.agent_slices import CHILD_SETTING_NAMES, LaunchedFields, setting_default
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.log import guard_default_logging
@@ -362,13 +361,9 @@ def _new_rng() -> random.Random:
 # meiva:note
 # The agent settings of an SDK process its launcher delivered none to (a schedule script, a
 # harness CLI's SDK process, an operator's script): each setting's code default. An attached
-# harness agent's pins still win over these (`settings.agent_setting`). No `.env` is read.
+# harness agent's pins still win over these (`agent_setting`). No `.env` is read.
 def default_fields() -> LaunchedFields:
-    from base.config.environment_read import field_defaults
-
-    return LaunchedFields(
-        field_defaults({name: FIELD_DOMAINS[name] for name in CHILD_SETTING_NAMES})
-    )
+    return LaunchedFields({name: setting_default(name) for name in CHILD_SETTING_NAMES})
 
 
 def _load_inputs(

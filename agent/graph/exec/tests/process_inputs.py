@@ -13,8 +13,8 @@ from agent.graph.exec.node import ExecDone, ExecResult
 from base.agents.context import MeivaContext
 from base.agents.sdk.operation_ids import ExecutionIdentity
 from base.clock.tests.fakes import system_clock
-from base.config.tests.configuration import defaults, fixture_slices
 from base.host.env.agent_slices import AgentSlices
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
 from base.native_process.turn_identity import HostedTurnResources
 from base.paths import meiva_home, resolve_meiva_home

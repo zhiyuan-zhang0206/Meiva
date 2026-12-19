@@ -2,7 +2,7 @@
 import asyncio
 import logging
 import random
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass, replace
 from functools import partial
@@ -56,7 +56,6 @@ from .config import AgentConfig, NodeConfig, require_external_directory
 from .interactions.questions import HostQuestions
 from .peer.agent_label import shown_labels
 from .sdk.host_sdk import HostSDKServer
-from .serve.meiva_harness import code_default_reader
 
 _log = logging.getLogger(__name__)
 _UNAVAILABLE_SDK = ("files", "mcps", "schedules", "understand")
@@ -300,7 +299,6 @@ def _entry_slices(
     model: str,
     profiles: dict[tuple[str, str | None], AgentSlices],
     disabled_sdk: tuple[str, ...],
-    read_default: Callable[[str, str], object],
 ) -> AgentSlices:
     """The agent's resolved settings slices, shared by every entry with the same profile."""
     scope = (model, entry.reasoning_effort)
@@ -310,8 +308,7 @@ def _entry_slices(
                 "llm_model": model,
                 "sdk_disable": disabled_sdk,
                 "reasoning_effort": entry.reasoning_effort or "",
-            },
-            default_reader=read_default,
+            }
         )
     return profiles[scope]
 
@@ -330,10 +327,6 @@ def native_graphs(
     if not entries:
         return {}
     environment = native_child_environment(environ, node=config.node, timezone=timezone)
-    # meiva:note
-    # The defaults an agent's unpinned settings fall back to are code defaults; no `.env` is
-    # loaded.
-    read_default = code_default_reader()
     catalog = build_model_catalog(home=home)
     keys = ProviderKeys(credentials.secrets)
     source_root = current_interpreter_source_root(executable)
@@ -352,7 +345,6 @@ def native_graphs(
             model=model,
             profiles=profiles,
             disabled_sdk=disabled_sdk,
-            read_default=read_default,
         )
         workspace = require_external_directory(entry.workspace, home=home)
         model_profile = (model, entry.reasoning_effort)

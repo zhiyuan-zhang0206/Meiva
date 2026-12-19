@@ -18,12 +18,12 @@ from base.clock import Clock
 from base.clock.system_zone import system_clock
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.configured import ConfiguredMachineIdentity
-from base.config.tests.configuration import snapshot_process_config
+from base.cluster.machine.tests.identity import TestMachineConfig
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.native_process.turn_identity import HostedServiceResources, HostedTurnResources
 from base.paths.home import resolve_meiva_home
 from meiva.sdk_surface import process_context
-from meiva.tests.fixtures.config_clients import derived_clients
+from meiva.tests.fixtures.sdk_clients import default_clients
 
 
 @pytest.fixture
@@ -37,10 +37,9 @@ async def hosted_resources() -> AsyncGenerator[HostedTurnResources]:
 
 
 # meiva:note
-# Clients over a snapshot of the process configuration, for a pinned agent whose test supplied none.
+# Clients with the module defaults, for a pinned agent whose test supplied none.
 def snapshot_clients() -> ClientSet:
-    config = snapshot_process_config()
-    return derived_clients(config)
+    return default_clients()
 
 
 def pin_agent(
@@ -92,15 +91,14 @@ def exec_context(
     incarnation: RuntimeIncarnation | None = None,
     resources: HostedTurnResources | None = None,
 ) -> MeivaContext:
-    config = snapshot_process_config()
-    machine = ConfiguredMachineIdentity(config)
+    machine = ConfiguredMachineIdentity(TestMachineConfig())
     return MeivaContext(
         meiva_home=resolve_meiva_home(),
         identity=AgentIdentity(agent_id=agent_id, owns_loop=True, actor=actor),
         original_incarnation=incarnation,
         machine=machine,
         hosted_resources=resources,
-        clients=derived_clients(config),
+        clients=default_clients(),
         clock_factory=lambda: system_clock(os.environ),
         user_home=Path.home(),
         environ=os.environ,

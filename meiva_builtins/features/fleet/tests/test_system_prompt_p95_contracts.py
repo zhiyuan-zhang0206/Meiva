@@ -6,10 +6,8 @@ from collections.abc import Iterator
 import pytest
 
 from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
-from base.config import FIELD_INFOS
-from base.config.service_read import ConfigAuthority
-from base.config.tests.config_authority import config_authority as config_authority
-from base.config.tests.configuration import defaults, fixture_slices
+from base.host.env.agent_slices import setting_default
+from base.host.env.tests.configuration import SettingValues, defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
 from base.packages.tests.model_catalog import add_bindings as add_bindings
 from base.packages.tests.model_catalog import add_models as add_models
@@ -43,18 +41,20 @@ def _bare_sdk() -> Iterator[None]:
 def test_p95_contracts_leave_rare_namespaces_on_demand(
     capsys: pytest.CaptureFixture[str],
     model_catalog: ModelCatalog,
-    config_authority: ConfigAuthority,
+    setting_values: SettingValues,
 ) -> None:
-    factory = FIELD_INFOS["sdk_expand_in_system_prompt"].default_factory
-    assert factory is not None
     install.install(
         NO_SURFACE,
         catalog=model_catalog,
-        authority=config_authority,
+        authority=setting_values,
         sampling=fixed_sampling_owner(),
     )
 
-    slices = fixture_slices(default_reader=defaults(agent__sdk_expand_in_system_prompt=factory()))
+    slices = fixture_slices(
+        default_reader=defaults(
+            agent__sdk_expand_in_system_prompt=setting_default("sdk_expand_in_system_prompt")
+        )
+    )
 
     text = sdk_expand_section(
         SectionInputs(

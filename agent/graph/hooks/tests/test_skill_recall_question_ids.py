@@ -13,9 +13,9 @@ import httpx
 
 from agent.messages import InboundTimes, inbound_message
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.config.tests.configuration import defaults, fixture_slices
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
 from base.lm.provider_api import DecisionBinding, DecisionBuildContext
 from base.log.tests.log_records import LogRecords

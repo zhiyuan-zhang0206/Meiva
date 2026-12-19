@@ -32,9 +32,9 @@ from base.agents.messages.lifecycle_text import interrupt_note
 from base.agents.tests.langgraph_views import command_update, update_messages
 from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
-from base.config.tests.configuration import defaults, fixture_slices
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
+from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
 from base.native_process.runtime_incarnation import StopKind
 from base.native_process.turn_identity import HostedTurnResources

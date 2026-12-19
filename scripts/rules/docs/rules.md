@@ -42,8 +42,6 @@ recognize locally assembled queries and paths.
   - `ambient_state/` is Rule 9: module-level state read to make a decision, and free-floating
     background work ([ambient state](ambient-state.md)).
   - `machine_role.py` is Rule 3, the retired ambient machine-role reader.
-  - `no_os_environ.py` stops a test from setting a variable that `Settings` models.
-  - `turn_scoped_config.py` forbids per-agent config through a process global.
   - `env_presence.py` judges an environment variable by its value, never by its presence:
     `"X" in os.environ`, `os.getenv("X") is None`, a `KeyError` handler around `os.environ["X"]`
     and a shell `[ -v X ]` all read an optional secret that is exported empty as configured. Its CLI
@@ -54,9 +52,6 @@ recognize locally assembled queries and paths.
     a deliberate default; write `os.environ.get(NAME) or default`. In a shell, `${X-default}` and
     `${X+x}` test presence the same way; use `${X:-default}` and `${X:+x}`.
 
-  Both config rules are effect shells. The `*_plan.py` modules decide what is scanned and what a
-  finding says, and `lint_paths.py` owns the two decisions they share. Their launchers in
-  `scripts/lint/` bind the application's config registry.
 - `language/`:
   - `path_imports.py`: code under `meiva_builtins/` reaches other code through packages, never
     through a file path.

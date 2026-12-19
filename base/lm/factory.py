@@ -153,15 +153,9 @@ def provider_key_of_model(model: str, *, catalog: ModelCatalog) -> str | None:
 #
 # A root (the gateway, an agent host, a daemon, the SDK installation) calls it where it hands
 # keys to a model build or a launch check; everything below takes the `ProviderKeys` value. The
-# gateway reads at each use so a key edited in the cluster `.env` is served without a restart; a
-# split runner's keys arrive in its environment through the bootstrap before its first build. The
-# `.env` is read only when some declared key is absent from the environment.
+# launcher delivers the keys in the process environment; no home `.env` is read.
 def process_provider_keys(catalog: ModelCatalog, *, environ: Mapping[str, str]) -> ProviderKeys:
-    from base.host.env.dotenv_file import process_env_file, read_env_aliases
-
-    absent = [name for name in catalog.key_envs if not environ.get(name)]
-    env_file = read_env_aliases(process_env_file()) if absent else {}
-    return ProviderKeys.read(catalog.key_envs, environ=environ, env_file=env_file)
+    return ProviderKeys.read(catalog.key_envs, environ=environ)
 
 
 # meiva:note

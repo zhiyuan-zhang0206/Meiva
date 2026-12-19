@@ -15,8 +15,7 @@ from typing import Any, cast
 import pytest
 
 from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
-from base.config.service_read import ConfigAuthority
-from base.config.tests.configuration import snapshot_process_config
+from base.host.env.tests.configuration import SettingValues
 from base.lm.attach.constants import ATTACH_MAX_FILE_BYTES, ATTACH_MAX_LABEL_CHARS
 from base.lm.catalog import ModelCatalog
 from base.packages.tests.model_catalog import AddModels
@@ -209,9 +208,8 @@ def test_register_reads_the_process_and_records_into_the_turn(
     exec_turn: dict[str, Any],
     unit_home: Path,
 ) -> None:
-    owner = snapshot_process_config()
     _pin_exec_model(_MEDIA_MODEL)
-    authority = ConfigAuthority(owner.view, owner.view, unit_home / ".env")
+    authority = SettingValues()
     image = tmp_path / "result.png"
     image.write_bytes(b"png")
 
@@ -234,9 +232,8 @@ def test_register_gates_on_the_model_its_settings_configure(
     exec_turn: dict[str, Any],
     unit_home: Path,
 ) -> None:
-    owner = snapshot_process_config()
     _pin_exec_model(_TEXT_ONLY_MODEL)
-    authority = ConfigAuthority(owner.view, owner.view, unit_home / ".env")
+    authority = SettingValues()
     image = tmp_path / "result.png"
     image.write_bytes(b"png")
 
@@ -266,9 +263,8 @@ def test_attach_resolves_a_relative_path_under_the_workspace_of_the_contexts_hom
     from meiva.self import attach
     from meiva.tests.fixtures.pin_agent import pin_agent
 
-    owner = snapshot_process_config()
     _pin_exec_model(_MEDIA_MODEL)
-    authority = ConfigAuthority(owner.view, owner.view, unit_home / ".env")
+    authority = SettingValues()
     context_home = tmp_path / "context-home"
     user_home = tmp_path / "user-home"
     image = context_home / "workspaces" / "7" / "result.png"
@@ -306,9 +302,8 @@ def test_attach_expands_a_tilde_path_against_the_contexts_user_home(
     from meiva.self import attach
     from meiva.tests.fixtures.pin_agent import pin_agent
 
-    owner = snapshot_process_config()
     _pin_exec_model(_MEDIA_MODEL)
-    authority = ConfigAuthority(owner.view, owner.view, unit_home / ".env")
+    authority = SettingValues()
     context_home = tmp_path / "context-home"
     user_home = tmp_path / "user-home"
     image = user_home / "delivered" / "result.png"
@@ -344,9 +339,8 @@ def test_register_in_a_turn_it_does_not_run_is_refused(
 ) -> None:
     from meiva.tests.fixtures.pin_agent import pin_agent
 
-    owner = snapshot_process_config()
     _pin_exec_model(_MEDIA_MODEL)
-    authority = ConfigAuthority(owner.view, owner.view, unit_home / ".env")
+    authority = SettingValues()
     image = tmp_path / "result.png"
     image.write_bytes(b"png")
     pin_agent(7)
@@ -375,9 +369,8 @@ def test_register_refuses_a_turn_borrowed_through_a_lease(
     from base.agents.context.identity import ExternalLease
     from meiva.tests.fixtures.pin_agent import pin_agent
 
-    owner = snapshot_process_config()
     _pin_exec_model(_MEDIA_MODEL)
-    authority = ConfigAuthority(owner.view, owner.view, unit_home / ".env")
+    authority = SettingValues()
     image = tmp_path / "result.png"
     image.write_bytes(b"png")
     pin_agent(7, lease=ExternalLease(agent_id=9, validate=lambda: 9, config=lambda: None))

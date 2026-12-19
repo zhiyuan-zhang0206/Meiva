@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from datetime import datetime
 from typing import cast
 
@@ -9,7 +10,6 @@ import pytest
 
 from base.clock.tests.fakes import clock_over, system_clock
 from base.clock.tests.manual_timers import ManualTimers
-from base.config import ConfigBoot
 from base.daemon import health
 from base.daemon.health_schema import DEGRADED, OK, component
 from base.daemon.tests._health_helpers import child_object, find_free_port, http_get, json_object
@@ -339,8 +339,10 @@ def test_health_port_default(monkeypatch: pytest.MonkeyPatch) -> None:
             _ = health_port(retired, read_field=unconfigured)
 
 
-def test_health_ports_are_isolated_from_prod_defaults(process_config: ConfigBoot) -> None:
+def test_health_ports_are_isolated_from_prod_defaults() -> None:
     for name in DEFAULT_PORTS:
-        assert health_port(name, read_field=process_config.get_field) != DEFAULT_PORTS[name], (
-            f"{name} health port is not isolated from its prod default"
-        )
+        override = int(os.environ.get(f"MEIVA_{name.upper()}_HEALTH_PORT", "0"))
+        assert (
+            health_port(name, read_field=lambda _name, raw=override: raw or None)
+            != (DEFAULT_PORTS[name])
+        ), f"{name} health port is not isolated from its prod default"

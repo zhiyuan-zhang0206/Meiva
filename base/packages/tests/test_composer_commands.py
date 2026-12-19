@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from base.config import ConfigBoot
 from base.packages import composer_commands
 from base.packages.composer_commands import CommandCatalog, CommandSources
 from base.packages.skills.tree import Skill
@@ -18,15 +17,11 @@ def _on(_domain: str, _field: str) -> object:
 
 @pytest.fixture
 def command_inputs(tmp_path: Path) -> CommandInputs:
-    config = ConfigBoot()
-    config.read_process_environment()
-    config.view.agent.commands_enabled = True
     return CommandInputs(
-        config,
         CommandSources(
             builtin_commands=tmp_path,
             user_commands=tmp_path / "user-commands",
-        ),
+        )
     )
 
 
@@ -239,7 +234,7 @@ def test_skill_carried_commands_walk_the_skills_it_is_given():
 
 def test_discover_empty_when_disabled(tmp_path: Path, command_inputs: CommandInputs):
     _write(tmp_path, "recap.md", "Recap it.")
-    command_inputs.config.view.agent.commands_enabled = False
+    command_inputs.enabled_value = False
     assert (
         composer_commands.discover_commands([_fake_skill("goal")], environment=command_inputs) == []
     )
@@ -263,7 +258,7 @@ def test_expand_passthrough_when_disabled(
     assert catalog.expand("/recap just the PRs").startswith("Command /recap:")
     assert reads == [None]
     source_reads = command_inputs.source_reads
-    command_inputs.config.view.agent.commands_enabled = False
+    command_inputs.enabled_value = False
     refuse_reads = True
     reads.clear()
     if operation == "discover":

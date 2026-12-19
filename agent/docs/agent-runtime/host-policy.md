@@ -19,7 +19,7 @@ constraints.
 The daemon supplies `HostPolicy` (`agent_host/runtime.py`) explicitly: admission
 capacity is read at construction, cache limits at each eviction, and the model
 and override readers at the existing admission, slice and runtime-build boundaries.
-The same process `ConfigBoot` supplies the live default reader, operation-time
+The agent slices supply the owning default reader, operation-time
 clock factory and handoff note inputs.
 
 On the pre-lease schema, Native completion consumes claimed chats in the

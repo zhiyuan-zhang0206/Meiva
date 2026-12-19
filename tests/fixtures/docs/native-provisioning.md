@@ -4,7 +4,7 @@ Each requested native resource has one session owner per pytest process;
 xdist workers own separate sessions. Function fixtures install its URL in
 settings and in the private `.env`, then restore both. The process environment
 keeps the unreachable sentinel: a boot built inside a test, or a child process
-it starts, is handed `data_plane_environment()` (`base/config/tests/configuration`)
+it starts, is handed `data_plane_environment()` (`base/host/env/tests/configuration`)
 instead, so the URL reaches exactly the readers the test names. Unrelated tests
 keep the sentinels and driver refusal.
 Static processes refuse native resource requests but retain session safety

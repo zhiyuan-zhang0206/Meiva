@@ -15,9 +15,9 @@ from pydantic import (
 )
 
 # The config-panel capability sections. The config registry resolves its metadata to this same
-# Literal (`base.config.config_registry` imports it), so the schema field and the metadata
+# Literal (the config metadata once imported it), so the schema field and the metadata
 # it is built from are one type, not two structurally-equal aliases. It is declared here,
-# not in `base.config`, so thin clients can validate gateway responses during repair
+# not in the retired config package, so thin clients can validate gateway responses during repair
 # without importing the config package.
 Capability = Literal["gateway", "agent-runner", "common"]
 

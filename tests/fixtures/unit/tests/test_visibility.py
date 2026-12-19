@@ -7,7 +7,7 @@ import pytest
         "sdk_environment",
         "add_bindings",
         "add_models",
-        "config_authority",
+        "setting_values",
         "fake_cancel_event",
         "default_home",
         "gateway_unit",
@@ -17,7 +17,6 @@ import pytest
         "runner_unit",
         "sdk_via_gateway",
         "sdk_model_owner",
-        "served_gateway_home",
         "set_machine_identity",
         "set_prices",
         "unit_home",
@@ -50,7 +49,7 @@ pytest_plugins = [
 def pytest_unconfigure(config):
     assert "meiva" not in sys.modules
     assert "meiva.sdk_surface.install" not in sys.modules
-    assert {"base.config", "base.db", "base.telemetry", "cli.commands.probe",
+    assert {"base.db", "base.telemetry", "cli.commands.probe",
                 "services.desktop.permissions_helper"}.isdisjoint(sys.modules)
 """
     )
@@ -61,7 +60,7 @@ import sys
 def test_guarded_pure_case(request):
     assert "meiva" not in sys.modules
     assert "meiva.sdk_surface.install" not in sys.modules
-    assert {"base.config", "base.db", "base.telemetry", "cli.commands.probe",
+    assert {"base.db", "base.telemetry", "cli.commands.probe",
                 "services.desktop.permissions_helper"}.isdisjoint(sys.modules)
     assert {"_restore_agent_identity", "_restore_metering",
             "_guard_process_exec"} <= set(request.fixturenames)

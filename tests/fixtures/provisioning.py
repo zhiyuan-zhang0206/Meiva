@@ -19,22 +19,6 @@ from tests.fixtures.env_bootstrap import (
 _PROCESS_IMAGE_KEY = pytest.StashKey[LoadedCommit]()
 
 
-# meiva:link tests/docs/test-fixtures/catalog-boot.md
-@pytest.fixture(scope="session", autouse=True)
-def _catalog_eager_config() -> None:
-    """Resolve configuration eagerly for this test worker's catalog consumers.
-
-    Collections that import neither configuration nor a model catalog keep their settings-free
-    boot.
-    """
-    config = sys.modules.get("base.config")
-    if config is None and "base.lm.providers.registry" not in sys.modules:
-        return
-    if config is None:
-        from base import config
-    config.ensure_eager()
-
-
 _VALUE_OPTIONS = frozenset(
     {
         "--ignore",

@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from langchain_anthropic import ChatAnthropic
 
-from base.config.tests.configuration import model_overrides
+from base.host.env.tests.configuration import model_overrides
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.factory import (
@@ -394,49 +394,8 @@ class TestProviderConstruction:
         assert isinstance(m, ChatAnthropic)
         assert m.disable_streaming is False
 
-    def test_deepseek_gateway_popped_key_falls_back_to_env_file(
-        self, *, model_catalog: ModelCatalog
-    ) -> None:
-        # meiva:link base/packages/tests/lm/docs/contracts.md
-        keys = ProviderKeys.read(
-            model_catalog.key_envs, environ={}, env_file={"DEEPSEEK_API_KEY": "sk-file-value"}
-        )
-
-        m = build_chat_model(
-            "deepseek-flash",
-            catalog=model_catalog,
-            keys=keys,
-            llm_override="",
-            overrides=model_overrides(),
-        )
-
-        assert isinstance(m, ChatAnthropic)
-        assert m.anthropic_api_key.get_secret_value() == "sk-file-value"
-
-    def test_deepseek_env_var_still_wins_over_env_file(
-        self, *, model_catalog: ModelCatalog
-    ) -> None:
-        keys = ProviderKeys.read(
-            model_catalog.key_envs,
-            environ={"DEEPSEEK_API_KEY": "sk-env-value"},
-            env_file={"DEEPSEEK_API_KEY": "sk-file-value"},
-        )
-
-        m = build_chat_model(
-            "deepseek-flash",
-            catalog=model_catalog,
-            keys=keys,
-            llm_override="",
-            overrides=model_overrides(),
-        )
-
-        assert isinstance(m, ChatAnthropic)
-        assert m.anthropic_api_key.get_secret_value() == "sk-env-value"
-
-    def test_deepseek_missing_key_in_both_channels_still_raises(
-        self, *, model_catalog: ModelCatalog
-    ) -> None:
-        keys = ProviderKeys.read(model_catalog.key_envs, environ={}, env_file={})
+    def test_deepseek_missing_key_raises(self, *, model_catalog: ModelCatalog) -> None:
+        keys = ProviderKeys.read(model_catalog.key_envs, environ={})
 
         with pytest.raises(RuntimeError, match="DEEPSEEK_API_KEY"):
             build_chat_model(

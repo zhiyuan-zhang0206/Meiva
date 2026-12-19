@@ -25,11 +25,11 @@ for delivery.
 ## The notes
 
 - **Shared MEMORY.md** (rank 20; shared memory root `meiva.memory.SHARED_PATH`, pointer
-  index, visible to all agents) — `settings.agent.memory_index_inject_enabled`.
+  index, visible to all agents) — the `memory_index_inject_enabled` agent setting (`AgentSlices`).
   Not `on_fork` (cluster-wide; grafting duplicated it — issue #1320).
 - **Personal memory** (rank 40; `meiva.memory.PERSONAL_PATH`, the workspace's `memory/`
   folder: its `MEMORY.md` index, entries as sibling files read on demand) —
-  `settings.agent.memory_per_agent_inject_enabled`, `on_fork`. Empty index
+  `memory_per_agent_inject_enabled` on the agent slices, `on_fork`. Empty index
   created if missing. **Only the index is injected**; past
   `memory_per_agent_index_max_lines` (default 200, 0=off) a maintenance
   reminder is appended — no truncation.

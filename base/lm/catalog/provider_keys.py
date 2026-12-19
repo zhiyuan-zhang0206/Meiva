@@ -40,17 +40,10 @@ class ProviderKeys:
         return f"ProviderKeys(names={sorted(self.secrets)})"
 
     # meiva:note
-    # The keys among `key_envs` that `environ` or, failing that, the home's `.env` values
-    # `env_file` carry.
-    #
-    # The process environment wins: a split runner receives its keys through the bootstrap
-    # into the environment, while the gateway profile keeps them out of it and holds them
-    # only in the file.
+    # The keys among `key_envs` that the launcher-delivered environment carries.
     @classmethod
-    def read(
-        cls, key_envs: Iterable[str], *, environ: Mapping[str, str], env_file: Mapping[str, str]
-    ) -> ProviderKeys:
-        return cls({name: environ.get(name) or env_file.get(name, "") for name in key_envs})
+    def read(cls, key_envs: Iterable[str], *, environ: Mapping[str, str]) -> ProviderKeys:
+        return cls({name: environ.get(name, "") for name in key_envs})
 
     def present(self, key_env: str) -> bool:
         return key_env in self.secrets

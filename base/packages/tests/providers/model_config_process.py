@@ -45,17 +45,6 @@ def provider_keys() -> dict[str, str]:
 
 
 def run_case(home: Path, case: str, keys: dict[str, str], *arguments: str) -> None:
-    legacy = case.endswith(("missing_mimo_key_raises", "missing_kimi_key_raises"))
-    initial = (
-        {"MIMO_API_KEY": "legacy-settings-key", "MOONSHOT_API_KEY": "legacy-settings-key"}
-        if legacy
-        else keys
-        if case.startswith("thinking_")
-        else {}
-    )
-    _ = (home / ".env").write_text(
-        "".join(f"{name}={value}\n" for (name, value) in initial.items())
-    )
     result = run_bounded(
         [
             sys.executable,
@@ -68,13 +57,7 @@ def run_case(home: Path, case: str, keys: dict[str, str], *arguments: str) -> No
         timeout=60,
         capture_output=True,
         text=True,
-        env={
-            "MEIVA_HOME": str(home),
-            "MEIVA_CONFIG_BOOT": "eager",
-            "MEIVA_PROCESS_PROFILE": "agent"
-            if legacy or case.startswith("thinking_")
-            else "gateway",
-        },
+        env={"MEIVA_HOME": str(home), **keys},
     )
     assert result.returncode == 0, result.stdout + result.stderr
 

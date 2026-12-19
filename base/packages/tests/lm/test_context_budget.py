@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
-from base.config.tests.configuration import model_overrides
+from base.host.env.tests.configuration import model_overrides
 from base.lm.attach.context_budget import (
     UnknownModelWindowError,
     latest_input_tokens,

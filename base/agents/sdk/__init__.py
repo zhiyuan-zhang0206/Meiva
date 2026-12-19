@@ -9,8 +9,6 @@ import random
 import threading
 from collections.abc import Generator, Mapping
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
-from pathlib import Path
 from typing import Protocol
 
 from pydantic import BaseModel, Field
@@ -21,18 +19,6 @@ from pydantic import BaseModel, Field
 class SamplingPolicy(BaseModel):
     sampling_enabled: bool = False
     sample_every: int = Field(default=10, ge=1)
-
-
-# meiva:note
-# Where a sampling owner reads its policy from (the home's `.env`) and how often.
-@dataclass(frozen=True)
-class SamplingSource:
-    env_path: Path
-    refresh_seconds: float = 5.0
-
-    def __post_init__(self) -> None:
-        if not math.isfinite(self.refresh_seconds) or self.refresh_seconds < 0:
-            raise ValueError("SDK sampling refresh_seconds must be finite and nonnegative")
 
 
 def policy_from_aliases(aliases: Mapping[str, str]) -> SamplingPolicy:
@@ -135,7 +121,6 @@ __all__ = [
     "InertSamplingPolicy",
     "SamplingPolicy",
     "SamplingPolicyLike",
-    "SamplingSource",
     "check_ratio",
     "keep_sample",
     "policy_from_aliases",

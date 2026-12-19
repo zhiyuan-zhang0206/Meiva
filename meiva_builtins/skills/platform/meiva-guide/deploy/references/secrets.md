@@ -6,8 +6,8 @@ allowlist in `base/host/credentials.py`). Fill the model provider key(s) your se
 model needs, plus the capability keys for the features you want — a missing capability key does
 not block start, it just makes that one feature raise when an agent reaches for it. The host
 reads the file once at boot, hands each child only the credential names it needs in its launch
-spec, and never logs values. `~/.meiva/.env` is not read by the host and is read only by the
-remaining L2.2 readers until removed.
+spec, and never logs values. `~/.meiva/.env` is not read by any process; the one final migration
+deletes stale copies.
 
 | Key | Enables | Needed when |
 |---|---|---|
@@ -31,7 +31,7 @@ rotation is a separate authorized operation.
 ### Manual `.env` copies
 
 The automatic writer snapshots a unit's `.env` into `$MEIVA_HOME/backups/env/`
-and prunes that rolling history itself (`base/host/env/dotenv_file.py`), so that
+and prunes that rolling history itself, so that
 history needs no housekeeping from you. A copy you take before opening the file
 by hand is different: nothing reads it, nothing prunes it, and it accumulates.
 

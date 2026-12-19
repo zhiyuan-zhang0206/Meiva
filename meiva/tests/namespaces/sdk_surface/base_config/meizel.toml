@@ -1,2 +1,0 @@
-[uses]
-"test_service_read_lite.py" = ["_service_read_lite_child.py"]

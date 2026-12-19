@@ -19,9 +19,8 @@ from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
 import meiva
-from base.config.service_read import ConfigAuthority
-from base.config.tests.configuration import defaults
 from base.host.env.agent_slices import AgentSlices
+from base.host.env.tests.configuration import SettingValues, defaults
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_contract import BuildContext
 from base.lm.providers.registry import build_model_catalog
@@ -119,7 +118,7 @@ def test_uninstall_restores_original(tmp_path: Path):
 
 
 def test_second_wrap_stacks_instead_of_asserting(
-    model_catalog: ModelCatalog, config_authority: ConfigAuthority
+    model_catalog: ModelCatalog, setting_values: SettingValues
 ):
     """A second wrapper on meiva.files.read stacks on top of meiva_code's, in
     deterministic registration order — the retired exclusivity assert used to
@@ -136,7 +135,7 @@ def test_second_wrap_stacks_instead_of_asserting(
     install.uninstall()
     install_code_surface(
         model_catalog,
-        config_authority,
+        setting_values,
         SdkWrap("meiva_other", "files.read", _external_wrap),
     )
 
@@ -367,7 +366,7 @@ def _responses_endpoint() -> Generator[tuple[str, list[Any]]]:
 
 
 def test_understand_wrap_forwards_effort(
-    model_catalog: ModelCatalog, config_authority: ConfigAuthority
+    model_catalog: ModelCatalog, setting_values: SettingValues
 ):
     with _responses_endpoint() as (endpoint, received), httpx.Client(trust_env=False) as client:
         catalog = catalog_answering(
@@ -376,7 +375,7 @@ def test_understand_wrap_forwards_effort(
             partial(_wire_model, endpoint=endpoint, client=client),
         )
         install.uninstall()
-        install_code_surface(catalog, config_authority)
+        install_code_surface(catalog, setting_values)
         targets: list[dict[str, str | list[str]]] = [{"prompt": "p", "text": "t"}]
         assert meiva.understand(targets) == ["ok"]
         assert meiva.understand(targets, effort="high") == ["ok"]

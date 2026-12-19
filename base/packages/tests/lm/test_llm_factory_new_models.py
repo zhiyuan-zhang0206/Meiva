@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from langchain_anthropic import ChatAnthropic
 
-from base.config.tests.configuration import model_overrides
+from base.host.env.tests.configuration import model_overrides
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.factory import build_chat_model
