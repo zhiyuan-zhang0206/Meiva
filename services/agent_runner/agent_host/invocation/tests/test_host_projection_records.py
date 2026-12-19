@@ -41,6 +41,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     ProjectedTurnFailure,
     ProjectedTurnStatus,
 )
+from services.agent_runner.agent_host.invocation.provider.agy_record import AgyTerminalReason
 from services.agent_runner.agent_host.invocation.provider.claude_record import cli_turn_id
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
     attach_projected_reply_publication,
@@ -798,3 +799,61 @@ def test_agy_invalid_timestamp_becomes_a_gap(tmp_path: Path) -> None:
     assert follow.written == ()
     assert len(follow.gaps) == 1
     assert read_projected_turn_for_inbox(conn, inbox_id) is None
+
+
+def test_agy_malformed_stop_reason_gaps_only_its_turn(tmp_path: Path) -> None:
+    home, workspace = tmp_path, tmp_path / "work"
+    workspace.mkdir()
+    path = transcript_paths(_AGY_SESSION, home=home)[0]
+    path.parent.mkdir(parents=True)
+    conn = _database()
+    good, good_key = _fact(conn, "agy-good-stop", "first")
+    bad, bad_key = _fact(conn, "agy-bad-stop", "second")
+    rows = [
+        _agy_input_row(good_key, "first", step=0),
+        _agy_planner_row("MEIVA_DISPLAY_TO_USER\ngood reply", step=1),
+        _agy_input_row(bad_key, "second", step=2),
+        _agy_planner_row("MEIVA_DISPLAY_TO_USER\nbad stop reply", step=3)
+        | {"stop_reason": "future_stop_reason"},
+    ]
+    offsets = _write_agy(path, rows)
+    _bind_agy(
+        path,
+        [
+            (rows[0], offsets[0], good_key),
+            (rows[2], offsets[2], bad_key),
+        ],
+    )
+    source = ExternalRecordSource("antigravity", home, workspace)
+    follow = follow_external_record(conn, source, _AGY_SESSION, now=_NOW)
+    assert follow.written == (f"antigravity:{_AGY_SESSION}:agy:{offsets[0]}",)
+    assert read_projected_turn_for_inbox(conn, good) is not None
+    assert read_projected_turn_for_inbox(conn, bad) is None
+    (gap,) = follow.gaps
+    assert gap.source_ref == f"agy:turn:agy:{offsets[2]}"
+    assert "invalid stop reason" in gap.detail
+    assert len(read_projection_gaps(conn, harness="antigravity", session_id=_AGY_SESSION)) == 1
+
+
+def test_agy_live_stop_witness_overrides_invalid_record_stop_reason(tmp_path: Path) -> None:
+    home, workspace = tmp_path, tmp_path / "work"
+    workspace.mkdir()
+    path = transcript_paths(_AGY_SESSION, home=home)[0]
+    path.parent.mkdir(parents=True)
+    conn = _database()
+    inbox_id, operation_id = _fact(conn, "agy-live-stop", "hello")
+    rows = [
+        _agy_input_row(operation_id, "hello", step=0),
+        _agy_planner_row("MEIVA_DISPLAY_TO_USER\nreply", step=1)
+        | {"stop_reason": "future_stop_reason"},
+    ]
+    offsets = _write_agy(path, rows)
+    _bind_agy(path, [(rows[0], offsets[0], operation_id)])
+    source = ExternalRecordSource("antigravity", home, workspace)
+    live: dict[str, AgyTerminalReason] = {f"agy:{offsets[0]}": "refusal"}
+    follow = follow_external_record(conn, source, _AGY_SESSION, now=_NOW, live_stop_reasons=live)
+    assert follow.written == (f"antigravity:{_AGY_SESSION}:agy:{offsets[0]}",)
+    assert not follow.gaps
+    stored = read_projected_turn_for_inbox(conn, inbox_id)
+    assert stored is not None and stored.status is ProjectedTurnStatus.COMPLETED
+    assert stored.result.provider_status == "refused"

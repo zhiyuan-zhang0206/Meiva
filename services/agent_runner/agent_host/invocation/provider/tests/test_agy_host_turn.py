@@ -128,7 +128,7 @@ def _read_command_work(
     evidence = AgyHostRecord(
         version=2,
         session_id=_WORK_SESSION,
-        turn_id=f"agy:{planner_offsets[-1]}",
+        turn_id="agy:0",
         start=0,
         end=len(body),
         digest=sha256(body).hexdigest(),

@@ -650,7 +650,6 @@ def read_claude_turn_reply_with_work(
         "claude_code",
         turn.inputs[0],
         attributed,
-        offset=view.opening.offset,
         input_keys=turn.inputs,
     )
 

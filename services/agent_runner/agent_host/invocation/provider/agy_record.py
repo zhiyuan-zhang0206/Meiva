@@ -97,10 +97,10 @@ class AgyHostRecord(BaseModel):
 
     @model_validator(mode="after")
     def check_span(self) -> Self:
-        offset = int(self.turn_id.removeprefix("agy:"))
-        if not 0 < self.end - self.start <= MAX_BLOCK_BYTES or not self.start < offset < self.end:
-            raise ValueError("Antigravity reply is outside its sealed record span")
-        if not self._valid_steering_offsets(offset):
+        identity = int(self.turn_id.removeprefix("agy:"))
+        if not 0 < self.end - self.start <= MAX_BLOCK_BYTES or self.start != identity:
+            raise ValueError("Antigravity turn identity is outside its sealed record span")
+        if not self._valid_steering_offsets():
             raise ValueError("Antigravity has an invalid steering projection")
         if self.version == 1:
             if self.planner_offsets or self.stop_reason is not None:
@@ -110,19 +110,20 @@ class AgyHostRecord(BaseModel):
             or not self.planner_offsets
             or tuple(sorted(set(self.planner_offsets))) != self.planner_offsets
             or self.planner_offsets[0] <= self.start
-            or self.planner_offsets[-1] != offset
+            or self.planner_offsets[-1] >= self.end
         ):
             raise ValueError("Antigravity evidence has an invalid planner projection")
         return self
 
-    def _valid_steering_offsets(self, stop: int) -> bool:
+    def _valid_steering_offsets(self) -> bool:
         offsets = self.steered_offsets
         if not offsets:
             return self.version != 3
         return (
             self.version == 3
+            and bool(self.planner_offsets)
             and offsets == tuple(sorted(set(offsets)))
-            and (self.start < offsets[0] <= offsets[-1] < stop)
+            and (self.start < offsets[0] <= offsets[-1] < self.planner_offsets[-1])
         )
 
 
@@ -243,7 +244,7 @@ def prove_agy_host_turn(
         version=3 if steered else 2,
         steered_offsets=steered,
         session_id=session_id,
-        turn_id=f"agy:{offsets[-1]}",
+        turn_id=f"agy:{start}",
         start=start,
         end=start + len(span),
         digest=sha256(span).hexdigest(),
@@ -351,8 +352,6 @@ def read_agy_sealed_planners(home: Path, evidence: AgyHostRecord) -> tuple[Recor
         )
         return planners
     _, reply = _single_turn(span)
-    if evidence.turn_id != f"agy:{evidence.start + reply.offset}":
-        raise AgyHostRecordError("Antigravity reply record names a different planner row")
     return (reply,)
 
 
@@ -365,8 +364,6 @@ def read_agy_reply_blocks(home: Path, evidence: AgyHostRecord) -> tuple[str, ...
         )
         return _planner_blocks(planners)
     prompt, reply = _single_turn(span)
-    if evidence.turn_id != f"agy:{evidence.start + reply.offset}":
-        raise AgyHostRecordError("Antigravity reply record names a different planner row")
     return (_body(prompt, reply),)
 
 
@@ -524,10 +521,22 @@ def has_agy_current_bound_input(path: Path, start: int, prompt: RecordRow, key: 
 class AgyRecordAnalysis:
     path: Path
     rows: tuple[FileRow, ...]
+    rows_by_offset: Mapping[int, FileRow]
     session_id: str
     ledger: TurnLedger
     turns: tuple[AgyLedgerTurn, ...]
-    provider_statuses: Mapping[str, HostProviderStatus | None]
+    live_stop_reasons: Mapping[str, AgyTerminalReason]
+
+    def provider_status(self, turn: AgyLedgerTurn) -> HostProviderStatus | None:
+        turn_id = _provider_turn_id(turn)
+        if turn_id in self.live_stop_reasons:
+            reason = self.live_stop_reasons[turn_id]
+        elif not turn.planner_offsets:
+            reason = None
+        else:
+            planner = self.rows_by_offset.get(turn.planner_offsets[-1])
+            reason = None if planner is None else _record_stop_reason(planner.row)
+        return agy_provider_status(reason)
 
 
 def _record_stop_reason(row: Mapping[str, object]) -> AgyTerminalReason | None:
@@ -562,17 +571,16 @@ def analyze_agy_record(
         FileRow(row.offset, row.end, fields) for row, fields in zip(raw_rows, bound, strict=True)
     )
     ledger_turns = agy_ledger(rows, input_keys)
-    by_offset = {row.offset: row for row in rows}
-    statuses: dict[str, HostProviderStatus | None] = {}
-    for item in ledger_turns:
-        turn_id = _provider_turn_id(item)
-        planner = by_offset.get(item.planner_offsets[-1]) if item.planner_offsets else None
-        reason = None if planner is None else _record_stop_reason(planner.row)
-        if live_stop_reasons is not None and turn_id in live_stop_reasons:
-            reason = live_stop_reasons[turn_id]
-        statuses[turn_id] = agy_provider_status(reason)
     ledger = TurnLedger(tuple(item.turn for item in ledger_turns))
-    return AgyRecordAnalysis(path, rows, session_id, ledger, ledger_turns, statuses)
+    return AgyRecordAnalysis(
+        path,
+        rows,
+        {row.offset: row for row in rows},
+        session_id,
+        ledger,
+        ledger_turns,
+        {} if live_stop_reasons is None else dict(live_stop_reasons),
+    )
 
 
 def agy_record_signature(home: Path, session_id: str) -> tuple[int, ...] | None:
@@ -730,7 +738,7 @@ def _agy_observation(
             harness="antigravity",
             session_id=analysis.session_id,
             provider_turn_id=turn_id,
-            provider_status=analysis.provider_statuses.get(turn_id),
+            provider_status=analysis.provider_status(turn),
         ),
         status,
         turn.turn.inputs,

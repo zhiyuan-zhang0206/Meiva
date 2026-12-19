@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock
+from typing import cast
 from uuid import UUID, uuid5
 
 import pytest
@@ -37,6 +38,9 @@ from services.agent_runner.agent_host.invocation.external.host_projection_reads 
 )
 from services.agent_runner.agent_host.invocation.external.resident_policy import ResidentPolicy
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.timeline_turn import (
+    render_timeline_entry,
+)
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_store import has_published_reply
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -177,6 +181,99 @@ async def test_antigravity_publication_projects_each_sealed_planner_block(tmp_pa
                 assert [item.source for item in work[1] if item.kind == "agent_code"] == [
                     "read_file"
                 ]
+
+
+async def _settle_agy_identity_turn(
+    tmp_path: Path, principal: OriginPrincipal
+) -> tuple[HostLocalWrites, HostHarnessConfig, int, int]:
+    home = tmp_path.resolve()
+    writes, config = _configured(home)
+    _ = (home / "reply-blocks.json").write_text(
+        json.dumps([f"{HIDE_FROM_USER}\nprivate", f"{DISPLAY_TO_USER}\nanswer"])
+    )
+    clock = system_clock()
+    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
+    executor = HostTurnExecutor(writes, adapter.run_turn, clock.now, adapter.read_reply)
+    request = InboundRequest(AGENT, principal, OperationKey("agy-identity"), "chat", "fixture text")
+    receipt = writes.accept(request).receipt
+    async with adapter.resident_scope():
+        record = await executor.run_next(AGENT)
+    assert record is not None
+    assert record.status is HostTurnStatus.COMPLETED
+    assert record.result is not None
+    assert record.publication_id is not None
+    assert record.result.provider_turn_id == "agy:0"
+    return writes, config, record.publication_id, receipt.inbox_id
+
+
+async def _assert_agy_record_replay(
+    writes: HostLocalWrites, config: HostHarnessConfig, inbox_id: int
+) -> ProjectionReader:
+    source = ExternalRecordSource("antigravity", config.provider_home, config.workspace)
+    reader = ProjectionReader(
+        writes,
+        evidence=record_evidence_factory(lambda _agent: {"antigravity": source}),
+        now=system_clock().now,
+    )
+    resolved = await reader.resolve_turn(
+        AGENT,
+        inbox_id,
+        authorize=None,
+        replay_work=True,
+        need_reply=True,
+        need_timestamp=True,
+    )
+    assert resolved.reply == "answer"
+    assert not resolved.reply_unavailable
+    assert resolved.work is not None
+    assert resolved.work[0] == "answer"
+    assert [item.source for item in resolved.work[1] if item.kind == "agent_code"] == ["read_file"]
+    assert resolved.input_timestamp == "2026-12-12T12:00:00Z"
+    return reader
+
+
+async def _assert_agy_timeline_render(
+    writes: HostLocalWrites,
+    reader: ProjectionReader,
+    principal: OriginPrincipal,
+    publication_id: int,
+) -> None:
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = conn.execute("DROP TABLE host_inbox_received")
+    entries = tuple(
+        item
+        for item in reader.read_candidates(
+            AGENT,
+            cursor=None,
+            descending=False,
+            limit=10,
+            authorize=None,
+            replay_work=True,
+        )
+        if isinstance(item, ProjectedTimelineEntry)
+    )
+    assert len(entries) == 1
+    entry = entries[0]
+    assert entry.projected is not None
+    assert entry.projected.publication_id == publication_id
+    assert entry.reply_created_at is not None
+    rendered = await render_timeline_entry(reader, AGENT, entry, principal, None)
+    assert rendered["reply"] == "answer"
+    assert rendered["input_created_at"] == "2026-12-12T12:00:00+00:00"
+    assert rendered["reply_created_at"] is not None
+    work_items = rendered["work_items"]
+    assert isinstance(work_items, list)
+    kinds = {item.get("kind") for item in cast(list[dict[str, object]], work_items)}
+    assert {"agent_code", "code_output"}.issubset(kinds)
+
+
+async def test_antigravity_settled_turn_replays_reply_work_and_timestamp_from_record(
+    tmp_path: Path,
+) -> None:
+    principal = OriginPrincipal(f"agent:{OTHER_AGENT}")
+    writes, config, publication_id, inbox_id = await _settle_agy_identity_turn(tmp_path, principal)
+    reader = await _assert_agy_record_replay(writes, config, inbox_id)
+    await _assert_agy_timeline_render(writes, reader, principal, publication_id)
 
 
 @pytest.mark.parametrize("restart", [False, True])

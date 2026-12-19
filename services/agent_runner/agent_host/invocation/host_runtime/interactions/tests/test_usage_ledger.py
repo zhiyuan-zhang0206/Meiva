@@ -502,7 +502,7 @@ def _write_agy_fixture(tmp_path: Path) -> tuple[Path, Path, HostTurnResult]:
     agy_ev = AgyHostRecord(
         version=2,
         session_id=_SESSION,
-        turn_id=f"agy:{planner_2_offset}",
+        turn_id="agy:0",
         start=0,
         end=len(agy_bytes),
         digest=sha256(agy_bytes).hexdigest(),

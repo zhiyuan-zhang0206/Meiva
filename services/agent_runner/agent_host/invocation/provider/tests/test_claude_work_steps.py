@@ -8,8 +8,10 @@ from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
     ClaudeHostRecordError,
+    load_claude_context,
     prove_host_turn,
     read_claude_reply_with_work,
+    read_claude_turn_reply_with_work,
 )
 
 _SESSION = str(UUID(int=1))
@@ -187,3 +189,45 @@ def test_a_background_report_absorbed_mid_turn_does_not_unseal_the_turn(tmp_path
     _ = path.write_bytes(b"".join(json.dumps(row).encode() + b"\n" for row in rows))
     evidence = prove_host_turn(home, workspace, _SESSION, _KEY)
     assert (evidence.turn_id, evidence.stop_id) == (input_id, "seal")
+
+
+def test_parsed_claude_context_replays_work_at_absolute_record_offsets(tmp_path: Path) -> None:
+    absolute = tmp_path.resolve()
+    home, workspace = absolute / "provider", absolute / "workspace"
+    workspace.mkdir()
+    path = project_record_path(home, workspace, _SESSION)
+    path.parent.mkdir(parents=True)
+    input_id = key_uuid(_KEY)
+    rows = (
+        _row("prior", None, "user", "prior input"),
+        _row(
+            "prior-seal",
+            "prior",
+            "assistant",
+            [{"type": "text", "text": "prior answer"}],
+            stop="end_turn",
+        ),
+        _row(input_id, "prior-seal", "user", "work input"),
+        _row("work-call", input_id, "assistant", [_called("read", "Read")], stop="tool_use"),
+        _row("work-result", "work-call", "user", [_result("read")]),
+        _row(
+            "seal",
+            "work-result",
+            "assistant",
+            [{"type": "text", "text": "MEIVA_HIDE_FROM_USER\nworked"}],
+            stop="end_turn",
+        ),
+    )
+    _ = path.write_bytes(b"".join(json.dumps(row).encode() + b"\n" for row in rows))
+    context = load_claude_context(home, workspace, _SESSION, (_KEY,))
+    assert context is not None
+    outcome = read_claude_turn_reply_with_work(
+        context, input_id, _KEY, public_text=lambda body: body
+    )
+    assert outcome is not None
+    text, steps = outcome
+    assert text == "MEIVA_HIDE_FROM_USER\nworked"
+    assert [step.source for step in steps if step.kind == "agent_code"] == ["Read"]
+    assert [(step.payload, step.user_facing) for step in steps if step.kind == "agent_chat"] == [
+        ("worked", False)
+    ]
