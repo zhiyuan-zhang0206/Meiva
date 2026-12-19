@@ -4,6 +4,7 @@ from base.lm.harness.antigravity.background import sealed_command_completions
 from base.lm.harness.antigravity.config import (
     DEFAULT_MODEL,
     AntigravityConfig,
+    antigravity_usage_command,
     resolve_antigravity_cli_model,
 )
 from base.lm.harness.antigravity.rpc import (
@@ -33,6 +34,7 @@ __all__ = [
     "TransportClosedError",
     "antigravity_rpc",
     "antigravity_server_from_environment",
+    "antigravity_usage_command",
     "discover_antigravity_server",
     "discover_process_antigravity_server",
     "resolve_antigravity_cli_model",

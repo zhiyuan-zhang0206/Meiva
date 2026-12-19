@@ -1,7 +1,7 @@
 exports = ["agent_tests.py", "claim", "scripted_model.py"]
 
 [uses]
-"claim" = ["agent_tests.py", "scripted_model.py"]
+"claim" = ["scripted_model.py"]
 "compact" = ["agent_tests.py", "test_compact.py"]
 "execution" = ["agent_tests.py"]
 "history" = ["agent_tests.py", "scripted_model.py", "test_compact.py"]

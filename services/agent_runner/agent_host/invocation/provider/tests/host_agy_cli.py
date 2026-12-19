@@ -7,6 +7,8 @@ import time
 from pathlib import Path
 from typing import cast
 
+from base.lm.harness.antigravity import antigravity_usage_command
+
 SESSION = "00000000-0000-4000-8000-00000000f010"
 STAMP = "2026-12-12T12:00:00Z"
 WORK_INPUT = "fixture agy work step"
@@ -292,8 +294,45 @@ def _handle_prompt(record: Path, req: int, params: dict[str, object], home: Path
     return True
 
 
+def _usage() -> None:
+    buckets = [
+        {
+            "window": "5h",
+            "remaining_fraction": 1.0,
+            "reset_time": "1970-01-01T00:00:00Z",
+        },
+        {
+            "window": "weekly",
+            "remaining_fraction": 1.0,
+            "reset_time": "1970-01-01T00:00:00Z",
+        },
+    ]
+    _ = sys.stdout.write(
+        json.dumps(
+            {
+                "status": "SUCCESS",
+                "num_turns": 0,
+                "command": {
+                    "name": "usage",
+                    "data": {
+                        "groups": [
+                            {"name": "Gemini Models", "buckets": buckets},
+                            {"name": "Claude and GPT models", "buckets": buckets},
+                        ]
+                    },
+                },
+            }
+        )
+        + "\n"
+    )
+    _ = sys.stdout.flush()
+
+
 def main() -> None:
     home = Path(os.environ["HOME"])
+    if tuple(sys.argv) == antigravity_usage_command(Path(sys.argv[0])):
+        _usage()
+        return
     expected = ["acp"]
     if (home / "skip-permissions").exists():
         expected.append("--dangerously-skip-permissions")

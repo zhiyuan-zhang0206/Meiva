@@ -93,7 +93,7 @@ def test_the_patch_sites_of_the_approved_files_are_pinned(
 def test_no_rule_code_holds_an_exemption_of_its_own() -> None:
     policy = allowances.load(open_repository(ROOT))
     exempt = {name for entries in policy.listed.values() for name in entries if "/" in name}
-    assert len(exempt) >= 41
+    assert len(exempt) >= 40
     literals = {
         node.value: path.relative_to(_CHECKER).as_posix()
         for path in _CHECKER.rglob("*.py")

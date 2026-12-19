@@ -7,7 +7,7 @@ exports = ["activity.py", "external_mcp_bridge.py", "file_routes.py", "host_shel
 
 "runtime_overrides" = ["questions.py"]
 "mcp_ops" = ["timeline_turn.py"]
-"user_routing" = ["file_routes.py", "questions.py", "steps.py", "timeline_turn.py", "usage_ledger.py"]
+"user_routing" = ["file_routes.py", "questions.py", "steps.py", "usage_ledger.py"]
 "tests" = ["mcp_ops", "activity.py", "user_routing", "external_mcp_bridge.py", "linked_reply.py", "quote_admission.py", "questions.py", "steps.py", "timeline_turn.py", "usage_ledger.py"]
 
 [purity]

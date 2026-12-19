@@ -54,6 +54,14 @@ def resolve_antigravity_cli_model(model: str, reasoning_effort: str | None = Non
 
 
 # meiva:note
+# The balance probe's full argv, owned beside the ACP launch command so production and fakes read
+# the same invocation.
+# meiva:link services/agent_runner/agent_host/invocation/docs/subscription-balances.md
+def antigravity_usage_command(executable: Path) -> tuple[str, ...]:
+    return (str(executable), "-p", "/usage", "--output-format", "json", "--mode", "plan")
+
+
+# meiva:note
 # Everything the adapter decides about one `agy` process. Bounds carry their
 # reason in the component doc; a limit without one is a defect.
 @dataclass(frozen=True, slots=True)

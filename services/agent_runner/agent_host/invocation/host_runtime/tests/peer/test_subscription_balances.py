@@ -190,6 +190,34 @@ async def test_local_read_is_non_blocking_while_antigravity_probe_runs(
     assert (home / "subscription-balances" / "antigravity-antigravity.json").is_file()
 
 
+def test_antigravity_launcher_parser_accepts_the_balance_probe_argv(tmp_path: Path) -> None:
+    home = tmp_path.resolve() / "home"
+    home.mkdir(mode=0o700)
+    agy_home = tmp_path.resolve() / "agy-home"
+    agy_home.mkdir(mode=0o755)
+    fixture = Path(__file__).parents[3] / "provider/tests/host_agy_cli.py"
+    executable = tmp_path.resolve() / "agy"
+    _ = executable.write_text(f"#!{sys.executable}\n{fixture.read_text(encoding='utf-8')}")
+    executable.chmod(stat.S_IRWXU)
+    now = datetime(2026, 12, 14, 13, 55, tzinfo=UTC)
+    store = LocalSubscriptionBalances(
+        home,
+        "main-mini",
+        home.stat().st_uid,
+        (),
+        lambda: now,
+        antigravity=(executable, agy_home),
+    )
+    assert store.refresh_antigravity_once() is True
+    [reading] = store.read()
+    assert [(window.group, window.name) for window in reading.windows] == [
+        ("gemini", "session"),
+        ("gemini", "weekly"),
+        ("claude_gpt", "session"),
+        ("claude_gpt", "weekly"),
+    ]
+
+
 def test_single_source_merge_picks_freshest_and_hides_unavailable_when_satisfied() -> None:
     now = datetime(2026, 12, 14, 14, 0, tzinfo=UTC)
     older_codex = SubscriptionBalance(

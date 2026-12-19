@@ -22,6 +22,7 @@ from base.host.boundary.untyped import object_of
 from base.host.env.processes import ProcessHomes, probe_environment
 from base.host.private_storage import write_private_bytes
 from base.lm.harness import RateLimitObserved
+from base.lm.harness.antigravity import antigravity_usage_command
 from base.log import logger
 
 _MAX_RECEIPT_BYTES = 4096
@@ -303,7 +304,7 @@ class LocalSubscriptionBalances:
         env = self._probe_environment(Harness.ANTIGRAVITY, user_home)
         try:
             proc = subprocess.run(  # noqa: S603 - configured local Antigravity binary with fixed /usage argv
-                [str(executable), "-p", "/usage", "--output-format", "json", "--mode", "plan"],
+                list(antigravity_usage_command(executable)),
                 capture_output=True,
                 text=True,
                 timeout=ANTIGRAVITY_CLI_TIMEOUT_S,
