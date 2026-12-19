@@ -504,10 +504,12 @@ class ProjectionReader:
             _,
         ):
             projected = read_projected_turn_for_inbox(conn, inbox_id)
-            if projected is None and (
-                not has_turn_schema(conn) or read_turn(conn, inbox_id) is None
-            ):
-                return None
+            if projected is None:
+                running = self.running_inboxes is not None and inbox_id in self.running_inboxes(
+                    agent
+                )
+                if not running and (not has_turn_schema(conn) or read_turn(conn, inbox_id) is None):
+                    return None
             fact = read_inbound_fact(conn, agent, inbox_id)
             if fact is None:
                 return None

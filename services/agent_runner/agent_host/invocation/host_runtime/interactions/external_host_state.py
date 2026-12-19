@@ -8,7 +8,7 @@ from contextlib import AbstractContextManager, suppress
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from sqlite3 import Connection, OperationalError
+from sqlite3 import Connection
 from uuid import UUID
 
 import httpx
@@ -19,7 +19,6 @@ from base.agents.inbox.host_write import (
 from base.agents.incarnation.identity import try_parse_agent_alias
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.external_mcp import EventHub, SubscriptionTarget
 
@@ -124,34 +123,6 @@ def resolve_agent_target(
         _ = writes.read_route_snapshot(parsed)
         return parsed
     except NotCurrentHostError:
-        return None
-
-
-def read_cluster_running_inbox(
-    writes: HostLocalWrites,
-    agent: UUID,
-    running_inbox: Callable[[UUID], int | None] | None = None,
-) -> int | None:
-    if running_inbox is not None:
-        return running_inbox(agent)
-    with writes.local_turn_transaction(agent, write=False) as (conn, state):
-        if not state.writable:
-            return None
-        try:
-            row = object_of(
-                conn.execute(
-                    "SELECT inbox_id FROM host_turns WHERE status = 'running' ORDER BY inbox_id DESC LIMIT 1"
-                ).fetchone
-            )
-        except OperationalError:
-            return None
-        if (
-            isinstance(row, tuple)
-            and row
-            and isinstance(row[0], int)
-            and not isinstance(row[0], bool)
-        ):
-            return row[0]
         return None
 
 

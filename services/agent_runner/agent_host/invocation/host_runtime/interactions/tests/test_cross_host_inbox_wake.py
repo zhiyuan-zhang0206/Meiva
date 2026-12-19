@@ -8,7 +8,6 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
-from typing import cast
 from uuid import UUID
 
 import httpx
@@ -170,7 +169,7 @@ def make_bridge(
         writes=writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE} if node == "mini" else {},
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}) if node == "mini" else None,
-        turns=HostTurnExecutor(writes, no_turn, lambda: now),
+        delivery=HostTurnExecutor(writes, no_turn, lambda: now),
         projection=ProjectionReader(writes, now=lambda: now),
         attached_run_status=status_reader,
     )
@@ -342,9 +341,11 @@ async def test_attached_home_round_trip_and_scoped_ack(tmp_path: Path) -> None:
     assert hint.event_type == "inbox_hint" and hint.payload == {}
     assert not mini.hub.poll_since(None)
     mini.hub.unsubscribe_stream(stream_key, queue)
-    assert await cast(HostTurnExecutor, mini.turns).run_next(AGENT) is None
+    mini_delivery = mini.delivery
+    assert isinstance(mini_delivery, HostTurnExecutor)
+    assert await mini_delivery.run_next(AGENT) is None
     with pytest.raises(ClientOwnedError):
-        _ = mini.turns.request_cancel(AGENT, 1)
+        _ = mini_delivery.request_cancel(AGENT, 1)
     _assert_rejects_invalid_attached_payloads(mini.writes)
 
     async with (
@@ -746,7 +747,9 @@ async def test_record_free_oauth_question_replay_and_local_webhook(tmp_path: Pat
         assert pending["isError"] is False
         ack = await client_call(mcp, "ack_inbox", {"inbox_ids": [inbox_id]}, pairing=None)
         assert _OBJ.validate_python(ack["structuredContent"])["acked"] == 1
-    assert await cast(HostTurnExecutor, bridge.turns).run_next(AGENT) is None
+    bridge_delivery = bridge.delivery
+    assert isinstance(bridge_delivery, HostTurnExecutor)
+    assert await bridge_delivery.run_next(AGENT) is None
 
 
 async def test_paired_question_answer_hints_once(tmp_path: Path) -> None:

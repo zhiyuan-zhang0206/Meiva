@@ -158,6 +158,83 @@ async def test_live_turn_reply_failure_marks_reply_unavailable(tmp_path: Path) -
     assert turn["reply"] is None and turn["reply_unavailable"] is True
 
 
+async def test_read_turn_reads_a_projected_meiva_reply_from_the_delivery_service(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    from base.agents.inbox.host_write import InboxDelivery
+    from services.agent_runner.agent_host.invocation.host_turn_types import (
+        HostTurnRecord,
+        TurnObservation,
+    )
+    from services.agent_runner.agent_host.invocation.settlement.delivery_projection import (
+        RecordProfile,
+        write_projection,
+    )
+
+    writes = fixture_host(tmp_path)
+    receipt = writes.accept(
+        InboundRequest(
+            AGENT,
+            _USER,
+            OperationKey("projected-meiva"),
+            "chat",
+            "hello",
+            delivery=InboxDelivery.STEER,
+        )
+    ).receipt
+    identity = ProjectedTurnResult(
+        harness="meiva",
+        session_id="meiva-session",
+        provider_turn_id="meiva-turn",
+        checkpoint_id="checkpoint",
+    )
+    observation = TurnObservation(
+        identity,
+        ProjectedTurnStatus.COMPLETED,
+        (receipt.inbox_operation_id,),
+        "input",
+    )
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = write_projection(
+            conn,
+            observation,
+            profile=RecordProfile("meiva"),
+            now=fixed_now(),
+            has_reply=True,
+            reply_mode="naive",
+        )
+        projected = read_projected_turn_for_inbox(conn, receipt.inbox_id)
+    assert projected is not None and projected.publication_id is not None
+
+    class _Delivery:
+        def request_cancel(
+            self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
+        ) -> HostTurnRecord:
+            del agent, inbox_id, authorize
+            raise AssertionError("read_turn must not cancel")
+
+        async def read_reply(
+            self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
+        ) -> str | None:
+            assert (agent, inbox_id, authorize) == (AGENT, receipt.inbox_id, None)
+            return "delivery meiva reply"
+
+    routes = LocalRoutes(
+        writes,
+        _Delivery(),
+        {AGENT: Harness.MEIVA},
+        _USER,
+        projection=ProjectionReader(writes, now=fixed_now),
+    )
+    status, raw, _ = await routes.read_turn(
+        json.dumps({"agent": str(AGENT), "inbox_id": receipt.inbox_id}).encode()
+    )
+    assert status == 200
+    assert json.loads(raw)["reply"] == "delivery meiva reply"
+
+
 async def test_running_turn_read_turn_returns_the_live_turn(tmp_path: Path) -> None:
     writes = fixture_host(tmp_path)
     started, release = Event(), Event()

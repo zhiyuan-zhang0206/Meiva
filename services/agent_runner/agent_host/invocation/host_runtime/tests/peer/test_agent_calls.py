@@ -152,7 +152,7 @@ def _sdk_bridge(node: PeerNodeFixture, aliases: LegacyAgentAliases) -> HostExter
         writes=node.writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE},
         aliases=aliases,
-        turns=node.turns,
+        delivery=node.turns,
         projection=ProjectionReader(node.writes, now=lambda: node.now_box[0]),
         attached_run_status=AttachedRunStatusReader(node.writes, _unavailable_cascade),
         birth_service=node.birth,

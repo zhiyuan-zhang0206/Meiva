@@ -58,7 +58,6 @@ from .external_host_state import (
     HostScheduleSubscriptionMixin,
     HostSyncMixin,
     configured_agent_maps,
-    read_cluster_running_inbox,
     resolve_agent_target,
 )
 from .mcp_ops.attached_inbox import client_claim
@@ -80,7 +79,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
     writes: HostLocalWrites
     provider_roster: Mapping[UUID, Harness]
     aliases: LegacyAgentAliases | None
-    turns: PeerTurns
+    delivery: PeerTurns
     schedule_engine: HostScheduleEngine
     default_timezone: str | None
     attached_run_status: AttachedRunStatusReader
@@ -109,13 +108,13 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
         self.labels = ShownLabels(
             self.writes, birth_labels(self.configured_agents, self.managed_births)
         )
-        delivery = None if self.agent_calls is None else self.agent_calls.delivery
+        message_delivery = None if self.agent_calls is None else self.agent_calls.delivery
         peer = PeerAccess(
             writes=self.writes,
-            turns=self.turns,
+            turns=self.delivery,
             latest_reply=self._latest_reply,
             births=self.birth_service,
-            delivery=delivery,
+            delivery=message_delivery,
             calls=self.agent_calls,
             host_deliver=self.host_deliver,
             read_running=self._read_cluster_running_inbox,
@@ -213,15 +212,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
         return None if birth is None else birth.alias
 
     def _read_cluster_running_inbox(self, agent: UUID) -> int | None:
-        running = getattr(self.turns, "running_inbox", None)
-        if not callable(running):
-            return read_cluster_running_inbox(self.writes, agent, None)
-
-        def callback(agent_id: UUID) -> int | None:
-            value: object = running(agent_id)
-            return value if isinstance(value, int) else None
-
-        return read_cluster_running_inbox(self.writes, agent, callback)
+        return self.delivery.running_inbox(agent)
 
     async def caller_exists(self, agent_uuid: str) -> bool:
         return await asyncio.to_thread(self.resolve_target, agent_uuid) is not None
@@ -253,7 +244,7 @@ def build_external_mcp_router(
     writes: HostLocalWrites,
     provider_roster: Mapping[UUID, Harness],
     aliases: LegacyAgentAliases | None,
-    turns: PeerTurns,
+    delivery: PeerTurns,
     schedule_engine: HostScheduleEngine,
     default_timezone: str | None,
     birth_service: ManagedBirthService | None = None,
@@ -291,7 +282,7 @@ def build_external_mcp_router(
         writes=writes,
         provider_roster=provider_roster,
         aliases=aliases,
-        turns=turns,
+        delivery=delivery,
         schedule_engine=schedule_engine,
         default_timezone=default_timezone,
         birth_service=birth_service,

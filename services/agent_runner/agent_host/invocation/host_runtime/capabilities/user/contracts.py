@@ -169,18 +169,6 @@ class UserCancelTurn(StrictJSON):
     inbox_id: ConfirmedSeq
 
 
-class UserReconcileTurn(UserReadTurn):
-    session_id: (
-        Annotated[str, Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")] | None
-    ) = None
-    provider_turn_id: Annotated[str, Field(max_length=256, pattern=r"\S")] | None = None
-    dry_run: bool
-
-
-class UserSettleTurn(UserReadTurn):
-    dry_run: bool
-
-
 class UserTimelineTail(StrictJSON):
     agent: UUID
     after: LiveCursor | None = None

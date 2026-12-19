@@ -34,12 +34,7 @@ from services.agent_runner.agent_host.invocation.host_schedules.store import (
     read_schedules,
 )
 from services.agent_runner.agent_host.invocation.host_turn_store import (
-    has_turn_schema,
-    latest_turn,
     read_directory_activity,
-)
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnStatus,
 )
 
 from ..config import AgentConfig, DirectoryFacts, ManagedBirthFacts
@@ -146,7 +141,7 @@ class UserActivity:
     birth_labels: Callable[[UUID], str | None] | None = None
     birth_displays: Callable[[UUID], bool] | None = None
     context_usage: Callable[[UUID], ContextUsage | None] | None = None
-    running_inbox: Callable[[UUID], int | None] | None = None
+    running_inbox: Callable[[UUID], int | None] = field(kw_only=True)
     _worker_cache: dict[UUID, tuple[_WorkerStamp, _CachedWorker]] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
@@ -343,11 +338,7 @@ class UserActivity:
 
     def _worker(self, agent: UUID, identity: WorkerIdentity, conn: Connection) -> LiveSubagent:
         activity = read_directory_activity(conn)
-        if self.running_inbox is not None:
-            running = self.running_inbox(agent) is not None
-        else:
-            turn = latest_turn(conn) if has_turn_schema(conn) else None
-            running = turn is not None and turn.status is HostTurnStatus.RUNNING
+        running = self.running_inbox(agent) is not None
         last_active = identity.last_active_at
         if activity is not None:
             last_active = activity[1] if last_active is None else max(last_active, activity[1])
@@ -425,11 +416,7 @@ class UserActivity:
         node = self.writes.node.local_node
         if client_owned_home(conn):
             capabilities = capabilities.model_copy(update={"stop": False, "attachments": None})
-        if self.running_inbox is not None:
-            running = self.running_inbox(agent) is not None
-        else:
-            turn = latest_turn(conn) if has_turn_schema(conn) else None
-            running = turn is not None and turn.status is HostTurnStatus.RUNNING
+        running = self.running_inbox(agent) is not None
         platform_shells, shell_count = self._project_shells(agent, include_shells=include_shells)
         chat_view = (
             read_chat_view(

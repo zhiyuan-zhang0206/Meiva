@@ -22,8 +22,6 @@ type UserAction = (
         "questions",
         "answer_questions",
         "steps",
-        "reconcile",
-        "settle",
         "configure",
         "activity",
         "commands",

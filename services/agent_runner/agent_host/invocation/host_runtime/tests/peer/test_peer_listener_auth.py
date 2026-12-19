@@ -253,17 +253,6 @@ async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Pa
     async def run_turn(_request: HostTurnInput) -> HostTurnResult:
         raise AssertionError("not executed")
 
-    def prove(
-        _agent: UUID, _session_id: str, _provider_turn_id: str | None, _key: str
-    ) -> HostTurnResult:
-        return HostTurnResult(
-            harness="claude_code",
-            session_id="s",
-            provider_turn_id="t",
-            evidence_ref="e",
-            reply_ref="r",
-        )
-
     turns = HostTurnExecutor(writes, run_turn, lambda: now)
     local_routes = LocalRoutes(
         writes,
@@ -271,7 +260,6 @@ async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Pa
         {AGENT: Harness.CLAUDE_CODE},
         user,
         projection=ProjectionReader(writes, now=lambda: now),
-        prove_reconciliation=prove,
     )
     route_map = local_user_routes(local_routes, None, None)
 
@@ -286,7 +274,6 @@ async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Pa
         "questions",
         "answer_questions",
         "steps",
-        "reconcile",
         "user-scoped",
     ):
         assert ("POST", f"/host-local/{suffix}") in route_map

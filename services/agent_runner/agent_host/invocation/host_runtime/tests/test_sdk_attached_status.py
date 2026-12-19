@@ -159,7 +159,7 @@ async def test_sdk_status_read_stalls_provider_and_returns_unavailable(tmp_path:
                 writes=writes,
                 provider_roster={AGENT: Harness.CLAUDE_CODE},
                 aliases=aliases,
-                turns=turns,
+                delivery=turns,
                 projection=ProjectionReader(writes, now=lambda: now),
                 attached_run_status=AttachedRunStatusReader(writes, provider),
             )

@@ -35,9 +35,6 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.interactions.user_routing.settle_route import (
-    settle_unresolved,
-)
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnContractError,
@@ -200,7 +197,7 @@ async def test_an_unexpected_error_quarantines_only_when_the_writer_survives(
     assert parked is not None and parked.inbox_id == crashed
     assert parked.status is HostTurnStatus.RECONCILIATION_REQUIRED
     assert parked.failure_reason is HostTurnFailure.EXECUTION_UNCERTAIN
-    settled = settle_unresolved(turns, AGENT, crashed)
+    settled = turns.reconcile(AGENT, crashed, proven_outcome=HostTurnFailure.NOT_SUBMITTED)
     assert settled.status is HostTurnStatus.FAILED
 
 
@@ -385,7 +382,6 @@ async def test_handoff_delivery_is_recorded_during_live_settlement(
         ("startup_proven", None),
         ("startup_unproven", HostTurnFailure.INTERRUPTED),
         ("reconciled", None),
-        ("user_interrupted", HostTurnFailure.INTERRUPTED),
         ("not_submitted", HostTurnFailure.NOT_SUBMITTED),
     ],
 )
@@ -438,8 +434,6 @@ def _settle_crashed_handoff(
             AGENT, prove_completion=lambda _agent, _previous, _key: _result("first")
         )
     assert turns.recover(AGENT) is not None
-    if path == "user_interrupted":
-        return settle_unresolved(turns, AGENT, inbox_id)
     proof = HostTurnFailure.NOT_SUBMITTED if path == "not_submitted" else _result("first")
     return turns.reconcile(AGENT, inbox_id, proven_outcome=proof)
 

@@ -67,6 +67,8 @@ def no_claim(_conn: Connection) -> None:
 
 
 class PeerTurns(Protocol):
+    def running_inbox(self, agent: UUID) -> int | None: ...
+
     def interrupt_with_reason(
         self, request: InboundRequest, *, selected: int | None, authorize: HostScopeCheck
     ) -> tuple[bool, HostTurnRecord | None]: ...

@@ -196,6 +196,7 @@ def _build_remote_host_relay(
         {},
         lambda _: 0,
         context_usage=context_usage,
+        running_inbox=lambda _agent: None,
     )
     return routes_b, UserRelay(
         writes_b,
@@ -284,7 +285,15 @@ async def _relay_http(
             projection=ProjectionReader(writes_a, now=lambda: _NOW),
         )
         activity_a = UserActivity(
-            writes_a, {}, None, _no_schedules, {}, {}, lambda _: 0, context_usage=context_usage
+            writes_a,
+            {},
+            None,
+            _no_schedules,
+            {},
+            {},
+            lambda _: 0,
+            context_usage=context_usage,
+            running_inbox=lambda _agent: None,
         )
         directory = PeerDirectory(exchange, "air", frozenset({"mini"}))
         if stale_home is not None:
@@ -441,17 +450,13 @@ async def test_cross_node_questions_are_relayed_to_the_owning_node(
 
 
 # meiva:note
-# `meiva agents settle`, `reconcile` and `configure` post to the local host only; the host routes
-# each to the node that runs the agent. Node B answers here (it holds no quarantined turn and no
-# external-harness runtime), which proves the call left node A instead of failing there.
-async def test_turn_repair_and_configure_are_relayed_to_the_owning_node(tmp_path: Path) -> None:
+# `meiva agents configure` posts to the local host only; the host routes it to the node that runs
+# the agent. Node B answers here (it has no external-harness runtime), which proves the call left
+# node A instead of failing there.
+async def test_configure_is_relayed_to_the_owning_node(tmp_path: Path) -> None:
     handlers: dict[tuple[str, str], RouteHandler] = {}
     async with _relay_http(tmp_path, routes_out=handlers):
         agent = str(_RELAY_AGENT)
-        settle = canonical_json({"agent": agent, "inbox_id": 9, "dry_run": True})
-        status, raw, _ = await handlers["POST", "/host-local/settle"](settle)
-        assert status in {404, 409}, raw
-        assert _JSON_OBJ.validate_json(raw)["error"] != "agent is not hosted on this node"
         configure = canonical_json({"agent": agent, "override": None})
         status, raw, _ = await handlers["POST", "/host-local/agents/runtime"](configure)
         assert (status, _JSON_OBJ.validate_json(raw)) == (
@@ -626,7 +631,14 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         commands=HostCommands(home=remote_home, environ={}, load_skills=_no_skills),  # type: ignore[arg-type]
     )
     activity_b = UserActivity(
-        writes_b, {_RELAY_AGENT: Harness.CODEX}, None, _no_schedules, {}, {}, lambda _: 0
+        writes_b,
+        {_RELAY_AGENT: Harness.CODEX},
+        None,
+        _no_schedules,
+        {},
+        {},
+        lambda _: 0,
+        running_inbox=lambda _agent: None,
     )
     relay_b = UserRelay(
         writes_b,
@@ -664,7 +676,16 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
             projection=ProjectionReader(writes_a, now=lambda: _NOW),
             commands=HostCommands(home=local_home, environ={}, load_skills=_no_skills),  # type: ignore[arg-type]
         )
-        activity_a = UserActivity(writes_a, {}, None, _no_schedules, {}, {}, lambda _: 0)
+        activity_a = UserActivity(
+            writes_a,
+            {},
+            None,
+            _no_schedules,
+            {},
+            {},
+            lambda _: 0,
+            running_inbox=lambda _agent: None,
+        )
         relay_a = UserRelay(
             writes_a,
             routes_a.apply_user,

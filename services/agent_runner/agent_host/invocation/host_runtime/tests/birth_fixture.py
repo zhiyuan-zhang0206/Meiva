@@ -43,6 +43,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.birth import (
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.lifecycle_capability import (
     LifecycleAccess,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.peer import PeerTurns
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     recorded_schedule_engine,
 )
@@ -152,7 +153,7 @@ def capability_bridge(
     writes: HostLocalWrites,
     provider_roster: Mapping[UUID, Harness],
     aliases: LegacyAgentAliases | None,
-    turns: HostTurnExecutor,
+    turns: PeerTurns,
     clock: Callable[[], datetime],
     allocate_uuid: Callable[[], UUID],
     birth_service: ManagedBirthService | None = None,
@@ -174,7 +175,7 @@ def capability_bridge(
         writes=writes,
         provider_roster=provider_roster,
         aliases=aliases,
-        turns=turns,
+        delivery=turns,
         attached_run_status=AttachedRunStatusReader(writes, _unavailable_cascade),
         birth_service=birth_service,
         agent_calls=agent_calls,
@@ -443,7 +444,15 @@ async def _start_peer_node(
         if include_parent
         else None
     )
-    activity = UserActivity(writes, roster, aliases, lambda _agent: (), {}, identities)
+    activity = UserActivity(
+        writes,
+        roster,
+        aliases,
+        lambda _agent: (),
+        {},
+        identities,
+        running_inbox=turns.running_inbox,
+    )
 
     def on_remote_child(agent: UUID, alias: int) -> None:
         birth.record_remote_alias(agent, alias)

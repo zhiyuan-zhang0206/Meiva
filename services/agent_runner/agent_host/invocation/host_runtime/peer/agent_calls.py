@@ -42,8 +42,7 @@ from ...agent_message_http import NOT_HOME_STATUS
 from ...agent_message_wire import AgentMessagePacket
 from ...external.host_projection_reads import ProjectionReader
 from ...host_local import HostLocalWrites, HostScopeCheck
-from ...host_turn_store import has_turn_schema, latest_turn
-from ...host_turn_types import HostTurnRecord, HostTurnStatus
+from ...host_turn_types import HostTurnRecord
 from .agent_call_wire import (
     AGENT_CALL,
     AGENT_CALL_NODE,
@@ -99,6 +98,8 @@ class ExternalBirthHandler(Protocol):
 
 
 class TurnCancelPort(Protocol):
+    def running_inbox(self, agent: UUID) -> int | None: ...
+
     def interrupt_with_reason(
         self, request: InboundRequest, *, selected: int | None, authorize: HostScopeCheck
     ) -> tuple[bool, HostTurnRecord | None]: ...
@@ -477,12 +478,8 @@ class AgentPeerCalls:
 
     def _snapshot(self, target: UUID, authorize: HostScopeCheck) -> TurnSnapshot:
         with self.writes.local_turn_transaction(target, write=False, authorize=authorize) as (
-            conn,
+            _conn,
             _,
         ):
-            turn = latest_turn(conn) if has_turn_schema(conn) else None
-            inbox_id = None
-            if turn is not None and turn.status is HostTurnStatus.RUNNING:
-                inbox_id = turn.inbox_id
-            selection = Selection(inbox_id=inbox_id)
-            return TurnSnapshot(selection=selection)
+            pass
+        return TurnSnapshot(selection=Selection(inbox_id=self.turns.running_inbox(target)))

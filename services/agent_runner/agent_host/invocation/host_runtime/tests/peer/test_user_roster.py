@@ -155,7 +155,9 @@ async def test_live_roster_isolates_an_unavailable_host(
     writes, fleet = _roster_fixture(tmp_path.resolve())
     local = dict.fromkeys(fleet.mini, Harness.MEIVA)
     healthy = list(fleet.laptop)
-    activity = UserActivity(writes, local, None, lambda _agent: (), {}, {})
+    activity = UserActivity(
+        writes, local, None, lambda _agent: (), {}, {}, running_inbox=lambda _agent: None
+    )
     blocked = asyncio.Event()
     cancelled = 0
     children_calls: list[tuple[UUID, ...]] = []
@@ -232,7 +234,15 @@ async def test_route_and_roster_read_committed_snapshots_while_writers_hold_lock
     writes, fleet = _roster_fixture(tmp_path.resolve())
     agent = fleet.mini[-1]
     node = writes.node
-    activity = UserActivity(writes, {agent: Harness.MEIVA}, None, lambda _agent: (), {}, {})
+    activity = UserActivity(
+        writes,
+        {agent: Harness.MEIVA},
+        None,
+        lambda _agent: (),
+        {},
+        {},
+        running_inbox=lambda _agent: None,
+    )
     relay = UserRelay(
         writes,
         _unused,
@@ -270,6 +280,7 @@ async def test_user_activity_caches_unchanged_worker_snapshots(tmp_path: Path) -
         lambda _agent: (),
         {},
         {child: WorkerIdentity(parent, 9001, "cached-worker", False, "gemini-4-neon")},
+        running_inbox=lambda _agent: None,
     )
     first = await activity.children(parent)
     assert len(first) == 1 and first[0].worker.agent == child

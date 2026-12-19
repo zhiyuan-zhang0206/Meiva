@@ -351,59 +351,6 @@ def run_runtime_command(args: argparse.Namespace) -> int:
     )
 
 
-@dataclass(frozen=True)
-class _ReconcileOptions:
-    agent_id: int | UUID
-    host_config: Path
-    inbox_id: int
-    session_id: str | None
-    provider_turn_id: str | None
-    dry_run: bool
-
-
-def run_reconcile_command(args: argparse.Namespace) -> int:
-    opts = options(args, _ReconcileOptions)
-    agent = str(opts.agent_id) if isinstance(opts.agent_id, UUID) else opts.agent_id
-    payload: dict[str, object] = {
-        "agent": agent,
-        "inbox_id": opts.inbox_id,
-        "dry_run": opts.dry_run,
-    }
-    if opts.session_id is not None:
-        payload["session_id"] = opts.session_id
-    if opts.provider_turn_id is not None:
-        payload["provider_turn_id"] = opts.provider_turn_id
-    return _post_host_local(
-        command="reconcile",
-        host_config=opts.host_config,
-        path="/host-local/reconcile",
-        payload=payload,
-    )
-
-
-@dataclass(frozen=True)
-class _SettleOptions:
-    agent_id: int | UUID
-    host_config: Path
-    inbox_id: int
-    dry_run: bool
-
-
-def run_settle_command(args: argparse.Namespace) -> int:
-    opts = options(args, _SettleOptions)
-    agent = str(opts.agent_id) if isinstance(opts.agent_id, UUID) else opts.agent_id
-    return _post_host_local(
-        command="settle",
-        host_config=opts.host_config,
-        path="/host-local/settle",
-        payload={
-            "agent": agent,
-            "inbox_id": opts.inbox_id,
-            "dry_run": opts.dry_run,
-        },
-    )
-
-
 def _load_config(path: Path) -> _Config:
     return _Config.model_validate_json(path.read_bytes())
 

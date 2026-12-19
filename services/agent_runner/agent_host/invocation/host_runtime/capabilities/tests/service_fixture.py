@@ -173,6 +173,10 @@ class RecordedTurns:
         del authorize
         return self.replies.get(agent)
 
+    def running_inbox(self, agent: UUID) -> int | None:
+        del agent
+        return None
+
     def interrupt_with_reason(
         self, request: InboundRequest, *, selected: int | None, authorize: HostScopeCheck
     ) -> tuple[bool, HostTurnRecord | None]:

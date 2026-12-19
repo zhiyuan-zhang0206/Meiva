@@ -539,7 +539,7 @@ async def _run_live_services(
             writes=writes,
             provider_roster=provider_roster,
             aliases=provisioned.aliases,
-            turns=delivery_service,
+            delivery=delivery_service,
             schedule_engine=engine,
             default_timezone=(
                 process.system_timezone if isinstance(process.system_timezone, str) else None
@@ -582,7 +582,7 @@ async def _run_live_services(
         displays = birth_displays(config.agents, usage.births)
         local_routes = LocalRoutes(
             writes,
-            delivery_service,  # type: ignore[arg-type]
+            delivery_service,
             provider_roster,
             user,
             inactive_agents=frozenset(entry.agent for entry in config.agents if not entry.activate),
@@ -597,8 +597,6 @@ async def _run_live_services(
             questions=HostQuestions(writes, process.clock.now),
             steps=HostSteps(writes, process.clock.now),
             models=harness.models,
-            prove_reconciliation=harness.prove_reconciliation,
-            interrupt_reconciliation=harness.reconcile_agy_turn,
             usage_activity=usage.query_activity,
             on_user_send=usage.observe_user_send,
             commands=HostCommands(home=home, environ=process.environ),

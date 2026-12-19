@@ -26,13 +26,10 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
     SenderLookup,
     inbound_content,
-    inbound_peer,
+    inbound_peer_for,
     inbound_source,
     read_client_binding,
     validate_client_input,
-)
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
 )
 from services.agent_runner.external_mcp import EventHub
 from services.agent_runner.external_mcp.client_inbox import ClientScope, client_stream_key
@@ -446,12 +443,11 @@ def _has_withheld_queue(conn: Connection, cutoff: int) -> bool:
 def _render(fact: HostInboundFact, lookup: SenderLookup | None) -> dict[str, object]:
     _validate(fact)
     source = inbound_source(fact)
-    turn = HostTurnInput(fact, None, sender_lookup=lookup)
     content = wrap_inbound(
         quoted_context(inbound_content(fact), host_chat_quote(fact.payload_json)),
         source,
         inputs=TimestampPolicy.off(),
-        peer=inbound_peer(source, turn),
+        peer=inbound_peer_for(source, lookup, fact),
     )
     return {
         "id": fact.receipt.inbox_id,

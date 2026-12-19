@@ -303,17 +303,10 @@ async def _seed_reconcile_agy_routes(
         HostAgyWriter,
     )
     from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
-    from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
-        ProjectionReader,
-    )
     from services.agent_runner.agent_host.invocation.host_local import (
         HostLocalNode,
         HostLocalWrites,
     )
-    from services.agent_runner.agent_host.invocation.host_runtime.peer.live_chat import (
-        LiveChatWatch,
-    )
-    from services.agent_runner.agent_host.invocation.host_runtime.routes import LocalRoutes
     from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
     from services.agent_runner.agent_host.invocation.host_turn_types import (
         HostTurnInput,
@@ -394,45 +387,42 @@ async def _seed_reconcile_agy_routes(
     assert recovered is not None and recovered.status is HostTurnStatus.RECONCILIATION_REQUIRED
     assert adapter.recover_startup(AGENT) is True
 
-    routes = LocalRoutes(
-        writes,
-        turns,
-        {AGENT: Harness.ANTIGRAVITY},
-        OriginPrincipal(f"user:{CLUSTER}"),
-        projection=ProjectionReader(writes, now=now),
-        watch=LiveChatWatch([AGENT], "a" * 32),
-        interrupt_reconciliation=adapter.reconcile_agy_turn,
-    )
-    return AGENT, writes, adapter, turns, routes, wakes, first, second
+    return AGENT, writes, adapter, wakes, first, second
 
 
-async def test_local_routes_reconcile_unsticks_antigravity_turn_and_wakes_next_turn(
+async def test_antigravity_reconciliation_unsticks_a_turn_and_lets_the_queued_turn_deliver(
     tmp_path: Path,
 ) -> None:
-    import json
+    from datetime import UTC
 
     from base.agents.runtime_events.host_provider_writer import provider_writer_pending
-
-    agent, writes, adapter, _turns, routes, wakes, first, second = await _seed_reconcile_agy_routes(
-        tmp_path
+    from base.cluster.authority.peer_contract.tests.ids import CLUSTER
+    from services.agent_runner.agent_host.invocation.host_turn_types import (
+        HostTurnFailure,
+        HostTurnStatus,
     )
-    reconcile = routes.build(None)[("POST", "/host-local/reconcile")]
 
-    dry_status, dry_raw, _ = await reconcile(
-        json.dumps({"agent": str(agent), "inbox_id": first, "dry_run": True}).encode()
-    )
-    assert dry_status == 200
-    assert json.loads(dry_raw)["status"] == "reconciliation_required"
+    agent, writes, adapter, _wakes, first, second = await _seed_reconcile_agy_routes(tmp_path)
 
-    wakes.clear()
-    status, raw, _ = await reconcile(
-        json.dumps({"agent": str(agent), "inbox_id": first, "dry_run": False}).encode()
+    def now() -> datetime:
+        return datetime(2026, 12, 13, tzinfo=UTC)
+
+    dry, dry_session = await adapter.reconcile_agy_turn(
+        agent,
+        first,
+        user=f"user:{CLUSTER}",
+        decided_at=now(),
+        dry_run=True,
     )
-    assert status == 200
-    payload = json.loads(raw)
-    assert payload["status"] == "failed" and payload["failure_reason"] == "interrupted"
-    assert payload["dry_run"] is False and payload["session_id"] == "unconfirmed"
-    assert wakes == [agent]
+    assert dry.status is HostTurnStatus.RECONCILIATION_REQUIRED
+    assert dry_session == "unconfirmed"
+
+    settled, session = await adapter.reconcile_agy_turn(
+        agent, first, user=f"user:{CLUSTER}", decided_at=now()
+    )
+    assert settled.status is HostTurnStatus.FAILED
+    assert settled.failure_reason is HostTurnFailure.INTERRUPTED
+    assert session == "unconfirmed"
     with writes.local_turn_transaction(agent, write=False) as (conn, _):
         assert not provider_writer_pending(conn)
 
@@ -473,7 +463,7 @@ async def test_local_routes_reconcile_unsticks_antigravity_turn_and_wakes_next_t
                 ) as conn:
                     turn = read_projected_turn_for_inbox(conn, second)
                 if turn is not None:
-                    return turn, await asyncio.to_thread(service.read_reply, agent, second)
+                    return turn, await service.read_reply(agent, second)
                 await asyncio.sleep(0.02)
             return None, None
         finally:
@@ -792,11 +782,6 @@ async def test_attached_home_boot_and_restart_keep_managed_runtime_disabled(
                 "/host-local/cancel", json={"agent": agent, "inbox_id": "1"}
             )
             assert cancelled.status_code == 409, cancelled.text
-            for route in ("reconcile", "settle"):
-                response = await client.post(
-                    f"/host-local/{route}", json={"agent": agent, "inbox_id": 1, "dry_run": False}
-                )
-                assert response.status_code == 409, response.text
     assert not launched.exists()
     with writes.local_turn_transaction(entry.agent, write=False) as (conn, _):
         assert (

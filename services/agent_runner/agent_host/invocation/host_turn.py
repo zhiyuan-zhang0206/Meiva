@@ -208,6 +208,10 @@ class HostTurnExecutor:
     def running_count(self) -> int:
         return len(self._executions)
 
+    def running_inbox(self, agent: UUID) -> int | None:
+        execution = self._executions.get(agent)
+        return None if execution is None else execution.inbox_id
+
     def cancel_for_shutdown(self) -> None:
         for execution in tuple(self._executions.values()):
             execution.shutdown_cancelling = True

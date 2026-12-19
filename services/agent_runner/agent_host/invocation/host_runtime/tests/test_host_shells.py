@@ -340,6 +340,7 @@ async def test_codeact_shells_lifecycle_and_active_counts(short_tmp: Path) -> No
             )
         },
         shells.active_count,
+        running_inbox=lambda _agent: None,
     )
 
     async with (

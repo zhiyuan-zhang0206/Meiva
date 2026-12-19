@@ -12,18 +12,6 @@ def _h_agents_configure(args: argparse.Namespace) -> int:
     return run_runtime_command(args)
 
 
-def _h_agents_reconcile(args: argparse.Namespace) -> int:
-    from cli.commands.agents.node_client import run_reconcile_command
-
-    return run_reconcile_command(args)
-
-
-def _h_agents_settle(args: argparse.Namespace) -> int:
-    from cli.commands.agents.node_client import run_settle_command
-
-    return run_settle_command(args)
-
-
 def _add_host_config_arg(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--host-config",
@@ -39,7 +27,7 @@ def add_host_parsers(
     *,
     integer_or_uuid: Callable[[str], int | UUID],
 ) -> None:
-    """Register local Agent Host subcommands (`configure`, `reconcile`, `settle`)."""
+    """Register the local Agent Host subcommand (`configure`)."""
     configure = agents_sub.add_parser(
         "configure", help="change the local Agent Host runtime for subsequent turns"
     )
@@ -63,35 +51,3 @@ def add_host_parsers(
         help="ordered JSON array of harness, model and optional reasoning_effort entries",
     )
     configure.set_defaults(func=_h_agents_configure)
-
-    reconcile = agents_sub.add_parser(
-        "reconcile", help="reconcile an agent turn awaiting external interruption proof"
-    )
-    reconcile.add_argument("agent_id", type=integer_or_uuid)
-    _add_host_config_arg(reconcile)
-    reconcile.add_argument(
-        "--inbox-id",
-        type=int,
-        required=True,
-        help="turn inbox id; the host checks it belongs to the current placement",
-    )
-    reconcile.add_argument("--session-id", default=None, help="provider session id")
-    reconcile.add_argument("--provider-turn-id", default=None, help="provider turn id")
-    reconcile.add_argument("--dry-run", action="store_true", help="validate without recording")
-    reconcile.set_defaults(func=_h_agents_reconcile)
-
-    settle = agents_sub.add_parser(
-        "settle",
-        help="settle a turn stuck in reconciliation_required as failed/interrupted and release "
-        "the agent's queued messages",
-    )
-    settle.add_argument("agent_id", type=integer_or_uuid)
-    _add_host_config_arg(settle)
-    settle.add_argument(
-        "--inbox-id",
-        type=int,
-        required=True,
-        help="turn inbox id; the host checks it belongs to the current placement",
-    )
-    settle.add_argument("--dry-run", action="store_true", help="validate without recording")
-    settle.set_defaults(func=_h_agents_settle)

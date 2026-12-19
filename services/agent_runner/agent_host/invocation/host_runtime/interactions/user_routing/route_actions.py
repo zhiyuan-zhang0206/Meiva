@@ -9,6 +9,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from functools import partial
 from pathlib import Path
+from typing import Protocol
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -22,7 +23,7 @@ from base.api_contracts.web.attention import AttentionFocusIn
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from services.agent_runner.agent_host.invocation.external.host_commands import HostCommands
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnRecord
 
 from ...capabilities.user.capability import FilesAction, user_payload
 from ...capabilities.user.contracts import (
@@ -50,6 +51,16 @@ from ..usage_ledger import ActivityReader
 _json = user_json
 
 
+class UserDelivery(Protocol):
+    def request_cancel(
+        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
+    ) -> HostTurnRecord: ...
+
+    async def read_reply(
+        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
+    ) -> str | None: ...
+
+
 class UserRouteActions:
     writes: HostLocalWrites
     local_principal: OriginPrincipal
@@ -62,7 +73,7 @@ class UserRouteActions:
     aliases: LegacyAgentAliases | None
     workspaces: Mapping[UUID, Path]
     linked_files: LinkedFilePolicy | None
-    turns: HostTurnExecutor
+    delivery: UserDelivery
     watch: LiveChatWatch | None
     attention_focus: Callable[[AttentionFocusIn], Awaitable[JSONAnswer]] | None
 
@@ -190,7 +201,7 @@ class UserRouteActions:
             self.workspaces.get(agent),
             authorize,
             self.linked_files,
-            self.turns.read_reply,
+            self.delivery.read_reply,
             alias,
             partial(self._timeline_changed, agent),
         )

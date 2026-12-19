@@ -298,6 +298,7 @@ def stage_quota_retry(conn: Connection, agent: UUID, facts: Sequence[HostInbound
             QUOTA_RETRY_KIND,
             fact.content,
             fact.payload_json,
+            delivery=fact.delivery,
         )
         receipt = sqlite_store.read_receipt(conn, agent, request.principal, request.operation_key)
         decision = decide_inbound(receipt, request)

@@ -102,7 +102,7 @@ def _steered_turn_with_developer_context() -> list[Obj]:
 
 def _prove(lines: list[Obj], thread: str, keys: tuple[str, ...]) -> ReconciledInput:
     attempt = InputAttempt(RecordBinding(thread, thread, 1), keys[0], keys[0])
-    # The arguments the host's completion proof and `meiva agents reconcile` both pass.
+    # The arguments the host's completion proof passes.
     return inspect_codex_rows(_rows(lines), attempt, allow_empty_completion=True, steered=keys[1:])
 
 

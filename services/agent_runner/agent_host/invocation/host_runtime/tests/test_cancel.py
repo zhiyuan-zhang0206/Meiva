@@ -17,8 +17,9 @@ from base.agents.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
-from base.agents.inbox.sqlite_store import read_inbound_facts
+from base.agents.inbox.sqlite_store import read_inbound_fact, read_inbound_facts
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.live_chat import TimelineHead
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
@@ -29,6 +30,7 @@ from services.agent_runner.agent_host.invocation.external.host_projection_reads 
     ProjectionReader,
 )
 from services.agent_runner.agent_host.invocation.host_local import (
+    QUOTA_RETRY_KIND,
     HarnessOutcomeStatus,
     HarnessTurn,
     HarnessTurnOutcome,
@@ -48,6 +50,9 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnStatus,
 )
 from services.agent_runner.agent_host.invocation.provider.reply_stream import VisibleDraft
+from services.agent_runner.agent_host.invocation.settlement.delivery_evidence import (
+    stage_quota_retry,
+)
 
 from ..interactions.timeline_turn import render_timeline_entry
 from ..peer.live_chat import LiveChatWatch
@@ -225,72 +230,6 @@ async def test_cold_recovery_preserves_the_request_after_lost_stop_confirmation(
     assert cold.request_cancel(AGENT, first) == recovered
     assert cold.read(AGENT, second) is None
     assert await cold.run_next(AGENT) is None
-
-
-async def test_local_reconciliation_previews_then_settles_without_replay(tmp_path: Path) -> None:
-    writes = fixture_host(tmp_path)
-    first, queued = submit_chat(writes, "uncertain"), submit_chat(writes, "queued")
-    attempts: list[int] = []
-
-    async def execute(turn: HostTurnInput) -> HostTurnResult:
-        attempts.append(turn.inbound.receipt.inbox_id)
-        if turn.inbound.receipt.inbox_id == first:
-            raise RuntimeError("lost provider receipt")
-        return fixed_reply("later")
-
-    async def writer_survives(_agent: UUID) -> bool:
-        return False
-
-    turns = HostTurnExecutor(writes, execute, fixed_now, isolate_writer=writer_survives)
-    fenced = await turns.run_next(AGENT)
-    assert fenced is not None and fenced.status is HostTurnStatus.RECONCILIATION_REQUIRED
-    session = str(UUID(int=1))
-
-    def prove(
-        agent: UUID, session_id: str, meiva_harness_turn: str | None, key: str
-    ) -> HostTurnResult:
-        assert agent == AGENT and key == fenced.inbox_operation_id
-        if meiva_harness_turn != "stopped":
-            raise RuntimeError("no matching terminal proof")
-        return fixed_reply(meiva_harness_turn).model_copy(update={"session_id": session_id})
-
-    routes = LocalRoutes(
-        writes,
-        turns,
-        {AGENT: Harness.CLAUDE_CODE},
-        OriginPrincipal("user:fixture"),
-        projection=ProjectionReader(writes, now=fixed_now),
-        prove_reconciliation=prove,
-    )
-    route = routes.build(None)["POST", "/host-local/reconcile"]
-    request: dict[str, object] = {"agent": str(AGENT), "inbox_id": first, "session_id": session}
-    status, _, _ = await route(json.dumps({**request, "dry_run": False}).encode())
-    assert status == 409
-    # The user names the turn only; a caller-supplied generation is not part of the request.
-    status, _, _ = await route(
-        json.dumps(
-            {**request, "generation": 0, "provider_turn_id": "stopped", "dry_run": False}
-        ).encode()
-    )
-    assert status == 400
-    request["provider_turn_id"] = "stopped"
-    status, raw, _ = await route(json.dumps({**request, "dry_run": True}).encode())
-    assert (status, json.loads(raw)["proven_outcome"], turns.read(AGENT, first)) == (
-        200,
-        "completed",
-        fenced,
-    )
-    assert await turns.run_next(AGENT) is None
-    status, raw, _ = await route(json.dumps({**request, "dry_run": False}).encode())
-    assert (status, json.loads(raw)["status"]) == (200, "completed")
-    settled = turns.read(AGENT, first)
-    assert settled is not None and settled.publication_id is not None
-    status, _, _ = await route(json.dumps({**request, "dry_run": False}).encode())
-    assert status == 409
-    assert turns.read(AGENT, first) == settled
-    assert attempts == [first]
-    assert (await turns.run_next(AGENT)) is not None
-    assert attempts == [first, queued]
 
 
 @pytest.mark.parametrize("fenced", [False, True])
@@ -563,6 +502,113 @@ async def test_host_offers_peer_chat_while_the_first_provider_turn_is_held(
         stop.set()
         wake.set()
         _ = await asyncio.gather(worker, return_exceptions=True)
+
+
+async def test_user_routes_read_and_cancel_a_delivery_turn(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    first = submit_chat(writes, "running delivery turn")
+    started, release = Event(), Event()
+
+    class _HeldDriver:
+        def __init__(self) -> None:
+            self.interrupted = False
+
+        async def run_turn(
+            self,
+            request: HarnessTurn,
+            *,
+            draft: VisibleDraft | None = None,
+            on_work_step: Callable[[TimelineItem, int | None], None] | None = None,
+        ) -> HarnessTurnOutcome:
+            del request, draft, on_work_step
+            started.set()
+            _ = await release.wait()
+            return HarnessTurnOutcome(
+                HarnessOutcomeStatus.INTERRUPTED
+                if self.interrupted
+                else HarnessOutcomeStatus.COMPLETED,
+                "claude_code",
+                session_id="00000000-0000-4000-8000-000000000001",
+                provider_turn_id="provider-turn",
+            )
+
+        def interrupt(self, agent: UUID) -> bool:
+            del agent
+            self.interrupted = True
+            release.set()
+            return True
+
+        def stopped_work(self, agent: UUID) -> tuple[str, ...]:
+            del agent
+            return ()
+
+        def schedule_work(self, agent: UUID) -> tuple[BackgroundItem, ...]:
+            del agent
+            return ()
+
+    delivery = DeliveryService(
+        writes,
+        system_clock(),
+        _HeldDriver(),
+        sender_lookup=lambda _agent: lambda _uuid: (None, None),
+    )
+    wake, stop = Event(), Event()
+    worker = create_task(delivery.run_inbox(AGENT, wake, stop))
+    routes = LocalRoutes(
+        writes,
+        delivery,
+        {AGENT: Harness.CLAUDE_CODE},
+        OriginPrincipal("user:fixture"),
+        projection=ProjectionReader(writes, now=fixed_now),
+    )
+    try:
+        wake.set()
+        await wait_for(started.wait(), 5)
+        status, raw, _ = await routes.read_turn(
+            json.dumps({"agent": str(AGENT), "inbox_id": first}).encode()
+        )
+        assert status == 200
+        payload = json.loads(raw)
+        assert payload["status"] == "running" and payload["reply"] is None
+        status, raw, _ = await routes.cancel_turn(
+            json.dumps({"agent": str(AGENT), "inbox_id": str(first)}).encode()
+        )
+        assert status == 200
+        cancelled = json.loads(raw)
+        assert cancelled["cancel_requested"] is True and cancelled["status"] == "running"
+        for _ in range(200):
+            if delivery.running_inbox(AGENT) is None:
+                break
+            await sleep(0.02)
+        assert delivery.running_inbox(AGENT) is None
+    finally:
+        release.set()
+        stop.set()
+        wake.set()
+        _ = await asyncio.gather(worker, return_exceptions=True)
+
+
+def test_quota_retry_preserves_delivery_choice(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    queued = writes.accept(
+        InboundRequest(
+            AGENT,
+            OriginPrincipal("user:fixture"),
+            OperationKey("queued-input"),
+            "chat",
+            "queued input",
+            delivery=InboxDelivery.QUEUE,
+        )
+    ).receipt.inbox_id
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        fact = read_inbound_fact(conn, AGENT, queued)
+        assert fact is not None
+        stage_quota_retry(conn, AGENT, (fact,))
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        retried = read_inbound_facts(conn, AGENT, after_id=queued, limit=10)
+    assert [(fact.kind, fact.delivery) for fact in retried] == [
+        (QUOTA_RETRY_KIND, InboxDelivery.QUEUE)
+    ]
 
 
 async def test_boundary_refusal_releases_the_original_receipt_for_the_next_host_turn(

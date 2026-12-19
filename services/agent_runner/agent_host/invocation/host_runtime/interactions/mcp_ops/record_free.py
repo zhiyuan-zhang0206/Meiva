@@ -20,12 +20,9 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
     SenderLookup,
     inbound_content,
-    inbound_peer,
+    inbound_peer_for,
     inbound_source,
     record_free_home,
-)
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
 )
 
 
@@ -55,7 +52,7 @@ class RecordFreeInbox:
 
     def _render(self, fact: HostInboundFact, received: str | None) -> dict[str, object]:
         source = inbound_source(fact)
-        peer = inbound_peer(source, HostTurnInput(fact, None, sender_lookup=self.sender_lookup))
+        peer = inbound_peer_for(source, self.sender_lookup, fact)
         quote = host_chat_quote(fact.payload_json)
         return {
             "id": fact.receipt.inbox_id,

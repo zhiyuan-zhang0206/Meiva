@@ -86,7 +86,7 @@ def test_every_user_action_has_one_typed_row() -> None:
     } <= actions
     mounted = OPERATIONS.user_bindings()
     assert len(mounted) == len(actions)
-    known = actions | {"cancel", "reconcile", "settle", "configure"}
+    known = actions | {"cancel", "configure"}
     for action, (operation, binding) in mounted.items():
         assert operation.user is binding
         assert issubclass(binding.request, BaseModel)

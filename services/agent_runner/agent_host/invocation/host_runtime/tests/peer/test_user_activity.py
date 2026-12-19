@@ -69,6 +69,10 @@ _EXTERNAL_A = UUID("0190a000-0000-7000-8000-0000000000e1")
 _EXTERNAL_B = UUID("0190a000-0000-7000-8000-0000000000e2")
 
 
+async def _unused_user(*_args: object) -> tuple[int, bytes, str]:
+    raise AssertionError("Live roster must use the read-only activity path")
+
+
 def _managed_worker_fixture(
     tmp_path: Path,
 ) -> tuple[BirthRequest, AgentConfig, ManagedBirthState, datetime]:
@@ -134,15 +138,32 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
     )
     work: dict[UUID, tuple[BackgroundItem, ...]] = {}
     aliases = LegacyAgentAliases({42: parent.agent}, {parent.agent: 42})
+    running, finish = asyncio.Event(), asyncio.Event()
+
+    async def execute(_turn: HostTurnInput) -> HostTurnResult:
+        _ = running.set()
+        _ = await finish.wait()
+        raise HostTurnNotSubmittedError("End fixture turn")
+
+    turns = HostTurnExecutor(writes, execute, lambda: now)
     activity = UserActivity(
-        writes, roster, aliases, lambda agent: work.get(agent, ()), {}, identities
+        writes,
+        roster,
+        aliases,
+        lambda agent: work.get(agent, ()),
+        {},
+        identities,
+        running_inbox=turns.running_inbox,
     )
 
-    async def unused(*_args: object) -> tuple[int, bytes, str]:
-        raise AssertionError("Live roster must use the read-only activity path")
-
     relay = UserRelay(
-        writes, unused, lambda: (parent.agent,), None, lambda: now, activity.read, activity.children
+        writes,
+        _unused_user,
+        lambda: (parent.agent,),
+        None,
+        lambda: now,
+        activity.read,
+        activity.children,
     )
 
     with writes.node.commit_gate:
@@ -152,13 +173,6 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
         SpawnAgent(prompt="Run checks", label="Checks", model="child-model"),
         nullcontext,
     )
-    running, finish = asyncio.Event(), asyncio.Event()
-
-    async def execute(_turn: HostTurnInput) -> HostTurnResult:
-        _ = running.set()
-        _ = await finish.wait()
-        raise HostTurnNotSubmittedError("End fixture turn")
-
     expected = {
         "active_shells_count": 0,
         "active_schedules_count": 0,
@@ -176,7 +190,7 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
         "started_at": None,
     }
     async with asyncio.TaskGroup() as tasks:
-        _ = tasks.create_task(HostTurnExecutor(writes, execute, lambda: now).run_next(_BIRTH_AGENT))
+        _ = tasks.create_task(turns.run_next(_BIRTH_AGENT))
         try:
             _ = await asyncio.wait_for(running.wait(), timeout=3)
             row = await _only_live_row(relay)
@@ -230,7 +244,23 @@ async def test_user_live_agents_reports_running_and_idling_status(tmp_path: Path
     _ = provision(writes, state.config, home=request.home, user_home=request.home)
     roster = {parent.agent: parent.harness}
     aliases = LegacyAgentAliases({42: parent.agent}, {parent.agent: 42})
-    activity = UserActivity(writes, roster, aliases, lambda _agent: (), {}, {})
+    running, finish = asyncio.Event(), asyncio.Event()
+
+    async def execute(_turn: HostTurnInput) -> HostTurnResult:
+        _ = running.set()
+        _ = await finish.wait()
+        raise HostTurnNotSubmittedError("End fixture turn")
+
+    turns = HostTurnExecutor(writes, execute, lambda: now)
+    activity = UserActivity(
+        writes,
+        roster,
+        aliases,
+        lambda _agent: (),
+        {},
+        {},
+        running_inbox=turns.running_inbox,
+    )
 
     async def unused(*_args: object) -> tuple[int, bytes, str]:
         raise AssertionError("Live roster must use the read-only activity path")
@@ -239,12 +269,6 @@ async def test_user_live_agents_reports_running_and_idling_status(tmp_path: Path
         writes, unused, lambda: (parent.agent,), None, lambda: now, activity.read, activity.children
     )
     assert (await _only_live_row(relay))["status"] == "idling"
-    running, finish = asyncio.Event(), asyncio.Event()
-
-    async def execute(_turn: HostTurnInput) -> HostTurnResult:
-        _ = running.set()
-        _ = await finish.wait()
-        raise HostTurnNotSubmittedError("End fixture turn")
 
     with writes.local_turn_transaction(parent.agent, write=True) as (conn, _):
         _ = writes.stage_inbound(
@@ -259,7 +283,7 @@ async def test_user_live_agents_reports_running_and_idling_status(tmp_path: Path
             target=parent.agent,
         )
     async with asyncio.TaskGroup() as tasks:
-        _ = tasks.create_task(HostTurnExecutor(writes, execute, lambda: now).run_next(parent.agent))
+        _ = tasks.create_task(turns.run_next(parent.agent))
         try:
             _ = await asyncio.wait_for(running.wait(), timeout=3)
             assert (await _only_live_row(relay))["status"] == "running"
@@ -274,7 +298,14 @@ async def test_live_rows_carry_the_user_label_over_the_birth_label(tmp_path: Pat
     _ = provision(writes, state.config, home=request.home, user_home=request.home)
     births = {parent.agent: "Born"}.get
     activity = UserActivity(
-        writes, {parent.agent: parent.harness}, None, lambda _a: (), {}, {}, birth_labels=births
+        writes,
+        {parent.agent: parent.harness},
+        None,
+        lambda _a: (),
+        {},
+        {},
+        birth_labels=births,
+        running_inbox=lambda _agent: None,
     )
 
     async def unused(*_args: object) -> tuple[int, bytes, str]:
@@ -305,6 +336,7 @@ async def test_a_live_row_starts_hidden_when_its_agent_was_born_hidden(
         {},
         {},
         birth_displays={parent.agent: displayed}.__getitem__,
+        running_inbox=lambda _agent: None,
     )
 
     async def unused(*_args: object) -> tuple[int, bytes, str]:
@@ -760,6 +792,7 @@ async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
         identities,
         shells.active_count,
         shells.active_rows,
+        running_inbox=lambda _agent: None,
     )
 
     async def unused(*_args: object) -> tuple[int, bytes, str]:

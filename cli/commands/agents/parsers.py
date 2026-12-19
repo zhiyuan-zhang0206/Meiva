@@ -4,7 +4,7 @@
 #
 # `ls`, `timeline`, `send`, `label`, `questions` and `answer` are clients of the Node gateway's /api/agents
 # surface: the connection comes from `--node-config`, `MEIVA_NODE_CLIENT_CONFIG` or a local Node
-# home's token (`node_connection`). `configure` and `reconcile` talk to the local Agent Host
+# home's token (`node_connection`). `configure` talks to the local Agent Host
 # (`host_parsers`). Handlers lazy-import their implementation so parser building never loads
 # Settings (see ``cli.main`` module docstring).
 
@@ -38,7 +38,7 @@ _NODE_COMMANDS = {"ls", "send", "label", "timeline", "questions", "answer"}
 
 # meiva:note
 # The Node connection of a command the Node gateway serves: the `meiva agents` Node verbs and every
-# `meiva schedules` verb. `configure` and `reconcile` get the local Agent Host's config instead.
+# `meiva schedules` verb. `configure` gets the local Agent Host's config instead.
 def node_connection(
     argv: list[str], env: Mapping[str, str], *, user_home: Path
 ) -> tuple[list[str], LocalHostConnection | None] | None:
@@ -46,7 +46,7 @@ def node_connection(
         return None
     if argv[1].partition("=")[0] == "--node-config":
         return argv, None
-    if argv[0] == "agents" and argv[1] in {"configure", "reconcile", "settle"}:
+    if argv[0] == "agents" and argv[1] == "configure":
         from cli.commands.agents.node_client import runtime_arguments
 
         return runtime_arguments(argv, env, user_home=user_home), None
@@ -68,7 +68,7 @@ def select_node_mode(
     node_connection: LocalHostConnection | None,
 ) -> None:
     command = raw(args, "cmd")
-    if command == "agents" and raw(args, "agents_cmd") in {"configure", "reconcile", "settle"}:
+    if command == "agents" and raw(args, "agents_cmd") == "configure":
         return
     if command not in {"agents", "schedules"}:
         return
@@ -194,7 +194,7 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     agents_p = sub.add_parser(
         "agents",
         help="read and message agents: ls / timeline / send / label / questions / answer / "
-        "configure / reconcile",
+        "configure",
         allow_abbrev=False,
     )
     agents_p.add_argument(

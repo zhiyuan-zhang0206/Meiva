@@ -1,9 +1,8 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC
-from functools import partial
 from pathlib import Path
 from uuid import UUID
 
@@ -55,12 +54,7 @@ from services.agent_runner.agent_host.invocation.host_local import (
     RosterCache,
 )
 from services.agent_runner.agent_host.invocation.host_turn import (
-    HostTurnExecutor,
     HostTurnNotFoundError,
-)
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnRecord,
-    HostTurnResult,
 )
 
 from .capabilities.bindings import OPERATIONS
@@ -82,9 +76,7 @@ from .capabilities.user.contracts import (
     UserConfigure,
     UserLiveRosterQuery,
     UserReadTurn,
-    UserReconcileTurn,
     UserScopedWatch,
-    UserSettleTurn,
     UserSubmit,
     UserTimelinePage,
     send_receipt,
@@ -118,8 +110,10 @@ from .interactions.timeline_turn import (
 from .interactions.usage_ledger import ActivityReader
 from .interactions.user_routing.agent_ref import with_agent_refs
 from .interactions.user_routing.current_placement import CurrentPlacement
-from .interactions.user_routing.route_actions import UserRouteActions
-from .interactions.user_routing.settle_route import reconcile_route, settle_route
+from .interactions.user_routing.route_actions import (
+    UserDelivery,
+    UserRouteActions,
+)
 from .peer.agent_label import LabelledAgent, birth_displays, labelled_agent
 from .peer.chat_view import ChatViewSubmission, write_chat_view
 from .peer.live_chat import LiveChatWatch
@@ -176,7 +170,7 @@ def _errors(route: Callable[[bytes], Awaitable[JSONAnswer]]) -> RouteHandler:
 @dataclass(frozen=True, slots=True)
 class LocalRoutes(UserRouteActions):
     writes: HostLocalWrites
-    turns: HostTurnExecutor
+    delivery: UserDelivery
     agents: Mapping[UUID, Harness]
     local_principal: OriginPrincipal
     inactive_agents: frozenset[UUID] = frozenset()
@@ -192,8 +186,6 @@ class LocalRoutes(UserRouteActions):
     steps: HostSteps | None = None
     models: Mapping[UUID, LiveHostModel] = field(default_factory=dict[UUID, LiveHostModel])
     sender_lookup: SenderLookup | None = None
-    prove_reconciliation: Callable[[UUID, str, str | None, str], HostTurnResult] | None = None
-    interrupt_reconciliation: Callable[..., Awaitable[tuple[HostTurnRecord, str]]] | None = None
     usage_activity: ActivityReader | None = None
     on_user_send: UserSendObserver | None = None
     commands: HostCommands | None = None
@@ -226,6 +218,17 @@ class LocalRoutes(UserRouteActions):
         access.attention_focus = (
             self._call_attention_focus if self.attention_focus is not None else None
         )
+        running_inboxes = getattr(self.delivery, "running_inboxes", None)
+        if (
+            self.projection is not None
+            and self.projection.running_inboxes is None
+            and callable(running_inboxes)
+        ):
+            object.__setattr__(
+                self,
+                "projection",
+                replace(self.projection, running_inboxes=running_inboxes),
+            )
 
     @property
     def projection_reader(self) -> ProjectionReader:
@@ -280,12 +283,6 @@ class LocalRoutes(UserRouteActions):
         routes["POST", "/host-local/turns"] = _errors(self.read_turn)
         routes["POST", "/host-local/cancel"] = _errors(
             self._routed_legacy("cancel", UserCancelTurn, self.cancel_turn, user)
-        )
-        routes["POST", "/host-local/reconcile"] = _errors(
-            current.route_legacy("reconcile", UserReconcileTurn)
-        )
-        routes["POST", "/host-local/settle"] = _errors(
-            current.route_legacy("settle", UserSettleTurn)
         )
         routes["POST", RUNTIME_CONFIGURE_PATH] = _errors(
             current.route_legacy("configure", UserConfigure)
@@ -366,13 +363,9 @@ class LocalRoutes(UserRouteActions):
         return call
 
     def _turn_repair(self, action: UserAction | str) -> RouteHandler:
-        if action == "settle":
-            return partial(settle_route, self.turns, self.require_agent)
         if action == "configure":
             return self.runtime or _no_runtime
-        repair = (self.prove_reconciliation, self.interrupt_reconciliation)
-        args = (self.turns, self.agents, self.require_agent, self.local_principal.value, *repair)
-        return partial(reconcile_route, *args)
+        raise ValueError(f"unsupported user action: {action}")
 
     async def refuse_scoped_user(self, _body: bytes) -> JSONAnswer:
         return _json(404, {"error": "user relay is not configured on this Node"})
@@ -419,7 +412,7 @@ class LocalRoutes(UserRouteActions):
 
             return await _errors(cancel)(body)
 
-        if action in {"reconcile", "settle", "configure"}:
+        if action == "configure":
             return await _errors(self._turn_repair(action))(body)
         raise ValueError(f"unsupported user action: {action}")
 
@@ -562,6 +555,15 @@ class LocalRoutes(UserRouteActions):
         if entry is None:
             return _json(404, {"error": "turn not yet claimed"})
         response = await render_read_turn(reader, agent, entry, authorize=None)
+        if (
+            entry.projected is not None
+            and response.get("reply") is None
+            and response.get("reply_unavailable")
+        ):
+            reply = await self.delivery.read_reply(agent, query.inbox_id, authorize=None)
+            if reply is not None:
+                response = {**response, "reply": reply}
+                response.pop("reply_unavailable", None)
         status = 503 if response.get("reply_unavailable") else 200
         return _json(status, response)
 
@@ -572,7 +574,7 @@ class LocalRoutes(UserRouteActions):
         self, query: UserCancelTurn, *, authorize: HostScopeCheck | None = None
     ) -> JSONAnswer:
         agent = self.require_agent(query.agent)
-        record = self.turns.request_cancel(agent, int(query.inbox_id), authorize=authorize)
+        record = self.delivery.request_cancel(agent, int(query.inbox_id), authorize=authorize)
         return _json(
             200,
             {

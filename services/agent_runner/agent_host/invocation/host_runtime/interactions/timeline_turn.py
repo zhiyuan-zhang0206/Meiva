@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 from collections import Counter
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cache
@@ -19,7 +19,6 @@ from base.agents.inbox.host_write import EXTERNAL_MCP_PRINCIPAL, OriginPrincipal
 from base.agents.inbox.sqlite_store import HostInboundFact
 from base.agents.messages.quote import host_chat_quote
 from base.agents.upload_delivery.host_attachments import inbound_attachments
-from base.api_contracts.agent_contract import Harness
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX, browser_send_id
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.host.boundary.json_values import is_object_dict
@@ -37,14 +36,8 @@ from services.agent_runner.agent_host.invocation.host_local import (
     SenderLookup,
     inbound_content,
 )
-from services.agent_runner.agent_host.invocation.host_turn import (
-    HostTurnExecutor,
-    HostTurnNotFoundError,
-)
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnFailure,
     HostTurnRecord,
-    HostTurnResult,
     HostTurnStatus,
     ProjectedTurn,
     ProjectedTurnStatus,
@@ -54,10 +47,7 @@ from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
 )
 
 from ..capabilities.user.contracts import (
-    JSONAnswer,
-    UserReconcileTurn,
     UserTimelinePage,
-    user_json,
 )
 from ..config import ManagedBirthFacts
 
@@ -702,109 +692,3 @@ def _utc_time(value: str | None) -> datetime | None:
         return stamp.astimezone(UTC) if stamp.utcoffset() is not None else None
     except (ValueError, OverflowError):
         return None
-
-
-async def reconcile_user_turn(
-    turns: HostTurnExecutor,
-    harness: Harness,
-    agent: UUID,
-    user: str,
-    query: UserReconcileTurn,
-    *,
-    prove: Callable[[UUID, str, str | None, str], HostTurnResult] | None,
-    interrupt: Callable[..., Awaitable[tuple[HostTurnRecord, str]]] | None,
-) -> JSONAnswer:
-    if await asyncio.to_thread(turns.writes.client_binding, agent) is not None:
-        return user_json(409, {"error": "the current session is owned by the attached client"})
-    if harness is Harness.ANTIGRAVITY:
-        return await _reconcile_agy(turns, agent, user, query, interrupt)
-    if prove is None or harness not in (Harness.CODEX, Harness.CLAUDE_CODE):
-        return user_json(409, {"error": "no recovery verifier for this harness"})
-    if query.session_id is None:
-        return user_json(400, {"error": "session_id is required for this harness"})
-    return await asyncio.to_thread(
-        _reconcile_external, turns, harness, agent, query, query.session_id, prove
-    )
-
-
-async def _reconcile_agy(
-    turns: HostTurnExecutor,
-    agent: UUID,
-    user: str,
-    query: UserReconcileTurn,
-    interrupt: Callable[..., Awaitable[tuple[HostTurnRecord, str]]] | None,
-) -> JSONAnswer:
-    if interrupt is None:
-        return user_json(409, {"error": "no recovery verifier for this harness"})
-    try:
-        settled, resolved_session = await interrupt(
-            agent,
-            int(query.inbox_id),
-            user=user,
-            decided_at=turns.now(),
-            session_id=query.session_id,
-            dry_run=query.dry_run,
-        )
-    except HostTurnNotFoundError:
-        raise
-    except LookupError:
-        return user_json(409, {"error": "turn is not awaiting reconciliation"})
-    except ValueError as error:
-        _log.warning("Antigravity turn interruption refused: %s", type(error).__name__)
-        return user_json(409, {"error": "Antigravity turn could not be interrupted"})
-    if not query.dry_run:
-        turns.record_external_settlement(agent, settled)
-    return user_json(
-        200,
-        {
-            "inbox_id": str(settled.inbox_id),
-            "status": settled.status.value,
-            "proven_outcome": HostTurnStatus.FAILED.value,
-            "failure_reason": HostTurnFailure.INTERRUPTED.value,
-            "session_id": resolved_session,
-            "provider_turn_id": None,
-            "would_publish_reply": False,
-            "dry_run": query.dry_run,
-        },
-    )
-
-
-def _reconcile_external(
-    turns: HostTurnExecutor,
-    harness: Harness,
-    agent: UUID,
-    query: UserReconcileTurn,
-    session_id: str,
-    prove: Callable[[UUID, str, str | None, str], HostTurnResult],
-) -> JSONAnswer:
-    turn = turns.read(agent, query.inbox_id)
-    if turn is None:
-        raise HostTurnNotFoundError("turn has not been claimed")
-    if turn.status is not HostTurnStatus.RECONCILIATION_REQUIRED:
-        return user_json(409, {"error": "turn is not awaiting reconciliation"})
-    try:
-        result = prove(agent, session_id, query.provider_turn_id, turn.inbox_operation_id)
-    except (OSError, RuntimeError) as error:
-        _log.warning(
-            "Meiva Harness record reconciliation could not prove the turn: %s", type(error).__name__
-        )
-        return user_json(409, {"error": "provider record could not prove completion"})
-    if result.harness != harness.value:
-        return user_json(409, {"error": "provider record belongs to another harness"})
-    if not query.dry_run:
-        try:
-            turn = turns.reconcile(agent, query.inbox_id, proven_outcome=result)
-        except LookupError:
-            return user_json(409, {"error": "turn changed during reconciliation"})
-    return user_json(
-        200,
-        {
-            "inbox_id": str(turn.inbox_id),
-            "status": turn.status.value,
-            "proven_outcome": HostTurnStatus.COMPLETED.value,
-            "session_id": result.session_id,
-            "provider_turn_id": result.provider_turn_id,
-            "would_publish_reply": result.reply_ref is not None,
-            "dry_run": query.dry_run,
-        },
-    )

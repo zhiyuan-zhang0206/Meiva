@@ -101,7 +101,16 @@ def _relay(
     peers: frozenset[str] = frozenset(),
 ) -> UserRelay:
     harnesses = dict.fromkeys(hosted, Harness.CLAUDE_CODE)
-    activity = UserActivity(writes, harnesses, None, _no_schedules, {}, {}, lambda _: 0)
+    activity = UserActivity(
+        writes,
+        harnesses,
+        None,
+        _no_schedules,
+        {},
+        {},
+        lambda _: 0,
+        running_inbox=lambda _agent: None,
+    )
     return UserRelay(
         writes,
         routes.apply_user,
