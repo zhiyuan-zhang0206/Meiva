@@ -1,0 +1,157 @@
+from __future__ import annotations
+
+import sqlite3
+import stat
+from pathlib import Path
+
+import pytest
+
+from base.db.sqlite.schema import SchemaVersionError, SqliteSchema, ensure_database
+from base.db.sqlite.write import read_transaction
+
+_DDL = """
+CREATE TABLE items (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL
+) STRICT;
+CREATE INDEX idx_items_name ON items (name);
+"""
+_SCHEMA = SqliteSchema(version=1, ddl=_DDL)
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+def _seed_legacy(database: Path, *, table: bool, version: int) -> bytes:
+    with sqlite3.connect(database) as conn:
+        if table:
+            _ = conn.execute("CREATE TABLE legacy (id INTEGER PRIMARY KEY)")
+        _ = conn.execute(f"PRAGMA user_version = {version}")
+    return database.read_bytes()
+
+
+def test_ensure_installs_exact_schema_and_private_modes(tmp_path: Path) -> None:
+    database = tmp_path / "owner.db"
+
+    ensure_database(database, _SCHEMA, darwin=False, timeout_s=0)
+
+    assert _mode(database) == 0o600
+    with read_transaction(database, timeout_s=0) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone() == (1,)
+        assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert conn.execute(
+            "SELECT type, name FROM sqlite_schema ORDER BY type, name"
+        ).fetchall() == [("index", "idx_items_name"), ("table", "items")]
+
+    with _SCHEMA.write(database, darwin=False, timeout_s=0):
+        for suffix in ("-wal", "-shm"):
+            sidecar = Path(f"{database}{suffix}")
+            assert sidecar.exists()
+            assert _mode(sidecar) == 0o600
+
+
+def test_ensure_repairs_existing_database_and_sidecar_modes(tmp_path: Path) -> None:
+    database = tmp_path / "owner.db"
+    _SCHEMA.ensure(database, darwin=False, timeout_s=0)
+    database.chmod(0o644)
+
+    _SCHEMA.ensure(database, darwin=False, timeout_s=0)
+
+    assert _mode(database) == 0o600
+    with _SCHEMA.write(database, darwin=False, timeout_s=0):
+        for suffix in ("-wal", "-shm"):
+            assert _mode(Path(f"{database}{suffix}")) == 0o600
+
+
+def test_ensure_keeps_rows_and_does_not_rerun_verified_ddl(tmp_path: Path) -> None:
+    database = tmp_path / "owner.db"
+    _SCHEMA.ensure(database, darwin=False, timeout_s=0)
+    with _SCHEMA.write(database, darwin=False, timeout_s=0) as conn:
+        _ = conn.execute("INSERT INTO items (name) VALUES ('kept')")
+
+    _SCHEMA.ensure(database, darwin=False, timeout_s=0)
+
+    with _SCHEMA.read(database, timeout_s=0) as conn:
+        assert conn.execute("SELECT name FROM items").fetchall() == [("kept",)]
+
+
+def test_missing_database_is_not_created_by_read_or_write(tmp_path: Path) -> None:
+    database = tmp_path / "missing.db"
+
+    with (
+        pytest.raises(sqlite3.OperationalError, match="unable to open"),
+        _SCHEMA.read(database, timeout_s=0),
+    ):
+        pytest.fail("opened an absent database read-only")
+    assert not database.exists()
+
+    with pytest.raises(FileNotFoundError), _SCHEMA.write(database, darwin=False, timeout_s=0):
+        pytest.fail("opened an absent database for writing")
+    assert not database.exists()
+
+
+@pytest.mark.parametrize(("version", "table"), [(0, True), (7, True), (7, False)])
+def test_mismatched_version_raises_without_modifying_the_file(
+    tmp_path: Path, version: int, table: bool
+) -> None:
+    database = tmp_path / "legacy.db"
+    before = _seed_legacy(database, table=table, version=version)
+
+    with pytest.raises(SchemaVersionError), _SCHEMA.read(database, timeout_s=0):
+        pytest.fail("read accepted a mismatched schema version")
+    assert database.read_bytes() == before
+
+    with pytest.raises(SchemaVersionError), _SCHEMA.write(database, darwin=False, timeout_s=0):
+        pytest.fail("write accepted a mismatched schema version")
+    assert database.read_bytes() == before
+
+    with pytest.raises(SchemaVersionError):
+        _SCHEMA.ensure(database, darwin=False, timeout_s=0)
+    assert database.read_bytes() == before
+    assert not Path(f"{database}-wal").exists()
+    assert not Path(f"{database}-shm").exists()
+
+
+def test_schema_version_error_is_not_swallowed_by_broad_exception_handlers(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "legacy.db"
+    _ = _seed_legacy(database, table=True, version=7)
+    assert not issubclass(SchemaVersionError, Exception)
+    escaped = False
+    try:
+        with _SCHEMA.read(database, timeout_s=0):
+            pytest.fail("read accepted a mismatched schema version")
+    except Exception:
+        pytest.fail("broad handler swallowed SchemaVersionError")
+    except SchemaVersionError:
+        escaped = True
+    assert escaped
+
+
+def test_install_rolls_back_when_a_statement_fails(tmp_path: Path) -> None:
+    database = tmp_path / "broken.db"
+    broken = SqliteSchema(
+        version=1,
+        ddl="CREATE TABLE first (id INTEGER);\nTHIS IS NOT SQL;\n",
+    )
+
+    with pytest.raises(sqlite3.OperationalError):
+        broken.ensure(database, darwin=False, timeout_s=0)
+
+    with read_transaction(database, timeout_s=0) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone() == (0,)
+        assert conn.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone() is None
+
+
+def test_incomplete_ddl_is_rejected(tmp_path: Path) -> None:
+    incomplete = SqliteSchema(version=1, ddl="CREATE TABLE t (id INTEGER PRIMARY KEY)")
+
+    with pytest.raises(ValueError, match="incomplete statement"):
+        incomplete.ensure(tmp_path / "owner.db", darwin=False, timeout_s=0)
+
+
+def test_schema_version_must_be_positive() -> None:
+    with pytest.raises(ValueError, match="at least 1"):
+        _ = SqliteSchema(version=0, ddl=_DDL)

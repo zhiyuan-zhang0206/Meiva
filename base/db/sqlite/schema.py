@@ -1,0 +1,131 @@
+"""One exact schema version and DDL script per SQLite database file."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Generator
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
+from pathlib import Path
+from sqlite3 import Connection, complete_statement
+
+from base.db.sqlite.write import read_transaction, write_transaction
+from base.host.boundary.untyped import object_of
+
+
+class SchemaVersionError(BaseException):
+    """A SQLite file does not have its owner's exact schema version.
+
+    Derives from ``BaseException`` so broad ``except Exception`` handlers around
+    database work cannot swallow a stale or transitional schema.
+    """
+
+
+@dataclass(frozen=True, slots=True)
+class SqliteSchema:
+    """The target ``PRAGMA user_version`` and complete DDL for one database file."""
+
+    version: int
+    ddl: str
+
+    def __post_init__(self) -> None:
+        if self.version < 1:
+            raise ValueError("SQLite schema version must be at least 1")
+
+    def ensure(self, database: Path, *, darwin: bool, timeout_s: float) -> None:
+        ensure_database(database, self, darwin=darwin, timeout_s=timeout_s)
+
+    @contextmanager
+    def read(self, database: Path, *, timeout_s: float) -> Generator[Connection]:
+        with read_transaction(database, timeout_s=timeout_s) as conn:
+            _verify_version(conn, database, self)
+            yield conn
+
+    @contextmanager
+    def write(self, database: Path, *, darwin: bool, timeout_s: float) -> Generator[Connection]:
+        if not database.exists():
+            raise FileNotFoundError(f"SQLite database does not exist: {database}")
+        with read_transaction(database, timeout_s=timeout_s) as conn:
+            _verify_version(conn, database, self)
+        with write_transaction(database, darwin=darwin, timeout_s=timeout_s) as conn:
+            _verify_version(conn, database, self)
+            yield conn
+
+
+def ensure_database(
+    database: Path, schema: SqliteSchema, *, darwin: bool, timeout_s: float
+) -> None:
+    """Create an owner-only database if absent, then verify or install its schema."""
+    if database.exists():
+        with read_transaction(database, timeout_s=timeout_s) as conn:
+            _ = _needs_install(conn, database, schema)
+        _repair_private_mode(database)
+    else:
+        _repair_private_mode(database)
+    with write_transaction(database, darwin=darwin, timeout_s=timeout_s) as conn:
+        if _needs_install(conn, database, schema):
+            for statement in _ddl_statements(schema.ddl):
+                _ = conn.execute(statement)
+            _ = conn.execute(f"PRAGMA user_version = {schema.version}")
+        _repair_private_mode(database)
+
+
+def _needs_install(conn: Connection, database: Path, schema: SqliteSchema) -> bool:
+    version = _user_version(conn, database)
+    if version == schema.version:
+        return False
+    has_objects = (
+        object_of(conn.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone) is not None
+    )
+    if version == 0 and not has_objects:
+        return True
+    raise SchemaVersionError(
+        f"{database}: SQLite schema version {version}, expected {schema.version}; "
+        "run the one final migration"
+    )
+
+
+def _verify_version(conn: Connection, database: Path, schema: SqliteSchema) -> None:
+    version = _user_version(conn, database)
+    if version != schema.version:
+        raise SchemaVersionError(
+            f"{database}: SQLite schema version {version}, expected {schema.version}; "
+            "run the one final migration"
+        )
+
+
+def _user_version(conn: Connection, database: Path) -> int:
+    match object_of(conn.execute("PRAGMA user_version").fetchone):
+        case (int() as version,):
+            return version
+        case _:
+            raise SchemaVersionError(
+                f"{database}: PRAGMA user_version returned an invalid readback"
+            )
+
+
+def _ddl_statements(ddl: str) -> tuple[str, ...]:
+    statements: list[str] = []
+    pending = ""
+    for line in ddl.splitlines(keepends=True):
+        pending += line
+        if complete_statement(pending):
+            statement = pending.strip()
+            if statement:
+                statements.append(statement)
+            pending = ""
+    if pending.strip():
+        raise ValueError("SQLite schema DDL contains an incomplete statement")
+    return tuple(statements)
+
+
+def _repair_private_mode(database: Path) -> None:
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(database, flags, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
+    for suffix in ("-wal", "-shm"):
+        with suppress(OSError):
+            Path(f"{database}{suffix}").chmod(0o600)
