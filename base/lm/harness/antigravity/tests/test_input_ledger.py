@@ -8,7 +8,7 @@ from base.lm.harness.antigravity.transcript.input_store import (
     text_sha256,
     unbound_inputs,
 )
-from base.lm.harness.delivery import HarnessInput, ImageBlock, Reconciliation, TextBlock
+from base.lm.harness.delivery import HarnessInput, ImageBlock, TextBlock
 from base.lm.harness.events import (
     AssistantText,
     InputInContext,
@@ -36,10 +36,6 @@ async def test_equal_text_after_resume_confirms_only_the_input_with_an_acp_resul
 
         assert receipt.key == "submitted"
         assert [e.key for e in harness.events if isinstance(e, InputInContext)] == ["submitted"]
-        assert await harness.session.reconcile(["crashed-before-write", "submitted"]) == {
-            "crashed-before-write": Reconciliation.UNKNOWN,
-            "submitted": Reconciliation.IN_CONTEXT,
-        }
         done = await harness.wait_for_type(TurnCompleted)
         assert done.turn_id == receipt.turn_id and not done.is_error
         assert done.text == "" and done.usage_uncertain

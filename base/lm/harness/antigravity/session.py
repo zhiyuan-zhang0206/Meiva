@@ -24,7 +24,6 @@ from base.lm.harness.antigravity.reconciliation.opening import (
     SessionCleanup,
     clone_agy,
 )
-from base.lm.harness.antigravity.reconciliation.queue_files import agy_home, reconcile_acp_inputs
 from base.lm.harness.antigravity.session_ops import (
     CompactionWatcher,
     SessionOperations,
@@ -36,7 +35,11 @@ from base.lm.harness.antigravity.transcript.input_store import (
     drop_input,
     log_prompt,
 )
-from base.lm.harness.antigravity.transcript.snapshot import PrefixReader, TranscriptSnapshot
+from base.lm.harness.antigravity.transcript.snapshot import (
+    PrefixReader,
+    TranscriptSnapshot,
+    agy_home,
+)
 from base.lm.harness.antigravity.transport import (
     AgyTransport,
     TransportClosedError,
@@ -53,7 +56,6 @@ from base.lm.harness.delivery import (
     HarnessInput,
     InputPhase,
     InputPreparation,
-    Reconciliation,
     validated_batch,
 )
 from base.lm.harness.engine import ForegroundStallProof
@@ -114,7 +116,7 @@ class AgySession(SessionOperations):
         self._retirement_error: Exception | None = None
         self._prompt_turn: PromptTurn | None = None
         self._projection: OutputProjection | None = None
-        self._tools, self._adopted = ToolUpdates(), set[str]()
+        self._tools = ToolUpdates()
         self._idle_replies = IdleReplies(0, config.max_buffered_events)
         self._subagents = SubagentReader(self._home, watch_record=config.require_output_attribution)
         self._background = BackgroundTracker(
@@ -142,11 +144,6 @@ class AgySession(SessionOperations):
         self._compactions = CompactionWatcher()
         self._compact = None
 
-    def _read_records(
-        self, session_id: str, keys: Sequence[str]
-    ) -> dict[str, Reconciliation] | None:
-        return reconcile_acp_inputs(agy_home(self._home, self._environ), session_id, keys)
-
     def _emit(self, event: BridgeEvent) -> None:
         if isinstance(event, AssistantText):
             event = replace(event, generation=self.generation)
@@ -154,10 +151,6 @@ class AgySession(SessionOperations):
                 self._background.on_assistant_text(event.turn_id)
         super()._emit(event)
         drop_input(self._home, self._session_id, event)
-
-    def adopt(self, keys: Sequence[str]) -> None:
-        super().adopt(keys)
-        self._adopted.update(keys)
 
     async def start(self, *, resume: str | None = None) -> None:
         if self._session_id is not None or self._opening.active:
@@ -288,13 +281,6 @@ class AgySession(SessionOperations):
                 index + 1 < len(batch) or unwritten(self._ledger, entry.key)
             ):
                 raise SessionClosedError("agy ACP delivery stopped")
-
-    async def reconcile(self, keys: Sequence[str]) -> dict[str, Reconciliation]:
-        contextual = set(keys).intersection(self._ledger.keys_in(InputPhase.IN_CONTEXT))
-        known = dict.fromkeys(contextual, Reconciliation.IN_CONTEXT)
-        unknown = [key for key in keys if key not in known and not unwritten(self._ledger, key)]
-        persisted = await super().reconcile(unknown) if unknown else {}
-        return {**dict.fromkeys(keys, Reconciliation.NOT_FOUND), **persisted, **known}
 
     async def _dispatch(
         self, entry: HarnessInput, prepare: InputPreparation | None
@@ -665,7 +651,6 @@ class AgySession(SessionOperations):
         if self._ledger.phase(key) is InputPhase.IN_CONTEXT:
             return
         self._apply(self._ledger.in_context(key, turn.ticket.turn_id))
-        self._adopted.discard(key)
         self._background.on_input(
             turn.ticket.turn_id,
             prior_timers=turn.prior_timers.pop(key, frozenset[str]()),
@@ -738,8 +723,6 @@ class AgySession(SessionOperations):
                 if transcript is not None:
                     self._observe_transcript_inputs(turn, transcript)
                 self._observe_parent_activity(turn, transcript.rows if transcript else None)
-            if self._adopted and self._transport is transport:
-                await self._ack_adopted(transport)
 
     def _watch_output(self) -> None:
         projection, turn = self._projection, self._prompt_turn

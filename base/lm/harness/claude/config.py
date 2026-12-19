@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import tzinfo
 from pathlib import Path
@@ -31,6 +32,12 @@ class BridgeConfig:
     tools: tuple[str, ...] | None = None
     permission_mode: str = "bypassPermissions"
     cancel_settle_seconds: float = 5.0
+    # meiva:note
+    # Grace after the CLI confirms an on-demand compaction for the `compact_boundary` event to arrive
+    # on the stream. Both facts come from the CLI's stream but the result can precede the boundary;
+    # after this grace a confirmed compaction without a boundary fails with `HarnessCompactError`.
+    # meiva:link base/lm/harness/claude/docs/claude.md
+    compact_boundary_seconds: float = 5.0
     max_buffered_events: int = 256
     max_buffer_size: int = 64 * 1024 * 1024
     # meiva:note
@@ -58,3 +65,9 @@ class BridgeConfig:
             or self.max_buffer_size <= 0
         ):
             raise ValueError("max_buffer_size must be a positive integer")
+        if (
+            isinstance(self.compact_boundary_seconds, bool)
+            or not math.isfinite(self.compact_boundary_seconds)
+            or self.compact_boundary_seconds <= 0
+        ):
+            raise ValueError("compact_boundary_seconds must be a finite positive number")

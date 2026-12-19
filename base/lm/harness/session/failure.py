@@ -77,6 +77,7 @@ class CompactWhileRunningError(HarnessCompactError):
 class CompactCompletion:
     def __init__(self) -> None:
         self._done = asyncio.Event()
+        self._changed = asyncio.Event()
         self._compacted = False
         self._confirmed = False
         self._error: HarnessCompactError | None = None
@@ -89,22 +90,34 @@ class CompactCompletion:
     def done(self) -> asyncio.Event:
         return self._done
 
+    @property
+    def changed(self) -> asyncio.Event:
+        return self._changed
+
+    @property
+    def confirmed(self) -> bool:
+        return self._confirmed
+
     def mark_compacted(self) -> None:
         self._compacted = True
+        self._changed.set()
         self._settle()
 
     def mark_confirmed(self) -> None:
         self._confirmed = True
+        self._changed.set()
         self._settle()
 
     def fail(self, message: str) -> None:
         if self._done.is_set():
             return
         self._error = HarnessCompactError(message)
+        self._changed.set()
         self._done.set()
 
     def _settle(self) -> None:
         if self._compacted and self._confirmed and self._error is None:
+            self._changed.set()
             self._done.set()
 
     def raise_if_failed(self) -> None:

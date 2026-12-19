@@ -9,10 +9,8 @@ from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.claude.delivery import key_uuid
-from base.lm.harness.claude.reconciliation.transcript import claude_home
 from base.lm.harness.claude.transcript.parse import ParseState, parse_row
-from base.lm.harness.delivery import ReconciliationUnavailableError
-from base.lm.harness.session import SessionClock
+from base.lm.harness.session import SessionClock, home_in
 from base.lm.harness.session.transcript.entries import Anomaly, AnyEntry, InputRow
 from base.lm.harness.session.transcript.record_file import (
     BLOCK_BYTES,
@@ -41,6 +39,10 @@ _OPENING_ANCHOR_BYTES = 64
 
 def wire_id(key: str) -> str:
     return key_uuid(key)
+
+
+def claude_home(environ: Mapping[str, str]) -> Path:
+    return home_in(environ) / ".claude"
 
 
 # meiva:note
@@ -105,7 +107,7 @@ class OpeningInputRecord:
                 if len(anchor) != anchor_size or (anchor and not anchor.endswith(b"\n")):
                     return None
                 return cls(session_id, path, (stat.st_dev, stat.st_ino), stat.st_size, anchor)
-        except (OSError, ReconciliationUnavailableError):
+        except (OSError, ValueError):
             return None
 
     async def wait_for(

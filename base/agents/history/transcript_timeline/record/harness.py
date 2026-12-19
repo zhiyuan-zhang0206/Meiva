@@ -8,8 +8,8 @@ from base.api_contracts.agent_contract import Harness
 from base.lm.harness.antigravity.transcript import window as antigravity
 from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
 from base.lm.harness.claude.transcript import window as claude
-from base.lm.harness.codex.reconciliation.rollout import codex_home
 from base.lm.harness.codex.transcript import window as codex
+from base.lm.harness.codex.transcript.window import codex_home
 from base.lm.harness.session.transcript.entries import AnyEntry, InputRow
 from base.lm.harness.session.transcript.record_file import (
     MAX_BLOCK_BYTES,

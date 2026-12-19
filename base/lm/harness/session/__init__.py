@@ -20,6 +20,7 @@ from base.lm.harness.session.vocabulary import (
     SessionClock,
     SessionClosedError,
     SessionConfig,
+    home_in,
 )
 
 __all__ = [
@@ -34,4 +35,5 @@ __all__ = [
     "SessionConfig",
     "SessionTotals",
     "describe",
+    "home_in",
 ]

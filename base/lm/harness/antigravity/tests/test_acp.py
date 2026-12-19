@@ -20,7 +20,7 @@ from base.lm.harness.antigravity.subagent_files import SubagentReader
 from base.lm.harness.antigravity.tests.support import input_row, release_timer, start
 from base.lm.harness.antigravity.timing_store import timing_path
 from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
-from base.lm.harness.delivery import HarnessInput, ImageBlock, Reconciliation, TextBlock
+from base.lm.harness.delivery import HarnessInput, ImageBlock, TextBlock
 from base.lm.harness.events import (
     AssistantText,
     BridgeEvent,
@@ -41,7 +41,7 @@ from base.lm.harness.process import PsutilChildProbe
 from base.lm.harness.session import InputsNotWrittenError, SessionClosedError
 
 
-async def test_one_prompt_preserves_ordered_text_and_images_and_recovers_its_receipt(
+async def test_one_prompt_preserves_ordered_text_and_images(
     tmp_path: Path,
 ) -> None:
     harness = await start(tmp_path)
@@ -58,10 +58,6 @@ async def test_one_prompt_preserves_ordered_text_and_images_and_recovers_its_rec
             {"type": "text", "text": "tail"},
         ]
         assert done.text == "OK" and done.usage == Usage(40, 3, 0, 30)
-        assert await harness.session.reconcile(["one", "absent"]) == {
-            "one": Reconciliation.IN_CONTEXT,
-            "absent": Reconciliation.UNKNOWN,
-        }
     finally:
         await harness.stop()
 

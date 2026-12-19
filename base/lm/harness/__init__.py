@@ -4,8 +4,6 @@ from base.lm.harness.delivery import (
     HarnessInput,
     ImageBlock,
     InputBlock,
-    Reconciliation,
-    ReconciliationUnavailableError,
     TextBlock,
 )
 from base.lm.harness.engine import (
@@ -106,8 +104,6 @@ __all__ = [
     "RateLimitObserved",
     "ReasoningDelta",
     "ReasoningText",
-    "Reconciliation",
-    "ReconciliationUnavailableError",
     "SessionBound",
     "SessionClosed",
     "SessionFailed",

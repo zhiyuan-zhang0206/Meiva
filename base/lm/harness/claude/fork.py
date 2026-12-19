@@ -25,7 +25,7 @@ from claude_agent_sdk import (
 
 from base.host.atomic_io import write_bytes_atomic
 from base.host.boundary.json_values import is_object_list
-from base.lm.harness.claude.reconciliation.transcript import claude_home
+from base.lm.harness.claude.transcript.window import claude_home
 from base.lm.harness.registry import SessionRecord
 from base.lm.harness.session.evidence.fork import (
     CloneEvidence,

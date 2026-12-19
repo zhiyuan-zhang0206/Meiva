@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from base.lm.harness.antigravity.config import require_compact_version
 from base.lm.harness.antigravity.session import AgySession
 from base.lm.harness.antigravity.session_ops import CompactionWatcher
 from base.lm.harness.antigravity.tests.support import start, streaming_session
@@ -16,6 +15,7 @@ from base.lm.harness.events import (
     BridgeEvent,
     ContextCompacted,
     ContextUsage,
+    SessionFailed,
     TurnCompleted,
     TurnStarted,
 )
@@ -94,10 +94,28 @@ def test_compaction_watcher_rebaselines_replacement_and_truncation() -> None:
 
     truncated = snapshot([checkpoint], (2, 20))
     assert watcher.observe(truncated) == 0
-    assert watcher.observe(snapshot([checkpoint, checkpoint], (2, 20))) == 1
+    assert watcher.observe(snapshot([checkpoint, checkpoint], (2, 20))) == 0
 
     assert watcher.observe(snapshot([malformed], (3, 30))) == 0
     assert watcher.observe(snapshot([malformed, checkpoint], (3, 30))) == 1
+
+
+def test_compaction_watcher_does_not_replay_old_prefix_after_truncation_to_empty() -> None:
+    row: dict[str, object] = {"type": "USER_INPUT", "status": "DONE", "content": "hi"}
+    checkpoint: dict[str, object] = {
+        "type": "CHECKPOINT",
+        "status": "DONE",
+        "content": "compacted",
+    }
+
+    def snapshot(rows: list[dict[str, object]]) -> TranscriptSnapshot:
+        return TranscriptSnapshot(list(rows), tuple(range(len(rows))), file_id=(1, 10))
+
+    watcher = CompactionWatcher()
+    assert watcher.observe(snapshot([row])) == 0
+    assert watcher.observe(snapshot([row, checkpoint])) == 1
+    assert watcher.observe(snapshot([])) == 0
+    assert watcher.observe(snapshot([row, checkpoint])) == 0
 
 
 async def test_existing_checkpoints_before_session_start_are_not_replayed(tmp_path: Path) -> None:
@@ -183,10 +201,49 @@ async def test_compact_cli_exit_mid_compact_raises_harness_compact_error(tmp_pat
         await harness.stop()
 
 
-def test_compact_version_gate_names_the_minimum() -> None:
-    require_compact_version("1.5.0")
-    require_compact_version("1.6.1")
-    with pytest.raises(RuntimeError, match=r"agy 1\.5\.0 or later"):
-        require_compact_version("1.4.12")
-    with pytest.raises(RuntimeError, match=r"agy 1\.5\.0 or later"):
-        require_compact_version(None)
+async def test_compact_confirms_before_checkpoint_appears(tmp_path: Path) -> None:
+    harness = await start(tmp_path, extra_args=("--test-compact-checkpoint-late",))
+    try:
+        task = asyncio.create_task(harness.session.compact())
+        await harness.wait_for_marker("compact-result-sent")
+        await asyncio.sleep(0.02)
+        assert not task.done()
+        harness.release("release-compact-checkpoint")
+        await asyncio.wait_for(task, 2)
+        await harness.wait_for_type(ContextCompacted)
+    finally:
+        await harness.stop()
+
+
+async def test_compact_with_non_end_turn_stop_reason_raises(tmp_path: Path) -> None:
+    harness = await start(tmp_path, extra_args=("--test-compact-stop-reason=max_tokens",))
+    try:
+        with pytest.raises(HarnessCompactError, match="stopReason 'max_tokens'"):
+            await harness.session.compact()
+    finally:
+        await harness.stop()
+
+
+async def test_compact_reopen_failure_raises_harness_compact_error(tmp_path: Path) -> None:
+    harness = await start(tmp_path, extra_args=("--test-fail-reopen",))
+    try:
+        await harness.session.deliver([HarnessInput.of("eof", "eof")])
+        await harness.wait_for_type(SessionFailed)
+        with pytest.raises(HarnessCompactError, match="agy ACP compact failed"):
+            await harness.session.compact()
+    finally:
+        await harness.stop()
+
+
+async def test_cancelled_compact_clears_pending_operation(tmp_path: Path) -> None:
+    harness = await start(tmp_path, extra_args=("--test-compact-no-checkpoint",))
+    try:
+        task = asyncio.create_task(harness.session.compact())
+        await harness.wait_for_method("session/prompt")
+        await asyncio.sleep(0.02)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert harness.session._compact is None
+    finally:
+        await harness.stop()

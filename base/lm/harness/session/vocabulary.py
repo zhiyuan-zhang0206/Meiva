@@ -6,7 +6,7 @@
 # async: `ActiveTurn` holds an event, so it stays with the session that runs turns.
 from __future__ import annotations
 
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol
@@ -18,9 +18,20 @@ __all__ = [
     "SessionClock",
     "SessionClosedError",
     "SessionConfig",
+    "home_in",
 ]
 
 EVENT_STREAM_END = object()
+
+
+# meiva:note
+# The home directory a harness session's environment names: the one place the answer comes from, so
+# a test or another machine hands in a different one. An environment without it fails fast.
+def home_in(environ: Mapping[str, str]) -> Path:
+    home = environ.get("HOME")
+    if not home:
+        raise ValueError("the session environment names no HOME to find the harness's record under")
+    return Path(home)
 
 
 class SessionClosedError(RuntimeError):

@@ -60,6 +60,8 @@ class FakeAppServer:
         self.steer_error: JsonRpcError | None = None
         self.compact_error: JsonRpcError | None = None
         self.compact_no_item = False
+        self.compact_turn_failure: str | None = None
+        self.compact_turn_error_notification: str | None = None
         self.compact_gate: asyncio.Future[None] | None = None
         self.compact_turn_ids: list[str] = []
         self.on_interrupt: Callable[[], None] | None = None
@@ -161,6 +163,32 @@ class FakeAppServer:
                 "turn": {"id": turn_id, "status": "inProgress", "items": []},
             },
         )
+        if self.compact_turn_error_notification is not None:
+            self.emit(
+                "error",
+                {
+                    "threadId": self.thread_id,
+                    "turnId": turn_id,
+                    "willRetry": False,
+                    "error": {"message": self.compact_turn_error_notification},
+                },
+            )
+            return
+        if self.compact_turn_failure is not None:
+            self.emit(
+                "turn/completed",
+                {
+                    "threadId": self.thread_id,
+                    "turn": {
+                        "id": turn_id,
+                        "status": "failed",
+                        "error": {"message": self.compact_turn_failure},
+                        "durationMs": 5,
+                        "items": [],
+                    },
+                },
+            )
+            return
         if not self.compact_no_item:
             self.emit(
                 "item/completed",

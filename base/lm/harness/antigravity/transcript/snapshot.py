@@ -28,6 +28,7 @@ from base.lm.harness.antigravity.transcript.input_store import (
 )
 from base.lm.harness.antigravity.transcript.paths import cli_record_root, record_paths
 from base.lm.harness.events import ProviderRecordProjection
+from base.lm.harness.session import home_in
 from base.lm.harness.session.transcript.record_file import FileRow, RecordFile, RecordPrefix
 
 PrefixReader = Callable[[str, Path | None, Event], RecordPrefix | None]
@@ -71,6 +72,10 @@ def transcript_path(conversation_id: str, *, home: Path | None = None) -> Path |
     return next(
         (path for path in transcript_paths(conversation_id, home=home) if path.is_file()), None
     )
+
+
+def agy_home(home: Path | None, environ: Mapping[str, str] | None) -> Path:
+    return home if home is not None else home_in(environ or {})
 
 
 @dataclass(frozen=True, slots=True)

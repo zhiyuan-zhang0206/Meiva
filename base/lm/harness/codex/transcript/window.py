@@ -4,8 +4,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict
-from base.lm.harness.codex.reconciliation.rollout import rollout_path
 from base.lm.harness.codex.transcript.rollout import RolloutReader, parse_rollout_line
+from base.lm.harness.session import home_in
 from base.lm.harness.session.transcript.entries import (
     MAIN_RECORD,
     Anomaly,
@@ -31,6 +31,15 @@ CLI = "Codex"
 
 def wire_id(key: str) -> str:
     return key
+
+
+def codex_home(environ: Mapping[str, str]) -> Path:
+    return home_in(environ) / ".codex"
+
+
+def rollout_path(codex_home: Path, thread_id: str) -> Path | None:
+    matches = sorted((codex_home / "sessions").glob(f"*/*/*/rollout-*{thread_id}.jsonl"))
+    return matches[-1] if matches else None
 
 
 def record_location(home: Path) -> str:

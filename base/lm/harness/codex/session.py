@@ -37,7 +37,6 @@ from base.lm.harness.codex.mapping import (
 from base.lm.harness.codex.operations import PendingCompact, compact_operation, pending_commands
 from base.lm.harness.codex.probe import CodexAppServerProbe as CodexAppServerProbe
 from base.lm.harness.codex.probe import probe_account_and_models as probe_account_and_models
-from base.lm.harness.codex.reconciliation.rollout import codex_home, reconcile_inputs
 from base.lm.harness.codex.requests import (
     INITIALIZED,
     OpenedThread,
@@ -49,6 +48,7 @@ from base.lm.harness.codex.requests import (
     turn_start_request,
 )
 from base.lm.harness.codex.subagents import SubagentThreads
+from base.lm.harness.codex.transcript.window import codex_home
 from base.lm.harness.codex.transport import (
     AppServerTransport,
     OpeningNotifications,
@@ -66,7 +66,7 @@ from base.lm.harness.codex.turns import (
     settle,
     unclaimed_text,
 )
-from base.lm.harness.delivery import HarnessInput, InputPhase, Reconciliation, validated_batch
+from base.lm.harness.delivery import HarnessInput, InputPhase, validated_batch
 from base.lm.harness.events import (
     AckSignal,
     AssistantText,
@@ -155,11 +155,6 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         self._start_tree: dict[int, str] = {}
         self._opened_rollout_path: str | None = None
         self._compact: PendingCompact | None = None
-
-    def _read_records(
-        self, session_id: str, keys: Sequence[str]
-    ) -> dict[str, Reconciliation] | None:
-        return reconcile_inputs(codex_home(self._home_environ), session_id, keys)
 
     async def start(self, *, resume: str | None = None) -> None:
         if self._started:

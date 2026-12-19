@@ -16,6 +16,7 @@ from base.lm.harness.base_session import (
     BaseHarnessSession,
     SessionBinding,
     SessionClock,
+    wait_compact_completion,
 )
 from base.lm.harness.cancel import (
     CancelReport,
@@ -48,6 +49,7 @@ from base.lm.harness.claude.inbound import (
     started_identity,
 )
 from base.lm.harness.claude.mapping import (
+    ResultFields,
     StreamedMessage,
     is_subagent_message,
     map_message,
@@ -56,10 +58,9 @@ from base.lm.harness.claude.mapping import (
     task_update_status,
 )
 from base.lm.harness.claude.options import option_values
-from base.lm.harness.claude.reconciliation.transcript import claude_home, reconcile_inputs
 from base.lm.harness.claude.settle import PendingCompact, RunningTurn, settle_result
-from base.lm.harness.claude.transcript.window import OpeningInputRecord
-from base.lm.harness.delivery import HarnessInput, InputPhase, Reconciliation, validated_batch
+from base.lm.harness.claude.transcript.window import OpeningInputRecord, claude_home
+from base.lm.harness.delivery import HarnessInput, InputPhase, validated_batch
 from base.lm.harness.events import (
     AckSignal,
     ContextCompacted,
@@ -374,7 +375,12 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             raise SessionClosedError("session is closed")
         if self._auth_invalidated:
             raise SessionClosedError("Claude session authentication failed; start a new session")
-        if self._open is not None:
+        if (
+            self._open is not None
+            or self._ledger.keys_in(InputPhase.SENT)
+            or self._ledger.keys_in(InputPhase.RECEIVED)
+            or self._answering
+        ):
             raise CompactWhileRunningError("Claude cannot compact while a turn is running")
         if self._compact is not None:
             raise HarnessCompactError("Claude compaction is already in progress")
@@ -382,14 +388,15 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         pending = PendingCompact()
         self._compact = pending
         try:
-            await client.query(_one_message(compact_message()))
-        except Exception as exc:
-            if self._compact is pending:
-                self._compact = None
-            raise HarnessCompactError(f"Claude compact request failed: {exc}") from exc
-        try:
-            await pending.completion.done.wait()
-            pending.completion.raise_if_failed()
+            try:
+                await client.query(_one_message(compact_message()))
+            except Exception as exc:
+                raise HarnessCompactError(f"Claude compact request failed: {exc}") from exc
+            await wait_compact_completion(
+                pending.completion,
+                missing="Claude compaction finished without a compact_boundary",
+                grace_seconds=self.config.compact_boundary_seconds,
+            )
         finally:
             if self._compact is pending:
                 self._compact = None
@@ -410,11 +417,6 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         await asyncio.shield(self._spawn(send()))
         if errors:
             raise errors[0]
-
-    def _read_records(
-        self, session_id: str, keys: Sequence[str]
-    ) -> dict[str, Reconciliation] | None:
-        return reconcile_inputs(claude_home(self._environ), session_id, keys)
 
     def _build_options(self, resume: str | None) -> object:
         options = self._sdk.ClaudeAgentOptions
@@ -557,6 +559,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
     # (QUEUED_INPUT_REVIVED) that names the key. Otherwise the input started the turn.
     # meiva:link base/lm/harness/docs/delivery.md
     def _open_input_turn(self, key: str) -> None:
+        self._invalidate_compact("Claude input turn opened during compaction")
         turn_id = self._mint_turn_id()
         self._baseline = tool_snapshot(self._probe, self._cli_pid)
         self._open = OpenTurn(turn_id, (key,))
@@ -729,10 +732,16 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
     # first input ran without its required echo.
     # meiva:link base/lm/harness/docs/delivery.md
     def _handle_result(self, message: object) -> None:
-        if self._compact is not None:
+        fields = parse_result(message)
+        if self._compact is not None and self._is_compact_result(fields):
             self._compact.result(message)
             return
-        fields = parse_result(message)
+        if (
+            self._compact is not None
+            and self._open is None
+            and (self._ledger.keys_in(InputPhase.SENT) or self._ledger.keys_in(InputPhase.RECEIVED))
+        ):
+            self._invalidate_compact("Claude input turn opened during compaction")
         if (
             fields.origin_kind in (None, "", "human")
             and not self._echo_seen
@@ -773,6 +782,22 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         if completed.interrupted:
             self._emit(InterruptConfirmed(turn.turn_id, self.generation))
         self._observed.discard(turn.turn_id)
+
+    # meiva:note
+    # Only a result with no running turn, no unsettled input and a human or unlabelled origin belongs
+    # to the pending slash command; a resumed background result or an input turn keeps its own path.
+    # meiva:link base/lm/harness/claude/docs/claude.md
+    def _is_compact_result(self, fields: ResultFields) -> bool:
+        if self._open is not None:
+            return False
+        if self._ledger.keys_in(InputPhase.SENT) or self._ledger.keys_in(InputPhase.RECEIVED):
+            return False
+        return fields.origin_kind in (None, "", "human")
+
+    def _invalidate_compact(self, message: str) -> None:
+        pending, self._compact = self._compact, None
+        if pending is not None:
+            pending.fail(message)
 
     def _require_client(self) -> ClaudeClientProtocol:
         if self._client is None:

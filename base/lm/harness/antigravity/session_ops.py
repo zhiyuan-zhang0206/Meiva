@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass, field
 
@@ -14,7 +15,7 @@ from base.lm.harness.antigravity.transcript import ParseState, parse_row
 from base.lm.harness.antigravity.transcript.input_store import observe_inputs
 from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
 from base.lm.harness.antigravity.transport import AgyTransport, TransportClosedError
-from base.lm.harness.base_session import BaseHarnessSession
+from base.lm.harness.base_session import BaseHarnessSession, wait_compact_completion
 from base.lm.harness.events import BridgeEvent, ContextCompacted, ToolResult, ToolUse
 from base.lm.harness.session import SessionClock, SessionClosedError
 from base.lm.harness.session.failure import (
@@ -33,40 +34,53 @@ from base.log import logger
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md
 
 
-def _completed_checkpoints(
-    rows: list[dict[str, object]], offsets: tuple[int, ...], start: int
-) -> int:
-    count = 0
+def _checkpoint_ids(
+    rows: list[dict[str, object]],
+    offsets: tuple[int, ...],
+    start: int,
+    file_id: tuple[int, int] | None,
+) -> list[tuple[tuple[int, int] | None, int, str]]:
+    found: list[tuple[tuple[int, int] | None, int, str]] = []
     for index in range(start, len(rows)):
         offset = offsets[index] if index < len(offsets) else index
         _, entries = parse_row(ParseState(), rows[index], offset=offset)
-        count += sum(isinstance(entry, Compaction) for entry in entries)
-    return count
+        if any(isinstance(entry, Compaction) for entry in entries):
+            found.append(
+                (
+                    file_id,
+                    offset,
+                    json.dumps(rows[index], sort_keys=True, separators=(",", ":")),
+                )
+            )
+    return found
 
 
 class CompactionWatcher:
     def __init__(self) -> None:
-        self._count: int = 0
         self._scanned_rows: int = 0
         self._file_id: tuple[int, int] | None = None
+        self._seen: set[tuple[tuple[int, int] | None, int, str]] = set()
 
     def reset(self) -> None:
-        self._count = 0
         self._scanned_rows = 0
         self._file_id = None
+        self._seen.clear()
 
     def observe(self, transcript: TranscriptSnapshot, *, baseline: bool = False) -> int:
         rows, offsets = transcript.rows, transcript.offsets
         replaced = self._file_id is not None and transcript.file_id != self._file_id
-        if replaced or self._scanned_rows > len(rows):
-            self._count = _completed_checkpoints(rows, offsets, 0)
-            new = 0
-        else:
-            new = _completed_checkpoints(rows, offsets, self._scanned_rows)
-            self._count += new
+        reset = replaced or self._scanned_rows > len(rows)
+        start = 0 if reset else self._scanned_rows
+        new = 0
+        for identity in _checkpoint_ids(rows, offsets, start, transcript.file_id):
+            if identity in self._seen:
+                continue
+            self._seen.add(identity)
+            if not reset and not baseline:
+                new += 1
         self._scanned_rows = len(rows)
         self._file_id = transcript.file_id
-        return 0 if baseline else new
+        return 0 if baseline or reset else new
 
 
 @dataclass(slots=True)
@@ -82,7 +96,6 @@ class SessionOperations(BaseHarnessSession[AntigravityConfig]):
     _transport: AgyTransport | None
     _idle_replies: IdleReplies
     _projection: OutputProjection | None
-    _adopted: set[str]
     _subagents: SubagentReader
     _background: BackgroundTracker
     _await_background_reply: Callable[[], Awaitable[None]]
@@ -94,41 +107,49 @@ class SessionOperations(BaseHarnessSession[AntigravityConfig]):
     _ack_input: Callable[[PromptTurn, str], None]
     transcript: Callable[[], TranscriptSnapshot]
 
-    def _require_compact_ready(self) -> None:
+    def _require_compact_ready(self, *, check_pending: bool = True) -> None:
         if self._closed:
             raise SessionClosedError("session is closed")
         if self._session_id is None:
             raise SessionClosedError("session is not started")
         if self._prompt_turn is not None or self._active is not None:
             raise CompactWhileRunningError("Antigravity cannot compact while a turn is running")
-        if self._compact is not None:
+        if check_pending and self._compact is not None:
             raise HarnessCompactError("Antigravity compaction is already in progress")
 
     async def compact(self) -> None:
         self._require_compact_ready()
-        await self._await_background_reply()
-        self._require_compact_ready()
-        transport = self._transport
-        if transport is None:
-            await self._await_retirement()
-            transport = await self._open_transport(self._session_id)
         pending = PendingCompact()
         self._compact = pending
+        transport: AgyTransport | None = None
         try:
-            pending.request = transport.compact()
-            await transport.flush_prompt()
-        except HarnessCompactError:
-            if self._compact is pending:
-                self._compact = None
-            raise
-        except (TimeoutError, TransportClosedError, OSError) as exc:
-            if self._compact is pending:
-                self._compact = None
-            self._retire_transport(transport, exc)
-            raise HarnessCompactError(f"agy ACP compact failed: {exc}") from exc
-        try:
-            await pending.completion.done.wait()
-            pending.completion.raise_if_failed()
+            try:
+                await self._await_background_reply()
+                self._require_compact_ready(check_pending=False)
+                transport = self._transport
+                if transport is None:
+                    await self._await_retirement()
+                    transport = await self._open_transport(self._session_id)
+                pending.request = transport.compact()
+                await transport.flush_prompt()
+            except HarnessCompactError:
+                raise
+            except SessionClosedError as exc:
+                pending.completion.raise_if_failed()
+                if self._closed:
+                    raise
+                raise HarnessCompactError(f"agy ACP compact failed: {exc}") from exc
+            except (TimeoutError, TransportClosedError, OSError) as exc:
+                if transport is not None:
+                    self._retire_transport(transport, exc)
+                raise HarnessCompactError(f"agy ACP compact failed: {exc}") from exc
+            except Exception as exc:
+                raise HarnessCompactError(f"agy ACP compact failed: {exc}") from exc
+            await wait_compact_completion(
+                pending.completion,
+                missing="agy ACP compact finished without a new checkpoint",
+                grace_seconds=self.config.compact_boundary_seconds,
+            )
         finally:
             if self._compact is pending:
                 self._compact = None
@@ -158,9 +179,6 @@ class SessionOperations(BaseHarnessSession[AntigravityConfig]):
             pending.completion.fail(f"agy ACP compact failed with stopReason {stop!r}")
             return
         self._observe_compaction(self.transcript())
-        if not pending.completion.compacted:
-            pending.completion.fail("agy ACP compact finished without a new checkpoint")
-            return
         pending.completion.mark_confirmed()
 
     def _observe_compaction(self, transcript: TranscriptSnapshot, *, emit: bool = True) -> None:
@@ -176,7 +194,7 @@ class SessionOperations(BaseHarnessSession[AntigravityConfig]):
 
     def _observe_transcript_inputs(self, turn: PromptTurn, transcript: TranscriptSnapshot) -> None:
         self._observe_compaction(transcript)
-        for key in observe_inputs(transcript.rows, transcript.fresh, (*turn.keys, *self._adopted)):
+        for key in observe_inputs(transcript.rows, transcript.fresh, turn.keys):
             self._ack_input(turn, key)
 
     def _replay_idle(self) -> None:
@@ -188,20 +206,6 @@ class SessionOperations(BaseHarnessSession[AntigravityConfig]):
                 self._finish_background_reply(reply)
             self._projection = projection if needed or self._background.has_detached else None
             self._background.signal()
-
-    async def _ack_adopted(self, transport: AgyTransport) -> None:
-        try:
-            trajectory = await transport.trajectory(conversation_id=self._session_id)
-        except (OSError, RuntimeError):
-            return
-        keys = self._adopted.intersection(trajectory.client_message_ids())
-        if self._live_transport() is not transport or not keys:
-            return
-        turn = self._active
-        turn_id = turn.turn_id if turn is not None else self._mint_turn_id()
-        for key in keys:
-            self._apply(self._ledger.in_context(key, turn_id))
-        self._adopted.difference_update(keys)
 
     def _observe_parent_activity(
         self, turn: PromptTurn, rows: list[dict[str, object]] | None

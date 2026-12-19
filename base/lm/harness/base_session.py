@@ -14,12 +14,9 @@ from base.lm.harness.delivery import (
     InputBlock,
     InputPreparation,
     LedgerStep,
-    Reconciliation,
-    ReconciliationUnavailableError,
     TextBlock,
 )
 from base.lm.harness.events import (
-    AckSignal,
     BridgeEvent,
     ContextUsage,
     HarnessQuotaExhaustedError,
@@ -55,6 +52,7 @@ from base.lm.harness.session.evidence.fork import (
     verify_effect_floor,
     write_effect_floor,
 )
+from base.lm.harness.session.failure import CompactCompletion
 
 # meiva:note
 # Shared turn-engine state machine for every external harness session adapter:
@@ -65,6 +63,38 @@ from base.lm.harness.session.evidence.fork import (
 
 
 _T = TypeVar("_T")
+
+
+# meiva:note
+# Wait for the CLI confirmation and the session's `ContextCompacted` in either order. After a
+# successful confirmation the missing boundary is reported only once `grace_seconds` passes,
+# because the two facts can arrive on independent channels; a stream end or close fails the
+# completion directly.
+# meiva:link base/lm/harness/docs/harness.md
+async def wait_compact_completion(
+    completion: CompactCompletion,
+    *,
+    missing: str,
+    grace_seconds: float,
+) -> None:
+    while not completion.done.is_set():
+        if not completion.confirmed:
+            completion.changed.clear()
+            if completion.done.is_set() or completion.confirmed:
+                continue
+            await completion.changed.wait()
+            continue
+        completion.changed.clear()
+        if completion.done.is_set() or completion.compacted:
+            continue
+        try:
+            async with asyncio.timeout(grace_seconds):
+                await completion.changed.wait()
+        except TimeoutError:
+            if completion.done.is_set() or completion.compacted:
+                continue
+            completion.fail(missing)
+    completion.raise_if_failed()
 
 
 class ForkSourceUnavailableError(RuntimeError):
@@ -226,46 +256,6 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
     @property
     def generation(self) -> int:
         return self._ledger.generation
-
-    # meiva:note
-    # What the harness's own durable record says about each input, for inputs handed to an earlier
-    # process of this session. The record is the one the registry names for this session, so it
-    # needs no running CLI. A session with no record, or a record file that is gone, raises
-    # `ReconciliationUnavailableError` rather than answering NOT_FOUND for everything: only a record
-    # that exists and lacks the key may let an input be delivered again.
-    # meiva:link base/lm/harness/docs/delivery.md
-    async def reconcile(self, keys: Sequence[str]) -> dict[str, Reconciliation]:
-        record = self._record
-        session_id = record.session_id if record is not None else self._session_id
-        if not session_id:
-            raise ReconciliationUnavailableError(
-                f"agent {self.agent_id} has no {self.harness} session record to reconcile against"
-            )
-        return await asyncio.to_thread(self._reconcile_keys, session_id, tuple(keys))
-
-    def _reconcile_keys(self, session_id: str, keys: tuple[str, ...]) -> dict[str, Reconciliation]:
-        answers = self._read_records(session_id, keys)
-        if answers is None:
-            raise ReconciliationUnavailableError(
-                f"{self.harness} has no durable record of session {session_id}"
-            )
-        return answers
-
-    def _read_records(
-        self, session_id: str, keys: Sequence[str]
-    ) -> dict[str, Reconciliation] | None:
-        raise NotImplementedError
-
-    # meiva:note
-    # Inputs a previous process handed to the harness that its durable record shows the harness
-    # will deliver by itself (`PERSISTED_UNDELIVERED`). They are not sent again: this process only
-    # learns of them, so the facts that follow (in the context, lost) settle them like any input.
-    # meiva:link base/lm/harness/docs/delivery.md
-    def adopt(self, keys: Sequence[str]) -> None:
-        for key in keys:
-            if self._ledger.phase(key) is None:
-                self._ledger = self._ledger.sent(key)
-                self._apply(self._ledger.received(key, AckSignal.WEAK))
 
     def _mint_turn_id(self) -> str:
         self._turn_seq += 1

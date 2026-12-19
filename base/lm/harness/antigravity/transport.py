@@ -17,7 +17,6 @@ from base.lm.harness.antigravity.config import (
     MINIMUM_ACP_VERSION,
     AntigravityConfig,
     agent_version,
-    require_compact_version,
     require_fork_support,
     require_steering_version,
 )
@@ -65,7 +64,6 @@ from base.lm.harness.session.acp.transport import (
 from base.lm.harness.session.acp.transport import (
     TransportClosedError as TransportClosedError,
 )
-from base.lm.harness.session.failure import HarnessCompactError
 from base.log import logger
 
 CANCEL_POLL_SECONDS = 0.02
@@ -165,7 +163,6 @@ class AgyTransport:
         self._parent_sample: WaitSample | None = None
         self._watchdog_tasks: asyncio.TaskGroup | None = None
         self._wait_probe: asyncio.Task[None] | None = None
-        self._agent_version: str | None = None
 
     @classmethod
     def create(
@@ -255,7 +252,6 @@ class AgyTransport:
             initialized = await self.acp.initialize()
         except (TransportClosedError, OSError) as exc:
             raise await self._startup_error(exc) from exc
-        self._agent_version = agent_version(initialized)
         require_steering_version(initialized)
         caps = initialized.get("agentCapabilities")
         prompt = caps.get("promptCapabilities") if is_object_dict(caps) else None
@@ -363,10 +359,6 @@ class AgyTransport:
     # the session awaits both the ACP response and the new CHECKPOINT transcript row.
     # meiva:link base/lm/harness/antigravity/docs/antigravity.md
     def compact(self) -> int:
-        try:
-            require_compact_version(self._agent_version)
-        except RuntimeError as exc:
-            raise HarnessCompactError(str(exc)) from exc
         request = self.acp.next_request_id()
         self.acp.prompt(request, [{"type": "text", "text": "/compact"}], before_write=lambda: None)
         return request

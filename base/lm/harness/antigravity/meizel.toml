@@ -1,4 +1,4 @@
-exports = ["config.py", "mapping.py", "reconciliation", "rpc.py", "session.py", "session_ops.py", "tests", "timing_store.py", "trajectory.py", "transcript", "transport.py"]
+exports = ["mapping.py", "reconciliation", "rpc.py", "session.py", "session_ops.py", "tests", "timing_store.py", "trajectory.py", "transcript", "transport.py"]
 
 [uses]
 "acp.py" = []
@@ -8,7 +8,7 @@ exports = ["config.py", "mapping.py", "reconciliation", "rpc.py", "session.py", 
 "__init__.py" = ["background", "config.py", "rpc.py", "session.py", "transport.py"]
 "config.py" = ["background"]
 "mapping.py" = ["acp.py", "subagents.py", "transcript"]
-"reconciliation" = ["trajectory.py", "transcript", "transport.py"]
+"reconciliation" = ["transcript", "transport.py"]
 "transcript" = ["acp.py", "timing_store.py"]
 "rpc.py" = ["app_state.py", "subagents.py", "trajectory.py"]
 "session.py" = ["background", "session_ops.py", "foreground.py", "acp.py", "config.py", "mapping.py", "reconciliation", "subagent_files.py", "transcript", "transport.py"]

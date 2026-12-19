@@ -505,6 +505,32 @@ async def test_compact_without_context_compaction_item_raises(tmp_path: Path) ->
         await harness.stop()
 
 
+async def test_compact_failed_turn_raises_harness_compact_error(tmp_path: Path) -> None:
+    server = FakeAppServer()
+    server.compact_turn_failure = "compaction turn failed"
+    harness = await start(tmp_path, server=server)
+    try:
+        with pytest.raises(HarnessCompactError, match="compaction turn failed"):
+            await harness.session.compact()
+        assert not harness.of(ContextCompacted)
+        assert harness.session.totals.turns == 0
+    finally:
+        await harness.stop()
+
+
+async def test_compact_error_notification_raises_harness_compact_error(tmp_path: Path) -> None:
+    server = FakeAppServer()
+    server.compact_turn_error_notification = "provider compact failure"
+    harness = await start(tmp_path, server=server)
+    try:
+        with pytest.raises(HarnessCompactError, match="provider compact failure"):
+            await harness.session.compact()
+        assert not harness.of(ContextCompacted)
+        assert harness.session.totals.turns == 0
+    finally:
+        await harness.stop()
+
+
 async def test_compact_refuses_while_a_turn_is_running(tmp_path: Path) -> None:
     harness = await start(tmp_path)
     try:

@@ -20,10 +20,18 @@ from base.lm.harness.claude.tests.fake_sdk import (
     Finish,
     ResultMessage,
     SystemMessage,
+    TaskNotificationMessage,
     TextBlock,
+    UserMessage,
 )
 from base.lm.harness.delivery import HarnessInput
-from base.lm.harness.events import ContextCompacted, ContextUsage, TurnCompleted, TurnStarted
+from base.lm.harness.events import (
+    ContextCompacted,
+    ContextUsage,
+    TurnCompleted,
+    TurnStarted,
+    UnsolicitedOutput,
+)
 from base.lm.harness.session.failure import CompactWhileRunningError, HarnessCompactError
 
 
@@ -48,11 +56,17 @@ async def _wait_for(events: list[Any], kind: type) -> Any:
             await asyncio.sleep(0.002)
 
 
+async def _wait_for_query(client: Any, text: str) -> None:
+    async with asyncio.timeout(2):
+        while text not in client.queries:
+            await asyncio.sleep(0.002)
+
+
 async def _started_session(
-    tmp_path: Path, sdk: FakeSDK
+    tmp_path: Path, sdk: FakeSDK, *, compact_boundary_seconds: float = 0.05
 ) -> tuple[ClaudeSession, list[Any], asyncio.Task[None]]:
     session = ClaudeSession(
-        BridgeConfig(cwd=tmp_path),
+        BridgeConfig(cwd=tmp_path, compact_boundary_seconds=compact_boundary_seconds),
         environ={"HOME": str(tmp_path)},
         binding=SessionBinding(),
         sdk=sdk,
@@ -138,6 +152,119 @@ async def test_compact_refuses_while_a_turn_is_running(tmp_path: Path) -> None:
         assert sdk.clients[-1].queries == ["hello"]
     finally:
         await _close(session, drain)
+
+
+async def test_compact_refuses_after_deliver_before_the_echo(tmp_path: Path) -> None:
+    sdk = FakeSDK(scripts=[[Block()]])
+    session, _events_list, drain = await _started_session(tmp_path, sdk)
+    try:
+        await session.deliver([HarnessInput.of(key="k1", text="hello")])
+        assert session._open is None
+        with pytest.raises(CompactWhileRunningError):
+            await session.compact()
+    finally:
+        await _close(session, drain)
+
+
+async def test_compact_refuses_while_a_background_answer_is_pending(tmp_path: Path) -> None:
+    sdk = FakeSDK()
+    session, events, drain = await _started_session(tmp_path, sdk)
+    try:
+        sdk.clients[-1].push(
+            TaskNotificationMessage(
+                subtype="task_notification",
+                data={},
+                task_id="task-1",
+                status="completed",
+                summary="Background command completed",
+            )
+        )
+        await _wait_for(events, UnsolicitedOutput)
+        assert session.background_work().items
+        with pytest.raises(CompactWhileRunningError):
+            await session.compact()
+    finally:
+        await _close(session, drain)
+
+
+async def test_compact_waits_for_a_boundary_that_follows_the_result(tmp_path: Path) -> None:
+    sdk = FakeSDK()
+    sdk.passive = True
+    session, events, drain = await _started_session(tmp_path, sdk)
+    try:
+        task = asyncio.create_task(session.compact())
+        client = sdk.clients[-1]
+        await _wait_for_query(client, "/compact")
+        client.push(ResultMessage(subtype="success"))
+        await asyncio.sleep(0.01)
+        assert not task.done()
+        client.push(SystemMessage(subtype="compact_boundary", data={}))
+        await asyncio.wait_for(task, 2)
+        await _wait_for(events, ContextCompacted)
+    finally:
+        await _close(session, drain)
+
+
+async def test_compact_ignores_a_resumed_background_result(tmp_path: Path) -> None:
+    sdk = FakeSDK()
+    sdk.passive = True
+    session, events, drain = await _started_session(tmp_path, sdk)
+    try:
+        task = asyncio.create_task(session.compact())
+        client = sdk.clients[-1]
+        await _wait_for_query(client, "/compact")
+        client.push(
+            ResultMessage(
+                subtype="success",
+                num_turns=0,
+                result="",
+                origin={"kind": "task-notification"},
+                usage={},
+            )
+        )
+        completed = await _wait_for(events, TurnCompleted)
+        assert not task.done()
+        assert completed.text == ""
+        client.push(ResultMessage(subtype="success"))
+        client.push(SystemMessage(subtype="compact_boundary", data={}))
+        await asyncio.wait_for(task, 2)
+        await _wait_for(events, ContextCompacted)
+    finally:
+        await _close(session, drain)
+
+
+async def test_compact_fails_and_clears_when_an_input_turn_opens(tmp_path: Path) -> None:
+    sdk = FakeSDK()
+    sdk.passive = True
+    session, events, drain = await _started_session(tmp_path, sdk)
+    try:
+        task = asyncio.create_task(session.compact())
+        client = sdk.clients[-1]
+        await _wait_for_query(client, "/compact")
+        await session.deliver([HarnessInput.of(key="k2", text="later")])
+        wire_uuid = client.sent[-1]["uuid"]
+        client.push(UserMessage(content="later", uuid=wire_uuid))
+        with pytest.raises(HarnessCompactError, match="input turn opened"):
+            await asyncio.wait_for(task, 2)
+        await _wait_for(events, TurnStarted)
+        client.push(ResultMessage(subtype="success", result="done"))
+        completed = await _wait_for(events, TurnCompleted)
+        assert completed.text == "done"
+    finally:
+        await _close(session, drain)
+
+
+async def test_close_during_compact_fails_the_pending_compaction(tmp_path: Path) -> None:
+    sdk = FakeSDK()
+    sdk.passive = True
+    session, _events_list, drain = await _started_session(tmp_path, sdk)
+    task = asyncio.create_task(session.compact())
+    await _wait_for_query(sdk.clients[-1], "/compact")
+    await session.close()
+    drain.cancel()
+    await asyncio.gather(drain, return_exceptions=True)
+    with pytest.raises(HarnessCompactError, match="closed during compaction"):
+        await asyncio.wait_for(task, 2)
 
 
 async def test_compact_stream_end_before_result_raises(tmp_path: Path) -> None:

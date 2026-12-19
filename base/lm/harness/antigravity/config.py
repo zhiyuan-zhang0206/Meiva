@@ -20,12 +20,6 @@ from base.lm.harness.antigravity.background import (
 DEFAULT_MODEL = "gemini-4-neon-high"
 MINIMUM_ACP_VERSION = (1, 5, 14)
 # meiva:note
-# Verified against the published `agy` binaries: 1.5.0, the first release with `agy acp`,
-# dispatches a leading `/compact` prompt as the CLI's compaction command (1.5.14 through 1.6.1 do
-# the same). The existing 1.5.14 startup gate keeps every started session above this floor.
-# meiva:link base/lm/harness/antigravity/docs/antigravity.md
-MINIMUM_COMPACT_VERSION = (1, 5, 0)
-# meiva:note
 # `agy acp` advertises and implements the standard ACP `session/fork` method from 1.5.23.
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md
 MINIMUM_FORK_VERSION = (1, 5, 23)
@@ -53,15 +47,6 @@ def require_steering_version(initialized: dict[str, object]) -> None:
         minimum = ".".join(map(str, MINIMUM_ACP_VERSION))
         raise RuntimeError(
             f"lossless ACP steering requires agy {minimum} or later, got {version!r}"
-        )
-
-
-def require_compact_version(version: str | None) -> None:
-    parsed = _version_tuple(version)
-    if parsed is None or parsed < MINIMUM_COMPACT_VERSION:
-        minimum = ".".join(map(str, MINIMUM_COMPACT_VERSION))
-        raise RuntimeError(
-            f"Antigravity context compaction over ACP requires agy {minimum} or later, got {version!r}"
         )
 
 
@@ -118,6 +103,12 @@ class AntigravityConfig:
     cancel_settle_seconds: float = 5.0
     startup_request_seconds: float = 30.0
     prompt_write_seconds: float = 5.0
+    # meiva:note
+    # Grace after the ACP compact result confirms the request for the new CHECKPOINT row to appear in
+    # the transcript. The ACP reply and the transcript file are independent channels; after this
+    # grace a confirmed compaction without a new checkpoint fails with `HarnessCompactError`.
+    # meiva:link base/lm/harness/antigravity/docs/antigravity.md
+    compact_boundary_seconds: float = 5.0
     background_reply_seconds: float = BACKGROUND_REPLY_SECONDS
     max_buffered_events: int = 256
     descendant_rpc_concurrency: int = 4
@@ -151,6 +142,7 @@ class AntigravityConfig:
             ("descendant_rpc_timeout_seconds", self.descendant_rpc_timeout_seconds),
             ("background_wait_probe_interval_seconds", self.background_wait_probe_interval_seconds),
             ("max_schedule_timer_seconds", self.max_schedule_timer_seconds),
+            ("compact_boundary_seconds", self.compact_boundary_seconds),
             ("subagent_silence_seconds", self.subagent_silence_seconds),
             ("subagent_descendant_refresh_seconds", self.subagent_descendant_refresh_seconds),
             ("background_command_ttl_seconds", self.background_command_ttl_seconds),

@@ -17,7 +17,7 @@ from zstandard import ZstdError
 from base.host.atomic_io import write_text_atomic
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.codex.frames import JsonObject
-from base.lm.harness.codex.reconciliation.rollout import codex_home
+from base.lm.harness.codex.transcript.window import codex_home
 from base.lm.harness.registry import SessionRecord
 from base.lm.harness.session.evidence.fork import (
     MAX_CLONE_RECORD_BYTES,

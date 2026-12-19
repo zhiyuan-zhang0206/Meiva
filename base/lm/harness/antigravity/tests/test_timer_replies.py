@@ -8,7 +8,7 @@ import pytest
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
 from base.lm.harness.antigravity.tests.support import Harness, release_timer, start
-from base.lm.harness.delivery import HarnessInput, Reconciliation
+from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.events import (
     AssistantText,
     HarnessCause,
@@ -274,10 +274,6 @@ async def test_idle_expiry_recycles_before_dispatch_and_fences_the_old_timer(
         assert done.text == "ORIGINAL_DONE\nSTEER_DONE"
         _assert_reopened(harness, pid, done)
         assert not (tmp_path / "background-sent").exists()
-        assert await harness.session.reconcile(["first", "steer"]) == {
-            "first": Reconciliation.IN_CONTEXT,
-            "steer": Reconciliation.IN_CONTEXT,
-        }
     finally:
         await harness.stop()
 

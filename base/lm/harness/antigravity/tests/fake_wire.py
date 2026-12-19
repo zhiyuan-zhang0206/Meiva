@@ -111,6 +111,23 @@ def compact_command(transcript: Path, request: int) -> None:
     if "--test-compact-no-checkpoint" in sys.argv:
         result(request)
         return
+    for argument in sys.argv[1:]:
+        if argument.startswith("--test-compact-stop-reason="):
+            result(request, reason=argument.split("=", 1)[1])
+            return
+    if "--test-compact-checkpoint-late" in sys.argv:
+        result(request)
+        Path("compact-result-sent").touch()
+        after_release(
+            Path("release-compact-checkpoint"),
+            lambda: (
+                record(
+                    transcript, {"type": "CHECKPOINT", "status": "DONE", "content": "compacted"}
+                ),
+                update("usage_update", used=10, size=100),
+            ),
+        )
+        return
     record(transcript, {"type": "CHECKPOINT", "status": "DONE", "content": "compacted"})
     update("usage_update", used=10, size=100)
     result(request)

@@ -783,6 +783,12 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    if "--test-fail-reopen" in sys.argv:
+        marker = Path("first-peer-opened")
+        if marker.exists():
+            sys.stderr.write("unknown command acp\n")
+            sys.exit(2)
+        marker.touch()
     if "--test-no-acp" in sys.argv:
         sys.stderr.write("unknown command acp\n")
         sys.exit(2)

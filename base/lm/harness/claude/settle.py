@@ -38,9 +38,9 @@ class ResultSettlement:
 
 
 # meiva:note
-# The slash-command result of one on-demand compaction: it confirms the operation only when the
-# CLI reports success and `compact_boundary` already emitted `ContextCompacted`, and never
-# settles, opens or bills a harness turn.
+# The slash-command result of one on-demand compaction: it confirms the operation when the CLI
+# reports success and never settles, opens or bills a harness turn. `CompactCompletion` waits for
+# both this confirmation and the `compact_boundary` event, in either order.
 # meiva:link base/lm/harness/docs/harness.md
 @dataclass(frozen=True, slots=True)
 class PendingCompact:
@@ -54,9 +54,6 @@ class PendingCompact:
         if fields.is_error or fields.errors:
             detail = "; ".join(fields.errors) or fields.result_text or fields.subtype
             self.completion.fail(f"Claude compaction failed: {detail}")
-            return
-        if not self.completion.compacted:
-            self.completion.fail("Claude compaction finished without a compact_boundary")
             return
         self.completion.mark_confirmed()
 
