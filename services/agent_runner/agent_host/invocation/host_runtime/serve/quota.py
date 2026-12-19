@@ -1,7 +1,6 @@
 """Host-local subscription evidence and ordered fallback selection."""
 
 import asyncio
-import os
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -28,7 +27,6 @@ from base.api_contracts.agent_contract import (
     harness_adapter_facts,
 )
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, SubscriptionWindow
-from base.host.private_storage import open_private_file, write_private_bytes
 from base.lm.harness import HarnessQuotaExhaustedError
 from base.lm.system_note import wrap_system_note
 from base.log import logger
@@ -178,7 +176,6 @@ class AccountQuotas:
         self,
         accounts: tuple[SubscriptionAccount, ...],
         claude_account: str | None,
-        home: Path,
         clock: Callable[[], datetime],
         read: Callable[[], tuple[SubscriptionBalance, ...]],
     ) -> None:
@@ -187,26 +184,12 @@ class AccountQuotas:
             for harness in _PROVIDER
             if (account := subscription_account(harness, accounts, claude_account)) is not None
         }
-        self.home, self.clock, self.read = home, clock, read
+        self.clock, self.read = clock, read
         self._readings: dict[tuple[str, str], SubscriptionBalance] = {}
         self._faults: dict[SubscriptionAccount, QuotaFaultReceipt] = {}
         self._read_at: datetime | None = None
         self._read_failed = False
         self._lock = asyncio.Lock()
-
-    def _path(self, account: SubscriptionAccount) -> Path:
-        return self.home / "subscription-balances" / f"{account.provider}-{account.account}.fault"
-
-    def load(self) -> None:
-        for account in self.accounts.values():
-            try:
-                path = self._path(account)
-                with os.fdopen(open_private_file(str(path), os.O_RDONLY), "rb") as stream:
-                    self._faults[account] = QuotaFaultReceipt.model_validate_json(stream.read(4096))
-            except FileNotFoundError:
-                continue
-            except (OSError, ValueError):
-                logger.warning("Could not read subscription quota fault for {}", account.account)
 
     async def state(self, harness: Harness) -> AccountQuota | None:
         account = self.accounts.get(harness)
@@ -222,7 +205,7 @@ class AccountQuotas:
                 account, self._readings.get((account.provider, account.account)), prior, now
             )
             if state.exhausted is None:
-                await self._remember(account, prior, None)
+                _ = self._faults.pop(account, None)
             return state
 
     async def _refresh_readings(self) -> None:
@@ -250,30 +233,7 @@ class AccountQuotas:
             )
             if previous is not None and previous.active(now) and previous.resets_at is not None:
                 reset = previous.resets_at if reset is None else max(reset, previous.resets_at)
-            fault = QuotaFaultReceipt(observed_at=now, resets_at=reset)
-            await self._remember(account, previous, fault)
-
-    async def _remember(
-        self,
-        account: SubscriptionAccount,
-        prior: QuotaFaultReceipt | None,
-        fault: QuotaFaultReceipt | None,
-    ) -> None:
-        if fault is None and prior is None:
-            return
-        if prior == fault:
-            return
-        try:
-            if fault is None:
-                _ = self._faults.pop(account, None)
-                await asyncio.to_thread(self._path(account).unlink, missing_ok=True)
-            else:
-                self._faults[account] = fault
-                await asyncio.to_thread(
-                    write_private_bytes, self._path(account), fault.model_dump_json().encode()
-                )
-        except OSError:
-            logger.warning("Could not persist subscription quota state for {}", account.account)
+            self._faults[account] = QuotaFaultReceipt(observed_at=now, resets_at=reset)
 
     def blocked(self, harness: Harness) -> bool:
         account = self.accounts.get(harness)
@@ -386,7 +346,7 @@ class QuotaFallback:
         self.pending, self.queue_restart, self.current = pending, queue_restart, current
         self.self_restart = self_restart
         self.timeline = timeline
-        self._warned: dict[UUID, dict[str, datetime]] = {}
+        self._warned: dict[UUID, set[str]] = {}
         self._note_write_failed = False
 
     async def record_fault(self, harness: Harness, error: HarnessQuotaExhaustedError) -> None:
@@ -478,8 +438,7 @@ class QuotaFallback:
         if state is None or not state.warnings:
             return ()
         now = self.accounts.clock()
-        warned = {key: reset for key, reset in self._warned.get(agent, {}).items() if reset > now}
-        self._warned[agent] = warned
+        warned = self._warned.setdefault(agent, set())
         pending = tuple(
             (warning_key(state, window), window)
             for window in state.warnings
@@ -498,7 +457,7 @@ class QuotaFallback:
         inbox_id: int,
         state: AccountQuota,
         pending: tuple[tuple[str, SubscriptionWindow], ...],
-        warned: dict[str, datetime],
+        warned: set[str],
         target: QuotaFallbackEntry | None,
     ) -> tuple[QuotaWarningNote, ...]:
         notes: list[QuotaWarningNote] = []
@@ -509,7 +468,7 @@ class QuotaFallback:
             text = quota_warning(state, window, target, self_restart=self.self_restart)
             inserted = await self._note(agent, key, text, claim=(inbox_id, reset))
             if inserted is not None:
-                warned[key] = reset
+                warned.add(key)
             if inserted:
                 notes.append(QuotaWarningNote(text, reset))
         return tuple(notes)
@@ -570,11 +529,9 @@ async def bind_quota_fallback(
     accounts = AccountQuotas(
         config.subscription_balances,
         None if claude is None else claude.account,
-        home,
         process.clock.now,
         status.local_balances,
     )
-    await asyncio.to_thread(accounts.load)
     catalogue = FallbackCatalogue(
         config,
         process.user_home,

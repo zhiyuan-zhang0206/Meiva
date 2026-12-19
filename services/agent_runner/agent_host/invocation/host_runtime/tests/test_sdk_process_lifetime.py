@@ -6,7 +6,7 @@ import sys
 from collections.abc import AsyncGenerator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager, nullcontext, suppress
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
 from typing import Protocol, cast
@@ -40,7 +40,7 @@ from base.agents.incarnation.host_sdk import (
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import parse_ask_items
 from base.api_contracts.live_chat import AttachedRunStatus
-from base.api_contracts.status import SubscriptionAccount
+from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, SubscriptionWindow
 from base.api_contracts.user_delivery import parse_set_steps
 from base.cluster.authority.peer_contract.legacy_aliases import (
     LegacyAliasEntry,
@@ -397,7 +397,6 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
             SubscriptionAccount(provider="antigravity", account="fixture"),
         ),
         "fixture",
-        home,
         lambda: _NOW,
         tuple,
     )
@@ -853,7 +852,6 @@ async def test_quota_availability_follows_adapter_kind_when_the_account_state_is
             for account in ("one", "two")
         ),
         None,
-        home,
         lambda: _NOW,
         lambda: (),
     )
@@ -869,13 +867,53 @@ async def test_quota_availability_rejects_an_exhausted_external_account(
     tmp_path: Path, harness: Harness
 ) -> None:
     home = tmp_path.resolve()
-    accounts = AccountQuotas((), None, home, lambda: _NOW, lambda: ())
+    accounts = AccountQuotas((), None, lambda: _NOW, lambda: ())
     fallback = _quota_fallback(accounts, home)
     entry = QuotaFallbackEntry(harness=harness, model="fixture-model")
 
     assert await fallback._available(AGENT, entry) is True
     await accounts.fault(harness, HarnessQuotaExhaustedError("fixture exhausted"))
     assert await fallback._available(AGENT, entry) is (harness is Harness.MEIVA)
+
+
+async def test_quota_fault_stays_in_memory_until_reset_or_fresh_reading(tmp_path: Path) -> None:
+    now = [_NOW]
+    readings: list[SubscriptionBalance] = []
+    account = SubscriptionAccount(provider="claude", account="fixture")
+    accounts = AccountQuotas((account,), None, lambda: now[0], lambda: tuple(readings))
+    harness = Harness.CLAUDE_CODE
+    await accounts.fault(harness, HarnessQuotaExhaustedError("fixture exhausted"))
+    assert accounts.blocked(harness)
+    assert not (tmp_path / "subscription-balances").exists()
+    assert not list(tmp_path.rglob("*.fault"))
+    assert not AccountQuotas((account,), None, lambda: now[0], lambda: ()).blocked(harness)
+    now[0] += timedelta(minutes=1)
+    readings.append(
+        SubscriptionBalance(
+            node="mini",
+            provider="claude",
+            account="fixture",
+            observed_at=now[0],
+            expires_at=now[0] + timedelta(hours=1),
+            windows=(
+                SubscriptionWindow(
+                    name="session",
+                    remaining_percent=100,
+                    resets_at=now[0] + timedelta(hours=2),
+                ),
+            ),
+        )
+    )
+    state = await accounts.state(harness)
+    assert state is not None and state.exhausted is None
+    assert not accounts.blocked(harness)
+    reset = now[0] + timedelta(hours=2)
+    await accounts.fault(harness, HarnessQuotaExhaustedError("fixture exhausted", resets_at=reset))
+    assert accounts.blocked(harness)
+    now[0] = reset
+    state = await accounts.state(harness)
+    assert state is not None and state.exhausted is None
+    assert not accounts.blocked(harness)
 
 
 async def test_sdk_self_rows_dispatch_questions_steps_and_identity(tmp_path: Path) -> None:
