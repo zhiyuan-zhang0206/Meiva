@@ -11,12 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from base.agents.context.identity import AgentIdentity
-from base.api_contracts.agent_contract import (
-    DEFAULT_HARNESS,
-    UNKNOWN_HARNESS_CAPABILITIES,
-    HarnessCapabilities,
-    harness_capabilities,
-)
+from base.api_contracts.agent_contract import DEFAULT_HARNESS, is_built_in
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,30 +79,21 @@ def actor_after_external(facts: ActorFacts, external_source: str | None) -> Acto
     return ActorDecision(f"agent:{identity.agent_id}")
 
 
-def _caller_capabilities(harness: str) -> HarnessCapabilities:
-    if not harness:
-        return harness_capabilities(DEFAULT_HARNESS)
-    try:
-        return harness_capabilities(harness)
-    except ValueError:
-        return UNKNOWN_HARNESS_CAPABILITIES
-
-
 def native_harness_refusal(harness: str, action: str) -> str | None:
-    capabilities = _caller_capabilities(harness)
-    if action == "attach" and not capabilities.can_attach:
+    if action not in {"attach", "compact"} or is_built_in(harness):
+        return None
+    if action == "attach":
         return (
             f"meiva.self.attach() is only supported on the native 'meiva' harness "
             f"(current harness: {harness!r}); read an image or file with the harness CLI's own "
             f"read tools instead"
         )
-    if action == "compact" and not capabilities.can_compact:
-        return (
-            f"meiva.self.{action}() is only supported on the native 'meiva' harness "
-            f"(current harness: {harness!r}); use the /compact composer command on an "
-            f"external harness"
-        )
-    return None
+    return (
+        f"meiva.self.compact() is only supported on the native 'meiva' harness "
+        f"(current harness: {harness!r}): an external harness owns its own context and "
+        f"cannot accept a caller-authored summary; use the /compact composer command, which "
+        f"calls the harness's own compact() operation"
+    )
 
 
 def self_action_refusal(identity: CallerFacts | None, action: str) -> str | None:

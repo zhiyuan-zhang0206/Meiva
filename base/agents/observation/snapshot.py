@@ -16,7 +16,6 @@ from base.agents.observation.evidence import (
 from base.api_contracts.agent_contract import (
     AgentStatus,
     Harness,
-    HarnessCapabilities,
     LivenessState,
 )
 from base.api_contracts.question import QuestionSpec
@@ -68,7 +67,6 @@ class AgentSnapshot(BaseModel):
     fork_source_checkpoint_id: str | None
     status: AgentStatus
     harness: Harness
-    capabilities: HarnessCapabilities
     spawned_at: datetime
     last_active_at: datetime
     last_inbound_at: datetime

@@ -157,11 +157,17 @@ def test_native_only_self_actions_refuse_on_external_harness(action: str) -> Non
         "compact": meiva.self.compact,
         "attach": meiva.self.attach,
     }[action]
-    with pytest.raises(RuntimeError, match="only supported on the native 'meiva' harness"):
+    with pytest.raises(
+        RuntimeError, match="only supported on the native 'meiva' harness"
+    ) as exc_info:
         if action == "compact":
             fn("summary")
         else:
             fn("some/file.png")
+    if action == "compact":
+        assert "/compact" in str(exc_info.value)
+    else:
+        assert "read tools" in str(exc_info.value)
 
 
 def test_context_exposes_the_bound_identity() -> None:

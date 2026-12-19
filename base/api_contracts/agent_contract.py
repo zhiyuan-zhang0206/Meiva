@@ -206,69 +206,6 @@ LAUNCHABLE_HARNESSES: frozenset[Harness] = frozenset(
 )
 
 
-@dataclass(frozen=True, slots=True)
-class HarnessCapabilities:
-    can_fork: bool
-    can_compact: bool
-    can_attach: bool
-    can_restart_while_running: bool
-    has_context_meter: bool
-
-
-HARNESS_CAPABILITIES: dict[Harness, HarnessCapabilities] = {
-    Harness.MEIVA: HarnessCapabilities(
-        can_fork=True,
-        can_compact=True,
-        can_attach=True,
-        can_restart_while_running=True,
-        has_context_meter=True,
-    ),
-    Harness.CLAUDE_CODE: HarnessCapabilities(
-        can_fork=True,
-        can_compact=False,
-        can_attach=False,
-        can_restart_while_running=True,
-        has_context_meter=False,
-    ),
-    Harness.CODEX: HarnessCapabilities(
-        can_fork=True,
-        can_compact=False,
-        can_attach=False,
-        can_restart_while_running=True,
-        has_context_meter=False,
-    ),
-    Harness.ANTIGRAVITY: HarnessCapabilities(
-        can_fork=True,
-        can_compact=False,
-        can_attach=False,
-        can_restart_while_running=True,
-        has_context_meter=False,
-    ),
-}
-if set(HARNESS_CAPABILITIES) != set(Harness):
-    raise RuntimeError(
-        "harnesses without a capabilities entry: "
-        f"{sorted(item.value for item in set(Harness) - set(HARNESS_CAPABILITIES))}"
-    )
-
-
-def harness_capabilities(harness: Harness | str | None) -> HarnessCapabilities:
-    return HARNESS_CAPABILITIES[coerce_harness(harness)]
-
-
-# meiva:note
-# The capability answer for a caller whose reported harness name this build does not know:
-# an external loop that owns none of the native-only features. Kept beside the exhaustive
-# table so a new capability field is answered in one place.
-UNKNOWN_HARNESS_CAPABILITIES = HarnessCapabilities(
-    can_fork=False,
-    can_compact=False,
-    can_attach=False,
-    can_restart_while_running=False,
-    has_context_meter=False,
-)
-
-
 # meiva:note
 # What a local probe can prove about one harness on one machine: `available` is
 # installed and signed in, `unavailable` is missing or not signed in, and

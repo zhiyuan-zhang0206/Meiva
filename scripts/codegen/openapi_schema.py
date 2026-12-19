@@ -18,7 +18,7 @@ from base.agents.to_user.models import (
     WorkspaceFileResponse,
 )
 from base.agents.upload_delivery.models import Acceptance, DeliveryStatus, Object, StagedFile
-from base.api_contracts.agent_contract import AgentStatus, Harness, HarnessCapabilities
+from base.api_contracts.agent_contract import AgentStatus, Harness
 from base.api_contracts.ask import AnswerQuestions, QuestionResult
 from base.api_contracts.config import (
     ConfigFieldWriteResult,
@@ -143,7 +143,6 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     DeliveryStatus,
     Harness,
     HarnessAvailability,
-    HarnessCapabilities,
     HarnessModelOption,
     HostScheduleEntry,
     HostSchedulesSnapshot,

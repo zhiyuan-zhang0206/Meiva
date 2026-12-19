@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from base.api_contracts.agent_contract import Harness, harness_capabilities
+from base.api_contracts.agent_contract import Harness
 from base.lm.registry import ModelSpec
 from meiva.sdk_surface.help import ModelHelpProfile, doc_variants, render
 from meiva.sdk_surface.pure.render.hidden import hidden_self_members
@@ -99,7 +99,7 @@ def test_the_profile_hides_the_members_it_names() -> None:
     assert "greet" not in rendered
 
 
-def test_the_profile_merges_the_capability_gate_with_the_declaration(
+def test_the_profile_merges_the_media_gate_with_the_declaration(
     model_catalog: Any, add_models: Any
 ) -> None:
     catalog = add_models(
@@ -129,47 +129,52 @@ def test_a_process_that_names_no_model_gets_the_empty_profile() -> None:
 
     profile = ModelHelpProfile.for_process(harness=Harness.MEIVA, model_setting=None, catalog=None)
     assert profile == ModelHelpProfile()
+    external = ModelHelpProfile.for_process(
+        harness=Harness.CLAUDE_CODE, model_setting=None, catalog=None
+    )
+    assert external == ModelHelpProfile(hidden_members=frozenset({"meiva.self.attach"}))
 
 
-def test_external_harness_profile_hides_attach_and_compact_in_self(
+def test_external_harness_profile_hides_attach_in_self(
     model_catalog: Any,
 ) -> None:
     import meiva
-    from base.api_contracts.agent_contract import Harness, harness_capabilities
+    from base.api_contracts.agent_contract import Harness
     from meiva.sdk_surface.pure.render.hidden import hidden_self_members
 
     first_model = sorted(model_catalog.models)[0]
     profile = ModelHelpProfile.for_model(
         first_model, catalog=model_catalog, harness=Harness.CLAUDE_CODE
     )
-    expected_hidden = hidden_self_members(harness_capabilities(Harness.CLAUDE_CODE))
-    assert expected_hidden == frozenset({"meiva.self.attach", "meiva.self.compact"})
+    expected_hidden = hidden_self_members(Harness.CLAUDE_CODE)
+    assert expected_hidden == frozenset({"meiva.self.attach"})
     assert profile.hidden_members >= expected_hidden
 
     self_help = _render_text(meiva.self, profile=profile)
     assert "def terminate(" not in self_help
     assert "AGENT_ID" in self_help
     assert "MACHINE_SPEC" in self_help
-    assert "def compact(" not in self_help
+    assert "def compact(" in self_help
     assert "def attach(" not in self_help
-
+    assert "Built-in Meiva harness only" in self_help
+    assert "/compact" in self_help
     overview_help = _render_text(meiva, profile=profile)
-    assert "Your own runtime: AGENT_ID, MACHINE_SPEC." in overview_help
+    assert "from . import self" in overview_help
 
 
 @pytest.mark.parametrize(
     ("harness", "expected"),
     [
         (Harness.MEIVA, frozenset[str]()),
-        (Harness.CLAUDE_CODE, frozenset({"meiva.self.attach", "meiva.self.compact"})),
-        (Harness.CODEX, frozenset({"meiva.self.attach", "meiva.self.compact"})),
-        (Harness.ANTIGRAVITY, frozenset({"meiva.self.attach", "meiva.self.compact"})),
+        (Harness.CLAUDE_CODE, frozenset({"meiva.self.attach"})),
+        (Harness.CODEX, frozenset({"meiva.self.attach"})),
+        (Harness.ANTIGRAVITY, frozenset({"meiva.self.attach"})),
     ],
 )
-def test_hidden_self_members_follow_harness_capabilities(
+def test_hidden_self_members_follow_adapter_kind(
     harness: Harness, expected: frozenset[str]
 ) -> None:
-    assert hidden_self_members(harness_capabilities(harness)) == expected
+    assert hidden_self_members(harness) == expected
 
 
 def _declared_styles(repo_root: Path) -> set[str]:

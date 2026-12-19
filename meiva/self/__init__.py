@@ -15,14 +15,6 @@ from meiva.sdk_surface.attachment_transport import node_host_client as host_clie
 from meiva.sdk_surface.validation import coerce_str
 from meiva.self import lifecycle_plans
 
-HARNESS_SELF_MEMBERS: tuple[str, ...] = (
-    "AGENT_ID",
-    "MACHINE_SPEC",
-    "MachineSpec",
-    "restart",
-    "timeline",
-)
-
 __all_for_meiva__ = [
     "AGENT_ID",
     "AGENT_UUID",
@@ -156,6 +148,11 @@ def compact(summary: str) -> NoReturn:
 
     Sections: Requests / Progress / In flight / Dead ends / Pitfalls /
     Verbatim tail (exclude the compaction request that triggered this).
+
+    Built-in Meiva harness only. On an external CLI harness this raises
+    `RuntimeError`: the CLI owns its own context and cannot accept a
+    caller-authored summary; use the `/compact` composer command, which calls
+    the harness's own compaction.
     """
     summary = coerce_str(summary, "summary")
     from meiva.sdk_surface import agent_identity

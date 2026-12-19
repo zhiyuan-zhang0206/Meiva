@@ -36,8 +36,9 @@ def _caller(
     *,
     actor: str | None = None,
     owns_loop: bool = True,
+    harness: str = "meiva",
 ) -> CallerFacts:
-    return CallerFacts(agent_id=agent_id, actor=actor, owns_loop=owns_loop)
+    return CallerFacts(agent_id=agent_id, actor=actor, owns_loop=owns_loop, harness=harness)
 
 
 # meiva:note
@@ -99,6 +100,14 @@ def test_self_actions_need_a_loop_owner_with_an_agent_id() -> None:
     )
     assert "established agent identity" in (self_action_refusal(_caller(None), "terminate") or "")
     assert "established agent identity" in (self_action_refusal(None, "terminate") or "")
+
+
+def test_an_external_harness_self_action_refusal_uses_the_adapter_kind() -> None:
+    assert "read tools" in (self_action_refusal(_caller(1, harness="claude_code"), "attach") or "")
+    compact = self_action_refusal(_caller(1, harness="claude_code"), "compact")
+    assert compact is not None
+    assert "/compact" in compact
+    assert "compact()" in compact
 
 
 @pytest.mark.parametrize(

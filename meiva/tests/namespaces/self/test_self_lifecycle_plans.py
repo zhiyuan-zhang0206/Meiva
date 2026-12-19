@@ -26,16 +26,24 @@ def test_the_native_harness_may_take_every_action(action: str) -> None:
 def test_an_external_harness_context_is_refused_the_actions_the_native_loop_owns(
     action: str,
 ) -> None:
-    refused = native_harness_refusal("claude-code", action)
+    refused = native_harness_refusal("claude_code", action)
     assert refused is not None
     assert f"meiva.self.{action}()" in refused
-    assert "'claude-code'" in refused
+    assert "'claude_code'" in refused
 
 
 def test_the_attach_refusal_points_an_external_harness_to_its_own_read_tools() -> None:
     refused = native_harness_refusal("codex", "attach")
     assert refused is not None
     assert "read tools" in refused
+
+
+def test_the_compact_refusal_points_an_external_harness_to_slash_compact() -> None:
+    refused = native_harness_refusal("codex", "compact")
+    assert refused is not None
+    assert "caller-authored summary" in refused
+    assert "/compact" in refused
+    assert "compact()" in refused
 
 
 def test_a_compaction_reports_only_the_length_of_its_summary() -> None:

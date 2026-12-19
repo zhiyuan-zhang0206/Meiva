@@ -239,13 +239,6 @@ export interface components {
             models?: components["schemas"]["HarnessModelOption"][];
         };
         HarnessBilling: "api" | "subscription";
-        HarnessCapabilities: {
-            can_fork: boolean;
-            can_compact: boolean;
-            can_attach: boolean;
-            can_restart_while_running: boolean;
-            has_context_meter: boolean;
-        };
         HarnessModelOption: {
             id: string;
             reasoning_effort_options?: string[];
