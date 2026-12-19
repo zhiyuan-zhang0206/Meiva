@@ -13,6 +13,39 @@ from pydantic import UUID7, BaseModel, ConfigDict, Field, ValidationError
 
 from .runtime_event import LegacyAgentAlias
 
+DEFAULT_DIRECTORY_LIMIT = 100
+type DirectorySearch = Annotated[str, Field(max_length=200)]
+type DirectoryLimit = Annotated[int, Field(ge=1, le=200)]
+
+
+class AgentDirectoryQuery(BaseModel):
+    """Read peers with optional visibility, search, and an exclusive alias cursor."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True, hide_input_in_errors=True)
+
+    display_to_user: bool | None = None
+    query: DirectorySearch | None = None
+    before_alias: Annotated[int, Field(gt=0)] | None = None
+    limit: DirectoryLimit | None = DEFAULT_DIRECTORY_LIMIT
+
+
+class AgentDirectoryRow(BaseModel):
+    """The UUID, numeric alias, and label by which peers know an agent."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    uuid: str
+    alias: LegacyAgentAlias | None
+    label: str | None
+
+
+class AgentDirectoryPage[Total: int | None](BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    agents: tuple[AgentDirectoryRow, ...]
+    next_cursor: LegacyAgentAlias | None
+    total: Total
+
 
 class RosterAgent(BaseModel):
     model_config = ConfigDict(frozen=True, extra="ignore", strict=True, hide_input_in_errors=True)

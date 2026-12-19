@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
@@ -20,8 +20,6 @@ from base.agents.inbox.host_write import (
     OriginPrincipal,
 )
 from base.agents.incarnation.host_sdk import (
-    AgentDirectoryRead,
-    AgentDirectoryRow,
     AgentLastMessageRead,
     AgentStatusRead,
     InterruptAgent,
@@ -34,7 +32,6 @@ from services.agent_runner.agent_host.invocation.host_local import HostLocalWrit
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 
 from ...birth import ManagedBirthService
-from ...config import ManagedBirthFacts
 from ...host_db import (
     read_all_peer_cursors,
     read_cluster_agent_summaries,
@@ -48,57 +45,6 @@ _RAW_JSON = TypeAdapter(object)
 
 def spawn_op_key(allocate_uuid: Callable[[], UUID], prefix: str) -> str:
     return f"{prefix}:{allocate_uuid()}"
-
-
-def _directory_match(row: AgentDirectoryRow, query: str, before_alias: int | None) -> bool:
-    if before_alias is not None and (row.alias is None or row.alias >= before_alias):
-        return False
-    return not query or query in (row.uuid, str(row.alias)) or query in (row.label or "").lower()
-
-
-def collect_agents_page(
-    *,
-    open_db: Callable[[], AbstractContextManager[Connection]],
-    provider_roster: Mapping[UUID, Harness],
-    managed_births: Mapping[UUID, ManagedBirthFacts],
-    cluster_alias_for: Callable[[UUID], int | None],
-    labels: Callable[[Sequence[UUID]], Mapping[UUID, str | None]],
-    configured_display: Mapping[UUID, bool],
-    display_to_user: bool | None,
-    query: str | None,
-    before_alias: int | None,
-    limit: int,
-) -> AgentDirectoryRead:
-    shown = labels(tuple(provider_roster))
-    roster = {
-        str(uid): (
-            AgentDirectoryRow(uuid=str(uid), alias=cluster_alias_for(uid), label=shown[uid]),
-            managed_births[uid].display_to_user
-            if uid in managed_births
-            else configured_display.get(uid, True),
-        )
-        for uid in provider_roster
-    }
-    with open_db() as conn:
-        for summary in read_cluster_agent_summaries(conn):
-            if summary.agent_uuid not in roster:
-                roster[summary.agent_uuid] = (
-                    AgentDirectoryRow(
-                        uuid=summary.agent_uuid, alias=summary.agent_id, label=summary.name
-                    ),
-                    summary.display_to_user,
-                )
-    needle = (query or "").strip().lower()
-    rows = [
-        row
-        for row, visible in roster.values()
-        if (display_to_user is None or visible is display_to_user)
-        and _directory_match(row, needle, before_alias)
-    ]
-    rows.sort(key=lambda row: (row.alias or 0, row.uuid), reverse=True)
-    page = tuple(rows[:limit])
-    next_cursor = page[-1].alias if len(rows) > limit else None
-    return AgentDirectoryRead(agents=page, next_cursor=next_cursor, total=len(rows))
 
 
 def memory_read_safe(memory_root: Path | None, raw_path: str) -> dict[str, object]:

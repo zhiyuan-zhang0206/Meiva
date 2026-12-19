@@ -19,6 +19,7 @@ from base.agents.inbox.host_write import (
     OriginPrincipal,
 )
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_roster import AgentDirectoryQuery
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -80,7 +81,6 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 from services.agent_runner.external_mcp import EventHub
 
 _OBJ = TypeAdapter(dict[str, object])
-_ROWS = TypeAdapter(list[dict[str, object]])
 _TOKEN = "cluster-bearer-token-host-deliver-0123456789"  # noqa: S105
 
 
@@ -567,9 +567,15 @@ async def test_bridge_syncs_configured_ordinary_labels(tmp_path: Path) -> None:
         turns=HostTurnExecutor(writes, execute, lambda: now),
         configured_agents=(cfg,),
     )
-    mini_page = await mini_bridge.list_agents(display_to_user=False)
-    assert mini_page["total"] == 1
-    assert mini_page["agents"] == [{"alias": 405, "uuid": str(AGENT), "label": "Meiva Lead"}]
+    mini_page = await mini_bridge.capabilities.list_agents(
+        AgentDirectoryQuery(display_to_user=False)
+    )
+    assert mini_page.total == 1
+    assert mini_page.agents[0].model_dump() == {
+        "alias": 405,
+        "uuid": str(AGENT),
+        "label": "Meiva Lead",
+    }
 
     mini_bridge.seed_sync_state()
     mini_route = mini_bridge.sync_route()
@@ -607,11 +613,8 @@ async def test_bridge_syncs_configured_ordinary_labels(tmp_path: Path) -> None:
         aliases=None,
         turns=HostTurnExecutor(writes, execute, lambda: now),
     )
-    air_page = await air_bridge.list_agents()
-    assert air_page["total"] == 1
-    by_alias = {row["alias"]: row for row in _ROWS.validate_python(air_page["agents"])}
-    assert by_alias[405]["label"] == "Meiva Lead"
-    assert all(set(row) == {"uuid", "alias", "label"} for row in by_alias.values())
+    air_page = await air_bridge.capabilities.list_agents(AgentDirectoryQuery())
+    assert air_page == mini_page
     machines = await air_bridge.list_machines()
     mini_machine = next(m for m in machines if m["name"] == "mini")
     assert mini_machine["harnesses"] == ["antigravity"]
@@ -629,11 +632,11 @@ async def _relabel_reaches_both_hosts(
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         _ = write_label(conn, "Renamed")
     mini.seed_sync_state((AGENT,))
-    mini_rows = (await mini.list_agents(display_to_user=False))["agents"]
-    assert _ROWS.validate_python(mini_rows)[0]["label"] == "Renamed"
+    mini_page = await mini.capabilities.list_agents(AgentDirectoryQuery(display_to_user=False))
+    assert mini_page.agents[0].label == "Renamed"
     assert await sync_air() == {"mini": 1}
-    air_rows = _ROWS.validate_python((await air.list_agents())["agents"])
-    assert {row["alias"]: row["label"] for row in air_rows}[405] == "Renamed"
+    air_page = await air.capabilities.list_agents(AgentDirectoryQuery())
+    assert air_page == mini_page
 
 
 async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Path) -> None:

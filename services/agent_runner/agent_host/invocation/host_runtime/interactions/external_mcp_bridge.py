@@ -14,8 +14,6 @@ from fastapi import APIRouter
 from base.agents.inbox.host_write import NotCurrentHostError, OperationKey
 from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.incarnation.host_sdk import (
-    AgentDirectoryRead,
-    AgentDirectoryRow,
     AgentMessageRow,
     AgentStatusRow,
 )
@@ -25,6 +23,7 @@ from base.agents.to_user.delivery.sqlite_store import (
     inline_publications_before,
 )
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_roster import AgentDirectoryRow
 from base.api_contracts.ask import parse_ask_items
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.api_contracts.user_delivery import parse_steps_items
@@ -42,6 +41,8 @@ from services.agent_runner.external_mcp import (
 from services.agent_runner.external_mcp.client_inbox import ClientInbox, ClientScope
 
 from ..birth import ManagedBirthService
+from ..capabilities.bindings import AGENT_DIRECTORY
+from ..capabilities.directory import DirectoryLabels
 from ..capabilities.memory import SemanticMemory
 from ..capabilities.service import CapabilityRouting, HostCapabilityService, MemoryAccess
 from ..config import AgentConfig, ManagedBirthFacts
@@ -69,7 +70,6 @@ from .mcp_ops.external_mcp_ops import (
     cluster_interrupt_agent,
     cluster_send_message,
     cluster_spawn_agent,
-    collect_agents_page,
     list_machines_snapshot,
     memory_read_safe,
     spawn_op_key,
@@ -136,6 +136,9 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             memory=MemoryAccess(self.memory_root, self.memory_search_uri, self.memory_semantic),
             births=self.managed_births,
             local_agents=self.provider_roster.keys(),
+            directory_labels=DirectoryLabels(
+                self.labels.read, lambda: configured_agent_maps(self.configured_agents)[0]
+            ),
         )
 
     def now_iso(self) -> str:
@@ -367,42 +370,6 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             **snapshot.model_dump(mode="json"),
         }
 
-    async def read_agent_directory(
-        self,
-        *,
-        display_to_user: bool | None = None,
-        query: str | None = None,
-        before_alias: int | None = None,
-        limit: int = 100,
-    ) -> AgentDirectoryRead:
-        cfg_display, _ = configured_agent_maps(self.configured_agents)
-        return await asyncio.to_thread(
-            collect_agents_page,
-            open_db=lambda: self.open_db(read_only=True),
-            provider_roster=self.provider_roster,
-            managed_births=self.managed_births,
-            cluster_alias_for=self._cluster_alias_for,
-            labels=self.labels.read,
-            configured_display=cfg_display,
-            display_to_user=display_to_user,
-            query=query,
-            before_alias=before_alias,
-            limit=limit,
-        )
-
-    async def list_agents(
-        self,
-        *,
-        display_to_user: bool | None = None,
-        query: str | None = None,
-        before_alias: int | None = None,
-        limit: int = 100,
-    ) -> dict[str, object]:
-        page = await self.read_agent_directory(
-            display_to_user=display_to_user, query=query, before_alias=before_alias, limit=limit
-        )
-        return page.model_dump(mode="json", exclude={"result"})
-
     def _peer_row(self, target: UUID) -> AgentDirectoryRow:
         uuid = str(target)
         alias = self._cluster_alias_for(target)
@@ -625,6 +592,10 @@ def build_external_mcp_router(
     auth = McpAuthService(cfg, bridge)
     hub.on_gone = bridge.delete_subscription
     mcp_service = McpService(
-        bridge, hub=hub, allow_fake_ip_webhooks=allow_fake_ip_webhooks, client_inbox=client_inbox
+        bridge,
+        tools=(AGENT_DIRECTORY.mcp(bridge.capabilities),),
+        hub=hub,
+        allow_fake_ip_webhooks=allow_fake_ip_webhooks,
+        client_inbox=client_inbox,
     )
     return bridge, create_external_mcp_router(auth, mcp_service, hub)

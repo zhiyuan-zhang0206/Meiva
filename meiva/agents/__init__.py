@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from uuid import UUID
 
 from base.agents.incarnation.host_sdk import (
@@ -34,13 +35,9 @@ from base.api_contracts.agent_contract import HarnessNotLaunchable as HarnessNot
 from base.api_contracts.agent_contract import InvalidModelConfig as InvalidModelConfig
 from base.api_contracts.agent_contract import MachineNotRegistered as MachineNotRegistered
 from base.api_contracts.agent_contract import SpawnTargetNotAgentRunner as SpawnTargetNotAgentRunner
+from base.api_contracts.agent_roster import DEFAULT_DIRECTORY_LIMIT
+from base.api_contracts.agent_roster import AgentDirectoryRow as AgentRow
 from meiva.agents import schedule_capability
-from meiva.agents.gateway_rows import (
-    AgentDirectoryPage as AgentDirectoryPage,
-)
-from meiva.agents.gateway_rows import (
-    AgentRow as AgentRow,
-)
 from meiva.sdk_surface import attachment_transport, process_context
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
 
@@ -56,47 +53,42 @@ __all_for_meiva__ = [
 ]
 
 
+@dataclass
+class AgentDirectoryPage:
+    """One page of peers. Pass next_cursor as before_alias to continue."""
+
+    agents: list[AgentRow]
+    next_cursor: int | None
+
+
 def list_agents(
     *,
     display_to_user: bool | None = None,
     query: str = "",
     before_alias: int | None = None,
-    limit: int = 100,
+    limit: int = DEFAULT_DIRECTORY_LIMIT,
 ) -> AgentDirectoryPage:
     """Read one page of agents, highest aliases first.
 
     `display_to_user=True` selects visible agents, `False` selects hidden
     agents, and `None` includes both. Search by label substring or exact alias or UUID with
     `query` (at most 200 characters). The page holds at most
-    `limit` agents (1 through 200). Continue explicitly with `next_cursor`
-    as `before_alias`, retaining the same visibility filter and query. A Node
-    Agent sees its configured collaboration roster and can inspect the page's
-    scope and the number of legacy identities outside that roster.
+    `limit` agents (1 through 200). Continue with `next_cursor` as `before_alias`,
+    retaining the same visibility filter and query. A cursor skips remaining agents
+    with that alias and all agents with no alias. A truncated page ending with a
+    null alias has no continuation.
     """
-    display_to_user = coerce_typed(display_to_user, "display_to_user", bool, allow_none=True)
-    query = coerce_str(query, "query")
-    if len(query) > 200:
-        raise ValueError("query must be at most 200 characters")
-    before_alias = coerce_typed(before_alias, "before_alias", int, allow_none=True)
-    limit = coerce_typed(limit, "limit", int)
-    if not 1 <= limit <= 200:
-        raise ValueError("limit must be between 1 and 200")
-    if before_alias is not None and not 1 <= before_alias <= 9223372036854775807:
-        raise ValueError("before_alias must be a positive bigint alias")
+    request = ReadAgentDirectory(
+        display_to_user=coerce_typed(display_to_user, "display_to_user", bool, allow_none=True),
+        query=coerce_str(query, "query"),
+        before_alias=coerce_typed(before_alias, "before_alias", int, allow_none=True),
+        limit=coerce_typed(limit, "limit", int),
+    )
     host = attachment_transport.node_schedule_client() or (
         attachment_transport.require_node_host_client("meiva.agents.list_agents")
     )
-    directory = host.read_agents(
-        ReadAgentDirectory(
-            display_to_user=display_to_user, query=query, before_alias=before_alias, limit=limit
-        )
-    )
-    return AgentDirectoryPage(
-        agents=list(directory.agents),
-        next_cursor=directory.next_cursor,
-        scope=directory.scope,
-        uncovered_legacy_count=directory.uncovered_legacy_count,
-    )
+    directory = host.read_agents(request)
+    return AgentDirectoryPage(agents=list(directory.agents), next_cursor=directory.next_cursor)
 
 
 def spawn(

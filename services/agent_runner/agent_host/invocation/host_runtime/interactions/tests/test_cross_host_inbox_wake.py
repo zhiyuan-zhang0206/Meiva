@@ -46,6 +46,9 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindings import (
+    AGENT_DIRECTORY,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     recorded_schedule_engine,
 )
@@ -184,6 +187,7 @@ def _make_bridge(
             auth,
             McpService(
                 bridge,
+                tools=(AGENT_DIRECTORY.mcp(bridge.capabilities),),
                 hub=hub,
                 client_inbox=client_inbox,
                 allow_loopback_webhooks=True,
@@ -271,6 +275,40 @@ async def _client_call(
     )
     assert result.status_code == 200
     return _OBJ.validate_python(_OBJ.validate_json(result.content)["result"])
+
+
+async def test_attached_identity_directory_is_connector_scoped(tmp_path: Path) -> None:
+    now = datetime(2026, 12, 19, tzinfo=UTC)
+    _bridge, app = _make_bridge(tmp_path, node="mini", now=now, attached=True)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="https://mini.ts.net",
+        headers={"Authorization": f"Bearer {_TOKEN}"},
+    ) as client:
+        for headers in ({}, {"X-Meiva-Agent-UUID": str(AGENT), "X-Meiva-Client-Pairing": _PAIRING}):
+            for visible in (True, False):
+                response = await client.post(
+                    "/mcp",
+                    headers=headers,
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "list_agents",
+                            "arguments": {"display_to_user": visible},
+                        },
+                    },
+                )
+                assert response.status_code == 200
+                result = _OBJ.validate_python(_OBJ.validate_json(response.content)["result"])
+                assert result["isError"] is False
+                row = {"uuid": str(AGENT), "alias": 405, "label": None}
+                assert result["structuredContent"] == {
+                    "agents": [row] if visible else [],
+                    "next_cursor": None,
+                    "total": int(visible),
+                }
 
 
 async def test_attached_home_round_trip_and_scoped_ack(tmp_path: Path) -> None:

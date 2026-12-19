@@ -11,6 +11,8 @@ from collections.abc import Callable
 from typing import assert_never
 from uuid import UUID
 
+from typing_extensions import TypeIs
+
 from base.agents.incarnation.host_capability_wire import (
     BornChainRead,
     CreateSchedule,
@@ -23,17 +25,33 @@ from base.agents.incarnation.host_capability_wire import (
     SearchMemory,
 )
 from base.agents.incarnation.host_sdk import (
+    AgentDirectoryRead,
     HostSDKRefusal,
+    HostSDKRequest,
+    ReadAgentDirectory,
     ReadScheduleDetails,
     ReadScheduleDirectory,
     ScheduleDirectoryRead,
 )
 
+from .bindings import AGENT_DIRECTORY
 from .decisions import schedule_spec, sdk_schedule_row
 from .reads import memory_hits
 from .service import HostCapabilityService
 
-CAPABILITY_REQUESTS = (CreateSchedule, ManageSchedule, SearchMemory, ReadBornChain)
+_CAPABILITY_REQUESTS = (
+    AGENT_DIRECTORY.sdk_request,
+    CreateSchedule,
+    ManageSchedule,
+    SearchMemory,
+    ReadBornChain,
+)
+
+
+def is_capability_request(
+    request: HostSDKRequest,
+) -> TypeIs[HostCapabilityCall | ReadAgentDirectory]:
+    return isinstance(request, _CAPABILITY_REQUESTS)
 
 
 # meiva:note
@@ -53,10 +71,41 @@ def sdk_name(request: HostCapabilityCall) -> str | None:
             assert_never(request)
 
 
+async def _read_directory(
+    service: HostCapabilityService | None,
+    request: ReadAgentDirectory,
+    allowed: Callable[[str], bool] | None,
+    require_active: Callable[[], None] | None,
+) -> AgentDirectoryRead | HostSDKRefusal:
+    if require_active is None or allowed is None or not allowed(AGENT_DIRECTORY.sdk_grant):
+        return HostSDKRefusal(reason="unauthorized")
+    if service is None:
+        return HostSDKRefusal(reason="cluster_unavailable")
+    await asyncio.to_thread(require_active)
+    query = AGENT_DIRECTORY.query.model_validate(request, from_attributes=True)
+    page = await AGENT_DIRECTORY.read(service, query)
+    await asyncio.to_thread(require_active)
+    return AgentDirectoryRead(agents=page.agents, next_cursor=page.next_cursor, total=page.total)
+
+
+async def dispatch(
+    service: HostCapabilityService | None,
+    agent: UUID | None,
+    request: HostCapabilityCall | ReadAgentDirectory,
+    allowed: Callable[[str], bool] | None,
+    require_active: Callable[[], None] | None,
+) -> HostCapabilityResult | AgentDirectoryRead | HostSDKRefusal:
+    if isinstance(request, ReadAgentDirectory):
+        return await _read_directory(service, request, allowed, require_active)
+    if service is None or agent is None or require_active is None or allowed is None:
+        return HostSDKRefusal(reason="unavailable" if service is None else "unauthorized")
+    return await _answer(service, agent, request, allowed, require_active)
+
+
 # meiva:note
 # `allowed` says whether the caller's SDK grants include a member; `require_active` raises unless
 # the caller is still the live registered process of an agent this host currently runs.
-async def answer(
+async def _answer(
     service: HostCapabilityService,
     agent: UUID,
     request: HostCapabilityCall,

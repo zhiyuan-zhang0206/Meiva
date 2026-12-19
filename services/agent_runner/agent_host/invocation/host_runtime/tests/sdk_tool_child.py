@@ -1,4 +1,5 @@
 import os
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -20,7 +21,15 @@ def _set_steps(client: HostSDKClient) -> str:
 
 
 _AGENT_CALLS = frozenset(
-    {"list", "status", "last", "interrupt", "spawn-without-model", "spawn-cross-fork"}
+    {
+        "list",
+        "list-unwrapped",
+        "status",
+        "last",
+        "interrupt",
+        "spawn-without-model",
+        "spawn-cross-fork",
+    }
 )
 
 
@@ -33,6 +42,9 @@ def _agent_call(client: HostSDKClient, action: str) -> str:
     match action:
         case "list":
             return str([row.alias for row in agents.list_agents(limit=1).agents])
+        case "list-unwrapped":
+            page = agents.list_agents(query=["42"])  # pyright: ignore[reportArgumentType] - SDK adapts singleton strings
+            return str(page.agents.pop().alias)
         case "status":
             return agents.get_status(42).status
         case "last":
@@ -71,7 +83,14 @@ def main() -> None:
     for line in sys.stdin:
         try:
             action = line.strip()
-            if action == "identity":
+            if action.startswith("wire:"):
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
+                    channel.settimeout(5)
+                    channel.connect(str(client.path))
+                    channel.sendall(action.removeprefix("wire:").encode() + b"\n")
+                    with channel.makefile("r") as response:
+                        reply = response.readline().strip()
+            elif action == "identity":
                 reply = str(client.identity().agent)
             elif action.startswith("schedule-send"):
                 client.send_from_schedule(43 if action.endswith("-remote") else 42, "tick")

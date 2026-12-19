@@ -6,13 +6,8 @@ from datetime import datetime
 from itertools import count
 from pathlib import Path
 from threading import Lock
-from typing import Protocol
 from uuid import UUID
 
-from base.agents.incarnation.host_sdk import (
-    AgentDirectoryRead,
-    ReadAgentDirectory,
-)
 from base.native_process.ownership import OwnedProcess
 
 
@@ -21,10 +16,6 @@ class UnverifiedCallerError(PermissionError): ...
 
 def sdk_allowed(disabled: tuple[str, ...], path: str) -> bool:
     return not any(path == item or path.startswith(item + ".") for item in disabled)
-
-
-class ScheduleClusterDirectory(Protocol):
-    async def read_collaborators(self, request: ReadAgentDirectory) -> AgentDirectoryRead: ...
 
 
 # meiva:note

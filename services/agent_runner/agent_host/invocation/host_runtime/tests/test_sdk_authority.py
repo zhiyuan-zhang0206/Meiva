@@ -2,7 +2,7 @@ import asyncio
 import json
 import os
 import sys
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Iterator, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -13,15 +13,9 @@ from uuid import UUID
 import pytest
 
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
-from base.agents.incarnation.host_sdk import (
-    AgentDirectoryRead,
-    AgentDirectoryRow,
-    HostSDKRead,
-    HostSDKRefusal,
-    ReadAgentDirectory,
-)
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import TimelineHead
+from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.legacy_aliases import (
     LegacyAgentAliases,
     LegacyAliasEntry,
@@ -55,7 +49,11 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     NodeConfig,
     SignedDocument,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.host_db import ensure_host_db
+from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
+    AgentSummaryInput,
+    ensure_host_db,
+    upsert_local_agent_summary,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
 )
@@ -312,19 +310,6 @@ async def test_live_sdk_lease_refuses_writes_after_signed_handoff_and_revokes(
             _ = await processing
 
 
-class _AgentDirectory:
-    async def read(self, request: HostSDKRead) -> AgentDirectoryRead | HostSDKRefusal:
-        assert isinstance(request, ReadAgentDirectory)
-        return await self.read_collaborators(request)
-
-    async def read_collaborators(self, request: ReadAgentDirectory) -> AgentDirectoryRead:
-        assert request.limit == 1
-        return AgentDirectoryRead(
-            agents=(AgentDirectoryRow(uuid=str(AGENT), alias=42, label="Fixture"),),
-            next_cursor=None,
-        )
-
-
 def _sdk_test_bridge(
     home: Path, writes: HostLocalWrites, turns: HostTurnExecutor, aliases: LegacyAgentAliases
 ) -> HostExternalMcpBridge:
@@ -372,7 +357,6 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
                 writes,
                 None,
                 aliases=aliases,
-                directory=_AgentDirectory(),
             )
             sdk.register_peer_calls(AgentPeerCalls(writes, turns, lambda: "fixture-nonce"))
             _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
@@ -382,10 +366,15 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
             configs = HostHarnessConfig(
                 Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
             )
-            with sdk.tools(claim, configs).register(caller.pid):
-                assert await _request(caller, b"list") == "[42]"
+            launch = sdk.tools(claim, configs)
+            assert "list_agents" not in launch.peer_tools
+            with launch.register(caller.pid):
+                assert (await _request(caller, b"list")).endswith("cluster_unavailable")
                 assert await _request(caller, b"status") == "running"
                 assert await _request(caller, b"last") == "None"
+            for grant in ("agents", "agents.list_agents"):
+                with sdk.register_native_child(claim, home, caller.pid, disabled=(grant,)):
+                    await _reject_unauthorized(caller, b"list")
             disabled = ("agents.get_last_message", "agents.interrupt")
             with sdk.register_native_child(claim, home, caller.pid, disabled=disabled):
                 assert await _request(caller, b"status") == "running"
@@ -393,15 +382,108 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
                 await _reject_unauthorized(caller, b"interrupt")
             bridge = _sdk_test_bridge(home, writes, turns, aliases)
             sdk.register_external_bridge(bridge)
-            with sdk.tools(claim, configs).register(caller.pid):
-                assert await _request(caller, b"alias-status:42") == str(AGENT)
-                compact = str(AGENT).replace("-", "")
-                assert await _request(caller, f"alias-status:{compact}".encode()) == str(AGENT)
-                assert (await _request(caller, b"alias-status:43")).endswith("unknown_alias")
+            launch = sdk.tools(claim, configs)
+            assert launch.peer_tools.count("list_agents") == 1
+            with launch.register(caller.pid):
+                await _assert_mounted_directory(bridge, caller, aliases)
     finally:
         _ = processing.cancel()
         with suppress(asyncio.CancelledError):
             _ = await processing
+
+
+async def _assert_mounted_directory(
+    bridge: HostExternalMcpBridge, caller: asyncio.subprocess.Process, aliases: LegacyAgentAliases
+) -> None:
+    await _assert_directory_socket(caller)
+    _pair_directory_identity(bridge.writes)
+    await _assert_directory_socket(caller)
+    assert await _request(caller, b"alias-status:42") == str(AGENT)
+    compact = str(AGENT).replace("-", "")
+    assert await _request(caller, f"alias-status:{compact}".encode()) == str(AGENT)
+    assert (await _request(caller, b"alias-status:43")).endswith("unknown_alias")
+    await _assert_point_collision(bridge, caller)
+    bridge.aliases = LegacyAgentAliases(aliases.by_alias, _HandoffOnRead(bridge.writes))
+    assert (await _request(caller, b"list")).endswith("unavailable")
+    assert (await _request(caller, b"list")).endswith("unavailable")
+
+
+def _pair_directory_identity(writes: HostLocalWrites) -> None:
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        schema = Path(__file__).resolve().parents[6] / "db" / "schema.sql"
+        _ = conn.execute(schema.read_text(encoding="utf-8").split(";", 1)[0])
+        _ = conn.execute(
+            "INSERT INTO host_client_binding VALUES (1, ?, ?, ?, ?)",
+            ("a" * 32, b"v" * 32, "fixture-cascade", "/fixture/transcript.jsonl"),
+        )
+
+
+async def _assert_point_collision(
+    bridge: HostExternalMcpBridge, caller: asyncio.subprocess.Process
+) -> None:
+    with bridge.open_db() as conn:
+        _ = upsert_local_agent_summary(
+            conn, AgentSummaryInput(42, str(OTHER_AGENT), "air", bridge.now_iso())
+        )
+    collision = await _request(caller, b"alias-status:42")
+    assert "ambiguous" in collision and str(AGENT) in collision and str(OTHER_AGENT) in collision
+    assert await _request(caller, f"alias-status:{OTHER_AGENT}".encode()) == str(OTHER_AGENT)
+
+
+class _HandoffOnRead(Mapping[UUID, int]):
+    """Move the caller during the collector's alias lookup."""
+
+    def __init__(self, writes: HostLocalWrites) -> None:
+        self.writes = writes
+
+    def __getitem__(self, agent: UUID) -> int:
+        if agent != AGENT:
+            raise KeyError(agent)
+        origin = signed_origin()
+        self.writes.observe(AGENT, (origin, signed_handoff(origin, "air")))
+        return 42
+
+    def __iter__(self) -> Iterator[UUID]:
+        return iter((AGENT,))
+
+    def __len__(self) -> int:
+        return 1
+
+
+async def _assert_directory_socket(caller: asyncio.subprocess.Process) -> None:
+    assert await _request(caller, b"list") == "[42]"
+    assert await _request(caller, b"list-unwrapped") == "42"
+    expected = {"uuid": str(AGENT), "alias": 42, "label": None}
+    for args in (
+        {},
+        {"display_to_user": True, "before_alias": MAX_SEQ, "query": " 42 ", "limit": 200},
+    ):
+        wire = json.dumps({"action": "read_agents", **args}).encode()
+        assert object_of(json.loads, await _request(caller, b"wire:" + wire)) == {
+            "result": "agent_directory",
+            "agents": [expected],
+            "next_cursor": None,
+            "total": 1,
+        }
+    assert object_of(
+        json.loads, await _request(caller, b'wire:{"action":"read_agents","display_to_user":false}')
+    ) == {"result": "agent_directory", "agents": [], "next_cursor": None, "total": 0}
+    for args in (
+        {"before_alias": MAX_SEQ + 1},
+        {"before_alias": 0},
+        {"query": None},
+        {"query": "q" * 201},
+        {"limit": None},
+        {"limit": 201},
+        {"limit": True},
+        {"limit": 0},
+        {"unknown": True},
+    ):
+        wire = json.dumps({"action": "read_agents", **args}).encode()
+        assert object_of(json.loads, await _request(caller, b"wire:" + wire)) == {
+            "result": "refused",
+            "reason": "invalid_request",
+        }
 
 
 @dataclass
@@ -443,6 +525,7 @@ async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_
         caller = await lifetime.enter_async_context(_tool_process(path))
         await _reject_unauthorized(caller, b"schedule-send")
         sdk.register_schedule_process(caller.pid, 3, nominal)
+        await _reject_unauthorized(caller, b"list")
         await _reject_unauthorized(caller, b"schedule-send")
         # A refused call forgets the process; the engine registers it again on its next run.
         sdk.register_schedule_process(caller.pid, 3, nominal)

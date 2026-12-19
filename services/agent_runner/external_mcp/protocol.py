@@ -2,14 +2,22 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Final, Protocol
 
+from pydantic import BaseModel
+
 from base.host.boundary.json_values import is_object_dict, is_object_list
 
-from ._tool_schemas import CALLER_IDENTITY_RECOVERY, IDENTITY_INSTRUCTIONS, MCP_EVENTS, TOOLS
+from ._tool_schemas import (
+    CALLER_IDENTITY_RECOVERY,
+    CALLER_TOOLS,
+    IDENTITY_INSTRUCTIONS,
+    MCP_EVENTS,
+    TOOLS,
+)
 from ._validation import (
     MCP_INBOX_EVENT_NAME,
     McpArgs,
@@ -96,15 +104,6 @@ class ClusterMcpBackend(Protocol):
         steps: Sequence[Mapping[str, object]],
         *,
         client: ClientScope | None = None,
-    ) -> dict[str, object]: ...
-
-    async def list_agents(
-        self,
-        *,
-        display_to_user: bool | None = None,
-        query: str | None = None,
-        before_alias: int | None = None,
-        limit: int = 100,
     ) -> dict[str, object]: ...
 
     async def get_status(self, target: int | str) -> dict[str, object]: ...
@@ -200,15 +199,58 @@ class _CallerContext:
     client_pairing: str | None = field(default=None, repr=False)
 
 
+@dataclass(frozen=True, slots=True)
+class McpTool:
+    name: str
+    descriptor: dict[str, object]
+    call: Callable[[object, str | None], Awaitable[dict[str, object]]]
+
+    @classmethod
+    def bind[Input: BaseModel, Output: BaseModel](
+        cls,
+        name: str,
+        description: str,
+        query: type[Input],
+        result: type[Output],
+        handler: Callable[[Input, str | None], Awaitable[Output]],
+    ) -> McpTool:
+        async def call(args: object, principal: str | None) -> dict[str, object]:
+            if not is_object_dict(args):
+                raise ValueError("tools/call arguments must be an object")
+            page = await handler(query.model_validate(args), principal)
+            return page.model_dump(mode="json")
+
+        return cls(
+            name,
+            {
+                "name": name,
+                "description": description,
+                "inputSchema": query.model_json_schema(),
+                "outputSchema": result.model_json_schema(mode="serialization"),
+            },
+            call,
+        )
+
+
 @dataclass(slots=True)
 class McpService:
     backend: ClusterMcpBackend
+    tools: tuple[McpTool, ...] = field(kw_only=True)
+    _bound_tools: dict[str, McpTool] = field(init=False, repr=False)
     hub: EventHub | None = None
     allow_loopback_webhooks: bool = False
     allow_fake_ip_webhooks: bool = False
     resolve_host: Callable[[str], Sequence[str]] | None = None
 
     client_inbox: ClientInbox | None = None
+
+    def __post_init__(self) -> None:
+        existing = {tool["name"] for tool in (*CALLER_TOOLS, *TOOLS)}
+        self._bound_tools = {}
+        for tool in self.tools:
+            if tool.name in existing or tool.name in self._bound_tools:
+                raise ValueError(f"Duplicate MCP tool: {tool.name}")
+            self._bound_tools[tool.name] = tool
 
     async def _require_caller_uuid(self, args: Mapping[str, object], ctx: _CallerContext) -> str:
         caller = args.get("caller")
@@ -276,7 +318,16 @@ class McpService:
         if method == "ping":
             return _rpc_ok(rpc_id, {})
         if method == "tools/list":
-            return _rpc_ok(rpc_id, {"tools": list(TOOLS)})
+            return _rpc_ok(
+                rpc_id,
+                {
+                    "tools": [
+                        *CALLER_TOOLS,
+                        *(tool.descriptor for tool in self._bound_tools.values()),
+                        *TOOLS,
+                    ]
+                },
+            )
         if method == "tools/call":
             return await self._handle_tool_call(rpc_id, params, ctx)
         if method in {"events/list", "events/subscribe", "events/unsubscribe"}:
@@ -292,7 +343,11 @@ class McpService:
         if not isinstance(name, str):
             return _rpc_error(rpc_id, -32602, "tools/call requires string tool name")
         try:
-            data = await self._dispatch_tool(name, args, ctx)
+            tool = self._bound_tools.get(name)
+            if tool is None:
+                data = await self._dispatch_tool(name, args, ctx)
+            else:
+                data = await tool.call(params.get("arguments", {}), ctx.principal)
         except (TypeError, ValueError, KeyError, LookupError, RuntimeError, PermissionError) as exc:
             return _rpc_ok(
                 rpc_id,
@@ -449,31 +504,9 @@ class McpService:
             )
         raise ValueError(f"Unknown tool: {name}")
 
-    async def _list_agents(self, args: Mapping[str, object]) -> dict[str, object]:
-        query = McpArgs.opt_str(args, "query")
-        if query is not None and len(query) > 200:
-            raise ValueError("query must be at most 200 characters")
-        if unknown := args.keys() - {"display_to_user", "query", "before_alias", "limit"}:
-            raise ValueError(f"Unknown list_agents arguments: {sorted(unknown)}")
-        before_alias = McpArgs.opt_int(args, "before_alias")
-        if before_alias is not None and before_alias < 1:
-            raise ValueError("before_alias must be >= 1")
-        raw_limit = McpArgs.opt_int(args, "limit")
-        limit = 100 if raw_limit is None else raw_limit
-        if not 1 <= limit <= 200:
-            raise ValueError("limit must be between 1 and 200")
-        return await self.backend.list_agents(
-            display_to_user=McpArgs.opt_bool(args, "display_to_user"),
-            query=query,
-            before_alias=before_alias,
-            limit=limit,
-        )
-
     async def _dispatch_agent_tool(
         self, name: str, args: Mapping[str, object], ctx: _CallerContext
     ) -> dict[str, object] | None:
-        if name == "list_agents":
-            return await self._list_agents(args)
         if name == "get_status":
             return await self.backend.get_status(McpArgs.target(args, "agent"))
         if name == "get_last_message":
