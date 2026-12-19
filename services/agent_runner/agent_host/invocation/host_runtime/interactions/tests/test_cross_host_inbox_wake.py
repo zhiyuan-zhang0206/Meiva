@@ -590,12 +590,12 @@ async def test_attached_chat_pages_watch_and_privacy(tmp_path: Path) -> None:
     )
     _ = _inbound(bridge.writes, "history")
 
-    async def page(after: str | None, *, authorized: bool) -> LiveTimelinePage:
+    async def page(after: str | None, *, authorized: bool, limit: int = 1) -> LiveTimelinePage:
         payload = await attached_chat_page(
             bridge.writes,
             AGENT,
             after=after,
-            limit=1,
+            limit=limit,
             operator="operator",
             authorize=(lambda _trust, _state: None) if authorized else None,
             clock=bridge.clock,
@@ -635,7 +635,10 @@ async def test_attached_chat_pages_watch_and_privacy(tmp_path: Path) -> None:
         with record.open("ab") as stream:
             _ = stream.write(_record_row("USER_INPUT", "Independent change", 3))
         assert await asyncio.wait_for(changed.get(), 3) == AGENT
-        assert (await page(None, authorized=True)).entries[0].native_items
+        refreshed = await page(None, authorized=True, limit=5)
+        assert "Independent change" in [
+            part.payload for entry in refreshed.entries for part in entry.native_items or ()
+        ]
         replacement = record.with_suffix(".new")
         _ = replacement.write_bytes(record.read_bytes())
         _ = replacement.replace(record)
