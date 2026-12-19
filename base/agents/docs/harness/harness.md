@@ -24,6 +24,13 @@ rows are not rewritten or rejected on upgrade).
 (`can_fork`, `can_compact`, `can_attach`, `can_restart_while_running`,
 `has_context_meter`); fork locality is derived from the adapter kind, so every
 external CLI source forks only on its own machine.
+The composer `/compact` command and the live context-usage meter are no longer
+gated by `can_compact` or `has_context_meter`: every harness offers `/compact`
+(the external host runs the resident session's compaction, while `meiva.self.compact`
+stays native-only and points external callers at `/compact`) and the Inspector
+meter reads the snapshot for all four harnesses. The leftover booleans remain
+only for the native-only `attach`/`compact` SDK help and call-time refusal until
+their follow-up deletion.
 `UNKNOWN_HARNESS_CAPABILITIES` answers a caller whose harness name this build does not know.
 `HARNESS_BILLING` owns billing. Prompt
 profile facts (file tool, prompt tone variant, built-in timeout note) live in

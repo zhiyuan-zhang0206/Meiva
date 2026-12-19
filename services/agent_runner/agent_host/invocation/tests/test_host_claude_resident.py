@@ -17,6 +17,7 @@ import pytest
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.inbox_delivery import InboxDelivery
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
@@ -624,6 +625,80 @@ async def test_a_failed_provider_task_still_closes_every_resident_cli(tmp_path: 
 
 async def _ignore_step(_step: object) -> None:
     return None
+
+
+async def test_operator_compact_runs_on_an_idle_external_agent(tmp_path: Path) -> None:
+    host = _host(tmp_path)
+    async with asyncio.timeout(10), host.adapter.resident_scope():
+        host.accept("first")
+        first = await host.next()
+        assert first.result is not None
+        host.accept("/compact")
+        compacted = await host.next()
+        assert compacted.result is not None
+        assert compacted.result.provider_turn_id == "compact"
+        assert compacted.result.session_id == first.result.session_id
+        assert compacted.publication_id is None
+        host.accept("after")
+        following = await host.next()
+        assert following.result is not None
+        assert following.result.session_id == first.result.session_id
+
+
+async def test_operator_compact_waits_for_a_running_turn_like_a_queue_row(tmp_path: Path) -> None:
+    host = _host(tmp_path)
+    async with asyncio.timeout(20), host.adapter.resident_scope():
+        host.accept("fixture work step")
+        wake = asyncio.Event()
+        first_task = asyncio.create_task(host.executor.run_next(AGENT, wake=wake))
+        while not any(
+            path.is_file() and "fixture work step" in path.read_text()
+            for path in _record_dir(host.config).rglob("*.jsonl")
+        ):
+            await asyncio.sleep(0.02)
+        operator = OriginPrincipal(f"operator:{host.writes.node.cluster_id}")
+        compact = host.writes.accept(
+            InboundRequest(
+                AGENT,
+                operator,
+                OperationKey("compact"),
+                "chat",
+                "/compact",
+                delivery=InboxDelivery.STEER,
+            )
+        )
+        wake.set()
+        await asyncio.sleep(0.2)
+        assert host.executor.read(AGENT, compact.receipt.inbox_id) is None, "held until idle"
+        host.release("release-work-fixture")
+        first = await first_task
+        assert first is not None and first.status is HostTurnStatus.COMPLETED
+        compacted = await host.settle()
+        assert compacted.inbox_id == compact.receipt.inbox_id
+        assert compacted.result is not None
+        assert compacted.result.provider_turn_id == "compact"
+
+
+async def test_operator_compact_defers_until_the_cli_s_own_turn_ends(tmp_path: Path) -> None:
+    host = _host(tmp_path)
+    async with asyncio.timeout(30), host.adapter.resident_scope():
+        host.accept("fixture held background task")
+        first = await host.next()
+        assert first.result is not None
+        host.release("release-held-fixture")
+        while BackgroundKind.TURN not in {item.kind for item in host.adapter.schedule_work(AGENT)}:
+            await asyncio.sleep(0.02)
+        host.accept("/compact")
+        compacting = asyncio.create_task(host.settle())
+        await asyncio.sleep(0.3)
+        assert not compacting.done(), "compact waits for the CLI's own turn to end"
+        host.release("release-answer-fixture")
+        compacted = await compacting
+        assert compacted.result is not None
+        assert compacted.result.provider_turn_id == "compact"
+        assert compacted.result.session_id == first.result.session_id
+        own = await host.cli_turn()
+        assert await host.adapter.read_reply(AGENT, own.result) == "held background done"
 
 
 async def test_the_recorded_memory_of_a_cli_counts_its_descendants() -> None:

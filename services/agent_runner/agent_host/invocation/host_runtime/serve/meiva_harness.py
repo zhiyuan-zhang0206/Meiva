@@ -173,6 +173,7 @@ def meiva_harness_configs(
         )
         workspace = require_external_directory(entry.workspace, home=home)
         key, unavailable = _model_source(model, catalog=catalog, credentials=credentials)
+        spec = catalog.models.get(model)
         configs[entry.agent] = MeivaHarnessConfig(
             agent=entry.agent,
             thread_id=native.thread_id,
@@ -191,6 +192,7 @@ def meiva_harness_configs(
             llm_override="",
             sdk_disable=disabled_sdk,
             birth_label=entry.birth_label(),
+            context_window=None if spec is None else spec.context_window,
         )
     return configs
 

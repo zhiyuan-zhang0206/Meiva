@@ -1,9 +1,11 @@
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from uuid import UUID
 
 from base.lm.harness import (
     BridgeEvent,
     ContextCompacted,
+    ContextUsage,
     HarnessInput,
     InputInContext,
     InputLost,
@@ -16,6 +18,22 @@ from base.lm.system_note import context_window_key
 type WindowRenderer = Callable[[int], Awaitable[str]]
 type ReadCompaction = Callable[[], Awaitable[int | None]]
 type Steer = Callable[[HarnessInput, str, int], Awaitable[bool]]
+
+
+class ContextUsageStore:
+    """The last context reading each Agent's harness session reported."""
+
+    def __init__(self) -> None:
+        self._readings: dict[UUID, ContextUsage] = {}
+
+    def record(self, agent: UUID, usage: ContextUsage) -> None:
+        self._readings[agent] = usage
+
+    def get(self, agent: UUID) -> ContextUsage | None:
+        return self._readings.get(agent)
+
+    def clear(self, agent: UUID) -> None:
+        _ = self._readings.pop(agent, None)
 
 
 @dataclass(frozen=True, slots=True)

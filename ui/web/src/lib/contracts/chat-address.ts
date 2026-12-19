@@ -13,6 +13,7 @@ export type LiveChatViewChange = DistributiveOmit<Schemas["ChatViewWrite"], "ope
 
 export type LiveChatCapabilities = Pick<Schemas["LiveOperations"],
   "set_chat_visibility" | "advance_chat_seen" | "mark_chat_unread" | "clear_chat_unread">;
+export type LiveContextUsage = Schemas["LiveContextUsage"];
 
 export interface LiveConversationLink extends Partial<LiveInspectorMetadata> {
   readonly agent: AgentUuid;
@@ -44,6 +45,7 @@ export interface LiveInspectorMetadata {
   readonly harness: string;
   readonly llm_model?: string;
   readonly reasoning_effort?: string;
+  readonly context_usage?: LiveContextUsage;
   readonly spawned_at?: string;
   readonly active_schedules?: readonly LiveSchedule[];
   readonly active_workers_count?: number;

@@ -402,3 +402,21 @@ async def test_codex_recovers_pending_standing_context_from_rollout(tmp_path: Pa
         assert "Standing memory and visibility." not in str(starts[1])
         await host.residents.close()
         host.residents.bind(None)
+
+
+async def test_codex_context_usage_reaches_the_agent_meter(tmp_path: Path) -> None:
+    host = _host(tmp_path)
+
+    async def with_usage() -> None:
+        host.server.usage(input_tokens=120, output_tokens=30, model_context_window=200_000)
+        await host.plain()
+
+    async with asyncio.timeout(10), host.residents.closing(), asyncio.TaskGroup() as tasks:
+        host.residents.bind(tasks)
+        outcome = await host.turn("meter", None, with_usage)
+        assert outcome.status == "completed", outcome
+        reading = host.residents.context_usage(AGENT)
+        assert reading is not None
+        assert (reading.used_tokens, reading.window_tokens) == (150, 200_000)
+        await host.residents.close()
+        host.residents.bind(None)

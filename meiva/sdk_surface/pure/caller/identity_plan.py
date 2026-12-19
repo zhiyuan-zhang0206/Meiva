@@ -104,8 +104,8 @@ def native_harness_refusal(harness: str, action: str) -> str | None:
     if action == "compact" and not capabilities.can_compact:
         return (
             f"meiva.self.{action}() is only supported on the native 'meiva' harness "
-            f"(current harness: {harness!r}); the external harness CLI owns its own "
-            f"context window and turn loop"
+            f"(current harness: {harness!r}); use the /compact composer command on an "
+            f"external harness"
         )
     return None
 

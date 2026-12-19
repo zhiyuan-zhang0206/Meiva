@@ -17,6 +17,8 @@ from typing import TypeGuard, cast
 from services.agent_runner.agent_host.invocation.provider.tests.claude_input import (
     fixture_inbox,
     previous_turns,
+    sdk_ask,
+    sdk_roundtrip,
 )
 
 
@@ -69,6 +71,12 @@ def _assistant(
         "id": ident,
         "model": "claude-sonnet-5-5",
         "content": content,
+        "usage": {
+            "input_tokens": 100,
+            "cache_read_input_tokens": 25,
+            "cache_creation_input_tokens": 5,
+            "output_tokens": 7,
+        },
     }
     if stop_reason is not None:
         message["stop_reason"] = stop_reason
@@ -85,90 +93,9 @@ def _result(session: str, **fields: object) -> dict[str, object]:
         "num_turns": 1,
         "session_id": session,
         "usage": {},
+        "modelUsage": {"claude-sonnet-5-5": {"contextWindow": 1_000_000}},
         **fields,
     }
-
-
-def _run_sdk_program(program: str, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603 - trusted fixture interpreter and fixed SDK program
-        [os.environ["MEIVA_PYTHON"], "-I", "-c", program, *args],
-        text=True,
-        timeout=15,
-        capture_output=True,
-        check=False,
-    )
-
-
-def _sdk_roundtrip(target: str) -> str:
-    program = """
-import json, os, socket, sys
-
-for key in (
-    "MEIVA_CLUSTER_SECRET", "MEIVA_NODE_GATEWAY_TOKEN",
-    "MEIVA_DB_URL", "MEIVA_REDIS_URL",
-):
-    assert not os.environ.get(key), key
-import meiva
-from base.agents.incarnation.host_sdk import HostSDKError
-assert not os.environ.get("MEIVA_DB_URL")
-assert meiva.files.read("sdk-fixture.txt") == "registered workspace"
-alias, _, target = sys.argv[1].partition(":")
-assert meiva.self.AGENT_ID == 42
-meiva.agents.send_message(int(alias), "hello through SDK", operation_key="fixture-sdk-send")
-meiva.agents.send_message(target, "hello through SDK", operation_key="fixture-sdk-send")
-try:
-    meiva.agents.send_message(999, "unknown", operation_key="fixture-absent-number")
-except HostSDKError as error:
-    assert "unknown_alias" in str(error)
-else:
-    raise AssertionError("unknown number was accepted")
-try:
-    meiva.agents.send_message(target, "changed", operation_key="fixture-sdk-send")
-except HostSDKError as error:
-    assert "operation_conflict" in str(error)
-else:
-    raise AssertionError("changed operation key was accepted")
-with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-    client.connect(os.environ["MEIVA_HOST_SDK_SOCKET"])
-    body = {
-        "action": "send", "source": target, "target": target,
-        "operation_key": "forged-source", "content": "wrong source",
-    }
-    client.sendall(json.dumps(body).encode() + bytes([10]))
-    with client.makefile("rb") as reply:
-        assert json.loads(reply.readline()) == {"result": "refused", "reason": "invalid_request"}
-print(meiva.self.AGENT_UUID)
-"""
-    result = _run_sdk_program(program, target)
-    return (result.stdout if result.returncode == 0 else result.stderr).strip()
-
-
-def _sdk_ask() -> str:
-    program = """
-import os
-import meiva
-from pathlib import Path
-from base.agents.incarnation.host_sdk import HostSDKClient
-from base.api_contracts.ask import parse_ask_items
-
-questions = [
-    {"title": "Fixture text question", "note_suggestion": "A suggested answer"},
-    {"title": "Fixture choice question", "type": "multi_select",
-     "options": [{"id": "one", "label": "One"}, {"id": "two", "label": "Two"}]},
-]
-ids = meiva.ui.ask(questions)
-client = HostSDKClient(Path(os.environ["MEIVA_HOST_SDK_SOCKET"]))
-closed = client.ask(parse_ask_items([{"title": "Withdraw this"}]), operation_key="test-withdraw")
-assert closed == client.ask(parse_ask_items([{"title": "Withdraw this"}]), operation_key="test-withdraw")
-meiva.ui.close_question(closed[0])
-meiva.ui.close_question(closed[0])
-assert len(ids) == 2
-print("Fixture questions created")
-"""
-    result = _run_sdk_program(program)
-    if result.returncode != 0:
-        raise RuntimeError(result.stderr)
-    return result.stdout.strip()
 
 
 def _stream_fixture(record: Path, session: str, key: str) -> str:
@@ -271,7 +198,7 @@ def _sdk_home_reply() -> str:
     # The home a `meiva` process started from the CLI's shell resolves: the same interpreter
     # wrapper and environment the SDK runs with.
     program = "from base.paths.home import resolve_meiva_home; print(resolve_meiva_home())"
-    resolved = subprocess.run(  # noqa: S603 - the fixture runs the interpreter the host launched it with
+    resolved = subprocess.run(  # noqa: S603 - trusted fixture interpreter and fixed program
         [os.environ["MEIVA_PYTHON"], "-c", program], capture_output=True, text=True, check=True
     )
     return resolved.stdout.strip()
@@ -433,10 +360,10 @@ def _fixture_answer(
     }.get(prompt, answer)
     answer = _reply_with_file_link(prompt) or answer
     if prompt.startswith("sdk send to "):
-        answer = _sdk_roundtrip(prompt.removeprefix("sdk send to "))
+        answer = sdk_roundtrip(prompt.removeprefix("sdk send to "))
     if prompt in {"fixture ask user", "fixture stream reply"}:
         answer = (
-            _sdk_ask() if prompt == "fixture ask user" else _stream_fixture(record, session, key)
+            sdk_ask() if prompt == "fixture ask user" else _stream_fixture(record, session, key)
         )
     _emit_rate_limits(prompt, session)
     if prompt == "fixture cd subdirectory":
@@ -727,6 +654,9 @@ def _control(frame: dict[str, object], session: str, workspace: Path) -> None:
 def _fixture_steering(
     prompt: str, record: Path, common: dict[str, object], session: str, parent: str
 ) -> tuple[str, dict[str, object] | None]:
+    if prompt == "/compact":
+        _emit({"type": "system", "subtype": "compact_boundary", "session_id": session})
+        return parent, None
     if prompt in {"fixture compact once", "fixture compact twice"}:
         for _ in range(2 if prompt.endswith("twice") else 1):
             _emit({"type": "system", "subtype": "compact_boundary", "session_id": session})
@@ -767,6 +697,38 @@ def _absorb_queued(
     return row
 
 
+def _stdin_frame(
+    frame: dict[str, object],
+    *,
+    record: Path,
+    session: str,
+    workspace: Path,
+    mismatch: bool,
+) -> None:
+    if frame["type"] == "control_request":
+        reported = "00000000-0000-4000-8000-000000000063" if mismatch else session
+        _control(frame, reported, workspace)
+        return
+    if frame["type"] != "user":
+        return
+    if "uuid" not in frame and _compact_command(frame):
+        _emit({"type": "system", "subtype": "compact_boundary", "session_id": session})
+        _emit(_result(session, result="", stop_reason=None))
+        return
+    if "uuid" not in frame:
+        frame = {**frame, "uuid": "00000000-0000-4000-8000-00000000c0de"}
+    if _ABSORBER:
+        _ABSORBER.pop().put(frame)
+    else:
+        with _TURN:
+            _prompt(frame, record, session)
+
+
+def _compact_command(frame: dict[str, object]) -> bool:
+    message = frame.get("message")
+    return _object(message) and message.get("content") == "/compact"
+
+
 def main() -> None:
     if sys.argv[1:] == ["-v"]:
         _ = sys.stdout.write("2.1.351 (Claude Code)\n")
@@ -784,15 +746,13 @@ def main() -> None:
     with (config / "launches").open("a", encoding="utf-8") as stream:
         _ = stream.write(f"{mode} {session} {os.getpid()}\n")
     for line in sys.stdin:
-        frame = _decode(line)
-        if frame["type"] == "control_request":
-            reported = "00000000-0000-4000-8000-000000000063" if mismatch else session
-            _control(frame, reported, workspace)
-        if frame["type"] == "user" and _ABSORBER:
-            _ABSORBER.pop().put(frame)
-        elif frame["type"] == "user":
-            with _TURN:
-                _prompt(frame, record, session)
+        _stdin_frame(
+            _decode(line),
+            record=record,
+            session=session,
+            workspace=workspace,
+            mismatch=mismatch,
+        )
 
 
 if __name__ == "__main__":

@@ -1,11 +1,9 @@
 # History-dump test isolation
 
-History dumping defaults on in production. The test bootstrap pins
-`MEIVA_COMPACT_HISTORY_DUMP=false` before the first settings construction and
-records the same key in the private home's `.env`, so the singleton, pre-warmed
-fallback, fresh settings and subprocesses agree. Pinning only the singleton
-would miss the import-time snapshot; omitting the cluster-scoped key from `.env`
-would let the authority pass discard it. Keeping ordinary compaction tests off
-also preserves their exact summary tails without extra dump notes or JSONL
-files. History feature tests pass an enabled `HistoryDump` value or their own
-runtime slices for each scenario, without changing the settings singleton.
+History dumping defaults on in production. The test helper
+`base.host.env.tests.configuration.defaults()` pins `history_dump_enabled=false`
+(and a short 60s `exec_timeout_seconds`) for the suite, while the production
+defaults live in `base.host.env.agent_slices.AGENT_SETTING_DEFAULTS`. Keeping
+ordinary compaction tests off preserves their exact summary tails without extra
+dump notes or JSONL files. History feature tests pass an enabled `HistoryDump`
+value or their own runtime slices for each scenario.

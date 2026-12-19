@@ -176,6 +176,12 @@ the adapter's 1.5.14 startup gate; `compact()` carries its own 1.5.0 version che
 Claude routes the slash-command `ResultMessage`, Codex attributes the compaction turn and
 `contextCompaction` item, and Antigravity awaits the registered ACP request result.
 
+The host records the last reading per Agent and serves it in the live roster
+snapshot's `context_usage` field for the Inspector meter; the operator `/compact`
+composer command defers a resident's compact until idle and runs `compact()` on the
+resident session. See
+[host turns](host-turn.md#operator-compact-and-the-context-meter).
+
 ## Linux OOM isolation
 
 On Linux, the Agent Host runs inside one memory-capped systemd user scope
