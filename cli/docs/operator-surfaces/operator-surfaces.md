@@ -90,7 +90,7 @@ Without a connection file, these three commands look for a local
 `node-gateway.token` and, when one is found, use the Node gateway at
 `http://127.0.0.1:8280`. Set `MEIVA_NODE_HOME` to select the token directory.
 Otherwise the CLI looks in the agent host's home (`host/` under `MEIVA_HOME`,
-default `~/.meiva/host`), then in `~/.meiva-node`. With no connection file and no
+default `~/.meiva/host`). With no connection file and no
 local token the command is a usage error that says how to name one.
 
 ## Local and package operations

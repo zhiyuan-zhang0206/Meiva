@@ -38,7 +38,7 @@ no host packages and starts no process.
 
 ## Step 2: Configure the agent host
 
-An agent host is configured by one file, `<node-home>/node.json`: the node name, its
+An agent host is configured by one file, `<node-home>/host.json`: the node name, its
 signed membership, its agents and their workspaces, the harness executables, the local
 API port and the private operator token file. The deployer's default node home is
 `~/.meiva/host`. [Host-local agent host](services/agent_runner/agent_host/lifecycle/docs/host-local.md#startup-configuration)
@@ -57,7 +57,7 @@ From the checkout, with the node home in `NODE_HOME`:
 ```bash
 MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
   -m services.agent_runner.agent_host.invocation.host_runtime \
-  --home "$NODE_HOME" --config "$NODE_HOME/node.json"
+  --home "$NODE_HOME" --config "$NODE_HOME/host.json"
 ```
 
 A signed node configuration may begin with an empty `agents` list; allocate a new
@@ -96,7 +96,7 @@ if the probe fails the host stays on the new release and the command exits nonze
 │                                                │
 │  ~/Meiva/  ←──  Checkout (git repo)            │
 │  <node-home>/current  ←──  Running release     │
-│  <node-home>/node.json  ←──  Host config       │
+│  <node-home>/host.json  ←──  Host config       │
 └────────────────────────────────────────────────┘
 ```
 

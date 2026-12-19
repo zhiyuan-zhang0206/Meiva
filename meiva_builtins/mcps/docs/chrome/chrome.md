@@ -78,9 +78,9 @@ Launch is **relative path direct launch** for the declared command, never `uv ru
 - [Browser — Headed Chrome Reuse Service](../../../../services/docs/agent_runner_side/browser/browser/browser.md) — service/lifecycle for shared Chrome startup + upstream daemon (agent-runner side)
 
 ## Entry Points
-- `mcps/chrome/.mcp.json` — chrome MCP server definition (`"shared": "browser"` — daemon dials the browser-mcp service directly; declared command = relative direct launch `.venv/bin/python -m services.desktop.browser.mcp_wrapper`, retained for older-daemon compatibility)
+- `mcps/chrome/.mcp.json` — chrome MCP server definition (`"shared": "browser"` — daemon dials the browser-mcp service directly; declared command = relative direct launch `.venv/bin/python -m services.desktop.browser.mcp_wrapper`, also the stdio bridge the host turn provider launches)
 - `meiva/mcps/_browser.py` — in-daemon line-protocol client (the live chrome path)
-- `services/desktop/browser/mcp_wrapper.py` — the legacy per-agent stdio bridge (kept as declared command; not spawned by current daemons)
+- `services/desktop/browser/mcp_wrapper.py` — the per-agent stdio bridge (the declared command, launched by the host turn provider; current MCP daemons dial the service directly)
 - `services/desktop/browser/mcp_daemon.py` — per-machine shared upstream daemon (`browser-mcp` session)
 
 ## Notes

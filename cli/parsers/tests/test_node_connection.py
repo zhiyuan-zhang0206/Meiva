@@ -70,15 +70,8 @@ def _token(path: Path) -> Path:
     return path
 
 
-def test_the_standard_node_home_token_is_found(tmp_path: Path) -> None:
-    token = _token(tmp_path / ".meiva-node/node-gateway.token")
-    argv = ["agents", "ls"]
-    assert node_connection(argv, {}, user_home=tmp_path) == (argv, token)
-
-
-def test_the_agent_host_home_token_wins_over_the_standard_node_home(tmp_path: Path) -> None:
+def test_the_agent_host_home_token_is_found(tmp_path: Path) -> None:
     host = _token(tmp_path / ".meiva/host/node-gateway.token")
-    _ = _token(tmp_path / ".meiva-node/node-gateway.token")
     argv = ["agents", "ls"]
     assert node_connection(argv, {}, user_home=tmp_path) == (argv, host)
 

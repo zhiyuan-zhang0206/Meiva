@@ -365,7 +365,7 @@ class OperatorRelay:
             raw = await self._post(node, OPERATOR_LINEAGE_PATH, request)
             reply = PeerLineageReply.model_validate_json(raw)
         except (OSError, ValueError):
-            # Older hosts have no lineage route. Their roster rows still supply direct edges.
+            # An unreachable or refusing peer adds no lineage; its roster rows still supply direct edges.
             return {}
         return lineage_links(missing, reply.parents)
 

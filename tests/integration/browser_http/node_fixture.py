@@ -18,9 +18,7 @@ from pydantic import TypeAdapter
 
 from base.agents.to_user.delivery.read_state import import_seen_position
 from base.agents.to_user.delivery.sqlite_store import (
-    StoredPublication,
     ensure_publication_schema,
-    import_publications,
     latest_publication_id,
 )
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
@@ -294,15 +292,21 @@ def seed_old_publications(home: Path) -> tuple[Path, Path]:
     authority = AgentAuthorityStore(CLUSTER, AGENT, "mini")
     scope = sha256(b"fixture frozen import").hexdigest()
     created = datetime(2026, 9, 1, tzinfo=UTC)
-    publications = [
-        StoredPublication(12000, "inline", "naive", created, content="A published answer"),
-        StoredPublication(9007199254740993, "ref", "prefix", created, runtime_source_key=b"A" * 32),
+    # (id, source_key, mode, content, runtime_source_key)
+    publications: list[tuple[int, str, str, str | None, bytes | None]] = [
+        (12000, "inline", "naive", "A published answer", None),
+        (9007199254740993, "ref", "prefix", None, b"A" * 32),
     ]
     with write_transaction(database, darwin=False, timeout_s=3) as conn:
         authority.create_schema(conn)
         authority.observe(conn, trust=verify_document(signed_membership()), chain=[origin])
         ensure_publication_schema(conn)
-        _ = import_publications(conn, publications)
+        _ = conn.executemany(
+            "INSERT INTO agent_publications "
+            "(id, source_key, mode, content, runtime_source_key, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [(*publication, created.isoformat()) for publication in publications],
+        )
         import_seen_position(conn, seen_id=12000, latest_delivery_id=latest_publication_id)
         _ = conn.execute("CREATE TABLE legacy_offline_scope (scope TEXT) STRICT")
         _ = conn.execute("INSERT INTO legacy_offline_scope VALUES (?)", (scope,))
@@ -311,16 +315,15 @@ def seed_old_publications(home: Path) -> tuple[Path, Path]:
                 source_table TEXT, source_key TEXT, source_sha256 TEXT, source_json TEXT
             ) STRICT
             """)
-        for publication in publications:
-            ref = publication.runtime_source_key
+        for publication_id, source_key, mode, content, ref in publications:
             source = json.dumps(
                 {
-                    "id": publication.id,
+                    "id": publication_id,
                     "agent_id": 28,
                     "created_at": created.isoformat(),
-                    "source_key": publication.source_key,
-                    "mode": publication.mode,
-                    "content": publication.content,
+                    "source_key": source_key,
+                    "mode": mode,
+                    "content": content,
                     "runtime_source_key": None if ref is None else f"\\x{ref.hex()}",
                 }
             )
@@ -329,7 +332,7 @@ def seed_old_publications(home: Path) -> tuple[Path, Path]:
             )
             _ = conn.execute(
                 "INSERT INTO legacy_offline_facts VALUES ('agent_publications', ?, ?, ?)",
-                (json.dumps([publication.id]), source_digest, source),
+                (json.dumps([publication_id]), source_digest, source),
             )
     receipt = directory / "migration-receipt.json"
     _ = receipt.write_text(

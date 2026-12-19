@@ -48,10 +48,9 @@ def test_agent_id_of_title_is_the_exact_inverse_of_group_title() -> None:
         assert agent_id_of_title(group_title(agent_id)) == agent_id
 
 
-def test_agent_id_of_title_accepts_the_short_title_of_groups_opened_before_the_rename() -> None:
+def test_agent_id_of_title_rejects_the_retired_short_title() -> None:
     assert group_title(7) == "Meiva #7"
-    assert agent_id_of_title("M #7") == 7
-    assert agent_id_of_title("M #07") is None
+    assert agent_id_of_title("M #7") is None
 
 
 @pytest.mark.parametrize(

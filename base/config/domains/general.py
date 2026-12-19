@@ -100,7 +100,7 @@ class GeneralSettings(EnvSettings):
         title="Run gateway services on this machine",
         default=None,
         alias="MEIVA_MACHINE_SERVE_GATEWAY",
-        description="Whether this host serves the gateway capability (Postgres/Redis + HTTP gateway + gateway daemons). A host serves gateway and/or agent-runner and/or observability-station; at least one must be true. None = off.",
+        description="Whether this host serves the gateway capability (Postgres/Redis + HTTP gateway + gateway daemons). A host serves gateway and/or agent-runner; at least one must be true. None = off.",
         json_schema_extra={
             "restart_required": "all",
             "writable": False,
@@ -114,21 +114,7 @@ class GeneralSettings(EnvSettings):
         title="Run agent services on this machine",
         default=None,
         alias="MEIVA_MACHINE_SERVE_AGENT_RUNNER",
-        description="Whether this host serves the agent-runner capability (agent host, ops server, and watchdog). A host serves gateway and/or agent-runner and/or observability-station; at least one must be true. None = off.",
-        json_schema_extra={
-            "restart_required": "all",
-            "writable": False,
-            "sensitive": False,
-            "scope": "host",
-            "remote_writable": False,
-        },
-    )
-
-    machine_serve_observability_station: bool | None = Field(
-        title="Legacy observability station role",
-        default=None,
-        alias="MEIVA_MACHINE_SERVE_OBSERVABILITY_STATION",
-        description="Preserves the observability-station label in machine identity and status. It starts no services.",
+        description="Whether this host serves the agent-runner capability (agent host, ops server, and watchdog). A host serves gateway and/or agent-runner; at least one must be true. None = off.",
         json_schema_extra={
             "restart_required": "all",
             "writable": False,

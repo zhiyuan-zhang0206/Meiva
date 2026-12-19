@@ -48,8 +48,7 @@ and calls the service.
   into one (`unknown_alias`, `schedule_not_found`).
 - `schedule_engine.py` composes the `HostScheduleEngine` inside the host
   process: its database, delivery and script-launch ports, the engine task, the
-  schedule routes, and the removal of the retired schedule keys from
-  `host.json` on the first start after the engine switch.
+  schedule routes.
 
 ## Contract
 

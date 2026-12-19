@@ -1,6 +1,5 @@
 import json
 import sqlite3
-from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Final, Literal
@@ -149,44 +148,6 @@ def inline_publications_before(
         ).fetchall()
     )
     return [_stored(row) for row in rows]
-
-
-# meiva:link base/agents/to_user/delivery/README.md
-def import_publications(
-    conn: sqlite3.Connection, rows: Iterable[StoredPublication]
-) -> list[StoredPublication]:
-    batch = [normalized_publication(row) for row in rows]
-    for row in batch:
-        if not 0 < row.id <= MAX_PUBLICATION_ID:
-            raise ValueError("An imported publication needs a legacy id in 1..2**63-1")
-    plan = _plan(conn, batch)
-    for row, inserted in zip(batch, plan, strict=True):
-        if inserted:
-            _ = conn.execute(_INSERT, (row.id, *_values(row)))
-    return [replace(row, replayed=not inserted) for row, inserted in zip(batch, plan, strict=True)]
-
-
-def _plan(conn: sqlite3.Connection, batch: list[StoredPublication]) -> list[bool]:
-    seen: dict[int, StoredPublication] = {}
-    keys: dict[str, int] = {}
-    plan: list[bool] = []
-    for row in batch:
-        by_id = seen.get(row.id) or _fetch(conn, "WHERE id = ?", row.id)
-        by_key_id = keys.get(row.source_key)
-        by_key = _fetch(conn, "WHERE source_key = ?", row.source_key) if by_key_id is None else None
-        key_id = by_key_id if by_key is None else by_key.id
-        if by_id is None and key_id is None:
-            plan.append(True)
-            seen[row.id], keys[row.source_key] = row, row.id
-        elif by_id is not None and key_id == row.id and _unreplayed(by_id) == _unreplayed(row):
-            plan.append(False)
-        else:
-            raise PublicationKeyConflictError(row.id if by_id is not None else key_id or row.id)
-    return plan
-
-
-def _unreplayed(row: StoredPublication) -> StoredPublication:
-    return replace(row, replayed=False)
 
 
 def normalized_publication(row: StoredPublication) -> StoredPublication:

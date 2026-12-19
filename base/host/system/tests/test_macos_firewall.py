@@ -354,18 +354,9 @@ def test_stale_manifest_rules_only_touches_managed_absent_paths(
             "node", ("/opt/homebrew/Cellar/node/*/bin/node",), "Serve frontend traffic"
         ),
     )
-    assert fw.stale_manifest_rules(
-        rules, user_home=tmp_path, manifest=manifest, legacy_family=()
-    ) == (Path("/opt/homebrew/Cellar/node/25.6.1/bin/node"),)
-
-
-def test_stale_manifest_rules_covers_legacy_family(tmp_path: Path) -> None:
-    """The moved Android-SDK adb is retired by the legacy family glob."""
-    stale_path = tmp_path / "retired-android-sdk/platform-tools/adb"
-    rules = {str(stale_path): True}
-    assert fw.stale_manifest_rules(
-        rules, user_home=tmp_path, manifest=(), legacy_family=(str(stale_path),)
-    ) == (stale_path,)
+    assert fw.stale_manifest_rules(rules, user_home=tmp_path, manifest=manifest) == (
+        Path("/opt/homebrew/Cellar/node/25.6.1/bin/node"),
+    )
 
 
 def test_render_manifest_status_shows_entry_patterns_paths_and_states(
@@ -579,7 +570,6 @@ def test_prune_stale_rules_removes_managed_orphans(tmp_path: Path) -> None:
         host=_alf_daemon(daemon),
         user_home=tmp_path,
         manifest=manifest,
-        legacy_family=(),
     )
     assert repair.removed == (Path(stale),)
     assert daemon.mutations == [[fw.SOCKETFILTERFW, "--remove", stale]]

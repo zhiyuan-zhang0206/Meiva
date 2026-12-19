@@ -6,7 +6,7 @@ description: "Sets up a Meiva agent host on a new machine and deploys or updates
 # Deploy a Meiva agent host
 
 Each machine runs an agent host: `services/agent_runner/agent_host/`, configured by its
-host home's `host.json` (legacy fallback: node.json), with `state/host.db` and one SQLite
+host home's `host.json`, with `state/host.db` and one SQLite
 `agent.db` per agent. The process is `services.agent_runner.agent_host` (`invocation.host_runtime`).
 Hosts are deployed by `python -m scripts.host_ops.host_deploy` (`fleet`, `host`, `status`,
 `inspect`), run from the source checkout.
