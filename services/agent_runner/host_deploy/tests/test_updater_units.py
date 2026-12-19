@@ -284,9 +284,7 @@ def test_the_updater_loads_a_spec_without_any_decision_fields(tmp_path: Path) ->
 
 
 def test_bridge_startup_is_accepted_before_the_update_is_active(tmp_path: Path) -> None:
-    layout, _, launchd, result = _activate(
-        tmp_path, healthy=True, bridge_startup="running"
-    )
+    layout, _, launchd, result = _activate(tmp_path, healthy=True, bridge_startup="running")
     assert result.status == "active"
     for label in _BRIDGES:
         assert sum(Path(call[3]).stem == label for call in _bootstraps(launchd)) == 1
