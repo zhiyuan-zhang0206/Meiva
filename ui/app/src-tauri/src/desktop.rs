@@ -183,41 +183,21 @@ pub fn check_for_updates(app: AppHandle, interactive: bool) {
 /// Wire the native notification centre at startup (macOS only; a no-op elsewhere).
 ///
 /// The delegate must exist before the app finishes launching so a tap that launched it is
-/// delivered. Authorization is requested here when the switch is already on, so an install that
-/// turned notifications on before this build gets its one-time system prompt.
+/// delivered. Authorization is requested here unconditionally; the operating system's
+/// permission is the only consent gate.
 pub fn setup_notifications(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     if crate::macos_notify::is_available() {
         crate::macos_notify::install(app);
-        if app
-            .state::<crate::state::AppState>()
-            .settings()
-            .notifications
-        {
-            crate::macos_notify::request_authorization();
-        }
+        crate::macos_notify::request_authorization();
     }
     #[cfg(not(target_os = "macos"))]
     let _ = app;
 }
 
-/// Ask the operating system for permission to post notifications.
+/// Render one notification snapshot entry on the desktop.
 ///
-/// macOS answers with its own one-time prompt and remembers the choice, so this is safe to call
-/// whenever the user turns the switch on; a later denial is left alone rather than re-prompted.
-/// The other desktop platforms have no permission prompt for the plugin to trigger.
-pub fn request_notification_permission(app: &AppHandle) {
-    #[cfg(target_os = "macos")]
-    if crate::macos_notify::is_available() {
-        crate::macos_notify::request_authorization();
-        return;
-    }
-    let _ = app;
-}
-
-/// Render one delivered notification on the desktop.
-///
-/// The console window stays the full view; this renders the same delivered notification event
+/// The console window stays the full view; this renders the same notification snapshot entry
 /// Android renders, so both platforms agree on what is worth interrupting for.
 ///
 /// On macOS from an app bundle all three modes go through the native notification centre

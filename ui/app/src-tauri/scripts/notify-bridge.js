@@ -1,36 +1,60 @@
 // meiva:note
-// Renders the gateway's delivered `notification` events on Android and macOS. The
-// delivery decision lives in the notification spine; this bridge
-// deduplicates by `notification_id` inside one webview session, folds a catch-up gap down to
-// the final state of each notification `tag`, keeps an agent the user is looking at quiet, and
-// turns a native tap into a deep link to the agent.
-// meiva:link ui/app/docs/app.md
+// Polls the host's notification snapshot and reconciles it into native notifications on macOS and
+// Android. The host derives both notifications from durable agent state; this bridge keeps only
+// the set it has presented in this webview session, alerts new tags, silently replaces changed
+// content, retracts tags that left the snapshot or are suppressed while their agent is being
+// viewed, and opens the tapped notification's agent.
+// meiva:link ui/app/docs/notifications.md
 (function () {
   if (window.top !== window) return;
   if (location.protocol === "tauri:" || location.hostname === "tauri.localhost") return;
   if (window.__MEIVA_APP_NOTIFY__) return;
 
-  var SEEN_LIMIT = 200;
-  var CURSOR_KEY = "meiva.notify.cursor";
-  var TARGET_KEY = "meiva.notify.target";
-  var CATCHUP_LIMIT = 100;
-  var UNREAD_CATEGORY = "core.unread";
-  var CATCHUP_DEBOUNCE_MS = 400;
+  var POLL_MS = 2000;
+  var BROWSER_ORIGIN_HEADER = "X-Meiva-Browser-Origin";
+  var UUID_PATTERN =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  var NOTIFICATION_KEYS = {
+    tag: true,
+    kind: true,
+    agent: true,
+    alias: true,
+    subject: true,
+    body: true,
+  };
 
   function start() {
     var cfg = window.__MEIVA_APP__;
-    if (!cfg || !cfg.notifications || !cfg.gatewayUrl) return false;
+    if (!cfg) return false;
+    var base = cfg.gatewayUrl || cfg.entryUrl;
+    if (!base) return false;
+
+    var endpoint;
+    var pageOrigin;
+    try {
+      var gateway = new URL(base);
+      if (gateway.protocol !== "http:" && gateway.protocol !== "https:") return false;
+      endpoint = gateway.origin + "/api/notifications";
+      pageOrigin = new URL(window.location.href).origin;
+      if (pageOrigin === "null") return false;
+    } catch (error) {
+      console.error("[meiva-app] invalid notification endpoint", error);
+      return false;
+    }
+
     window.__MEIVA_APP_NOTIFY__ = true;
 
-    var sseOpen = false;
-    var seen = [];
-    var seenSet = Object.create(null);
-    var raised = Object.create(null);
-    var catchUpTimer = null;
+    var presented = new Map();
+    var latest = null;
+    var hasSnapshot = false;
+    var pollTimer = null;
+    var checkingClick = false;
 
     function invoke(command, args) {
       var target = cfg && typeof cfg.invoke === "function" ? cfg : window.__TAURI_INTERNALS__;
-      return target.invoke(command, args);
+      return Promise.resolve().then(function () {
+        return target.invoke(command, args);
+      });
     }
 
     function notify(mode, tag, title, body) {
@@ -39,263 +63,231 @@
       });
     }
 
-    // meiva:note
-    // The user is looking at an agent when the window is visible and focused and the console has
-    // that agent open (`?agent_id=` on the console route, the state the sidebar's reading marker
-    // follows). The server cannot know this, so the unread notification for that agent is
-    // dropped here; the cursor advance the console sends while it is open retracts it anyway.
-    // meiva:link ui/app/docs/notifications.md
-    function isViewing(agentId) {
-      if (document.visibilityState !== "visible" || !document.hasFocus()) return false;
-      var open = new URLSearchParams(window.location.search).get("agent_id");
-      return open !== null && open === String(agentId);
+    function isObject(value) {
+      return typeof value === "object" && value !== null && !Array.isArray(value);
     }
 
     // meiva:note
-    // One batch of new events (one live event, or the whole catch-up gap) folded to the final
-    // state of each `tag`, as the operations to run, in the order the tags last changed. Only the
-    // final event of a tag matters: a gap of alert, replace, replace is one alert carrying the
-    // newest content, and alert, retract shows nothing but still sends the retract, so a
-    // notification raised before the webview restarted is taken down. A replace is silent only
-    // when this session already raised the tag; otherwise it alerts once, because the user has
-    // never been told about it.
+    // The snapshot is a wire boundary: a malformed response is ignored rather than half-applied,
+    // so a bad frame never invents, replaces or retracts notifications.
     // meiva:link ui/app/docs/notifications.md
-    function foldEvents(events) {
-      var finalByTag = Object.create(null);
-      var order = [];
-      events.forEach(function (event) {
-        order = order.filter(function (tag) {
-          return tag !== event.tag;
-        });
-        order.push(event.tag);
-        finalByTag[event.tag] = event;
-      });
-      var ops = [];
-      order.forEach(function (tag) {
-        var event = finalByTag[tag];
-        if (event.action === "retract") {
-          ops.push({ mode: "retract", tag: tag, event: event });
-          return;
-        }
-        if (event.category === UNREAD_CATEGORY && isViewing(event.agent_id)) return;
-        var silent = event.action === "replace" && raised[tag] === true;
-        ops.push({ mode: silent ? "replace" : "alert", tag: tag, event: event });
-      });
-      return ops;
-    }
-
-    function present(events) {
-      foldEvents(events).forEach(function (op) {
-        var event = op.event;
-        if (op.mode === "retract") {
-          delete raised[op.tag];
-          notify("retract", op.tag, "", "");
-          return;
-        }
-        if (typeof event.subject !== "string" || !event.subject) return;
-        raised[op.tag] = true;
-        notify(op.mode, op.tag, event.subject, typeof event.body === "string" ? event.body : "");
-        rememberTarget(event.href);
-      });
-    }
-
-    // meiva:note
-    // A legal tap target is one same-origin PATH the delivery named (`href`, e.g.
-    // `/?agent_id=7`). Everything else — a scheme, a protocol-relative
-    // `//host`, a backslash the URL parser folds into a slash — would take the
-    // webview off the console, and the value comes off the wire.
-    // meiva:link ui/app/docs/notifications.md
-    function legalTarget(href) {
-      return (
-        typeof href === "string" &&
-        href.length > 1 &&
-        href.charAt(0) === "/" &&
-        href.charAt(1) !== "/" &&
-        href.indexOf("\\") === -1 &&
-        !/\s/.test(href)
-      );
-    }
-
-    function rememberTarget(href) {
-      if (!legalTarget(href)) return;
-      try {
-        window.localStorage.setItem(TARGET_KEY, href);
-      } catch (error) {
-        console.error("[meiva-app] notification target not persisted", error);
+    function parseNotification(raw) {
+      if (!isObject(raw)) return null;
+      var keys = Object.keys(raw);
+      for (var index = 0; index < keys.length; index += 1) {
+        if (!NOTIFICATION_KEYS[keys[index]]) return null;
       }
-    }
-
-    function loadTarget() {
-      try {
-        var stored = window.localStorage.getItem(TARGET_KEY);
-        return legalTarget(stored) ? stored : null;
-      } catch (error) {
+      if (typeof raw.tag !== "string" || raw.tag.length < 1 || raw.tag.length > 128) return null;
+      if (raw.kind !== "question" && raw.kind !== "unread") return null;
+      if (typeof raw.agent !== "string" || !UUID_PATTERN.test(raw.agent)) return null;
+      if (raw.alias !== null) {
+        if (
+          typeof raw.alias !== "number" ||
+          !Number.isSafeInteger(raw.alias) ||
+          raw.alias <= 0
+        ) {
+          return null;
+        }
+      }
+      if (
+        typeof raw.subject !== "string" ||
+        raw.subject.length < 1 ||
+        raw.subject.length > 1024
+      ) {
         return null;
       }
+      if (
+        raw.body !== null &&
+        (typeof raw.body !== "string" || raw.body.length > 1024)
+      ) {
+        return null;
+      }
+      return {
+        tag: raw.tag,
+        kind: raw.kind,
+        agent: raw.agent,
+        alias: raw.alias,
+        subject: raw.subject,
+        body: raw.body,
+      };
     }
 
-    function consumeDeeplink() {
-      if (!sseOpen || !cfg.entryUrl) return;
-      var target;
-      try {
-        // meiva:note
-        // The agent page the newest delivery named; the console root otherwise, so an
-        // install whose first tap precedes any delivery still lands on the console.
-        // meiva:link ui/app/docs/notifications.md
-        target = new URL(loadTarget() || "/", cfg.entryUrl);
-        if (target.origin !== new URL(cfg.entryUrl).origin) return;
-      } catch (error) {
-        console.error("[meiva-app] could not resolve the notification deep link", error);
-        return;
+    function parseSnapshot(raw) {
+      if (!isObject(raw)) return null;
+      var keys = Object.keys(raw);
+      if (keys.length !== 1 || keys[0] !== "notifications") return null;
+      if (!Array.isArray(raw.notifications)) return null;
+      var notifications = [];
+      var seen = Object.create(null);
+      var previousTag = null;
+      for (var index = 0; index < raw.notifications.length; index += 1) {
+        var notification = parseNotification(raw.notifications[index]);
+        if (!notification || seen[notification.tag]) return null;
+        if (previousTag !== null && notification.tag < previousTag) return null;
+        previousTag = notification.tag;
+        seen[notification.tag] = true;
+        notifications.push(notification);
       }
+      return notifications;
+    }
+
+    // meiva:note
+    // The browser knows which agent the user is looking at: the window must be visible and
+    // focused and the console URL must carry exactly one valid `agent_id`, matching either the
+    // notification's alias or its canonical agent UUID. Questions are never suppressed.
+    // meiva:link ui/app/docs/notifications.md
+    function openAgentAddress() {
+      if (document.visibilityState !== "visible") return null;
+      if (typeof document.hasFocus !== "function" || !document.hasFocus()) return null;
+      var values = new URLSearchParams(window.location.search).getAll("agent_id");
+      if (values.length !== 1) return null;
+      var address = values[0];
+      if (UUID_PATTERN.test(address)) return address;
+      if (!/^[1-9][0-9]*$/.test(address)) return null;
+      var alias = Number(address);
+      return Number.isSafeInteger(alias) && String(alias) === address ? address : null;
+    }
+
+    function isViewing(notification) {
+      var open = openAgentAddress();
+      if (open === null) return false;
+      if (open === notification.agent) return true;
+      return notification.alias !== null && open === String(notification.alias);
+    }
+
+    function reconcile(notifications) {
+      var current = new Map();
+      notifications.forEach(function (notification) {
+        current.set(notification.tag, notification);
+      });
+
+      var retractions = [];
+      presented.forEach(function (_shown, tag) {
+        var next = current.get(tag);
+        if (!next || (next.kind === "unread" && isViewing(next))) {
+          retractions.push(tag);
+        }
+      });
+      retractions.forEach(function (tag) {
+        presented.delete(tag);
+        notify("retract", tag, "", "");
+      });
+
+      notifications.forEach(function (notification) {
+        if (notification.kind === "unread" && isViewing(notification)) return;
+        var shown = presented.get(notification.tag);
+        var body = notification.body === null ? "" : notification.body;
+        presented.set(notification.tag, notification);
+        if (!shown) {
+          notify("alert", notification.tag, notification.subject, body);
+        } else if (shown.subject !== notification.subject || shown.body !== notification.body) {
+          notify("replace", notification.tag, notification.subject, body);
+        }
+      });
+    }
+
+    function reconcileLatest() {
+      if (hasSnapshot && latest !== null) reconcile(latest);
+    }
+
+    // meiva:note
+    // Next.js navigation uses history.pushState/replaceState without emitting popstate. Wrapping
+    // those two methods re-evaluates the last snapshot immediately when the open agent changes;
+    // the poll tick and popstate/hashchange listeners cover the other URL transitions.
+    // meiva:link ui/app/docs/notifications.md
+    function watchHistory() {
+      if (!window.history || typeof window.history.pushState !== "function") return;
+      function wrap(original) {
+        return function () {
+          var result = original.apply(this, arguments);
+          reconcileLatest();
+          return result;
+        };
+      }
+      if (typeof window.history.replaceState === "function") {
+        window.history.replaceState = wrap(window.history.replaceState);
+      }
+      window.history.pushState = wrap(window.history.pushState);
+    }
+
+    // meiva:note
+    // Consume the native click mailbox once a snapshot is available. The payload names the tapped
+    // notification's tag and agent; the agent opens even when the tag has already left the
+    // snapshot, so a tap on a stale notification still reaches the right conversation.
+    // meiva:link ui/app/docs/notifications.md
+    function consumePendingClick() {
+      if (!hasSnapshot || checkingClick) return;
+      checkingClick = true;
       invoke("app_take_pending_click")
         .then(function (pending) {
-          if (!pending) return;
-          window.location.href = target.href;
+          checkingClick = false;
+          if (!isObject(pending)) return;
+          var keys = Object.keys(pending);
+          if (keys.length !== 2 || keys.indexOf("tag") === -1 || keys.indexOf("agent") === -1) {
+            return;
+          }
+          if (typeof pending.tag !== "string" || pending.tag.length < 1 || pending.tag.length > 128) {
+            return;
+          }
+          if (typeof pending.agent !== "string" || !UUID_PATTERN.test(pending.agent)) return;
+          window.location.href = "/?agent_id=" + encodeURIComponent(pending.agent);
         })
         .catch(function (error) {
+          checkingClick = false;
           console.error("[meiva-app] notification click check failed", error);
         });
     }
 
-    function loadCursor() {
-      try {
-        var stored = window.localStorage.getItem(CURSOR_KEY);
-        var value = stored === null ? 0 : parseInt(stored, 10);
-        return isNaN(value) || value < 0 ? 0 : value;
-      } catch (error) {
-        return 0;
-      }
-    }
-
-    function saveCursor(id) {
-      if (typeof id !== "number" || id <= loadCursor()) return;
-      try {
-        window.localStorage.setItem(CURSOR_KEY, String(id));
-      } catch (error) {
-        console.error("[meiva-app] notification cursor not persisted", error);
-      }
-    }
-
-    function remember(id) {
-      if (seenSet[id]) return false;
-      seenSet[id] = true;
-      seen.push(id);
-      if (seen.length > SEEN_LIMIT) delete seenSet[seen.shift()];
-      return true;
-    }
-
-    // meiva:note
-    // A live event is shown at once but does NOT move the cursor: an event proves
-    // that its own delivery exists, not that nothing before it was missed. Events
-    // can arrive out of order, and an earlier delivery can have been published
-    // while this webview was away. The delivery log is the only authority for the
-    // cursor, so a live event asks for a catch-up and that read moves it.
-    // meiva:link ui/app/docs/notifications.md
-    function onNotification(event) {
-      if (typeof event.notification_id !== "number" || !event.tag) return;
-      // meiva:note
-      // `present` remembers where a delivery points BEFORE the user can tap it: the tap is
-      // consumed by the native side, which then only asks the bridge for a target.
-      // meiva:link ui/app/docs/notifications.md
-      if (remember(event.notification_id)) present([event]);
-      scheduleCatchUp();
-    }
-
-    function scheduleCatchUp() {
-      if (catchUpTimer !== null) return;
-      catchUpTimer = window.setTimeout(function () {
-        catchUpTimer = null;
-        catchUp();
-      }, CATCHUP_DEBOUNCE_MS);
-    }
-
-    // meiva:note
-    // The live event rides Redis, so a webview that was offline missed it with no
-    // second chance. The cursor closes that gap: it is persisted across launches
-    // and a reconnect asks the gateway for the deliveries after it. It advances
-    // only over rows this webview actually read, so a delivery committed between
-    // the read and the next look is never skipped: `latest_id` is the table's
-    // newest id, not a claim about what was processed, and advancing to it here
-    // would jump the cursor over rows the client never saw. A first run (no
-    // cursor yet) is the one deliberate exception: it adopts `latest_id` instead
-    // of replaying history at the user.
-    // meiva:link ui/app/docs/notifications.md
-    function catchUp() {
-      var after = loadCursor();
-      var url =
-        cfg.gatewayUrl +
-        "/api/notifications?after_id=" +
-        after +
-        "&limit=" +
-        CATCHUP_LIMIT;
-      fetch(url, { credentials: "include" })
+    function poll() {
+      pollTimer = null;
+      reconcileLatest();
+      fetch(endpoint, {
+        method: "GET",
+        headers: (function () {
+          var headers = {};
+          headers[BROWSER_ORIGIN_HEADER] = pageOrigin;
+          return headers;
+        })(),
+        credentials: "include",
+        cache: "no-store",
+      })
         .then(function (response) {
-          return response.ok ? response.json() : null;
+          if (!response.ok) {
+            throw new Error("notification snapshot request failed with " + response.status);
+          }
+          return response.json();
         })
         .then(function (payload) {
-          if (!payload) return;
-          if (after === 0) {
-            saveCursor(payload.latest_id);
-            return;
-          }
-          var rows = payload.notifications || [];
-          var fresh = [];
-          rows.forEach(function (item) {
-            if (typeof item.id !== "number" || !item.tag || !remember(item.id)) return;
-            fresh.push(item);
-          });
-          present(fresh);
-          if (rows.length) saveCursor(rows[rows.length - 1].id);
+          var notifications = parseSnapshot(payload);
+          if (!notifications) throw new Error("invalid notification snapshot");
+          latest = notifications;
+          var first = !hasSnapshot;
+          hasSnapshot = true;
+          reconcile(latest);
+          if (first) consumePendingClick();
         })
         .catch(function (error) {
-          console.error("[meiva-app] notification catch-up failed", error);
+          console.error("[meiva-app] notification snapshot poll failed", error);
+        })
+        .then(function () {
+          pollTimer = window.setTimeout(poll, POLL_MS);
         });
     }
 
-    function onEvent(event) {
-      if (!event || typeof event !== "object") return;
-      if (event.role === "notification") onNotification(event);
-    }
-
-    function connect() {
-      var source = new EventSource(cfg.gatewayUrl + "/api/system", { withCredentials: true });
-      source.onopen = function () {
-        sseOpen = true;
-        consumeDeeplink();
-        catchUp();
-      };
-      source.onmessage = function (message) {
-        var parsed;
-        try {
-          parsed = JSON.parse(message.data);
-        } catch (err) {
-          return;
-        }
-        // meiva:note
-        // `/api/system` sends one event per frame; tolerating the batched array
-        // shape of the sibling `/api/system/all` stream costs one line.
-        if (Array.isArray(parsed)) parsed.forEach(onEvent);
-        else onEvent(parsed);
-      };
-      source.onerror = function () {
-        sseOpen = false;
-        // meiva:note
-        // EventSource retries a dropped connection itself; only a CLOSED socket is
-        // a dead end that needs a fresh one.
-        if (source.readyState !== EventSource.CLOSED) return;
-        source.close();
-        window.setTimeout(connect, 5000);
-      };
-    }
-
-    connect();
-    window.addEventListener("focus", consumeDeeplink);
-    document.addEventListener("visibilitychange", function () {
-      if (document.hidden) return;
-      consumeDeeplink();
-      catchUp();
+    window.addEventListener("focus", function () {
+      reconcileLatest();
+      consumePendingClick();
     });
+    window.addEventListener("blur", reconcileLatest);
+    document.addEventListener("visibilitychange", function () {
+      reconcileLatest();
+      if (document.visibilityState === "visible") consumePendingClick();
+    });
+    window.addEventListener("popstate", reconcileLatest);
+    window.addEventListener("hashchange", reconcileLatest);
+
+    watchHistory();
+    poll();
     return true;
   }
 

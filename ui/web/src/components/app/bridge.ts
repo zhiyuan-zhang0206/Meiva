@@ -20,7 +20,6 @@ export interface HostShellPayload {
   readonly entryUrl?: string | null;
   readonly gatewayUrl?: string | null;
   readonly autoLogin?: boolean;
-  readonly notifications?: boolean;
   readonly invoke?: (command: string, args?: unknown) => Promise<unknown>;
   readonly update?: AppUpdatePrompt | null;
 }

@@ -2,8 +2,8 @@
 //!
 //! The app renders no product UI of its own: it loads the cluster's console
 //! over the network and adds only what a browser tab cannot give it — tray
-//! residency and auto-login on desktop, Keystore-backed auto-login and local
-//! notifications on Android, and an update path on both. Everything the user
+//! residency and auto-login on desktop, Keystore-backed auto-login and native
+//! notifications on Android and macOS, and an update path on both. Everything the user
 //! actually looks at is served by `ui/web` behind the gate.
 
 #[cfg(target_os = "android")]

@@ -97,14 +97,6 @@
   invoke("app_check_update")
     .then(function (check) {
       if (!check || check.status !== "available") return;
-      if (cfg.notifications) {
-        invoke("app_notify", {
-          title: label(check),
-          body: "Tap Update in the app to install it.",
-        }).catch(function (error) {
-          console.error("[meiva-app] update notification failed", error);
-        });
-      }
       publishUpdate(check);
     })
     .catch(function (error) {

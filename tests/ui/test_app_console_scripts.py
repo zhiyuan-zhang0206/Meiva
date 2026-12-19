@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
+from typing import cast
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SCRIPTS = _REPO_ROOT / "ui" / "app" / "src-tauri" / "scripts"
@@ -172,12 +174,26 @@ def test_no_injected_script_opens_the_app_settings_page() -> None:
 
 
 def test_the_console_gets_only_the_declared_platform_scripts() -> None:
-    injected = [
-        line.split("scripts/", 1)[1].split('"', 1)[0]
-        for line in _WINDOW_RS.read_text(encoding="utf-8").splitlines()
-        if "initialization_script(include_str!" in line
-    ]
+    source = _WINDOW_RS.read_text(encoding="utf-8")
+    injected = re.findall(
+        r'initialization_script\(include_str!\("\.\./scripts/([^"]+)"\)\)', source
+    )
     assert injected == ["nav-guard.js", "macos-titlebar.js", "notify-bridge.js", "update-check.js"]
+
+    platform_blocks = {
+        'target_os = "macos"': ["macos-titlebar.js"],
+        'any(target_os = "macos", target_os = "android")': ["notify-bridge.js"],
+        'target_os = "android"': ["update-check.js"],
+    }
+    for cfg, expected in platform_blocks.items():
+        match = re.search(
+            r"#\[cfg\(" + re.escape(cfg) + r"\)\]\s*\{([^{}]*)\}",
+            source,
+            re.S,
+        )
+        assert match is not None, cfg
+        scripts = re.findall(r"scripts/([A-Za-z0-9._-]+\.js)", match.group(1))
+        assert scripts == expected, cfg
 
 
 def test_macos_titlebar_script_reconciles_overlay_resize_and_fullscreen() -> None:
@@ -187,7 +203,7 @@ def test_macos_titlebar_script_reconciles_overlay_resize_and_fullscreen() -> Non
         text=True,
         check=True,
     )
-    result = json.loads(proc.stdout)
+    result = cast(dict[str, object], json.loads(proc.stdout))
     assert result["callsBeforeAttach"] == 0
     assert result["attached"] == {
         "overlayAttr": True,

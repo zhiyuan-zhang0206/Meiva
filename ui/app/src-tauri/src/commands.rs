@@ -5,7 +5,6 @@
 //! app grants for the configured gate origin — see `window::grant_remote_ipc`.
 
 use serde::{Deserialize, Serialize};
-use tauri::Manager;
 use tauri::{AppHandle, Runtime, State};
 
 use crate::notify::NotifyMode;
@@ -23,7 +22,6 @@ pub struct AppConfig {
     pub gateway_url: Option<String>,
     /// True only when this platform has a usable native-login access token.
     pub auto_login: bool,
-    pub notifications: bool,
 }
 
 /// Where the user is sent when the in-app update path cannot run. The release
@@ -53,7 +51,6 @@ impl AppConfig {
                     false
                 }
             },
-            notifications: settings.notifications,
         }
     }
 }
@@ -96,7 +93,6 @@ pub struct SettingsPatch {
     /// Android only: optional first-login access token; never persisted here.
     pub access_token: Option<String>,
     pub auto_login: Option<bool>,
-    pub notifications: Option<bool>,
 }
 
 #[tauri::command]
@@ -160,9 +156,6 @@ pub async fn app_save_settings(
     if let Some(value) = patch.auto_login {
         settings.auto_login = value;
     }
-    if let Some(value) = patch.notifications {
-        settings.notifications = value;
-    }
     state.update(settings)?;
     #[cfg(target_os = "android")]
     {
@@ -184,13 +177,6 @@ pub async fn app_save_settings(
                 state.skip_next_android_autologin();
             }
         }
-        if patch.notifications == Some(true) {
-            crate::android::request_notification_permission_async(app.clone()).await;
-        }
-    }
-    #[cfg(not(target_os = "android"))]
-    if patch.notifications == Some(true) {
-        crate::desktop::request_notification_permission(&app);
     }
     let handle = app.clone();
     // Deferring lets the invoke response flush before the window changes.
@@ -225,27 +211,26 @@ pub fn app_open_settings(app: AppHandle) {
     window::open_settings(&app);
 }
 
-/// Render one delivered notification event: raise it, silently replace the content of the one
-/// already shown under the same `tag`, or retract it. The decision to deliver was already made
-/// by the gateway's notification spine; this only renders it with the platform's own
-/// notification surface (see `desktop.rs` and `android.rs` for what each platform can do).
+/// Render one notification snapshot entry: raise it, silently replace the content of the one
+/// already shown under the same `tag`, or retract it. The host derives the snapshot from agent
+/// state; this only renders it with the platform's own notification surface (see `desktop.rs`
+/// and `android.rs` for what each platform can do).
 #[tauri::command]
 pub async fn app_notify(
     app: AppHandle,
-    state: State<'_, AppState>,
     mode: NotifyMode,
     tag: String,
     title: String,
     body: String,
 ) -> Result<(), String> {
-    if !state.settings().notifications || tag.trim().is_empty() {
-        return Ok(());
+    if tag.trim().is_empty() {
+        return Err("notification tag must not be empty".to_string());
     }
     if mode != NotifyMode::Retract && title.trim().is_empty() {
-        return Ok(());
+        return Err("notification title must not be empty".to_string());
     }
-    let title = title.chars().take(120).collect::<String>();
-    let body = body.chars().take(500).collect::<String>();
+    let title = crate::notify::bound_text(&title, crate::notify::MAX_TITLE_CHARS);
+    let body = crate::notify::bound_text(&body, crate::notify::MAX_BODY_CHARS);
     #[cfg(target_os = "android")]
     crate::android::show_notification(app, mode, &tag, title, body).await;
     #[cfg(not(target_os = "android"))]
@@ -256,9 +241,6 @@ pub async fn app_notify(
 /// Consume an Android or macOS notification tap once the authenticated console is ready.
 #[tauri::command]
 pub async fn app_take_pending_click(app: AppHandle) -> bool {
-    if !app.state::<AppState>().settings().notifications {
-        return false;
-    }
     #[cfg(target_os = "android")]
     {
         crate::android::take_pending_click(&app)

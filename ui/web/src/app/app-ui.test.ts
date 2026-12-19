@@ -19,7 +19,6 @@ function loadPage() {
         entryUrl: "",
         platform: "android" as const,
         gatewayUrl: "",
-        notifications: false,
       }),
   };
   window.document.write(html);
@@ -37,6 +36,7 @@ describe("app-ui + autofill", () => {
     expect(doc.getElementById("setup-submit")!.textContent).toBe("Connect");
     expect(doc.getElementById("secret-visibility")!.textContent).toBe("Show");
     expect(doc.querySelector("#connecting-steps li")!.textContent).toBe("Probe the console");
+    expect(doc.getElementById("notifications")).toBeNull();
   });
 
   it("form carries standard autofill semantics", () => {

@@ -8,7 +8,16 @@
 
 use serde::Deserialize;
 
-/// The three things a client does with a delivery.
+/// Native notification limits, matching the wire contract's `subject` and `body` bounds.
+pub const MAX_TITLE_CHARS: usize = 1024;
+pub const MAX_BODY_CHARS: usize = 1024;
+
+/// Keep a notification text within its contract length without breaking UTF-8.
+pub fn bound_text(value: &str, max_chars: usize) -> String {
+    value.chars().take(max_chars).collect()
+}
+
+/// The three native operations for a notification snapshot entry.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum NotifyMode {
@@ -177,5 +186,48 @@ mod tests {
         assert!(mac_needs_delivered(NotifyMode::Replace));
         assert!(!mac_needs_delivered(NotifyMode::Alert));
         assert!(!mac_needs_delivered(NotifyMode::Retract));
+    }
+
+    #[derive(Deserialize)]
+    struct NativeNotificationCall {
+        mode: NotifyMode,
+        tag: String,
+        title: String,
+        body: String,
+    }
+
+    #[test]
+    fn the_native_call_args_keep_the_contract_text_unchanged() {
+        let long_title = "q".repeat(1000);
+        let calls_json = format!(
+            r#"[{{"mode":"alert","tag":"question:0193f0c0-0000-7000-8000-00000000000a:1","title":"{long_title}","body":"Agent"}},
+                 {{"mode":"replace","tag":"unread:0193f0c0-0000-7000-8000-00000000000a","title":"Agent","body":"Newest"}},
+                 {{"mode":"retract","tag":"unread:0193f0c0-0000-7000-8000-00000000000a","title":"","body":""}}]"#
+        );
+        let calls: Vec<NativeNotificationCall> = serde_json::from_str(&calls_json).unwrap();
+        assert_eq!(calls[0].mode, NotifyMode::Alert);
+        assert_eq!(
+            calls[0].tag,
+            "question:0193f0c0-0000-7000-8000-00000000000a:1"
+        );
+        assert_eq!(calls[0].title.chars().count(), 1000);
+        assert_eq!(calls[0].body, "Agent");
+        assert_eq!(calls[1].mode, NotifyMode::Replace);
+        assert_eq!(calls[1].tag, "unread:0193f0c0-0000-7000-8000-00000000000a");
+        assert_eq!(calls[1].title, "Agent");
+        assert_eq!(calls[1].body, "Newest");
+        assert_eq!(calls[2].mode, NotifyMode::Retract);
+        assert_eq!(calls[2].tag, calls[1].tag);
+        assert_eq!(calls[2].title, "");
+        assert_eq!(calls[2].body, "");
+        assert!(serde_json::from_str::<NotifyMode>(r#""unknown""#).is_err());
+    }
+
+    #[test]
+    fn notification_text_is_bounded_by_code_point() {
+        let value = "é".repeat(MAX_TITLE_CHARS + 10);
+        let bounded = bound_text(&value, MAX_TITLE_CHARS);
+        assert_eq!(bounded.chars().count(), MAX_TITLE_CHARS);
+        assert_eq!(bound_text("short", MAX_BODY_CHARS), "short");
     }
 }

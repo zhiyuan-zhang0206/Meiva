@@ -11,9 +11,10 @@
 //! Objective-C exception, so [`is_available`] gates every call and the caller falls back to the
 //! plugin there.
 
+use std::collections::HashMap;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -33,6 +34,24 @@ use crate::notify::{decide_mac, mac_needs_delivered, MacOp, NotifyMode};
 /// Set by a tap on a notification, consumed by `app_take_pending_click`.
 static PENDING_CLICK: AtomicBool = AtomicBool::new(false);
 static APP: OnceLock<AppHandle> = OnceLock::new();
+static OPERATIONS: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+
+fn operations() -> MutexGuard<'static, HashMap<String, u64>> {
+    OPERATIONS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Serialize notification operations for one tag: the latest operation wins, and an earlier
+/// asynchronous replace that resolves after a newer operation is skipped instead of posting
+/// stale content over it.
+fn next_generation(tag: &str) -> u64 {
+    let mut operations = operations();
+    let next = operations.entry(tag.to_owned()).or_insert(0);
+    *next += 1;
+    *next
+}
 
 /// Whether this process can use the notification centre: it is the main executable of a `.app`
 /// bundle that has a bundle identifier.
@@ -136,17 +155,28 @@ pub fn apply(mode: NotifyMode, tag: &str, title: String, body: String) {
     if mac_needs_delivered(mode) {
         // Only a replace needs to know what is still shown; the answer arrives asynchronously.
         let tag = tag.to_owned();
+        let generation = next_generation(&tag);
         let handler = RcBlock::new(move |shown: NonNull<NSArray<UNNotification>>| {
             let delivered: Vec<String> = unsafe { shown.as_ref() }
                 .iter()
                 .map(|n| n.request().identifier().to_string())
                 .collect();
-            run(decide_mac(mode, &tag, &delivered), &title, &body);
+            let op = decide_mac(mode, &tag, &delivered);
+            let operations = operations();
+            if operations.get(&tag).copied() == Some(generation) {
+                run(op, &title, &body);
+            } else {
+                log::debug!("replace skipped: a newer notification operation superseded it");
+            }
         });
         UNUserNotificationCenter::currentNotificationCenter()
             .getDeliveredNotificationsWithCompletionHandler(&handler);
     } else {
-        run(decide_mac(mode, tag, &[]), &title, &body);
+        let generation = next_generation(tag);
+        let operations = operations();
+        if operations.get(tag).copied() == Some(generation) {
+            run(decide_mac(mode, tag, &[]), &title, &body);
+        }
     }
 }
 

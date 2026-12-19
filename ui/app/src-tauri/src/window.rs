@@ -173,11 +173,14 @@ fn build(app: &AppHandle, target: WebviewUrl) -> tauri::Result<WebviewWindow> {
             .initialization_script(include_str!("../scripts/macos-titlebar.js"));
     }
 
+    #[cfg(any(target_os = "macos", target_os = "android"))]
+    {
+        builder = builder.initialization_script(include_str!("../scripts/notify-bridge.js"));
+    }
+
     #[cfg(target_os = "android")]
     {
-        builder = builder
-            .initialization_script(include_str!("../scripts/notify-bridge.js"))
-            .initialization_script(include_str!("../scripts/update-check.js"));
+        builder = builder.initialization_script(include_str!("../scripts/update-check.js"));
     }
 
     let window = builder.build()?;
@@ -240,8 +243,8 @@ fn prelude(app: &AppHandle) -> String {
 /// The gate address is user configuration, so this capability cannot be a
 /// static file; it is added at runtime for the origin actually loaded. The
 /// grant is narrow on purpose: the console can open external links, settings,
-/// and Android notifications, but it cannot read local credentials or persist
-/// a new server address.
+/// and render native notifications, but it cannot read local credentials or
+/// persist a new server address.
 fn grant_remote_ipc(app: &AppHandle, entry: &Url) {
     use tauri::ipc::CapabilityBuilder;
 

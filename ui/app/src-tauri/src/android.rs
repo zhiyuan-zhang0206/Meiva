@@ -1,8 +1,7 @@
 //! Android specifics: native plugins and notification permission.
 //!
-//! Notifications on Android are raised only when an actual agent notification
-//! event arrives (or is caught up on resume/reconnect), never as a permanent
-//! foreground-service status bar item.
+//! Notifications on Android are raised only while the webview polls the host's
+//! notification snapshot, never as a permanent foreground-service status bar item.
 
 use tauri::plugin::{Builder as PluginBuilder, PluginHandle, TauriPlugin};
 use tauri::{AppHandle, Manager, Runtime};
@@ -289,17 +288,17 @@ pub async fn show_notification<R: Runtime>(
     }
 }
 
-/// Startup wiring: restore the persisted notification permission choice. Fresh
-/// installs default it off, so onboarding happens first.
+/// Startup wiring: load the cached credential and request notification permission.
+///
+/// Notifications are always on; the operating system's permission is the only
+/// consent gate, so the request runs on every launch and the system remembers
+/// the answer.
 pub fn setup<R: Runtime>(app: &AppHandle<R>) {
-    let settings = app.state::<crate::state::AppState>().settings();
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         // Prime the cache asynchronously. Window startup uses the same loader
         // before it attempts auto-login, so no main-thread JNI call is needed.
         let _ = load_stored_secret(&handle).await;
-        if settings.notifications {
-            request_notification_permission_async(handle.clone()).await;
-        }
+        request_notification_permission_async(handle.clone()).await;
     });
 }
