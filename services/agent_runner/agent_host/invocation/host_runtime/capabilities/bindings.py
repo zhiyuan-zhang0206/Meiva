@@ -78,18 +78,32 @@ class ScheduleProcessCaller:
 
 type SdkCaller = AgentCaller | ScheduleProcessCaller
 type _SdkOutcome = HostSDKResult | HostSDKRefusal
-type _SdkCall = Callable[[HostCapabilityService, SdkCaller, HostSDKRequest], Awaitable[_SdkOutcome]]
 
 
 @dataclass(frozen=True, slots=True)
-class SdkBinding:
+class AgentSdkBinding:
     request: type[BaseModel]
     grant: Callable[[HostSDKRequest], str | None]
-    call: _SdkCall
-    principal: Literal["agent", "schedule_process"] = "agent"
+    call: Callable[[HostCapabilityService, AgentCaller, HostSDKRequest], Awaitable[_SdkOutcome]]
     recheck_active: bool = False
     grant_before_service: bool = False
     unavailable: Literal["unavailable", "cluster_unavailable"] = "unavailable"
+    principal: Literal["agent"] = "agent"
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleSdkBinding:
+    request: type[BaseModel]
+    grant: Callable[[HostSDKRequest], str | None]
+    call: Callable[
+        [HostCapabilityService, ScheduleProcessCaller, HostSDKRequest], Awaitable[_SdkOutcome]
+    ]
+    recheck_active: bool = False
+    unavailable: Literal["unavailable", "cluster_unavailable"] = "unavailable"
+    principal: Literal["schedule_process"] = "schedule_process"
+
+
+type SdkBinding = AgentSdkBinding | ScheduleSdkBinding
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,32 +156,56 @@ def _sdk_binding[Request: BaseModel](
     request: type[Request],
     *,
     grant: str | Callable[[Request], str | None] | None,
-    call: Callable[[HostCapabilityService, SdkCaller, Request], Awaitable[_SdkOutcome]],
-    principal: Literal["agent", "schedule_process"] = "agent",
+    call: Callable[[HostCapabilityService, AgentCaller, Request], Awaitable[_SdkOutcome]],
     recheck_active: bool = False,
     grant_before_service: bool = False,
     unavailable: Literal["unavailable", "cluster_unavailable"] = "unavailable",
-) -> SdkBinding:
+) -> AgentSdkBinding:
     def grant_for(raw: HostSDKRequest) -> str | None:
         if not isinstance(raw, request):
             raise TypeError(f"SDK request {type(raw).__name__} is not {request.__name__}")
         return grant(raw) if callable(grant) else grant
 
     async def dispatch(
-        service: HostCapabilityService, caller: SdkCaller, raw: HostSDKRequest
+        service: HostCapabilityService, caller: AgentCaller, raw: HostSDKRequest
     ) -> _SdkOutcome:
         if not isinstance(raw, request):
             raise TypeError(f"SDK request {type(raw).__name__} is not {request.__name__}")
         return await call(service, caller, raw)
 
-    return SdkBinding(
+    return AgentSdkBinding(
         request=request,
         grant=grant_for,
         call=dispatch,
-        principal=principal,
         recheck_active=recheck_active,
         grant_before_service=grant_before_service,
         unavailable=unavailable,
+    )
+
+
+def _schedule_sdk_binding[Request: BaseModel](
+    request: type[Request],
+    *,
+    call: Callable[[HostCapabilityService, ScheduleProcessCaller, Request], Awaitable[_SdkOutcome]],
+    recheck_active: bool = False,
+) -> ScheduleSdkBinding:
+    def grant_for(raw: HostSDKRequest) -> str | None:
+        if not isinstance(raw, request):
+            raise TypeError(f"SDK request {type(raw).__name__} is not {request.__name__}")
+        return None
+
+    async def dispatch(
+        service: HostCapabilityService, caller: ScheduleProcessCaller, raw: HostSDKRequest
+    ) -> _SdkOutcome:
+        if not isinstance(raw, request):
+            raise TypeError(f"SDK request {type(raw).__name__} is not {request.__name__}")
+        return await call(service, caller, raw)
+
+    return ScheduleSdkBinding(
+        request=request,
+        grant=grant_for,
+        call=dispatch,
+        recheck_active=recheck_active,
     )
 
 
@@ -190,20 +228,8 @@ def _mcp_binding[Query: BaseModel, Result: BaseModel](
     )
 
 
-def _agent(caller: SdkCaller) -> UUID:
-    if not isinstance(caller, AgentCaller):
-        raise TypeError("this capability requires an active caller agent")
-    return caller.agent
-
-
-def _schedule_process(caller: SdkCaller) -> ScheduleProcessCaller:
-    if not isinstance(caller, ScheduleProcessCaller):
-        raise TypeError("this capability requires a running schedule process")
-    return caller
-
-
 async def _directory_sdk(
-    service: HostCapabilityService, _caller: SdkCaller, request: ReadAgentDirectory
+    service: HostCapabilityService, _caller: AgentCaller, request: ReadAgentDirectory
 ) -> _SdkOutcome:
     query = AgentDirectoryQuery.model_validate(request, from_attributes=True)
     page = await service.list_agents(query)
@@ -217,10 +243,10 @@ async def _directory_mcp(
 
 
 async def _create_schedule_sdk(
-    service: HostCapabilityService, caller: SdkCaller, request: CreateSchedule
+    service: HostCapabilityService, caller: AgentCaller, request: CreateSchedule
 ) -> _SdkOutcome:
     try:
-        row = await service.create_schedule(schedule_spec(request), creator=_agent(caller))
+        row = await service.create_schedule(schedule_spec(request), creator=caller.agent)
     except LookupError:
         return HostSDKRefusal(reason="unknown_alias")
     return ScheduleWritten(row=sdk_schedule_row(row))
@@ -252,11 +278,11 @@ async def _create_schedule_mcp(
 
 
 async def _manage_schedule_sdk(
-    service: HostCapabilityService, caller: SdkCaller, request: ManageSchedule
+    service: HostCapabilityService, caller: AgentCaller, request: ManageSchedule
 ) -> _SdkOutcome:
     try:
         row = await service.manage_schedule(
-            request.schedule_id, request.operation, caller=_agent(caller)
+            request.schedule_id, request.operation, caller=caller.agent
         )
     except LookupError:
         return HostSDKRefusal(reason="schedule_not_found")
@@ -271,9 +297,9 @@ async def _manage_schedule_mcp(
 
 
 async def _list_schedules_sdk(
-    service: HostCapabilityService, caller: SdkCaller, _request: ReadScheduleDirectory
+    service: HostCapabilityService, caller: AgentCaller, _request: ReadScheduleDirectory
 ) -> _SdkOutcome:
-    rows = await service.list_schedules(_agent(caller))
+    rows = await service.list_schedules(caller.agent)
     return ScheduleDirectoryRead(rows=tuple(sdk_schedule_row(row) for row in rows))
 
 
@@ -287,10 +313,10 @@ async def _list_schedules_mcp(
 
 
 async def _get_schedule_sdk(
-    service: HostCapabilityService, caller: SdkCaller, request: ReadScheduleDetails
+    service: HostCapabilityService, caller: AgentCaller, request: ReadScheduleDetails
 ) -> _SdkOutcome:
     try:
-        row = await service.get_schedule(request.schedule_id, _agent(caller))
+        row = await service.get_schedule(request.schedule_id, caller.agent)
     except LookupError:
         return HostSDKRefusal(reason="schedule_not_found")
     return ScheduleDirectoryRead(rows=(sdk_schedule_row(row),))
@@ -304,7 +330,7 @@ async def _get_schedule_mcp(
 
 
 async def _search_memory_sdk(
-    service: HostCapabilityService, _caller: SdkCaller, request: SearchMemory
+    service: HostCapabilityService, _caller: AgentCaller, request: SearchMemory
 ) -> _SdkOutcome:
     rows = await service.memory_search(
         request.query,
@@ -331,32 +357,28 @@ async def _read_memory_mcp(
 
 
 async def _born_chain_sdk(
-    service: HostCapabilityService, caller: SdkCaller, _request: ReadBornChain
+    service: HostCapabilityService, caller: AgentCaller, _request: ReadBornChain
 ) -> _SdkOutcome:
-    return BornChainRead(ancestors=service.born_chain(_agent(caller)))
+    return BornChainRead(ancestors=service.born_chain(caller.agent))
 
 
 async def _reserve_schedule_sdk(
-    service: HostCapabilityService, caller: SdkCaller, request: ReserveScheduleCall
+    service: HostCapabilityService, caller: ScheduleProcessCaller, request: ReserveScheduleCall
 ) -> _SdkOutcome:
-    schedule_process = _schedule_process(caller)
     try:
-        ordinal = await service.reserve_schedule_call(
-            schedule_process.process, schedule_process.peer, request.target
-        )
+        ordinal = await service.reserve_schedule_call(caller.process, caller.peer, request.target)
     except LookupError:
         return HostSDKRefusal(reason="unknown_alias")
     return ReservedScheduleCall(ordinal=ordinal)
 
 
 async def _send_from_schedule_sdk(
-    service: HostCapabilityService, caller: SdkCaller, request: SendFromSchedule
+    service: HostCapabilityService, caller: ScheduleProcessCaller, request: SendFromSchedule
 ) -> _SdkOutcome:
-    schedule_process = _schedule_process(caller)
     try:
         accepted = await service.send_from_schedule(
-            schedule_process.process,
-            schedule_process.peer,
+            caller.process,
+            caller.peer,
             request.target,
             request.ordinal,
             request.content,
@@ -466,11 +488,9 @@ SCHEDULE_RESERVE = OperationBinding(
     description=(
         "Reserve the next call ordinal of a running schedule process for a numeric Agent alias."
     ),
-    sdk=_sdk_binding(
+    sdk=_schedule_sdk_binding(
         ReserveScheduleCall,
-        grant=None,
         call=_reserve_schedule_sdk,
-        principal="schedule_process",
     ),
 )
 
@@ -480,11 +500,9 @@ SCHEDULE_SEND = OperationBinding(
         "Send a message from a running schedule process to a numeric Agent alias using the call "
         "ordinal it reserved; a repeated ordinal and content delivers once."
     ),
-    sdk=_sdk_binding(
+    sdk=_schedule_sdk_binding(
         SendFromSchedule,
-        grant=None,
         call=_send_from_schedule_sdk,
-        principal="schedule_process",
         recheck_active=True,
     ),
 )

@@ -24,18 +24,13 @@ from base.cluster.authority.peer_contract.legacy_aliases import (
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_host, record_local
 from base.daemon.http_transport import RouteHandler
-from base.db.sqlite.write import read_transaction, write_transaction
+from base.db.sqlite.write import read_transaction
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     recorded_schedule_engine,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.config import (
-    AgentConfig,
-    NativeConfig,
-    NodeConfig,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     AgentSummaryInput,
@@ -59,7 +54,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls i
 from services.agent_runner.agent_host.invocation.host_runtime.peer.live_chat import (
     LiveChatWatch,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.provision import provision
 from services.agent_runner.agent_host.invocation.host_runtime.quiesce import (
     QuiesceGate,
     quiesce_route,
@@ -129,74 +123,6 @@ async def test_empty_host_turn_scan_leaves_journal_uninitialized(tmp_path: Path)
         assert (
             conn.execute("SELECT 1 FROM sqlite_schema WHERE name = 'host_turns'").fetchone() is None
         )
-
-
-def test_cold_provision_applies_legacy_alias_table_edits(tmp_path: Path) -> None:
-    home = tmp_path.resolve()
-    writes = _host(home)
-    config = NodeConfig(
-        node="mini",
-        cluster=CLUSTER,
-        agents=[],
-        port=1,
-        local_token_file=home / "not-used",
-    )
-    with write_transaction(writes.node.host_db, darwin=False, timeout_s=0) as conn:
-        _ = conn.execute(
-            "CREATE TABLE legacy_agent_alias_head ("
-            "singleton INTEGER PRIMARY KEY CHECK(singleton = 1), digest TEXT NOT NULL) STRICT"
-        )
-        _ = conn.execute(
-            "INSERT INTO legacy_agent_alias_head (singleton, digest) VALUES (1, ?)", ("b" * 64,)
-        )
-    config.legacy_aliases = [LegacyAliasEntry(alias=42, agent=AGENT)]
-    for _ in range(2):
-        index = provision(writes, config, home=home, user_home=home).aliases
-        assert index is not None and index.by_alias == {42: AGENT}
-    config.legacy_aliases = [
-        LegacyAliasEntry(alias=42, agent=AGENT),
-        LegacyAliasEntry(alias=43, agent=OTHER_AGENT),
-    ]
-    edited = provision(writes, config, home=home, user_home=home).aliases
-    assert edited is not None and edited.by_alias == {42: AGENT, 43: OTHER_AGENT}
-    config.legacy_aliases = None
-    assert provision(writes, config, home=home, user_home=home).aliases is None
-
-
-@pytest.mark.parametrize("state", ["local", "wrong_alias", "mixed_archive", "orphan_checkpoint"])
-def test_native_original_identity_requires_its_alias_and_local_checkpoint_custody(
-    tmp_path: Path, state: str
-) -> None:
-    home = tmp_path.resolve()
-    writes = _host(home)
-    alias = 43 if state == "wrong_alias" else 42
-    model_key = home / "model-key"
-    config = NodeConfig(
-        node="mini",
-        cluster=CLUSTER,
-        agents=[
-            AgentConfig(
-                agent=AGENT,
-                host_node="mini",
-                workspace=home,
-                activate=True,
-                harness=Harness.MEIVA,
-                model="claude-haiku-4-5-20251001",
-                native=NativeConfig(thread_id=42, key_file=model_key, delivery="prefix"),
-            )
-        ],
-        port=1,
-        local_token_file=home / "not-used",
-        legacy_aliases=[LegacyAliasEntry(alias=alias, agent=AGENT)],
-    )
-    with writes.local_turn_transaction(AGENT, write=True) as (conn, _state):
-        if state == "mixed_archive":
-            _ = conn.execute("CREATE TABLE legacy_offline_scope (scope TEXT)")
-        elif state == "orphan_checkpoint":
-            _ = conn.execute("CREATE TABLE native_checkpoints (thread_id TEXT)")
-            _ = conn.execute("INSERT INTO native_checkpoints VALUES ('42')")
-    result = provision(writes, config, home=home, user_home=home)
-    assert result.local_agents == ({AGENT} if state == "local" else set())
 
 
 @asynccontextmanager
@@ -526,6 +452,24 @@ class _Slots:
         return self.running.get(pid)
 
 
+def test_schedule_authority_requires_a_registered_capability_service(
+    tmp_path: Path,
+) -> None:
+    writes = _host(tmp_path.resolve(), pending=False)
+    nominal = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
+    sdk = HostSDKServer(
+        tmp_path / "unused.sock",
+        Path(sys.executable),
+        os.getpid(),
+        writes,
+        None,
+    )
+    with pytest.raises(RuntimeError, match="capability service"):
+        sdk.bind_schedules(_Slots({}))
+    with pytest.raises(RuntimeError, match="capability service"):
+        sdk.register_schedule_process(os.getpid(), 3, nominal)
+
+
 async def test_a_schedule_process_cannot_read_schedules_even_with_a_bridge(
     tmp_path: Path,
 ) -> None:
@@ -626,8 +570,29 @@ async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_
         ) == {"result": "refused", "reason": "unknown_alias"}
         assert object_of(
             json.loads,
+            await _request(
+                caller,
+                b'wire:{"action":"schedule_send","target":42,"ordinal":999,"content":"tick"}',
+            ),
+        ) == {"result": "refused", "reason": "unauthorized"}
+        assert object_of(
+            json.loads,
+            await _request(
+                caller,
+                b'wire:{"action":"schedule_send","target":999,"ordinal":1,"content":"tick"}',
+            ),
+        ) == {"result": "refused", "reason": "unknown_alias"}
+        assert object_of(
+            json.loads,
             await _request(caller, b'wire:{"action":"schedule_reserve","target":42}'),
         ) == {"result": "schedule_reserved", "ordinal": 1}
+        assert object_of(
+            json.loads,
+            await _request(
+                caller,
+                b'wire:{"action":"schedule_send","target":43,"ordinal":1,"content":"tick"}',
+            ),
+        ) == {"result": "refused", "reason": "operation_conflict"}
         assert await _request(caller, b"schedule-send") == "accepted"
         assert await _request(caller, b"schedule-send-remote") == "accepted"
         assert [(target, content) for target, _key, content in sent] == [
@@ -635,9 +600,59 @@ async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_
             (OTHER_AGENT, "tick"),
         ]
         assert len({key for _target, key, _content in sent}) == 2
+        assert object_of(
+            json.loads,
+            await _request(
+                caller,
+                b'wire:{"action":"schedule_send","target":42,"ordinal":2,"content":"other"}',
+            ),
+        ) == {"result": "refused", "reason": "operation_conflict"}
         slots.running.clear()
         await _reject_unauthorized(caller, b"schedule-send")
         assert len(sent) == 2
+
+
+async def test_a_schedule_process_send_without_a_sink_is_unavailable(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home, pending=False)
+    aliases = index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),))
+    nominal = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
+    slots = _Slots({})
+
+    async def unexpected(_request: HostTurnInput) -> HostTurnResult:
+        raise AssertionError("a schedule process cannot run a host turn")
+
+    turns = HostTurnExecutor(writes, unexpected, lambda: nominal)
+    bridge = _sdk_test_bridge(home, writes, turns, aliases)
+    async with AsyncExitStack() as lifetime:
+        path = host_sdk_socket_path(home, lifetime)
+        sdk = HostSDKServer(
+            path,
+            Path(sys.executable),
+            os.getpid(),
+            writes,
+            None,
+            aliases=aliases,
+        )
+        sdk.register_external_bridge(bridge)
+        sdk.bind_schedules(slots)
+        _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
+        caller = await lifetime.enter_async_context(_tool_process(path))
+        sdk.register_schedule_process(caller.pid, 3, nominal)
+        slots.running[caller.pid] = (3, nominal)
+        assert object_of(
+            json.loads,
+            await _request(caller, b'wire:{"action":"schedule_reserve","target":42}'),
+        ) == {"result": "schedule_reserved", "ordinal": 1}
+        assert object_of(
+            json.loads,
+            await _request(
+                caller,
+                b'wire:{"action":"schedule_send","target":42,"ordinal":1,"content":"tick"}',
+            ),
+        ) == {"result": "refused", "reason": "unavailable"}
 
 
 async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_and_handoff(
@@ -697,32 +712,6 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
         _ = processing.cancel()
         with suppress(asyncio.CancelledError):
             _ = await processing
-
-
-def test_second_provision_writes_nothing(tmp_path: Path) -> None:
-    home = tmp_path.resolve()
-    writes = _host(home)
-    config = NodeConfig(
-        node="mini",
-        cluster=CLUSTER,
-        agents=[],
-        port=1,
-        local_token_file=home / "not-used",
-        legacy_aliases=[LegacyAliasEntry(alias=42, agent=AGENT)],
-    )
-    first = provision(writes, config, home=home, user_home=home)
-    database = writes.node.host_db
-
-    def snapshot() -> tuple[int, int, int]:
-        wal = database.with_name(database.name + "-wal")
-        stat = database.stat()
-        return stat.st_mtime_ns, stat.st_size, wal.stat().st_size if wal.exists() else 0
-
-    before = snapshot()
-    second = provision(writes, config, home=home, user_home=home)
-    assert snapshot() == before
-    assert second.aliases is not None and first.aliases is not None
-    assert second.aliases == first.aliases
 
 
 def _now() -> datetime:

@@ -9,8 +9,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 
 from pydantic import BaseModel
 from typing_extensions import TypeIs
@@ -30,6 +31,7 @@ from .bindings import (
     AgentCaller,
     OperationBinding,
     ScheduleProcessCaller,
+    ScheduleSdkBinding,
     SdkBinding,
     SdkCaller,
 )
@@ -57,9 +59,9 @@ def _binding_for(request: HostSDKRequest) -> SdkBinding:
 
 @dataclass(frozen=True, slots=True)
 class _Admission:
-    service: HostCapabilityService
     caller: SdkCaller
-    require_active: Callable[[], None]
+    call: Callable[[HostSDKRequest], Awaitable[HostSDKResult | HostSDKRefusal]]
+    recheck_active: bool
 
 
 def _admit(
@@ -68,12 +70,24 @@ def _admit(
     caller: SdkCaller,
     request: HostSDKRequest,
 ) -> HostSDKRefusal | _Admission:
-    if binding.principal == "schedule_process":
+    if isinstance(binding, ScheduleSdkBinding):
         if not isinstance(caller, ScheduleProcessCaller):
             return HostSDKRefusal(reason="unauthorized")
         if service is None:
             return HostSDKRefusal(reason=binding.unavailable)
-        return _Admission(service=service, caller=caller, require_active=caller.require_active)
+        return _Admission(
+            caller=caller,
+            call=partial(binding.call, service, caller),
+            recheck_active=binding.recheck_active,
+        )
+
+    def admit(agent: AgentCaller, active_service: HostCapabilityService) -> _Admission:
+        return _Admission(
+            caller=agent,
+            call=partial(binding.call, active_service, agent),
+            recheck_active=binding.recheck_active,
+        )
+
     if not isinstance(caller, AgentCaller):
         if binding.grant_before_service:
             return HostSDKRefusal(reason="unauthorized")
@@ -87,12 +101,12 @@ def _admit(
             return HostSDKRefusal(reason="unauthorized")
         if service is None:
             return HostSDKRefusal(reason=binding.unavailable)
-        return _Admission(service=service, caller=caller, require_active=caller.require_active)
+        return admit(caller, service)
     if service is None:
         return HostSDKRefusal(reason=binding.unavailable)
     if denied:
         return HostSDKRefusal(reason="unauthorized")
-    return _Admission(service=service, caller=caller, require_active=caller.require_active)
+    return admit(caller, service)
 
 
 async def dispatch(
@@ -104,8 +118,8 @@ async def dispatch(
     admitted = _admit(binding, service, caller, request)
     if isinstance(admitted, HostSDKRefusal):
         return admitted
-    await asyncio.to_thread(admitted.require_active)
-    result = await binding.call(admitted.service, admitted.caller, request)
-    if binding.recheck_active:
-        await asyncio.to_thread(admitted.require_active)
+    await asyncio.to_thread(admitted.caller.require_active)
+    result = await admitted.call(request)
+    if admitted.recheck_active:
+        await asyncio.to_thread(admitted.caller.require_active)
     return result

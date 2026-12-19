@@ -143,15 +143,23 @@ class HostCapabilityService:
             removed=removed,
         )
 
-    def _target_agent(self, target: int | str) -> UUID:
+    # meiva:note
+    # Resolve a target an agent named to the cluster agent it identifies. A non-UUID result is
+    # mapped by the schedule path that asked: creation refuses an external agent, while a
+    # schedule process knows only cluster agents.
+    def _cluster_agent(self, target: int | str, *, invalid: Callable[[object], Exception]) -> UUID:
         resolved = self._routing.resolve_target(target)
-        if resolved is None:
-            raise LookupError(f"Unknown target agent: {target}")
         if not isinstance(resolved, UUID):
-            raise ValueError(  # noqa: TRY004 - a refused request, not a type fault
-                "an external agent cannot be the target of a schedule"
-            )
+            raise invalid(resolved)
         return resolved
+
+    def _target_agent(self, target: int | str) -> UUID:
+        def invalid(resolved: object) -> Exception:
+            if resolved is None:
+                return LookupError(f"Unknown target agent: {target}")
+            return ValueError("an external agent cannot be the target of a schedule")
+
+        return self._cluster_agent(target, invalid=invalid)
 
     async def list_schedules(self, caller: UUID | None) -> list[dict[str, object]]:
         def run() -> list[dict[str, object]]:
@@ -197,12 +205,9 @@ class HostCapabilityService:
     # A schedule process addresses any cluster agent by its legacy number. An unresolved alias,
     # or a target that is not an agent of the cluster, is unknown to this host.
     def _schedule_process_target(self, target: int) -> UUID:
-        resolved = self._routing.resolve_target(target)
-        if not isinstance(resolved, UUID):
-            raise LookupError(  # noqa: TRY004 - a refused request, not a type fault
-                f"Unknown target agent: {target}"
-            )
-        return resolved
+        return self._cluster_agent(
+            target, invalid=lambda _resolved: LookupError(f"Unknown target agent: {target}")
+        )
 
     # meiva:note
     # Reserve the next call ordinal of a schedule process for one target before it sends. The

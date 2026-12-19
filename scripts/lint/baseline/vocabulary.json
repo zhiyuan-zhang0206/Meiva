@@ -12,7 +12,7 @@
     "services/agent_runner/agent_host/invocation/host_native.py": 1,
     "services/agent_runner/agent_host/invocation/host_runtime/birth.py": 1,
     "services/agent_runner/agent_host/invocation/host_runtime/capabilities/schedule_engine.py": 1,
-    "services/agent_runner/agent_host/invocation/host_runtime/capabilities/service.py": 5,
+    "services/agent_runner/agent_host/invocation/host_runtime/capabilities/service.py": 6,
     "services/agent_runner/agent_host/invocation/host_runtime/history/evidence.py": 1,
     "services/agent_runner/agent_host/invocation/host_runtime/host_db/usage_balances.py": 5,
     "services/agent_runner/agent_host/invocation/host_runtime/interactions/activity.py": 11,
@@ -30,7 +30,7 @@
     "services/agent_runner/agent_host/invocation/host_runtime/provider_settings.py": 4,
     "services/agent_runner/agent_host/invocation/host_runtime/provision.py": 1,
     "services/agent_runner/agent_host/invocation/host_runtime/routes.py": 2,
-    "services/agent_runner/agent_host/invocation/host_runtime/sdk/host_sdk.py": 2,
+    "services/agent_runner/agent_host/invocation/host_runtime/sdk/host_sdk.py": 1,
     "services/agent_runner/agent_host/invocation/host_runtime/serve/process.py": 2,
     "services/agent_runner/agent_host/invocation/host_runtime/serve/standing_context.py": 2,
     "services/agent_runner/host_deploy/peer_routes.py": 8,
@@ -312,9 +312,7 @@
     "base/api_contracts/idempotency.py": 2,
     "cli/commands/agents/node_client.py": 1,
     "cli/commands/agents/node_questions.py": 2,
-    "services/agent_runner/agent_host/invocation/host_runtime/interactions/timeline_turn.py": 3,
-    "services/agent_runner/agent_host/invocation/host_runtime/sdk/host_sdk.py": 7,
-    "services/agent_runner/agent_host/invocation/host_runtime/serve/process.py": 1
+    "services/agent_runner/agent_host/invocation/host_runtime/interactions/timeline_turn.py": 3
   },
   "node_chat": {
     "cli/commands/agents/node_client.py": 1,
@@ -331,7 +329,6 @@
   "node_outbox": {
     "services/agent_runner/agent_host/invocation/agent_message_delivery.py": 4,
     "services/agent_runner/agent_host/invocation/host_runtime/capabilities/service.py": 1,
-    "services/agent_runner/agent_host/invocation/host_runtime/sdk/host_sdk.py": 1,
     "services/agent_runner/agent_host/invocation/host_runtime/serve/birth_workers.py": 4,
     "services/agent_runner/agent_host/invocation/host_schedules/service.py": 1
   },
@@ -610,9 +607,8 @@
     "meiva/schedules/__init__.py": 1,
     "services/agent_runner/agent_host/invocation/agent_message_delivery.py": 4,
     "services/agent_runner/agent_host/invocation/host_runtime/capabilities/schedule_engine.py": 3,
-    "services/agent_runner/agent_host/invocation/host_runtime/capabilities/service.py": 1,
+    "services/agent_runner/agent_host/invocation/host_runtime/capabilities/service.py": 2,
     "services/agent_runner/agent_host/invocation/host_runtime/provider_settings.py": 2,
-    "services/agent_runner/agent_host/invocation/host_runtime/sdk/host_sdk.py": 2,
     "services/agent_runner/agent_host/invocation/host_runtime/serve/process.py": 2,
     "services/agent_runner/agent_host/invocation/host_schedules/engine.py": 1
   },

@@ -122,8 +122,8 @@ def node_host_client() -> HostSDKClient | None:
 # meiva:note
 # The host SDK client an SDK call that exists only on a host needs; outside a host-launched
 # process there is no capability to reach, so the call fails before it does anything. A host
-# schedule process holds only the schedule socket, which serves the directory, schedule messages
-# and schedule reads: an agent-socket call from it is refused by name rather than dialled.
+# schedule process holds only the schedule socket, which serves only schedule-process
+# reserve/send: an agent-socket call from it is refused by name rather than dialled.
 def require_node_host_client(operation: str) -> HostSDKClient:
     client = node_host_client()
     if client is not None:

@@ -141,6 +141,10 @@ class HostSDKServer:
     def register_external_bridge(self, bridge: HostExternalMcpBridge) -> None:
         self._external_bridge = bridge
 
+    def _require_capability_service(self) -> None:
+        if self._external_bridge is None:
+            raise RuntimeError("Schedule authority requires a registered capability service")
+
     def register_peer_calls(self, service: AgentPeerCalls) -> None:
         if self._peer_calls is not None:
             raise RuntimeError("Agent peer calls are already registered")
@@ -227,9 +231,11 @@ class HostSDKServer:
     def bind_schedules(self, slots: ScheduleSlots) -> None:
         if self._slots is not None:
             raise RuntimeError("Schedule slots are already bound")
+        self._require_capability_service()
         self._slots = slots
 
     def register_schedule_process(self, pid: int, schedule_id: int, nominal: datetime) -> None:
+        self._require_capability_service()
         try:
             process = self._child_identity(pid)
         except psutil.NoSuchProcess:

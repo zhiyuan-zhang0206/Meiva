@@ -23,8 +23,8 @@ connector mount those same rows.
 | Read one schedule | `get_schedule(id, caller)` | `ReadScheduleDetails` | `get_schedule` | `meiva.schedules.get` |
 | Create a schedule | `create_schedule(spec, creator=...)` | `CreateSchedule` | `create_schedule` | `meiva.schedules.at` / `cron` / `every` |
 | Manage a schedule | `manage_schedule(id, action, caller=...)` | `ManageSchedule` | `manage_schedule` | `meiva.schedules.enable` / `disable` / `cancel` / `run_now` |
-| Reserve a schedule-process call ordinal | `reserve_schedule_call(process, peer, target)` | `ReserveScheduleCall` | (none) | `HostSDKClient.reserve_schedule_call` |
-| Send a schedule-process message | `send_from_schedule(process, peer, target, ordinal, content)` | `SendFromSchedule` | (none) | `HostSDKClient.send_from_schedule` |
+| Reserve a schedule-process call ordinal | `reserve_schedule_call(process, peer, target)` | `ReserveScheduleCall` | not exposed over /mcp | `meiva.agents.send_message` |
+| Send a schedule-process message | `send_from_schedule(process, peer, target, ordinal, content)` | `SendFromSchedule` | not exposed over /mcp | `meiva.agents.send_message` |
 | Search the memory pool | `memory_search(query, k=..., purpose=...)` | `SearchMemory` | `memory_search` | `meiva.memory.search`, passive recall |
 | Read a shared-memory note | `memory_read(path)` | (none) | `memory_read` | (none) |
 | Read the birth chain | `born_chain(agent)` | `ReadBornChain` | (none) | `meiva_memory` inheritance |
@@ -112,13 +112,14 @@ direct MCP self-tool with the other UI/self operations in the next cut.
   and `None` for any other ancestor.
 - A running schedule process reserves an ordinal and sends a message to any
   cluster agent by its legacy number. Only the process the engine lists as the
-  run's current slot is admitted; an ordinary agent socket caller and `/mcp`
-  are refused. An unknown target is `unknown_alias`. A send must reuse an
-  ordinal that process reserved for that target: a repeated ordinal and content
-  reuses the schedule delivery key, while another target or content is an
-  operation conflict. The reservation belongs to the calling peer process's
-  identity within the run. Delivery goes through the host schedule sink;
-  without one the call is unavailable.
+  run's current slot is admitted; an ordinary agent socket caller is refused,
+  and the operations are not exposed over /mcp. An unknown target is
+  `unknown_alias`. A send must reuse an ordinal that process reserved for that
+  target: a repeated ordinal and content reuses the schedule delivery key,
+  while another target or content is an operation conflict. The reservation
+  belongs to the calling peer process's identity within the run. Delivery goes
+  through the host schedule sink; send is unavailable without a sink
+  (`reserve_schedule_call` still succeeds).
 
 ## Tests
 

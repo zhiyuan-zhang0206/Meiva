@@ -500,7 +500,6 @@ async def _run_live_services(
             process.clock.now,
             register_process=sdk.register_schedule_process,
         )
-        sdk.bind_schedules(engine)
         b = process.browser
         mcp_bridge, mcp_router = build_external_mcp_router(
             state_dir=home / "state",
@@ -540,6 +539,7 @@ async def _run_live_services(
         _bind_external_services(
             sdk, harness, mcp_bridge, vault_memory_root(home, process.user_home)
         )
+        sdk.bind_schedules(engine)
         sender_lookup = harness.sender_lookup = timeline_sender_lookup(
             mcp_bridge.labels,
             usage.births,
