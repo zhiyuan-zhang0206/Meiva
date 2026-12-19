@@ -141,15 +141,12 @@ def test_nested_markdown_uses_its_own_directory_and_rechecks_chain(tmp_path: Pat
 
 
 # meiva:note
-# A link shared before the address bar named files carries digests. A chain element matches the
-# current document's own references either by readable name or by the digest that named it, so an
-# old link still opens the file it always opened.
-def test_a_legacy_digest_chain_still_resolves(tmp_path: Path) -> None:
+# A chain element matches only the current document's readable reference names; a pre-2026-11-07
+# digest name is an old stored shape and fails.
+def test_a_legacy_digest_chain_element_no_longer_resolves(tmp_path: Path) -> None:
     (tmp_path / "to_user.md").write_text("[report](report.md)")
     (tmp_path / "report.md").write_text("# Report")
     legacy = hashlib.sha256(b"report.md").hexdigest()
-    assert read_resource(tmp_path, [legacy], limits=LIMITS) == b"# Report"
-    (tmp_path / "to_user.md").write_text("Link removed")
     with pytest.raises(FileNotFoundError):
         read_resource(tmp_path, [legacy], limits=LIMITS)
 
@@ -308,9 +305,7 @@ def test_owner_file_link_visits_an_external_development_worktree(
     relative = "~/" + target.relative_to(home).as_posix()
     href = "file://localhost" + quote(str(target)) + "#L2-L4"
     markdown = f"[notes]: {href}\n\nSee [notes]."
-    selected = verify_link_target(
-        _linked_policy(home), workspace, relative, markdown, legacy_alias=None
-    )
+    selected = verify_link_target(_linked_policy(home), workspace, relative, markdown)
     assert selected == target
     result = read_host_linked_file(
         workspace, _linked_policy(home), selected, _linked_request(href), alias=None
@@ -324,31 +319,28 @@ def test_owner_file_link_normalizes_agent_cwd_and_platform_paths(tmp_path: Path)
     workspace = home / "workspace"
     policy = _linked_policy(home)
     assert (
-        verify_link_target(
-            policy, workspace, "../report.md#L3", "[report](<../report.md#L3>)", legacy_alias=None
-        )
+        verify_link_target(policy, workspace, "../report.md#L3", "[report](<../report.md#L3>)")
         == home / "report.md"
     )
-    assert (
-        policy.target(workspace, "/previous/.meiva/workspaces/42/notes.md", legacy_alias=42)
-        == workspace / "notes.md"
-    )
+    with pytest.raises(ValueError, match="Legacy \\.meiva/workspaces"):
+        _ = policy.target(workspace, "/previous/.meiva/workspaces/42/notes.md")
     mac = LinkedFilePolicy(home, (), True)
     temporary_report = str(Path("/") / "tmp" / "report.md")
-    assert mac.target(workspace, temporary_report, legacy_alias=None).parts[-3:] == (
+    assert mac.target(workspace, temporary_report).parts[-3:] == (
         "private",
         "tmp",
         "report.md",
     )
-    assert mac.target(workspace, "file:///Volumes/Shared/report.md", legacy_alias=None).parts[
-        -3:
-    ] == ("Volumes", "Shared", "report.md")
+    assert mac.target(workspace, "file:///Volumes/Shared/report.md").parts[-3:] == (
+        "Volumes",
+        "Shared",
+        "report.md",
+    )
     for ordinary in (
         "/etc/hosts",
         "/usr/share/doc/report.md",
-        "/previous/.meiva/workspaces/43/notes.md",
     ):
-        assert policy.target(workspace, ordinary, legacy_alias=42) == Path(ordinary)
+        assert policy.target(workspace, ordinary) == Path(ordinary)
 
 
 @pytest.mark.parametrize(
@@ -366,15 +358,15 @@ def test_owner_file_link_normalizes_agent_cwd_and_platform_paths(tmp_path: Path)
         "~/.meiva/state/owner.txt",
         "~/authority/public-name.md",
         "other.pem",
+        "/previous/.meiva/workspaces/42/notes.md",
+        "/previous/.meiva/workspaces/43/notes.md",
         "/previous/.meiva/workspaces/42/../notes.md",
     ],
 )
 def test_owner_file_link_rejects_protected_or_foreign_paths(tmp_path: Path, href: str) -> None:
     home = tmp_path.resolve()
     with pytest.raises(ValueError):
-        _ = verify_link_target(
-            _linked_policy(home), home / "workspace", href, f"[ready]({href})", legacy_alias=42
-        )
+        _ = verify_link_target(_linked_policy(home), home / "workspace", href, f"[ready]({href})")
 
 
 @pytest.mark.parametrize(
@@ -388,9 +380,7 @@ def test_owner_file_link_rejects_protected_or_foreign_paths(tmp_path: Path, href
 def test_owner_file_link_requires_a_rendered_markdown_link(tmp_path: Path, markdown: str) -> None:
     home = tmp_path.resolve()
     with pytest.raises(ValueError, match="does not publish"):
-        _ = verify_link_target(
-            _linked_policy(home), home / "workspace", "report.md", markdown, legacy_alias=None
-        )
+        _ = verify_link_target(_linked_policy(home), home / "workspace", "report.md", markdown)
 
 
 def test_owner_linked_file_rechecks_the_exact_regular_file(tmp_path: Path) -> None:
@@ -432,7 +422,7 @@ def test_owner_linked_file_refuses_a_protected_symlink_target(tmp_path: Path) ->
     alias.symlink_to(target)
     workspace, policy = home / "workspace", _linked_policy(home)
     selected = verify_link_target(
-        policy, workspace, alias.as_uri(), f"[Published]({alias.as_uri()})", legacy_alias=None
+        policy, workspace, alias.as_uri(), f"[Published]({alias.as_uri()})"
     )
     with pytest.raises(ValueError, match="unavailable"):
         _ = read_host_linked_file(

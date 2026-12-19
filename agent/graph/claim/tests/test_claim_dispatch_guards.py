@@ -43,12 +43,14 @@ def _stop_note(row_id: int, source: str, *, with_message: bool) -> ClaimedInboun
 
 
 # meiva:note
-# Unrecognized inbound kind = framework / DB schema desync: raise at once, never silently default
-# to chat processing. The inbox keeps an unknown kind out of production batches, so the
-# test hands the dispatch a claimed batch by value to reach its `case _:` fallback.
-async def test_claim_unknown_kind_raises() -> None:
+# Unrecognized inbound kind — including the retired terminate/resurrect command kinds — = framework
+# or DB schema desync: raise at once, never silently default to chat processing. The inbox keeps
+# an unknown kind out of production batches, so the test hands the dispatch a claimed batch by
+# value to reach its `case _:` fallback.
+@pytest.mark.parametrize("kind", ["bogus", "terminate", "resurrect"])
+async def test_claim_unknown_kind_raises(kind: str) -> None:
     runtime = make_runtime(agent_id=_TID)
-    batch = [_row(99, "x", "bogus", "system")]
+    batch = [_row(99, "x", kind, "system")]
 
     with pytest.raises(ValueError, match="Unknown inbound kind"):
         await settle_claimed_batch(runtime.context, AgentState(), _TID, batch)

@@ -107,13 +107,6 @@ def resource_path(workspace: Path, target: Path) -> str:
         return target.as_posix()
 
 
-# meiva:note
-# The digest a link used to be keyed by. A panel URL written before 2026-11-07 carries it, and a
-# shared link outlives the spelling of the address bar, so a chain element still matches it.
-def reference_id(href: str) -> str:
-    return hashlib.sha256(href.encode()).hexdigest()
-
-
 def resource_descriptions(
     document: Path, content: str, *, workspace: Path, limits: ToUserLimits
 ) -> dict[str, ToUserResource]:
@@ -203,9 +196,7 @@ def resolve_file(workspace: Path, files: list[str], *, limits: ToUserLimits) -> 
         raw, _ = read_regular_file(path, limits.document_bytes)
         targets = referenced_files(path, raw.decode("utf-8"), limits=limits)
         matches = [
-            target
-            for href, target in targets.items()
-            if resource_path(workspace, target) == name or reference_id(href) == name
+            target for target in targets.values() if resource_path(workspace, target) == name
         ]
         if not matches:
             raise FileNotFoundError("The document no longer references this resource")

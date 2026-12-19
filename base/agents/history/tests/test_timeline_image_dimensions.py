@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 from io import BytesIO
 
+import pytest
 from langchain_core.messages import HumanMessage
 from PIL import Image
 
@@ -116,3 +117,17 @@ def test_attach_item_swaps_dimensions_for_exif_rotated_jpeg_data_uri() -> None:
 
     assert len(items) == 1
     assert items[0].image_dimensions == [ImageDimensions(width=300, height=600)]
+
+
+def test_legacy_attach_caption_layout_fails() -> None:
+    uri = _png_data_uri(40, 30)
+    msg = HumanMessage(
+        content=[
+            {"type": "text", "text": "Files attached during this turn:\n- [1] chart.png"},
+            {"type": "image_url", "image_url": {"url": uri}},
+        ],
+        additional_kwargs={"meiva_msg_type": MeivaMsgType.ATTACH.value},
+    )
+
+    with pytest.raises(ValueError, match="per-image caption block"):
+        _ = build_timeline_items([msg], inputs=_policy())

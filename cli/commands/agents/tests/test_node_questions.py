@@ -124,7 +124,7 @@ def test_answer_posts_the_open_set_it_read_with_one_outcome_each() -> None:
             "operation_key": "op-1",
             "answers": {
                 "expected_ids": [3, 5],
-                "results": [{"id": 3, "reply": "yes"}, {"id": 5, "skip": True}],
+                "results": [{"id": 3, "reply": "yes"}, {"id": 5}],
             },
         }
     ]
@@ -135,7 +135,7 @@ def test_skip_all_skips_every_open_question() -> None:
     assert answer_questions(_client(posted), _answer(skip_all=True)) == 0
     assert posted[0]["answers"] == {
         "expected_ids": [3, 5],
-        "results": [{"id": 3, "skip": True}, {"id": 5, "skip": True}],
+        "results": [{"id": 3}, {"id": 5}],
     }
 
 

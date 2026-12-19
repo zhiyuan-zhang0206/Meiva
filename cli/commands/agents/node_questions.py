@@ -82,7 +82,7 @@ def _results(opts: AnswerOptions, open_ids: list[int]) -> AnswerQuestions:
             raise ValueError("--skip-all settles every question; drop --answer and --skip")
         return AnswerQuestions(
             expected_ids=open_ids,
-            results=[QuestionResult(id=question_id, skip=True) for question_id in open_ids],
+            results=[QuestionResult(id=question_id) for question_id in open_ids],
         )
     answers = [_id_and_text(value) for value in opts.answer or []]
     skips = opts.skip or []
@@ -96,7 +96,7 @@ def _results(opts: AnswerOptions, open_ids: list[int]) -> AnswerQuestions:
         expected_ids=open_ids,
         results=[
             *(QuestionResult(id=question_id, reply=text) for question_id, text in answers),
-            *(QuestionResult(id=question_id, skip=True) for question_id in skips),
+            *(QuestionResult(id=question_id) for question_id in skips),
         ],
     )
 

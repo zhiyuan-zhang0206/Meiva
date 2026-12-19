@@ -646,7 +646,6 @@ export interface components {
             id: number;
             answer?: components["schemas"]["QuestionAnswer"] | null;
             reply?: string | null;
-            skip?: boolean;
         };
         QuestionsChanged: {
             code: "questions_changed";

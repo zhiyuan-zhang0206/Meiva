@@ -106,8 +106,7 @@ class TimelineItem(BaseModel):
     # the backend-generated "- [N] name (mime, size) — \"label\"" line that
     # precedes each image block in the message content, so the frontend can
     # interleave every thumbnail with its own label. None on other kinds and on
-    # legacy attach messages whose caption was a single text block (no pairing
-    # information survives there).
+    # attach items with no exposed image.
     image_captions: list[str] | None = None
     # SDK calls the block really executed (the runtime tally, read from its
     # exec_output ToolMessage's `sdk_calls`; None until that lands / other kinds).

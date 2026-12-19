@@ -78,7 +78,7 @@ def test_linked_file_policy_accepts_workspace_under_the_antigravity_account_home
     _ = report.write_text("Local fixture")
 
     policy = linked_file_policy(config, request.home, account, request.config, darwin=False)
-    assert policy.target(workspace, "./reports/summary.md", legacy_alias=405) == report
+    assert policy.target(workspace, "./reports/summary.md") == report
     for private in (
         config.local_token_file,
         request.config,
@@ -87,7 +87,7 @@ def test_linked_file_policy_accepts_workspace_under_the_antigravity_account_home
         request.home / "state" / "runtime.txt",
     ):
         with pytest.raises(ValueError, match="unavailable"):
-            _ = policy.target(workspace, private.as_uri(), legacy_alias=405)
+            _ = policy.target(workspace, private.as_uri())
 
 
 @pytest.mark.parametrize("node_opt_in", [False, True])

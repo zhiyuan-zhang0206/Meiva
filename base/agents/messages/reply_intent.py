@@ -85,7 +85,7 @@ def strip_user_reply_prefix(text: str) -> tuple[bool, str]:
 
 
 # meiva:note
-# A legacy wake header with a blank body keeps its raw text in Details.
+# A legacy wake header with a blank body is an old stored shape and raises.
 # Prefix-mode marker fragments keep their item identity with an empty payload.
 # meiva:link base/agents/messages/docs/metadata-contracts.md
 def resolve_agent_reply(
@@ -104,9 +104,12 @@ def resolve_agent_reply(
         return _resolve_prefix_reply(text) or (text, False)
     matched, body = strip_user_reply_prefix(text)
     if matched:
-        if body.strip():
-            return body, True
-        return text, False
+        if not body.strip():
+            raise ValueError(
+                "legacy wake header 'Meiva agent to user:' has a blank body; "
+                "the final migration rewrites it to the current visibility marker"
+            )
+        return body, True
     return text, not non_human_wake
 
 

@@ -28,6 +28,7 @@ def test_every_message_shape_without_a_read_time_renders_with_none() -> None:
             additional_kwargs={
                 "meiva_msg_type": MeivaMsgType.INBOUND.value,
                 "meiva_source": "user",
+                "meiva_inbound_body_start": 0,
             },
         ),
         AIMessage(
@@ -72,6 +73,7 @@ def test_an_inbound_without_an_embedded_id_renders_no_inbound_id() -> None:
             additional_kwargs={
                 "meiva_msg_type": MeivaMsgType.INBOUND.value,
                 "meiva_created_at": "2026-10-13T08:00:00+00:00",
+                "meiva_inbound_body_start": 0,
             },
         )
     )
@@ -87,6 +89,7 @@ def test_the_read_time_is_the_pickup_time_else_the_creation_time() -> None:
                 "meiva_msg_type": MeivaMsgType.INBOUND.value,
                 "meiva_created_at": "2026-10-13T08:00:00+00:00",
                 "meiva_picked_up_at": "2026-10-13T08:00:05+00:00",
+                "meiva_inbound_body_start": 0,
             },
         ),
         AIMessage(
@@ -154,13 +157,14 @@ def test_inbound_payload_is_writer_body_in_every_projection(
 
 @pytest.mark.parametrize("start", [None, -1, 10000, True, "5"])
 @pytest.mark.parametrize("source", ["user", "system"])
-def test_legacy_or_invalid_inbound_offset_preserves_all_text(start: object, source: str) -> None:
+def test_invalid_inbound_offset_fails(start: object, source: str) -> None:
     content = "<system_note>\nFirst paragraph\n\nSecond paragraph\n</system_note>"
     kwargs: dict[str, object] = {"meiva_msg_type": "inbound", "meiva_source": source}
     if start is not None:
         kwargs["meiva_inbound_body_start"] = start
     message = HumanMessage(content=content, additional_kwargs=kwargs)
-    assert build_timeline_items([message], inputs=TimestampPolicy.off())[0][0].payload == content
+    with pytest.raises(ValueError, match="meiva_inbound_body_start"):
+        _ = build_timeline_items([message], inputs=TimestampPolicy.off())
 
 
 @pytest.mark.parametrize("header", ["User:\n\n", "[2026-11-14 Sat 16:05:51]\n\n"])

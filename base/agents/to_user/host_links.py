@@ -11,7 +11,7 @@ from base.agents.to_user.resources import markdown_links
 
 _log = logging.getLogger(__name__)
 _LINK_BODY_BYTES = 2 << 20
-_LEGACY_WORKSPACE = re.compile(r"(?:^|/)\.meiva/workspaces/([1-9][0-9]{0,18})/(.+)$")
+_RETIRED_WORKSPACE = re.compile(r"(?:^|/)\.meiva/workspaces/[1-9][0-9]{0,18}/")
 _CREDENTIAL_NAMES = frozenset(
     {
         "authorized_keys",
@@ -138,15 +138,13 @@ class LinkedFilePolicy:
     protected: tuple[Path, ...]
     darwin: bool
 
-    def target(
-        self, workspace: Path, href: str, *, legacy_alias: int | None, document: Path | None = None
-    ) -> Path:
+    def target(self, workspace: Path, href: str, *, document: Path | None = None) -> Path:
         raw = written_path(href)
-        explicit = _LEGACY_WORKSPACE.search(raw)
-        if explicit is not None and explicit[1] == str(legacy_alias):
-            target = workspace / _workspace_name(explicit[2])
-            self.require_ordinary(target)
-            return target
+        if _RETIRED_WORKSPACE.search(raw):
+            raise ValueError(
+                "Legacy .meiva/workspaces/<alias>/... link; the final migration rewrites "
+                "stored markdown links to the current form"
+            )
 
         if raw == "~" or raw.startswith("~/"):
             located = self.user_home / raw[2:]
@@ -209,30 +207,20 @@ def _ordinary_path(parts: tuple[str, ...]) -> bool:
     )
 
 
-def _workspace_name(relative: str) -> Path:
-    clean = Path(posixpath.normpath(relative))
-    if clean.is_absolute() or clean == Path() or ".." in clean.parts:
-        raise ValueError("The link leaves its explicit Agent workspace")
-    return clean
-
-
 def verify_link_target(
     policy: LinkedFilePolicy,
     workspace: Path,
     href: str,
     markdown: str,
     *,
-    legacy_alias: int | None,
     document: Path | None = None,
 ) -> Path:
     if len(markdown.encode()) > _LINK_BODY_BYTES:
         raise ValueError("The source message has no available file links")
-    target = policy.target(workspace, href, legacy_alias=legacy_alias, document=document)
+    target = policy.target(workspace, href, document=document)
     for published in markdown_links(markdown):
         try:
-            verified = policy.target(
-                workspace, published, legacy_alias=legacy_alias, document=document
-            )
+            verified = policy.target(workspace, published, document=document)
         except ValueError:
             _log.debug("Skipping an unavailable published file link")
             continue

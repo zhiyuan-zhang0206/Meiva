@@ -74,7 +74,6 @@ def test_resolve_agent_reply_polarity_matrix() -> None:
     )
 
 
-@pytest.mark.parametrize("non_human_wake", [False, True])
 @pytest.mark.parametrize(
     "empty_prefixed",
     [
@@ -83,12 +82,12 @@ def test_resolve_agent_reply_polarity_matrix() -> None:
         "Meiva agent to user:\n   \t",
     ],
 )
-def test_resolve_agent_reply_demotes_empty_after_strip_to_non_user_facing(
+@pytest.mark.parametrize("non_human_wake", [False, True])
+def test_resolve_agent_reply_rejects_blank_legacy_wake_header(
     empty_prefixed: str, non_human_wake: bool
 ) -> None:
-    payload, user_facing = resolve_agent_reply(empty_prefixed, non_human_wake=non_human_wake)
-    assert payload == empty_prefixed
-    assert user_facing is False
+    with pytest.raises(ValueError, match="blank body"):
+        _ = resolve_agent_reply(empty_prefixed, non_human_wake=non_human_wake)
 
 
 def test_normalize_last_message_text_strips_prefix_and_drops_header_only() -> None:

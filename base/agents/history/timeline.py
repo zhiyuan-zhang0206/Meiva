@@ -268,7 +268,7 @@ def _inbound_item(
 
 # meiva:note
 # The writer's offset refers to its first text block, before any framing is
-# removed. Legacy or malformed offsets preserve text rather than guessing a head.
+# removed. A missing or out-of-range offset is an old stored shape and raises.
 def _inbound_payload(content: MessageContent, kwargs: MeivaMessageKwargs) -> str:
     texts: list[str] = []
     if isinstance(content, str):
@@ -284,8 +284,12 @@ def _inbound_payload(content: MessageContent, kwargs: MeivaMessageKwargs) -> str
     if not texts:
         return ""
     start = kwargs.get("meiva_inbound_body_start")
-    if type(start) is int and 0 <= start <= len(texts[0]):
-        texts[0] = inbound_body(texts[0], source=kwargs.get("meiva_source") or "", body_start=start)
+    if type(start) is not int or not 0 <= start <= len(texts[0]):
+        raise ValueError(
+            "inbound meiva_inbound_body_start must be an int in "
+            f"[0, {len(texts[0])}], got {start!r}"
+        )
+    texts[0] = inbound_body(texts[0], source=kwargs.get("meiva_source") or "", body_start=start)
     return "\n".join(texts)
 
 
@@ -311,24 +315,27 @@ def _attach_image_captions(content: MessageContent) -> list[str] | None:
 
     if not isinstance(content, list):
         return None
-    text_blocks = [
-        block
-        for block in content_blocks(content)
-        if isinstance(block, dict) and block.get("type") == "text"
-    ]
-    if len(text_blocks) <= 1:
+    blocks = content_blocks(content)
+    if _attach_images(content) is None:
         return None
     captions: list[str] = []
-    last_text: str | None = None
-    for block in content_blocks(content):
-        if not isinstance(block, dict):
+    for index, block in enumerate(blocks):
+        if not isinstance(block, dict) or block.get("type") != "image_url":
             continue
-        if block.get("type") == "text":
-            text = block.get("text")
-            if isinstance(text, str):
-                last_text = text
-        elif block.get("type") == "image_url":
-            captions.append(last_text or "")
+        image_url = block.get("image_url")
+        url = image_url.get("url") if is_object_dict(image_url) else None
+        if not (isinstance(url, str) and url.startswith("data:")):
+            continue
+        previous = blocks[index - 1] if index > 1 else None
+        if not (isinstance(previous, dict) and previous.get("type") == "text"):
+            raise ValueError(
+                "attach image has no per-image caption block; "
+                "legacy attach messages require the final migration"
+            )
+        caption = previous.get("text")
+        if not isinstance(caption, str):
+            raise TypeError("attach caption block text must be a string")
+        captions.append(caption)
     return captions or None
 
 

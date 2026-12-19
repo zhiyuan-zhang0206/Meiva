@@ -34,9 +34,8 @@ class InterruptScope(StrEnum):
 
 
 class InboundKind(StrEnum):
-    """Legal values for inbound_messages.kind — in sync with the CHECK constraint in db/schema.sql.
+    """Legal values for the live inbound queue kinds.
 
-    The retired terminate and resurrect kinds are retained for completed history.
     The claim node dispatches the kinds accepted by the live queue.
     """
 
@@ -45,9 +44,7 @@ class InboundKind(StrEnum):
     COMPACT_SUMMARY = "compact_summary"
     COMPACT_REQUEST = "compact_request"
     INTERRUPT = "interrupt"
-    TERMINATE = "terminate"
     RESTART = "restart"
-    RESURRECT = "resurrect"
     HEARTBEAT = "heartbeat"
 
 

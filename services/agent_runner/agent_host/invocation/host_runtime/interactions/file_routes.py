@@ -130,9 +130,7 @@ class UserFiles:
         with self.writes.local_turn_transaction(self.agent, write=False, authorize=self.authorize):
             document = None
             for href in query.via:
-                document = verify_link_target(
-                    policy, workspace, href, markdown, legacy_alias=self.alias, document=document
-                )
+                document = verify_link_target(policy, workspace, href, markdown, document=document)
                 source = read_host_linked_file(
                     workspace,
                     policy,
@@ -147,9 +145,7 @@ class UserFiles:
                 ):
                     raise ValueError("A nested link requires a readable Markdown source")
                 markdown = source.content
-            target = verify_link_target(
-                policy, workspace, query.path, markdown, legacy_alias=self.alias, document=document
-            )
+            target = verify_link_target(policy, workspace, query.path, markdown, document=document)
             result = read_host_linked_file(workspace, policy, target, query, alias=self.alias)
         return 200, result.model_dump_json().encode(), "application/json"
 

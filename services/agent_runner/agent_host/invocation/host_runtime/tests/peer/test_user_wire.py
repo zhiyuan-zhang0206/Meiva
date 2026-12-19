@@ -556,7 +556,7 @@ async def test_local_questions_are_served_at_the_current_placement(tmp_path: Pat
     assert snapshot.goal == "Collect metrics and deploy after approval"
     assert snapshot.steps[0].title == "Collect metrics"
     key = "node-send-v2:00000000-0000-4000-8000-00000000f01f"
-    answer = {"expected_ids": [1], "results": [{"id": 1, "skip": True}]}
+    answer = {"expected_ids": [1], "results": [{"id": 1}]}
     submission = canonical_json(
         {"agent": str(_RELAY_AGENT), "operation_key": key, "answers": answer}
     )

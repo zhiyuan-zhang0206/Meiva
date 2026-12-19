@@ -414,9 +414,7 @@ async def test_questions_open_replay_withdraw_answer_and_close(tmp_path: Path) -
     questions = HostQuestions(world.writes, fixed_now)
     resolved = questions.answer(
         AGENT,
-        AnswerQuestions.model_validate(
-            {"expected_ids": [second], "results": [{"id": second, "skip": True}]}
-        ),
+        AnswerQuestions.model_validate({"expected_ids": [second], "results": [{"id": second}]}),
         OperationKey("answer-1"),
         _USER,
         lambda _state: None,

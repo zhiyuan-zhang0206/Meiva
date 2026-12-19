@@ -112,7 +112,7 @@ def _record(conn: Connection, action: str, key: OperationKey, digest: str, resul
 
 
 def _resolve(question: PendingQuestion, result: QuestionResult) -> tuple[str, str, str | None]:
-    if result.skip:
+    if result.answer is None and result.reply is None:
         return "Skipped by the user.", "skipped", None
     answer = (
         validate_answer(question.question, result.answer)
