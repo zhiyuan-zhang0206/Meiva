@@ -15,6 +15,10 @@ from fastapi import FastAPI
 from pydantic import TypeAdapter
 
 from base.agents.inbox.host_write import OriginPrincipal, machine_schedule_principal
+from base.agents.to_user.delivery.sqlite_store import (
+    append_inline_publication,
+    ensure_publication_schema,
+)
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.api_contracts.runtime_event import MAX_SEQ
@@ -525,6 +529,111 @@ async def test_bridge_memory_and_retired_subscription_tools(tmp_path: Path) -> N
             _ = await tool_call(client, removed, {}, expect_error=True)
 
 
+async def _assert_invalid_operation_arguments(client: httpx.AsyncClient, schedule_id: int) -> None:
+    invalid: tuple[tuple[str, object], ...] = (
+        ("list_schedules", {"extra": True}),
+        ("get_schedule", {"schedule_id": 0}),
+        ("get_schedule", {"schedule_id": "1"}),
+        ("get_schedule", {"schedule_id": schedule_id, "extra": True}),
+        ("create_schedule", {"name": "n", "trigger_kind": "every", "message": "m"}),
+        (
+            "create_schedule",
+            {
+                "name": "n",
+                "trigger_kind": "every",
+                "message": "m",
+                "target_agent": 405,
+                "interval_seconds": 60,
+                "extra": True,
+            },
+        ),
+        (
+            "create_schedule",
+            {
+                "name": "n",
+                "trigger_kind": "at",
+                "message": "m",
+                "target_agent": 405,
+                "run_at": "2026-12-18T09:00:00",
+            },
+        ),
+        (
+            "create_schedule",
+            {
+                "name": "n",
+                "trigger_kind": "every",
+                "message": "m",
+                "target_agent": True,
+                "interval_seconds": 60,
+            },
+        ),
+        (
+            "create_schedule",
+            {
+                "name": "n",
+                "trigger_kind": "every",
+                "message": "m",
+                "target_agent": 405,
+                "interval_seconds": 60,
+                "caller": None,
+            },
+        ),
+        (
+            "create_schedule",
+            {
+                "name": "n",
+                "trigger_kind": "every",
+                "message": "m",
+                "target_agent": 405,
+                "interval_seconds": 60,
+                "caller": "01900000-0000-7000-8000-000000009999",
+            },
+        ),
+        ("manage_schedule", {"schedule_id": schedule_id, "action": "pause"}),
+        ("manage_schedule", {"schedule_id": 0, "action": "disable"}),
+        ("memory_search", {"query": "   "}),
+        ("memory_search", {"query": "q", "k": 0}),
+        ("memory_search", {"query": "q", "k": 51}),
+        ("memory_search", {"query": "q", "extra": True}),
+        ("memory_read", {"path": "../secret.md"}),
+        ("memory_read", {"path": "/etc/passwd"}),
+        ("memory_read", {"path": r"alpha.md\r"}),
+        ("memory_read", {"path": "alpha.md", "extra": True}),
+        ("get_status", {}),
+        ("get_status", {"agent": "   "}),
+        ("get_status", {"agent": True}),
+        ("get_status", {"agent": 405, "extra": True}),
+        ("get_status", {"agent": 405, "caller": str(AGENT)}),
+        ("get_last_message", {}),
+        ("get_last_message", {"agent": 0}),
+        ("list_machines", {"extra": True}),
+    )
+    for name, arguments in invalid:
+        result = await _mcp_rpc(
+            client,
+            "tools/call",
+            {"name": name, "arguments": arguments},
+        )
+        assert result.get("isError") is True, (name, arguments, result)
+
+
+def _checked_operation_tools(
+    catalog: dict[str, object], operation_tools: tuple[str, ...]
+) -> dict[str, dict[str, object]]:
+    tools = {str(tool["name"]): tool for tool in _ROWS.validate_python(catalog["tools"])}
+    for name in operation_tools:
+        assert name in tools
+        schema = _OBJ.validate_python(tools[name]["inputSchema"])
+        assert schema["additionalProperties"] is False
+        assert "outputSchema" in tools[name]
+    for name in operation_tools:
+        descriptors = [
+            tool for tool in _ROWS.validate_python(catalog["tools"]) if tool["name"] == name
+        ]
+        assert len(descriptors) == 1
+    return tools
+
+
 async def test_operation_tools_advertise_strict_schemas_and_validate_outputs(
     tmp_path: Path,
 ) -> None:
@@ -536,8 +645,10 @@ async def test_operation_tools_advertise_strict_schemas_and_validate_outputs(
     async with mcp_client(app) as client:
         await _init_session(client)
         catalog = await _mcp_rpc(client, "tools/list", {})
-        tools = {str(tool["name"]): tool for tool in _ROWS.validate_python(catalog["tools"])}
         operation_tools = (
+            "get_status",
+            "get_last_message",
+            "list_machines",
             "list_schedules",
             "get_schedule",
             "create_schedule",
@@ -545,16 +656,7 @@ async def test_operation_tools_advertise_strict_schemas_and_validate_outputs(
             "memory_search",
             "memory_read",
         )
-        for name in operation_tools:
-            assert name in tools
-            schema = _OBJ.validate_python(tools[name]["inputSchema"])
-            assert schema["additionalProperties"] is False
-            assert "outputSchema" in tools[name]
-        for name in operation_tools:
-            descriptors = [
-                tool for tool in _ROWS.validate_python(catalog["tools"]) if tool["name"] == name
-            ]
-            assert len(descriptors) == 1
+        tools = _checked_operation_tools(catalog, operation_tools)
 
         created = await tool_call(
             client,
@@ -577,6 +679,21 @@ async def test_operation_tools_advertise_strict_schemas_and_validate_outputs(
         )
         hits = await tool_call(client, "memory_search", {"query": "parity"})
         note = await tool_call(client, "memory_read", {"path": "alpha.md"})
+        with _bridge.writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+            ensure_publication_schema(conn)
+            _ = append_inline_publication(
+                conn,
+                "fixture-inline",
+                "inline last message",
+                created_at=_bridge.clock(),
+            )
+        status = await tool_call(client, "get_status", {"agent": "405"})
+        last = await tool_call(client, "get_last_message", {"agent": 405})
+        machines = await tool_call(client, "list_machines", {})
+        assert status["uuid"] == str(AGENT) and status["status"] == "idling"
+        assert last["text"] == "inline last message"
+        machine_rows = _ROWS.validate_python(machines["machines"])
+        assert [row["name"] for row in machine_rows] == ["air", "mini"]
         for name, payload in (
             ("create_schedule", created),
             ("list_schedules", listed),
@@ -584,87 +701,14 @@ async def test_operation_tools_advertise_strict_schemas_and_validate_outputs(
             ("manage_schedule", managed),
             ("memory_search", hits),
             ("memory_read", note),
+            ("get_status", status),
+            ("get_last_message", last),
+            ("list_machines", machines),
         ):
             output_schema = _OBJ.validate_python(tools[name]["outputSchema"])
             jsonschema.validate(payload, output_schema)
 
-        invalid: tuple[tuple[str, object], ...] = (
-            ("list_schedules", {"extra": True}),
-            ("get_schedule", {"schedule_id": 0}),
-            ("get_schedule", {"schedule_id": "1"}),
-            ("get_schedule", {"schedule_id": schedule_id, "extra": True}),
-            ("create_schedule", {"name": "n", "trigger_kind": "every", "message": "m"}),
-            (
-                "create_schedule",
-                {
-                    "name": "n",
-                    "trigger_kind": "every",
-                    "message": "m",
-                    "target_agent": 405,
-                    "interval_seconds": 60,
-                    "extra": True,
-                },
-            ),
-            (
-                "create_schedule",
-                {
-                    "name": "n",
-                    "trigger_kind": "at",
-                    "message": "m",
-                    "target_agent": 405,
-                    "run_at": "2026-12-18T09:00:00",
-                },
-            ),
-            (
-                "create_schedule",
-                {
-                    "name": "n",
-                    "trigger_kind": "every",
-                    "message": "m",
-                    "target_agent": True,
-                    "interval_seconds": 60,
-                },
-            ),
-            (
-                "create_schedule",
-                {
-                    "name": "n",
-                    "trigger_kind": "every",
-                    "message": "m",
-                    "target_agent": 405,
-                    "interval_seconds": 60,
-                    "caller": None,
-                },
-            ),
-            (
-                "create_schedule",
-                {
-                    "name": "n",
-                    "trigger_kind": "every",
-                    "message": "m",
-                    "target_agent": 405,
-                    "interval_seconds": 60,
-                    "caller": "01900000-0000-7000-8000-000000009999",
-                },
-            ),
-            ("manage_schedule", {"schedule_id": schedule_id, "action": "pause"}),
-            ("manage_schedule", {"schedule_id": 0, "action": "disable"}),
-            ("memory_search", {"query": "   "}),
-            ("memory_search", {"query": "q", "k": 0}),
-            ("memory_search", {"query": "q", "k": 51}),
-            ("memory_search", {"query": "q", "extra": True}),
-            ("memory_read", {"path": "../secret.md"}),
-            ("memory_read", {"path": "/etc/passwd"}),
-            ("memory_read", {"path": r"alpha.md\r"}),
-            ("memory_read", {"path": "alpha.md", "extra": True}),
-        )
-        for name, arguments in invalid:
-            result = await _mcp_rpc(
-                client,
-                "tools/call",
-                {"name": name, "arguments": arguments},
-            )
-            assert result.get("isError") is True, (name, arguments, result)
+        await _assert_invalid_operation_arguments(client, schedule_id)
 
 
 async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:

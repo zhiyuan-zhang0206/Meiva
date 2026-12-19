@@ -22,6 +22,8 @@ from base.agents.incarnation.host_sdk import (
     HostSDKRequest,
     HostSDKResult,
     ReadAgentDirectory,
+    ReadAgentLastMessage,
+    ReadAgentStatus,
     ReadScheduleDetails,
     ReadScheduleDirectory,
 )
@@ -38,7 +40,12 @@ from .bindings import (
 from .service import HostCapabilityService
 
 type CapabilitySDKRequest = (
-    HostCapabilityCall | ReadAgentDirectory | ReadScheduleDirectory | ReadScheduleDetails
+    HostCapabilityCall
+    | ReadAgentDirectory
+    | ReadAgentLastMessage
+    | ReadAgentStatus
+    | ReadScheduleDirectory
+    | ReadScheduleDetails
 )
 
 SDK_BINDINGS: dict[type[BaseModel], OperationBinding] = {

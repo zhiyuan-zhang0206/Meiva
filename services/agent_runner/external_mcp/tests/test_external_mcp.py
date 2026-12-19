@@ -513,6 +513,16 @@ async def test_mcp_machines_schedules_memory_and_events_tools_unit() -> None:
             )
             == 1
         )
+        for name, arguments in (
+            ("get_status", {}),
+            ("get_status", {"agent": True}),
+            ("get_status", {"agent": 405, "extra": True}),
+            ("get_last_message", {}),
+            ("get_last_message", {"agent": "   "}),
+            ("list_machines", {"extra": True}),
+        ):
+            rejected = await call_tool(client, 16, name, arguments, session_hdrs)
+            assert rejected["isError"] is True, (name, arguments)
         scheds = await call_tool(client, 17, "list_schedules", {}, hdrs)
         assert (
             len(ROWS.validate_python(OBJ.validate_python(scheds["structuredContent"])["schedules"]))

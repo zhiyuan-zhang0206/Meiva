@@ -3,10 +3,12 @@
 # transport it speaks. An agent the host runs calls it through the Unix-socket SDK
 # (`HostSDKServer`, adapted by `sdk_routes.py`); an external agent calls it through its `/mcp`
 # tools (`HostExternalMcpBridge`). It writes and manages the host's schedules, reserves and sends
-# schedule-process messages, searches the shared memory pool through the memory-search sidecar,
-# reads vault notes and reads the birth chain above an agent. The decisions are `decisions.py`
-# and `reads.py`; this shell reads the stores and runs the effects with the handles a root passed
-# in, and `schedule_process.py` holds the record of a running schedule process.
+# schedule-process messages, reads peer status and last messages and lists hosts on demand,
+# searches the shared memory pool through the memory-search sidecar, reads vault notes and reads
+# the birth chain above an agent. The decisions are `decisions.py` and `reads.py`; this shell
+# reads the stores and runs the effects with the handles a root passed in, `schedule_process.py`
+# holds the record of a running schedule process and `peer.py` holds the peer-read helpers and
+# port.
 # meiva:link services/agent_runner/agent_host/invocation/host_runtime/capabilities/README.md
 
 from __future__ import annotations
@@ -24,8 +26,13 @@ import httpx
 
 from base.agents.inbox.host_write import NotCurrentHostError, OperationKeyConflictError
 from base.agents.incarnation.host_capability_wire import BornAncestor
-from base.api_contracts.agent_roster import AgentDirectoryPage, AgentDirectoryQuery
+from base.api_contracts.agent_roster import (
+    AgentDirectoryPage,
+    AgentDirectoryQuery,
+    AgentDirectoryRow,
+)
 from base.api_contracts.memory_search import MemorySearchPurpose
+from base.api_contracts.peer_capability import AgentMessageRow, AgentStatusRow
 from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
 from base.native_process.ownership import OwnedProcess
 from services.agent_runner.agent_host.invocation.host_schedules import (
@@ -38,6 +45,22 @@ from ..config import ManagedBirthFacts
 from .decisions import ScheduleSpec, schedule_target
 from .directory import DirectoryLabels, collect_agents_page
 from .memory import SemanticMemory, read_memory_note, search_memory, semantic_search
+from .peer import (
+    HostSnapshot,
+    PeerAccess,
+    cluster_host_node,
+    no_claim,
+    peer_row,
+)
+from .peer import (
+    list_machines_snapshot as host_inventory,
+)
+from .peer import (
+    read_peer_message as read_cluster_last_message,
+)
+from .peer import (
+    read_peer_status as read_cluster_status,
+)
 from .reads import ancestor_path, memory_fetch_count
 from .schedule_process import ScheduleProcess
 from .schedule_rows import new_message_schedule, schedule_wire
@@ -63,6 +86,19 @@ class MemoryAccess:
     http_client: httpx.AsyncClient | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class AgentCaller:
+    agent: UUID
+    allowed: Callable[[str], bool]
+    require_active: Callable[[], None]
+    authorize_source: Callable[[Connection], None]
+
+
+@dataclass(frozen=True, slots=True)
+class ExternalCaller:
+    caller: str | None
+
+
 class HostCapabilityService:
     def __init__(
         self,
@@ -78,6 +114,7 @@ class HostCapabilityService:
         births: Mapping[UUID, ManagedBirthFacts],
         local_agents: Collection[UUID],
         directory_labels: DirectoryLabels,
+        peer: PeerAccess,
         send_schedule_message: Callable[[UUID, str, str], None] | None = None,
     ) -> None:
         self._open_db = open_db
@@ -91,6 +128,7 @@ class HostCapabilityService:
         self._births = births
         self._local_agents = local_agents
         self._directory_labels = directory_labels
+        self._peer = peer
         self._send_schedule_message = send_schedule_message
 
     async def list_agents(self, query: AgentDirectoryQuery) -> AgentDirectoryPage[int]:
@@ -160,6 +198,76 @@ class HostCapabilityService:
             return ValueError("an external agent cannot be the target of a schedule")
 
         return self._cluster_agent(target, invalid=invalid)
+
+    def _peer_agent(self, target: int | str | UUID) -> UUID:
+        value: int | str = str(target) if isinstance(target, UUID) else target
+        return self._cluster_agent(
+            value, invalid=lambda _resolved: LookupError(f"Unknown agent: {target}")
+        )
+
+    def _peer_details(self, target: int | str | UUID) -> tuple[UUID, AgentDirectoryRow, str | None]:
+        resolved = self._peer_agent(target)
+        row = peer_row(
+            resolved,
+            open_db=lambda: self._open_db(read_only=True),
+            local_agents=self._local_agents,
+            labels=self._directory_labels.read,
+            alias_for=self._routing.alias_for,
+        )
+        peer_host = cluster_host_node(
+            self._peer.writes, lambda: self._open_db(read_only=True), resolved
+        )
+        return resolved, row, peer_host
+
+    def _peer_source(
+        self, caller: AgentCaller | ExternalCaller
+    ) -> tuple[UUID | None, Callable[[Connection], None]]:
+        if isinstance(caller, AgentCaller):
+            return caller.agent, caller.authorize_source
+        return None, no_claim
+
+    async def read_peer_status(
+        self, target: int | str | UUID, caller: AgentCaller | ExternalCaller
+    ) -> AgentStatusRow:
+        resolved, row, peer_host = await asyncio.to_thread(self._peer_details, target)
+        source, authorize_source = self._peer_source(caller)
+        status = await read_cluster_status(
+            cluster_uuid=resolved,
+            host_node=peer_host,
+            local_node=self._local_node,
+            read_running=self._peer.read_running,
+            read_attached=self._peer.read_attached,
+            agent_calls=self._peer.calls,
+            source=source,
+            authorize_source=authorize_source,
+        )
+        return AgentStatusRow(uuid=row.uuid, alias=row.alias, label=row.label, status=status)
+
+    async def read_peer_message(
+        self, target: int | str | UUID, caller: AgentCaller | ExternalCaller
+    ) -> AgentMessageRow:
+        resolved, row, peer_host = await asyncio.to_thread(self._peer_details, target)
+        source, authorize_source = self._peer_source(caller)
+        message = await read_cluster_last_message(
+            cluster_uuid=resolved,
+            host_node=peer_host,
+            local_node=self._local_node,
+            writes=self._peer.writes,
+            turns=self._peer.turns,
+            agent_calls=self._peer.calls,
+            source=source,
+            authorize_source=authorize_source,
+        )
+        return AgentMessageRow(uuid=row.uuid, alias=row.alias, label=row.label, text=message)
+
+    async def list_machines(self) -> list[HostSnapshot]:
+        return await host_inventory(
+            writes=self._peer.writes,
+            open_db=lambda: self._open_db(read_only=True),
+            local_node=self._local_node,
+            available_harnesses=self._peer.available_harnesses,
+            peer_status=self._peer.peer_status,
+        )
 
     async def list_schedules(self, caller: UUID | None) -> list[dict[str, object]]:
         def run() -> list[dict[str, object]]:

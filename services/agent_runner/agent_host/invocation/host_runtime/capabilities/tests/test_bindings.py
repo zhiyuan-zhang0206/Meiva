@@ -8,7 +8,19 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from base.agents.incarnation.host_capability_wire import ReserveScheduleCall, SendFromSchedule
+from base.agents.incarnation.host_sdk import (
+    ReadAgentLastMessage,
+    ReadAgentStatus,
+)
 from base.api_contracts.memory_search import MemoryReadQuery, MemorySearchQuery
+from base.api_contracts.peer_capability import (
+    AgentMessageRow,
+    AgentStatusRow,
+    GetLastMessageQuery,
+    GetStatusQuery,
+    HostListResult,
+    ListMachinesQuery,
+)
 from base.api_contracts.schedule_capability import (
     CreateScheduleQuery,
     GetScheduleQuery,
@@ -23,7 +35,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindi
     mcp_tools,
 )
 
-from .service_fixture import capability_host
+from .service_fixture import ROOT, capability_host
 
 _OBJ = TypeAdapter(dict[str, object])
 _STRS = TypeAdapter(list[str])
@@ -33,6 +45,9 @@ def test_operation_rows_cover_the_mounted_transports_once() -> None:
     keys = [operation.key for operation in OPERATIONS]
     assert keys == [
         "list_agents",
+        "get_status",
+        "get_last_message",
+        "list_machines",
         "create_schedule",
         "manage_schedule",
         "list_schedules",
@@ -44,18 +59,45 @@ def test_operation_rows_cover_the_mounted_transports_once() -> None:
         "born_chain",
     ]
     assert len(set(keys)) == len(keys)
+
+
+def test_operation_rows_bind_sdk_and_mcp_transports() -> None:
     by_key = {operation.key: operation for operation in OPERATIONS}
-    for key in (
+    both = {
         "list_agents",
+        "get_status",
+        "get_last_message",
         "create_schedule",
         "manage_schedule",
         "list_schedules",
         "get_schedule",
         "memory_search",
+    }
+    assert {key for key, row in by_key.items() if row.sdk and row.mcp} == both
+    assert {key for key, row in by_key.items() if row.sdk and not row.mcp} == {
+        "born_chain",
+        "schedule_reserve",
+        "schedule_send",
+    }
+    assert {key for key, row in by_key.items() if row.mcp and not row.sdk} == {
+        "memory_read",
+        "list_machines",
+    }
+
+
+def test_peer_read_rows_use_agent_grants_and_schedule_rows_the_process_principal() -> None:
+    by_key = {operation.key: operation for operation in OPERATIONS}
+    assert by_key["list_machines"].sdk is None and by_key["list_machines"].mcp is not None
+    for key, request, grant in (
+        ("get_status", ReadAgentStatus(target=ROOT), "agents.get_status"),
+        ("get_last_message", ReadAgentLastMessage(target=ROOT), "agents.get_last_message"),
     ):
-        assert by_key[key].sdk is not None and by_key[key].mcp is not None
-    assert by_key["memory_read"].sdk is None and by_key["memory_read"].mcp is not None
-    assert by_key["born_chain"].sdk is not None and by_key["born_chain"].mcp is None
+        binding = by_key[key].sdk
+        assert binding is not None
+        assert binding.principal == "agent"
+        assert binding.grant(request) == grant
+        assert binding.recheck_active is True
+        assert binding.grant_before_service is True
     for key in ("schedule_reserve", "schedule_send"):
         operation = by_key[key]
         binding = operation.sdk
@@ -98,6 +140,9 @@ def test_mcp_descriptors_use_the_shared_strict_contracts(tmp_path: Path) -> None
     descriptors = {tool.name: tool.descriptor for tool in mcp_tools(host.service)}
     assert set(descriptors) == {
         "list_agents",
+        "get_status",
+        "get_last_message",
+        "list_machines",
         "create_schedule",
         "manage_schedule",
         "list_schedules",
@@ -105,18 +150,19 @@ def test_mcp_descriptors_use_the_shared_strict_contracts(tmp_path: Path) -> None
         "memory_search",
         "memory_read",
     }
-    for name in (
-        "create_schedule",
-        "manage_schedule",
-        "list_schedules",
-        "get_schedule",
-        "memory_search",
-        "memory_read",
-    ):
-        descriptor = descriptors[name]
+    for descriptor in descriptors.values():
         input_schema = _OBJ.validate_python(descriptor["inputSchema"])
         assert input_schema["additionalProperties"] is False
         assert "outputSchema" in descriptor
+
+
+def test_mcp_shared_contracts_and_create_caller_schema(tmp_path: Path) -> None:
+    host = capability_host(tmp_path)
+    descriptors = {tool.name: tool.descriptor for tool in mcp_tools(host.service)}
+    bound = OPERATIONS.mcp_bindings()
+    assert bound["get_status"][1].result is AgentStatusRow
+    assert bound["get_last_message"][1].result is AgentMessageRow
+    assert bound["list_machines"][1].result is HostListResult
     create_input = _OBJ.validate_python(descriptors["create_schedule"]["inputSchema"])
     assert set(_STRS.validate_python(create_input["required"])) >= {
         "name",
@@ -140,6 +186,31 @@ def test_mcp_descriptors_use_the_shared_strict_contracts(tmp_path: Path) -> None
     assert caller["format"] == "uuid"
     assert "default" not in caller
     assert "register_agent" in str(caller["description"])
+
+
+def test_mcp_caller_rules_match_the_generated_schemas() -> None:
+    expected = {
+        "list_agents": "none",
+        "get_status": "none",
+        "get_last_message": "none",
+        "list_machines": "none",
+        "create_schedule": "optional",
+        "manage_schedule": "none",
+        "list_schedules": "none",
+        "get_schedule": "none",
+        "memory_search": "none",
+        "memory_read": "none",
+    }
+    assert {operation.key: operation.mcp.caller for operation in OPERATIONS if operation.mcp} == (
+        expected
+    )
+    for operation, binding in OPERATIONS.mcp_bindings().values():
+        schema = binding.query.model_json_schema()
+        required = _STRS.validate_python(schema.get("required", []))
+        properties = _OBJ.validate_python(schema.get("properties", {}))
+        assert ("caller" in required) == (binding.caller == "required"), operation.key
+        if binding.caller == "none":
+            assert "caller" not in properties, operation.key
 
 
 @pytest.mark.parametrize(
@@ -229,6 +300,20 @@ def test_mcp_descriptors_use_the_shared_strict_contracts(tmp_path: Path) -> None
         (MemoryReadQuery, {"path": "notes/../secret.md"}),
         (MemoryReadQuery, {"path": r"notes\secret.md"}),
         (MemoryReadQuery, {"path": "notes/a.md", "extra": 1}),
+        (GetStatusQuery, {}),
+        (GetStatusQuery, {"agent": "   "}),
+        (GetStatusQuery, {"agent": True}),
+        (GetStatusQuery, {"agent": 0}),
+        (GetStatusQuery, {"agent": 2**63}),
+        (GetStatusQuery, {"agent": None}),
+        (GetStatusQuery, {"agent": 405.0}),
+        (GetStatusQuery, {"agent": 405, "extra": True}),
+        (GetLastMessageQuery, {}),
+        (GetLastMessageQuery, {"agent": "   "}),
+        (GetLastMessageQuery, {"agent": True}),
+        (GetLastMessageQuery, {"agent": 405, "extra": True}),
+        (ListMachinesQuery, {"agent": 405}),
+        (ListMachinesQuery, {"extra": True}),
     ],
 )
 def test_mcp_queries_fail_fast_on_invalid_arguments(
@@ -239,6 +324,9 @@ def test_mcp_queries_fail_fast_on_invalid_arguments(
         | ManageScheduleQuery
         | MemorySearchQuery
         | MemoryReadQuery
+        | GetStatusQuery
+        | GetLastMessageQuery
+        | ListMachinesQuery
     ],
     args: dict[str, object],
 ) -> None:
@@ -265,6 +353,39 @@ def test_mcp_create_query_accepts_alias_text_uuid_and_optional_caller() -> None:
     assert isinstance(uuid.target_agent, str) and uuid.caller is not None
     read = MemoryReadQuery.model_validate({"path": " notes/a.md "})
     assert read.path == "notes/a.md"
+    status = GetStatusQuery.model_validate({"agent": " 405 "})
+    assert status.agent == "405"
+    last = GetLastMessageQuery.model_validate({"agent": "0190a000-0000-7000-8000-000000000001"})
+    assert last.agent == "0190a000-0000-7000-8000-000000000001"
+    assert ListMachinesQuery.model_validate({}).model_dump() == {}
+
+
+@pytest.mark.parametrize(
+    ("model", "args"),
+    [
+        (ReadAgentStatus, {"action": "agent_status", "target": "405"}),
+        (ReadAgentStatus, {"action": "agent_status", "target": True}),
+        (ReadAgentStatus, {"action": "agent_status", "target": 405, "extra": True}),
+        (ReadAgentLastMessage, {"action": "agent_last_message"}),
+        (ReadAgentLastMessage, {"action": "agent_last_message", "target": 0}),
+    ],
+)
+def test_sdk_peer_read_requests_fail_fast_on_invalid_wire_arguments(
+    model: type[ReadAgentStatus | ReadAgentLastMessage], args: dict[str, object]
+) -> None:
+    with pytest.raises(ValidationError):
+        _ = model.model_validate(args)
+
+
+def test_sdk_peer_read_requests_keep_their_wire_shape() -> None:
+    status = ReadAgentStatus.model_validate({"action": "agent_status", "target": 405})
+    last = ReadAgentLastMessage.model_validate({"action": "agent_last_message", "target": ROOT})
+    assert status.model_dump(mode="json") == {"action": "agent_status", "target": 405}
+    assert isinstance(status.target, int)
+    assert last.model_dump(mode="json") == {
+        "action": "agent_last_message",
+        "target": str(ROOT),
+    }
 
 
 @pytest.mark.parametrize(

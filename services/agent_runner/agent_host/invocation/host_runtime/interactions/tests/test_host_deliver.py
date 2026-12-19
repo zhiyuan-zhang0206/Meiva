@@ -29,6 +29,9 @@ from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import PeerHTTPStatusError
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.service import (
+    ExternalCaller,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     recorded_schedule_engine,
 )
@@ -602,7 +605,7 @@ async def test_bridge_syncs_configured_ordinary_labels(tmp_path: Path) -> None:
     )
     air_page = await air_bridge.capabilities.list_agents(AgentDirectoryQuery())
     assert air_page == mini_page
-    machines = await air_bridge.list_machines()
+    machines = await air_bridge.capabilities.list_machines()
     mini_machine = next(m for m in machines if m["name"] == "mini")
     assert mini_machine["harnesses"] == ["antigravity"]
     await _relabel_reaches_both_hosts(writes, mini_bridge, air_bridge, sync_air)
@@ -662,8 +665,12 @@ async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Pat
         )
 
     with pytest.raises(ValueError, match="UUID"):
-        _ = await bridge.get_status(405)
+        _ = await bridge.capabilities.read_peer_status(405, ExternalCaller(None))
     with pytest.raises(ValueError, match="UUID"):
         _ = await bridge.send_message(405, "hello", from_agent_uuid=caller_uuid)
-    assert (await bridge.get_status(peer_uuid))["uuid"] == peer_uuid
-    assert (await bridge.get_status(caller_uuid))["uuid"] == caller_uuid
+    assert (await bridge.capabilities.read_peer_status(peer_uuid, ExternalCaller(None))).uuid == (
+        peer_uuid
+    )
+    assert (await bridge.capabilities.read_peer_status(caller_uuid, ExternalCaller(None))).uuid == (
+        caller_uuid
+    )

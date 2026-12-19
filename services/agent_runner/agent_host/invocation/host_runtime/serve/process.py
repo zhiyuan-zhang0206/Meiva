@@ -450,7 +450,7 @@ async def _run_live_services(
             worker_identities,
         )
         birth_service = await start_birth_service(managed, sdk, provisioned, workers)
-        peer = _register_agent_calls(
+        peer, agent_calls = _register_agent_calls(
             process,
             writes,
             turns,
@@ -524,7 +524,7 @@ async def _run_live_services(
             issuer_url=config.external_mcp_issuer_url,
             allow_fake_ip_webhooks=config.external_mcp_allow_fake_ip_webhooks,
             host_deliver=_peer_host_deliver(peer),
-            agent_calls=None if peer is None else peer.agent_calls,
+            agent_calls=agent_calls,
             peer_status=live_status.peer,
             managed_births=usage.births,
             configured_agents=config.agents,
@@ -736,9 +736,9 @@ def _register_agent_calls(
     *,
     birth_service: ManagedBirthService | None = None,
     attached_status: AttachedRunStatusReader,
-) -> PeerWorker | None:
+) -> tuple[PeerWorker | None, AgentPeerCalls | None]:
     if sdk is None or not process.config.enable_sdk or process.read_nonce is None:
-        return peer
+        return peer, None
 
     def on_remote_child(agent: UUID, alias: int) -> None:
         if birth_service is not None:
@@ -756,4 +756,4 @@ def _register_agent_calls(
         read_attached_status=attached_status.read_if_attached,
     )
     sdk.register_peer_calls(agent_calls)
-    return None if peer is None else replace(peer, agent_calls=agent_calls)
+    return (None if peer is None else replace(peer, agent_calls=agent_calls)), agent_calls

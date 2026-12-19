@@ -104,10 +104,6 @@ class ClusterMcpBackend(Protocol):
         client: ClientScope | None = None,
     ) -> dict[str, object]: ...
 
-    async def get_status(self, target: int | str) -> dict[str, object]: ...
-
-    async def get_last_message(self, target: int | str) -> dict[str, object]: ...
-
     async def send_message(
         self,
         to: int | str,
@@ -124,8 +120,6 @@ class ClusterMcpBackend(Protocol):
     async def interrupt_agent(
         self, target: int | str, *, message: str | None = None, operation_key: str | None = None
     ) -> dict[str, object]: ...
-
-    async def list_machines(self) -> list[dict[str, object]]: ...
 
     async def create_subscription(
         self,
@@ -475,10 +469,6 @@ class McpService:
     async def _dispatch_agent_tool(
         self, name: str, args: Mapping[str, object], ctx: _CallerContext
     ) -> dict[str, object] | None:
-        if name == "get_status":
-            return await self.backend.get_status(McpArgs.target(args, "agent"))
-        if name == "get_last_message":
-            return await self.backend.get_last_message(McpArgs.target(args, "agent"))
         if name == "send_message":
             caller_uuid = await self._require_caller_uuid(args, ctx)
             return await self.backend.send_message(
@@ -500,8 +490,6 @@ class McpService:
                 message=McpArgs.opt_str(args, "message"),
                 operation_key=McpArgs.opt_str(args, "operation_key"),
             )
-        if name == "list_machines":
-            return {"machines": await self.backend.list_machines()}
         return None
 
     async def _dispatch_tool(

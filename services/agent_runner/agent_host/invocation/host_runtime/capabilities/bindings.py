@@ -10,7 +10,6 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from typing import Literal
-from uuid import UUID
 
 from pydantic import BaseModel
 
@@ -28,21 +27,40 @@ from base.agents.incarnation.host_capability_wire import (
 )
 from base.agents.incarnation.host_sdk import (
     AgentDirectoryRead,
+    AgentLastMessageRead,
+    AgentStatusRead,
     HostSDKRefusal,
     HostSDKRequest,
     HostSDKResult,
     ReadAgentDirectory,
+    ReadAgentLastMessage,
+    ReadAgentStatus,
     ReadScheduleDetails,
     ReadScheduleDirectory,
     ScheduleDirectoryRead,
     SendAccepted,
 )
-from base.api_contracts.agent_roster import AgentDirectoryPage, AgentDirectoryQuery
+from base.api_contracts.agent_roster import (
+    AgentDirectoryPage,
+    AgentDirectoryQuery,
+    AgentDirectoryRow,
+)
 from base.api_contracts.memory_search import (
     MemoryReadQuery,
     MemoryReadResult,
     MemorySearchQuery,
     MemorySearchResult,
+)
+from base.api_contracts.peer_capability import (
+    AgentMessageRow,
+    AgentStatusRow,
+    GetLastMessageQuery,
+    GetStatusQuery,
+    HostListResult,
+    HostRow,
+)
+from base.api_contracts.peer_capability import (
+    ListMachinesQuery as HostInventoryQuery,
 )
 from base.api_contracts.schedule_capability import (
     CapabilityScheduleActionRow,
@@ -57,16 +75,10 @@ from base.native_process.ownership import OwnedProcess
 from services.agent_runner.external_mcp.protocol import McpTool, McpToolContext
 
 from .decisions import ScheduleSpec, schedule_spec, sdk_schedule_row
+from .peer import HostSnapshot
 from .reads import memory_hits
 from .schedule_process import ScheduleProcess
-from .service import HostCapabilityService
-
-
-@dataclass(frozen=True, slots=True)
-class AgentCaller:
-    agent: UUID
-    allowed: Callable[[str], bool]
-    require_active: Callable[[], None]
+from .service import AgentCaller, ExternalCaller, HostCapabilityService
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +123,7 @@ class McpBinding:
     query: type[BaseModel]
     result: type[BaseModel]
     call: Callable[[HostCapabilityService, BaseModel, McpToolContext], Awaitable[BaseModel]]
+    caller: Literal["required", "optional", "none"] = "none"
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,6 +226,8 @@ def _mcp_binding[Query: BaseModel, Result: BaseModel](
     query: type[Query],
     result: type[Result],
     call: Callable[[HostCapabilityService, Query, McpToolContext], Awaitable[Result]],
+    *,
+    caller: Literal["required", "optional", "none"] = "none",
 ) -> McpBinding:
     async def dispatch(
         service: HostCapabilityService, raw: BaseModel, context: McpToolContext
@@ -225,6 +240,7 @@ def _mcp_binding[Query: BaseModel, Result: BaseModel](
         query=query,
         result=result,
         call=dispatch,
+        caller=caller,
     )
 
 
@@ -240,6 +256,55 @@ async def _directory_mcp(
     service: HostCapabilityService, query: AgentDirectoryQuery, _context: McpToolContext
 ) -> AgentDirectoryPage[int]:
     return await service.list_agents(query)
+
+
+async def _get_status_sdk(
+    service: HostCapabilityService, caller: AgentCaller, request: ReadAgentStatus
+) -> _SdkOutcome:
+    try:
+        row = await service.read_peer_status(request.target, caller)
+    except LookupError:
+        return HostSDKRefusal(reason="unknown_alias")
+    return AgentStatusRead(
+        status=row.status,
+        agent=AgentDirectoryRow(uuid=row.uuid, alias=row.alias, label=row.label),
+    )
+
+
+async def _get_status_mcp(
+    service: HostCapabilityService, query: GetStatusQuery, _context: McpToolContext
+) -> AgentStatusRow:
+    return await service.read_peer_status(query.agent, ExternalCaller(None))
+
+
+async def _get_last_message_sdk(
+    service: HostCapabilityService, caller: AgentCaller, request: ReadAgentLastMessage
+) -> _SdkOutcome:
+    try:
+        row = await service.read_peer_message(request.target, caller)
+    except LookupError:
+        return HostSDKRefusal(reason="unknown_alias")
+    return AgentLastMessageRead(
+        text=row.text,
+        agent=AgentDirectoryRow(uuid=row.uuid, alias=row.alias, label=row.label),
+    )
+
+
+async def _get_last_message_mcp(
+    service: HostCapabilityService, query: GetLastMessageQuery, _context: McpToolContext
+) -> AgentMessageRow:
+    return await service.read_peer_message(query.agent, ExternalCaller(None))
+
+
+async def _list_hosts_mcp(
+    service: HostCapabilityService, _query: HostInventoryQuery, _context: McpToolContext
+) -> HostListResult:
+    rows = await service.list_machines()
+    return HostListResult(machines=tuple(_host_row(row) for row in rows))
+
+
+def _host_row(row: HostSnapshot) -> HostRow:
+    return HostRow.model_validate({**row, "harnesses": tuple(row["harnesses"])})
 
 
 async def _create_schedule_sdk(
@@ -407,6 +472,48 @@ AGENT_DIRECTORY = OperationBinding(
     mcp=_mcp_binding(AgentDirectoryQuery, AgentDirectoryPage[int], _directory_mcp),
 )
 
+GET_STATUS = OperationBinding(
+    key="get_status",
+    description=(
+        "Read status of an agent by numeric alias or UUID string; status is "
+        "running, idling, or unavailable when it cannot be observed. "
+        "If a numeric alias matches multiple agents, fails with candidate UUIDs so you can address by UUID."
+    ),
+    sdk=_sdk_binding(
+        ReadAgentStatus,
+        grant="agents.get_status",
+        call=_get_status_sdk,
+        recheck_active=True,
+        grant_before_service=True,
+    ),
+    mcp=_mcp_binding(GetStatusQuery, AgentStatusRow, _get_status_mcp),
+)
+
+GET_LAST_MESSAGE = OperationBinding(
+    key="get_last_message",
+    description=(
+        "Read the latest reply/message from an agent by numeric alias or UUID string. "
+        "If a numeric alias matches multiple agents, fails with candidate UUIDs so you can address by UUID."
+    ),
+    sdk=_sdk_binding(
+        ReadAgentLastMessage,
+        grant="agents.get_last_message",
+        call=_get_last_message_sdk,
+        recheck_active=True,
+        grant_before_service=True,
+    ),
+    mcp=_mcp_binding(GetLastMessageQuery, AgentMessageRow, _get_last_message_mcp),
+)
+
+HOST_INVENTORY = OperationBinding(
+    key="list_machines",
+    description=(
+        "List registered hosts available in the cluster for choosing spawn_agent placement and "
+        "inspecting cluster health."
+    ),
+    mcp=_mcp_binding(HostInventoryQuery, HostListResult, _list_hosts_mcp),
+)
+
 CREATE_SCHEDULE = OperationBinding(
     key="create_schedule",
     description=(
@@ -420,7 +527,9 @@ CREATE_SCHEDULE = OperationBinding(
         grant=lambda request: f"schedules.{request.trigger_kind}",
         call=_create_schedule_sdk,
     ),
-    mcp=_mcp_binding(CreateScheduleQuery, CapabilityScheduleRow, _create_schedule_mcp),
+    mcp=_mcp_binding(
+        CreateScheduleQuery, CapabilityScheduleRow, _create_schedule_mcp, caller="optional"
+    ),
 )
 
 MANAGE_SCHEDULE = OperationBinding(
@@ -511,6 +620,9 @@ SCHEDULE_SEND = OperationBinding(
 OPERATIONS = OperationTable(
     (
         AGENT_DIRECTORY,
+        GET_STATUS,
+        GET_LAST_MESSAGE,
+        HOST_INVENTORY,
         CREATE_SCHEDULE,
         MANAGE_SCHEDULE,
         LIST_SCHEDULES,
@@ -522,6 +634,24 @@ OPERATIONS = OperationTable(
         BORN_CHAIN,
     )
 )
+
+# meiva:note
+# Provider-visible peer tool names mapped to the capability rows that own them. A launch list
+# derives from the rows mounted by a registered capability service; the static `interrupt` tool
+# stays provider-visible until its effect row replaces the old path.
+PROVIDER_TOOL_NAMES: tuple[tuple[str, str], ...] = (
+    ("list_agents", "list_agents"),
+    ("get_status", "get_status"),
+    ("get_last_message", "get_last_message"),
+    ("interrupt_agent", "interrupt"),
+)
+
+
+def provider_tools(*, service_available: bool) -> tuple[str, ...]:
+    if not service_available:
+        return ()
+    keys = {operation.key for operation in OPERATIONS}
+    return tuple(name for key, name in PROVIDER_TOOL_NAMES if key in keys)
 
 
 def mcp_tools(service: HostCapabilityService) -> tuple[McpTool, ...]:
