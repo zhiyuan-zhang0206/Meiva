@@ -2,7 +2,13 @@ from __future__ import annotations
 
 from langchain_core.messages import HumanMessage
 
-from base.agents.messages.kwargs import MeivaMsgType, NoteTag, read_meiva_kwargs
+from base.agents.messages.kwargs import (
+    COMPACT_SUMMARY_HEADER,
+    MeivaMsgType,
+    NoteTag,
+    is_compact_summary_text,
+    read_meiva_kwargs,
+)
 
 
 def test_msg_type_value_set() -> None:
@@ -78,3 +84,10 @@ def test_read_time_prefers_picked_up_over_created_at() -> None:
     assert message_read_time(inbound) == "2026-01-01T00:00:09+00:00"
     assert message_read_time(ai) == "2026-01-01T00:00:05+00:00"
     assert message_read_time(HumanMessage(content="legacy")) is None
+
+
+def test_compact_summary_classifier_accepts_only_the_wrapped_form() -> None:
+    wrapped = f"<system_note>\n{COMPACT_SUMMARY_HEADER}\n\nbody\n</system_note>"
+    old = f"[system] {COMPACT_SUMMARY_HEADER}\n\nbody"
+    assert is_compact_summary_text(wrapped)
+    assert not is_compact_summary_text(old)

@@ -35,15 +35,14 @@ from base.agents.to_user.resources import resource_path
 LIMITS = DEFAULT_TO_USER_LIMITS
 
 
-def test_missing_empty_and_legacy_html(tmp_path: Path) -> None:
+def test_missing_and_empty_document(tmp_path: Path) -> None:
     assert read_document(tmp_path, limits=LIMITS).content is None
     (tmp_path / "to_user.html").write_text("<p>Previous context</p>")
-    assert read_document(tmp_path, limits=LIMITS).legacy_html
+    assert read_document(tmp_path, limits=LIMITS).content is None
     (tmp_path / "to_user.md").write_text("  ")
     assert read_document(tmp_path, limits=LIMITS).content is None
     (tmp_path / "to_user.md").write_text("# Ready")
     assert read_document(tmp_path, limits=LIMITS).content == "# Ready"
-    assert not read_document(tmp_path, limits=LIMITS).legacy_html
 
 
 def test_atomic_replacement_changes_snapshot(tmp_path: Path) -> None:

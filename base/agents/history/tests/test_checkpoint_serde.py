@@ -20,7 +20,6 @@ from base.agents.history.checkpoint_serde import (
     RETIRED_CHECKPOINT_MSGPACK_TYPES,
     STATIC_CHECKPOINT_MSGPACK_TYPES,
     checkpoint_type_status,
-    is_retired_checkpoint_value,
     observed_checkpoint_types,
     retired_type,
 )
@@ -78,15 +77,6 @@ def test_the_writer_names_a_message_class_the_reader_already_loads() -> None:
     assert {checkpoint_type_status(key) for key in named} == {"allowed"}
 
 
-def test_only_a_retired_root_envelope_is_skippable() -> None:
-    for entry in RETIRED_CHECKPOINT_MSGPACK_TYPES:
-        envelope = _envelope(entry.module, entry.name)
-        assert is_retired_checkpoint_value(ormsgpack.packb(envelope))
-        assert not is_retired_checkpoint_value(ormsgpack.packb({"nested": envelope}))
-        assert not is_retired_checkpoint_value(ormsgpack.packb(f"{entry.module}.{entry.name}"))
-        assert not is_retired_checkpoint_value(ormsgpack.packb(_envelope(entry.module, "Unknown")))
-
-
 def test_a_type_is_loadable_retired_or_unaccounted_for() -> None:
     assert checkpoint_type_status(("agent.state_channels", "AttachState")) == "allowed"
     assert checkpoint_type_status(
@@ -123,7 +113,7 @@ def test_every_retirement_carries_the_commit_and_the_time_it_landed() -> None:
         assert entry.note
 
 
-def test_checkpoint_serializer_skips_retired_root_envelopes_without_warning(
+def test_checkpoint_serializer_does_not_special_case_retired_root_envelopes(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     import langgraph.checkpoint.serde.jsonplus as _jsonplus
@@ -135,17 +125,18 @@ def test_checkpoint_serializer_skips_retired_root_envelopes_without_warning(
     for entry in RETIRED_CHECKPOINT_MSGPACK_TYPES:
         blob = ormsgpack.packb(_envelope(entry.module, entry.name))
         with caplog.at_level(logging.WARNING, logger=serde_logger):
-            assert serde.loads_typed(("msgpack", blob)) is None
+            assert serde.loads_typed(("msgpack", blob)) == {"value": 1}
         warnings = [
             r.message
             for r in caplog.get_records("call")
             if r.name == serde_logger and r.levelno >= logging.WARNING
         ]
-        assert warnings == []
+        assert any(f"Blocked deserialization of {entry.module}.{entry.name}" in m for m in warnings)
 
     # meiva:note
     # Negative controls: unregistered unknown types and nested retired envelopes still go
     # through the allowlist decoder and emit the blocked-deserialization warning.
+    _jsonplus._warned_blocked_types.clear()
     unknown_blob = ormsgpack.packb(_envelope("unknown.module", "UnknownState"))
     nested_blob = ormsgpack.packb(
         {

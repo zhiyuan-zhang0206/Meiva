@@ -24,13 +24,7 @@ _REQUIRED_FIELDS = frozenset(
         "harness",
     }
 )
-# meiva:note
-# Keys a record written before their mechanisms were deleted still carries: `background` (the work a
-# restart lost, for a note nothing delivers any more) and `context_digests` (the contributed context
-# the bridge had handed the transcript). They are accepted and ignored on read, and never written.
-_RETIRED_FIELDS = frozenset({"background", "context_digests"})
-_FIELDS = _REQUIRED_FIELDS | {"resumes"} | _RETIRED_FIELDS
-_PRE_FIELD_HARNESS = "meiva"
+_FIELDS = _REQUIRED_FIELDS | {"resumes"}
 _SINGLE_SLOT = re.compile(r"\d+\.json")
 _HARNESS_NAME = re.compile(r"[a-z][a-z0-9_]*")
 
@@ -67,9 +61,9 @@ class SessionRegistry(Protocol):
 # file plus `os.replace` so a reader never sees a half-written record. A corrupt
 # document raises instead of silently resuming a fresh session under an id that
 # already has history. The layout before one record per harness was a single
-# `<agent_id>.json`; `migrate_single_slot_records` converts those once, during the
-# one-time migration, and a file still in that layout makes every read refuse
-# instead of resuming nothing. `delete` removes every record of the agent and is for moving the
+# `<agent_id>.json`; the one final migration converts those outside the repository,
+# and a file still in that layout makes every read and delete refuse instead of
+# resuming or losing nothing. `delete` removes every record of the agent and is for moving the
 # agent to another machine, never for a switch; `delete_harnesses` removes the records of the
 # named harnesses, which a transfer uses for the sessions it carried to the other machine.
 # meiva:link base/lm/harness/docs/harness.md
@@ -87,7 +81,7 @@ class FileSessionRegistry:
             raise ValueError(f"harness name {harness!r} is not a lowercase identifier")
         return self._root / f"{agent_id}.{harness}.json"
 
-    def _legacy_path(self, agent_id: int) -> Path:
+    def _single_slot_path(self, agent_id: int) -> Path:
         _check_agent(agent_id)
         return self._root / f"{agent_id}.json"
 
@@ -108,10 +102,10 @@ class FileSessionRegistry:
         return [record for record in found if record is not None]
 
     def _refuse_single_slot(self, agent_id: int) -> None:
-        legacy = self._legacy_path(agent_id)
-        if legacy.exists():
+        single_slot = self._single_slot_path(agent_id)
+        if single_slot.exists():
             raise ValueError(
-                f"session record {legacy} is in the single-slot layout from before records were "
+                f"session record {single_slot} is in the single-slot layout from before records were "
                 "kept per harness; old-layout records are converted by the one-time migration"
             )
 
@@ -147,8 +141,8 @@ class FileSessionRegistry:
             self.path(agent_id, harness).unlink(missing_ok=True)
 
     def delete(self, agent_id: int) -> bool:
-        _check_agent(agent_id)
-        doomed = [self._legacy_path(agent_id)]
+        self._refuse_single_slot(agent_id)
+        doomed: list[Path] = []
         if self._root.is_dir():
             pattern = re.compile(rf"{agent_id}\.[a-z][a-z0-9_]*\.json")
             doomed += [entry for entry in self._root.iterdir() if pattern.fullmatch(entry.name)]
@@ -163,48 +157,9 @@ class FileSessionRegistry:
 
 
 # meiva:note
-# Convert every single-slot `<agent_id>.json` under `root` to `<agent_id>.<harness>.json`. A record
-# without a harness field is from before adapters wrote one and was always the built-in `meiva`
-# harness. Each record is written (temp file plus replace) before its old file is removed, so a run
-# cut short leaves either the old file or both, and the next run finishes; an existing new-layout
-# record is newer than any single-slot file and is kept. A file that is not a valid record raises
-# naming the file: migrating around it would leave an agent that silently loses its session.
-# Returns the migrated old files.
-# meiva:link base/lm/harness/docs/harness.md
-def migrate_single_slot_records(root: Path) -> list[Path]:
-    if not root.is_dir():
-        return []
-    registry = FileSessionRegistry(root)
-    migrated: list[Path] = []
-    for entry in sorted(root.iterdir()):
-        if _SINGLE_SLOT.fullmatch(entry.name) is None:
-            continue
-        try:
-            raw = object_of(json.loads, entry.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"session record at {entry} is not valid JSON") from exc
-        if not is_object_dict(raw):
-            raise TypeError(f"session record at {entry} is not an object")
-        record = record_from_payload(
-            {
-                "harness": _PRE_FIELD_HARNESS,
-                **raw,
-            },
-            source=str(entry),
-        )
-        if record.agent_id != int(entry.stem):
-            raise ValueError(f"session record at {entry} names agent {record.agent_id}")
-        if not registry.path(record.agent_id, record.harness).exists():
-            registry.save(record)
-        entry.unlink()
-        migrated.append(entry)
-    return migrated
-
-
-# meiva:note
 # What the registry would refuse in `root`, one line per file: a record still in the single-slot
 # layout, or one the current code cannot read (a missing or unknown field, malformed JSON). Empty
-# on a migrated home. `meiva harness verify-sessions` calls it; nothing else in the tree runs it.
+# on a current home. `meiva harness verify-sessions` calls it; nothing else in the tree runs it.
 # meiva:link base/lm/harness/docs/harness.md
 def unreadable_records(root: Path) -> list[str]:
     if not root.is_dir():
@@ -241,8 +196,7 @@ def _check_agent(agent_id: int) -> None:
 
 # meiva:note
 # The one place a stored or transferred record becomes a `SessionRecord`: the registry reads
-# its own files through it and the cross-machine transfer rebuilds the record it received. Keys it
-# does not name (the retired ones an older host still sends) are ignored.
+# its own files through it and the cross-machine transfer rebuilds the record it received.
 def record_from_payload(payload: dict[str, object], *, source: str) -> SessionRecord:
     try:
         return SessionRecord(

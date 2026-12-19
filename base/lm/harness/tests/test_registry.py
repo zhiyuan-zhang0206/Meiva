@@ -1,16 +1,12 @@
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from base.lm.harness import FileSessionRegistry, SessionRecord
-from base.lm.harness.registry import (
-    migrate_single_slot_records,
-    unreadable_records,
-)
+from base.lm.harness.registry import unreadable_records
 
 HARNESS = "claude_code"
 
@@ -144,7 +140,7 @@ def test_an_unusable_harness_name_is_refused(tmp_path: Path) -> None:
 
 
 # meiva:note
-# The single-slot layout (`<agent_id>.json`) is gone from the code: a one-time migration
+# The single-slot layout (`<agent_id>.json`) is gone from the code: the one final migration
 # converts it, and a file left in it makes a read refuse instead of looking like no session.
 # meiva:link base/lm/harness/docs/harness.md
 def single_slot(root: Path, agent_id: int = 6984, **overrides: object) -> Path:
@@ -165,95 +161,16 @@ def single_slot(root: Path, agent_id: int = 6984, **overrides: object) -> Path:
     return path
 
 
-def test_the_migration_moves_a_single_slot_record_to_its_harness(tmp_path: Path) -> None:
-    root = tmp_path / "sessions"
-    old = single_slot(root)
-
-    assert migrate_single_slot_records(root) == [old]
-
-    assert not old.exists()
-    loaded = FileSessionRegistry(root).load(6984, harness="codex")
-    assert loaded is not None
-    assert (loaded.session_id, loaded.resumes) == ("sess-old", 2)
-
-
-def test_the_migration_is_idempotent(tmp_path: Path) -> None:
+def test_a_single_slot_file_makes_read_records_and_delete_refuse(tmp_path: Path) -> None:
     root = tmp_path / "sessions"
     single_slot(root)
-    single_slot(root, agent_id=7001, harness="claude_code")
-    assert len(migrate_single_slot_records(root)) == 2
-    assert migrate_single_slot_records(root) == []
-    assert sorted(p.name for p in root.iterdir()) == ["6984.codex.json", "7001.claude_code.json"]
-
-
-def test_the_migration_names_a_record_without_a_harness_the_builtin_one(tmp_path: Path) -> None:
-    root = tmp_path / "sessions"
-    path = single_slot(root)
-    document = json.loads(path.read_text(encoding="utf-8"))
-    del document["harness"]
-    path.write_text(json.dumps(document), encoding="utf-8")
-
-    _ = migrate_single_slot_records(root)
-
-    assert FileSessionRegistry(root).load(6984, harness="meiva") is not None
-
-
-def test_a_run_cut_short_between_write_and_removal_is_finished_by_the_next(
-    tmp_path: Path,
-) -> None:
-    root = tmp_path / "sessions"
-    old = single_slot(root)
-    FileSessionRegistry(root).save(replace(record(harness="codex"), session_id="sess-old"))
-    assert old.exists()
-
-    assert migrate_single_slot_records(root) == [old]
-    assert not old.exists()
-    assert len(list(root.iterdir())) == 1
-
-
-def test_the_migration_keeps_a_new_layout_record_over_an_old_one(tmp_path: Path) -> None:
-    root = tmp_path / "sessions"
-    single_slot(root)
-    FileSessionRegistry(root).save(replace(record(harness="codex"), session_id="sess-newer"))
-
-    _ = migrate_single_slot_records(root)
-
-    loaded = FileSessionRegistry(root).load(6984, harness="codex")
-    assert loaded is not None and loaded.session_id == "sess-newer"
-
-
-def test_the_migration_refuses_a_file_it_cannot_read_and_names_it(tmp_path: Path) -> None:
-    root = tmp_path / "sessions"
-    _ = single_slot(root, agent_id=1)
-    bad = root / "2.json"
-    bad.write_text("{not json", encoding="utf-8")
-
-    with pytest.raises(ValueError, match=r"2\.json"):
-        migrate_single_slot_records(root)
-
-    assert bad.exists()
-
-
-def test_the_migration_refuses_a_record_naming_another_agent(tmp_path: Path) -> None:
-    root = tmp_path / "sessions"
-    single_slot(root, agent_id=5)
-    (root / "5.json").write_text(
-        (root / "5.json").read_text(encoding="utf-8").replace('"agent_id": 5', '"agent_id": 6'),
-        encoding="utf-8",
-    )
-    with pytest.raises(ValueError, match="names agent 6"):
-        migrate_single_slot_records(root)
-
-
-def test_the_migration_of_a_missing_directory_is_a_no_op(tmp_path: Path) -> None:
-    assert migrate_single_slot_records(tmp_path / "absent") == []
-
-
-def test_an_unmigrated_single_slot_file_makes_a_read_refuse(tmp_path: Path) -> None:
-    root = tmp_path / "sessions"
-    single_slot(root)
-    with pytest.raises(ValueError, match="one-time migration"):
-        FileSessionRegistry(root).load(6984, harness="codex")
+    registry = FileSessionRegistry(root)
+    with pytest.raises(ValueError, match="single-slot layout"):
+        registry.load(6984, harness="codex")
+    with pytest.raises(ValueError, match="single-slot layout"):
+        registry.records(6984)
+    with pytest.raises(ValueError, match="single-slot layout"):
+        registry.delete(6984)
 
 
 def test_the_record_carries_no_generation_and_a_record_carrying_it_is_refused(
@@ -284,15 +201,15 @@ def test_a_home_with_a_single_slot_record_or_an_unreadable_one_is_reported(tmp_p
     assert f"{old}: single-slot layout" in problems
     assert any("7.codex.json" in line and "misses" in line for line in problems)
 
-    _ = migrate_single_slot_records(root)
+    old.unlink()
     (root / "7.codex.json").unlink()
     assert unreadable_records(root) == []
 
 
 # meiva:note
-# A record written while `background` and `context_digests` were still kept reads as it did; the
-# next save writes it without them.
-def test_a_record_still_carrying_retired_fields_loads_and_is_saved_without_them(
+# A record written while `background` and `context_digests` were still kept is refused; the final
+# migration strips those keys.
+def test_a_record_still_carrying_retired_fields_is_refused(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "sessions"
@@ -304,8 +221,6 @@ def test_a_record_still_carrying_retired_fields_loads_and_is_saved_without_them(
     document["context_digests"] = {"meiva_memory.shared": "abc"}
     path.write_text(json.dumps(document))
 
-    loaded = registry.load(6984, harness=HARNESS)
-    assert loaded == record(6984)
-    assert unreadable_records(root) == []
-    registry.save(record(6984))
-    assert set(json.loads(path.read_text())) & {"background", "context_digests"} == set()
+    with pytest.raises(ValueError, match=r"unknown fields.*background.*context_digests"):
+        registry.load(6984, harness=HARNESS)
+    assert any("unknown fields" in line for line in unreadable_records(root))

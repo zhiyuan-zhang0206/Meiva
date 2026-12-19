@@ -36,7 +36,6 @@ class ToUserDocument(BaseModel):
     version: str | None
     modified_at: datetime | None
     resources: dict[str, ToUserResource] = Field(default_factory=dict)
-    legacy_html: bool = False
 
 
 class ToUserReadRequest(BaseModel):

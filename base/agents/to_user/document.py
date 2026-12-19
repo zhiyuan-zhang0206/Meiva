@@ -26,12 +26,7 @@ def read_document(
     path = resolve_file(workspace, files, limits=limits) if files else workspace / DOCUMENT_FILENAME
     if path.suffix.lower() not in (".md", ".markdown"):
         raise ValueError("To user documents must be Markdown")
-    empty = ToUserDocument(
-        content=None,
-        version=None,
-        modified_at=None,
-        legacy_html=not files and (workspace / "to_user.html").is_file(),
-    )
+    empty = ToUserDocument(content=None, version=None, modified_at=None)
     try:
         raw, info = read_regular_file(path, limits.document_bytes)
     except FileNotFoundError:

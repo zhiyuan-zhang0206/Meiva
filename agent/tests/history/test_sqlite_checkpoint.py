@@ -21,6 +21,7 @@ def _checkpoint(
     parent: str | None = None,
     *,
     versions: dict[str, str | int] | None = None,
+    version: int = 4,
 ) -> CheckpointRow:
     return CheckpointRow(
         _THREAD,
@@ -30,7 +31,7 @@ def _checkpoint(
         None,
         json.dumps(
             {
-                "v": 4,
+                "v": version,
                 "id": identity,
                 "ts": "2026-12-13T00:00:00+00:00",
                 "channel_versions": versions or {},
@@ -53,5 +54,20 @@ def test_missing_checkpoint_blob_fails_strict_read(tmp_path: Path) -> None:
     with (
         read_transaction(database, timeout_s=1) as conn,
         pytest.raises(InvalidMeivaHarnessCheckpointError, match="required blob"),
+    ):
+        _ = read_meiva_harness_checkpoint(conn, thread_id=_THREAD)
+
+
+def test_pre_version_4_checkpoint_fails_the_read(tmp_path: Path) -> None:
+    database = tmp_path / "agent.db"
+    with write_transaction(database, darwin=False, timeout_s=1) as conn:
+        ensure_meiva_harness_checkpoint_schema(conn)
+        _ = conn.execute(
+            "INSERT INTO meiva_harness_checkpoints VALUES (?,?,?,?,?,?,?)",
+            _checkpoint("02", version=3),
+        )
+    with (
+        read_transaction(database, timeout_s=1) as conn,
+        pytest.raises(InvalidMeivaHarnessCheckpointError, match="predates version 4"),
     ):
         _ = read_meiva_harness_checkpoint(conn, thread_id=_THREAD)

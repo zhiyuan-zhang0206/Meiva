@@ -1006,7 +1006,6 @@ export interface components {
             resources?: {
                 [key: string]: components["schemas"]["ToUserResource"];
             };
-            legacy_html: boolean;
         };
         ToUserResource: {
             file: string;

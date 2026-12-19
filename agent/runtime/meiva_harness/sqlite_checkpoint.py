@@ -6,7 +6,7 @@ import json
 import random
 from collections.abc import Mapping, Sequence
 from sqlite3 import Connection
-from typing import Annotated, NamedTuple, cast
+from typing import Annotated, NamedTuple
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import (
@@ -19,7 +19,7 @@ from langgraph.checkpoint.base import (
     get_serializable_checkpoint_metadata,
     writes_sort_key,
 )
-from langgraph.checkpoint.serde.types import TASKS, _DeltaSnapshot
+from langgraph.checkpoint.serde.types import _DeltaSnapshot
 from pydantic import JsonValue, TypeAdapter, ValidatorFunctionWrapHandler, WrapValidator
 
 from agent.runtime.meiva_harness.checkpoint_messages import (
@@ -32,7 +32,6 @@ from agent.runtime.meiva_harness.checkpoint_messages import (
 )
 from base.agents.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 from base.agents.history.checkpoint_serializer import CheckpointSerializer
-from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of, object_sequence
 
 _SCHEMA = (
@@ -210,29 +209,6 @@ class MeivaHarnessCheckpointCodec(BaseCheckpointSaver[str]):
             )
             for idx, (channel, value) in enumerate(writes)
         ]
-
-    def _migrate_pending_sends(
-        self,
-        pending_sends: list[tuple[bytes, bytes]],
-        checkpoint: dict[str, object],
-        channel_values: list[tuple[bytes, bytes, bytes]],
-    ) -> None:
-        if not pending_sends:
-            return
-        enc, blob = self.serde.dumps_typed(
-            [self.serde.loads_typed((c.decode(), b)) for c, b in pending_sends],
-        )
-        channel_values.append((TASKS.encode(), enc.encode(), blob))
-        versions = checkpoint["channel_versions"]
-        if not is_object_dict(versions):
-            raise TypeError("checkpoint channel_versions must be a mapping")
-        checked: dict[str, str | int | float] = {}
-        for channel, version in versions.items():
-            if not isinstance(version, str | int | float):
-                raise TypeError("checkpoint channel_versions must map names to versions")
-            checked[channel] = version
-        checked[TASKS] = max(checked.values()) if checked else self.get_next_version(None, None)
-        checkpoint["channel_versions"] = checked
 
     def get_next_version(self, current: str | None, channel: None) -> str:  # noqa: ARG002
         if current is None:
@@ -413,6 +389,13 @@ class SQLiteCheckpointStore(MeivaHarnessCheckpointCodec):
             raise InvalidMeivaHarnessCheckpointError(
                 "checkpoints", key, "checkpoint JSON id differs from source key"
             )
+        if checkpoint["v"] < 4:
+            raise InvalidMeivaHarnessCheckpointError(
+                "checkpoints",
+                key,
+                f"checkpoint version {checkpoint['v']} predates version 4; "
+                "run the one final migration",
+            )
         parent = row.parent_checkpoint_id
         if parent is not None and (
             parent >= row.checkpoint_id
@@ -426,13 +409,6 @@ class SQLiteCheckpointStore(MeivaHarnessCheckpointCodec):
                 "checkpoints", key, f"invalid or missing parent {parent!r}"
             )
         channel_values = self._channel_values(key[:2], checkpoint, metadata)
-        if checkpoint["v"] < 4 and parent is not None:
-            sends = [
-                (tag.encode(), blob)
-                for _, channel, tag, blob in self._writes((*key[:2], parent))
-                if channel == TASKS
-            ]
-            self._migrate_pending_sends(sends, cast("dict[str, object]", fields), channel_values)
         checkpoint["channel_values"].update(object_mapping(self._load_blobs(channel_values)))
         pending = [
             (task_id, channel, self.serde.loads_typed((tag, blob)))

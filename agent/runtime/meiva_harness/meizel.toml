@@ -10,6 +10,3 @@ exports = ["checkpoint_messages.py", "execution.py", "graph_hooks.py", "seal.py"
 
 [debt.ambient-read]
 "sqlite_checkpoint.py#random random.random" = { count = 1, owner = "meiva_harness/agent/runtime/meiva_harness", until = "waits for the checkpoint codec to take its jitter source and the host-config lookup to take the home directory from the composition root" }
-
-[debt.type-cast]
-"sqlite_checkpoint.py#cast SQLiteCheckpointStore._decode_checkpoint" = { count = 1, owner = "#9879", until = "waits for the checkpoint codec to take its jitter source and the host-config lookup to take the home directory from the composition root" }

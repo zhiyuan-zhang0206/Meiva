@@ -223,7 +223,7 @@ def test_allowlist_blocks_unregistered_type_to_dict(caplog: pytest.LogCaptureFix
     assert any("Blocked deserialization" in m for m in _warning_messages(caplog))
 
 
-def test_build_checkpoint_serde_skips_retired_native_work_target(
+def test_build_checkpoint_serde_warns_on_retired_native_work_target(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     import langgraph.checkpoint.serde.jsonplus as _jsonplus
@@ -253,8 +253,12 @@ def test_build_checkpoint_serde_skips_retired_native_work_target(
 
     serde = build_checkpoint_serde()
     with caplog.at_level(logging.WARNING, logger=_SERDE_LOGGER):
-        assert serde.loads_typed(("msgpack", retired_blob)) is None
-    assert _warning_messages(caplog) == []
+        assert serde.loads_typed(("msgpack", retired_blob)) == {"value": 1}
+    assert any(
+        "Blocked deserialization of base.agents.incarnation.native_work_models.NativeWorkTarget"
+        in m
+        for m in _warning_messages(caplog)
+    )
 
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger=_SERDE_LOGGER):

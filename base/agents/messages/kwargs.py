@@ -150,17 +150,9 @@ COMPACT_SUMMARY_HEADER = (
     "Your context was just compacted. The following is the summary of your own prior context:"
 )
 
-# meiva:note
-# The opening marker summaries carried before the note had tags; stored summaries are
-# immutable, so the classifier still recognizes them.
-# meiva:link base/agents/messages/docs/metadata-contracts.md
-_LEGACY_COMPACT_SUMMARY_PREFIX = "[system] "
-
 
 def is_compact_summary_text(text: str) -> bool:
     # meiva:note
-    # Whether the text is a replacement compact summary: the note that opens it. Accepts the
-    # current wrapped form and the legacy opening of one written before the note had tags.
+    # Whether the text is a replacement compact summary: the note that opens it.
     # meiva:link base/agents/messages/docs/metadata-contracts.md
-    stripped = text.removeprefix(SYSTEM_NOTE_LEAD).removeprefix(_LEGACY_COMPACT_SUMMARY_PREFIX)
-    return stripped.startswith(COMPACT_SUMMARY_HEADER)
+    return text.removeprefix(SYSTEM_NOTE_LEAD).startswith(COMPACT_SUMMARY_HEADER)
