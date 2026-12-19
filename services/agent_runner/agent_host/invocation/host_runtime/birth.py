@@ -387,10 +387,10 @@ class ManagedBirthService:
         with read_transaction(node.host_db, timeout_s=node.timeout_s) as conn:
             return self._numbers.number(conn, agent)
 
-    def resolve_machine(self, machine: str | None) -> str:
+    def resolve_host(self, target: str | None) -> str:
         peer = self._state.config.peer
         peers: frozenset[str] = frozenset(peer.endpoints) if peer is not None else frozenset()
-        return resolve_target_machine(machine, local_node=self._state.config.node, peer_nodes=peers)
+        return resolve_target_machine(target, local_node=self._state.config.node, peer_nodes=peers)
 
     def record_remote_alias(self, agent: UUID, alias: int) -> None:
         if self._numbers is None:
@@ -420,7 +420,7 @@ class ManagedBirthService:
         if not self._parent_profiles(parent):
             raise PrincipalNotAuthorizedError("Caller has no active managed child birth grant")
         _require_spawn_text(request)
-        return self.resolve_machine(request.machine)
+        return self.resolve_host(request.machine)
 
     def permits_spawn(self, parent: UUID, request: SpawnAgent) -> bool:
         try:
@@ -438,7 +438,7 @@ class ManagedBirthService:
             choices = self._parent_profiles(parent)
         if not choices:
             raise PrincipalNotAuthorizedError("Caller has no active local child birth harness")
-        if self.resolve_machine(request.machine) != self._state.config.node:
+        if self.resolve_host(request.machine) != self._state.config.node:
             raise ValueError("Child birth differs from its approved local scope")
         _require_spawn_text(request)
         parent_entry = None if (remote or parent is None) else self._entries.get(parent)

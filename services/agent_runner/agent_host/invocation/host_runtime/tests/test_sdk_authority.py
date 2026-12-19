@@ -29,21 +29,15 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
-    recorded_schedule_engine,
-)
+from services.agent_runner.agent_host.invocation.host_runtime.birth import ManagedBirthService
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     AgentSummaryInput,
-    ensure_host_db,
     host_db_connection,
     read_outbox_since,
     upsert_local_agent_summary,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
-    AttachedRunStatusReader,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.steps import (
     HostSteps,
@@ -72,7 +66,8 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
-from services.agent_runner.external_mcp import EventHub
+
+from .birth_fixture import capability_bridge
 
 
 class _Wake:
@@ -185,9 +180,13 @@ async def test_live_sdk_lease_refuses_writes_after_handoff_and_revokes(
             Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
         )
         delivery = AgentMessageDelivery(writes)
+        aliases = index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),))
         async with AsyncExitStack() as lifetime:
             path = host_sdk_socket_path(home, lifetime)
             sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, delivery)
+            sdk.register_external_bridge(
+                _sdk_test_bridge(home, writes, turns, aliases, delivery=delivery)
+            )
             _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
             caller = await lifetime.enter_async_context(_tool_process(path))
             with sdk.register_native_child(
@@ -220,23 +219,28 @@ def _sdk_test_bridge(
     aliases: LegacyAgentAliases,
     *,
     send_schedule_message: Callable[[UUID, str, str], None] | None = None,
+    delivery: AgentMessageDelivery | None = None,
+    births: ManagedBirthService | None = None,
 ) -> HostExternalMcpBridge:
     now = datetime(2026, 12, 13, tzinfo=UTC)
-    db = ensure_host_db(home / "state")
-    return HostExternalMcpBridge(
-        host_db_path=db,
-        schedule_engine=recorded_schedule_engine(db, home, lambda: now),
-        default_timezone="UTC",
+    agent_calls = AgentPeerCalls(
+        writes,
+        turns,
+        lambda: "fixture-nonce",
+        delivery=delivery,
+        read_attached_status=_no_attached_status,
+    )
+    return capability_bridge(
+        state_dir=home / "state",
         local_node="mini",
-        darwin=False,
-        clock=lambda: now,
-        allocate_uuid=lambda: UUID("01900000-0000-7000-8000-000000000017"),
-        hub=EventHub(clock=lambda: now),
         writes=writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE},
         aliases=aliases,
         turns=turns,
-        attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
+        clock=lambda: now,
+        allocate_uuid=lambda: UUID("01900000-0000-7000-8000-000000000017"),
+        birth_service=births,
+        agent_calls=agent_calls,
         send_schedule_message=send_schedule_message,
     )
 
@@ -301,14 +305,6 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
                 None,
                 aliases=aliases,
             )
-            sdk.register_peer_calls(
-                AgentPeerCalls(
-                    writes,
-                    turns,
-                    lambda: "fixture-nonce",
-                    read_attached_status=_no_attached_status,
-                )
-            )
             _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
             caller = await lifetime.enter_async_context(_tool_process(path))
             await _reject_unauthorized(caller, b"list")
@@ -317,7 +313,7 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
                 Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
             )
             launch = sdk.tools(claim, configs)
-            assert not {"list_agents", "get_status", "get_last_message"} & set(launch.peer_tools)
+            assert launch.peer_tools == ()
             with launch.register(caller.pid):
                 assert (await _request(caller, b"list")).endswith("cluster_unavailable")
                 for wire in (
@@ -334,8 +330,12 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
             bridge = _sdk_test_bridge(home, writes, turns, aliases)
             sdk.register_external_bridge(bridge)
             launch = sdk.tools(claim, configs)
-            assert launch.peer_tools.count("list_agents") == 1
-            assert {"get_status", "get_last_message"} <= set(launch.peer_tools)
+            assert launch.peer_tools == (
+                "list_agents",
+                "get_status",
+                "get_last_message",
+                "interrupt",
+            )
             with launch.register(caller.pid):
                 for wire in (
                     b'{"action":"schedule_reserve","target":42}',

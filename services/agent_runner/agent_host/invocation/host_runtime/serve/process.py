@@ -32,6 +32,7 @@ from ...provider.host_turn import HostHarnessConfig
 from ...provider.usage_record import HostUsageRow
 from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
 from ..capabilities.memory import semantic_memory
+from ..capabilities.peer import HostDeliverFn
 from ..capabilities.schedule_engine import (
     HostScheduleDatabases,
     HostScheduleSink,
@@ -55,7 +56,6 @@ from ..interactions.external_mcp_bridge import HostExternalMcpBridge, build_exte
 from ..interactions.host_shells import HostShells
 from ..interactions.mcp_ops.attached_inbox import AttachedInbox
 from ..interactions.mcp_ops.attached_status import AgyProviderStatus, AttachedRunStatusReader
-from ..interactions.mcp_ops.external_mcp_ops import HostDeliverFn
 from ..interactions.operator_contracts import RUNTIME_CONFIGURE_PATH
 from ..interactions.operator_routing.label_route import OperatorLabels
 from ..interactions.questions import HostQuestions
@@ -749,5 +749,4 @@ def _register_agent_calls(
         on_remote_child=on_remote_child,
         read_attached_status=attached_status.read_if_attached,
     )
-    sdk.register_peer_calls(agent_calls)
     return (None if peer is None else replace(peer, agent_calls=agent_calls)), agent_calls

@@ -56,6 +56,16 @@ from services.agent_runner.agent_host.invocation.agent_message_http import (
 )
 from services.agent_runner.agent_host.invocation.agent_message_wire import AgentMessagePacket
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    recorded_schedule_engine,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.host_db import ensure_host_db
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
+    HostExternalMcpBridge,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
+    AttachedRunStatusReader,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_call_wire import (
     AGENT_CALL,
     AgentCall,
@@ -84,12 +94,16 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
     HostTurnResult,
 )
+from services.agent_runner.external_mcp import EventHub
 
 from ..birth_fixture import (
     CROSS_CHILD_ONE as _CHILD_ONE,
 )
 from ..birth_fixture import (
     CROSS_PARENT_ALIAS as _PARENT_ALIAS,
+)
+from ..birth_fixture import (
+    PeerNodeFixture,
 )
 from ..birth_fixture import (
     two_node_birth_cluster as _two_node_cluster,
@@ -114,6 +128,31 @@ class _Wake:
 
 async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> AttachedRunStatus | None:
     return None
+
+
+async def _unavailable_cascade(_cascade: str) -> AttachedRunStatus:
+    return "unavailable"
+
+
+def _sdk_bridge(node: PeerNodeFixture, aliases: LegacyAgentAliases) -> HostExternalMcpBridge:
+    db = ensure_host_db(node.home / "state")
+    return HostExternalMcpBridge(
+        host_db_path=db,
+        schedule_engine=recorded_schedule_engine(db, node.home, lambda: node.now_box[0]),
+        default_timezone="UTC",
+        local_node=node.name,
+        darwin=False,
+        clock=lambda: node.now_box[0],
+        allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000999"),
+        hub=EventHub(clock=lambda: node.now_box[0]),
+        writes=node.writes,
+        provider_roster={AGENT: Harness.CLAUDE_CODE},
+        aliases=aliases,
+        turns=node.turns,
+        attached_run_status=AttachedRunStatusReader(node.writes, _unavailable_cascade),
+        birth_service=node.birth,
+        agent_calls=node.calls,
+    )
 
 
 def _node(path: Path, name: str, target_host: str) -> HostLocalWrites:
@@ -568,21 +607,18 @@ async def test_host_sdk_enforces_local_and_target_permits_and_unknown_machine(
     tmp_path: Path,
 ) -> None:
     async with _two_node_cluster(tmp_path) as (mini, air), AsyncExitStack() as stack:
-        sdk = await stack.enter_async_context(
-            serve_host_sdk(
-                HostSDKServer(
-                    host_sdk_socket_path(mini.home, stack),
-                    Path(sys.executable),
-                    os.getppid(),
-                    mini.writes,
-                    mini.delivery,
-                    aliases=LegacyAgentAliases({_PARENT_ALIAS: AGENT}, {AGENT: _PARENT_ALIAS}),
-                ),
-                euid=os.geteuid(),
-            )
+        aliases = LegacyAgentAliases({_PARENT_ALIAS: AGENT}, {AGENT: _PARENT_ALIAS})
+        sdk_server = HostSDKServer(
+            host_sdk_socket_path(mini.home, stack),
+            Path(sys.executable),
+            os.getppid(),
+            mini.writes,
+            mini.delivery,
+            aliases=aliases,
         )
-        sdk.register_managed_births(mini.birth)
-        sdk.register_peer_calls(mini.calls)
+        sdk_server.register_managed_births(mini.birth)
+        sdk_server.register_external_bridge(_sdk_bridge(mini, aliases))
+        sdk = await stack.enter_async_context(serve_host_sdk(sdk_server, euid=os.geteuid()))
         _ = mini.writes.accept(
             InboundRequest(
                 AGENT,

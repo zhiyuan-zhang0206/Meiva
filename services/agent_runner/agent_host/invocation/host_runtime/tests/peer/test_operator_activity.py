@@ -61,7 +61,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 
-from ..birth_fixture import birth_fixture, birth_writer, fixture_registry
+from ..birth_fixture import birth_fixture, birth_writer, capability_bridge, fixture_registry
 
 _BIRTH_AGENT = UUID("0190a000-0000-7000-8000-000000000003")
 _SECOND_WORKER = UUID("0190a000-0000-7000-8000-000000000004")
@@ -647,6 +647,19 @@ async def test_live_sdk_process_spawns_new_model_without_static_parent_grant(
             path = host_sdk_socket_path(request.home, lifetime)
             sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
             sdk.register_managed_births(service)
+            sdk.register_external_bridge(
+                capability_bridge(
+                    state_dir=request.home / "state",
+                    local_node="mini",
+                    writes=writes,
+                    provider_roster={parent.agent: parent.harness},
+                    aliases=provisioned.aliases,
+                    turns=turns,
+                    clock=lambda: now,
+                    allocate_uuid=lambda: _BIRTH_AGENT,
+                    birth_service=service,
+                )
+            )
             _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
             profile = HostHarnessConfig(
                 parent.harness,

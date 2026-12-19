@@ -47,7 +47,14 @@ from base.api_contracts.agent_roster import (
 )
 from base.api_contracts.ask import AskBatch
 from base.api_contracts.live_chat import AgentRunStatus
-from base.api_contracts.peer_capability import AgentMessageRow, AgentStatusRow
+from base.api_contracts.peer_capability import (
+    AgentMessageRow,
+    AgentStatusRow,
+    SpawnLabel,
+    SpawnModel,
+    SpawnOperationKey,
+    SpawnPrompt,
+)
 from base.api_contracts.runtime_event import LegacyAgentAlias
 from base.api_contracts.schedule_capability import ScheduleOperation
 from base.api_contracts.user_delivery import (
@@ -120,11 +127,11 @@ class SelfTimelineRead(_Wire):
 
 class SpawnAgent(_Wire):
     action: Literal["spawn"] = "spawn"
-    operation_key: Annotated[str, Field(min_length=1, max_length=256)] | None = None
-    prompt: Annotated[str, Field(min_length=1, max_length=16_384)] | None = None
-    label: Annotated[str, Field(min_length=1, max_length=256)] | None = None
+    operation_key: SpawnOperationKey | None = None
+    prompt: SpawnPrompt | None = None
+    label: SpawnLabel | None = None
     harness: Harness | None = None
-    model: Annotated[str, Field(pattern=r"\S")]
+    model: SpawnModel
     reasoning_effort: str | None = None
     machine: str | None = None
     display_to_user: bool = False

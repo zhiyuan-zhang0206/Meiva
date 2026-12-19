@@ -284,18 +284,18 @@ class AgentPeerCalls:
         self,
         source: UUID,
         source_alias: int | None,
-        target_node: str,
+        target_host: str,
         request: SpawnAgent,
         authorize_source: _SourceClaim,
     ) -> int:
         """Spawn a child of `source` on another member."""
-        return await self._spawn(source, source_alias, target_node, request, authorize_source)
+        return await self._spawn(source, source_alias, target_host, request, authorize_source)
 
     async def spawn_remote_external(
-        self, spawner: UUID, target_node: str, request: SpawnAgent
+        self, spawner: UUID, target_host: str, request: SpawnAgent
     ) -> int:
         """Spawn an Agent on another member for the external MCP identity `spawner`."""
-        return await self._spawn(None, None, target_node, request, _no_claim, spawner=spawner)
+        return await self._spawn(None, None, target_host, request, _no_claim, spawner=spawner)
 
     async def _spawn(
         self,

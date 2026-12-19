@@ -8,9 +8,9 @@ self-asserted: no caller-supplied field grants authority.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Final, Literal
+from typing import Annotated, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 _PART = r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
 EXTERNAL_AGENT_PREFIX = "external_agent:"
@@ -18,6 +18,17 @@ CALLER_IDENTITY_RECOVERY: Final[str] = (
     "Reuse this conversation's agent UUID. If this is a new conversation, "
     "call register_agent(label), remember the returned UUID, and retry with it as caller."
 )
+CALLER_AGENT_DESCRIPTION: Final[str] = "The calling agent's UUID. " + CALLER_IDENTITY_RECOVERY
+
+CallerAgent = Annotated[
+    str,
+    Field(
+        min_length=1,
+        json_schema_extra={"format": "uuid"},
+        description=CALLER_AGENT_DESCRIPTION,
+    ),
+]
+CALLER_AGENT_SCHEMA: Final[dict[str, object]] = TypeAdapter(CallerAgent).json_schema()
 
 
 class CallerIdentity(BaseModel):

@@ -1,4 +1,4 @@
-exports = ["record_free.py", "attached_chat.py", "attached_publications.py", "attached_inbox.py", "attached_status.py", "external_mcp_ops.py", "external_oauth.py"]
+exports = ["record_free.py", "attached_chat.py", "attached_publications.py", "attached_inbox.py", "attached_status.py", "external_oauth.py"]
 
 [uses]
 "attached_inbox.py" = ["attached_publications.py"]
