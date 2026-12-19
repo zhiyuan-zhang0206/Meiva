@@ -3,10 +3,10 @@
 The pooled venv is built with `--no-install-project`, so it carries no `meiva` console script.
 Each release instead ships `<release>/bin/meiva`, which runs `cli.main.entry` from that release's
 own source with its own venv. The PATH entry (`<user_home>/.local/bin/meiva`) points at
-`<host_home>/current/bin/meiva`, so switching `current` moves the command with the release and a
-rollback moves it back. The launcher leaves the working directory alone (`-P` keeps it off
-`sys.path`), so relative paths in the user's arguments mean what the user meant. A rollback to a
-release built before this entry existed leaves the link dangling until the next release.
+`<host_home>/current/bin/meiva`, so switching `current` moves the command with the release. The
+launcher leaves the working directory alone (`-P` keeps it off `sys.path`), so relative paths in
+the user's arguments mean what the user meant. A `current` that points at a release built before
+this entry existed leaves the link dangling.
 """
 
 from __future__ import annotations

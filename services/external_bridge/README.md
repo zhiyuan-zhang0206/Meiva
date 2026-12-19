@@ -58,12 +58,12 @@ Install a macOS LaunchAgent (`io.meiva.bridge.<provider>.<agent_id>.plist`) and
 optionally bootstrap/kickstart it immediately with `--load`. The unit starts like
 the host and its sidecars: the interpreter behind the installing venv runs
 `~/.meiva/host/bin/node_entry.py --module services.external_bridge`, which
-resolves the host's `current` release at every start. Fleet cutover and rollback
-discover the installed bridge plists that target this host home and reload them
+resolves the host's `current` release at every start. Fleet cutover
+discovers the installed bridge plists that target this host home and reloads them
 with the other release units. The deployer checks for a fresh launchd PID from the
 selected release and checks that the bridge entry module imports. Acceptance
 requires no desktop app or network connection and does not monitor the bridge
-after startup. Old releases are pruned only after a verified cutover commits.
+after startup. Old releases are pruned only after the update is active.
 
 Installing requires a deployed Meiva host. On a host, run the install through
 its release entrypoint:

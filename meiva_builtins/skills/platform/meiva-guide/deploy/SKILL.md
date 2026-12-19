@@ -49,7 +49,7 @@ gives the minimal shape, how each signed field is produced, the foreground run c
 and how to create a new local agent. Secret values belong in private files or
 environment input, not shell history, command arguments, or logs.
 
-## Deploy, update and roll back
+## Deploy and update
 
 Deploy every host with one command, run on the controller (macmini) from a source
 checkout that contains the target commit:
@@ -60,7 +60,7 @@ checkout that contains the target commit:
 
 It reads the fleet deploy config (`--config`, default `~/.meiva/fleet-deploy.json`) and
 deploys all hosts named there in parallel through each host's peer API (`:18282`), with
-no ssh. The config holds `controller_home` and a `hosts` map with peer addresses and rollout
+no ssh. The config holds `controller_home` and a `hosts` map with peer addresses and update
 timeouts. Each peer reads its build settings from its own `host.json` and restarts services
 based on its installed units. The phases are not operator steps:
 
@@ -68,19 +68,17 @@ based on its installed units. The phases are not operator steps:
    bootstrap and placement roster and validates the derived host plist. The runtime validates
    Agent provider settings. An external Agent with unavailable launch files stays offline
    and reports the cause in the Host log. If any host fails to prepare, nothing switches.
-2. **Activate.** Every host switches `current` to the release and restarts. Each host's
-   updater waits for the controller's commit and rolls itself back if it sees failed health
-   or gets no commit within its timeout.
-3. **Commit.** The controller commits only when all hosts are healthy; otherwise it tells
-   all hosts to roll back.
+2. **Activate.** Every host switches `current` to the release, restarts its services and
+   checks each one. A host that passes prunes old releases locally. A host that fails stays
+   where it stopped: nothing is restored.
 
-Read the per-host result the command prints: `ok`, `rolled back` or `failed`. The rollout
-runs in its own session and logs to `<controller_home>/state/deploy-runs/fleet-<UTC stamp>.log`,
+Read the per-host state the command prints (outcome, `current`, `previous`, services
+restarted, failed service). The update runs in its own session and logs to `<controller_home>/state/deploy-runs/fleet-<UTC stamp>.log`,
 which the command relays. Merging a PR does not deploy it.
 
-If a host did not end `ok`, read its error, fix the cause and re-run the command. To undo
-a host by hand, point `current` back at `previous` and restart it:
-`.venv/bin/python -m scripts.host_ops.host_deploy host rollback` on that host. `status`
+If a host did not end `ok` the command exits nonzero and the host stays as it stopped. The
+repository has no rollback code or command; to return a host to `previous`, follow the
+manual recovery in the runbook (outside the repository). `status`
 shows a host's current and previous releases; `inspect <release_id>` shows the per-stage
 timing of a release; `host prune` lists old releases to remove and removes them only with
 `--apply`.

@@ -55,9 +55,20 @@ def test_local_deploy_config_optional_defaults_and_strict() -> None:
         )
     )
     assert parsed.keep_releases == 2
-    assert parsed.backup_host_db is True
     assert parsed.min_free_mb == 2048
     assert parsed.controller_nodes == ("air",)
+
+    with pytest.raises(ValueError, match="backup_host_db"):
+        _ = LocalDeployConfig.model_validate_json(
+            json.dumps(
+                {
+                    "python_bin": "/opt/homebrew/bin/python3.12",
+                    "uv_bin": "/opt/homebrew/bin/uv",
+                    "host_label": "io.meiva.host.mini",
+                    "backup_host_db": True,
+                }
+            )
+        )
 
     with pytest.raises(ValueError, match="absolute"):
         _ = LocalDeployConfig(
@@ -312,7 +323,7 @@ def test_token_file_migrate_copies_privately_and_repoints_the_config(tmp_path: P
     assert target.read_bytes() == _TOKEN_BYTES
     assert target.stat().st_mode & 0o777 == 0o600
     assert config.stat().st_mode & 0o777 == 0o600
-    # The old file stays for a rollback to a release that still reads it.
+    # The old file stays until `finalize` removes it after the health check.
     assert legacy.read_bytes() == _TOKEN_BYTES
     assert json.loads(config.read_text(encoding="utf-8")) == {
         "node": "mini",
@@ -345,3 +356,21 @@ def test_token_file_finalize_removes_the_old_file_only_after_migrate(tmp_path: P
     assert not legacy.exists()
     assert target.read_bytes() == _TOKEN_BYTES
     assert finalize_local_token_file(tmp_path, config).legacy_removed is False
+
+
+def test_deploy_action_wire_has_no_commit_window_or_restore_actions() -> None:
+    base: dict[str, object] = {
+        "cluster": CLUSTER,
+        "target_node": "mini",
+        "action": "activate",
+        "release_id": "rel-1",
+        "source_node": "air",
+        "issued_at_ms": 1,
+        "nonce": "nonce-1234",
+    }
+    assert DeployActionRequest.model_validate(base).action == "activate"
+    for action in ("commit", "rollback", "rollback_committed", "prune"):
+        with pytest.raises(ValueError, match="action"):
+            _ = DeployActionRequest.model_validate({**base, "action": action})
+    with pytest.raises(ValueError, match="commit_timeout_s"):
+        _ = DeployActionRequest.model_validate({**base, "commit_timeout_s": 60.0})

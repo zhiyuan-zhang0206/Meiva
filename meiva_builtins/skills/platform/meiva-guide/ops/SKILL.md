@@ -28,7 +28,7 @@ Hold this mental model once and the commands stop looking arbitrary.
   box lacks, spawn a peer on a machine that has it.
 
 
-## Start, stop, deploy, inspect and roll back
+## Start, stop, deploy and inspect
 
 Run `meiva stop` to unload the local host job and wait for its exit. Run
 `meiva start` to load the installed job for the current release and wait for
@@ -36,7 +36,7 @@ the host and browser health checks. Sidecars stay running.
 
 Hosts are deployed by the agent-host deployer, `python -m scripts.host_ops.host_deploy`
 (flags in `scripts/host_ops/host_deploy/cli.py`). Its `host` commands act on one
-host's home (`--home`, default `~/.meiva/host`); `fleet` rolls a release across the
+host's home (`--home`, default `~/.meiva/host`); `fleet` updates a release across the
 hosts named in the fleet deploy config. Every command prints its result as JSON.
 
 ```bash
@@ -47,25 +47,22 @@ python -m scripts.host_ops.host_deploy host stage --source <checkout> --sha <sha
               # prints the release id
 python -m scripts.host_ops.host_deploy host activate --release <id>
               # wait until no turn is running (--drain-timeout-s, default 120; --force skips),
-              # back up host.json and the state databases, point `current` at the release,
-              # restart the LaunchAgent and health-check it; a failed health check restores
-              # the previous release
-python -m scripts.host_ops.host_deploy host rollback
-              # point `current` back at `previous`, restart and health-check
+              # point `current` at the release, restart the LaunchAgent and health-check it;
+              # a failed health check leaves the host on the release and exits nonzero
 python -m scripts.host_ops.host_deploy host prune --keep 5
               # releases beyond the newest 5 (a dry run; --apply deletes them)
 python -m scripts.host_ops.host_deploy fleet --ref <sha>
               # run on the controller: deploy the ref to every host in
               # ~/.meiva/fleet-deploy.json in parallel over the peer API; nothing switches
-              # unless every host prepares, and all hosts roll back unless all are healthy
+              # unless every host prepares; a host that fails its checks stays where it stopped
 python -m scripts.host_ops.host_deploy inspect <release_id>
               # per-stage timing of a recorded release (--json for the raw record)
 ```
 
-The `web` commands (`web stage|activate|rollback|prune|render-plist`) do the same
+The `web` commands (`web stage|activate|prune|render-plist`) do the same
 for the Next.js web UI.
 
-For what a planned restart does to running turns, and for recovery, use the shared
+For what a planned restart does to running turns, use the shared
 `docs/conventions/operations/graceful-maintenance.md` in the Meiva source checkout.
 
 **Bring-up ordering is strict.** Agent processes are never started directly —
@@ -91,9 +88,10 @@ to update a host.
 - **Retain executing code.** Never change the checkout, interpreter or libraries
   underneath a serving process: stage a new release and activate it, which
   restarts the host onto it.
-- **Recover by rerunning.** After a failure, fix the cause and rerun `fleet`; a host
-  whose health check fails has already rolled itself back. Otherwise point `current`
-  back at `previous` with `host rollback`. Do not use raw signals or hand-edited state.
+- **A failed update stays put.** After a failure, read the per-host state the command
+  prints. The repository has no rollback; repair the host by the runbook's manual recovery
+  procedure outside the repository, or fix the cause in a new commit and run `fleet` again.
+  Do not use raw signals or hand-edited state.
 - **Inspect the running implementation first.** A new mechanism cannot protect
   the deployment that introduces it. Respect any explicit CI-only or
   no-local-run constraint.

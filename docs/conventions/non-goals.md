@@ -38,6 +38,10 @@ first and ask "what changed that made it worth doing".
   history confuses the agent); use cancel + resend / fork instead — trigger:
   a real use case appears that needs "reset multiple agents together to a point in time", and fork
   can't solve it
+- **In-repo release rollback**: a failed update stops where it is, reports each host's state and
+  exits nonzero; returning a host to `previous` is a manual procedure outside the repository
+  ([runbook](runbook.md#updating-a-networked-cluster)) — trigger: manual recoveries become frequent
+  enough that a tested, scripted path is worth owning
 - **Sync `meiva.agents.spawn` API**: only async fire-and-forget is provided — trigger:
   the actual use case "spawn and immediately wait for a single sub-agent's result" pattern repeatedly surfaces and
   explicit wait inbound is too tedious to write

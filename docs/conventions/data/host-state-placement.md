@@ -11,7 +11,7 @@ Every piece of Agent Host data belongs to one of two places:
   it, and the host reads it at startup. It holds only:
   - what must be known before the database opens;
   - what deploy tooling reads while the host is down;
-  - what an older release must read on rollback without a migration.
+  - what an older release must read when the operator returns to it by hand, without a migration.
 
 `host.json` is a closed schema: `HOST_BOOTSTRAP_FIELDS` in
 `services/agent_runner/agent_host/invocation/host_runtime/host_json.py`. Loading a file with any

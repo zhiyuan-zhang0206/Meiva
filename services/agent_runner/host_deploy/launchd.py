@@ -364,7 +364,7 @@ def reap_stale_deploy_plists(
         # An updater that already reported "active" may still be pruning old releases.
         if pid is not None and status_doc is not None and status_doc.get("prune_pending") is True:
             continue
-        if pid is None or status_val in {"active", "rolled_back", "failed", "rolled_back_manual"}:
+        if pid is None or status_val in {"active", "failed"}:
             _ = bootout_launchd_agent(uid=uid, label=label, run_subprocess=run_subprocess)
             plist_path.unlink(missing_ok=True)
             reaped.append(label)

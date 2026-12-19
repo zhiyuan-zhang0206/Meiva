@@ -31,7 +31,6 @@ class LocalDeployConfig(BaseModel):
     # The Agent Host browser port is the single origin: the web build is same-origin.
     single_origin: bool = False
     keep_releases: Annotated[int, Field(ge=1, le=20)] = 2
-    backup_host_db: bool = True
     min_free_mb: Annotated[int, Field(ge=128)] = 2048
     controller_nodes: tuple[Annotated[str, Field(min_length=1)], ...] = ()
     uv_cache_dir: Path | None = None

@@ -25,7 +25,6 @@ from .deploy_timings import StageRecorder, monotonic_from_clock
 from .fs_ops import (
     default_disk_free_bytes,
     default_run_subprocess,
-    prune_backups,
     read_symlink_target,
     write_deploy_status,
 )
@@ -40,7 +39,6 @@ def ensure_disk_headroom(
     layout: HostLayout,
     *,
     min_free_mb: int,
-    keep_releases: int,
     disk_free_bytes: DiskFreeLookup = default_disk_free_bytes,
     active_release_id: str | None = None,
 ) -> None:
@@ -57,11 +55,8 @@ def ensure_disk_headroom(
             else:
                 child.unlink(missing_ok=True)
 
-    for keep in (keep_releases, 1):
-        # A serving unit can still be pinned to an old release before a verified cutover.
-        _ = prune_backups(layout.backups_dir, keep=keep)
-        if disk_free_bytes(layout.host_home) >= required_bytes:
-            return
+    if disk_free_bytes(layout.host_home) >= required_bytes:
+        return
 
     free_mb = disk_free_bytes(layout.host_home) // (1024 * 1024)
     raise RuntimeError(
@@ -245,7 +240,6 @@ async def prepare_peer_release(
             ensure_disk_headroom(
                 layout,
                 min_free_mb=deploy_cfg.min_free_mb,
-                keep_releases=deploy_cfg.keep_releases,
                 disk_free_bytes=disk_free_bytes,
                 active_release_id=release_id,
             )
@@ -277,7 +271,6 @@ async def prepare_peer_release(
         status="staged",
         current_target=str(cur) if (cur := read_symlink_target(layout.current_link)) else None,
         previous_target=str(prev) if (prev := read_symlink_target(layout.previous_link)) else None,
-        backup_dir=None,
         message=f"Staged release {release_id} from a {kind} bundle",
     )
     write_deploy_status(

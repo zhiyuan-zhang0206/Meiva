@@ -31,8 +31,8 @@ configuration. After the import, registry fields still present in `host.json` ar
 input; the host never removes them. The managed children are read by `prepare_managed_birth` from the `managed` rows and
 checked against their reservations.
 
-The deployer's drain and pre-activation backup (`host_deploy/node_deploy.py`
-`read_active_agent_ids`) read the active local Agents from the same registry, and from a full
+The deployer's drain (`host_deploy/node_deploy.py`
+`read_active_agent_ids`) reads the active local Agents from the same registry, and from a full
 legacy `host.json` only while the home has not imported. A home with neither fails the deploy
 instead of scanning every `agent.db`, which would include retired Agents.
 
@@ -74,7 +74,7 @@ A fresh node is enrolled the same way: its first start imports the full `host.js
 
 The import rewrites no file, so a release that predates the registry still starts on the
 same home while `host.json` still carries the roster. Births made after the import exist only
-in host.db (see Rollback below).
+in host.db (see Returning to an older release below).
 
 ## Cutover steps
 
@@ -92,7 +92,7 @@ each host, with the new release staged:
    If the home was provisioned before the rename, this copies its token file to the current
    `LOCAL_TOKEN_FILE_NAME`, mode `0600`. If `host.json` has a `local_token_file` that names the
    old file, it is pointed at the new one. The step prints paths only, never the token, and
-   running it again changes nothing. The old file stays, so a rollback to an older release
+   running it again changes nothing. The old file stays, so an older release put back by hand
    still reads a token. The release reads only the current name, so a home that skips this
    step fails its health check.
 2. Activate the release as usual. Its startup import fills host.db from any legacy file the
@@ -113,14 +113,15 @@ on the new release (so `host.db` holds the registry), then edits the file by han
 `HOST_BOOTSTRAP_FIELDS` keys only. A registry field left in a file without `agents`, or any
 other key outside the set, fails the boot with the place that data lives.
 
-## Rollback
+## Returning to an older release
 
-- **To a release that predates the registry:** activate it as usual. While `host.json` still
+The repository has no rollback; an operator who puts an older release back by hand finds:
+
+- **A release that predates the registry:** activate it as usual. While `host.json` still
   carries the roster, it reads the legacy files, which hold every Agent from before the import.
   Births made since the import exist only in host.db, and no tool renders them back; a
   `host.json` without a roster cannot start such a release.
 - **Forward again:** start the new release. The import merges a changed `host.json` roster;
   the managed-births file and `state/births/` an older release wrote are no longer read.
 
-host.db is part of the deployer's pre-activation backup (`state/backups/<release_id>/host.db`).
-Restoring it also restores the registry.
+The update takes no copy of host.db; an operator-made copy restores the registry with the file.
