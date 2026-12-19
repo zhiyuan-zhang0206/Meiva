@@ -19,6 +19,9 @@ connector mount those same rows.
 | Operation | Service method | SDK socket request | `/mcp` tool | SDK entry |
 |---|---|---|---|---|
 | Read the collaboration directory | `list_agents(query)` | `ReadAgentDirectory` | `list_agents` | `meiva.agents.list_agents` |
+| Read a peer's status | `read_peer_status(target, caller)` | `ReadAgentStatus` | `get_status` | `meiva.agents.get_status` |
+| Read a peer's last message | `read_peer_message(target, caller)` | `ReadAgentLastMessage` | `get_last_message` | `meiva.agents.get_last_message` |
+| List cluster machines | `list_machines()` | (none) | `list_machines` | (none) |
 | List the caller's / node's schedules | `list_schedules(caller)` | `ReadScheduleDirectory` | `list_schedules` | `meiva.schedules.list` |
 | Read one schedule | `get_schedule(id, caller)` | `ReadScheduleDetails` | `get_schedule` | `meiva.schedules.get` |
 | Create a schedule | `create_schedule(spec, creator=...)` | `CreateSchedule` | `create_schedule` | `meiva.schedules.at` / `cron` / `every` |
@@ -42,7 +45,11 @@ direct MCP self-tool with the other UI/self operations in the next cut.
   `mcp_tools` mount the same rows. The MCP descriptors are generated from the
   shared base contracts
   (`base/api_contracts/schedule_capability.py`, `memory_search.py`,
-  `agent_roster.py`).
+  `agent_roster.py`, `peer_capability.py`).
+- `peer.py` holds the `PeerAccess` port the bridge supplies and the peer-read
+  helpers: row resolution over the host directory, on-demand status and last
+  message reads (local turn/attached state or node/agent peer calls), and the
+  cluster machine snapshot.
 - `schedule_process.py` holds the SDK session record of one running schedule
   script: its authenticated process identity, schedule id, nominal slot, and the
   ordinal/call state its reserved sends use.
@@ -64,22 +71,23 @@ direct MCP self-tool with the other UI/self operations in the next cut.
 - `service.py` is the effect shell. It creates, reads, lists and manages
   schedules through the `HostScheduleEngine`, reserves and sends
   schedule-process messages through the host schedule sink, collects the peer
-  directory, and runs memory search/read. The schedule operations are scoped to
-  their caller; the bridge supplies its handles.
+  directory, reads peer status and last messages, lists machines, and runs
+  memory search/read. The schedule operations are scoped to their caller; the
+  bridge supplies its handles and the `PeerAccess` port.
 - `directory.py` collects the provider roster and cluster summaries.
 - `sdk_routes.py` dispatches the table's SDK rows against an explicit caller
   principal: `AgentCaller` (an agent process, with its disabled SDK grants and
   live-claim check) or `ScheduleProcessCaller` (a schedule process, with its
   running-slot check). It checks that the principal class matches the row,
   checks an agent row's grant (`schedules.<trigger>`, `schedules.<operation>`,
-  `schedules.list`, `schedules.get`, `memory.search`; the birth chain is
-  ungated), checks that the caller is still active before the dispatch, and
-  mounts the row's dispatch. The binding
-  handlers map `LookupError` to the refusal the client turns back into one
+  `schedules.list`, `schedules.get`, `memory.search`, `agents.get_status`,
+  `agents.get_last_message`; the birth chain is ungated), checks that the
+  caller is still active before the dispatch, and mounts the row's dispatch.
+  The binding handlers map `LookupError` to the refusal the client turns back into one
   (`unknown_alias`, `schedule_not_found`). The
   directory row keeps its service-unavailable reason (`unavailable` versus
-  `cluster_unavailable`); the directory and schedule-send rows recheck the
-  active claim after the effect.
+  `cluster_unavailable`); the directory, peer-read and schedule-send rows
+  recheck the active claim after the call.
 - `schedule_engine.py` composes the `HostScheduleEngine` inside the host
   process: its database, delivery and script-launch ports, the engine task, the
   schedule routes.
@@ -110,6 +118,16 @@ direct MCP self-tool with the other UI/self operations in the next cut.
 - The birth chain lists the ancestors that have an agent number on this host,
   nearest first. `machine` is this host's node for an ancestor this host runs,
   and `None` for any other ancestor.
+- Peer reads are addressed and identified by UUID/alias/label only; a peer row
+  carries no agent kind or harness. MCP `get_status`, `get_last_message` and
+  `list_machines` take strict arguments, need bearer authentication and no
+  `caller`; `list_machines` is MCP-only. `get_status` reads an attached
+  Antigravity home's live status once on demand and reports `unavailable` when
+  it cannot be observed, while a remote status read maps peer failures and a
+  missing peer route to `unavailable`. Over the socket, `get_status` and
+  `get_last_message` require an agent principal (a schedule process is
+  refused), honor the `agents.get_status` / `agents.get_last_message` grants,
+  and recheck the live claim after the read.
 - A running schedule process reserves an ordinal and sends a message to any
   cluster agent by its legacy number. Only the process the engine lists as the
   run's current slot is admitted; an ordinary agent socket caller is refused,
@@ -125,8 +143,9 @@ direct MCP self-tool with the other UI/self operations in the next cut.
 
 `tests/` drives the service against a temporary host.db (`service_fixture.py`)
 and the socket routes over a real Unix socket, with a child interpreter calling
-`meiva.schedules` as a launched agent would (`child_schedules.py`). The bridge
-and external MCP tests drive the same operation table through authenticated
-`/mcp` calls and verify the generated descriptors. The SDK authority tests
-drive the schedule-process reserve/send rows through the real socket with a
+`meiva.schedules` as a launched agent would (`child_schedules.py`). The direct
+service tests cover peer status, last message and machine reads; the bridge and
+external MCP tests drive the same operation table through authenticated `/mcp`
+calls and verify the generated descriptors. The SDK authority and socket tests
+drive the peer-read and schedule-process rows through the real socket with a
 running schedule slot and a bridge-mounted service.

@@ -16,6 +16,15 @@ from base.api_contracts.memory_search import (
     MemorySearchQuery,
     MemorySearchResult,
 )
+from base.api_contracts.peer_capability import (
+    AgentMessageRow,
+    AgentStatusRow,
+    GetLastMessageQuery,
+    GetStatusQuery,
+    HostListResult,
+    HostRow,
+    ListMachinesQuery,
+)
 from base.api_contracts.schedule_capability import (
     CapabilityScheduleActionRow,
     CapabilityScheduleRow,
@@ -108,6 +117,29 @@ async def _memory_read(query: MemoryReadQuery, _context: McpToolContext) -> Memo
     )
 
 
+async def _get_status(query: GetStatusQuery, _context: McpToolContext) -> AgentStatusRow:
+    return AgentStatusRow(uuid="u-405", alias=405, label="Lead", status="idling")
+
+
+async def _get_last_message(
+    _query: GetLastMessageQuery, _context: McpToolContext
+) -> AgentMessageRow:
+    return AgentMessageRow(uuid="u-405", alias=405, label="Lead", text="ok")
+
+
+async def _list_machines(_query: ListMachinesQuery, _context: McpToolContext) -> HostListResult:
+    return HostListResult(
+        machines=(
+            HostRow(
+                name="mac-mini",
+                status="online",
+                local=True,
+                harnesses=("meiva", "codex"),
+            ),
+        )
+    )
+
+
 def capability_tools(backend: CapabilityFake) -> tuple[McpTool, ...]:
     return (
         McpTool.bind(
@@ -116,6 +148,27 @@ def capability_tools(backend: CapabilityFake) -> tuple[McpTool, ...]:
             AgentDirectoryQuery,
             AgentDirectoryPage[int],
             backend.directory_reply,
+        ),
+        McpTool.bind(
+            "get_status",
+            "Fixture status",
+            GetStatusQuery,
+            AgentStatusRow,
+            _get_status,
+        ),
+        McpTool.bind(
+            "get_last_message",
+            "Fixture last message",
+            GetLastMessageQuery,
+            AgentMessageRow,
+            _get_last_message,
+        ),
+        McpTool.bind(
+            "list_machines",
+            "Fixture machines",
+            ListMachinesQuery,
+            HostListResult,
+            _list_machines,
         ),
         McpTool.bind(
             "list_schedules",

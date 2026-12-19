@@ -373,20 +373,6 @@ class MemoryBackend:
             total=1,
         )
 
-    def _find_peer(self, target: int | str) -> dict[str, object]:
-        if target in (405, "u-405"):
-            return {"alias": 405, "uuid": "u-405", "label": "Lead"}
-        for row in self.agents_by_uuid.values():
-            if target in (row["uuid"], row["alias"]):
-                return row
-        raise LookupError(f"Unknown agent {target}")
-
-    async def get_status(self, target: int | str) -> dict[str, object]:
-        return {**self._find_peer(target), "status": "idling"}
-
-    async def get_last_message(self, target: int | str) -> dict[str, object]:
-        return {**self._find_peer(target), "text": "ok"}
-
     async def send_message(
         self,
         to: int | str,
@@ -424,9 +410,6 @@ class MemoryBackend:
             "message": message,
             "operation_key": operation_key,
         }
-
-    async def list_machines(self) -> list[dict[str, object]]:
-        return [{"name": "mac-mini", "status": "online", "harnesses": ["meiva", "codex"]}]
 
     async def create_subscription(
         self,

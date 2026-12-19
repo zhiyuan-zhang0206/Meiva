@@ -13,20 +13,12 @@ from fastapi import APIRouter
 
 from base.agents.inbox.host_write import NotCurrentHostError, OperationKey
 from base.agents.inbox.sqlite_store import read_inbound_fact
-from base.agents.incarnation.host_sdk import (
-    AgentMessageRow,
-    AgentStatusRow,
-)
 from base.agents.to_user.delivery.inline import visible_inline_content
 from base.agents.to_user.delivery.sqlite_store import (
     append_inline_publication,
-    inline_publications_before,
 )
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_roster import AgentDirectoryRow
 from base.api_contracts.ask import parse_ask_items
-from base.api_contracts.live_chat import AttachedRunStatus
-from base.api_contracts.runtime_event import MAX_SEQ
 from base.api_contracts.user_delivery import parse_set_steps
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
@@ -45,12 +37,12 @@ from ..birth import ManagedBirthService
 from ..capabilities.bindings import mcp_tools
 from ..capabilities.directory import DirectoryLabels
 from ..capabilities.memory import SemanticMemory
+from ..capabilities.peer import PeerAccess, cluster_host_node, peer_row
 from ..capabilities.service import CapabilityRouting, HostCapabilityService, MemoryAccess
 from ..config import AgentConfig, ManagedBirthFacts
 from ..host_db import (
     ensure_host_db,
     host_db_connection,
-    read_cluster_agent_summaries,
 )
 from ..peer.agent_calls import AgentPeerCalls
 from ..peer.agent_label import ShownLabels, birth_labels, write_label
@@ -58,7 +50,6 @@ from ..peer.host_status import HostStatusPeer
 from .external_host_state import (
     HostScheduleSubscriptionMixin,
     HostSyncMixin,
-    cluster_host_node,
     configured_agent_maps,
     read_cluster_running_inbox,
     resolve_agent_target,
@@ -67,12 +58,9 @@ from .mcp_ops.attached_inbox import paired_binding
 from .mcp_ops.attached_status import AttachedRunStatusReader
 from .mcp_ops.external_mcp_ops import (
     HostDeliverFn,
-    cluster_get_last_message,
-    cluster_get_status,
     cluster_interrupt_agent,
     cluster_send_message,
     cluster_spawn_agent,
-    list_machines_snapshot,
     spawn_op_key,
 )
 from .mcp_ops.external_oauth import HostOAuthMixin
@@ -128,6 +116,15 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
         self.labels = ShownLabels(
             self.writes, birth_labels(self.configured_agents, self.managed_births)
         )
+        peer = PeerAccess(
+            writes=self.writes,
+            turns=self.turns,
+            calls=self.agent_calls,
+            read_running=self._read_cluster_running_inbox,
+            read_attached=self.attached_run_status.read_if_attached,
+            peer_status=self.peer_status,
+            available_harnesses=self.available_harnesses,
+        )
         self.capabilities = HostCapabilityService(
             open_db=self.open_db,
             clock=self.clock,
@@ -142,6 +139,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             directory_labels=DirectoryLabels(
                 self.labels.read, lambda: configured_agent_maps(self.configured_agents)[0]
             ),
+            peer=peer,
             send_schedule_message=self.send_schedule_message,
         )
 
@@ -159,7 +157,13 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
         return RecordFreeInbox(self.writes, self._sender)
 
     def _sender(self, agent: UUID) -> tuple[str | None, int | None]:
-        row = self._peer_row(agent)
+        row = peer_row(
+            agent,
+            open_db=lambda: self.open_db(read_only=True),
+            local_agents=self.provider_roster,
+            labels=self.labels.read,
+            alias_for=self._cluster_alias_for,
+        )
         return row.label, row.alias
 
     def resolve_target(self, target: int | str) -> UUID | None:
@@ -377,71 +381,6 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             **snapshot.model_dump(mode="json"),
         }
 
-    def _peer_row(self, target: UUID) -> AgentDirectoryRow:
-        uuid = str(target)
-        alias = self._cluster_alias_for(target)
-        if target in self.provider_roster:
-            return AgentDirectoryRow(
-                uuid=uuid, alias=alias, label=self.labels.read((target,))[target]
-            )
-        with self.open_db(read_only=True) as conn:
-            for summary in read_cluster_agent_summaries(conn):
-                if summary.agent_uuid == uuid:
-                    return AgentDirectoryRow(
-                        uuid=uuid, alias=alias or summary.agent_id, label=summary.name
-                    )
-        return AgentDirectoryRow(uuid=uuid, alias=alias, label=None)
-
-    async def read_peer_status(self, target: int | str) -> AgentStatusRow:
-        resolved = await asyncio.to_thread(self.resolve_target, target)
-        if resolved is None:
-            raise LookupError(f"Unknown agent: {target}")
-        row = await asyncio.to_thread(self._peer_row, resolved)
-        host_node = await asyncio.to_thread(self._cluster_host_node, resolved)
-        status = await cluster_get_status(
-            cluster_uuid=resolved,
-            host_node=host_node,
-            local_node=self.local_node,
-            read_running=self._read_cluster_running_inbox,
-            read_attached=self._read_attached_status,
-            agent_calls=self.agent_calls,
-        )
-        return AgentStatusRow(uuid=row.uuid, alias=row.alias, label=row.label, status=status)
-
-    async def _read_attached_status(self, agent: UUID) -> AttachedRunStatus | None:
-        return await self.attached_run_status.read_if_attached(agent)
-
-    async def get_status(self, target: int | str) -> dict[str, object]:
-        return (await self.read_peer_status(target)).model_dump(mode="json")
-
-    async def read_peer_message(self, target: int | str) -> AgentMessageRow:
-        resolved = await asyncio.to_thread(self.resolve_target, target)
-        if resolved is None:
-            raise LookupError(f"Unknown agent: {target}")
-        row = await asyncio.to_thread(self._peer_row, resolved)
-        message = await asyncio.to_thread(self._latest_inline, resolved)
-        if message is None:
-            host_node = await asyncio.to_thread(self._cluster_host_node, resolved)
-            message = await cluster_get_last_message(
-                cluster_uuid=resolved,
-                host_node=host_node,
-                local_node=self.local_node,
-                turns=self.turns,
-                agent_calls=self.agent_calls,
-            )
-        return AgentMessageRow(uuid=row.uuid, alias=row.alias, label=row.label, text=message)
-
-    def _latest_inline(self, agent: UUID) -> str | None:
-        try:
-            with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
-                rows = inline_publications_before(conn, MAX_SEQ, 1)
-                return rows[0].content if rows else None
-        except NotCurrentHostError:
-            return None
-
-    async def get_last_message(self, target: int | str) -> dict[str, object]:
-        return (await self.read_peer_message(target)).model_dump(mode="json")
-
     async def send_message(
         self,
         to: int | str,
@@ -455,7 +394,14 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
         resolved = await asyncio.to_thread(self.resolve_target, to)
         if resolved is None:
             raise LookupError(f"Unknown agent: {to}")
-        row = await asyncio.to_thread(self._peer_row, resolved)
+        row = await asyncio.to_thread(
+            peer_row,
+            resolved,
+            open_db=lambda: self.open_db(read_only=True),
+            local_agents=self.provider_roster,
+            labels=self.labels.read,
+            alias_for=self._cluster_alias_for,
+        )
         host_node = await asyncio.to_thread(self._cluster_host_node, resolved)
         inbox_id = await cluster_send_message(
             writes=self.writes,
@@ -496,7 +442,14 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
         resolved = await asyncio.to_thread(self.resolve_target, target)
         if resolved is None:
             raise LookupError(f"Unknown agent: {target}")
-        row = await asyncio.to_thread(self._peer_row, resolved)
+        row = await asyncio.to_thread(
+            peer_row,
+            resolved,
+            open_db=lambda: self.open_db(read_only=True),
+            local_agents=self.provider_roster,
+            labels=self.labels.read,
+            alias_for=self._cluster_alias_for,
+        )
         host_node = await asyncio.to_thread(self._cluster_host_node, resolved)
         result = await cluster_interrupt_agent(
             writes=self.writes,
@@ -516,15 +469,6 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             "interrupted": result["interrupted"],
             "inbox_id": result.get("inbox_id"),
         }
-
-    async def list_machines(self) -> list[dict[str, object]]:
-        return await list_machines_snapshot(
-            writes=self.writes,
-            open_db=lambda: self.open_db(read_only=True),
-            local_node=self.local_node,
-            available_harnesses=self.available_harnesses,
-            peer_status=self.peer_status,
-        )
 
 
 def build_external_mcp_router(

@@ -149,22 +149,6 @@ def read_cluster_running_inbox(writes: HostLocalWrites, agent: UUID) -> int | No
         return None
 
 
-def cluster_host_node(
-    writes: HostLocalWrites,
-    open_db: Callable[[], AbstractContextManager[Connection]],
-    cluster_uuid: UUID,
-) -> str | None:
-    try:
-        place = writes.read_route_snapshot(cluster_uuid)
-        return place.host_node
-    except NotCurrentHostError:
-        with open_db() as conn:
-            for summary in read_cluster_agent_summaries(conn):
-                if summary.agent_uuid == str(cluster_uuid):
-                    return summary.host
-        return None
-
-
 class HostScheduleSubscriptionMixin:
     __slots__ = ()
     local_node: str

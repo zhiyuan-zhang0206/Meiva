@@ -1,11 +1,11 @@
-exports = ["bindings.py", "directory.py", "memory.py", "schedule_engine.py", "schedule_process.py", "sdk_routes.py", "service.py", "tests"]
+exports = ["bindings.py", "directory.py", "memory.py", "peer.py", "schedule_engine.py", "schedule_process.py", "sdk_routes.py", "service.py", "tests"]
 
 [uses]
-"bindings.py" = ["decisions.py", "reads.py", "schedule_process.py", "service.py"]
+"bindings.py" = ["decisions.py", "peer.py", "reads.py", "schedule_process.py", "service.py"]
 "schedule_rows.py" = ["decisions.py"]
 "sdk_routes.py" = ["bindings.py", "service.py"]
-"service.py" = ["decisions.py", "directory.py", "memory.py", "reads.py", "schedule_process.py", "schedule_rows.py"]
-"tests" = ["bindings.py", "decisions.py", "directory.py", "memory.py", "reads.py", "schedule_engine.py", "schedule_process.py", "sdk_routes.py", "service.py"]
+"service.py" = ["decisions.py", "directory.py", "memory.py", "peer.py", "reads.py", "schedule_process.py", "schedule_rows.py"]
+"tests" = ["bindings.py", "decisions.py", "directory.py", "memory.py", "peer.py", "reads.py", "schedule_engine.py", "schedule_process.py", "sdk_routes.py", "service.py"]
 
 [purity]
 "__init__.py" = "strict"
