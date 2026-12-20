@@ -119,7 +119,7 @@ function liveAgent(row: LiveRosterAgentWire): LiveChatAgent {
 
 export function readLiveRosterResult(value: unknown, report: Report): {
   agents: LiveChatAgent[];
-  incompleteNodes: ReadonlySet<string>;
+  unavailableHosts: readonly string[];
 } {
   if (!validateAgentRoster(value)) {
     throw new Error(`Invalid live Chat roster: ${problem(validateAgentRoster)}.`);
@@ -137,7 +137,7 @@ export function readLiveRosterResult(value: unknown, report: Report): {
   if (new Set(agents.map(({ agent }) => agent)).size !== agents.length || !acyclicLineage(agents)) {
     throw new Error("Invalid live Chat roster lineage.");
   }
-  return { agents, incompleteNodes: new Set(value.incomplete_nodes) };
+  return { agents, unavailableHosts: value.unavailable_hosts };
 }
 
 function readPriorMessages(value: readonly unknown[], cursor: string | null): readonly PriorChatMessage[] {

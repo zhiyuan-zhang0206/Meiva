@@ -201,7 +201,7 @@ def print_agents(client: httpx.Client, opts: ListOptions) -> None:
     shown = selected if opts.limit is None else selected[: opts.limit]
     for row in shown:
         print(*row, sep="\t")
-    for node in roster.incomplete_nodes:
+    for node in roster.unavailable_hosts:
         print(f"incomplete: {node}", file=sys.stderr)
     if len(shown) < len(selected):
         print(

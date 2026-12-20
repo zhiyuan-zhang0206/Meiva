@@ -491,7 +491,9 @@ async def test_preview_resolves_autonomous_and_replacing_inline_replies(tmp_path
 
     rows = native_turn("quiet", "")
     assert project(rows) == 1
-    assert await _snapshot(writes, projection) == NotificationSnapshot(notifications=())
+    assert await _snapshot(writes, projection) == NotificationSnapshot(
+        unavailable_hosts=(), notifications=()
+    )
     rows.extend(native_turn("public", "MEIVA_DISPLAY_TO_USER\nCLI **preview**"))
     assert project(rows) == 1
     (unread,) = (await _snapshot(writes, projection)).notifications

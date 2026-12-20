@@ -23,7 +23,6 @@ from base.api_contracts.ask import AskBatch, AskQuestion
 from base.api_contracts.question import QuestionType, TextQuestion
 from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
 from base.api_contracts.web.commands import CommandsResponse
-from base.api_contracts.web.session import REQUEST_VERIFICATION_FAILED, BrowserError
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.peer_contract.trust import canonical_json
@@ -32,7 +31,6 @@ from base.daemon.health import RouteHandler
 from base.lm.harness import ContextUsage
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
-from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentHome
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.external.host_commands import HostCommands
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
@@ -61,7 +59,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.user_relay im
     UserRelay,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.user_wire import (
-    USER_AGENTS_PATH,
     USER_DIRECTORY_PATH,
     USER_PEER_PATH,
     USER_ROSTER_PATH,
@@ -269,7 +266,6 @@ async def _serve_peer(relay: UserRelay, request: httpx.Request) -> tuple[int, by
         USER_PEER_PATH: relay.receive,
         USER_DIRECTORY_PATH: relay.receive_directory,
         USER_ROSTER_PATH: relay.receive_roster,
-        USER_AGENTS_PATH: relay.receive_agents,
     }
     return await handlers[request.url.path](request.content)
 
@@ -278,7 +274,6 @@ async def _serve_peer(relay: UserRelay, request: httpx.Request) -> tuple[int, by
 async def _relay_http(
     tmp_path: Path,
     *,
-    stale_home: AgentHome | None = None,
     routes_out: dict[tuple[str, str], RouteHandler] | None = None,
     peers: frozenset[str] = frozenset({"mini"}),
     legacy_live_roster: bytes | None = None,
@@ -291,6 +286,8 @@ async def _relay_http(
     writes_a = _build_node(tmp_path / "node-a", "air", host_node="mini")
 
     async def peer_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "ghost":
+            raise httpx.ConnectError("peer offline")
         if request.url.path == USER_ROSTER_PATH and legacy_live_roster is not None:
             return httpx.Response(200, stream=httpx.ByteStream(legacy_live_roster))
         status, body, content_type = await _serve_peer(relay_b, request)
@@ -302,7 +299,7 @@ async def _relay_http(
         client = await stack.enter_async_context(
             httpx.AsyncClient(transport=httpx.MockTransport(peer_handler))
         )
-        exchange = AgentMessagePeerExchange(client, lambda _node: httpx.URL("https://mini.local"))
+        exchange = AgentMessagePeerExchange(client, lambda node: httpx.URL(f"https://{node}"))
         routes_a = LocalRoutes(
             writes_a,
             _NoDelivery(),
@@ -321,9 +318,7 @@ async def _relay_http(
             context_usage=context_usage,
             running_turn_id=lambda _agent: None,
         )
-        directory = PeerDirectory(exchange, "air", frozenset({"mini"}))
-        if stale_home is not None:
-            directory.homes[_RELAY_AGENT] = stale_home
+        directory = PeerDirectory(exchange, "air", peers)
         relay_a = UserRelay(
             writes_a,
             routes_a.apply_user,
@@ -355,55 +350,10 @@ async def _relay_http(
         )
 
 
-async def test_live_roster_skips_a_blank_label_from_an_old_peer(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    # Reply emitted by the ed5521a3b3 peer roster handler for these three labels.
-    agents = [f"0198c1a0-0000-7000-8000-{index:012x}" for index in range(3)]
-    capabilities = dict.fromkeys(
-        (
-            "activity",
-            "advance_chat_seen",
-            "attachments",
-            "clear_chat_unread",
-            "mark_chat_unread",
-            "set_chat_visibility",
-            "stop",
-            "submit",
-            "workspace_files",
-        ),
-        True,
-    )
-    rows = [
-        {
-            "agent": agent,
-            "alias": None,
-            "capabilities": capabilities,
-            "harness": "meiva",
-            "label": label,
-            "node": "mini",
-            "status": "idling",
-        }
-        for agent, label in zip(agents, ("First", "   ", "Third"), strict=True)
-    ]
-    reply = canonical_json({"node": "mini", "agents": rows})
-    async with _relay_http(tmp_path, legacy_live_roster=reply) as http:
-        response = await http.get("/api/chat/live/agents")
-    assert response.status_code == 200
-    assert _JSON_OBJ.validate_json(response.content) == {"agents": [rows[0], rows[2]]}
-    warnings = [msg for msg in caplog.messages if "skipped live roster row" in msg]
-    assert len(warnings) == 1
-    assert "Peer mini skipped live roster row 2" in warnings[0]
-    assert "label" in warnings[0]
-
-
-async def test_browser_keeps_a_peer_refusal_at_403(tmp_path: Path) -> None:
-    async with _relay_http(
-        tmp_path, stale_home=AgentHome("mini"), receiver_hosts=frozenset({"mini"})
-    ) as http:
+async def test_refused_directory_is_reported_as_unavailable(tmp_path: Path) -> None:
+    async with _relay_http(tmp_path, receiver_hosts=frozenset({"mini"})) as http:
         response = await http.get(f"/api/agents/{_RELAY_AGENT}/activity")
-    assert response.status_code == 403
-    assert BrowserError.model_validate_json(response.content).code == REQUEST_VERIFICATION_FAILED
+    assert response.status_code == 503
 
 
 async def test_cross_node_browser_http_activity_relay(tmp_path: Path) -> None:
@@ -454,13 +404,8 @@ async def test_cross_node_browser_http_steps_relay(tmp_path: Path) -> None:
 # The user names only the agent: the ingress host finds the owning node in the peer directory,
 # whether it asks the peers first or already holds the route (the CLI's `meiva agents questions`
 # and `answer`).
-@pytest.mark.parametrize(
-    "stale_home", [None, AgentHome("mini")], ids=["fresh-directory", "cached-directory"]
-)
-async def test_cross_node_questions_are_relayed_to_the_owning_node(
-    tmp_path: Path, stale_home: AgentHome | None
-) -> None:
-    async with _relay_http(tmp_path, stale_home=stale_home) as http:
+async def test_cross_node_questions_are_relayed_to_the_owning_node(tmp_path: Path) -> None:
+    async with _relay_http(tmp_path) as http:
         read = await http.get(f"/api/agents/{_RELAY_AGENT}/questions")
         assert read.status_code == 200
         open_questions = _OPEN.validate_json(read.content)["open"]
@@ -503,7 +448,7 @@ async def test_configure_is_relayed_to_the_owning_node(tmp_path: Path) -> None:
 # meiva:note
 # `meiva agents ls` reads `GET /api/agents` on one node and lists the whole cluster: each peer's
 # own roster rows arrive through `/host-local/user-peer-agents`, each naming its node, and a
-# peer that does not answer for itself is named in `incomplete_nodes`, never silently left out.
+# peer that does not answer for itself is named in `unavailable_hosts`, never silently left out.
 async def test_the_roster_lists_every_peer_and_names_an_incomplete_one(tmp_path: Path) -> None:
     async with _relay_http(tmp_path, peers=frozenset({"mini", "ghost"})) as http:
         response = await http.get("/api/agents")
@@ -519,11 +464,11 @@ async def test_the_roster_lists_every_peer_and_names_an_incomplete_one(tmp_path:
             "label": None,
         }
     ]
-    assert roster["incomplete_nodes"] == ["ghost"]
+    assert roster["unavailable_hosts"] == ["ghost"]
 
 
-async def test_a_peer_that_cannot_list_its_agents_logs_and_returns_the_reason(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+async def test_a_peer_that_cannot_list_its_agents_returns_unavailable(
+    tmp_path: Path,
 ) -> None:
     _, relay_b = _build_remote_host_relay(tmp_path)
 
@@ -532,13 +477,12 @@ async def test_a_peer_that_cannot_list_its_agents_logs_and_returns_the_reason(
 
     broken = replace(relay_b, agent_rows=bad_roster)
     request = PeerDirectoryRequest(ingress="air").wire()
-    status, body, _ = await broken.receive_agents(request)
-    assert status == 500
-    assert "roster snapshot failed" in body.decode()
-    assert "roster snapshot failed" in caplog.text
+    status, body, _ = await broken.receive_directory(request)
+    assert status == 503
+    assert "unavailable" in body.decode()
 
 
-async def test_peer_inventory_skips_only_the_bad_row_from_a_responding_host(
+async def test_peer_inventory_refuses_the_whole_malformed_host_snapshot(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     _, relay = _build_remote_host_relay(tmp_path)
@@ -554,7 +498,7 @@ async def test_peer_inventory_skips_only_the_bad_row_from_a_responding_host(
     second = {**first, "agent": "0190a000-0000-7000-8000-000000000306", "alias": 306}
 
     def respond(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == USER_AGENTS_PATH
+        assert request.url.path == USER_DIRECTORY_PATH
         reply = canonical_json(
             {"node": node, "agents": [first, {**first, "display_to_user": "no"}, second]}
         )
@@ -565,10 +509,8 @@ async def test_peer_inventory_skips_only_the_bad_row_from_a_responding_host(
         peers, failed = await replace(
             relay, peer_nodes=frozenset({node}), exchange=exchange
         ).peer_agent_rows()
-    assert [str(row.agent) for row in peers[node]] == [first["agent"], second["agent"]]
-    assert not failed
-    assert "Peer air skipped roster row 2" in caplog.text
-    assert "display_to_user" in caplog.text
+    assert peers == {}
+    assert failed == {"air"}
 
 
 async def test_local_questions_are_served_at_the_current_placement(tmp_path: Path) -> None:
@@ -675,6 +617,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         lambda: _NOW,
         activity_b.read,
         activity_b.children,
+        agent_rows=routes_b.read_agent_rows,
     )
 
     writes_a = _build_node(tmp_path / "node-a", "air", host_node="mini")
@@ -722,7 +665,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
             activity_a.read,
             activity_a.children,
             peer_nodes=frozenset({"mini"}),
-            directory=PeerDirectory(exchange_a, "air", frozenset({"mini"}), retry_after_s=0),
+            directory=PeerDirectory(exchange_a, "air", frozenset({"mini"})),
         )
         token = "t" * 40
         host_routes_a = local_user_routes(routes_a, None, relay_a)

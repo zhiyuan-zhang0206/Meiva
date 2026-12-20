@@ -262,22 +262,11 @@ class AgentLocator(Protocol):
 
     async def locate(self, agent: UUID) -> AgentHome | None: ...
 
-    def forget(self, agent: UUID) -> None: ...
-
-    async def refresh(self) -> set[str]: ...
-
 
 @dataclass(frozen=True, slots=True)
 class AgentMessageBatch:
     attempted: int
     settled: int  # delivered or permanently failed
-
-
-@dataclass(slots=True)
-class _Sweep:
-    """One batch asks the peers at most once whether any of them hosts an unlocated target."""
-
-    answered: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -372,13 +361,12 @@ class AgentMessageDelivery:
         except NotCurrentHostError:
             return AgentMessageBatch(0, 0)
         settled = 0
-        sweep = _Sweep()
         for message in messages:
-            home: AgentHome | None = None
             try:
                 home = await self.home_of(message.target)
                 if home is None:
-                    settled += await self._without_home(message, sweep)
+                    if await asyncio.to_thread(self.local_home, message.target) is None:
+                        settled += int(await asyncio.to_thread(self._fail_unroutable, message))
                     continue
                 attempt = await asyncio.to_thread(self._prepare, message, home)
                 if attempt.audience == self.writes.node.local_node:
@@ -387,15 +375,8 @@ class AgentMessageDelivery:
                     reply = await exchange(attempt)
                 settled += await asyncio.to_thread(self._settle_ack, message, attempt, reply)
             except _RETRYABLE:
-                if home is not None and home.node != self.writes.node.local_node:
-                    self.forget_home(message.target)
                 continue
         return AgentMessageBatch(len(messages), settled)
-
-    async def _without_home(self, message: AgentMessage, sweep: _Sweep) -> int:
-        if not await self._hosted_nowhere(message.target, sweep):
-            return 0
-        return int(await asyncio.to_thread(self._fail_unroutable, message))
 
     def _fail_unroutable(self, message: AgentMessage) -> bool:
         with self._source_transaction(message.source) as conn:
@@ -417,32 +398,12 @@ class AgentMessageDelivery:
             )
         return removed
 
-    async def _hosted_nowhere(self, agent: UUID, sweep: _Sweep) -> bool:
-        """True only when every peer answered and none, nor this node, hosts the Agent."""
-        if self.locator is not None:
-            if sweep.answered is None:
-                sweep.answered = not await self.locator.refresh()
-            if not sweep.answered or await self.locator.locate(agent) is not None:
-                return False
-        return await asyncio.to_thread(self.local_home, agent) is None
-
     async def home_of(self, agent: UUID) -> AgentHome | None:
         """This node when it hosts the Agent, else the host the cluster directory reports."""
         local = await asyncio.to_thread(self.local_home, agent)
         if local is not None or self.locator is None:
             return local
         return await self.locator.locate(agent)
-
-    def forget_home(self, agent: UUID) -> None:
-        if self.locator is not None:
-            self.locator.forget(agent)
-
-    async def refresh_home(self, agent: UUID) -> AgentHome | None:
-        """After a `not_home` answer: ask every peer again, then where the Agent lives now."""
-        self.forget_home(agent)
-        if self.locator is not None:
-            _ = await self.locator.refresh()
-        return await self.home_of(agent)
 
     def local_home(self, agent: UUID) -> AgentHome | None:
         """This node when its registry names it the Agent's host; None for any other Agent."""

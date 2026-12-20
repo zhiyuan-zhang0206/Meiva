@@ -470,15 +470,16 @@ async def test_cross_machine_user_relay_rolls_up_remote_hidden_worker(
         async def unused(*_args: object) -> tuple[int, bytes, str]:
             raise AssertionError("Live roster must use the read-only activity path")
 
+        exchange = mini.calls.exchange
+        assert isinstance(exchange, AgentMessagePeerExchange)
         relay = UserRelay(
             mini.writes,
             unused,
             lambda: (AGENT,),
-            None,
+            exchange,
             lambda: mini.now_box[0],
             mini.activity.read,
             mini.activity.children,
-            remote_children=mini.workers_peer.query,
             peer_nodes=frozenset({"air"}),
         )
 
@@ -559,15 +560,11 @@ class _MovingLocator:
         self.refreshed = 0
 
     async def locate(self, agent: UUID) -> AgentHome | None:
-        return AgentHome(self.homes[0]) if agent == OTHER_AGENT else None
-
-    def forget(self, agent: UUID) -> None:
-        del agent
-
-    async def refresh(self) -> set[str]:
+        if agent != OTHER_AGENT:
+            return None
+        home = self.homes[self.refreshed]
         self.refreshed += 1
-        _ = self.homes.pop(0)
-        return set()
+        return AgentHome(home)
 
 
 async def test_agent_call_names_its_home(
@@ -626,4 +623,4 @@ async def test_a_not_home_answer_refreshes_the_directory_once(tmp_path: Path) ->
         assert await calls.call(AGENT, OTHER_AGENT, status, require_claim) == AgentStatusRead(
             status="idling"
         )
-    assert (addressed, locator.refreshed) == (["laptop-air", "air"], 1)
+    assert (addressed, locator.refreshed) == (["laptop-air", "air"], 2)

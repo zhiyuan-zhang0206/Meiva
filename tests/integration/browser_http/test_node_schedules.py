@@ -238,7 +238,7 @@ async def _run_node_schedules_scenario(
             watched,
         )
         payload = _PARAMETERS.validate_json(res.content)
-        assert payload["unavailable_nodes"] == []
+        assert payload["unavailable_hosts"] == []
         listed = _ROWS.validate_python(payload["schedules"])
         # Each host reconciled the release's built-ins at start, every one disabled.
         builtins = sorted(
@@ -262,7 +262,7 @@ async def _run_node_schedules_scenario(
         degraded = await client.get(route)
         assert degraded.status_code == 200
         degraded_payload = _PARAMETERS.validate_json(degraded.content)
-        assert degraded_payload["unavailable_nodes"] == ["air"]
+        assert degraded_payload["unavailable_hosts"] == ["air"]
 
 
 async def test_node_schedules_api_aggregates_peers_disambiguates_ids_and_controls(

@@ -128,7 +128,7 @@ async def test_live_roster_shows_current_agent_schedule_metadata(
             ),
         )
         payload = _VALUES.validate_json(available.content)
-        assert set(payload) == {"agents"}
+        assert payload["unavailable_hosts"] == []
         (old_row,) = _ROWS.validate_python(payload["agents"])
         await _assert_parent_schedule(client, target, old_row)
         await _assert_worker_schedule(client, source, worker_node)

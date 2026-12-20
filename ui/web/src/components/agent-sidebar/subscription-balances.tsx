@@ -71,12 +71,10 @@ export function SubscriptionBalances({
     staleTime: REFRESH_MS,
     retry: false,
   });
-  const rows = query.data?.entries ?? [];
+  const rows = query.isError ? [] : query.data?.entries ?? [];
   const cards = rows.flatMap((row) => balanceCards(row, now, query.isError,
     rows.some((other) => other.provider === row.provider && other.account !== row.account)));
-  const unavailable = query.data?.unavailable_nodes ?? [];
-  const allSatisfied = cards.length > 0 && cards.every((card) => card.value !== null && !card.stale);
-  const showUnavailable = unavailable.length > 0 && !allSatisfied;
+  const unavailable = query.isError ? [] : query.data?.unavailable_hosts ?? [];
   return (
     <section className="px-3 py-1.5" aria-label="Balances">
       <div className={cn("items-center justify-between pb-0.5", FLEX)}>
@@ -88,8 +86,8 @@ export function SubscriptionBalances({
       {!query.isLoading && cards.length === 0 ? (
         <p className="py-0.5 text-[11px] leading-4 text-muted-foreground">Subscription balances are unavailable.</p>
       ) : null}
-      {showUnavailable ? (
-        <p className="py-0.5 text-[11px] leading-4 text-muted-foreground">{`Readings unavailable from ${unavailable.join(", ")}.`}</p>
+      {unavailable.length > 0 ? (
+        <p className="py-0.5 text-[11px] leading-4 text-muted-foreground">{`Unavailable hosts: ${unavailable.join(", ")}`}</p>
       ) : null}
       <div className="divide-y divide-border/50">
         {cards.map((card) => <Card key={card.key} card={card} now={now} />)}

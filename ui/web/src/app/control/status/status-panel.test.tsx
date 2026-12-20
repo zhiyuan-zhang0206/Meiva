@@ -26,7 +26,7 @@ describe("StatusPanel Node observations", () => {
   it("keeps the Machines table and reports only measured services", async () => {
     const observed = "";
     const status: NodeSystemStatus = {
-      scope: "live_node_hosts",
+      scope: "live_node_hosts", unavailable_hosts: [],
       observed_at: observed,
       full_cluster_status: "unavailable",
       nodes: [

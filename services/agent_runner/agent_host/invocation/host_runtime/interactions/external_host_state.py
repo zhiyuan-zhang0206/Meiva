@@ -1,17 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-import json
-import logging
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, suppress
 from datetime import datetime
-from functools import partial
-from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
-
-import httpx
 
 from base.agents.inbox.host_write import (
     NotCurrentHostError,
@@ -25,71 +19,11 @@ from services.agent_runner.external_mcp import EventHub, SubscriptionTarget
 
 from ..birth import ManagedBirthService
 from ..config import AgentConfig, ManagedBirthFacts
-from ..host_db import (
-    AgentSummaryInput,
-    AmbiguousAgentAliasError,
-    ClusterAgentSummary,
-    HostSyncClient,
-    PeerSyncTarget,
-    host_sync_peer_route,
-    mcp_subscriptions,
-    read_cluster_agent_summaries,
-    sync_local_agent_summaries,
-)
-from ..peer.agent_label import ShownLabels
-from ..peer.endpoint import resolve_peer_endpoint
-from ..peer.listener import PeerRoute
-from ..peer.peer_worker import PeerWorker
-
-_log = logging.getLogger(__name__)
+from ..host_db import mcp_subscriptions
+from ..peer.directory import AmbiguousAgentAliasError
 
 
-def _collect_cluster_alias_candidates(
-    target: int,
-    summaries: Sequence[ClusterAgentSummary],
-    *,
-    aliases: LegacyAgentAliases | None,
-    birth_service: ManagedBirthService | None,
-    managed_births: Mapping[UUID, ManagedBirthFacts],
-) -> set[str]:
-    cluster: set[str] = set()
-    if aliases is not None and (found := aliases.by_alias.get(target)) is not None:
-        cluster.add(str(found))
-    if birth_service is not None and (found := birth_service.lookup(target)) is not None:
-        cluster.add(str(found))
-    cluster.update(str(uid) for uid, birth in managed_births.items() if birth.alias == target)
-    for summary in summaries:
-        if summary.agent_id == target:
-            with suppress(ValueError):
-                cluster.add(str(UUID(summary.agent_uuid)))
-    return cluster
-
-
-def _resolve_target_int(
-    target: int,
-    *,
-    aliases: LegacyAgentAliases | None,
-    birth_service: ManagedBirthService | None,
-    managed_births: Mapping[UUID, ManagedBirthFacts],
-    open_db: Callable[[], AbstractContextManager[Connection]],
-) -> UUID | None:
-    with open_db() as conn:
-        summaries = read_cluster_agent_summaries(conn)
-    cluster = _collect_cluster_alias_candidates(
-        target,
-        summaries,
-        aliases=aliases,
-        birth_service=birth_service,
-        managed_births=managed_births,
-    )
-    if not cluster:
-        return None
-    if len(cluster) == 1:
-        return UUID(next(iter(cluster)))
-    raise AmbiguousAgentAliasError(target, sorted(cluster))
-
-
-def resolve_agent_target(
+def resolve_local_agent(
     target: int | str,
     *,
     provider_roster: Mapping[UUID, Harness],
@@ -97,34 +31,31 @@ def resolve_agent_target(
     birth_service: ManagedBirthService | None,
     managed_births: Mapping[UUID, ManagedBirthFacts],
     writes: HostLocalWrites,
-    open_db: Callable[[], AbstractContextManager[Connection]],
 ) -> UUID | None:
-    parsed = None
     if isinstance(target, str):
         with suppress(ValueError):
             parsed = UUID(target)
-    if parsed is None:
-        alias = try_parse_agent_alias(target)
-        if alias is None or alias > 2**63 - 1:
+            if parsed in provider_roster:
+                return parsed
+            with suppress(NotCurrentHostError):
+                if writes.read_route_snapshot(parsed).host_node == writes.node.local_node:
+                    return parsed
             return None
-        return _resolve_target_int(
-            alias,
-            aliases=aliases,
-            birth_service=birth_service,
-            managed_births=managed_births,
-            open_db=open_db,
-        )
-    with open_db() as conn:
-        summaries = read_cluster_agent_summaries(conn)
-    if parsed in provider_roster or (aliases is not None and parsed in aliases.by_agent):
-        return parsed
-    if any(s.agent_uuid == str(parsed) for s in summaries):
-        return parsed
-    try:
-        _ = writes.read_route_snapshot(parsed)
-        return parsed
-    except NotCurrentHostError:
+    alias = try_parse_agent_alias(target)
+    if alias is None or alias > 2**63 - 1:
         return None
+    candidates = {uid for uid, birth in managed_births.items() if birth.alias == alias}
+    if aliases is not None and (found := aliases.by_alias.get(alias)) is not None:
+        candidates.add(found)
+    if (
+        birth_service is not None
+        and (found := birth_service.lookup(alias)) is not None
+        and found in provider_roster
+    ):
+        candidates.add(found)
+    if len(candidates) > 1:
+        raise AmbiguousAgentAliasError(alias, sorted(map(str, candidates)))
+    return next(iter(candidates), None)
 
 
 class HostScheduleSubscriptionMixin:
@@ -133,12 +64,11 @@ class HostScheduleSubscriptionMixin:
     clock: Callable[[], datetime]
     allocate_uuid: Callable[[], UUID]
     hub: EventHub
+    loop: asyncio.AbstractEventLoop | None
     writes: HostLocalWrites
-    provider_roster: Mapping[UUID, Harness]
 
     def open_db(self, *, read_only: bool = False) -> AbstractContextManager[Connection]: ...
     def now_iso(self) -> str: ...
-    def resolve_target(self, target: int | str) -> UUID | None: ...
     def _cluster_alias_for(self, agent: UUID) -> int | None: ...
 
     async def create_subscription(
@@ -186,38 +116,6 @@ class HostScheduleSubscriptionMixin:
 
         return await asyncio.to_thread(run)
 
-
-def configured_agent_maps(
-    configs: Sequence[AgentConfig],
-) -> tuple[dict[UUID, bool], dict[UUID, str | None]]:
-    display: dict[UUID, bool] = {}
-    models: dict[UUID, str | None] = {}
-    for entry in configs:
-        display[entry.agent] = (
-            True if entry.directory_facts is None else entry.directory_facts.display_to_user
-        )
-        models[entry.agent] = entry.model
-    return display, models
-
-
-class HostSyncMixin:
-    __slots__ = ()
-    host_db_path: Path
-    local_node: str
-    writes: HostLocalWrites
-    clock: Callable[[], datetime]
-    hub: EventHub
-    loop: asyncio.AbstractEventLoop | None
-    provider_roster: Mapping[UUID, Harness]
-    managed_births: Mapping[UUID, ManagedBirthFacts]
-    configured_agents: Sequence[AgentConfig]
-    labels: ShownLabels
-
-    def open_db(self, *, read_only: bool = False) -> AbstractContextManager[Connection]: ...
-    def now_iso(self) -> str: ...
-    def _cluster_alias_for(self, agent: UUID) -> int | None: ...
-    def _read_cluster_turn_id(self, agent: UUID) -> str | None: ...
-
     def list_targets_for(self, agent_uuid: str) -> tuple[SubscriptionTarget, ...]:
         target_uuid = canonical_agent_uuid(agent_uuid)
         with self.open_db(read_only=True) as conn:
@@ -253,65 +151,15 @@ class HostSyncMixin:
         else:
             _ = self.hub.record_event(event_type, agent_uuid, payload)
 
-    def sync_route(self) -> PeerRoute:
-        return host_sync_peer_route(
-            self.host_db_path, local_host=self.local_node, is_known_host=self.writes.is_known_host
-        )
 
-    def seed_sync_state(self, agents: Sequence[UUID] | None = None) -> None:
-        """Publish the local Agents' summaries (all of them, or just `agents`) to the cluster."""
-        cfg_display, cfg_models = configured_agent_maps(self.configured_agents)
-        now = self.now_iso()
-        chosen = tuple(self.provider_roster if agents is None else agents)
-        shown = self.labels.read(chosen)
-        items: list[AgentSummaryInput] = []
-        for agent_uuid in chosen:
-            alias = self._cluster_alias_for(agent_uuid)
-            harness = self.provider_roster.get(agent_uuid)
-            if alias is None or harness is None:
-                continue
-            birth = self.managed_births.get(agent_uuid)
-            disp = cfg_display.get(agent_uuid, True) if birth is None else birth.display_to_user
-            status = (
-                None
-                if self.writes.client_owned(agent_uuid)
-                else ("running" if self._read_cluster_turn_id(agent_uuid) is not None else "idle")
-            )
-            items.append(
-                AgentSummaryInput(
-                    agent_id=alias,
-                    agent_uuid=str(agent_uuid),
-                    host=self.local_node,
-                    updated_at=now,
-                    name=shown[agent_uuid],
-                    status=status,
-                    model=cfg_models.get(agent_uuid),
-                    harness=harness.value,
-                    parent_agent_id=None,
-                    meta_json=json.dumps({"display_to_user": disp}, separators=(",", ":")),
-                )
-            )
-        with self.open_db() as conn:
-            if items:
-                _ = sync_local_agent_summaries(conn, items)
-
-    async def run_host_sync(self, peer: PeerWorker, stop: asyncio.Event) -> None:
-        if peer.http_client is None or not peer.endpoints:
-            return
-        targets = tuple(
-            PeerSyncTarget(host=host, endpoint=httpx.URL(url))
-            for host, url in peer.endpoints.items()
-            if host != self.local_node
+def configured_agent_maps(
+    configs: Sequence[AgentConfig],
+) -> tuple[dict[UUID, bool], dict[UUID, str | None]]:
+    display: dict[UUID, bool] = {}
+    models: dict[UUID, str | None] = {}
+    for entry in configs:
+        display[entry.agent] = (
+            True if entry.directory_facts is None else entry.directory_facts.display_to_user
         )
-        if not targets:
-            return
-        client = HostSyncClient(
-            db_path=self.host_db_path,
-            local_host=self.local_node,
-            peers=targets,
-            client=peer.http_client,
-            clock=self.clock,
-            bearer_token=peer.bearer_token,
-            resolve_endpoint=partial(resolve_peer_endpoint, peer.config),
-        )
-        await client.run(stop)
+        models[entry.agent] = entry.model
+    return display, models

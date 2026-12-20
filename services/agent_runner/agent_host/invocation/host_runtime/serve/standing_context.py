@@ -21,7 +21,7 @@ def standing_context(
 
     def workspace(row: BornAncestor) -> Path | None:
         if row.host == bridge.local_node:
-            target = bridge.resolve_alias(row.agent_id)
+            target = bridge.resolve_target(row.agent_id)
             entry = entries.get(target) if target is not None else None
             if entry is not None:
                 return entry.workspace

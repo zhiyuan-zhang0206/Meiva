@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Collection, Mapping, Sequence
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -37,11 +37,13 @@ from base.agents.incarnation.host_sdk import (
     InterruptAgent,
     SpawnAgent,
 )
+from base.agents.incarnation.identity import try_parse_agent_alias
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import (
     AgentDirectoryPage,
     AgentDirectoryQuery,
     AgentDirectoryRow,
+    RosterAgent,
 )
 from base.api_contracts.ask import AskBatch
 from base.api_contracts.inbox_delivery import InboxDelivery
@@ -83,6 +85,7 @@ from services.agent_runner.agent_host.invocation.host_schedules import (
 from services.agent_runner.agent_host.invocation.host_schedules.store import format_instant
 
 from ..config import ManagedBirthFacts
+from ..peer.directory import AmbiguousAgentAliasError, find_agent
 from .callers import AgentCaller, CapabilityRouting, ExternalCaller
 from .decisions import ScheduleSpec, schedule_target
 from .directory import DirectoryLabels, collect_agents_page
@@ -91,7 +94,6 @@ from .memory import SemanticMemory, read_memory_note, search_memory, semantic_se
 from .peer import (
     HostSnapshot,
     PeerAccess,
-    cluster_host_node,
     interrupt_external_agent,
     no_claim,
     peer_row,
@@ -245,9 +247,11 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         return await self._self.apply_steps(agent, items, goal, authorize)
 
     async def list_agents(self, query: AgentDirectoryQuery) -> AgentDirectoryPage[int]:
+        peers, unavailable = await self._read_directory()
         return await asyncio.to_thread(
             collect_agents_page,
-            open_db=lambda: self._open_db(read_only=True),
+            peers=peers,
+            unavailable_hosts=unavailable,
             provider_roster=self._provider_roster.keys(),
             managed_births=self._births,
             cluster_alias_for=self._routing.alias_for,
@@ -263,8 +267,9 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
     async def create_schedule(
         self, spec: ScheduleSpec, *, creator: UUID | None, external: str | None = None
     ) -> dict[str, object]:
+        target = await self.resolve_agent(schedule_target(spec, creator))
+
         def run() -> dict[str, object]:
-            target = self._target_agent(schedule_target(spec, creator))
             created_by = (
                 f"agent:{creator}"
                 if creator is not None
@@ -294,65 +299,60 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             removed=removed,
         )
 
-    # meiva:note
-    # Resolve a target an agent named to the cluster agent it identifies. A non-UUID result is
-    # mapped by the schedule path that asked: creation refuses an external agent, while a
-    # schedule process knows only cluster agents.
-    def _cluster_agent(self, target: int | str, *, invalid: Callable[[object], Exception]) -> UUID:
-        resolved = self._routing.resolve_target(target)
-        if not isinstance(resolved, UUID):
-            raise invalid(resolved)
-        return resolved
-
-    def _target_agent(self, target: int | str) -> UUID:
-        def invalid(resolved: object) -> Exception:
-            if resolved is None:
-                return UnknownAgentError(f"Unknown target agent: {target}")
-            return ValueError("an external agent cannot be the target of a schedule")
-
-        return self._cluster_agent(target, invalid=invalid)
-
-    def _peer_agent(self, target: int | str | UUID) -> UUID:
-        value: int | str = str(target) if isinstance(target, UUID) else target
-        return self._cluster_agent(
-            value, invalid=lambda _resolved: UnknownAgentError(f"Unknown agent: {target}")
+    async def _read_directory(self) -> tuple[tuple[RosterAgent, ...], tuple[str, ...]]:
+        directory = self._peer.directory
+        if directory is None:
+            return (), ()
+        snapshot = await directory.snapshot()
+        return (
+            tuple(row for reply in snapshot.replies.values() for row in reply.agents),
+            snapshot.unavailable_hosts,
         )
 
-    # meiva:note
-    # An SDK peer effect names either an authoritative UUID (the delivery and peer-call locators
-    # find a remote agent this host has not summarized yet) or a legacy alias to resolve.
-    def _agent_peer_target(self, target: int | str | UUID) -> UUID:
-        if isinstance(target, UUID):
-            return target
-        if isinstance(target, str):
+    async def _peer_details(self, target: int | str | UUID) -> tuple[UUID, AgentDirectoryRow, str]:
+        value = str(target) if isinstance(target, UUID) else target
+        local = await asyncio.to_thread(self._routing.resolve_target, value)
+        if local is not None and (not isinstance(value, int) and not value.isdecimal()):
+            return local, await asyncio.to_thread(self._local_row, local), self._local_node
+        reference = try_parse_agent_alias(value)
+        if reference is None:
             try:
-                parsed = UUID(target)
+                reference = UUID(str(value))
             except ValueError:
-                parsed = None
-            if parsed is not None:
-                return parsed
-        return self._peer_agent(target)
+                raise UnknownAgentError(f"Unknown agent: {target}") from None
+        peers, unavailable = await self._read_directory()
+        peer = find_agent(peers, reference, unavailable if local is None else ())
+        if local is not None:
+            if peer is not None and isinstance(reference, int):
+                raise AmbiguousAgentAliasError(reference, [str(local), str(peer.agent)])
+            return local, await asyncio.to_thread(self._local_row, local), self._local_node
+        if peer is None:
+            raise UnknownAgentError(f"Unknown agent: {target}")
+        return (
+            peer.agent,
+            AgentDirectoryRow(uuid=str(peer.agent), alias=peer.alias, label=peer.label),
+            peer.node,
+        )
 
-    # The external `/mcp` effects keep resolving every target through `_peer_agent`: they route
-    # by local summaries or route snapshots and `host_deliver`, not a peer locator, so an unknown
-    # UUID cannot reach a remote agent and stays an `unknown_alias` refusal.
-    def _peer_identity(self, target: int | str | UUID) -> tuple[UUID, AgentDirectoryRow]:
-        resolved = self._peer_agent(target)
-        row = peer_row(
-            resolved,
-            open_db=lambda: self._open_db(read_only=True),
+    def _local_row(self, agent: UUID) -> AgentDirectoryRow:
+        return peer_row(
+            agent,
             local_agents=self._provider_roster.keys(),
             labels=self._directory_labels.read,
             alias_for=self._routing.alias_for,
         )
-        return resolved, row
 
-    def _peer_host(self, resolved: UUID) -> str | None:
-        return cluster_host_node(self._peer.writes, lambda: self._open_db(read_only=True), resolved)
+    async def resolve_agent(self, target: int | str | UUID) -> UUID:
+        agent, _, _ = await self._peer_details(target)
+        return agent
 
-    def _peer_details(self, target: int | str | UUID) -> tuple[UUID, AgentDirectoryRow, str | None]:
-        resolved, row = self._peer_identity(target)
-        return resolved, row, self._peer_host(resolved)
+    async def _agent_peer_target(self, target: int | str | UUID) -> UUID:
+        if isinstance(target, UUID):
+            return target
+        if isinstance(target, str):
+            with suppress(ValueError):
+                return UUID(target)
+        return await self.resolve_agent(target)
 
     def _peer_source(
         self, caller: AgentCaller | ExternalCaller
@@ -364,7 +364,7 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
     async def read_peer_status(
         self, target: int | str | UUID, caller: AgentCaller | ExternalCaller
     ) -> AgentStatusRow:
-        resolved, row, peer_host = await asyncio.to_thread(self._peer_details, target)
+        resolved, row, peer_host = await self._peer_details(target)
         source, authorize_source = self._peer_source(caller)
         status = await read_cluster_status(
             cluster_uuid=resolved,
@@ -381,11 +381,11 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
     async def read_peer_message(
         self, target: int | str | UUID, caller: AgentCaller | ExternalCaller
     ) -> AgentMessageRow:
-        resolved, row = await asyncio.to_thread(self._peer_identity, target)
+        resolved, row, peer_host = await self._peer_details(target)
         source, authorize_source = self._peer_source(caller)
         message = await read_cluster_last_message(
             cluster_uuid=resolved,
-            host_node=lambda: self._peer_host(resolved),
+            host_node=lambda: peer_host,
             local_node=self._local_node,
             latest_reply=self._peer.latest_reply,
             agent_calls=self._peer.calls,
@@ -397,7 +397,6 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
     async def list_machines(self) -> list[HostSnapshot]:
         return await host_inventory(
             writes=self._peer.writes,
-            open_db=lambda: self._open_db(read_only=True),
             local_node=self._local_node,
             available_harnesses=self._peer.available_harnesses,
             peer_status=self._peer.peer_status,
@@ -439,7 +438,7 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         delivery: InboxDelivery | None = None,
     ) -> SendMessageResult | None:
         if isinstance(caller, AgentCaller):
-            resolved = await asyncio.to_thread(self._agent_peer_target, target)
+            resolved = await self._agent_peer_target(target)
             outbox = self._peer.delivery
             if outbox is None:
                 raise NotCurrentHostError("This host has no agent delivery configured")
@@ -459,7 +458,7 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             return None
         if caller.caller is None:
             raise PermissionError("An external message requires a verified caller")
-        resolved, row, peer_host = await asyncio.to_thread(self._peer_details, target)
+        resolved, row, peer_host = await self._peer_details(target)
         op_key = operation_key or spawn_op_key(self._peer.allocate_uuid, "ext-mcp")
         inbox_id = await send_external_message(
             writes=self._peer.writes,
@@ -570,7 +569,7 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         operation_key: str | None,
     ) -> bool | InterruptAgentResult:
         if isinstance(caller, AgentCaller):
-            resolved = await asyncio.to_thread(self._agent_peer_target, target)
+            resolved = await self._agent_peer_target(target)
             calls = self._peer.calls
             if calls is None:
                 raise NotCurrentHostError("Agent interruption requires peer agent calls")
@@ -585,7 +584,7 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             if not isinstance(result, AgentInterruptResult):
                 raise TypeError("Agent interruption returned another result")
             return result.interrupted
-        resolved, row, peer_host = await asyncio.to_thread(self._peer_details, target)
+        resolved, row, peer_host = await self._peer_details(target)
         result = await interrupt_external_agent(
             writes=self._peer.writes,
             turns=self._peer.turns,
@@ -648,23 +647,15 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         return await asyncio.to_thread(run)
 
     # meiva:note
-    # A schedule process addresses any cluster agent by its legacy number. An unresolved alias,
-    # or a target that is not an agent of the cluster, is unknown to this host.
-    def _schedule_process_target(self, target: int) -> UUID:
-        return self._cluster_agent(
-            target,
-            invalid=lambda _resolved: UnknownAgentError(f"Unknown target agent: {target}"),
-        )
-
-    # meiva:note
     # Reserve the next call ordinal of a schedule process for one target before it sends. The
     # ordinal belongs to this run: another process or slot cannot use it, and a send must name
     # the target the ordinal was reserved for.
     async def reserve_schedule_call(
         self, process: ScheduleProcess, peer: OwnedProcess, target: int
     ) -> int:
+        resolved = await self.resolve_agent(target)
+
         def run() -> int:
-            resolved = self._schedule_process_target(target)
             with process.lock:
                 ordinal = next(process.ordinals)
                 process.calls[(*peer.birth_key(), ordinal)] = (resolved, None)
@@ -685,8 +676,9 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         ordinal: int,
         content: str,
     ) -> bool:
+        resolved = await self.resolve_agent(target)
+
         def run() -> bool:
-            resolved = self._schedule_process_target(target)
             send = self._send_schedule_message
             if send is None:
                 raise NotCurrentHostError("This host cannot deliver schedule messages")

@@ -44,7 +44,7 @@ def _notification(
 
 
 def _snapshot(*notifications: dict[str, object]) -> dict[str, object]:
-    raw = json.dumps({"notifications": list(notifications)})
+    raw = json.dumps({"notifications": list(notifications), "unavailable_hosts": []})
     return NotificationSnapshot.model_validate_json(raw).model_dump(mode="json")
 
 
@@ -174,43 +174,54 @@ def _invalid_snapshots() -> list[dict[str, object]]:
             "name": "duplicate_tag",
             "schema_rejects": True,
             "snapshot": {
+                "unavailable_hosts": [],
                 "notifications": [
                     question_a,
                     {**question_a, "subject": "Deploy now? Again"},
-                ]
+                ],
             },
         },
         {
             "name": "unsorted_tags",
             "schema_rejects": True,
-            "snapshot": {"notifications": [unread_a, question_a]},
+            "snapshot": {"unavailable_hosts": [], "notifications": [unread_a, question_a]},
         },
         {
             "name": "unknown_kind",
             "schema_rejects": True,
-            "snapshot": {"notifications": [{**unread_b, "kind": "notice"}]},
+            "snapshot": {
+                "unavailable_hosts": [],
+                "notifications": [{**unread_b, "kind": "notice"}],
+            },
         },
         {
             "name": "bad_uuid",
             "schema_rejects": True,
             "snapshot": {
-                "notifications": [{**unread_b, "agent": "0190a000-0000-4000-8000-000000000001"}]
+                "unavailable_hosts": [],
+                "notifications": [{**unread_b, "agent": "0190a000-0000-4000-8000-000000000001"}],
             },
         },
         {
             "name": "empty_tag",
             "schema_rejects": True,
-            "snapshot": {"notifications": [{**unread_b, "tag": ""}]},
+            "snapshot": {"unavailable_hosts": [], "notifications": [{**unread_b, "tag": ""}]},
         },
         {
             "name": "astral_subject_too_long",
             "schema_rejects": True,
-            "snapshot": {"notifications": [{**unread_b, "subject": "🚀" * 1025}]},
+            "snapshot": {
+                "unavailable_hosts": [],
+                "notifications": [{**unread_b, "subject": "🚀" * 1025}],
+            },
         },
         {
             "name": "alias_above_js_safe_integer",
             "schema_rejects": True,
-            "snapshot": {"notifications": [{**unread_a, "alias": _MAX_SAFE_ALIAS + 1}]},
+            "snapshot": {
+                "unavailable_hosts": [],
+                "notifications": [{**unread_a, "alias": _MAX_SAFE_ALIAS + 1}],
+            },
         },
     ]
 
@@ -493,11 +504,11 @@ def test_snapshot_tags_are_unique_and_sorted() -> None:
     unread = _unread_a()
     with pytest.raises(ValidationError, match="unique"):
         _ = NotificationSnapshot.model_validate_json(
-            json.dumps({"notifications": [question, question]})
+            json.dumps({"notifications": [question, question], "unavailable_hosts": []})
         )
     with pytest.raises(ValidationError, match="sorted"):
         _ = NotificationSnapshot.model_validate_json(
-            json.dumps({"notifications": [unread, question]})
+            json.dumps({"notifications": [unread, question], "unavailable_hosts": []})
         )
 
 
@@ -521,6 +532,7 @@ def test_long_question_title_and_null_alias_are_accepted() -> None:
     snapshot = NotificationSnapshot.model_validate_json(
         json.dumps(
             {
+                "unavailable_hosts": [],
                 "notifications": [
                     _notification(
                         tag=question_tag(_AGENT_B, 32),
@@ -530,7 +542,7 @@ def test_long_question_title_and_null_alias_are_accepted() -> None:
                         subject=_LONG_SUBJECT,
                         body="#12",
                     )
-                ]
+                ],
             }
         )
     )

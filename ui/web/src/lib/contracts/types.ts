@@ -129,8 +129,7 @@ export type HostScheduleScopeIssueWire = Schemas["HostScheduleScopeIssue"];
 
 export type NodeSchedulesSnapshot = Schemas["HostSchedulesSnapshot"];
 type HostSchedulesSnapshotSchema = Schemas["HostSchedulesSnapshot"];
-export type HostSchedulesSnapshotWire = Omit<HostSchedulesSnapshotSchema, "unavailable_nodes" | "unavailable_scopes"> & {
-  readonly unavailable_nodes?: HostSchedulesSnapshotSchema["unavailable_nodes"];
+export type HostSchedulesSnapshotWire = Omit<HostSchedulesSnapshotSchema, "unavailable_scopes"> & {
   readonly unavailable_scopes?: HostSchedulesSnapshotSchema["unavailable_scopes"];
 };
 export type NodeSchedulesSnapshotWire = HostSchedulesSnapshotWire;
@@ -153,9 +152,7 @@ export type LiveHostUsageWire = Omit<LiveHostUsageSchema, "scope"> & {
   readonly scope?: LiveHostUsageSchema["scope"];
 };
 type LiveSubscriptionBalancesSchema = Schemas["LiveSubscriptionBalances"];
-export type LiveSubscriptionBalancesWire = Omit<LiveSubscriptionBalancesSchema, "unavailable_nodes"> & {
-  readonly unavailable_nodes?: LiveSubscriptionBalancesSchema["unavailable_nodes"];
-};
+export type LiveSubscriptionBalancesWire = LiveSubscriptionBalancesSchema;
 export type StatsWindowHours = Schemas["StatsWindowHours"];
 
 // --- Composer commands (registered prompt templates) ---

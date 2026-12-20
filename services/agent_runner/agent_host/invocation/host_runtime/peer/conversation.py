@@ -14,6 +14,7 @@ from base.api_contracts.live_chat import ConversationDraft, ConversationStreamUn
 from base.daemon.http_transport import IteratorBody, RouteAnswer
 from base.host.net.peer_exchange import PeerHTTPStatusError
 
+from .directory import AmbiguousAgentAliasError, DirectoryUnavailableError
 from .listener import StreamPeerRoute
 from .live_chat import ConversationStreams
 from .user_relay import UserRelay, local_host_scope
@@ -78,7 +79,12 @@ class ConversationEndpoint:
 
     @asynccontextmanager
     async def open(self, address: UUID | int) -> AsyncGenerator[AsyncIterator[bytes]]:
-        agent = await self.resolve_alias(address) if isinstance(address, int) else address
+        try:
+            agent = await self.resolve_alias(address) if isinstance(address, int) else address
+        except AmbiguousAgentAliasError as exc:
+            raise ConversationStreamUnavailableError(409) from exc
+        except DirectoryUnavailableError as exc:
+            raise ConversationStreamUnavailableError(503) from exc
         if agent is None:
             raise ConversationStreamUnavailableError(404)
         if agent in self.relay.local_agents():
@@ -88,12 +94,12 @@ class ConversationEndpoint:
         directory, exchange = self.relay.directory, self.relay.exchange
         if directory is None or exchange is None:
             raise ConversationStreamUnavailableError(404)
-        home = directory.homes.get(agent)
+        try:
+            home = await directory.locate(agent)
+        except DirectoryUnavailableError as exc:
+            raise ConversationStreamUnavailableError(503) from exc
         if home is None:
-            unreachable = await directory.refresh()
-            home = directory.homes.get(agent)
-            if home is None:
-                raise ConversationStreamUnavailableError(503 if unreachable else 404)
+            raise ConversationStreamUnavailableError(404)
         body = _Request(ingress=self.host, agent=agent).model_dump_json().encode()
         try:
             async with await exchange.stream_peer(home.node, _PATH, body) as response:
@@ -102,8 +108,6 @@ class ConversationEndpoint:
         except ConversationStreamUnavailableError:
             raise
         except PeerHTTPStatusError as exc:
-            if exc.status == 409:
-                directory.forget(agent)
             raise ConversationStreamUnavailableError(
                 exc.status if exc.status in {403, 404, 409} else 503
             ) from exc

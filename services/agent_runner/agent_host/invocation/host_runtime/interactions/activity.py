@@ -1,400 +1,60 @@
 import asyncio
-import os
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
+from functools import partial
 from pathlib import Path
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
+from typing import TypedDict
 from uuid import UUID
 
+from base.agents.inbox.attention.model import UserSend
+from base.agents.inbox.host_write import NotCurrentHostError
 from base.api_contracts.status import (
+    HostAttentionSummary,
     HostTurnActivity,
     HostUsageRequest,
-    HostUsageWindow,
     LiveHostUsage,
     SubscriptionBalance,
 )
-from base.api_contracts.web.attention import AttentionFocusIn
 from base.api_contracts.web.statistics import AgentInspectStatistics, StatsTokens
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.db.sqlite.schemas.host import HOST_DB
-from base.db.sqlite.write import WriteConnectionRejectedError, read_transaction, write_transaction
-from base.host.boundary.untyped import object_of, object_sequence
-from base.host.private_storage import open_private_file
+from base.db.sqlite.write import WriteConnectionRejectedError
+from base.host.boundary.untyped import object_sequence
 from base.lm.pricing import PriceBook
 from base.log import logger
-from services.agent_runner.agent_host.invocation.host_local import (
-    HostLocalWrites,
-    HostScopeCheck,
-)
-from services.agent_runner.agent_host.invocation.projected_turn import TurnObservation
-from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
+from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
+from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
+from services.agent_runner.agent_host.invocation.settlement.usage_rows import iso_utc
 
 from ..config import HostConfig, ManagedBirthFacts
 from ..host_db import (
     HostAttentionService,
-    TurnActivityHourlyInput,
-    UsageHourlyInput,
     ensure_host_db,
-    format_utc_us,
     host_db_connection,
     hour_utc_str,
     parse_utc_iso,
-    read_cluster_usage_summary,
-    read_peer_running_count,
-    read_peer_turn_activity,
     read_subscription_balances,
     seed_subscription_balances_from_dir,
-    sync_local_usage_hours,
-    upsert_local_turn_activity_hour,
+    summarize_host_attention,
     upsert_subscription_balance,
 )
-from .usage_ledger import HostUsageLedgerService
+from .activity_peer import (
+    ActivityRequest,
+    ActivitySnapshot,
+    TurnHour,
+    UsageHour,
+    activity_duration,
+    pull_activity,
+    read_local_activity,
+)
+from .activity_turns import TurnActivity, accumulate_turn_activity
+from .usage_ledger import HostUsageLedgerService, earliest_activity_time
 
 _TIMEOUT_S = 0.25
 _RETENTION = timedelta(days=30)
-_SCHEMA = """
-    CREATE TABLE IF NOT EXISTS turn_activity (
-        agent TEXT NOT NULL,
-        operation TEXT NOT NULL,
-        status TEXT NOT NULL,
-        observed_at TEXT NOT NULL,
-        PRIMARY KEY (agent, operation, status)
-    ) STRICT, WITHOUT ROWID
-"""
-_WINDOW = """
-    SELECT COUNT(DISTINCT agent),
-        COUNT(*) FILTER (WHERE status = 'running'),
-        COUNT(*) FILTER (WHERE status = 'completed'),
-        COUNT(*) FILTER (WHERE status = 'failed'),
-        COUNT(*) FILTER (WHERE status = 'reconciliation_required')
-    FROM turn_activity WHERE observed_at >= ? AND observed_at <= ?
-"""
-
-
-def _utc(at: datetime) -> str:
-    return at.astimezone(UTC).isoformat(timespec="microseconds")
-
-
-def _hour_turn_stats(
-    turn_conn: Connection, *, hour_start: datetime
-) -> tuple[tuple[str, ...], int, int, int, int]:
-    start_s = _utc(hour_start)
-    end_s = _utc(hour_start + timedelta(hours=1))
-    row = object_of(
-        turn_conn.execute(
-            """
-            SELECT
-                COUNT(*) FILTER (WHERE status = 'running'),
-                COUNT(*) FILTER (WHERE status = 'completed'),
-                COUNT(*) FILTER (WHERE status = 'failed'),
-                COUNT(*) FILTER (WHERE status = 'reconciliation_required')
-            FROM turn_activity
-            WHERE observed_at >= ? AND observed_at < ?
-            """,
-            (start_s, end_s),
-        ).fetchone
-    )
-    agent_rows = object_sequence(
-        turn_conn.execute(
-            "SELECT DISTINCT agent FROM turn_activity WHERE observed_at >= ? AND observed_at < ?",
-            (start_s, end_s),
-        ).fetchall()
-    )
-    agents = tuple(r[0] for r in agent_rows if isinstance(r, tuple) and r and isinstance(r[0], str))
-    match row:
-        case (int() as started, int() as completed, int() as failed, int() as unknown):
-            return agents, started, completed, failed, unknown
-        case _:
-            return agents, 0, 0, 0, 0
-
-
-@dataclass(slots=True)
-class LocalHostActivity:
-    database: Path
-    node: str
-    darwin: bool
-    clock: Callable[[], datetime]
-    host_db: Path | None = None
-    mint_span_id: Callable[[], str] | None = None
-    system_timezone: str | tzinfo | None = None
-    _available: bool = field(default=False, init=False)
-    _attention: HostAttentionService = field(init=False, repr=False)
-
-    def __post_init__(self) -> None:
-        self._attention = HostAttentionService(
-            self.database,
-            self.host_db,
-            self.node,
-            self.darwin,
-            self.clock,
-            self.mint_span_id,
-            default_timezone=self.system_timezone,
-        )
-
-    def initialize(self) -> None:
-        try:
-            self._initialize()
-        except (OSError, SQLiteError, WriteConnectionRejectedError):
-            logger.warning("Host activity index is unavailable")
-        else:
-            self._available = True
-
-    def _initialize(self) -> None:
-        os.close(open_private_file(str(self.database), os.O_RDWR | os.O_CREAT))
-        now = self.clock()
-        with write_transaction(self.database, darwin=self.darwin, timeout_s=_TIMEOUT_S) as conn:
-            _ = conn.execute(_SCHEMA)
-            _ = conn.execute(
-                "CREATE INDEX IF NOT EXISTS turn_activity_window ON turn_activity (observed_at)"
-            )
-            _ = conn.execute("""
-                CREATE TABLE IF NOT EXISTS turn_activity_coverage (
-                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                    since TEXT NOT NULL
-                ) STRICT
-            """)
-            _ = conn.execute(
-                "INSERT INTO turn_activity_coverage (singleton, since) VALUES (1, ?) "
-                "ON CONFLICT (singleton) DO NOTHING",
-                (_utc(now),),
-            )
-            _ = conn.execute(
-                "DELETE FROM turn_activity WHERE observed_at < ?", (_utc(now - _RETENTION),)
-            )
-            self._attention.init_user_sends(conn, _utc(now - _RETENTION))
-        if self.host_db is not None and self.host_db.is_file():
-            self._seed_host_db(now)
-
-    def _turn_activity_input(
-        self, turn_conn: Connection, hour_start: datetime, updated_at: str
-    ) -> TurnActivityHourlyInput:
-        agents, started, completed, failed, unknown = _hour_turn_stats(
-            turn_conn, hour_start=hour_start
-        )
-        return TurnActivityHourlyInput(
-            host=self.node,
-            hour_utc=hour_utc_str(hour_start),
-            agent_ids=agents,
-            started_count=started,
-            completed_count=completed,
-            failed_count=failed,
-            reconciliation_required_count=unknown,
-            updated_at=updated_at,
-        )
-
-    def _seed_host_db(self, now: datetime) -> None:
-        if self.host_db is None:
-            return
-        try:
-            with read_transaction(self.database, timeout_s=_TIMEOUT_S) as turn_conn:
-                raw_ts = object_sequence(
-                    turn_conn.execute("SELECT observed_at FROM turn_activity").fetchall()
-                )
-                hours = {
-                    hour_utc_str(parsed)
-                    for row in raw_ts
-                    if isinstance(row, tuple)
-                    and row
-                    and isinstance(row[0], str)
-                    and (parsed := parse_utc_iso(row[0])) is not None
-                }
-                if not hours:
-                    return
-                now_str = format_utc_us(now)
-                items = [
-                    self._turn_activity_input(turn_conn, h_dt, now_str)
-                    for h_str in sorted(hours)
-                    if (h_dt := parse_utc_iso(h_str)) is not None
-                ]
-            with host_db_connection(self.host_db, darwin=self.darwin) as host_conn:
-                for item in items:
-                    _ = upsert_local_turn_activity_hour(host_conn, item)
-        except (OSError, SQLiteError, WriteConnectionRejectedError, ValueError):
-            logger.warning("Unable to seed host_db turn activity from local index")
-
-    def record(self, agent: UUID, operation: str, status: str, at: datetime) -> None:
-        if not self._available:
-            return
-        try:
-            with write_transaction(self.database, darwin=self.darwin, timeout_s=_TIMEOUT_S) as conn:
-                _ = conn.execute(
-                    "INSERT INTO turn_activity (agent, operation, status, observed_at) "
-                    "VALUES (?, ?, ?, ?) ON CONFLICT (agent, operation, status) DO NOTHING",
-                    (str(agent), operation, status, _utc(at)),
-                )
-        except (OSError, SQLiteError, WriteConnectionRejectedError):
-            self._available = False
-            logger.warning("Unable to record observed Host turn activity")
-            return
-        if self.host_db is not None and self.host_db.is_file():
-            self._sync_hour_to_host_db(at)
-
-    def _sync_hour_to_host_db(self, at: datetime) -> None:
-        if self.host_db is None:
-            return
-        h_dt = parse_utc_iso(hour_utc_str(at))
-        if h_dt is None:
-            return
-        try:
-            with read_transaction(self.database, timeout_s=_TIMEOUT_S) as turn_conn:
-                item = self._turn_activity_input(turn_conn, h_dt, format_utc_us(at))
-            with host_db_connection(self.host_db, darwin=self.darwin) as host_conn:
-                _ = upsert_local_turn_activity_hour(host_conn, item)
-        except (OSError, SQLiteError, WriteConnectionRejectedError, ValueError):
-            logger.warning("Unable to sync Host turn activity to host_db")
-
-    def record_user_send(self, agent_id: int, at: datetime | None = None) -> None:
-        if self._available:
-            self._attention.record_user_send(agent_id, at)
-
-    async def record_focus(self, request: AttentionFocusIn) -> tuple[int, bytes, str]:
-        return await self._attention.record_focus(request)
-
-    def _read_cluster_slice(
-        self,
-        now: datetime,
-        duration: timedelta,
-        local_agents: set[str],
-        counts: tuple[int, int, int, int, int],
-        running: int,
-        since_dt: datetime,
-    ) -> tuple[
-        tuple[int, int, int, int, int],
-        int,
-        datetime,
-        tuple[
-            StatsTokens | None, float | None, float | None, float | None, float | None, float | None
-        ],
-    ]:
-        if self.host_db is None or not self.host_db.is_file():
-            return counts, running, since_dt, (None, None, None, None, None, None)
-        cutoff_hour = hour_utc_str(now - duration)
-        end_hour = hour_utc_str(now)
-        with host_db_connection(self.host_db, read_only=True, timeout_s=_TIMEOUT_S) as host_conn:
-            usage_summary = read_cluster_usage_summary(
-                host_conn, local_host=self.node, cutoff_hour_utc=cutoff_hour, end_hour_utc=end_hour
-            )
-            peer_activity = read_peer_turn_activity(
-                host_conn, local_host=self.node, cutoff_hour_utc=cutoff_hour, end_hour_utc=end_hour
-            )
-            total_running = running + read_peer_running_count(host_conn, local_host=self.node)
-        agents, started, completed, failed, unknown = counts
-        if (
-            peer_activity.agent_ids
-            or peer_activity.started
-            or peer_activity.completed
-            or peer_activity.failed
-            or peer_activity.reconciliation_required
-        ):
-            if local_agents or peer_activity.agent_ids:
-                agents = len(local_agents | peer_activity.agent_ids)
-            started += peer_activity.started
-            completed += peer_activity.completed
-            failed += peer_activity.failed
-            unknown += peer_activity.reconciliation_required
-        for candidate in (usage_summary.earliest_hour_utc, peer_activity.earliest_hour_utc):
-            if candidate is not None and candidate <= now:
-                since_dt = min(since_dt, candidate)
-        metrics: tuple[
-            StatsTokens | None, float | None, float | None, float | None, float | None, float | None
-        ] = (
-            (
-                usage_summary.tokens,
-                usage_summary.cost_usd,
-                usage_summary.subscription_cost_usd,
-                usage_summary.openai_cost_usd,
-                usage_summary.anthropic_cost_usd,
-                usage_summary.google_cost_usd,
-            )
-            if usage_summary.has_usage_data
-            else (None, None, None, None, None, None)
-        )
-        return (agents, started, completed, failed, unknown), total_running, since_dt, metrics
-
-    def snapshot(self, hours: HostUsageWindow, running: int) -> LiveHostUsage:
-        if not self._available:
-            raise ValueError("Host activity index is unavailable")
-        now = self.clock()
-        duration = timedelta(minutes=5) if hours == 0 else timedelta(hours=hours)
-        start_s, end_s = _utc(now - duration), _utc(now)
-        with read_transaction(self.database, timeout_s=_TIMEOUT_S) as conn:
-            since = object_of(conn.execute("SELECT since FROM turn_activity_coverage").fetchone)
-            row = object_of(conn.execute(_WINDOW, (start_s, end_s)).fetchone)
-            local_agent_rows = object_sequence(
-                conn.execute(
-                    "SELECT DISTINCT agent FROM turn_activity WHERE observed_at >= ? AND observed_at <= ?",
-                    (start_s, end_s),
-                ).fetchall()
-            )
-        match since:
-            case (str() as recorded_since,):
-                pass
-            case _:
-                raise ValueError("Host activity coverage is unavailable")
-        match row:
-            case (
-                int() as agents,
-                int() as started,
-                int() as completed,
-                int() as failed,
-                int() as unknown,
-            ):
-                pass
-            case _:
-                raise ValueError("Host activity window is unavailable")
-
-        local_agents = {
-            r[0] for r in local_agent_rows if isinstance(r, tuple) and r and isinstance(r[0], str)
-        }
-        counts, total_running, since_dt, metrics = self._read_cluster_slice(
-            now,
-            duration,
-            local_agents,
-            (agents, started, completed, failed, unknown),
-            running,
-            datetime.fromisoformat(recorded_since),
-        )
-        agents, started, completed, failed, unknown = counts
-        tokens, cost_usd, subscription_cost_usd, openai_cost, anthropic_cost, google_cost = metrics
-        attention = self._attention.summarize(now, duration)
-        activity = (
-            HostTurnActivity(
-                agents=agents,
-                started=started,
-                completed=completed,
-                failed=failed,
-                reconciliation_required=unknown,
-            )
-            if agents or started or completed or failed or unknown
-            else None
-        )
-        return LiveHostUsage(
-            node=self.node,
-            as_of=now,
-            window_hours=hours,
-            activity=activity,
-            running=total_running,
-            recording_since=min(now, max(since_dt, now - _RETENTION)),
-            tokens=tokens,
-            cost_usd=cost_usd,
-            subscription_cost_usd=subscription_cost_usd,
-            openai_cost_usd=openai_cost,
-            anthropic_cost_usd=anthropic_cost,
-            google_cost_usd=google_cost,
-            attention=attention,
-        )
-
-    async def read(self, request: HostUsageRequest, running: int) -> tuple[int, bytes, str]:
-        try:
-            snapshot = await asyncio.to_thread(self.snapshot, request.hours, running)
-        except (OSError, SQLiteError, ValueError, WriteConnectionRejectedError):
-            return 503, b'{"error":"Host usage is unavailable"}', "application/json"
-        return 200, snapshot.model_dump_json().encode(), "application/json"
-
-
-_USAGE_RETENTION = timedelta(days=30)
 
 
 def prepare_host_usage_db(
@@ -405,7 +65,7 @@ def prepare_host_usage_db(
     now: datetime,
     darwin: bool,
 ) -> Path:
-    host_db = ensure_host_db(home / "state")
+    host_db = ensure_host_db(home / "state", darwin=darwin)
     try:
         with host_db_connection(host_db, darwin=darwin, timeout_s=_TIMEOUT_S) as conn:
             seeded = seed_subscription_balances_from_dir(
@@ -422,11 +82,13 @@ def prepare_host_usage_db(
     return host_db
 
 
-def make_balance_persister(host_db: Path, *, darwin: bool) -> Callable[[SubscriptionBalance], None]:
+def make_balance_persister(
+    host_db: Path, *, local_node: str, darwin: bool
+) -> Callable[[SubscriptionBalance], None]:
     def persist(balance: SubscriptionBalance) -> None:
         try:
             with host_db_connection(host_db, darwin=darwin, timeout_s=_TIMEOUT_S) as conn:
-                _ = upsert_subscription_balance(conn, balance)
+                _ = upsert_subscription_balance(conn, balance, local_host=local_node)
         except (OSError, SQLiteError, WriteConnectionRejectedError, ValueError) as error:
             logger.warning(
                 "Failed to persist subscription balance to host.db ({})", type(error).__name__
@@ -436,16 +98,11 @@ def make_balance_persister(host_db: Path, *, darwin: bool) -> Callable[[Subscrip
 
 
 def make_balance_reader(
-    host_db: Path, *, source_host: str | None = None
+    host_db: Path, *, source_host: str
 ) -> Callable[[], tuple[SubscriptionBalance, ...]]:
     def read() -> tuple[SubscriptionBalance, ...]:
-        if not host_db.is_file():
-            return ()
-        try:
-            with HOST_DB.read(host_db, timeout_s=_TIMEOUT_S) as conn:
-                return read_subscription_balances(conn, source_host=source_host)
-        except (OSError, SQLiteError, WriteConnectionRejectedError):
-            return ()
+        with HOST_DB.read(host_db, timeout_s=_TIMEOUT_S) as conn:
+            return read_subscription_balances(conn, source_host=source_host)
 
     return read
 
@@ -486,9 +143,11 @@ def _decode_ledger_row(
         ):
             pass
         case _:
-            return None
+            raise ValueError("Invalid usage ledger row")
     occurred = parse_utc_iso(occurred_raw)
-    if occurred is None or occurred < cutoff or occurred > upper:
+    if occurred is None:
+        raise ValueError("Invalid usage ledger timestamp")
+    if occurred < cutoff or occurred >= upper:
         return None
     provider = prices.vendor(model) or "unknown"
     read_val = 0 if cache_read is None else cache_read
@@ -529,100 +188,206 @@ def _accumulate_usage_row(
     acc.request_count += calls
 
 
-@dataclass(slots=True)
-class HostUsageSync:
+def _read_usage(
+    conn: Connection,
+    start: datetime,
+    end: datetime,
+    prices: PriceBook,
+    buckets: dict[tuple[str, str, str], _HourlyUsageAccum],
+) -> None:
+    cursor = conn.execute(
+        """
+        SELECT occurred_at, billing_mode, model, calls, tokens_in, tokens_out, cache_read,
+               cache_write_5m, cache_write_1h, cache_write_30m, cost_usd, priced
+        FROM host_llm_usage_ledger WHERE occurred_at >= ? AND occurred_at < ?
+        """,
+        (iso_utc(start), iso_utc(end)),
+    )
+    for row in object_sequence(cursor.fetchall()):
+        decoded = _decode_ledger_row(row, cutoff=start, upper=end, prices=prices)
+        if decoded is not None:
+            _accumulate_usage_row(buckets, decoded)
+
+
+@dataclass(frozen=True, slots=True)
+class LocalHostActivity:
+    node: str
+    clock: Callable[[], datetime]
     writes: HostLocalWrites
-    host_db: Path
-    local_node: str
-    now: Callable[[], datetime]
+    agents: Callable[[], tuple[UUID, ...]]
     prices: PriceBook
-    list_agents: Callable[[], tuple[UUID, ...]]
-    darwin: bool = False
+    attention: HostAttentionService
 
-    def _accumulate_hours(
-        self, target_hours: set[str] | None
-    ) -> tuple[set[str], list[UsageHourlyInput]]:
-        now_dt = self.now()
-        cutoff = now_dt - _USAGE_RETENTION
-        upper = now_dt + timedelta(minutes=5)
-        cutoff_s = _utc(cutoff)
-        buckets: dict[tuple[str, str, str], _HourlyUsageAccum] = {}
-        for agent in self.list_agents():
+    def snapshot(self, request: ActivityRequest, running: int) -> ActivitySnapshot:
+        now = request.as_of
+        start = now - activity_duration(request.hours)
+        recording_since = now
+        usage: dict[tuple[str, str, str], _HourlyUsageAccum] = {}
+        turns: dict[datetime, TurnActivity] = {}
+        for agent in self.agents():
             try:
-                with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
-                    rows = object_sequence(
-                        conn.execute(
-                            """
-                            SELECT occurred_at, billing_mode, model, calls,
-                                   tokens_in, tokens_out, cache_read,
-                                   cache_write_5m, cache_write_1h, cache_write_30m,
-                                   cost_usd, priced
-                            FROM host_llm_usage_ledger
-                            WHERE occurred_at >= ?
-                            """,
-                            (cutoff_s,),
-                        ).fetchall()
-                    )
-            except (OSError, SQLiteError, WriteConnectionRejectedError):
+                with self.writes.local_turn_transaction(agent, write=False) as (conn, authority):
+                    if authority.host_node != self.node:
+                        continue
+                    if (first := earliest_activity_time(conn)) is not None:
+                        recording_since = min(recording_since, first)
+                    _read_usage(conn, start, now, self.prices, usage)
+                    accumulate_turn_activity(conn, agent, start, now, turns)
+            except NotCurrentHostError:
                 continue
-            for row in rows:
-                decoded = _decode_ledger_row(row, cutoff=cutoff, upper=upper, prices=self.prices)
-                if decoded is not None and (target_hours is None or decoded[0][0] in target_hours):
-                    _accumulate_usage_row(buckets, decoded)
-        hours = set(target_hours) if target_hours is not None else {k[0] for k in buckets}
-        updated_at = format_utc_us(now_dt)
-        inputs = [
-            UsageHourlyInput(
-                host=self.local_node,
-                hour_utc=hour,
-                provider=provider,
-                model=model,
-                input_tokens=acc.input_tokens,
-                output_tokens=acc.output_tokens,
-                cache_read_tokens=acc.cache_read_tokens,
-                cache_write_tokens=acc.cache_write_tokens,
-                cache_metered_input_tokens=acc.cache_metered_input_tokens,
-                cost_usd=round(acc.cost_usd, 6),
-                subscription_cost_usd=round(acc.subscription_cost_usd, 6),
-                request_count=acc.request_count,
-                updated_at=updated_at,
-            )
-            for (hour, provider, model), acc in sorted(buckets.items())
-        ]
-        return hours, inputs
-
-    def sync_hours(self, target_hours: set[str] | None = None) -> int:
-        if not self.host_db.is_file():
-            return 0
-        hours, inputs = self._accumulate_hours(target_hours)
-        if not hours:
-            return 0
-        updated_at = format_utc_us(self.now())
-        try:
-            with host_db_connection(self.host_db, darwin=self.darwin, timeout_s=_TIMEOUT_S) as conn:
-                return sync_local_usage_hours(
-                    conn,
-                    host=self.local_node,
-                    hours=sorted(hours),
-                    rows=inputs,
-                    updated_at=updated_at,
+        spans, sends = self.attention.read(start, now)
+        return ActivitySnapshot(
+            node=self.node,
+            as_of=now,
+            hours=request.hours,
+            running=running,
+            recording_since=max(recording_since, now - _RETENTION),
+            usage_hourly=tuple(
+                UsageHour(
+                    hour_utc=datetime.fromisoformat(hour),
+                    provider=provider,
+                    model=model,
+                    input_tokens=acc.input_tokens,
+                    output_tokens=acc.output_tokens,
+                    cache_read_tokens=acc.cache_read_tokens,
+                    cache_write_tokens=acc.cache_write_tokens,
+                    cache_metered_input_tokens=acc.cache_metered_input_tokens,
+                    cost_usd=acc.cost_usd,
+                    subscription_cost_usd=acc.subscription_cost_usd,
+                    request_count=acc.request_count,
                 )
-        except (OSError, SQLiteError, WriteConnectionRejectedError) as error:
-            logger.warning("Failed to sync usage hours to host.db ({})", type(error).__name__)
-            return 0
+                for (hour, provider, model), acc in sorted(usage.items())
+            ),
+            turn_activity_hourly=tuple(
+                TurnHour(
+                    hour_utc=hour,
+                    agents=tuple(sorted(acc.agents)),
+                    started=acc.started,
+                    completed=acc.completed,
+                    failed=acc.failed,
+                    reconciliation_required=acc.reconciliation_required,
+                )
+                for hour, acc in sorted(turns.items())
+            ),
+            attention_spans=spans,
+            user_sends=sends,
+        )
 
-    def on_rows_indexed(self, agent: UUID, rows: Sequence[HostUsageRow]) -> None:
-        _ = agent
-        hours = {hour_utc_str(row.occurred_at) for row in rows}
-        if hours:
-            _ = self.sync_hours(hours)
+    async def read(
+        self,
+        request: HostUsageRequest,
+        running: Callable[[], int],
+        exchange: AgentMessagePeerExchange | None,
+        nodes: frozenset[str],
+    ) -> tuple[int, bytes, str]:
+        query = ActivityRequest(
+            ingress=self.node, as_of=self.clock().astimezone(UTC), hours=request.hours
+        )
+        try:
+            local, peers = await asyncio.gather(
+                read_local_activity(partial(self.snapshot, running=running()), query),
+                pull_activity(exchange, nodes - {self.node}, query),
+            )
+            snapshot = merge_activity(
+                local,
+                tuple(peers.replies.values()),
+                peers.unavailable_hosts,
+                self.attention.default_timezone,
+            )
+        except (OSError, SQLiteError, ValueError, WriteConnectionRejectedError):
+            return 503, b'{"error":"Host usage is unavailable"}', "application/json"
+        return 200, snapshot.model_dump_json().encode(), "application/json"
 
 
-async def run_initial_usage_sync(sync: HostUsageSync) -> None:
-    try:
-        _ = await asyncio.to_thread(sync.sync_hours, None)
-    except (OSError, SQLiteError, WriteConnectionRejectedError, ValueError) as error:
-        logger.warning("Initial host usage synchronization failed ({})", type(error).__name__)
+def _turn_totals(sources: tuple[ActivitySnapshot, ...]) -> HostTurnActivity | None:
+    turns = tuple(row for source in sources for row in source.turn_activity_hourly)
+    if not turns:
+        return None
+    return HostTurnActivity(
+        agents=len({agent for row in turns for agent in row.agents}),
+        started=sum(row.started for row in turns),
+        completed=sum(row.completed for row in turns),
+        failed=sum(row.failed for row in turns),
+        reconciliation_required=sum(row.reconciliation_required for row in turns),
+    )
+
+
+class _UsageTotals(TypedDict, total=False):
+    tokens: StatsTokens
+    cost_usd: float
+    subscription_cost_usd: float
+    openai_cost_usd: float
+    anthropic_cost_usd: float
+    google_cost_usd: float
+
+
+def _usage_totals(sources: tuple[ActivitySnapshot, ...]) -> _UsageTotals:
+    usage = tuple(row for source in sources for row in source.usage_hourly)
+    if not usage:
+        return {}
+    metered = sum(row.cache_metered_input_tokens for row in usage)
+    cache_read = sum(row.cache_read_tokens for row in usage)
+    cost = {
+        provider: round(sum(row.cost_usd for row in usage if row.provider == provider), 6)
+        for provider in ("openai", "anthropic", "google")
+    }
+    return _UsageTotals(
+        tokens=StatsTokens(
+            input=sum(row.input_tokens for row in usage),
+            output=sum(row.output_tokens for row in usage),
+            cache_read=cache_read,
+            cache_hit_pct=round(min(100.0, 100 * cache_read / metered), 2) if metered else None,
+        ),
+        cost_usd=round(sum(row.cost_usd for row in usage), 6),
+        subscription_cost_usd=round(sum(row.subscription_cost_usd for row in usage), 6),
+        openai_cost_usd=cost["openai"],
+        anthropic_cost_usd=cost["anthropic"],
+        google_cost_usd=cost["google"],
+    )
+
+
+def _attention_totals(
+    sources: tuple[ActivitySnapshot, ...],
+    since: datetime,
+    until: datetime,
+    zone: str | tzinfo | None,
+) -> HostAttentionSummary:
+    spans = {
+        (source.node, span.span_id): span for source in sources for span in source.attention_spans
+    }
+    sends = {(source.node, send.id): send for source in sources for send in source.user_sends}
+    return summarize_host_attention(
+        tuple(event for key in sorted(spans) for event in spans[key].events()),
+        tuple(UserSend(at=sends[key].at, agent_id=sends[key].agent_id) for key in sorted(sends)),
+        since=since,
+        until=until,
+        default_timezone=zone,
+    )
+
+
+def merge_activity(
+    local: ActivitySnapshot,
+    peers: tuple[ActivitySnapshot, ...],
+    unavailable_hosts: tuple[str, ...],
+    timezone: str | tzinfo | None,
+) -> LiveHostUsage:
+    sources = (local, *peers)
+    return LiveHostUsage(
+        node=local.node,
+        as_of=local.as_of,
+        window_hours=local.hours,
+        unavailable_hosts=unavailable_hosts,
+        activity=_turn_totals(sources),
+        running=sum(source.running for source in sources),
+        recording_since=min(source.recording_since for source in sources),
+        attention=_attention_totals(
+            sources,
+            local.as_of - activity_duration(local.hours),
+            local.as_of,
+            timezone,
+        ),
+        **_usage_totals(sources),
+    )
 
 
 def build_usage_ledger(
@@ -648,7 +413,6 @@ class HostBalanceHandles:
     host_db: Path
     persist_balance: Callable[[SubscriptionBalance], None]
     local_host_balances: Callable[[], tuple[SubscriptionBalance, ...]]
-    cluster_balances: Callable[[], tuple[SubscriptionBalance, ...]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -656,23 +420,8 @@ class HostUsageServices:
     balances: HostBalanceHandles
     activity: LocalHostActivity
     usage_ledger: HostUsageLedgerService
-    usage_sync: HostUsageSync
     births: dict[UUID, ManagedBirthFacts]
     aliases: LegacyAgentAliases | None = None
-
-    def observe_delivery_turn(
-        self,
-        agent: UUID,
-        turn: TurnObservation,
-        usage_rows: Sequence[HostUsageRow] = (),
-    ) -> None:
-        started = parse_utc_iso(turn.started_at) if turn.started_at is not None else None
-        ended = parse_utc_iso(turn.ended_at) if turn.ended_at is not None else None
-        end = ended or self.activity.clock()
-        self.activity.record(agent, turn.turn_key, "running", started or end)
-        self.activity.record(agent, turn.turn_key, turn.status.value, end)
-        if usage_rows:
-            self.usage_sync.on_rows_indexed(agent, usage_rows)
 
     def observe_user_send(self, agent: UUID) -> None:
         alias: int | None = None
@@ -681,7 +430,7 @@ class HostUsageServices:
         elif self.aliases is not None:
             alias = self.aliases.by_agent.get(agent)
         if alias is not None:
-            self.activity.record_user_send(alias)
+            self.activity.attention.record_user_send(alias)
 
     def query_activity(
         self, agent: UUID, hours: int | None, authorize: HostScopeCheck | None = None
@@ -695,9 +444,8 @@ def prepare_host_balances(
     host_db = prepare_host_usage_db(home, local_node=local_node, uid=uid, now=now, darwin=darwin)
     return HostBalanceHandles(
         host_db=host_db,
-        persist_balance=make_balance_persister(host_db, darwin=darwin),
+        persist_balance=make_balance_persister(host_db, local_node=local_node, darwin=darwin),
         local_host_balances=make_balance_reader(host_db, source_host=local_node),
-        cluster_balances=make_balance_reader(host_db),
     )
 
 
@@ -715,31 +463,23 @@ def prepare_usage_services(
     system_timezone: str | tzinfo | None = None,
 ) -> HostUsageServices:
     births = {e.agent: facts for e in config.agents if (facts := e.managed_birth) is not None}
-    activity = LocalHostActivity(
+    attention = HostAttentionService(
         home / "turn-activity.sqlite3",
+        balances.host_db,
         config.node,
         darwin,
         now,
-        host_db=balances.host_db,
         mint_span_id=mint_span_id,
-        system_timezone=system_timezone,
+        default_timezone=system_timezone,
     )
-    activity.initialize()
+    attention.initialize(now() - _RETENTION)
     usage_ledger = build_usage_ledger(writes, aliases, births, now)
-    usage_sync = HostUsageSync(
-        writes=writes,
-        host_db=balances.host_db,
-        local_node=config.node,
-        now=now,
-        prices=usage_ledger.prices,
-        list_agents=list_agents,
-        darwin=darwin,
-    )
     return HostUsageServices(
         balances=balances,
-        activity=activity,
+        activity=LocalHostActivity(
+            config.node, now, writes, list_agents, usage_ledger.prices, attention
+        ),
         usage_ledger=usage_ledger,
-        usage_sync=usage_sync,
         births=births,
         aliases=aliases,
     )

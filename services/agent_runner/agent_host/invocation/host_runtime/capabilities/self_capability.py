@@ -96,7 +96,6 @@ class SelfAccess:
     questions: SelfQuestions | None
     steps: SelfSteps | None
     client_claim: Callable[[ClientScope | None], QuestionClaim]
-    seed_sync_state: Callable[[Sequence[UUID]], None] | None = None
     publish_reply: Callable[[str, dict[str, object]], Awaitable[None]] | None = None
     notify: Callable[[UUID], None] | None = None
 
@@ -202,8 +201,6 @@ class SelfCapability:
 
         shown = await asyncio.to_thread(update)
         self._notify(agent)
-        if self._access.seed_sync_state is not None:
-            await asyncio.to_thread(self._access.seed_sync_state, (agent,))
         return SetLabelResult(
             agent_alias=self._alias_for(agent), agent_uuid=caller_uuid, label=shown
         )

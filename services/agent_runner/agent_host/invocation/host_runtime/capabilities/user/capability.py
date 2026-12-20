@@ -76,11 +76,9 @@ class UserHostSchedules(Protocol):
 
 @dataclass(slots=True)
 class UserLabels:
-    """What a user label write needs beside the Agent database: its birth label and the
-    step that republishes the Agent's cluster summary after the write."""
+    """The configured label used when the Agent has no explicit label."""
 
     birth: Callable[[UUID], str | None] = lambda _agent: None
-    published: Callable[[UUID], None] = lambda _agent: None
 
 
 def _missing(action: str) -> RuntimeError:
@@ -183,11 +181,12 @@ class UserCapability:
             peers, failed = {}, set[str]()
         else:
             peers, failed = await self._access.peer_roster()
-        payload: dict[str, object] = {"agents": _merge_roster(local, peers)}
+        payload: dict[str, object] = {
+            "agents": _merge_roster(local, peers),
+            "unavailable_hosts": sorted(failed),
+        }
         if archived:
             payload["archived_agents"] = archived
-        if failed:
-            payload["incomplete_nodes"] = sorted(failed)
         return user_json(200, payload)
 
     async def timeline(
@@ -293,7 +292,6 @@ class UserCapability:
                 return effective_label(conn, labels.birth(agent))
 
         label = await asyncio.to_thread(write)
-        await asyncio.to_thread(labels.published, agent)
         logger.info(
             "[{label}] {body}",
             label="user",

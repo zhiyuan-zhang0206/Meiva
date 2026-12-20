@@ -37,6 +37,7 @@ from services.agent_runner.agent_host.invocation.host_schedules.engine import (
     HostScheduleEngine,
     ScriptLaunch,
 )
+from services.agent_runner.agent_host.invocation.host_schedules.peer import PeerSchedulesSnapshot
 from services.agent_runner.agent_host.invocation.host_schedules.plan import ScheduleTrigger
 from services.agent_runner.agent_host.invocation.host_schedules.service import (
     HostSchedulesService,
@@ -308,7 +309,7 @@ async def test_peer_route_returns_owner_replies_for_every_action(
     assert peer is not None
     try:
         status, body, _ = await peer.receive(_peer_payload("list"))
-        assert status == 200 and HostSchedulesSnapshot.model_validate_json(body).schedules
+        assert status == 200 and PeerSchedulesSnapshot.model_validate_json(body).schedules
         status, body, _ = await peer.receive(_peer_payload("get"))
         assert status == 200 and HostScheduleEntry.model_validate_json(body).id == 1
         status, body, _ = await peer.receive(_peer_payload("runs"))

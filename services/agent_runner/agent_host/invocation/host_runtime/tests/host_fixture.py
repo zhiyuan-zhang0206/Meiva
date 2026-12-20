@@ -1,7 +1,6 @@
 """Managed host state and durable Codex record fixtures."""
 
 import json
-from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from hashlib import blake2s
@@ -33,7 +32,6 @@ from services.agent_runner.agent_host.invocation.projected_turn import (
     TurnObservation,
 )
 from services.agent_runner.agent_host.invocation.provider.session_config import HostHarnessConfig
-from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
 from services.agent_runner.agent_host.invocation.settlement.delivery_projection import (
     RecordProfile,
     write_projection,
@@ -180,7 +178,6 @@ def external_driver(
     profile: HostHarnessConfig,
     *,
     prices: PriceBook | None = None,
-    observe_commit: Callable[[UUID, TurnObservation, Sequence[HostUsageRow]], None] | None = None,
 ) -> HostDrivers:
     from services.agent_runner.agent_host.invocation.external.meiva_harness import (
         MeivaHarnessSessions,
@@ -234,5 +231,4 @@ def external_driver(
         lambda _agent, _harness: RecordProfile(
             profile.harness.value, provider_home=profile.provider_home, workspace=profile.workspace
         ),
-        observe_commit,
     )

@@ -49,12 +49,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     NodeConfig,
     PeerConfig,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.host_db.migrate import (
-    ensure_host_db,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.host_db.sync_route import (
-    host_sync_peer_route,
-)
 from services.agent_runner.agent_host.invocation.host_runtime.peer.host_status import (
     HostStatusPeer,
     HostStatusService,
@@ -453,7 +447,6 @@ async def test_peer_listener_serves_host_local_routes_only(
 ) -> None:
     now = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
     port = unused_tcp_port_factory()
-    db_path = ensure_host_db(tmp_path / "state")
     peer_cfg = _peer_config(port, tmp_path)
     exchange = AgentMessagePeerExchange(
         client=httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: httpx.Response(404))),
@@ -466,10 +459,7 @@ async def test_peer_listener_serves_host_local_routes_only(
     }
 
     stop = asyncio.Event()
-    routes: tuple[PeerRoute | None, ...] = (
-        *status_peer.routes(),
-        host_sync_peer_route(db_path, local_host="mini", is_known_host={"air"}.__contains__),
-    )
+    routes: tuple[PeerRoute | None, ...] = (*status_peer.routes(),)
     task = asyncio.create_task(
         serve_peer_listener(
             peer_cfg,
@@ -484,16 +474,11 @@ async def test_peer_listener_serves_host_local_routes_only(
     try:
         async with httpx.AsyncClient(timeout=2.0, trust_env=False, headers=_AUTH) as client:
             await _wait_ready(client, port)
-            resp = await client.post(
-                f"http://127.0.0.1:{port}/host-local/status-peer", json={"sender_host": "air"}
-            )
+            resp = await client.post(f"http://127.0.0.1:{port}/host-local/status-peer", json={})
             assert resp.status_code == 200
-            assert resp.json() == {"ok": True}
-            resp = await client.post(
-                f"http://127.0.0.1:{port}/host-local/host-sync", json={"sender_host": "air"}
-            )
-            assert resp.status_code == 200
-            assert resp.json()["host"] == "mini"
+            assert resp.json() == {"ok": True, "node": "mini", "harnesses": []}
+            resp = await client.post(f"http://127.0.0.1:{port}/host-local/host-sync", json={})
+            assert resp.status_code == 404
     finally:
         stop.set()
         with suppress(asyncio.CancelledError):

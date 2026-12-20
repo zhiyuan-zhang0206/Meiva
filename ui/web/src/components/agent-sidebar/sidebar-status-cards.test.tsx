@@ -54,7 +54,7 @@ describe("current Host Usage popover", () => {
     const usage = vi.fn((hours: LiveHostUsage["window_hours"]): Promise<LiveHostUsage> => {
       if ([1, 4].includes(usage.mock.calls.length)) return Promise.reject(new Error("usage snapshot unavailable"));
       return Promise.resolve({
-        scope: "live_host_usage", node: "mini", window_hours: hours,
+        scope: "live_host_usage", unavailable_hosts: [], node: "mini", window_hours: hours,
         as_of: "2026-12-13T08:25:14Z", recording_since: "2026-12-13T07:10:12Z",
         activity: { agents: hours === 24 ? 2 : 5, started: 6, completed: hours === 24 ? 4 : 2,
           failed: 1, reconciliation_required: 1 },
@@ -104,7 +104,7 @@ describe("current Host Usage popover", () => {
     const now = new Date(SCENARIO_NOW);
     const stamp = (offset: number) => new Date(now.getTime() + offset * 60_000).toISOString();
     const balances = vi.fn<() => Promise<LiveSubscriptionBalances>>().mockResolvedValue({
-      observed_at: now.toISOString(), unavailable_nodes: ["office-air"],
+      observed_at: now.toISOString(), unavailable_hosts: ["office-air"],
       entries: [
         { node: "mini", account: "managed", provider: "codex", observed_at: stamp(-5),
           expires_at: stamp(25), windows: [
@@ -120,7 +120,7 @@ describe("current Host Usage popover", () => {
     });
     const usage = vi.fn<(hours: LiveHostUsage["window_hours"]) => Promise<LiveHostUsage>>()
       .mockImplementation((hours) => Promise.resolve({
-        scope: "live_host_usage", node: "mini", window_hours: hours, as_of: stamp(0),
+        scope: "live_host_usage", unavailable_hosts: [], node: "mini", window_hours: hours, as_of: stamp(0),
         recording_since: stamp(-120), activity: null, running: 0,
         tokens: null, cost_usd: null, subscription_cost_usd: null,
       }));
@@ -141,7 +141,7 @@ describe("current Host Usage popover", () => {
     expect(screen.getByText(/45% remaining/)).toBeTruthy();
     expect(screen.getByText(/Stale reading/)).toBeTruthy();
     expect(screen.getByText(/Reset time unavailable/)).toBeTruthy();
-    expect(screen.getByText("Readings unavailable from office-air.")).toBeTruthy();
+    expect(screen.getByText("Unavailable hosts: office-air")).toBeTruthy();
     const select = screen.getByLabelText<HTMLSelectElement>("Status time window");
     fireEvent.change(select, { target: { value: "6" } });
     await waitFor(() => expect(usage).toHaveBeenCalledWith(6, expect.any(AbortSignal)));
@@ -153,7 +153,7 @@ describe("current Host Usage popover", () => {
     const now = new Date(SCENARIO_NOW);
     const stamp = (offset: number) => new Date(now.getTime() + offset * 60_000).toISOString();
     const balances = vi.fn<() => Promise<LiveSubscriptionBalances>>().mockResolvedValue({
-      observed_at: now.toISOString(), unavailable_nodes: [],
+      observed_at: now.toISOString(), unavailable_hosts: [],
       entries: [{
         node: "main-mini", account: "antigravity-388", provider: "antigravity",
         observed_at: stamp(-1), expires_at: stamp(29), windows: [
@@ -165,7 +165,7 @@ describe("current Host Usage popover", () => {
     });
     const usage = vi.fn<(hours: LiveHostUsage["window_hours"]) => Promise<LiveHostUsage>>()
       .mockImplementation((hours) => Promise.resolve({
-        scope: "live_host_usage", node: "main-mini", window_hours: hours, as_of: stamp(0),
+        scope: "live_host_usage", unavailable_hosts: [], node: "main-mini", window_hours: hours, as_of: stamp(0),
         recording_since: stamp(-120), activity: null, running: 0,
         tokens: null, cost_usd: null, subscription_cost_usd: null,
       }));
@@ -189,7 +189,7 @@ describe("current Host Usage popover", () => {
     const stamp = (offset: number) => new Date(now.getTime() + offset * 60_000).toISOString();
     const balances = vi.fn<() => Promise<LiveSubscriptionBalances>>().mockResolvedValue({
       observed_at: now.toISOString(),
-      unavailable_nodes: ["office-air"],
+      unavailable_hosts: ["office-air"],
       entries: [
         {
           node: "main-mini", account: "managed", provider: "codex",
@@ -214,7 +214,7 @@ describe("current Host Usage popover", () => {
     });
     const usage = vi.fn<(hours: LiveHostUsage["window_hours"]) => Promise<LiveHostUsage>>()
       .mockImplementation((hours) => Promise.resolve({
-        scope: "live_host_usage", node: "main-mini", window_hours: hours, as_of: stamp(0),
+        scope: "live_host_usage", unavailable_hosts: [], node: "main-mini", window_hours: hours, as_of: stamp(0),
         recording_since: stamp(-120), activity: null, running: 0,
         tokens: null, cost_usd: null, subscription_cost_usd: null,
       }));
@@ -238,7 +238,7 @@ describe("current Host Usage popover", () => {
   it("renders cluster tokens and costs in LiveHostUsage when populated", async () => {
     const usage = vi.fn((hours: LiveHostUsage["window_hours"]): Promise<LiveHostUsage> =>
       Promise.resolve({
-        scope: "live_host_usage",
+        scope: "live_host_usage", unavailable_hosts: [],
         node: "laptop-air",
         window_hours: hours,
         as_of: "2026-12-15T18:25:14Z",
@@ -273,7 +273,7 @@ describe("current Host Usage popover", () => {
   it("renders live attention metrics when LiveHostUsage.attention is populated", async () => {
     const usage = vi.fn((hours: LiveHostUsage["window_hours"]): Promise<LiveHostUsage> =>
       Promise.resolve({
-        scope: "live_host_usage",
+        scope: "live_host_usage", unavailable_hosts: [],
         node: "main-mini",
         window_hours: hours,
         as_of: "2026-12-15T18:25:14Z",

@@ -12,14 +12,6 @@ from base.api_contracts.status import (
     SubscriptionWindow,
 )
 from base.host.private_storage import write_private_bytes
-from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
-    UsageHourlyInput,
-    ensure_host_db,
-    format_utc_us,
-    host_db_connection,
-    hour_utc_str,
-    sync_local_usage_hours,
-)
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     configure_node,
@@ -122,7 +114,7 @@ def _balances_ready(response: httpx.Response) -> bool:
     if response.status_code != 200:
         return False
     parsed = LiveSubscriptionBalances.model_validate_json(response.content)
-    return len(parsed.entries) == 4 and not parsed.unavailable_nodes
+    return len(parsed.entries) == 4 and not parsed.unavailable_hosts
 
 
 def _assert_balances_payload(result: httpx.Response, fixture: SubscriptionBalance) -> None:
@@ -140,7 +132,7 @@ def _assert_balances_payload(result: httpx.Response, fixture: SubscriptionBalanc
     assert by_account["three"].node == "air"
     assert by_account["duplicate"].node in {"mini", "air"}
     assert all(not row.windows for row in data.entries if row.account != "one")
-    assert not data.unavailable_nodes
+    assert not data.unavailable_hosts
 
 
 async def test_subscription_balances_follow_known_hosts_without_agent_history(
@@ -191,7 +183,7 @@ async def test_subscription_balances_follow_known_hosts_without_agent_history(
         assert refused.status_code == 401
 
 
-async def test_cluster_usage_and_replicated_balances_sync_via_host_db(tmp_path: Path) -> None:
+async def test_cluster_usage_and_balances_follow_current_hosts(tmp_path: Path) -> None:
     mini, air = tmp_path.resolve() / "mini", tmp_path.resolve() / "air"
     mini.mkdir()
     air.mkdir()
@@ -210,34 +202,8 @@ async def test_cluster_usage_and_replicated_balances_sync_via_host_db(tmp_path: 
     ):
         probe = await get_when(client, "/api/status/usage?hours=1", lambda r: r.status_code == 200)
         now = LiveHostUsage.model_validate_json(probe.content).as_of
-        hour_str = hour_utc_str(now)
-        now_str = format_utc_us(now)
+        assert LiveHostUsage.model_validate_json(probe.content).unavailable_hosts == ("mini",)
 
-        mini_db = ensure_host_db(mini / "state")
-        with host_db_connection(mini_db) as conn:
-            _ = sync_local_usage_hours(
-                conn,
-                host="mini",
-                hours=(hour_str,),
-                rows=(
-                    UsageHourlyInput(
-                        host="mini",
-                        hour_utc=hour_str,
-                        provider="anthropic",
-                        model="claude-sonnet-4-5",
-                        input_tokens=1000,
-                        output_tokens=200,
-                        cache_read_tokens=500,
-                        cache_write_tokens=0,
-                        cache_metered_input_tokens=1000,
-                        cost_usd=0.0,
-                        subscription_cost_usd=0.85,
-                        request_count=2,
-                        updated_at=now_str,
-                    ),
-                ),
-                updated_at=now_str,
-            )
         synthetic = SubscriptionBalance(
             node="mini",
             provider="antigravity",
@@ -257,18 +223,11 @@ async def test_cluster_usage_and_replicated_balances_sync_via_host_db(tmp_path: 
                 "/api/status/usage?hours=1",
                 lambda r: (
                     r.status_code == 200
-                    and LiveHostUsage.model_validate_json(r.content).tokens is not None
+                    and not LiveHostUsage.model_validate_json(r.content).unavailable_hosts
                 ),
             )
             usage = LiveHostUsage.model_validate_json(usage_reply.content)
-            assert usage.tokens is not None
-            assert (usage.tokens.input, usage.tokens.output, usage.tokens.cache_hit_pct) == (
-                1000,
-                200,
-                50.0,
-            )
-            assert usage.subscription_cost_usd == 0.85
-            assert usage.cost_usd == 0.0
+            assert usage.tokens is None
 
             bal_reply = await get_when(
                 client,
@@ -287,7 +246,7 @@ async def test_cluster_usage_and_replicated_balances_sync_via_host_db(tmp_path: 
             assert entry.windows[0].remaining_percent == 62.5
 
 
-async def test_attention_focus_ingests_and_replicates_to_peer_live_usage(tmp_path: Path) -> None:
+async def test_attention_focus_is_pulled_into_peer_live_usage(tmp_path: Path) -> None:
     mini, air = tmp_path.resolve() / "mini", tmp_path.resolve() / "air"
     mini.mkdir()
     air.mkdir()

@@ -1,6 +1,4 @@
 import asyncio
-import json
-import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -15,7 +13,7 @@ from base.agents.inbox.host_write import (
 )
 from base.agents.incarnation.host_capability_wire import RESTART_REQUEST_LIMIT
 from base.agents.incarnation.identity import parse_agent_uuid
-from base.api_contracts.agent_roster import RosterAgent, read_roster_rows
+from base.api_contracts.agent_roster import RosterAgent
 from base.api_contracts.live_chat import AgentRosterPage
 from base.api_contracts.notification import NotificationSnapshot
 from base.api_contracts.web.session import REQUEST_VERIFICATION_FAILED, BrowserError
@@ -34,6 +32,7 @@ from services.agent_runner.agent_host.invocation.host_local import (
     RosterCache,
 )
 
+from ...peer_pull import PULL_TIMEOUT_S, pull
 from ..config import HostConfig
 from ..registry_store import read_archived_parents
 from .directory import PeerDirectory
@@ -41,33 +40,21 @@ from .listener import PeerRoute
 from .user_activity import UserActivity, WorkerIdentity, inactive_parent_links
 from .user_roster import (
     AgentRoute,
-    ReadRemoteWorkerObservations,
     ReadWorkerObservations,
-    UserWorkersPeer,
-    build_user_workers,
-    collect_roster,
-    lineage_end,
-    lineage_links,
     roster_parent_links,
     visible_roster,
 )
 from .user_wire import (
     MAX_USER_REPLY,
     MAX_USER_REQUEST,
-    USER_AGENTS_PATH,
     USER_DIRECTORY_PATH,
-    USER_LINEAGE_PATH,
     USER_NOTIFICATIONS_PATH,
     USER_PEER_PATH,
     USER_ROSTER_PATH,
     LiveOperations,
     LiveUserAgent,
-    PeerAgentsReply,
     PeerDirectoryReply,
     PeerDirectoryRequest,
-    PeerHostedAgent,
-    PeerLineageReply,
-    PeerLineageRequest,
     PeerNotificationsReply,
     PeerNotificationsRequest,
     PeerRosterReply,
@@ -76,7 +63,6 @@ from .user_wire import (
     ScopedUserCall,
     UserAction,
     UserReply,
-    WorkerObservation,
     live_operations,
 )
 
@@ -101,7 +87,6 @@ class ReadActivity(Protocol):
 _JSON_OBJECT: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _JSON_CONTENT = "application/json"
 _EXCHANGE_TIMEOUT = 5.0
-_LINEAGE_BATCH = 1_024
 
 
 def _error_answer(status: int, message: str) -> JSONAnswer:
@@ -133,40 +118,6 @@ class UserReplyVerificationError(PeerContractError):
     pass
 
 
-@dataclass(frozen=True, slots=True)
-class PeerNotificationRead:
-    """The configured peers' last snapshots in node order, plus the nodes that just failed."""
-
-    snapshots: tuple[NotificationSnapshot, ...]
-    failed: frozenset[str]
-
-
-@dataclass(slots=True)
-class NotificationPeerCache:
-    """Each peer's last successful notification snapshot, retained across transient failures."""
-
-    snapshots: dict[str, NotificationSnapshot] = field(
-        default_factory=dict[str, NotificationSnapshot]
-    )
-    failed: set[str] = field(default_factory=set[str])
-
-    def prune(self, known: frozenset[str]) -> None:
-        for node in tuple(self.snapshots):
-            if node not in known:
-                del self.snapshots[node]
-        self.failed.intersection_update(known)
-
-    def record(self, node: str, snapshot: NotificationSnapshot | None) -> None:
-        if snapshot is None:
-            self.failed.add(node)
-            return
-        self.snapshots[node] = snapshot
-        self.failed.discard(node)
-
-    def ordered(self, known: frozenset[str]) -> tuple[NotificationSnapshot, ...]:
-        return tuple(self.snapshots[node] for node in sorted(known) if node in self.snapshots)
-
-
 # meiva:note
 # The authorization of a user action applied on `local` (the local node itself for a local
 # caller): `local` still hosts the Agent writably in its registry.
@@ -193,16 +144,12 @@ class UserRelay:
     now: Callable[[], datetime]
     activity: ReadActivity
     local_children: ReadWorkerObservations
-    roster_deadline: float = 3.5
-    remote_children: ReadRemoteWorkerObservations | None = None
     peer_nodes: frozenset[str] = frozenset()
     directory: PeerDirectory | None = None
     workers: Mapping[UUID, WorkerIdentity] = field(default_factory=dict[UUID, WorkerIdentity])
     agent_rows: ReadAgentRows | None = None
     unlisted_parents: Mapping[UUID, UUID] = field(default_factory=dict[UUID, UUID])
     local_notifications: LocalNotificationSnapshot | None = None
-    notification_deadline: float = 1.0
-    notification_cache: NotificationPeerCache = field(default_factory=NotificationPeerCache)
     _this_host: str = field(init=False, repr=False)
     placements: RosterCache[HostRoute] = field(default_factory=RosterCache[HostRoute], init=False)
 
@@ -293,8 +240,10 @@ class UserRelay:
         raw: bytes,
     ) -> JSONAnswer | None:
         """None when the Agent is hosted here (the local handler answers); else the peer's answer."""
-        if self._hosted_here(agent) or self.exchange is None:
+        if self._hosted_here(agent):
             return None
+        if self.exchange is None:
+            return _unavailable() if self._remote_hosts() else None
         try:
             return await self._forward_remote(action, agent, raw)
         except NotCurrentHostError:
@@ -313,56 +262,67 @@ class UserRelay:
         action: UserAction,
         agent: UUID,
         raw: bytes,
-        *,
-        refreshed: bool = False,
     ) -> JSONAnswer | None:
-        directory = self.directory
-        if directory is None:
+        if self.directory is None:
             return None
-        route = self._route(agent)
-        unreachable: set[str] = set()
-        if route is None:
-            unreachable = await directory.refresh()
-            route = self._route(agent)
-            refreshed = True
-        if route is None:
-            return _unavailable() if unreachable else None
+        home = await self.directory.locate(agent)
+        if home is None:
+            return None
         values = _JSON_OBJECT.validate_json(raw)
-        answer = await self._remote(route, action, values)
-        if _stale_route(answer) and agent in directory.homes and not refreshed:
-            directory.forget(agent)
-            return await self._forward_remote(action, agent, raw, refreshed=True)
+        answer = await self._remote(AgentRoute(agent, home.node), action, values)
+        if _stale_route(answer):
+            if self._hosted_here(agent):
+                return await self._apply_here(action, agent, raw)
+            current = await self.directory.locate(agent)
+            if current is None:
+                return _not_found()
+            answer = await self._remote(AgentRoute(agent, current.node), action, values)
         return answer.status, canonical_json(dict[str, object](answer.values)), _JSON_CONTENT
-
-    def _route(self, agent: UUID) -> AgentRoute | None:
-        home = None if self.directory is None else self.directory.homes.get(agent)
-        return None if home is None else AgentRoute(agent, home.node)
 
     async def live_roster(self, raw: bytes) -> JSONAnswer:
         try:
             focus = _roster_focus(raw)
         except ValueError:
             return _error_answer(400, "user live roster takes only a focus")
+        request = PeerDirectoryRequest(ingress=self._this_host, focus=focus).wire()
         try:
-            routes = self._listed(await self._local_routes(), focus)
-            remote, failed = await self._peer_rosters(focus)
-            current, local_children, incomplete = await collect_roster(
-                self._this_host,
-                routes,
-                self._activity,
-                self.local_children,
-                self.roster_deadline,
-                remote_rows=remote,
-                failed_nodes=failed,
-                remote_children=self.remote_children,
-                peer_nodes=self.peer_nodes,
+            local, remote = await asyncio.gather(
+                self._local_roster(focus),
+                pull(
+                    self.exchange,
+                    self._remote_hosts(),
+                    USER_ROSTER_PATH,
+                    request,
+                    PeerRosterReply.model_validate_json,
+                    limit=MAX_USER_REPLY,
+                ),
             )
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _unavailable()
-        parents = await self._roster_parents(current, local_children)
-        agents = visible_roster(current, local_children, focus=focus, parent_links=parents)
+        snapshots = (local, *remote.replies.values())
+        current: dict[UUID, LiveUserAgent] = {}
+        conflicts: set[UUID] = set()
+        parents: dict[UUID, UUID] = {}
+        for snapshot in snapshots:
+            parents.update(snapshot.parents)
+            for row in snapshot.agents:
+                if row.agent in current:
+                    conflicts.add(row.agent)
+                current[row.agent] = row
+        for agent in conflicts:
+            del current[agent]
+        workers = tuple(
+            item
+            for snapshot in snapshots
+            for item in snapshot.workers
+            if item.worker.agent not in conflicts
+        )
+        agents = visible_roster(
+            dict(sorted(current.items())), workers, focus=focus, parent_links=parents
+        )
         roster = AgentRosterPage[dict[str, object]](
-            agents=tuple(agents), incomplete=tuple(sorted(incomplete))
+            agents=tuple(agents),
+            unavailable_hosts=remote.unavailable_hosts,
         )
         return 200, canonical_json(roster.model_dump(mode="json")), _JSON_CONTENT
 
@@ -371,65 +331,34 @@ class UserRelay:
             agent: identity.parent for agent, identity in tuple(self.workers.items())
         }
 
-    async def _roster_parents(
-        self,
-        current: dict[UUID, LiveUserAgent],
-        observations: tuple[WorkerObservation, ...],
-    ) -> dict[UUID, UUID]:
-        parents = self._local_parent_links() | roster_parent_links(current, observations)
-        peers = self._remote_hosts()
-        if self.exchange is None or not peers:
-            return parents
-        present = set(current)
-        queried: set[UUID] = set()
-        try:
-            async with asyncio.timeout(self.roster_deadline / 5):
-                while (
-                    missing := {
-                        end
-                        for agent in current
-                        if (end := lineage_end(agent, parents, present)) is not None
-                    }
-                    - present
-                    - queried
-                ):
-                    batch = tuple(sorted(missing)[:_LINEAGE_BATCH])
-                    queried.update(batch)
-                    request = PeerLineageRequest(ingress=self._this_host, agents=batch).wire()
-                    async with asyncio.TaskGroup() as tasks:
-                        queries = [
-                            tasks.create_task(self._peer_lineage(node, request, batch))
-                            for node in peers
-                        ]
-                        for done in asyncio.as_completed(queries):
-                            parents = (await done) | parents
-        except TimeoutError:
-            _RELAY_LOG.debug("Roster lineage read reached its deadline")
-        return parents
+    async def _local_roster(self, focus: RosterFocus | None) -> PeerRosterReply:
+        slots = asyncio.Semaphore(8)
 
-    async def _peer_lineage(
-        self, node: str, request: bytes, missing: tuple[UUID, ...]
-    ) -> dict[UUID, UUID]:
-        try:
-            raw = await self._post(node, USER_LINEAGE_PATH, request)
-            reply = PeerLineageReply.model_validate_json(raw)
-        except (OSError, ValueError):
-            # An unreachable or refusing peer adds no lineage; its roster rows still supply direct edges.
-            return {}
-        return lineage_links(missing, reply.parents)
+        async def row(route: AgentRoute) -> LiveUserAgent | None:
+            async with slots:
+                return await self.activity(
+                    route.agent,
+                    live_operations(),
+                    self._local_scope(),
+                    include_schedules=True,
+                    include_workers=True,
+                )
 
-    async def receive_lineage(self, raw: bytes) -> JSONAnswer:
-        if len(raw) > MAX_USER_REQUEST:
-            return _peer_refused()
-        try:
-            request = PeerLineageRequest.model_validate_json(raw)
-        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            return _peer_refused()
-        if request.ingress == self._this_host or not self._is_known_host(request.ingress):
-            return _peer_refused()
-        links = lineage_links(request.agents, self._local_parent_links())
-        body = PeerLineageReply(parents=links).wire()
-        return (200, body, _JSON_CONTENT) if len(body) <= MAX_USER_REPLY else _unavailable()
+        async with asyncio.timeout(PULL_TIMEOUT_S):
+            routes = self._listed(await self._local_routes(), focus)
+            results = await asyncio.gather(*(row(route) for route in routes))
+            agents = tuple(item for item in results if item is not None)
+            parents = self._local_parent_links()
+            roots = tuple(
+                sorted(set(parents.values()) - parents.keys() - {a.agent for a in agents})
+            )
+            workers = await self.local_children(*roots) if roots else ()
+        return PeerRosterReply(
+            node=self._this_host,
+            agents=agents,
+            workers=workers,
+            parents=parents | roster_parent_links({a.agent: a for a in agents}, workers),
+        )
 
     async def receive_notifications(self, raw: bytes) -> JSONAnswer:
         if len(raw) > MAX_USER_REQUEST:
@@ -455,75 +384,30 @@ class UserRelay:
             return _unavailable()
         return 200, reply, _JSON_CONTENT
 
-    async def peer_notifications(self) -> PeerNotificationRead:
-        """Read every configured peer's local snapshot, keeping each node's last success.
-
-        Peers are polled in parallel under `notification_deadline`; a failed, malformed or
-        unreachable peer keeps its previous snapshot and is reported in `failed`. Nodes no
-        longer in the configured peer set are pruned before the read.
-        """
-        remote = self._remote_hosts()
-        cache = self.notification_cache
-        cache.prune(remote)
-        if self.exchange is None or not remote:
-            return PeerNotificationRead(
-                snapshots=cache.ordered(remote),
-                failed=frozenset(cache.failed),
-            )
-        request = PeerNotificationsRequest(ingress=self._this_host).wire()
-
-        async def ask(node: str) -> None:
-            try:
-                async with asyncio.timeout(self.notification_deadline):
-                    raw = await self._post(node, USER_NOTIFICATIONS_PATH, request)
-                reply = PeerNotificationsReply.model_validate_json(raw)
-                snapshot = NotificationSnapshot(notifications=reply.notifications)
-            except (
-                NotCurrentHostError,
-                OSError,
-                SQLiteError,
-                ValueError,
-                TimeoutError,
-            ) as error:
-                _RELAY_LOG.warning(
-                    "Peer %s notification snapshot failed: %s",
-                    node,
-                    type(error).__name__,
-                )
-                cache.record(node, None)
-                return
-            if reply.node != node:
-                _RELAY_LOG.warning(
-                    "Peer %s notification snapshot named %s",
-                    node,
-                    reply.node,
-                )
-                cache.record(node, None)
-                return
-            cache.record(node, snapshot)
-
-        async with asyncio.TaskGroup() as tasks:
-            for node in sorted(remote):
-                _ = tasks.create_task(ask(node))
-        return PeerNotificationRead(
-            snapshots=cache.ordered(remote),
-            failed=frozenset(cache.failed),
+    async def peer_notifications(self) -> tuple[tuple[NotificationSnapshot, ...], tuple[str, ...]]:
+        remote = await pull(
+            self.exchange,
+            self._remote_hosts(),
+            USER_NOTIFICATIONS_PATH,
+            PeerNotificationsRequest(ingress=self._this_host).wire(),
+            PeerNotificationsReply.model_validate_json,
+            limit=MAX_USER_REPLY,
+        )
+        return (
+            tuple(
+                NotificationSnapshot(notifications=reply.notifications, unavailable_hosts=())
+                for reply in remote.replies.values()
+            ),
+            remote.unavailable_hosts,
         )
 
     def routes(self) -> tuple[PeerRoute, ...]:
-        """Every user relay route served on the private peer listener."""
         return (
             PeerRoute(USER_PEER_PATH, self.receive, RESTART_REQUEST_LIMIT),
             PeerRoute(USER_DIRECTORY_PATH, self.receive_directory, MAX_USER_REQUEST),
             PeerRoute(USER_ROSTER_PATH, self.receive_roster, MAX_USER_REQUEST),
-            PeerRoute(USER_LINEAGE_PATH, self.receive_lineage, MAX_USER_REQUEST),
-            PeerRoute(USER_AGENTS_PATH, self.receive_agents, MAX_USER_REQUEST),
             PeerRoute(USER_NOTIFICATIONS_PATH, self.receive_notifications, MAX_USER_REQUEST),
         )
-
-    async def warm(self) -> None:
-        """Read every local placement once, so the first roster after a start is cheap too."""
-        _ = await self._local_routes()
 
     async def _local_routes(self) -> list[AgentRoute]:
         local = self._this_host
@@ -547,98 +431,14 @@ class UserRelay:
 
         return [route for route in routes if listed(route.agent)]
 
-    async def _peer_rosters(
-        self, focus: RosterFocus | None
-    ) -> tuple[dict[str, tuple[LiveUserAgent, ...]], set[str]]:
-        rosters: dict[str, tuple[LiveUserAgent, ...]] = {}
-        failed: set[str] = set()
-        request = PeerDirectoryRequest(ingress=self._this_host, focus=focus).wire()
-
-        async def ask(node: str) -> None:
-            try:
-                async with asyncio.timeout(self.roster_deadline):
-                    raw = await self._post(node, USER_ROSTER_PATH, request)
-                reply = PeerRosterReply[object].model_validate_json(raw)
-            except (OSError, ValueError, TimeoutError):
-                failed.add(node)
-                return
-            if reply.node != node:
-                failed.add(node)
-                return
-            rows: list[LiveUserAgent] = []
-            for index, raw_row in enumerate(reply.agents, start=1):
-                try:
-                    row = LiveUserAgent.model_validate_json(json.dumps(raw_row))
-                except ValidationError as error:
-                    _RELAY_LOG.warning("Peer %s skipped live roster row %d: %s", node, index, error)
-                    continue
-                if row.node != node:
-                    failed.add(node)
-                    return
-                rows.append(row)
-            rosters[node] = tuple(rows)
-
-        if self.exchange is not None:
-            async with asyncio.TaskGroup() as tasks:
-                for node in sorted(self._remote_hosts()):
-                    _ = tasks.create_task(ask(node))
-        return rosters, failed
-
     async def peer_agent_rows(self) -> tuple[dict[str, tuple[RosterAgent, ...]], set[str]]:
-        """Every peer's own user roster rows, each peer bounded by the roster deadline."""
-        rows: dict[str, tuple[RosterAgent, ...]] = {}
-        failed: set[str] = set()
-        request = PeerDirectoryRequest(ingress=self._this_host).wire()
-
-        async def ask(node: str) -> None:
-            try:
-                async with asyncio.timeout(self.roster_deadline):
-                    raw = await self._post(node, USER_AGENTS_PATH, request)
-                reply = PeerAgentsReply[object].model_validate_json(raw)
-            except (OSError, ValueError, TimeoutError) as error:
-                _RELAY_LOG.warning("Peer %s did not list its agents: %r", node, error)
-                failed.add(node)
-                return
-            if reply.node == node:
-                rows[node] = tuple(
-                    row
-                    for _, row in read_roster_rows(
-                        reply.agents, lambda issue: _RELAY_LOG.warning("Peer %s %s", node, issue)
-                    )
-                )
-            else:
-                _RELAY_LOG.warning("Peer %s listed its agents as %s", node, reply.node)
-                failed.add(node)
-
-        if self.exchange is not None:
-            async with asyncio.TaskGroup() as tasks:
-                for node in sorted(self._remote_hosts()):
-                    _ = tasks.create_task(ask(node))
-        return rows, failed
-
-    async def receive_agents(self, raw: bytes) -> JSONAnswer:
-        if await self._member(raw) is None or self.agent_rows is None:
-            return _peer_refused()
-        try:
-            rows = await self.agent_rows()
-        except (NotCurrentHostError, OSError, SQLiteError, ValueError) as error:
-            return _agents_failed(f"agent rows unavailable: {error}")
-        reply = PeerAgentsReply[RosterAgent](node=self._this_host, agents=rows).wire()
-        if len(reply) > MAX_USER_REPLY:
-            return _agents_failed(f"{len(rows)} agent rows exceed the reply limit")
-        return 200, reply, _JSON_CONTENT
-
-    async def _activity(self, route: AgentRoute) -> LiveUserAgent | None:
-        try:
-            return await self.activity(
-                route.agent,
-                live_operations(),
-                self._local_scope(),
-                include_schedules=True,
-                include_workers=True,
-            )
-        except (NotCurrentHostError, SQLiteError, ValueError):
-            return None
+        if self.directory is None:
+            return {}, set(self._remote_hosts())
+        snapshot = await self.directory.snapshot()
+        return (
+            {node: reply.agents for node, reply in snapshot.replies.items()},
+            set(snapshot.unavailable_hosts),
+        )
 
     def _trusted_ingress(self, ingress: str) -> bool:
         return ingress != self._this_host and self._is_known_host(ingress)
@@ -654,45 +454,25 @@ class UserRelay:
         return request if self._trusted_ingress(request.ingress) else None
 
     async def receive_directory(self, raw: bytes) -> JSONAnswer:
-        if await self._member(raw) is None:
+        if await self._member(raw) is None or self.agent_rows is None:
             return _peer_refused()
         try:
-            routes = await self._local_routes()
+            async with asyncio.timeout(PULL_TIMEOUT_S):
+                rows = await self.agent_rows()
+            reply = PeerDirectoryReply(node=self._this_host, agents=rows).wire()
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _unavailable()
-        reply = PeerDirectoryReply(
-            node=self._this_host,
-            agents=tuple(PeerHostedAgent(agent=r.agent) for r in routes),
-        )
-        return 200, reply.wire(), _JSON_CONTENT
+        return (200, reply, _JSON_CONTENT) if len(reply) <= MAX_USER_REPLY else _unavailable()
 
     async def receive_roster(self, raw: bytes) -> JSONAnswer:
         request = await self._member(raw)
         if request is None:
             return _peer_refused()
         try:
-            routes = self._listed(await self._local_routes(), request.focus)
-            rows = await asyncio.gather(*(self._peer_row(route) for route in routes))
+            reply = (await self._local_roster(request.focus)).wire()
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _unavailable()
-        reply = PeerRosterReply[LiveUserAgent](
-            node=self._this_host, agents=tuple(row for row in rows if row is not None)
-        ).wire()
-        if len(reply) > MAX_USER_REPLY:
-            return _unavailable()
-        return 200, reply, _JSON_CONTENT
-
-    async def _peer_row(self, route: AgentRoute) -> LiveUserAgent | None:
-        try:
-            return await self.activity(
-                route.agent,
-                live_operations(),
-                self._local_scope(),
-                include_schedules=True,
-                include_workers=True,
-            )
-        except (NotCurrentHostError, SQLiteError, ValueError):
-            return None
+        return (200, reply, _JSON_CONTENT) if len(reply) <= MAX_USER_REPLY else _unavailable()
 
     async def receive(self, raw: bytes) -> JSONAnswer:
         local = self._this_host
@@ -780,7 +560,6 @@ def configure_user_relay(
     *,
     exchange: AgentMessagePeerExchange | None,
     now: Callable[[], datetime],
-    remote_children: ReadRemoteWorkerObservations | None = None,
     directory: PeerDirectory | None = None,
     agent_rows: ReadAgentRows | None = None,
     unlisted_parents: Mapping[UUID, UUID] | None = None,
@@ -797,7 +576,6 @@ def configure_user_relay(
         now,
         activity.read,
         activity.children,
-        remote_children=remote_children,
         peer_nodes=peer_nodes,
         directory=directory,
         workers=activity.workers,
@@ -819,12 +597,11 @@ async def configure_user_peers(
     directory: PeerDirectory | None = None,
     agent_rows: ReadAgentRows | None = None,
     local_notifications: LocalNotificationSnapshot | None = None,
-) -> tuple[UserWorkersPeer | None, UserRelay]:
+) -> UserRelay:
     archived = await asyncio.to_thread(
         read_archived_parents, writes.node.host_db, timeout_s=writes.node.timeout_s
     )
-    workers = build_user_workers(config.node, activity, exchange, writes.is_known_host)
-    relay = configure_user_relay(
+    return configure_user_relay(
         config,
         writes,
         local_agents,
@@ -832,22 +609,11 @@ async def configure_user_peers(
         activity,
         exchange=exchange,
         now=now,
-        remote_children=None if workers is None else workers.query,
         directory=directory,
         agent_rows=agent_rows,
         unlisted_parents=archived | inactive_parent_links(config.agents, activity.aliases),
         local_notifications=local_notifications,
     )
-    return workers, relay
-
-
-_RELAY_LOG = logging.getLogger(__name__)
-
-
-def _agents_failed(reason: str) -> JSONAnswer:
-    """A peer's agent listing failed: logged here, and its reason returned to the asking host."""
-    _RELAY_LOG.error("User peer agent listing failed: %s", reason)
-    return _error_answer(500, reason[:2048])
 
 
 def _action_request_limit(action: UserAction) -> int:

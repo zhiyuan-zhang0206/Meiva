@@ -46,14 +46,6 @@ export const LIVE_ROSTER = CHAT_LIVE_AGENTS;
 
 export const INBOX_REJECTED_BEFORE_ADMISSION = "rejected-before-admission";
 
-export function isRetryableLiveRosterError(error: unknown): boolean {
-  if (error instanceof ApiError) {
-    return error.retryable && (error.status === 408 || error.status === 429 || error.status >= 500);
-  }
-  return error instanceof TypeError ||
-    (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "NetworkError"));
-}
-
 interface LiveSession {
   liveAgents: ReadonlyMap<AgentUuid, LiveChatAgent>;
 }
@@ -89,8 +81,6 @@ export function readLiveCommands(payload: unknown): CommandItem[] {
 type Stream = (path: string, signal: AbortSignal, emit: (frame: LiveChatFrame) => void, onActivity?: () => void) => Promise<void>;
 
 export function createLiveChatClient(authorize: () => LiveSession, request: Request, stream: Stream) {
-  const incompleteSessions = new WeakSet<LiveSession>();
-
   function requireGrant(row: LiveChatAgent, action: keyof LiveChatAgent["capabilities"]) {
     const current = authorize().liveAgents.get(row.agent);
     if (!current || !sameGrant(current, row) || !current.capabilities[action]) {
@@ -165,36 +155,18 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       return attachmentFileBlob((offset) => scoped(AGENT_ATTACHMENT, signal, undefined,
         new URLSearchParams({ offset: String(offset) }), { attachment: encodeURIComponent(id) }));
     },
-    hasIncompleteNodes(): boolean {
-      try {
-        return incompleteSessions.has(authorize());
-      } catch {
-        return false;
-      }
-    },
-    // `focus` is the Agent being opened: the hosts list it even when it is a hidden worker.
+    // A focused hidden Agent is included by its home Host.
     async roster(signal: AbortSignal, focus: ConversationAddress | null = null) {
       const session = authorize();
       const path = focus === null ? LIVE_ROSTER : `${LIVE_ROSTER}?${new URLSearchParams({ focus: String(focus) })}`;
       try {
-        const { agents: rows, incompleteNodes } = readLiveRosterResult(await request(path, signal), reportSkippedRow);
-        if (incompleteNodes.size > 0) incompleteSessions.add(session);
-        else incompleteSessions.delete(session);
-        const agents = new Map(rows.map((row) => [row.agent, row]));
-        for (const previous of session.liveAgents.values()) {
-          if (incompleteNodes.has(previous.node) && !agents.has(previous.agent)) {
-            agents.set(previous.agent, previous);
-          }
-        }
-        session.liveAgents = agents;
-        return [...agents.values()];
+        const snapshot = readLiveRosterResult(await request(path, signal), reportSkippedRow);
+        signal.throwIfAborted();
+        if (authorize() !== session) throw new ApiError(409, "The live Chat session changed.");
+        session.liveAgents = new Map(snapshot.agents.map((row) => [row.agent, row]));
+        return snapshot;
       } catch (error: unknown) {
-        if (signal.aborted) throw error;
-        if (!isRetryableLiveRosterError(error)) {
-          incompleteSessions.delete(session);
-          session.liveAgents = new Map();
-        }
-        if (error instanceof ApiError && [403, 404, 405].includes(error.status)) return [];
+        if (!signal.aborted && authorize() === session) session.liveAgents = new Map();
         throw error;
       }
     },

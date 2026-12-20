@@ -1,7 +1,5 @@
 from collections.abc import Callable, Collection, Mapping, Sequence
-from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from sqlite3 import Connection
 from uuid import UUID
 
 from base.api_contracts.agent_roster import (
@@ -9,10 +7,10 @@ from base.api_contracts.agent_roster import (
     AgentDirectoryPage,
     AgentDirectoryQuery,
     AgentDirectoryRow,
+    RosterAgent,
 )
 
 from ..config import ManagedBirthFacts
-from ..host_db import read_cluster_agent_summaries
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,7 +27,8 @@ def _directory_match(row: AgentDirectoryRow, query: str, before_alias: int | Non
 
 def collect_agents_page(
     *,
-    open_db: Callable[[], AbstractContextManager[Connection]],
+    peers: tuple[RosterAgent, ...],
+    unavailable_hosts: tuple[str, ...],
     provider_roster: Collection[UUID],
     managed_births: Mapping[UUID, ManagedBirthFacts],
     cluster_alias_for: Callable[[UUID], int | None],
@@ -47,15 +46,17 @@ def collect_agents_page(
         )
         for uid in provider_roster
     }
-    with open_db() as conn:
-        for summary in read_cluster_agent_summaries(conn):
-            if summary.agent_uuid not in roster:
-                roster[summary.agent_uuid] = (
-                    AgentDirectoryRow(
-                        uuid=summary.agent_uuid, alias=summary.agent_id, label=summary.name
-                    ),
-                    summary.display_to_user,
-                )
+    conflicts: set[str] = set()
+    for peer in peers:
+        uid = str(peer.agent)
+        if uid in roster:
+            conflicts.add(uid)
+        roster[uid] = (
+            AgentDirectoryRow(uuid=uid, alias=peer.alias, label=peer.label),
+            peer.display_to_user,
+        )
+    for uid in conflicts:
+        del roster[uid]
     needle = (query.query or "").strip().lower()
     display_to_user = query.display_to_user
     limit = DEFAULT_DIRECTORY_LIMIT if query.limit is None else query.limit
@@ -68,4 +69,6 @@ def collect_agents_page(
     rows.sort(key=lambda row: (row.alias or 0, row.uuid), reverse=True)
     page = tuple(rows[:limit])
     next_cursor = page[-1].alias if len(rows) > limit else None
-    return AgentDirectoryPage[int](agents=page, next_cursor=next_cursor, total=len(rows))
+    return AgentDirectoryPage[int](
+        agents=page, next_cursor=next_cursor, total=len(rows), unavailable_hosts=unavailable_hosts
+    )

@@ -44,11 +44,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.servi
     AgentCaller,
     ExternalCaller,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
-    AgentSummaryInput,
-    host_db_connection,
-    upsert_local_agent_summary,
-)
 
 from .service_fixture import (
     CHILD,
@@ -198,17 +193,6 @@ async def test_machines_report_local_and_remote_status_and_harnesses(tmp_path: P
             available_harnesses=("meiva", "codex"),
         ),
     )
-    with host_db_connection(host.db) as conn:
-        _ = upsert_local_agent_summary(
-            conn,
-            AgentSummaryInput(
-                agent_id=500,
-                agent_uuid=str(GRANDCHILD),
-                host="air",
-                updated_at="2026-12-17T12:00:00Z",
-                harness="antigravity",
-            ),
-        )
     rows = await host.service.list_machines()
     assert rows == [
         {
@@ -227,19 +211,9 @@ async def test_machines_report_local_and_remote_status_and_harnesses(tmp_path: P
 
     status.states["air"] = "unavailable"
     assert (await host.service.list_machines())[0]["status"] == "offline"
-    status.states["air"] = "unverified"
-    assert (await host.service.list_machines())[0]["status"] == "unknown"
-
-    cursor_host = capability_host(tmp_path / "cursor")
-    with host_db_connection(cursor_host.db) as conn:
-        _ = conn.execute(
-            "INSERT INTO peer_sync_cursors (peer_host, last_seq, observed_at, reachable) "
-            "VALUES ('air', 3, '2026-12-17T12:00:00Z', 1)"
-        )
-    assert (await cursor_host.service.list_machines())[0]["status"] == "online"
-    with host_db_connection(cursor_host.db) as conn:
-        _ = conn.execute("UPDATE peer_sync_cursors SET reachable = 0 WHERE peer_host = 'air'")
-    assert (await cursor_host.service.list_machines())[0]["status"] == "offline"
+    assert (await host.service.list_machines())[0]["harnesses"] == []
+    unconfigured = capability_host(tmp_path / "unconfigured")
+    assert (await unconfigured.service.list_machines())[0]["status"] == "offline"
 
 
 def _agent_caller(

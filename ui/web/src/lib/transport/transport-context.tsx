@@ -108,6 +108,7 @@ export interface LiveContinuationView {
 }
 
 export interface LiveRosterState {
+  readonly unavailableHosts?: readonly string[];
   readonly loading: boolean;
   readonly failure?: { readonly retry: () => void; readonly retrying: boolean };
 }

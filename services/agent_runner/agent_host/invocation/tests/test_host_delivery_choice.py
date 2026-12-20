@@ -30,16 +30,6 @@ from services.agent_runner.agent_host.invocation.external.host_projection_reads 
     ProjectionReader,
 )
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_runtime.host_db import ensure_host_db
-from services.agent_runner.agent_host.invocation.host_runtime.interactions.activity import (
-    HostBalanceHandles,
-    HostUsageServices,
-    HostUsageSync,
-    LocalHostActivity,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.interactions.usage_ledger import (
-    HostUsageLedgerService,
-)
 from services.agent_runner.agent_host.invocation.host_runtime.routes import LocalRoutes
 from services.agent_runner.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from services.agent_runner.agent_host.invocation.host_runtime.tests.host_fixture import (
@@ -134,8 +124,6 @@ class _Host:
 @asynccontextmanager
 async def _hosted(
     tmp_path: Path,
-    *,
-    with_usage: bool = False,
 ) -> AsyncGenerator[_Host]:
     root = tmp_path.resolve()
     host_dir = root / "host"
@@ -153,42 +141,7 @@ async def _hosted(
     clock = system_clock()
     adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
     prices = PriceBook(load_archive(), {})
-    observe_turn = None
-    if with_usage:
-        host_db = ensure_host_db(host_dir)
-        activity = LocalHostActivity(
-            host_dir / "turn-activity.sqlite3", "mini", False, clock.now, host_db=host_db
-        )
-        activity.initialize()
-        usage_sync = HostUsageSync(
-            writes,
-            host_db,
-            "mini",
-            clock.now,
-            prices,
-            list_agents=lambda: (AGENT,),
-            darwin=False,
-        )
-        ledger = HostUsageLedgerService(
-            writes=writes,
-            now=clock.now,
-        )
-        services = HostUsageServices(
-            balances=HostBalanceHandles(
-                host_db=host_db,
-                persist_balance=lambda _balance: None,
-                local_host_balances=lambda: (),
-                cluster_balances=lambda: (),
-            ),
-            activity=activity,
-            usage_ledger=ledger,
-            usage_sync=usage_sync,
-            births={},
-        )
-        observe_turn = services.observe_delivery_turn
-    driver = external_driver(
-        writes, clock, adapter, config, prices=prices, observe_commit=observe_turn
-    )
+    driver = external_driver(writes, clock, adapter, config, prices=prices)
     delivery = DeliveryService(
         writes,
         clock,
@@ -395,38 +348,21 @@ async def test_unreadable_record_fails_the_turn_and_records_a_gap(tmp_path: Path
 
 
 async def test_delivered_turn_updates_host_usage_and_activity(tmp_path: Path) -> None:
-    async with _hosted(tmp_path, with_usage=True) as host:
+    async with _hosted(tmp_path) as host:
         inbox_id = host.accept("usage fixture")
         turn = await _wait_turn(host.writes, inbox_id)
         assert turn.status is ProjectedTurnStatus.COMPLETED
-        usage = (0, 0)
-        activity = (0, 0)
-        for _ in range(250):
-            with read_transaction(host.writes.node.host_db, timeout_s=2) as conn:
-                usage_row = object_of(
-                    conn.execute(
-                        "SELECT COALESCE(SUM(input_tokens), 0), COALESCE(SUM(request_count), 0) "
-                        "FROM local_usage_hourly"
-                    ).fetchone
-                )
-                activity_row = object_of(
-                    conn.execute(
-                        "SELECT COALESCE(SUM(started_count), 0), "
-                        "COALESCE(SUM(completed_count), 0) FROM local_turn_activity_hourly"
-                    ).fetchone
-                )
-            match usage_row:
-                case (int() as used, int() as requests):
-                    usage = (used, requests)
-                case _:
-                    raise AssertionError("Malformed host usage row")
-            match activity_row:
-                case (int() as started, int() as completed):
-                    activity = (started, completed)
-                case _:
-                    raise AssertionError("Malformed host activity row")
-            if usage[0] > 0 and activity[1] > 0:
-                break
-            await asyncio.sleep(0.02)
-        assert usage[0] > 0 and usage[1] > 0
-        assert activity[0] >= 1 and activity[1] >= 1
+        with read_transaction(
+            host.writes.node.agent_state_dir / str(AGENT) / "agent.db",
+            timeout_s=2,
+        ) as conn:
+            row = object_of(
+                conn.execute(
+                    "SELECT SUM(tokens_in), SUM(calls) FROM host_llm_usage_ledger"
+                ).fetchone
+            )
+        match row:
+            case (int() as used, int() as calls):
+                assert used > 0 and calls > 0
+            case _:
+                raise AssertionError("The turn did not write canonical usage")

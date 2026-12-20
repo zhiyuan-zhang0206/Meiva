@@ -54,6 +54,7 @@ class AgentDirectoryPage:
 
     agents: list[AgentRow]
     next_cursor: int | None
+    unavailable_hosts: tuple[str, ...]
 
 
 def list_agents(
@@ -81,7 +82,11 @@ def list_agents(
     )
     host = attachment_transport.require_node_host_client("meiva.agents.list_agents")
     directory = host.read_agents(request)
-    return AgentDirectoryPage(agents=list(directory.agents), next_cursor=directory.next_cursor)
+    return AgentDirectoryPage(
+        agents=list(directory.agents),
+        next_cursor=directory.next_cursor,
+        unavailable_hosts=directory.unavailable_hosts,
+    )
 
 
 def spawn(

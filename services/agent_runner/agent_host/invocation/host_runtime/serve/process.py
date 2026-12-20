@@ -5,10 +5,9 @@ from contextlib import AsyncExitStack
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
-from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
-from base.agents.inbox.host_write import NotCurrentHostError, OriginPrincipal
+from base.agents.inbox.host_write import OriginPrincipal
 from base.agents.incarnation.host_capability_wire import RESTART_REQUEST_LIMIT
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.notification import NotificationSnapshot
@@ -50,7 +49,12 @@ from ..interactions.activity import (
     HostUsageServices,
     prepare_host_balances,
     prepare_usage_services,
-    run_initial_usage_sync,
+)
+from ..interactions.activity_peer import (
+    ActivityRequest,
+    ActivitySnapshot,
+    activity_peer_route,
+    read_local_activity,
 )
 from ..interactions.external_mcp_bridge import HostExternalMcpBridge, build_external_mcp_router
 from ..interactions.host_shells import HostShells
@@ -76,7 +80,6 @@ from ..peer.peer_worker import PeerWorker, serve_peer_worker, start_peer_worker
 from ..peer.queue_workers import QueueWake, sweep_queues
 from ..peer.user_activity import UserActivity
 from ..peer.user_relay import UserRelay, configure_user_peers
-from ..peer.user_roster import UserWorkersPeer
 from ..provider_settings import (
     InputSettings,
     default_provider_home,
@@ -102,23 +105,13 @@ _PEER_TIMEOUT_S = 5.0
 _PEERS = ("agent:", "machine-schedule:")
 
 
-async def _warm_rosters(routes: LocalRoutes, relay: UserRelay) -> None:
-    """Read every local roster row once in the background, so the first roster after a start
-    answers from the cache instead of opening thousands of agent databases in the request."""
-    try:
-        _ = await routes.read_roster()
-        await relay.warm()
-    except (NotCurrentHostError, OSError, SQLiteError, ValueError) as error:
-        _log.warning("Roster warm-up stopped: %s", type(error).__name__)
-
-
 @dataclass(slots=True)
 class _NotificationRelayLink:
     relay: UserRelay | None = None
 
-    async def read(self) -> tuple[NotificationSnapshot, ...]:
+    async def read(self) -> tuple[tuple[NotificationSnapshot, ...], tuple[str, ...]]:
         relay = self.relay
-        return () if relay is None else (await relay.peer_notifications()).snapshots
+        return ((), ()) if relay is None else await relay.peer_notifications()
 
 
 def _host_notifications(
@@ -252,11 +245,17 @@ def _wire_user_access(
     live_status: HostStatusService,
     usage: HostUsageServices,
     delivery_service: DeliveryService,
+    peer: PeerWorker | None,
 ) -> None:
     user_access.host_schedules = sched_service
     user_access.status = live_status.read
     user_access.balances = live_status.read_balances
-    user_access.usage = lambda request: usage.activity.read(request, delivery_service.running_count)
+    user_access.usage = lambda request: usage.activity.read(
+        request,
+        lambda: delivery_service.running_count,
+        None if peer is None else peer.exchange,
+        live_status.known_hosts,
+    )
 
 
 async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asyncio.Event) -> None:
@@ -532,7 +531,6 @@ async def _run_live_services(
             environ=process.environ,
             on_persist_balance=usage.balances.persist_balance,
             local_host_balances=usage.balances.local_host_balances,
-            cluster_balances=usage.balances.cluster_balances,
         )
         harness.quota = await bind_quota_fallback(
             process,
@@ -584,6 +582,7 @@ async def _run_live_services(
             host_deliver=_peer_host_deliver(peer),
             agent_calls=agent_calls,
             peer_status=live_status.peer,
+            peer_directory=None if peer is None else peer.directory,
             managed_births=usage.births,
             configured_agents=config.agents,
             available_harnesses=config.available_harnesses(),
@@ -599,7 +598,6 @@ async def _run_live_services(
             steps_notify=_steps_publisher(watch),
             lifecycle=lifecycle,
         )
-        await asyncio.to_thread(mcp_bridge.seed_sync_state)
         _bind_external_services(sdk, harness, mcp_bridge, memory_dir(home=process.homes.meiva_home))
         sdk.bind_schedules(engine)
         sender_lookup = harness.sender_lookup = timeline_sender_lookup(
@@ -640,14 +638,12 @@ async def _run_live_services(
             usage_activity=usage.query_activity,
             on_user_send=usage.observe_user_send,
             commands=HostCommands(home=process.homes.meiva_home, environ=process.environ),
-            labels=UserLabels(
-                mcp_bridge.labels.birth, lambda agent: mcp_bridge.seed_sync_state((agent,))
-            ),
+            labels=UserLabels(mcp_bridge.labels.birth),
             birth_displays=displays,
             runtime=runtime_route(harness, provider_roster, worker_identities),
             attached_run_status=attached_status.read_current,
             user_access=mcp_bridge.user,
-            attention_focus=usage.activity.record_focus,
+            attention_focus=usage.activity.attention.record_focus,
             notifications=notifications,
         )
         user_activity = UserActivity(
@@ -664,7 +660,7 @@ async def _run_live_services(
             context_usage=harness.initial.context_usage_store.get,
             running_turn_id=delivery_service.running_turn_id,
         )
-        op_workers, op_relay = await configure_user_peers(
+        op_relay = await configure_user_peers(
             config,
             writes,
             lambda: tuple(active),
@@ -690,7 +686,9 @@ async def _run_live_services(
             agent_alias=lambda agent: sender_lookup(agent)[1],
             delivery=delivery,
         )
-        _wire_user_access(mcp_bridge.user, sched_service, live_status, usage, delivery_service)
+        _wire_user_access(
+            mcp_bridge.user, sched_service, live_status, usage, delivery_service, peer
+        )
         extra_routes = _live_extra_routes(
             local_routes, delivery, op_relay, quiesce, delivery_service
         )
@@ -721,12 +719,16 @@ async def _run_live_services(
         _log.info("Agent Host ready on 127.0.0.1:%s", config.port)
         workers.start_active(provisioned.attached_agents | provisioned.record_free_agents)
         _ = tasks.create_task(sweep_queues(inbox, outbox, stop))
-        _ = tasks.create_task(_warm_rosters(local_routes, op_relay))
         _ = tasks.create_task(shells.sweep_loop(stop))
         _ = tasks.create_task(live_status.sync_loop(stop))
-        _ = tasks.create_task(run_initial_usage_sync(usage.usage_sync))
         _ = tasks.create_task(mcp_bridge.hub.run_webhook_worker(stop))
         _ = tasks.create_task(run_schedule_engine(engine, stop))
+
+        async def local_activity(query: ActivityRequest) -> ActivitySnapshot:
+            snapshot = partial(usage.activity.snapshot, running=delivery_service.running_count)
+            return await read_local_activity(snapshot, query)
+
+        usage_peer = activity_peer_route(config.node, writes.node.known_hosts, local_activity)
         _start_peer_tasks(
             tasks,
             peer,
@@ -734,9 +736,7 @@ async def _run_live_services(
             process,
             stop,
             op_relay,
-            op_workers,
-            mcp_bridge,
-            (*sched_peer, conversation.route()),
+            (*sched_peer, usage_peer, conversation.route()),
         )
         _ = await stop.wait()
         quiesce.shutdown(delivery_service.cancel_for_shutdown)
@@ -752,15 +752,12 @@ def _start_peer_tasks(
     process: HostProcess,
     stop: asyncio.Event,
     user: UserRelay | None,
-    workers: UserWorkersPeer | None,
-    mcp_bridge: HostExternalMcpBridge,
-    peer_routes: tuple[PeerRoute | StreamPeerRoute, ...],
+    extra_routes: tuple[PeerRoute | StreamPeerRoute, ...],
 ) -> None:
     if peer is None:
         return
     poll_s = process.config.poll_s
     ctx = process.config, process.config_path, process.user_home, process.euid
-    peer_extra_routes = (mcp_bridge.sync_route(), *peer_routes)
     _ = tasks.create_task(
         serve_peer_worker(
             peer,
@@ -769,14 +766,12 @@ def _start_peer_tasks(
             stop,
             poll_s=poll_s,
             user=user,
-            workers=workers,
             clock=process.clock.now,
-            extra_routes=peer_extra_routes,
+            extra_routes=extra_routes,
             deploy_context=ctx,
             supervisor=process.supervisor,
         )
     )
-    _ = tasks.create_task(mcp_bridge.run_host_sync(peer, stop))
 
 
 async def _start_sdk(

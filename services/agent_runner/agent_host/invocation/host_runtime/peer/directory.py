@@ -1,86 +1,71 @@
-import asyncio
-import time
-from collections.abc import Callable
-from dataclasses import dataclass, field
+"""Read agent identities from their home Hosts in the current request."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Protocol
 from uuid import UUID
 
+from base.api_contracts.agent_roster import RosterAgent
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentHome
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 
-from .user_wire import (
-    MAX_USER_REPLY,
-    USER_DIRECTORY_PATH,
-    PeerDirectoryReply,
-    PeerDirectoryRequest,
-)
-
-_DIRECTORY_TIMEOUT_S = 5.0
+from ...peer_pull import PeerRead, pull
+from .user_wire import MAX_USER_REPLY, USER_DIRECTORY_PATH, PeerDirectoryReply, PeerDirectoryRequest
 
 
-@dataclass(slots=True)
+class AmbiguousAgentAliasError(ValueError):
+    def __init__(self, alias: int, candidates: Sequence[str]) -> None:
+        self.alias = alias
+        self.candidates = tuple(sorted(candidates))
+        super().__init__(
+            f"Alias {alias} is ambiguous across multiple agents: {', '.join(self.candidates)}; address by UUID."
+        )
+
+
+class DirectoryUnavailableError(ConnectionError):
+    """A missing answer prevents a conclusive directory lookup."""
+
+
+def find_agent(
+    rows: tuple[RosterAgent, ...],
+    target: UUID | int,
+    unavailable_hosts: tuple[str, ...],
+) -> RosterAgent | None:
+    matches = tuple(
+        row for row in rows if (row.agent if isinstance(target, UUID) else row.alias) == target
+    )
+    if len(matches) > 1:
+        identities = sorted({str(row.agent) for row in matches})
+        if isinstance(target, int) and len(identities) > 1:
+            raise AmbiguousAgentAliasError(target, identities)
+        raise DirectoryUnavailableError("Multiple Hosts claim the same Agent")
+    if not matches and unavailable_hosts:
+        raise DirectoryUnavailableError(f"Unavailable hosts: {', '.join(unavailable_hosts)}")
+    return next(iter(matches), None)
+
+
+class ReadPeerDirectory(Protocol):
+    async def snapshot(self) -> PeerRead[PeerDirectoryReply]: ...
+
+
+@dataclass(frozen=True, slots=True)
 class PeerDirectory:
-    """Which peer hosts an Agent, as each peer reports for the Agents it hosts itself.
-
-    No node keeps a signed placement for another node's Agent. A miss asks every peer at
-    `/host-local/user-peer-directory` and remembers the answers; a caller forgets an entry
-    when its host refuses or cannot be reached, so the next call asks again. A miss for an Agent
-    no peer reports asks again only after `retry_after_s`.
-    """
-
     exchange: AgentMessagePeerExchange
     local_node: str
     peer_nodes: frozenset[str]
-    retry_after_s: float = 2.0
-    monotonic: Callable[[], float] = time.monotonic
-    homes: dict[UUID, AgentHome] = field(default_factory=dict[UUID, AgentHome])
-    _refreshing: asyncio.Lock = field(default_factory=asyncio.Lock)
-    _refreshed_at: float | None = None
+
+    async def snapshot(self) -> PeerRead[PeerDirectoryReply]:
+        return await pull(
+            self.exchange,
+            self.peer_nodes - {self.local_node},
+            USER_DIRECTORY_PATH,
+            PeerDirectoryRequest(ingress=self.local_node).wire(),
+            PeerDirectoryReply.model_validate_json,
+            limit=MAX_USER_REPLY,
+        )
 
     async def locate(self, agent: UUID) -> AgentHome | None:
-        home = self.homes.get(agent)
-        if home is not None:
-            return home
-        async with self._refreshing:
-            home = self.homes.get(agent)
-            if home is not None:
-                return home
-            last = self._refreshed_at
-            if last is None or self.monotonic() - last >= self.retry_after_s:
-                _ = await self._refresh_locked()
-        return self.homes.get(agent)
-
-    def forget(self, agent: UUID) -> None:
-        _ = self.homes.pop(agent, None)
-
-    async def refresh(self) -> set[str]:
-        """Ask every peer which Agents it hosts; returns the peers that did not answer."""
-        async with self._refreshing:
-            return await self._refresh_locked()
-
-    async def _refresh_locked(self) -> set[str]:
-        failed: set[str] = set()
-        request = PeerDirectoryRequest(ingress=self.local_node).wire()
-
-        async def ask(node: str) -> None:
-            try:
-                async with asyncio.timeout(_DIRECTORY_TIMEOUT_S):
-                    raw = await self.exchange.post_peer(
-                        node, USER_DIRECTORY_PATH, request, limit=MAX_USER_REPLY
-                    )
-                reply = PeerDirectoryReply.model_validate_json(raw)
-            except (OSError, ValueError, TimeoutError):
-                failed.add(node)
-                return
-            if reply.node != node:
-                failed.add(node)
-                return
-            for stale in [a for a, home in self.homes.items() if home.node == node]:
-                del self.homes[stale]
-            for hosted in reply.agents:
-                self.homes[hosted.agent] = AgentHome(node)
-
-        async with asyncio.TaskGroup() as tasks:
-            for node in sorted(self.peer_nodes - {self.local_node}):
-                _ = tasks.create_task(ask(node))
-        self._refreshed_at = self.monotonic()
-        return failed
+        snapshot = await self.snapshot()
+        rows = tuple(row for reply in snapshot.replies.values() for row in reply.agents)
+        row = find_agent(rows, agent, snapshot.unavailable_hosts)
+        return None if row is None else AgentHome(row.node)

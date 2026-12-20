@@ -39,11 +39,12 @@ def _row(
 
 
 _ROSTER = AgentRoster(
+    unavailable_hosts=(),
     agents=(
         _row(_NATIVE, "meiva", True, 7, "Reviewer"),
         _row(_CODEX_WORKER, "codex", False, 9759, None),
         _row(_UNNUMBERED, "claude_code", True, None, None),
-    )
+    ),
 ).model_dump(mode="json")
 
 
@@ -167,7 +168,7 @@ def test_label_reports_the_host_refusal() -> None:
 
 
 def test_ls_names_a_host_that_did_not_answer(capsys: pytest.CaptureFixture[str]) -> None:
-    roster = {**_ROSTER, "incomplete_nodes": ["mini"]}
+    roster = {**_ROSTER, "unavailable_hosts": ["mini"]}
 
     def handle(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=roster)
@@ -183,7 +184,10 @@ def test_ls_reports_and_skips_a_bad_row_between_valid_rows(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     first, broken, last = _ROSTER["agents"]
-    roster = {"agents": [first, {**broken, "display_to_user": "yes"}, last]}
+    roster = {
+        "unavailable_hosts": [],
+        "agents": [first, {**broken, "display_to_user": "yes"}, last],
+    }
 
     def handle(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=roster)

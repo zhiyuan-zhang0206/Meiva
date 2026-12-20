@@ -3,13 +3,14 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
+from typing import Self
 
-from pydantic import ValidationError
+from pydantic import ValidationError, model_validator
 
-from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.host.net.peer_exchange import PeerErrorReply, PeerHTTPStatusError
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 
+from ..peer_pull import PeerRead, pull
 from .contracts import (
     HOST_SCHEDULES_PEER_PATH,
     JSON_MEDIA,
@@ -26,6 +27,20 @@ _PEER_REPLY_LIMIT = 1 << 20
 PEER_QUERY_TIMEOUT_S = 5.0
 
 
+class PeerSchedulesSnapshot(HostSchedulesSnapshot):
+    node: str
+
+    @model_validator(mode="after")
+    def local_only(self) -> Self:
+        if (
+            self.unavailable_hosts
+            or any(entry.host != self.node for entry in self.schedules)
+            or any(issue.host != self.node for issue in self.unavailable_scopes)
+        ):
+            raise ValueError("Schedules reply contains nonlocal data")
+        return self
+
+
 @dataclass(frozen=True, slots=True)
 class HostSchedulesPeer:
     node: str
@@ -38,29 +53,20 @@ class HostSchedulesPeer:
     ) -> tuple[str, Callable[[bytes], Coroutine[object, object, RouteAnswer]], int]:
         return HOST_SCHEDULES_PEER_PATH, self.receive, _PEER_REQUEST_LIMIT
 
-    async def list_schedules(self, node: str) -> HostSchedulesSnapshot | None:
-        if node not in self.endpoints:
-            return None
+    async def list_schedules(self, nodes: frozenset[str]) -> PeerRead[PeerSchedulesSnapshot]:
         payload = (
             HostSchedulePeerEnvelope(action="list", sender_host=self.node)
             .model_dump_json()
             .encode()
         )
-        try:
-            async with asyncio.timeout(PEER_QUERY_TIMEOUT_S):
-                raw = await self.exchange.post_peer(
-                    node, HOST_SCHEDULES_PEER_PATH, payload, limit=_PEER_REPLY_LIMIT
-                )
-            snapshot = HostSchedulesSnapshot.model_validate_json(raw)
-            if (
-                snapshot.unavailable_nodes
-                or any(entry.host != node for entry in snapshot.schedules)
-                or any(issue.host != node for issue in snapshot.unavailable_scopes)
-            ):
-                raise PeerContractError("Schedules reply names an unexpected host")
-        except (OSError, ValueError, TimeoutError):
-            return None
-        return snapshot
+        return await pull(
+            self.exchange,
+            nodes,
+            HOST_SCHEDULES_PEER_PATH,
+            payload,
+            PeerSchedulesSnapshot.model_validate_json,
+            limit=_PEER_REPLY_LIMIT,
+        )
 
     async def forward(self, node: str, request: HostSchedulePeerRequest) -> RouteAnswer:
         if node not in self.endpoints:
@@ -106,4 +112,19 @@ class HostSchedulesPeer:
             return error_reply(403, "schedule sender is not another known host")
         if request.target is not None and request.target.host != self.node:
             return error_reply(400, "schedule request targets another host")
-        return await self.handle_local(request)
+        status, body, media = await self.handle_local(request)
+        if request.action == "list" and status == 200:
+            snapshot = HostSchedulesSnapshot.model_validate_json(body)
+            reply = (
+                PeerSchedulesSnapshot(
+                    node=self.node,
+                    observed_at=snapshot.observed_at,
+                    schedules=snapshot.schedules,
+                    unavailable_hosts=snapshot.unavailable_hosts,
+                    unavailable_scopes=snapshot.unavailable_scopes,
+                )
+                .model_dump_json()
+                .encode()
+            )
+            return status, reply, media
+        return status, body, media

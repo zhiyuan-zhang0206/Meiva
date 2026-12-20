@@ -6,6 +6,8 @@ from typing import Annotated, Literal, Self
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field, model_validator
 
+from base.api_contracts.runtime_event import UnavailableHosts
+
 from .runtime_event import LegacyAgentAlias
 
 type NotificationKind = Literal["question", "unread"]
@@ -38,6 +40,7 @@ class NotificationSnapshot(_Wire):
     """
 
     notifications: tuple[Notification, ...]
+    unavailable_hosts: UnavailableHosts
 
     @model_validator(mode="after")
     def validate_tags(self) -> Self:

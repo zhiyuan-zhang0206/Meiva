@@ -72,7 +72,7 @@ def test_the_listing_prints_the_key_every_other_verb_takes(
                 "last_error": "exit status 1: Traceback\nModuleNotFoundError: No module named 'x'",
             },
         ],
-        "unavailable_nodes": ["mac"],
+        "unavailable_hosts": ["mac"],
         "unavailable_scopes": [
             {
                 "host": "air",

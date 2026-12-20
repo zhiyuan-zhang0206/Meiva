@@ -44,7 +44,6 @@ from base.api_contracts.live_chat import (
     agent_run_status_from_attached,
 )
 from base.api_contracts.peer_capability import SpawnAgentResult
-from base.api_contracts.status import LiveHostPeerObservation
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     LatestReplyReader,
 )
@@ -52,10 +51,12 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
 )
 
-from ..host_db import read_all_peer_cursors, read_cluster_agent_summaries
+from ...peer_pull import PeerRead
 from ..peer.agent_call_wire import InterruptResult
 from ..peer.agent_calls import NODE_CALLER, TurnCancelPort
+from ..peer.directory import ReadPeerDirectory
 from ..peer.host_deliver import HostDeliverReply
+from ..peer.host_status import HostStatusAck
 
 _log = logging.getLogger(__name__)
 
@@ -131,10 +132,7 @@ class PeerDelivery(Protocol):
 
 
 class PeerStatusReader(Protocol):
-    @property
-    def endpoints(self) -> frozenset[str]: ...
-
-    async def observe(self, node: str) -> LiveHostPeerObservation: ...
+    async def observations(self, nodes: frozenset[str]) -> PeerRead[HostStatusAck]: ...
 
 
 class HostSnapshot(TypedDict):
@@ -173,6 +171,7 @@ class PeerAccess:
     peer_status: PeerStatusReader | None
     available_harnesses: tuple[str, ...]
     allocate_uuid: Callable[[], UUID]
+    directory: ReadPeerDirectory | None = None
 
 
 def spawn_op_key(allocate_uuid: Callable[[], UUID], prefix: str) -> str:
@@ -182,7 +181,6 @@ def spawn_op_key(allocate_uuid: Callable[[], UUID], prefix: str) -> str:
 def peer_row(
     target: UUID,
     *,
-    open_db: Callable[[], AbstractContextManager[Connection]],
     local_agents: Collection[UUID],
     labels: Callable[[Sequence[UUID]], Mapping[UUID, str | None]],
     alias_for: Callable[[UUID], int | None],
@@ -191,29 +189,7 @@ def peer_row(
     alias = alias_for(target)
     if target in local_agents:
         return AgentDirectoryRow(uuid=uuid, alias=alias, label=labels((target,))[target])
-    with open_db() as conn:
-        for summary in read_cluster_agent_summaries(conn):
-            if summary.agent_uuid == uuid:
-                return AgentDirectoryRow(
-                    uuid=uuid, alias=alias or summary.agent_id, label=summary.name
-                )
     return AgentDirectoryRow(uuid=uuid, alias=alias, label=None)
-
-
-def cluster_host_node(
-    writes: HostLocalWrites,
-    open_db: Callable[[], AbstractContextManager[Connection]],
-    cluster_uuid: UUID,
-) -> str | None:
-    try:
-        place = writes.read_route_snapshot(cluster_uuid)
-        return place.host_node
-    except NotCurrentHostError:
-        with open_db() as conn:
-            for summary in read_cluster_agent_summaries(conn):
-                if summary.agent_uuid == str(cluster_uuid):
-                    return summary.host
-        return None
 
 
 async def read_peer_status(
@@ -285,59 +261,27 @@ async def read_peer_message(
 async def list_machines_snapshot(
     *,
     writes: HostLocalWrites,
-    open_db: Callable[[], AbstractContextManager[Connection]],
     local_node: str,
     available_harnesses: tuple[str, ...],
     peer_status: PeerStatusReader | None,
 ) -> list[HostSnapshot]:
-    def _read() -> tuple[list[str], dict[str, bool], dict[str, set[str]]]:
-        nodes = sorted(writes.node.known_hosts)
-        with open_db() as conn:
-            cursors = {
-                host: cursor.reachable for host, cursor in read_all_peer_cursors(conn).items()
-            }
-            harnesses_by_host: dict[str, set[str]] = {}
-            for summary in read_cluster_agent_summaries(conn):
-                if summary.harness:
-                    harnesses_by_host.setdefault(summary.host, set()).add(summary.harness)
-        return nodes, cursors, harnesses_by_host
-
-    nodes, cursors, harnesses_by_host = await asyncio.to_thread(_read)
-    if local_node not in nodes:
-        nodes.insert(0, local_node)
-    out: list[HostSnapshot] = []
-    for node_id in nodes:
-        if node_id == local_node:
-            out.append(
-                {
-                    "name": node_id,
-                    "status": "online",
-                    "local": True,
-                    "harnesses": list(available_harnesses),
-                }
-            )
-            continue
-        status = "unknown"
-        if peer_status is not None and node_id in peer_status.endpoints:
-            obs = await peer_status.observe(node_id)
-            status = (
-                "online"
-                if obs.state == "responding"
-                else "offline"
-                if obs.state == "unavailable"
-                else "unknown"
-            )
-        elif node_id in cursors:
-            status = "online" if cursors[node_id] else "offline"
-        out.append(
-            {
-                "name": node_id,
-                "status": status,
-                "local": False,
-                "harnesses": sorted(harnesses_by_host.get(node_id, set())),
-            }
+    nodes = writes.node.known_hosts - {local_node}
+    peers = {} if peer_status is None else (await peer_status.observations(nodes)).replies
+    return [
+        HostSnapshot(
+            name=node,
+            status="online" if node == local_node or node in peers else "offline",
+            local=node == local_node,
+            harnesses=list(
+                available_harnesses
+                if node == local_node
+                else peers[node].harnesses
+                if node in peers
+                else ()
+            ),
         )
-    return out
+        for node in sorted(writes.node.known_hosts | {local_node})
+    ]
 
 
 def _resolve_send_route(

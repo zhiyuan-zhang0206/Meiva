@@ -55,15 +55,10 @@ export function readNodeSchedulesSnapshot(value: unknown): NodeSchedulesSnapshot
   if (!validateHostSchedulesSnapshot(value)) return invalid();
   const schedules = value.schedules.map(readEntry);
   if (new Set(schedules.map((entry) => entry.schedule_key)).size !== schedules.length) return invalid();
-  const unavailableNodes = (value.unavailable_nodes ?? []).map((node) => {
-    if (typeof node !== "string" || !node.trim()) return invalid();
-    return node;
-  });
-  if (new Set(unavailableNodes).size !== unavailableNodes.length) return invalid();
   return {
     observed_at: value.observed_at,
     schedules,
-    unavailable_nodes: unavailableNodes,
+    unavailable_hosts: value.unavailable_hosts,
     unavailable_scopes: (value.unavailable_scopes ?? []).map(readScopeIssue),
   };
 }

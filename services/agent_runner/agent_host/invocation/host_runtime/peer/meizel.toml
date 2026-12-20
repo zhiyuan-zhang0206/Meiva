@@ -1,15 +1,15 @@
-exports = ["agent_call_wire.py", "agent_calls.py", "agent_label.py", "chat_view.py", "conversation.py", "directory.py", "endpoint.py", "host_deliver.py", "listener.py", "live_chat.py", "user_activity.py", "user_attachments.py", "user_relay.py", "user_roster.py", "user_wire.py", "host_status.py", "peer_worker.py", "queue_workers.py", "subscription_balances.py"]
+exports = ["agent_call_wire.py", "agent_calls.py", "agent_label.py", "chat_view.py", "conversation.py", "directory.py", "endpoint.py", "host_deliver.py", "host_status.py", "listener.py", "live_chat.py", "peer_worker.py", "queue_workers.py", "subscription_balances.py", "user_activity.py", "user_attachments.py", "user_relay.py", "user_roster.py", "user_wire.py"]
 
 [uses]
-"conversation.py" = ["listener.py", "live_chat.py", "user_relay.py"]
+"conversation.py" = ["directory.py", "listener.py", "live_chat.py", "user_relay.py"]
 "agent_calls.py" = ["agent_call_wire.py"]
 "directory.py" = ["user_wire.py"]
 "host_deliver.py" = ["listener.py"]
 "user_activity.py" = ["agent_label.py", "chat_view.py", "user_wire.py"]
 "user_relay.py" = ["directory.py", "listener.py", "user_activity.py", "user_roster.py", "user_wire.py"]
-"user_roster.py" = ["listener.py", "user_activity.py", "user_wire.py"]
+"user_roster.py" = ["user_wire.py"]
 "host_status.py" = ["listener.py", "subscription_balances.py"]
-"peer_worker.py" = ["agent_calls.py", "directory.py", "endpoint.py", "host_deliver.py", "listener.py", "user_relay.py", "user_roster.py", "host_status.py"]
+"peer_worker.py" = ["agent_calls.py", "directory.py", "endpoint.py", "host_deliver.py", "listener.py", "user_relay.py", "host_status.py"]
 
 [purity]
 "__init__.py" = "strict"

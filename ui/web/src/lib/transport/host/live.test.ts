@@ -32,10 +32,10 @@ async function connected(respond: HttpTransport["fetch"]) {
 }
 
 describe("live Chat transport", () => {
-  it("treats a missing or denied live roster as empty while keeping the Node session", async () => {
+  it("reports a denied live roster and clears grants while keeping the session", async () => {
     for (const status of [403, 404, 405]) {
       const { api, client, fetch, notify } = await connected(() => Promise.resolve(new Response(null, { status })));
-      expect(await client.roster(signalled)).toEqual([]);
+      await expect(client.roster(signalled)).rejects.toMatchObject({ status });
       expect(() => client.prepareSubmit(live)).toThrow("unavailable");
       await expect(client.stop(live, "live-turn")).rejects.toMatchObject({ status: 403 });
       await expect(client.timeline(live.agent, null, signalled)).rejects.toMatchObject({ status: 404 });
@@ -52,12 +52,12 @@ describe("live Chat transport", () => {
       { ...live, alias: "9223372036854775808" },
     ];
     const report = vi.fn();
-    expect(readLiveRosterResult({ agents: [...malformed, live] }, report).agents).toEqual([live]);
+    expect(readLiveRosterResult({ agents: [...malformed, live], unavailable_hosts: [] }, report).agents).toEqual([live]);
     expect(report).toHaveBeenCalledTimes(malformed.length);
-    const { client } = await connected(() => Promise.resolve(Response.json({ agents: malformed })));
-    await expect(client.roster(signalled)).resolves.toEqual([]);
+    const { client } = await connected(() => Promise.resolve(Response.json({ agents: malformed, unavailable_hosts: [] })));
+    await expect(client.roster(signalled)).resolves.toEqual({ agents: [], unavailableHosts: [] });
     expect(() => client.prepareSubmit(live)).toThrow("unavailable");
-    expect(() => readLiveRoster({ agents: [live, { ...live, alias: "43" }] })).toThrow("lineage");
+    expect(() => readLiveRoster({ agents: [live, { ...live, alias: "43" }], unavailable_hosts: [] })).toThrow("lineage");
   });
 
   it.each([
@@ -75,7 +75,7 @@ describe("live Chat transport", () => {
       ...external, agent: "0190a000-0000-7000-8000-00000045a123", last_seen_at,
     };
     const report = vi.fn();
-    expect(readLiveRosterResult({ agents: [live, invalid, healthy] }, report).agents)
+    expect(readLiveRosterResult({ agents: [live, invalid, healthy], unavailable_hosts: [] }, report).agents)
       .toEqual([live, healthy]);
     expect(report).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("/last_seen_at"));
   });
@@ -95,9 +95,9 @@ describe("live Chat transport", () => {
       kind: "external",
       harness: "claude_duet",
     };
-    expect(readLiveRosterResult({ agents: [first, second] }, ignore)).toEqual({
+    expect(readLiveRosterResult({ agents: [first, second], unavailable_hosts: [] }, ignore)).toEqual({
       agents: [first, second],
-      incompleteNodes: new Set(),
+      unavailableHosts: [],
     });
   });
 
@@ -107,33 +107,33 @@ describe("live Chat transport", () => {
       ...live, alias: "405", label: "Studio", parent, llm_model: "current-model",
       reasoning_effort: "high", spawned_at: "2026-09-14T10:12:22Z",
     };
-    expect(readLiveRoster({ agents: [row] })).toEqual([row]);
+    expect(readLiveRoster({ agents: [row], unavailable_hosts: [] })).toEqual([row]);
     for (const corrupt of [
       { ...row, parent: { agent: "228" } },
       { ...row, parent: { ...parent, alias: "not-an-alias" } },
       { ...row, llm_model: [] },
       { ...row, spawned_at: "2026-09-14T10:12:22-01:00" },
     ]) {
-      expect(readLiveRoster({ agents: [corrupt] })).toEqual([]);
+      expect(readLiveRoster({ agents: [corrupt], unavailable_hosts: [] })).toEqual([]);
     }
-    expect(() => readLiveRoster({ agents: [{ ...row, parent: { agent: row.agent } }] })).toThrow("lineage");
+    expect(() => readLiveRoster({ agents: [{ ...row, parent: { agent: row.agent } }], unavailable_hosts: [] })).toThrow("lineage");
     const cycle = [row, { ...live, ...parent, parent: { agent: live.agent } }];
     expect(() => readLiveRoster({ agents: cycle })).toThrow("Invalid live Chat roster");
   });
 
   it("prefers explicit Host model settings over imported display metadata", () => {
     const row = { ...live, llm_model: "archived-model", reasoning_effort: "high" };
-    expect(readLiveRoster({ agents: [row] })).toEqual([row]);
+    expect(readLiveRoster({ agents: [row], unavailable_hosts: [] })).toEqual([row]);
     for (const effort of [null, "medium"]) {
       const host_model = { model: "current-model", reasoning_effort: effort };
-      const [current] = readLiveRoster({ agents: [{ ...row, host_model }] });
+      const [current] = readLiveRoster({ agents: [{ ...row, host_model }], unavailable_hosts: [] });
       expect(current.agent).toBe(row.agent);
       expect(current.llm_model).toBe("current-model");
       expect(current.reasoning_effort).toBe(effort ?? undefined);
     }
     for (const host_model of [{ model: "" }, { model: "current-model" }, { model: 5, reasoning_effort: null }]) {
       const report = vi.fn();
-      expect(readLiveRosterResult({ agents: [{ ...row, host_model }] }, report).agents).toEqual([]);
+      expect(readLiveRosterResult({ agents: [{ ...row, host_model }], unavailable_hosts: [] }, report).agents).toEqual([]);
       expect(report).toHaveBeenCalledWith(expect.stringContaining("malformed roster row"));
     }
   });
@@ -146,6 +146,7 @@ describe("live Chat transport", () => {
     };
     const parse = (subagent: object) => readLiveRoster({
       agents: [{ ...live, active_workers_count: 1, subagents: [subagent] }],
+      unavailable_hosts: [],
     })[0];
     const counts = { active_shells_count: 2, active_schedules_count: 3, active_workers_count: 4 };
     expect(parse({ ...worker, ...counts }).subagents).toEqual([{ ...worker, source: "platform", ...counts }]);
@@ -182,14 +183,14 @@ describe("live Chat transport", () => {
       inspectable: false, uptime_seconds: null, shell_session_id: null, expires_at: null,
     };
     const row = { ...live, active_shells_count: 2, shells: [platformShell, harnessShell] };
-    expect(readLiveRoster({ agents: [row] })).toEqual([row]);
+    expect(readLiveRoster({ agents: [row], unavailable_hosts: [] })).toEqual([row]);
     for (const bad of [
       { ...platformShell, shell_session_id: null },
       { ...platformShell, task_id: "harness:0" },
       { ...harnessShell, inspectable: true },
       { ...harnessShell, shell_session_id: 1 },
     ]) {
-      expect(readLiveRoster({ agents: [{ ...live, shells: [bad] }] })).toEqual([]);
+      expect(readLiveRoster({ agents: [{ ...live, shells: [bad] }], unavailable_hosts: [] })).toEqual([]);
     }
   });
 
@@ -205,15 +206,15 @@ describe("live Chat transport", () => {
       cron_expr: null, run_at: null, timezone: null, next_launch_at: null,
     };
     const row = { ...live, active_schedules: [platform, harness] };
-    expect(readLiveRoster({ agents: [row] })).toEqual([row]);
-    expect(readLiveRoster({ agents: [live] })).toEqual([live]);
+    expect(readLiveRoster({ agents: [row], unavailable_hosts: [] })).toEqual([row]);
+    expect(readLiveRoster({ agents: [live], unavailable_hosts: [] })).toEqual([live]);
     for (const invalid of [
       { ...platform, status: "unknown" },
       { ...platform, external_id: harness.external_id },
       { ...harness, id: platform.id },
       { ...harness, next_launch_at: "2026-12-13" },
     ]) {
-      expect(readLiveRoster({ agents: [{ ...live, active_schedules: [invalid] }] })).toEqual([]);
+      expect(readLiveRoster({ agents: [{ ...live, active_schedules: [invalid] }], unavailable_hosts: [] })).toEqual([]);
     }
   });
 
@@ -261,7 +262,7 @@ describe("live Chat transport", () => {
     const typed = { ...live, capabilities: { submit: true, stop: true } };
     const base = `/api/agents/${live.agent}`;
     const { client, fetch } = await connected((path) => {
-      if (path === rosterPath) return Promise.resolve(Response.json({ agents: [typed] }));
+      if (path === rosterPath) return Promise.resolve(Response.json({ agents: [typed], unavailable_hosts: [] }));
       if (path === `${base}/inbox`) {
         return Promise.resolve(Response.json({
           agent: live.agent, operation_key: "node-send-v2:once", digest: "fixture", inbox_operation_id: "fixture", inbox_id: 37, inserted: true,
@@ -270,7 +271,7 @@ describe("live Chat transport", () => {
       if (path === `${base}/turns/live-turn/cancel`) return Promise.resolve(Response.json({ turn_id: "live-turn", agent: live.agent, cancel_requested: true }));
       return Promise.resolve(Response.json({ entries: [turn], next_cursor: "seq1:37" }));
     });
-    const [row] = await client.roster(signalled);
+    const [row] = (await client.roster(signalled)).agents;
     expect(await client.timeline(row.agent, null, signalled)).toEqual({ entries: [turn], next_cursor: "seq1:37" });
     await expect(client.timeline(row.agent, "seq1:37", signalled)).rejects.toThrow("timeline cursor");
     await client.prepareSubmit(row)("node-send-v2:once", "Hello");
@@ -290,7 +291,7 @@ describe("live Chat transport", () => {
     const row = { ...live, capabilities: { submit: true, stop: false, attachments: true } } as const;
     let inboxReads = 0;
     const { client, fetch } = await connected((path) => Promise.resolve(Response.json(
-      path === rosterPath ? { agents: [row] } : {
+      path === rosterPath ? { agents: [row], unavailable_hosts: [] } : {
         agent: row.agent,
         operation_key: inboxReads++ === 0 ? "node-send-v2:combined" : "node-send-v2:queued",
         digest: "fixture",
@@ -299,7 +300,7 @@ describe("live Chat transport", () => {
         inserted: true,
       },
     )));
-    const [agent] = await client.roster(signalled);
+    const [agent] = (await client.roster(signalled)).agents;
     const quote = { source_item_id: `host-live:${agent.agent}:3:21:1`, role: "assistant", text: "Earlier report" } as const;
     const files = ["0190a000-0000-4000-9000-00000000f007"];
     await client.prepareSubmit(agent)("node-send-v2:combined", "Read this file", quote, files);
@@ -320,7 +321,7 @@ describe("live Chat transport", () => {
     const forbidden = "/Users/other/.meiva/workspaces/43/report.md";
     const version = "a".repeat(64);
     const { client, fetch } = await connected((path) => {
-      if (path === rosterPath) return Promise.resolve(Response.json({ agents: [scoped, other] }));
+      if (path === rosterPath) return Promise.resolve(Response.json({ agents: [scoped, other], unavailable_hosts: [] }));
       const url = new URL(path, "http://gateway");
       if (url.searchParams.get("path") === forbidden) {
         return Promise.resolve(new Response(null, { status: 404 }));
@@ -337,7 +338,7 @@ describe("live Chat transport", () => {
         next_offset: first ? 1 : null, version,
       }));
     });
-    const [row] = await client.roster(signalled);
+    const [row] = (await client.roster(signalled)).agents;
     const workspace = client.workspace(row);
     expect(await workspace.content(href, signalled, source)).toMatchObject({ root: { kind: "machine" }, content: "ab" });
     expect(await (await workspace.file(href, signalled, source)).text()).toBe("ab");
@@ -362,9 +363,9 @@ describe("live Chat transport", () => {
   ])("reports workspace error %s %s", async (status, code, message) => {
     const agent = { ...live, capabilities: { ...live.capabilities, workspace_files: true } };
     const { client } = await connected((path) => Promise.resolve(path === rosterPath
-      ? Response.json({ agents: [agent] })
+      ? Response.json({ agents: [agent], unavailable_hosts: [] })
       : Response.json({ code }, { status })));
-    const [row] = await client.roster(signalled);
+    const [row] = (await client.roster(signalled)).agents;
     await expect(client.workspace(row).content("report.md", signalled)).rejects.toMatchObject({ status, code, message });
   });
 
@@ -374,7 +375,7 @@ describe("live Chat transport", () => {
       { id: "b".repeat(64), role: "assistant", content: "An earlier answer", created_at: "2026-01-15T08:00:00.010001Z" },
     ];
     const { client } = await connected((path) => Promise.resolve(Response.json(
-      path === rosterPath ? { agents: [live] } : { entries: [], next_cursor: null, prior_messages: prior },
+      path === rosterPath ? { agents: [live], unavailable_hosts: [] } : { entries: [], next_cursor: null, prior_messages: prior },
     )));
     await client.roster(signalled);
     expect(await client.timeline(live.agent, null, signalled)).toEqual({ entries: [], next_cursor: null, prior_messages: prior });
@@ -417,13 +418,13 @@ describe("live Chat transport", () => {
     let row = live;
     let finishRead: ((response: Response) => void) | undefined;
     const { client, fetch } = await connected((path) => {
-      if (path === rosterPath) return Promise.resolve(Response.json({ agents: [row] }));
+      if (path === rosterPath) return Promise.resolve(Response.json({ agents: [row], unavailable_hosts: [] }));
       if (path.endsWith("/to-user")) {
         return new Promise<Response>((resolve) => { finishRead = resolve; });
       }
       return Promise.resolve(Response.json({ content: null, modified_at: null }));
     });
-    const [first] = await client.roster(signalled);
+    const [first] = (await client.roster(signalled)).agents;
     const oldRead = client.workspaceDocument(first, "to-user", signalled);
     row = { ...live, node: "node-new" };
     await client.roster(signalled);
@@ -437,11 +438,11 @@ describe("live Chat transport", () => {
 
   it("blocks stale placement and prior login after new grant snapshots", async () => {
     let active = live;
-    const { api, client, fetch } = await connected(() => Promise.resolve(Response.json({ agents: [active] })));
-    const [first] = await client.roster(signalled);
+    const { api, client, fetch } = await connected(() => Promise.resolve(Response.json({ agents: [active], unavailable_hosts: [] })));
+    const [first] = (await client.roster(signalled)).agents;
     const stale = client.prepareSubmit(first);
     active = { ...live, node: "node-y", capabilities: { submit: true, stop: false } };
-    const [second] = await client.roster(signalled);
+    const [second] = (await client.roster(signalled)).agents;
     await expect(stale("once", "Hello")).rejects.toMatchObject({ status: 403 });
     await expect(client.stop(second, "live-turn")).rejects.toMatchObject({ status: 403 });
     const previousLogin = client.prepareSubmit(second);
@@ -452,41 +453,41 @@ describe("live Chat transport", () => {
     expect(fetch.mock.calls.some(([, options]) => options.method === "POST")).toBe(false);
   });
 
-  it.each([200, 403])("keeps outage-scoped grants until a definitive %i", async (status) => {
+  it.each([200, 403])("clears grants on roster failures before a later %i", async (status) => {
     const healthy = { ...live, agent: "0190a000-0000-7484-873b-dc20576b7fed", alias: "43", node: "healthy" };
     const roster = vi.fn<() => Promise<Response>>()
-      .mockResolvedValueOnce(Response.json({ agents: [live, healthy] }))
+      .mockResolvedValueOnce(Response.json({ agents: [live, healthy], unavailable_hosts: [] }))
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockRejectedValueOnce(new TypeError("Network connection lost"))
-      .mockResolvedValueOnce(Response.json({ agents: [], incomplete_nodes: [live.node] }))
-      .mockResolvedValueOnce(Response.json({ agents: [] }, { status }));
+      .mockResolvedValueOnce(Response.json({ agents: [], unavailable_hosts: [live.node] }))
+      .mockResolvedValueOnce(Response.json({ agents: [], unavailable_hosts: [] }, { status }));
     const { client } = await connected(() => roster());
-    const [row, omitted] = await client.roster(signalled);
-    await expect(client.roster(signalled)).rejects.toMatchObject({ status: 503, retryable: true });
-    expect(() => client.prepareSubmit(row)).not.toThrow();
+    const { agents } = await client.roster(signalled);
+    expect(agents).toEqual([live, healthy]);
+    await expect(client.roster(signalled)).rejects.toMatchObject({ status: 503 });
+    await expect(client.timeline(live.agent, null, signalled)).rejects.toMatchObject({ status: 404 });
     await expect(client.roster(signalled)).rejects.toThrow(TypeError);
-    expect(() => client.prepareSubmit(row)).not.toThrow();
-    await expect(client.roster(signalled)).resolves.toEqual([row]);
-    expect(() => client.prepareSubmit(row)).not.toThrow();
-    expect(() => client.prepareSubmit(omitted)).toThrow("unavailable");
-    await expect(client.roster(signalled)).resolves.toEqual([]);
-    expect(() => client.prepareSubmit(row)).toThrow("unavailable");
+    await expect(client.roster(signalled)).resolves.toEqual({ agents: [], unavailableHosts: [live.node] });
+    await expect(client.timeline(live.agent, null, signalled)).rejects.toMatchObject({ status: 404 });
+    if (status === 200) await expect(client.roster(signalled)).resolves.toEqual({ agents: [], unavailableHosts: [] });
+    else await expect(client.roster(signalled)).rejects.toMatchObject({ status });
   });
 
-  it("checks the shape of optional incomplete peer metadata", () => {
-    expect(readLiveRosterResult({ agents: [] }, ignore).incompleteNodes).toEqual(new Set());
-    expect(readLiveRosterResult({ agents: [], incomplete_nodes: ["main-mini"] }, ignore).incompleteNodes).toEqual(new Set(["main-mini"]));
-    for (const invalid of [null, "main-mini", [""], [405]]) {
-      expect(() => readLiveRoster({ agents: [], incomplete_nodes: invalid })).toThrow("/incomplete_nodes");
+  it("checks the shape of required unavailable Host metadata", () => {
+    expect(readLiveRosterResult({ agents: [], unavailable_hosts: [] }, ignore).unavailableHosts).toEqual([]);
+    expect(readLiveRosterResult({ agents: [], unavailable_hosts: ["main-mini"] }, ignore).unavailableHosts).toEqual(["main-mini"]);
+    expect(() => readLiveRoster({ agents: [] })).toThrow("unavailable_hosts");
+    for (const invalid of [null, "main-mini", [""], [405], ["air", "air"], ["mini", "air"]]) {
+      expect(() => readLiveRoster({ agents: [], unavailable_hosts: invalid })).toThrow("Invalid live Chat roster");
     }
   });
 
   it("rejects an unrelated send or cancellation receipt", async () => {
     const { client, fetch } = await connected((path) =>
-      Promise.resolve(Response.json(path === rosterPath ? { agents: [live] } : {
+      Promise.resolve(Response.json(path === rosterPath ? { agents: [live], unavailable_hosts: [] } : {
         ...turn, agent: live.agent, operation_key: "different", inserted: false,
       })));
-    const [row] = await client.roster(signalled);
+    const [row] = (await client.roster(signalled)).agents;
     await expect(client.prepareSubmit(row)("once", "Hello")).rejects.toThrow("delivery receipt");
     await expect(client.stop(row, "live-turn")).rejects.toThrow("cancellation receipt");
     expect(fetch.mock.calls.filter(([, request]) => request.method === "POST")).toHaveLength(2);
@@ -499,11 +500,11 @@ describe("live Chat transport", () => {
       [503, "rejected-before-admission", undefined],
     ] as const) {
       const { client } = await connected((path) => {
-        if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live] }));
+        if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live], unavailable_hosts: [] }));
         const headers = disposition === null ? undefined : { "X-Meiva-Inbox-Disposition": disposition };
         return Promise.resolve(new Response("ignored", { status, headers }));
       });
-      const [row] = await client.roster(signalled);
+      const [row] = (await client.roster(signalled)).agents;
       const rejected: unknown = await client.prepareSubmit(row)("once", "Example").catch((error: unknown) => error);
       expect(rejected).toMatchObject({ status });
       if (code === undefined) expect(rejected).not.toHaveProperty("code");
@@ -517,7 +518,7 @@ describe("live Chat transport", () => {
       [[{ ...turn, inbox_id: 9007199254740992, inbox_id_decimal: "9007199254740993" }], []],
     ] as const) {
       const { client } = await connected((path) => Promise.resolve(Response.json(path === rosterPath
-        ? { agents: [live] } : { entries, next_cursor: null })));
+        ? { agents: [live], unavailable_hosts: [] } : { entries, next_cursor: null })));
       await client.roster(signalled);
       expect((await client.timeline(live.agent, null, signalled)).entries).toEqual(kept);
     }
@@ -543,9 +544,9 @@ it("signs in and restores a browser session while the live roster is held", asyn
   expect(fetch).not.toHaveBeenCalled();
   expect(() => reloaded.liveChat.prepareSubmit(live)).toThrow("unavailable");
 
-  const roster = reloaded.liveChat.roster(signalled);
+  const roster = reloaded.liveChat.roster(signalled).then((snapshot) => snapshot.agents);
   await requested.promise;
-  response.resolve(Response.json({ agents: [live] }));
+  response.resolve(Response.json({ agents: [live], unavailable_hosts: [] }));
   await expect(roster).resolves.toEqual([live]);
   expect(fetch).toHaveBeenCalledTimes(1);
 });
@@ -563,7 +564,7 @@ it("signs in and sends to agents with and without numeric aliases", async () => 
   };
   const key = "node-send-v2:11111111-1111-4111-8111-111111111111";
   const fetch = vi.fn<HttpTransport["fetch"]>((path) => {
-    if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live, uuidOnly] }));
+    if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live, uuidOnly], unavailable_hosts: [] }));
     const found = [live, uuidOnly].find((row) => path === `/api/agents/${row.agent}/inbox`);
     if (!found) throw new Error("Unexpected route in live-only Chat.");
     return Promise.resolve(Response.json({
@@ -575,7 +576,7 @@ it("signs in and sends to agents with and without numeric aliases", async () => 
   await expect(api.login("wrong")).rejects.toMatchObject({ status: 401 });
   await expect(api.login("fixture")).resolves.toBeUndefined();
   expect(await api.checkAuth()).toEqual({ authenticated: true });
-  expect(await api.liveChat.roster(signalled)).toEqual([live, uuidOnly]);
+  expect((await api.liveChat.roster(signalled)).agents).toEqual([live, uuidOnly]);
   for (const row of [live, uuidOnly]) await api.liveChat.prepareSubmit(row)(key, "new input");
   expect(fetch.mock.calls.map(([path]) => path)).toEqual([
     rosterPath, ...[live, uuidOnly].map(({ agent }) => `/api/agents/${agent}/inbox`),
@@ -585,11 +586,11 @@ it("signs in and sends to agents with and without numeric aliases", async () => 
 it("authenticates when the live roster is empty", async () => {
   const transport: HttpTransport = {
     fetch: nodeSessionFetch((path) => Promise.resolve(path === rosterPath
-      ? Response.json({ agents: [] }) : new Response(null, { status: 404 }))),
+      ? Response.json({ agents: [], unavailable_hosts: [] }) : new Response(null, { status: 404 }))),
   };
   const api = createHostApi(transport, vi.fn(), nodeBrowserOrigin);
   await expect(api.login("fixture")).resolves.toBeUndefined();
-  expect(await api.liveChat.roster(signalled)).toEqual([]);
+  expect((await api.liveChat.roster(signalled)).agents).toEqual([]);
 });
 
 it("parses external MCP roster metadata, display_to_user timeline entries, and unified chat_view updates", async () => {
@@ -630,7 +631,7 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
   };
   const base = `/api/agents/${external.agent}`;
   const { client, fetch } = await connected((path) => {
-    if (path === rosterPath) return Promise.resolve(Response.json({ agents: [external] }));
+    if (path === rosterPath) return Promise.resolve(Response.json({ agents: [external], unavailable_hosts: [] }));
     if (path.startsWith(`${base}/timeline`)) return Promise.resolve(Response.json({ entries: [displayEntry], next_cursor: null }));
     if (path === `${base}/view`) {
       return Promise.resolve(Response.json({
@@ -641,7 +642,7 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
     return Promise.resolve(new Response(null, { status: 404 }));
   });
 
-  const [row] = await client.roster(signalled);
+  const [row] = (await client.roster(signalled)).agents;
   expect(row).toEqual(external);
   const page = await client.timeline(row.agent, null, signalled);
   expect(page.entries).toEqual([displayEntry]);
@@ -658,7 +659,7 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
     up_to_seq: "12",
   }));
 
-  expect(readLiveRoster({ agents: [{ ...external, kind: "unknown" }] })).toEqual([]);
+  expect(readLiveRoster({ agents: [{ ...external, kind: "unknown" }], unavailable_hosts: [] })).toEqual([]);
 });
 
 it("parses live agent steps snapshots and degrades gracefully on 404 and 405", async () => {
@@ -674,7 +675,7 @@ it("parses live agent steps snapshots and degrades gracefully on 404 and 405", a
   const base = `/api/agents/${live.agent}`;
   let mode: "ok" | 404 | 405 | 500 | "bad" = "ok";
   const { client, fetch } = await connected((path) => {
-    if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live] }));
+    if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live], unavailable_hosts: [] }));
     if (path === `${base}/steps`) {
       if (mode === 404 || mode === 405 || mode === 500) return Promise.resolve(new Response(null, { status: mode }));
       if (mode === "bad") return Promise.resolve(Response.json({ goal: "x", steps: [{ title: "x", status: "bogus", status_changed_at: "2026-12-15T08:00:00Z" }], updated_at: null, max_visible_items: 6 }));
@@ -683,7 +684,7 @@ it("parses live agent steps snapshots and degrades gracefully on 404 and 405", a
     return Promise.resolve(new Response(null, { status: 404 }));
   });
 
-  const [row] = await client.roster(signalled);
+  const [row] = (await client.roster(signalled)).agents;
   expect(await client.steps(row, signalled)).toEqual(snapshot);
   expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${base}/steps`);
 
@@ -717,13 +718,13 @@ it("fetches unscoped host commands and scoped per-agent commands", async () => {
   ];
   const base = `/api/agents/${live.agent}`;
   const { client, fetch } = await connected((path) => {
-    if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live] }));
+    if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live], unavailable_hosts: [] }));
     if (path === "/api/commands") return Promise.resolve(Response.json({ commands: catalog }));
     if (path === `${base}/commands`) return Promise.resolve(Response.json({ commands: catalog }));
     return Promise.resolve(new Response(null, { status: 404 }));
   });
 
-  const [row] = await client.roster(signalled);
+  const [row] = (await client.roster(signalled)).agents;
   expect(await client.commands(signalled)).toEqual(catalog);
   expect(fetch.mock.calls.at(-1)?.[0]).toBe("/api/commands");
 
@@ -765,14 +766,14 @@ it("gates live activity reads on capabilities.activity", async () => {
     },
   };
   const { client, fetch } = await connected((path) => {
-    if (path === rosterPath) return Promise.resolve(Response.json({ agents: [withoutActivity, withActivity] }));
+    if (path === rosterPath) return Promise.resolve(Response.json({ agents: [withoutActivity, withActivity], unavailable_hosts: [] }));
     if (path === `/api/agents/${withActivity.agent}/activity?hours=24`) {
       return Promise.resolve(Response.json(stats));
     }
     return Promise.resolve(new Response(null, { status: 404 }));
   });
 
-  const [extRow, clusterRow] = await client.roster(signalled);
+  const [extRow, clusterRow] = (await client.roster(signalled)).agents;
   await expect(client.activity(extRow, 24, signalled)).rejects.toMatchObject({ status: 403 });
   expect(fetch.mock.calls.filter(([path]) => path.includes("/activity"))).toHaveLength(0);
 

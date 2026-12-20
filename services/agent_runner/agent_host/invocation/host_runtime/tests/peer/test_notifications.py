@@ -317,14 +317,14 @@ def test_display_name_matches_the_console_and_always_has_a_fallback() -> None:
 def test_merge_snapshots_dedups_by_tag_with_local_precedence_and_sorting() -> None:
     def snapshot(agent: UUID, alias: int | None, label: str) -> NotificationSnapshot:
         return NotificationSnapshot.model_validate_json(
-            f'{{"notifications":[{{"tag":"{unread_tag(agent)}","kind":"unread",'
+            f'{{"unavailable_hosts": [], "notifications":[{{"tag":"{unread_tag(agent)}","kind":"unread",'
             f'"agent":"{agent}","alias":{alias if alias is not None else "null"},'
             f'"subject":"{label}","body":"body"}}]}}'
         )
 
     local = snapshot(AGENT, 7, "Local")
     remote = NotificationSnapshot.model_validate_json(
-        f'{{"notifications":[{{"tag":"{unread_tag(AGENT)}","kind":"unread",'
+        f'{{"unavailable_hosts": [], "notifications":[{{"tag":"{unread_tag(AGENT)}","kind":"unread",'
         f'"agent":"{AGENT}","alias":7,"subject":"Remote","body":"body"}},'
         f'{{"tag":"{unread_tag(OTHER_AGENT)}","kind":"unread",'
         f'"agent":"{OTHER_AGENT}","alias":null,"subject":"#8","body":null}}]}}'
@@ -342,7 +342,7 @@ async def test_host_route_serves_unread_from_a_real_inline_publication_and_advan
     tmp_path: Path,
 ) -> None:
     world = _World(tmp_path, {AGENT: _AgentSpec(label="Builder", alias=7)})
-    assert await _snapshot(world) == NotificationSnapshot(notifications=())
+    assert await _snapshot(world) == NotificationSnapshot(unavailable_hosts=(), notifications=())
 
     _publish_inline(
         world,
@@ -375,7 +375,7 @@ async def test_host_route_serves_unread_from_a_real_inline_publication_and_advan
             }
         ),
     )
-    assert await _snapshot(world) == NotificationSnapshot(notifications=())
+    assert await _snapshot(world) == NotificationSnapshot(unavailable_hosts=(), notifications=())
 
 
 async def test_manual_unread_alone_creates_and_clears_no_notification(tmp_path: Path) -> None:
@@ -385,7 +385,7 @@ async def test_manual_unread_alone_creates_and_clears_no_notification(tmp_path: 
         AGENT,
         MarkChatUnread.model_validate({"action": "mark_chat_unread"}),
     )
-    assert await _snapshot(world) == NotificationSnapshot(notifications=())
+    assert await _snapshot(world) == NotificationSnapshot(unavailable_hosts=(), notifications=())
 
     _publish_inline(world, AGENT, "Real output", "inline-1")
     assert [item.tag for item in (await _snapshot(world)).notifications] == [unread_tag(AGENT)]
@@ -406,7 +406,7 @@ async def test_manual_unread_alone_creates_and_clears_no_notification(tmp_path: 
             }
         ),
     )
-    assert await _snapshot(world) == NotificationSnapshot(notifications=())
+    assert await _snapshot(world) == NotificationSnapshot(unavailable_hosts=(), notifications=())
 
 
 async def test_questions_open_replay_withdraw_answer_and_close(tmp_path: Path) -> None:
@@ -455,7 +455,7 @@ async def test_questions_open_replay_withdraw_answer_and_close(tmp_path: Path) -
         lambda _state: None,
     )
     assert resolved is not None
-    assert await _snapshot(world) == NotificationSnapshot(notifications=())
+    assert await _snapshot(world) == NotificationSnapshot(unavailable_hosts=(), notifications=())
 
 
 async def test_eligibility_uses_live_visibility_birth_and_active_sets(
@@ -540,6 +540,7 @@ async def test_snapshot_merges_remote_snapshots_through_the_peer_hook(
     remote = NotificationSnapshot.model_validate_json(
         json.dumps(
             {
+                "unavailable_hosts": [],
                 "notifications": [
                     {
                         "tag": unread_tag(OTHER_AGENT),
@@ -549,13 +550,13 @@ async def test_snapshot_merges_remote_snapshots_through_the_peer_hook(
                         "subject": "#8",
                         "body": "Remote output",
                     }
-                ]
+                ],
             }
         )
     )
 
-    async def read_remote() -> tuple[NotificationSnapshot, ...]:
-        return (remote,)
+    async def read_remote() -> tuple[tuple[NotificationSnapshot, ...], tuple[str, ...]]:
+        return (remote,), ()
 
     world.notifications = replace(world.notifications, remote_snapshots=read_remote)
     snapshot = await world.notifications.snapshot()

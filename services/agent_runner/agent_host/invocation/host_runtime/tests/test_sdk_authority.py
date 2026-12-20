@@ -14,6 +14,7 @@ import pytest
 
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_roster import AgentDirectoryQuery, RosterAgent
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.api_contracts.runtime_event import MAX_SAFE_INTEGER
 from base.cluster.authority.peer_contract.legacy_aliases import (
@@ -39,13 +40,8 @@ from services.agent_runner.agent_host.invocation.host_local import (
 )
 from services.agent_runner.agent_host.invocation.host_runtime.birth import ManagedBirthService
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    RecordedDirectory,
     RecordedTurns,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
-    AgentSummaryInput,
-    host_db_connection,
-    read_outbox_since,
-    upsert_local_agent_summary,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
@@ -206,6 +202,7 @@ def _sdk_test_bridge(
         read_attached_status=_no_attached_status,
     )
     return capability_bridge(
+        peer_directory=RecordedDirectory(),
         state_dir=home / "state",
         local_node="mini",
         writes=writes,
@@ -318,27 +315,14 @@ async def test_ordinary_agent_sdk_reads_require_registered_process_and_respect_d
             await _assert_mounted_directory(bridge, caller, aliases)
 
 
-def test_client_owned_summary_publishes_metadata_without_status(tmp_path: Path) -> None:
+async def test_client_owned_directory_publishes_metadata_without_status(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes = _host(home, pending=False)
     _pair_directory_identity(writes)
     aliases = index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),))
-
-    bridge = _sdk_test_bridge(
-        home,
-        writes,
-        RecordedTurns(),
-        aliases,
-    )
-    bridge.seed_sync_state()
-    with host_db_connection(bridge.host_db_path, darwin=False) as conn:
-        events, _ = read_outbox_since(conn, since_seq=0)
-        assert [event.kind for event in events] == ["agent_summary"]
-        assert "status" not in events[0].payload()
-        row = object_of(
-            conn.execute("SELECT status FROM local_agent_summary WHERE agent_id=42").fetchone
-        )
-        assert row == (None,)
+    bridge = _sdk_test_bridge(home, writes, RecordedTurns(), aliases)
+    page = await bridge.capabilities.list_agents(AgentDirectoryQuery())
+    assert page.agents[0].model_dump() == {"uuid": str(AGENT), "alias": 42, "label": None}
 
 
 async def _assert_mounted_directory(
@@ -370,10 +354,18 @@ def _pair_directory_identity(writes: HostLocalWrites) -> None:
 async def _assert_point_collision(
     bridge: HostExternalMcpBridge, caller: asyncio.subprocess.Process
 ) -> None:
-    with bridge.open_db() as conn:
-        _ = upsert_local_agent_summary(
-            conn, AgentSummaryInput(42, str(OTHER_AGENT), "air", bridge.now_iso())
-        )
+    directory = bridge.peer_directory
+    assert isinstance(directory, RecordedDirectory)
+    directory.rows = (
+        RosterAgent(
+            agent=OTHER_AGENT,
+            alias=42,
+            node="air",
+            label=None,
+            harness="codex",
+            display_to_user=True,
+        ),
+    )
     collision = await _request(caller, b"alias-status:42")
     assert "ambiguous" in collision and str(AGENT) in collision and str(OTHER_AGENT) in collision
     assert await _request(caller, f"alias-status:{OTHER_AGENT}".encode()) == str(OTHER_AGENT)
@@ -412,10 +404,17 @@ async def _assert_directory_socket(caller: asyncio.subprocess.Process) -> None:
             "agents": [expected],
             "next_cursor": None,
             "total": 1,
+            "unavailable_hosts": [],
         }
     assert object_of(
         json.loads, await _request(caller, b'wire:{"action":"read_agents","display_to_user":false}')
-    ) == {"result": "agent_directory", "agents": [], "next_cursor": None, "total": 0}
+    ) == {
+        "result": "agent_directory",
+        "agents": [],
+        "next_cursor": None,
+        "total": 0,
+        "unavailable_hosts": [],
+    }
     for args in (
         {"before_alias": MAX_SAFE_INTEGER + 1},
         {"before_alias": 0},

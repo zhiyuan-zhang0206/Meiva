@@ -127,7 +127,7 @@ def test_httpx_and_httpcore_info_is_dropped_and_warning_kept(tmp_path: Path) -> 
         with stdlib_logging_isolated():
             install_stdlib_intercept()
             for name in HTTP_CLIENT_LOGGER_NAMES:
-                logging.getLogger(name).info("HTTP Request: POST /host-local/host-sync")
+                logging.getLogger(name).info("HTTP Request: POST /host-local/status-peer")
                 logging.getLogger(name).warning("connection reset")
     finally:
         logger.remove(sink)

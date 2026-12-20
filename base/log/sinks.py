@@ -189,9 +189,7 @@ def install_stdlib_intercept() -> None:
     # capture ("Exception in ASGI application ..." with the full stack).
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
 
-    # httpx logs one INFO line per request and httpcore its connection chatter: 93% of a host's
-    # stderr file was `HTTP Request: POST .../host-local/host-sync` (office-air, 2026-12-18).
-    # Gate both to WARNING, like uvicorn.access.
+    # Keep routine peer requests and HTTP connection chatter out of the host log.
     for http_client_logger_name in HTTP_CLIENT_LOGGER_NAMES:
         logging.getLogger(http_client_logger_name).setLevel(logging.WARNING)
 

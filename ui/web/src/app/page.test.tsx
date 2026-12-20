@@ -23,18 +23,18 @@ beforeEach(resetHomePageTestState);
 function liveRosterApi(roster: () => Promise<Response>, respond?: HttpTransport["fetch"]) {
   const fetch = vi.fn<HttpTransport["fetch"]>((path, options) => {
     if (path === "/api/auth/check") return Promise.resolve(Response.json({ authenticated: true }));
-    if (path === "/api/chat/live/agents") return roster();
+    if (path === "/api/chat/live/agents" || path.startsWith("/api/chat/live/agents?")) return roster();
     if (respond) return respond(path, options);
     throw new Error(`Unexpected live Chat request: ${path}`);
   });
   return createHostApi({ fetch }, vi.fn(), () => "http://localhost:3000");
 }
 
-it("automatically backs off and reloads the first live roster", async () => {
+it("reloads the roster on its normal polling interval after failure", async () => {
   const roster = vi.fn<() => Promise<Response>>()
     .mockResolvedValueOnce(Response.json({ detail: "Roster unavailable" }, { status: 503 }))
     .mockRejectedValueOnce(new TypeError("Network connection lost"))
-    .mockResolvedValueOnce(Response.json({ agents: [] }));
+    .mockResolvedValueOnce(Response.json({ agents: [], unavailable_hosts: [] }));
   const api = liveRosterApi(roster);
   await expect(api.checkAuth()).resolves.toEqual({ authenticated: true });
 
@@ -51,11 +51,9 @@ it("automatically backs off and reloads the first live roster", async () => {
     expect(screen.getByText("Could not load live conversations.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
     expect(roster).toHaveBeenCalledTimes(1);
-    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     expect(roster).toHaveBeenCalledTimes(2);
-    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
-    expect(roster).toHaveBeenCalledTimes(2);
-    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     expect(screen.getByText("This conversation is unavailable.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(roster).toHaveBeenCalledTimes(3);
@@ -64,16 +62,16 @@ it("automatically backs off and reloads the first live roster", async () => {
   }
 });
 
-it.each([200, 403])("keeps Chat mounted during roster outages until a definitive %i", async (status) => {
+it("unmounts a remote conversation on outage and restores its selected address on recovery", async () => {
   const row = {
     agent: "0190a000-0000-7eea-84ea-97c355b164a5", alias: "405", node: "main-mini",
     harness: "claude_code", capabilities: { submit: true, stop: true },
   };
   const roster = vi.fn<() => Promise<Response>>()
-    .mockResolvedValueOnce(Response.json({ agents: [row] }))
+    .mockResolvedValueOnce(Response.json({ agents: [row], unavailable_hosts: [] }))
     .mockResolvedValueOnce(Response.json({}, { status: 503 }))
-    .mockResolvedValueOnce(Response.json({ agents: [], incomplete_nodes: ["main-mini"] }))
-    .mockResolvedValueOnce(Response.json({ agents: [] }, { status }));
+    .mockResolvedValueOnce(Response.json({ agents: [], unavailable_hosts: ["main-mini"] }))
+    .mockResolvedValueOnce(Response.json({ agents: [row], unavailable_hosts: [] }));
   const opened = vi.fn();
   const closed = vi.fn();
   const api = liveRosterApi(roster, (path, { signal }) => {
@@ -125,24 +123,16 @@ it.each([200, 403])("keeps Chat mounted during roster outages until a definitive
     fireEvent.change(draft, { target: { value: "A draft" } });
 
     expect(opened).toHaveBeenCalledOnce();
-    for (const [elapsed, calls] of [[5_000, 2], [1_000, 3]]) {
-      await act(async () => { await vi.advanceTimersByTimeAsync(elapsed); });
-      expect(roster).toHaveBeenCalledTimes(calls);
-      expect(screen.getByLabelText("Roster").textContent).toBe("405");
-      expect(screen.getByLabelText("Conversation").textContent).toBe("an agent");
-      expect(screen.getByRole("textbox", { name: "Draft" })).toBe(draft);
-      expect(draft.value).toBe("A draft");
-      expect(screen.queryByText("Could not load live conversations.")).toBeNull();
-      expect(opened).toHaveBeenCalledOnce();
-      expect(closed).not.toHaveBeenCalled();
-    }
-
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    expect(roster).toHaveBeenCalledTimes(4);
-    expect(closed).toHaveBeenCalledOnce();
     expect(screen.getByLabelText("Roster").textContent).toBe("");
     expect(screen.getByLabelText("Conversation").textContent).toBe("");
-    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Draft" }).value).toBe("");
+    expect(closed).toHaveBeenCalledOnce();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(screen.getByText("Unavailable hosts: main-mini")).toBeTruthy();
+    expect(useStore.getState().activeId).toBe(405);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(screen.getByLabelText("Roster").textContent).toBe("405");
+    expect(opened).toHaveBeenCalledTimes(2);
   } finally {
     useStore.getState().setActiveId(previousSelection);
     vi.useRealTimers();
@@ -351,7 +341,7 @@ describe("HomePage top-level render", () => {
 
 it("shows external agent label without header badges and passes display_to_user suggestions in HomePageView", () => {
   const externalUuid = "0190a000-0000-7000-8000-000000009001";
-  const api = liveRosterApi(() => Promise.resolve(Response.json({ agents: [] })));
+  const api = liveRosterApi(() => Promise.resolve(Response.json({ agents: [], unavailable_hosts: [] })));
   const props = homePageProps();
   const continuation: LiveContinuationView = {
     address: 9001,
@@ -390,7 +380,7 @@ it("shows external agent label without header badges and passes display_to_user 
 });
 
 function renderStepsHome(pending: boolean) {
-  const api = liveRosterApi(() => Promise.resolve(Response.json({ agents: [] })));
+  const api = liveRosterApi(() => Promise.resolve(Response.json({ agents: [], unavailable_hosts: [] })));
   const props = homePageProps();
   const continuation: LiveContinuationView = {
     address: 405,

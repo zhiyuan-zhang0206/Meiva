@@ -52,7 +52,6 @@ from ..capabilities.bindings import (
 )
 from ..capabilities.schedule_process import ScheduleProcess
 from ..capabilities.service import AgentCaller
-from ..host_db import AmbiguousAgentAliasError
 from ..interactions.external_mcp_bridge import HostExternalMcpBridge
 from ..interactions.host_shells import ShellExpiredError, ShellNotFoundError
 from ..interactions.sdk_contracts import (
@@ -60,6 +59,7 @@ from ..interactions.sdk_contracts import (
     UnverifiedCallerError,
     sdk_allowed,
 )
+from ..peer.directory import AmbiguousAgentAliasError
 
 _REQUEST_TIMEOUT = 3.0
 

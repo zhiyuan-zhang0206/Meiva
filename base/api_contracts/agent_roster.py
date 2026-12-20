@@ -1,7 +1,7 @@
 # meiva:note
 # One row of the user roster, the single definition its producer and every consumer share:
 # a host's `/host-local/roster` builds its rows from it, a peer sends it on
-# `/host-local/user-peer-agents`, and `meiva agents ls` reads `GET /api/agents` through it.
+# `/host-local/user-peer-directory`, and `meiva agents ls` reads `GET /api/agents` through it.
 # An Agent with no number or no label is legal: `alias` and `label` are always present and null
 # when unset. A row may carry more fields (an External MCP Agent's status, a host model); readers
 # ignore them, so a host on a newer build can add one without breaking an older reader.
@@ -10,6 +10,8 @@ from collections.abc import Callable, Iterator, Sequence
 from typing import Annotated
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field, ValidationError
+
+from base.api_contracts.runtime_event import UnavailableHosts
 
 from .runtime_event import LegacyAgentAlias
 
@@ -45,6 +47,7 @@ class AgentDirectoryPage[Total: int | None](BaseModel):
     agents: tuple[AgentDirectoryRow, ...]
     next_cursor: LegacyAgentAlias | None
     total: Total
+    unavailable_hosts: UnavailableHosts
 
 
 class RosterAgent(BaseModel):
@@ -64,7 +67,7 @@ class AgentRosterEnvelope[Row](BaseModel):
     model_config = ConfigDict(frozen=True, extra="ignore", strict=True)
 
     agents: tuple[Row, ...]
-    incomplete_nodes: tuple[str, ...] = ()
+    unavailable_hosts: UnavailableHosts
 
 
 class AgentRoster(AgentRosterEnvelope[RosterAgent]):

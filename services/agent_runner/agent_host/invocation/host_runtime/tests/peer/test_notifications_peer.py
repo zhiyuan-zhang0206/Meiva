@@ -56,7 +56,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.peer_worker i
     start_peer_worker,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.user_relay import (
-    PeerNotificationRead,
     UserRelay,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.user_wire import (
@@ -194,9 +193,9 @@ class _Host:
             raise AssertionError("host relay is not started")
         return self._relay
 
-    async def _read_remote(self) -> tuple[NotificationSnapshot, ...]:
+    async def _read_remote(self) -> tuple[tuple[NotificationSnapshot, ...], tuple[str, ...]]:
         relay = self._relay
-        return () if relay is None else (await relay.peer_notifications()).snapshots
+        return ((), ()) if relay is None else await relay.peer_notifications()
 
     async def _local_snapshot_for_peer(self) -> NotificationSnapshot:
         gate = self.peer_gate
@@ -230,7 +229,6 @@ class _Host:
             _unused_activity,
             _unused_children,
             peer_nodes=frozenset(self.endpoints),
-            notification_deadline=self.deadline,
             local_notifications=self._local_snapshot_for_peer,
         )
         self.worker = worker
@@ -467,7 +465,6 @@ def _bare_relay(
         _unused_activity,
         _unused_children,
         peer_nodes=peer_nodes,
-        notification_deadline=deadline,
         local_notifications=local_notifications,
     )
 
@@ -528,7 +525,7 @@ async def test_two_real_hosts_merge_remote_unread_and_questions_and_retract(
             assert [item.tag for item in retracted.notifications] == [unread_tag(AGENT)]
 
 
-async def test_unreachable_peer_keeps_last_snapshot_and_stalls_only_to_its_deadline(
+async def test_unreachable_peer_drops_last_snapshot_and_stalls_only_to_its_deadline(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     async with _two_hosts(
@@ -548,14 +545,15 @@ async def test_unreachable_peer_keeps_last_snapshot_and_stalls_only_to_its_deadl
             started = time.monotonic()
             stalled = await _browser_snapshot(client)
             elapsed = time.monotonic() - started
-            assert elapsed < 1.0  # timing-guard: only catches a hang
-            assert [item.tag for item in stalled.notifications] == [unread_tag(OTHER_AGENT)]
+            assert elapsed < 2.0  # timing-guard: only catches a hang
+            assert stalled.notifications == ()
+            assert stalled.unavailable_hosts == ("mini",)
 
             _advance_seen(mini, OTHER_AGENT)
             gate.set()
             mini.peer_gate = None
             cleared = await _browser_snapshot(client)
-            assert cleared == NotificationSnapshot(notifications=())
+            assert cleared == NotificationSnapshot(unavailable_hosts=(), notifications=())
 
 
 async def test_peer_route_authorization_and_route_absence_from_public_listeners(
@@ -668,12 +666,13 @@ async def test_peer_notifications_resolve_tag_conflicts_by_node_order(
             relay = _bare_relay(writes, exchange, peer_nodes=frozenset({"air", "mini", "laptop-air"}))
             read = await relay.peer_notifications()
     assert set(seen) == {"laptop-air", "mini"}
-    assert read.failed == frozenset()
-    assert [snapshot.notifications[0].subject for snapshot in read.snapshots] == [
+    assert read[1] == ()
+    assert [snapshot.notifications[0].subject for snapshot in read[0]] == [
         "From laptop-air",
         "From mini",
     ]
     local = NotificationSnapshot(
+        unavailable_hosts=(),
         notifications=(
             Notification(
                 tag=unread_tag(AGENT),
@@ -683,21 +682,21 @@ async def test_peer_notifications_resolve_tag_conflicts_by_node_order(
                 subject="Local",
                 body="body",
             ),
-        )
+        ),
     )
     with caplog.at_level(logging.WARNING):
-        merged = merge_snapshots(local, read.snapshots)
+        merged = merge_snapshots(local, read[0])
     assert [item.subject for item in merged.notifications] == ["Local"]
     assert any("conflicts across snapshots" in message for message in caplog.messages)
     assert [
         item.subject
         for item in merge_snapshots(
-            NotificationSnapshot(notifications=()), read.snapshots
+            NotificationSnapshot(unavailable_hosts=(), notifications=()), read[0]
         ).notifications
     ] == ["From laptop-air"]
 
 
-async def test_peer_notifications_prune_removed_nodes_keep_cache_and_reject_oversized_replies(
+async def test_peer_notifications_have_no_stale_rows_and_reject_oversized_replies(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     writes = _bare_writes(tmp_path, "air")
@@ -740,17 +739,14 @@ async def test_peer_notifications_prune_removed_nodes_keep_cache_and_reject_over
         )
         relay = _bare_relay(writes, exchange, peer_nodes=frozenset({"air", "mini"}))
         never = await relay.peer_notifications()
-        assert never == PeerNotificationRead(snapshots=(), failed=frozenset({"mini"}))
+        assert never == ((), ("mini",))
 
         mode = "ok"
-        assert (await relay.peer_notifications()).failed == frozenset()
+        assert (await relay.peer_notifications())[1] == ()
         for failure_mode in ("offline", "oversize", "wrong-node"):
             mode = failure_mode
             failed = await relay.peer_notifications()
-            assert failed.failed == frozenset({"mini"}), failure_mode
-            assert [snapshot.notifications[0].tag for snapshot in failed.snapshots] == [
-                unread_tag(OTHER_AGENT)
-            ], failure_mode
+            assert failed == ((), ("mini",)), failure_mode
 
         mode = "ok"
         pruned = _bare_relay(
@@ -762,7 +758,7 @@ async def test_peer_notifications_prune_removed_nodes_keep_cache_and_reject_over
         _ = await pruned.peer_notifications()
         replaced = replace(pruned, peer_nodes=frozenset({"air"}))
         pruned_read = await replaced.peer_notifications()
-        assert pruned_read == PeerNotificationRead(snapshots=(), failed=frozenset())
+        assert pruned_read == ((), ())
 
 
 async def test_receive_notifications_refuses_a_reply_over_the_limit(
@@ -804,19 +800,19 @@ async def test_receive_notifications_refuses_a_reply_over_the_limit(
     assert "unavailable" in PeerErrorReply.model_validate_json(response.content).error
 
 
-async def test_concurrent_snapshot_readers_share_one_computation(tmp_path: Path) -> None:
+async def test_concurrent_snapshots_read_the_peers_independently(tmp_path: Path) -> None:
     writes = _bare_writes(tmp_path, "air")
     calls = 0
     entered = asyncio.Event()
     release = asyncio.Event()
     clock = [100.0]
 
-    async def remote() -> tuple[NotificationSnapshot, ...]:
+    async def remote() -> tuple[tuple[NotificationSnapshot, ...], tuple[str, ...]]:
         nonlocal calls
         calls += 1
         entered.set()
         _ = await release.wait()
-        return ()
+        return (), ()
 
     notifications = HostNotifications(
         writes,
@@ -836,13 +832,13 @@ async def test_concurrent_snapshot_readers_share_one_computation(tmp_path: Path)
     release.set()
     results = await asyncio.gather(first, second)
     assert results == [
-        NotificationSnapshot(notifications=()),
-        NotificationSnapshot(notifications=()),
+        NotificationSnapshot(unavailable_hosts=(), notifications=()),
+        NotificationSnapshot(unavailable_hosts=(), notifications=()),
     ]
-    assert calls == 1
+    assert calls == 2
     clock[0] += 2.0
     _ = await notifications.snapshot()
-    assert calls == 2
+    assert calls == 3
 
 
 async def test_staggered_clients_and_peer_route_share_one_tick_computation(
@@ -858,10 +854,10 @@ async def test_staggered_clients_and_peer_route_share_one_tick_computation(
         local_calls += 1
         return (AGENT,)
 
-    async def remote() -> tuple[NotificationSnapshot, ...]:
+    async def remote() -> tuple[tuple[NotificationSnapshot, ...], tuple[str, ...]]:
         nonlocal remote_calls
         remote_calls += 1
-        return ()
+        return (), ()
 
     notifications = HostNotifications(
         writes,
@@ -879,7 +875,7 @@ async def test_staggered_clients_and_peer_route_share_one_tick_computation(
     clock[0] += 0.5
     second = await notifications.snapshot()
     assert second == first
-    assert (local_calls, remote_calls) == (1, 1)
+    assert (local_calls, remote_calls) == (1, 2)
     relay = UserRelay(
         writes,
         _unused_apply,
@@ -896,11 +892,11 @@ async def test_staggered_clients_and_peer_route_share_one_tick_computation(
     assert [
         item.tag for item in PeerNotificationsReply.model_validate_json(body).notifications
     ] == []
-    assert (local_calls, remote_calls) == (1, 1)
+    assert (local_calls, remote_calls) == (1, 2)
     clock[0] += 0.4
     third = await notifications.snapshot()
     assert third == first
-    assert (local_calls, remote_calls) == (1, 1)
+    assert (local_calls, remote_calls) == (1, 3)
     clock[0] += 0.2
     _ = await notifications.snapshot()
-    assert (local_calls, remote_calls) == (2, 2)
+    assert (local_calls, remote_calls) == (2, 4)

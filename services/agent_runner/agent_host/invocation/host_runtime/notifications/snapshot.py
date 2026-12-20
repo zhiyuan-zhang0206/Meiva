@@ -45,7 +45,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.chat_view imp
 
 _log = logging.getLogger(__name__)
 
-type RemoteSnapshotReader = Callable[[], Awaitable[Sequence[NotificationSnapshot]]]
+type RemoteSnapshotReader = Callable[
+    [], Awaitable[tuple[tuple[NotificationSnapshot, ...], tuple[str, ...]]]
+]
 
 
 @dataclass(slots=True)
@@ -135,7 +137,6 @@ class HostNotifications:
     )
     _cache_lock: Lock = field(default_factory=Lock, init=False)
     _local_cache: _SnapshotCache = field(init=False, repr=False)
-    _merged_cache: _SnapshotCache = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.snapshot_ttl_s < 0:
@@ -143,21 +144,13 @@ class HostNotifications:
         object.__setattr__(
             self, "_local_cache", _SnapshotCache(self.monotonic, self.snapshot_ttl_s)
         )
-        object.__setattr__(
-            self, "_merged_cache", _SnapshotCache(self.monotonic, self.snapshot_ttl_s)
-        )
 
     async def snapshot(self) -> NotificationSnapshot:
-        """The merged snapshot; concurrent and staggered readers within the TTL share one
-        local-plus-peer computation."""
-        return await self._merged_cache.read(self._compute_snapshot)
-
-    async def _compute_snapshot(self) -> NotificationSnapshot:
-        local = await self.local_snapshot()
         remote = self.remote_snapshots
         if remote is None:
-            return local
-        return merge_snapshots(local, await remote())
+            return await self.local_snapshot()
+        local, (snapshots, unavailable) = await asyncio.gather(self.local_snapshot(), remote())
+        return merge_snapshots(local, snapshots, unavailable_hosts=unavailable)
 
     async def local_snapshot(self) -> NotificationSnapshot:
         """This host's local snapshot, shared by local routes and the peer route."""
@@ -192,7 +185,7 @@ class HostNotifications:
                     )
                 )
         rows.sort(key=lambda row: row.tag)
-        return NotificationSnapshot(notifications=tuple(rows))
+        return NotificationSnapshot(notifications=tuple(rows), unavailable_hosts=())
 
     def _read_visible_agents(self) -> list[_VisibleAgent]:
         visible: list[_VisibleAgent] = []
@@ -257,7 +250,10 @@ class HostNotifications:
 
 
 def merge_snapshots(
-    local: NotificationSnapshot, peers: Sequence[NotificationSnapshot]
+    local: NotificationSnapshot,
+    peers: Sequence[NotificationSnapshot],
+    *,
+    unavailable_hosts: tuple[str, ...] = (),
 ) -> NotificationSnapshot:
     """Merge peer snapshots after the local one; the first snapshot owning a tag wins.
 
@@ -275,4 +271,7 @@ def merge_snapshots(
                     "Notification tag %s conflicts across snapshots; keeping the earlier one",
                     item.tag,
                 )
-    return NotificationSnapshot(notifications=tuple(merged[tag] for tag in sorted(merged)))
+    return NotificationSnapshot(
+        notifications=tuple(merged[tag] for tag in sorted(merged)),
+        unavailable_hosts=unavailable_hosts,
+    )

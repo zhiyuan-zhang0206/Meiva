@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from uuid import UUID
 
@@ -39,7 +38,6 @@ from services.agent_runner.agent_host.invocation.projected_turn import (
     TurnObservation,
     projection_gap,
 )
-from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
 from services.agent_runner.agent_host.invocation.settlement.delivery_store import (
     read_delivery_batches,
 )
@@ -62,7 +60,6 @@ class HostDrivers:
     meiva: MeivaHarnessSessions
     prices: PriceBook
     profile_for: ProfileFor
-    observe_commit: Callable[[UUID, TurnObservation, Sequence[HostUsageRow]], None] | None = None
     auth_halts: dict[UUID, Harness] = field(default_factory=dict)
     config_halts: dict[UUID, MeivaHarnessConfig] = field(default_factory=dict)
     quota_retries: set[HarnessSession] = field(default_factory=set)
@@ -171,7 +168,7 @@ class HostDrivers:
         )
 
     async def _commit(self, agent: UUID, scan: RecordScan) -> ObservationCommit:
-        commits = await asyncio.to_thread(
+        return await asyncio.to_thread(
             record_observations,
             self.writes,
             self.harness.clock,
@@ -181,12 +178,6 @@ class HostDrivers:
             scan.turns,
             scan.gaps,
         )
-        if self.observe_commit is not None:
-            for commit in commits.turns:
-                await asyncio.to_thread(
-                    self.observe_commit, agent, commit.observation, commit.usage_rows
-                )
-        return commits
 
     async def project(
         self,

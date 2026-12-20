@@ -389,6 +389,7 @@ class MemoryBackend:
     ) -> AgentDirectoryPage[int]:
         self.directory_reads.append((query, context.principal))
         return AgentDirectoryPage[int](
+            unavailable_hosts=(),
             agents=(AgentDirectoryRow(uuid="u-405", alias=405, label="Lead"),),
             next_cursor=None,
             total=1,

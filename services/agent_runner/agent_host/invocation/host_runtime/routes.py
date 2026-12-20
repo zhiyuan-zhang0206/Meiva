@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC
 from pathlib import Path
+from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -182,7 +183,7 @@ class LocalRoutes(UserRouteActions):
     managed_births: Mapping[UUID, ManagedBirthFacts] = field(
         default_factory=dict[UUID, ManagedBirthFacts]
     )
-    lookup_number: Callable[[int], UUID | None] | None = None
+    lookup_number: Callable[[int], Awaitable[UUID | None]] | None = None
     watch: ConversationStreams | None = None
     workspaces: Mapping[UUID, Path] = field(default_factory=dict[UUID, Path])
     linked_files: LinkedFilePolicy | None = None
@@ -595,12 +596,15 @@ class LocalRoutes(UserRouteActions):
         notifications = self.notifications
         if notifications is None:
             return _json(503, {"error": "notification snapshots are unavailable"})
-        snapshot = await notifications.snapshot()
+        try:
+            snapshot = await notifications.snapshot()
+        except (OSError, SQLiteError, ValueError, NotCurrentHostError):
+            return _json(503, {"error": "notification snapshots are unavailable"})
         return 200, snapshot.model_dump_json().encode(), "application/json"
 
     async def agent_by_alias(self, alias: int) -> UUID | None:
         if self.lookup_number is not None:
-            return await asyncio.to_thread(self.lookup_number, alias)
+            return await self.lookup_number(alias)
         return None if self.aliases is None else self.aliases.by_alias.get(alias)
 
     async def read_timeline(self, body: bytes) -> JSONAnswer:

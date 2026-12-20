@@ -249,7 +249,7 @@ async def test_user_relay_real_nodes_drop_ack_cold_retry_and_cancel(
             assert (await client.get(timeline)).status_code == 503
             assert (await client.get(_LIVE_AGENTS)).json() == {
                 "agents": [],
-                "incomplete_nodes": ["mini"],
+                "unavailable_hosts": ["mini"],
             }
 
         async with (
@@ -276,7 +276,7 @@ async def test_user_relay_real_nodes_drop_ack_cold_retry_and_cancel(
 async def test_ls_on_one_host_lists_every_peer_agent_with_or_without_a_number(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
-    # Real `/host-local/roster` rows from host B travel through `/host-local/user-peer-agents`:
+    # Real `/host-local/roster` rows from host B travel through `/host-local/user-peer-directory`:
     # one with the integer number 42 and one with no number (`alias: null`). `meiva agents ls`
     # on host A lists both, and `--query 42` finds the numbered one.
     source, target = tmp_path.resolve() / "source", tmp_path.resolve() / "target"
@@ -360,7 +360,12 @@ async def _next_event(lines: AsyncIterator[str]) -> tuple[str, dict[str, JsonVal
         if line.startswith("event: "):
             body = await anext(lines)
             assert body.startswith("data: ")
-            return line.removeprefix("event: "), _VALUES.validate_json(body.removeprefix("data: "))
+            name = line.removeprefix("event: ")
+            payload = _VALUES.validate_json(body.removeprefix("data: "))
+            if name == "steps_updated":
+                assert payload["kind"] == "steps_updated"
+                continue
+            return name, payload
     raise AssertionError("Live Chat stream closed before the expected event")
 
 

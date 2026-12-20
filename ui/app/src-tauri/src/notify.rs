@@ -208,6 +208,7 @@ mod tests {
 
     #[derive(Deserialize)]
     struct FixtureSnapshot {
+        unavailable_hosts: Vec<String>,
         notifications: Vec<FixtureNotification>,
     }
 
@@ -447,6 +448,11 @@ mod tests {
         let fixture = fixture();
         assert!(!fixture.snapshots.is_empty());
         for case in &fixture.snapshots {
+            assert!(case
+                .snapshot
+                .unavailable_hosts
+                .windows(2)
+                .all(|pair| pair[0] < pair[1]));
             for notification in &case.snapshot.notifications {
                 assert!(is_valid_tag(&notification.tag));
                 assert!(is_valid_agent(&notification.agent));

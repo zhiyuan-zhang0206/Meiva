@@ -25,6 +25,18 @@ OpaqueId = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9_-]{1,128}$")]
 SourceKey = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")]
 
 
+def _ordered_hosts(hosts: tuple[str, ...]) -> tuple[str, ...]:
+    if tuple(sorted(set(hosts))) != hosts:
+        raise ValueError("Unavailable hosts must be unique and sorted")
+    return hosts
+
+
+type UnavailableHosts = Annotated[
+    tuple[Annotated[str, Field(pattern=r"\S")], ...],
+    AfterValidator(_ordered_hosts),
+]
+
+
 def _check_seq(value: str) -> str:
     if int(value) > MAX_SEQ:
         raise ValueError("Sequence exceeds the signed bigint range")

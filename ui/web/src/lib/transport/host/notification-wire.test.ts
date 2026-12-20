@@ -79,7 +79,7 @@ describe("notification wire validators", () => {
     expect(validateNotificationSnapshot.errors?.[0]?.message).toBe("must be unique");
     const unsorted = fixture.invalid_snapshots.find((testCase) => testCase.name === "unsorted_tags");
     expect(validateNotificationSnapshot(unsorted?.snapshot)).toBe(false);
-    expect(validateNotificationSnapshot.errors?.[0]?.message).toBe("must be sorted by tag");
+    expect(validateNotificationSnapshot.errors?.[0]?.message).toBe("must be sorted");
   });
 
   it("sorts tags by Unicode code point rather than UTF-16 code unit", () => {
@@ -87,8 +87,8 @@ describe("notification wire validators", () => {
       ?.snapshot as { notifications: readonly NotificationWire[] }).notifications[0];
     const low = { ...base, tag: "\uffff" };
     const high = { ...base, tag: "\u{10000}" };
-    expect(validateNotificationSnapshot({ notifications: [low, high] })).toBe(true);
-    expect(validateNotificationSnapshot({ notifications: [high, low] })).toBe(false);
-    expect(validateNotificationSnapshot.errors?.[0]?.message).toBe("must be sorted by tag");
+    expect(validateNotificationSnapshot({ notifications: [low, high], unavailable_hosts: [] })).toBe(true);
+    expect(validateNotificationSnapshot({ notifications: [high, low], unavailable_hosts: [] })).toBe(false);
+    expect(validateNotificationSnapshot.errors?.[0]?.message).toBe("must be sorted");
   });
 });

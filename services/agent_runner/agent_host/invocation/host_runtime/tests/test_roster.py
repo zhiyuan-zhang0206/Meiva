@@ -244,6 +244,10 @@ def _hidden_codex_routes(tmp_path: Path) -> LocalRoutes:
 
     # Production births allocate the number in the host's number store, which `lookup_number` reads.
     worker = ManagedBirthFacts(alias=9759, display_to_user=False)
+
+    async def lookup_number(alias: int) -> UUID | None:
+        return AGENT if alias == worker.alias else None
+
     return LocalRoutes(
         writes,
         RecordedTurns(),
@@ -251,7 +255,7 @@ def _hidden_codex_routes(tmp_path: Path) -> LocalRoutes:
         OriginPrincipal("user:fixture"),
         managed_births={AGENT: worker},
         birth_displays=birth_displays((), {AGENT: worker}),
-        lookup_number={9759: AGENT}.get,
+        lookup_number=lookup_number,
         projection=ProjectionReader(writes, now=fixed_now),
     )
 
@@ -337,8 +341,7 @@ async def test_a_hidden_codex_worker_number_reads_its_timeline(tmp_path: Path) -
 
 async def test_user_label_overrides_the_birth_label_in_the_roster(tmp_path: Path) -> None:
     routes = _hidden_codex_routes(tmp_path)
-    published: list[UUID] = []
-    routes = replace(routes, labels=UserLabels({AGENT: "Born"}.get, published.append))
+    routes = replace(routes, labels=UserLabels({AGENT: "Born"}.get))
     route_map = with_agent_refs(routes.build(None), routes.agent_by_alias)
     shown = ShownLabels(routes.writes, {AGENT: "Born"}.get)
     sender = timeline_sender_lookup(shown, {}, None, None)
@@ -359,7 +362,6 @@ async def test_user_label_overrides_the_birth_label_in_the_roster(tmp_path: Path
     assert await label(9759, "  Reviewer  ") == (200, {"agent": str(AGENT), "label": "Reviewer"})
     assert await roster_label() == "Reviewer"
     assert (shown(AGENT), sender(AGENT)[0]) == ("Reviewer", "Reviewer")
-    assert published == [AGENT]
     assert await label(str(AGENT), "Second") == (200, {"agent": str(AGENT), "label": "Second"})
     assert await label(9759, "") == (200, {"agent": str(AGENT), "label": None})
     assert await roster_label() is None

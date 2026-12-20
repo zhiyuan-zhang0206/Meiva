@@ -120,7 +120,7 @@ export function SchedulesPanel({
       </div>
     );
   }
-  if (error && !snapshot) {
+  if (error) {
     return (
       <div className={cn("p-8 justify-center", FLEX)}>
         <InlineError>{"Couldn't load schedules — retrying…"}</InlineError>
@@ -129,7 +129,7 @@ export function SchedulesPanel({
   }
 
   const schedules = snapshot?.schedules;
-  const unavailableNodes = snapshot?.unavailable_nodes ?? [];
+  const unavailableNodes = snapshot?.unavailable_hosts ?? [];
   const unavailableScopes = snapshot?.unavailable_scopes ?? [];
   const registered = (schedules ?? []).filter(
     (schedule) => schedule.status !== "completed" && schedule.status !== "cancelled",
@@ -168,7 +168,7 @@ export function SchedulesPanel({
           role="status"
           className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
         >
-          {`Some hosts are unreachable: ${unavailableNodes.join(", ")}`}
+          {`Unavailable hosts: ${unavailableNodes.join(", ")}`}
         </p>
       )}
 

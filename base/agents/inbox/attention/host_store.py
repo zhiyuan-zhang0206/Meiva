@@ -1,111 +1,96 @@
-# meiva:note
-# The attention data a host runtime keeps on its own disk, read back as the model's events: focus
-# spans from `user_attention_spans` in `state/host.db` (replicated between peers) and user
-# chat sends from `user_sends` in `turn-activity.sqlite3`. The host's status summary and the
-# hourly attention report read the same two tables through these readers, so both count one way.
-# Times are stored as UTC ISO-8601 text with microseconds and a `Z`, which sorts as it compares.
-# meiva:link base/agents/inbox/attention/README.md
-
-from __future__ import annotations
+"""Read the Host's local attention evidence for a snapshot window."""
 
 import sqlite3
 from datetime import UTC, datetime
-from typing import TypeGuard
+from typing import Annotated
 
-from base.agents.inbox.attention.model import LOOKBACK, FocusEvent, UserSend
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
+
 from base.host.boundary.untyped import object_sequence
 
-__all__ = ["read_host_focus_events", "read_host_user_sends"]
+from .model import LOOKBACK, FocusEvent
+
+
+class FocusSpan(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+
+    span_id: Annotated[str, Field(min_length=1)]
+    client_id: Annotated[str, Field(min_length=1)]
+    agent_id: int | None
+    started_at: AwareDatetime
+    ended_at: AwareDatetime
+
+    def events(self) -> tuple[FocusEvent, ...]:
+        first = FocusEvent(at=self.started_at, client_id=self.client_id, agent_id=self.agent_id)
+        if self.agent_id is None or self.ended_at <= self.started_at:
+            return (first,)
+        return first, FocusEvent(at=self.ended_at, client_id=self.client_id, agent_id=None)
+
+
+class UserSendRow(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+
+    id: Annotated[int, Field(gt=0)]
+    agent_id: Annotated[int, Field(gt=0)]
+    at: AwareDatetime
+
+
+_FOCUS_ROWS = TypeAdapter(tuple[str, str, int | None, str, str])
+_SEND_ROWS = TypeAdapter(tuple[int, int, str])
 
 
 def _utc_text(at: datetime) -> str:
-    utc = at.replace(tzinfo=UTC) if at.tzinfo is None else at.astimezone(UTC)
-    return utc.isoformat(timespec="microseconds").replace("+00:00", "Z")
+    return at.astimezone(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
-def _parse_utc(raw: str) -> datetime | None:
-    try:
-        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
-
-
-def _is_row_tuple(value: object) -> TypeGuard[tuple[object, ...]]:
-    return isinstance(value, tuple)
-
-
-def _row_tuple(row: object) -> tuple[object, ...]:
-    if not _is_row_tuple(row):
-        raise TypeError("expected SQLite row tuple")
-    return row
-
-
-def _cell_str(value: object) -> str:
-    if not isinstance(value, str):
-        raise TypeError(f"expected string SQLite cell, got {type(value).__name__}")
-    return value
-
-
-def _cell_opt_int(value: object) -> int | None:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"expected int or None SQLite cell, got {type(value).__name__}")
-    return value
-
-
-# meiva:note
-# A span that ended after it started is a look at its agent: it opens at `started_at` and the
-# client looks away at `ended_at`. A span with no length, or with no agent, is a single focus event.
-def read_host_focus_events(
-    conn: sqlite3.Connection, *, since: datetime, until: datetime
-) -> list[FocusEvent]:
+def read_host_focus_spans(
+    conn: sqlite3.Connection,
+    *,
+    host: str,
+    since: datetime,
+    until: datetime,
+) -> tuple[FocusSpan, ...]:
     rows = object_sequence(
         conn.execute(
             """
-            SELECT client_id, agent_id, started_at, ended_at
-            FROM user_attention_spans
-            WHERE ended_at >= ? AND started_at <= ?
-            ORDER BY started_at ASC, span_id ASC
-            """,
-            (_utc_text(since - LOOKBACK), _utc_text(until)),
+        SELECT span_id, client_id, agent_id, started_at, ended_at
+        FROM user_attention_spans
+        WHERE source_host = ? AND ended_at >= ? AND started_at < ?
+        ORDER BY started_at, span_id
+        """,
+            (host, _utc_text(since - LOOKBACK), _utc_text(until)),
         ).fetchall()
     )
-    events: list[FocusEvent] = []
+    result: list[FocusSpan] = []
     for raw in rows:
-        row = _row_tuple(raw)
-        client_id = _cell_str(row[0])
-        agent_id = _cell_opt_int(row[1])
-        started = _parse_utc(_cell_str(row[2]))
-        ended = _parse_utc(_cell_str(row[3]))
-        if started is None:
-            continue
-        if ended is not None and ended > started and agent_id is not None:
-            events.append(FocusEvent(at=started, client_id=client_id, agent_id=agent_id))
-            events.append(FocusEvent(at=ended, client_id=client_id, agent_id=None))
-        else:
-            events.append(FocusEvent(at=started, client_id=client_id, agent_id=agent_id))
-    return events
+        span_id, client_id, agent_id, started, ended = _FOCUS_ROWS.validate_python(raw, strict=True)
+        result.append(
+            FocusSpan(
+                span_id=span_id,
+                client_id=client_id,
+                agent_id=agent_id,
+                started_at=datetime.fromisoformat(started),
+                ended_at=datetime.fromisoformat(ended),
+            )
+        )
+    return tuple(result)
 
 
 def read_host_user_sends(
-    conn: sqlite3.Connection, *, since: datetime, until: datetime
-) -> list[UserSend]:
+    conn: sqlite3.Connection,
+    *,
+    since: datetime,
+    until: datetime,
+) -> tuple[UserSendRow, ...]:
     rows = object_sequence(
         conn.execute(
-            "SELECT sent_at, agent_id FROM user_sends "
-            "WHERE sent_at >= ? AND sent_at <= ? ORDER BY sent_at, id",
+            "SELECT id, agent_id, sent_at FROM user_sends "
+            "WHERE sent_at >= ? AND sent_at < ? ORDER BY sent_at, id",
             (_utc_text(since - LOOKBACK), _utc_text(until)),
         ).fetchall()
     )
-    out: list[UserSend] = []
+    result: list[UserSendRow] = []
     for raw in rows:
-        row = _row_tuple(raw)
-        if len(row) < 2:
-            continue
-        parsed = _parse_utc(_cell_str(row[0]))
-        agent_id = _cell_opt_int(row[1])
-        if parsed is not None and agent_id is not None:
-            out.append(UserSend(at=parsed, agent_id=agent_id))
-    return out
+        row_id, agent_id, at = _SEND_ROWS.validate_python(raw, strict=True)
+        result.append(UserSendRow(id=row_id, agent_id=agent_id, at=datetime.fromisoformat(at)))
+    return tuple(result)

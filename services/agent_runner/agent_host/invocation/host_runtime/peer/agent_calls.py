@@ -183,7 +183,7 @@ class AgentPeerCalls:
         except NotHomeError:
             if self.delivery is None:
                 raise
-            home = await self.delivery.refresh_home(target)
+            home = await self.delivery.home_of(target)
             if home is None:
                 raise
         return await self._call_home(source, target, home, operation, authorize_source)
@@ -228,7 +228,6 @@ class AgentPeerCalls:
                 raise OperationKeyConflictError(
                     "Agent interruption operation key identifies another reason"
                 ) from exc
-            self._forget(target)
             if exc.status == NOT_HOME_STATUS:
                 try:
                     not_home = PeerNotHomeReply.model_validate_json(exc.body)
@@ -237,9 +236,6 @@ class AgentPeerCalls:
                         "Agent operation not_home reply has no valid body"
                     ) from error
                 raise NotHomeError(target, not_home.host) from exc
-            raise
-        except ConnectionError:
-            self._forget(target)
             raise
         if (reply.action, reply.sender, reply.audience, reply.agent) != (
             AGENT_CALL_REPLY,
@@ -271,10 +267,6 @@ class AgentPeerCalls:
             return None
         local = self.writes.node.local_node
         return AgentHome(local) if route.host_node == local else None
-
-    def _forget(self, target: UUID) -> None:
-        if self.delivery is not None:
-            self.delivery.forget_home(target)
 
     async def spawn_remote(
         self,

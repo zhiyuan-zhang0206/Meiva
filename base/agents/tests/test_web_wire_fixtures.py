@@ -83,7 +83,7 @@ def _chat_examples(attachment: AttachmentInfo) -> dict[str, Example]:
         attachments=(attachment,),
     )
     return {
-        "roster": (AgentRoster(agents=(roster,)), "agents", {}),
+        "roster": (AgentRoster(agents=(roster,), unavailable_hosts=()), "agents", {}),
         "timeline": (LiveTimelinePage(entries=(entry,), next_cursor=None), "entries", {}),
         "stream": (
             DraftFrame(
@@ -157,7 +157,13 @@ def _receipt_examples(attachment: AttachmentInfo) -> dict[str, Example]:
 
 def _status_examples() -> dict[str, Example]:
     usage = LiveHostUsage(
-        node="node-a", as_of=_AT, recording_since=_AT, window_hours=0, activity=None, running=0
+        unavailable_hosts=(),
+        node="node-a",
+        as_of=_AT,
+        recording_since=_AT,
+        window_hours=0,
+        activity=None,
+        running=0,
     )
     cost = AgentCost(
         cost_usd=0,
@@ -189,11 +195,19 @@ def _status_examples() -> dict[str, Example]:
     )
     return {
         "activity": (AgentInspectStatistics(agent_id=1, cost=cost), "cost", {}),
-        "status": (NodeStatusSnapshot(observed_at=_AT, nodes=()), "nodes", {}),
+        "status": (
+            NodeStatusSnapshot(unavailable_hosts=(), observed_at=_AT, nodes=()),
+            "nodes",
+            {},
+        ),
         "usage": (usage, "window_hours", -1),
-        "balances": (LiveSubscriptionBalances(observed_at=_AT, entries=()), "entries", {}),
+        "balances": (
+            LiveSubscriptionBalances(unavailable_hosts=(), observed_at=_AT, entries=()),
+            "entries",
+            {},
+        ),
         "schedules": (
-            HostSchedulesSnapshot(observed_at=_AT, schedules=(schedule,)),
+            HostSchedulesSnapshot(unavailable_hosts=(), observed_at=_AT, schedules=(schedule,)),
             "schedules",
             {},
         ),

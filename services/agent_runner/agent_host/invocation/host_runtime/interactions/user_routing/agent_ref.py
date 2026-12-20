@@ -14,7 +14,7 @@ from base.cluster.authority.peer_contract.trust import canonical_json
 from base.daemon.health import RouteHandler
 
 from ...capabilities.user.contracts import JSONAnswer, user_json
-from ...host_db import AmbiguousAgentAliasError
+from ...peer.directory import AmbiguousAgentAliasError, DirectoryUnavailableError
 
 type ResolveAlias = Callable[[int], Awaitable[UUID | None]]
 
@@ -41,6 +41,8 @@ def by_agent_ref(resolve: ResolveAlias, route: RouteHandler) -> RouteHandler:
             agent = await resolve(alias)
         except AmbiguousAgentAliasError as exc:
             return user_json(409, {"code": "ambiguous_alias", "error": str(exc)})
+        except DirectoryUnavailableError as exc:
+            return user_json(503, {"error": str(exc)})
         if agent is None:
             return user_json(404, {"error": "no agent holds this number"})
         resolved = dict[str, object](values)

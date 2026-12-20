@@ -38,7 +38,6 @@ from .host_deliver import HostDeliverClient, host_deliver_peer_route
 from .host_status import HostStatusPeer
 from .listener import PeerRoute, StreamPeerRoute, serve_peer_listener
 from .user_relay import UserRelay
-from .user_roster import UserWorkersPeer
 
 
 def read_cluster_token(peer: PeerConfig, home: Path) -> str:
@@ -93,7 +92,7 @@ async def start_peer_worker(
         partial(resolve_peer_endpoint, peer),
         bearer_token=bearer_token,
     )
-    directory = PeerDirectory(exchange, writes.node.local_node, frozenset(endpoints))
+    directory = PeerDirectory(exchange, writes.node.local_node, writes.node.known_hosts)
     delivery = AgentMessageDelivery(writes, wake_outbox, directory)
     host_deliver = HostDeliverClient(
         client=client,
@@ -106,7 +105,7 @@ async def start_peer_worker(
     if clock is not None:
         status = HostStatusPeer(
             writes.node.local_node,
-            frozenset(endpoints),
+            writes.node.known_hosts,
             exchange,
             clock,
         )
@@ -165,7 +164,6 @@ async def serve_peer_worker(
     *,
     poll_s: float,
     user: UserRelay | None,
-    workers: UserWorkersPeer | None = None,
     clock: Callable[[], datetime] | None = None,
     extra_routes: tuple[PeerRoute | StreamPeerRoute, ...] = (),
     deploy_context: tuple[HostConfig, Path | None, Path, int] | None = None,
@@ -183,7 +181,6 @@ async def serve_peer_worker(
             peer.delivery.writes, local_node=peer.delivery.writes.node.local_node
         ),
         *(() if user is None else user.routes()),
-        None if workers is None else workers.route(),
         *(() if peer.status is None else peer.status.routes()),
         *_deploy_peer_routes(peer, home, route_clock, deploy_context, supervisor),
         *extra_routes,

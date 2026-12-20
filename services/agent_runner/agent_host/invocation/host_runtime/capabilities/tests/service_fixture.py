@@ -28,10 +28,11 @@ from base.agents.incarnation.host_sdk import (
 )
 from base.agents.to_user.delivery.sqlite_store import inline_publications_before
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_roster import RosterAgent
 from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.live_chat import AgentRunStatus, AttachedRunStatus
 from base.api_contracts.runtime_event import MAX_SEQ
-from base.api_contracts.status import LiveHostPeerObservation, LiveHostState
+from base.api_contracts.status import LiveHostState
 from base.clock import SYSTEM_TIMERS
 from base.cluster.authority.tests.hosting_fixture import record_hosts
 from base.host.env.processes import ProcessHomes
@@ -62,20 +63,27 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.
 )
 from services.agent_runner.agent_host.invocation.host_runtime.config import ManagedBirthFacts
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
-    AmbiguousAgentAliasError,
     ensure_host_db,
     host_db_connection,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_call_wire import (
     InterruptResult,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.peer.directory import (
+    AmbiguousAgentAliasError,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.peer.host_deliver import (
     HostDeliverReply,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.peer.host_status import HostStatusAck
+from services.agent_runner.agent_host.invocation.host_runtime.peer.user_wire import (
+    PeerDirectoryReply,
 )
 from services.agent_runner.agent_host.invocation.host_schedules import (
     HostScheduleEngine,
     ScriptLaunch,
 )
+from services.agent_runner.agent_host.invocation.peer_pull import PeerRead
 
 NOW = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
 ROOT = UUID("0190a000-0000-7000-8000-000000000001")
@@ -98,10 +106,17 @@ class RecordedAgents:
                     return None
                 target = int(target)
             else:
-                return parsed if parsed in ALIASES else None
+                return parsed if parsed in {ROOT, CHILD} else None
         if target in self.ambiguous:
             raise AmbiguousAgentAliasError(target, (str(ROOT), str(CHILD)))
-        return next((agent for agent, alias in ALIASES.items() if alias == target), None)
+        return next(
+            (
+                agent
+                for agent, alias in ALIASES.items()
+                if alias == target and agent in {ROOT, CHILD}
+            ),
+            None,
+        )
 
 
 @dataclass
@@ -421,8 +436,29 @@ class RecordedPeerStatus:
     endpoints: frozenset[str] = frozenset()
     states: dict[str, LiveHostState] = field(default_factory=dict[str, LiveHostState])
 
-    async def observe(self, node: str) -> LiveHostPeerObservation:
-        return LiveHostPeerObservation(node=node, state=self.states.get(node, "responding"))
+    async def observations(self, nodes: frozenset[str]) -> PeerRead[HostStatusAck]:
+        replies = {
+            node: HostStatusAck(node=node, ok=True, harnesses=(Harness.ANTIGRAVITY,))
+            for node in nodes & self.endpoints
+            if self.states.get(node, "responding") == "responding"
+        }
+        return PeerRead(replies, tuple(sorted(nodes - replies.keys())))
+
+
+@dataclass
+class RecordedDirectory:
+    rows: tuple[RosterAgent, ...] = ()
+
+    async def snapshot(self) -> PeerRead[PeerDirectoryReply]:
+        return PeerRead(
+            {
+                node: PeerDirectoryReply(
+                    node=node, agents=tuple(row for row in self.rows if row.node == node)
+                )
+                for node in {row.node for row in self.rows}
+            },
+            (),
+        )
 
 
 @dataclass
@@ -513,6 +549,18 @@ def capability_host(
         read_running=peer.turns.running_turn_id,
         read_attached=peer.read_attached,
         peer_status=peer.peer_status,
+        directory=RecordedDirectory(
+            (
+                RosterAgent(
+                    agent=GRANDCHILD,
+                    node="air",
+                    alias=ALIASES[GRANDCHILD],
+                    label=None,
+                    harness="antigravity",
+                    display_to_user=True,
+                ),
+            )
+        ),
         available_harnesses=peer.available_harnesses,
         allocate_uuid=peer.allocate_uuid,
     )

@@ -18,6 +18,8 @@ def node_notifications_router(
 
     @router.get(NOTIFICATIONS)
     async def notifications() -> Response:
-        return await call_host("notifications", {})
+        reply = await call_host("notifications", {})
+        reply.headers["Cache-Control"] = "no-store"
+        return reply
 
     return router

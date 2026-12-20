@@ -18,6 +18,8 @@ from pydantic import (
     model_validator,
 )
 
+from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime_event import UnavailableHosts
 from base.api_contracts.web.statistics import StatsTokens
 from base.host.resource.reading import ResourceSample
 
@@ -163,6 +165,7 @@ class LiveHostPeerObservation(BaseModel):
 
     node: str
     state: LiveHostState
+    harnesses: tuple[Harness, ...] = ()
 
 
 class LiveHostStatus(BaseModel):
@@ -171,6 +174,7 @@ class LiveHostStatus(BaseModel):
     node: str
     observed_at: AwareDatetime
     peers: tuple[LiveHostPeerObservation, ...]
+    unavailable_hosts: UnavailableHosts
 
     @model_validator(mode="after")
     def validate_nodes(self) -> Self:
@@ -212,6 +216,8 @@ class HostAttentionSummary(BaseModel):
 
 
 class LiveHostUsage(BaseModel):
+    unavailable_hosts: UnavailableHosts
+
     model_config = ConfigDict(extra="forbid", strict=True)
     scope: Literal["live_host_usage"] = "live_host_usage"
     node: str
@@ -283,7 +289,7 @@ class LiveSubscriptionBalances(BaseModel):
 
     observed_at: AwareDatetime
     entries: Annotated[tuple[SubscriptionBalance, ...], Field(max_length=128)]
-    unavailable_nodes: tuple[str, ...] = ()
+    unavailable_hosts: UnavailableHosts
 
     @model_validator(mode="after")
     def validate_scope(self) -> Self:
@@ -294,8 +300,6 @@ class LiveSubscriptionBalances(BaseModel):
             for entry in self.entries
         ):
             raise ValueError("Subscription balance observation is in the future")
-        if len(set(self.unavailable_nodes)) != len(self.unavailable_nodes):
-            raise ValueError("Subscription balances repeat an unavailable node")
         return self
 
 
@@ -329,6 +333,7 @@ class NodeStatusSnapshot(BaseModel):
     scope: Literal["live_node_hosts"] = "live_node_hosts"
     observed_at: AwareDatetime
     nodes: tuple[NodeStatusObservation, ...]
+    unavailable_hosts: UnavailableHosts
     full_cluster_status: Literal["unavailable"] = "unavailable"
 
 

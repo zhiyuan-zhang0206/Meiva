@@ -9,7 +9,7 @@ const rosterPath = "/api/chat/live/agents";
 
 function setup(respond: HttpTransport["fetch"]) {
   const fetch = vi.fn<HttpTransport["fetch"]>((path, options) =>
-    path === rosterPath ? Promise.resolve(Response.json({ agents: [] })) : respond(path, options));
+    path === rosterPath ? Promise.resolve(Response.json({ agents: [], unavailable_hosts: [] })) : respond(path, options));
   const transport: HttpTransport = { fetch: nodeSessionFetch(fetch) };
   const expire = vi.fn();
   return { api: createHostApi(transport, expire, nodeBrowserOrigin), fetch, expire };
@@ -27,10 +27,10 @@ it("opens and closes the Node session without touching other routes", async () =
 });
 
 describe("Node Status adapter", () => {
-  const observation = { scope: "live_node_hosts", full_cluster_status: "unavailable", observed_at: observedAt,
+  const observation = { scope: "live_node_hosts", unavailable_hosts: [], full_cluster_status: "unavailable", observed_at: observedAt,
     nodes: [{ node: "node-a", state: "responding", observed_at: observedAt, agent_count: null, up_since_at: null,
       services: [{ service: "entry_gateway", state: "responding", observed_at: observedAt }] }] };
-  const usage = { scope: "live_host_usage", node: "node-a", as_of: observedAt,
+  const usage = { scope: "live_host_usage", unavailable_hosts: [], node: "node-a", as_of: observedAt,
     recording_since: observedAt, window_hours: 0,
     activity: { agents: 2, started: 3, completed: 1, failed: 0, reconciliation_required: 1 },
     running: 1, tokens: null, cost_usd: null, subscription_cost_usd: null };
@@ -38,7 +38,7 @@ describe("Node Status adapter", () => {
     observed_at: observedAt, expires_at: "2030-01-01T00:00:00Z",
     windows: [{ group: "default", name: "primary", remaining_percent: 0, duration_minutes: 300,
       resets_at: null }] };
-  const balances = { observed_at: observedAt, entries: [balance], unavailable_nodes: [] };
+  const balances = { observed_at: observedAt, entries: [balance], unavailable_hosts: [] };
 
   it("uses the explicit authenticated Node Status paths", async () => {
     const { api, fetch } = setup((path) => Promise.resolve(Response.json(
@@ -76,6 +76,7 @@ describe("Node Status adapter", () => {
 
   it("accepts the owner's minimal status defaults and degraded service states", async () => {
     const minimal = {
+      unavailable_hosts: [],
       observed_at: observedAt,
       nodes: [{
         node: "node-a", state: "responding", observed_at: observedAt,
@@ -85,7 +86,7 @@ describe("Node Status adapter", () => {
     const { api } = setup(() => Promise.resolve(Response.json(minimal)));
     await api.login("fixture");
     await expect(api.nodeStatus.read()).resolves.toMatchObject({
-      scope: "live_node_hosts",
+      scope: "live_node_hosts", unavailable_hosts: [],
       full_cluster_status: "unavailable",
       nodes: [{ node: "node-a", agent_count: null, up_since_at: null,
         services: [{ service: "entry_gateway", state: "degraded", observed_at: observedAt }] }],
@@ -93,7 +94,7 @@ describe("Node Status adapter", () => {
   });
 
   it("reads live host status", async () => {
-    const live = { ...observation, scope: "live_node_hosts",
+    const live = { ...observation, scope: "live_node_hosts", unavailable_hosts: [],
       nodes: [...observation.nodes, { node: "node-b", state: "unavailable",
         observed_at: observedAt, agent_count: null, up_since_at: null,
         services: [{ service: "agent_host_peer", state: "unavailable", observed_at: observedAt }] }] };
@@ -176,7 +177,7 @@ describe("Node Schedules adapter", () => {
   const snapshot = {
     observed_at: observedAt,
     schedules: [entry],
-    unavailable_nodes: ["main-mini"],
+    unavailable_hosts: ["main-mini"],
     unavailable_scopes: [
       { host: "laptop-air", scope: "local_agent", scope_agent: "a", agent_id: 405, reason: "unreadable" },
     ],
@@ -202,7 +203,7 @@ describe("Node Schedules adapter", () => {
     await api.login("fixture");
 
     const listed = await api.nodeSchedules.list();
-    expect(listed.unavailable_nodes).toEqual(["main-mini"]);
+    expect(listed.unavailable_hosts).toEqual(["main-mini"]);
     expect(listed.unavailable_scopes.map((issue) => issue.reason)).toEqual(["unreadable"]);
     expect(listed.schedules[0]?.created_at).toBeNull();
     expect(listed.schedules[0]?.schedule_key).toBe("laptop-air:machine::1");

@@ -13,6 +13,7 @@ import httpx
 
 from base.agents.inbox.host_write import OriginPrincipal
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_roster import RosterAgent
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
@@ -64,7 +65,10 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls i
     AgentPeerCalls,
     TurnCancelPort,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.peer.directory import PeerDirectory
+from services.agent_runner.agent_host.invocation.host_runtime.peer.directory import (
+    PeerDirectory,
+    ReadPeerDirectory,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.peer.user_activity import (
     UserActivity,
     WorkerIdentity,
@@ -73,12 +77,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.user_activity
 from services.agent_runner.agent_host.invocation.host_runtime.peer.user_relay import (
     UserRelay,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.peer.user_roster import (
-    USER_WORKERS_PEER_PATH,
-    UserWorkersPeer,
-)
 from services.agent_runner.agent_host.invocation.host_runtime.peer.user_wire import (
     USER_DIRECTORY_PATH,
+    USER_ROSTER_PATH,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.provision import (
     ensure_placement_directory,
@@ -130,10 +131,12 @@ def capability_bridge(
     send_schedule_message: Callable[[UUID, str, str], None] | None = None,
     steps_notify: Callable[[UUID], None] | None = None,
     lifecycle: LifecycleAccess | None = None,
+    peer_directory: ReadPeerDirectory | None = None,
     projection: ProjectionReader | None = None,
 ) -> HostExternalMcpBridge:
     db = ensure_host_db(state_dir)
     return HostExternalMcpBridge(
+        peer_directory=peer_directory,
         host_db_path=db,
         schedule_engine=recorded_schedule_engine(db, state_dir.parent, clock),
         default_timezone="UTC",
@@ -250,7 +253,6 @@ class PeerNodeFixture:
     known: set[OriginPrincipal]
     active: set[UUID]
     calls: AgentPeerCalls
-    workers_peer: UserWorkersPeer
     now_box: list[datetime]
 
 
@@ -388,7 +390,7 @@ async def _start_peer_node(
         asyncio.Event(),
         active=active,
     )
-    directory = PeerDirectory(exchange, name, frozenset({peer_name}), retry_after_s=0)
+    directory = PeerDirectory(exchange, name, frozenset({peer_name}))
     delivery = AgentMessageDelivery(writes, locator=directory)
 
     turns = RecordedTurns()
@@ -429,10 +431,23 @@ async def _start_peer_node(
         read_attached_status=_no_attached_status,
         projection=ProjectionReader(writes, now=lambda: now_box[0]),
     )
-    workers_peer = UserWorkersPeer(name, activity, exchange, writes.is_known_host)
 
     async def no_user(*_args: object) -> tuple[int, bytes, str]:
         raise AssertionError("the birth fixture serves no user calls")
+
+    async def agent_rows() -> tuple[RosterAgent, ...]:
+        return tuple(
+            RosterAgent(
+                agent=agent,
+                alias=None,
+                harness=roster[agent].value,
+                node=name,
+                label=None,
+                display_to_user=True,
+            )
+            for agent in sorted(active)
+            if agent in roster
+        )
 
     relay = UserRelay(
         writes,
@@ -443,6 +458,8 @@ async def _start_peer_node(
         activity.read,
         activity.children,
         peer_nodes=frozenset({peer_name}),
+        agent_rows=agent_rows,
+        workers=identities,
     )
     server = await start_daemon_http(
         host="127.0.0.1",
@@ -452,8 +469,8 @@ async def _start_peer_node(
             ("POST", AGENT_MESSAGE_PEER_PATH): agent_message_peer_route(
                 delivery, agent_call=calls.peer_handler()
             ),
-            ("POST", USER_WORKERS_PEER_PATH): workers_peer.receive,
             ("POST", USER_DIRECTORY_PATH): relay.receive_directory,
+            ("POST", USER_ROSTER_PATH): relay.receive_roster,
         },
     )
     _ = await stack.enter_async_context(server)
@@ -474,7 +491,6 @@ async def _start_peer_node(
         known,
         active,
         calls,
-        workers_peer,
         now_box,
     )
 

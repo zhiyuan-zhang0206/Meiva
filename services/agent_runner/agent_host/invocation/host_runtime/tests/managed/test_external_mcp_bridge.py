@@ -20,6 +20,7 @@ from base.agents.to_user.delivery.sqlite_store import (
     append_inline_publication,
 )
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_roster import RosterAgent
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.api_contracts.web.routes import BROWSER_ROUTES, WEB_PROXY, WEB_PROXY_METHODS
@@ -46,6 +47,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindi
     mcp_tools,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    RecordedDirectory,
     RecordedSink,
     recorded_schedule_engine,
 )
@@ -55,9 +57,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     PeerConfig,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
-    AgentSummaryInput,
     ensure_host_db,
-    upsert_local_agent_summary,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
@@ -236,6 +236,7 @@ def setup_bridge_app(
     )
 
     bridge = HostExternalMcpBridge(
+        peer_directory=RecordedDirectory(),
         host_db_path=ensure_host_db(home / "state"),
         schedule_engine=recorded_schedule_engine(
             ensure_host_db(home / "state"), home / "state", lambda: now
@@ -340,38 +341,27 @@ def mcp_client(app: FastAPI) -> httpx.AsyncClient:
 
 _NULL_A = UUID("01900000-0000-7000-8000-000000000490")
 _NULL_B = UUID("01900000-0000-7000-8000-000000000491")
-_TOP = "stored-non-v7"
-_TIE = "stored-tie"
+_TOP = "0190b000-0000-7000-8000-000000000500"
+_TIE = "0190b000-0000-7000-8000-000000000305"
 
 
 def _seed_directory(bridge: HostExternalMcpBridge) -> tuple[str, ...]:
-    stamp = bridge.now_iso()
-    with bridge.open_db() as conn:
-        _ = upsert_local_agent_summary(
-            conn,
-            AgentSummaryInput(
-                500, _TOP, "mini", stamp, name="Hidden Lead", meta_json='{"display_to_user":false}'
-            ),
-        )
-        _ = upsert_local_agent_summary(
-            conn, AgentSummaryInput(405, _TIE, "mini", stamp, name="", meta_json="{malformed")
-        )
-        _ = upsert_local_agent_summary(
-            conn,
-            AgentSummaryInput(
-                800,
-                str(AGENT),
-                "mini",
-                stamp,
-                name="Shadowed",
-                meta_json='{"display_to_user":false}',
-            ),
-        )
-        _ = conn.execute(
-            "INSERT INTO peer_agent_summary_cache "
-            "(agent_id, agent_uuid, host, name, updated_at, synced_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (499, _TOP, "air", "Older copy", "2026-12-14T00:00:00Z", stamp),
-        )
+    directory = bridge.peer_directory
+    assert isinstance(directory, RecordedDirectory)
+    directory.rows = (
+        RosterAgent(
+            agent=UUID(_TOP),
+            alias=500,
+            node="air",
+            label="Hidden Lead",
+            harness="codex",
+            display_to_user=False,
+        ),
+        RosterAgent(
+            agent=UUID(_TIE), alias=405, node="air", label="", harness="codex", display_to_user=True
+        ),
+    )
+    with bridge.open_db(read_only=True) as conn:
         return tuple(conn.iterdump())
 
 
@@ -409,7 +399,12 @@ async def test_authenticated_directory_schemas_filters_and_cursor(tmp_path: Path
         top = {"uuid": _TOP, "alias": 500, "label": "Hidden Lead"}
         tie = {"uuid": _TIE, "alias": 405, "label": ""}
         tail = [{"uuid": str(agent), "alias": None, "label": None} for agent in (_NULL_B, _NULL_A)]
-        assert page == {"agents": [top, tie, peer, *tail], "total": 5, "next_cursor": None}
+        assert page == {
+            "agents": [top, tie, peer, *tail],
+            "total": 5,
+            "next_cursor": None,
+            "unavailable_hosts": [],
+        }
         for args, expected, total, cursor in (
             ({"limit": 1}, [top], 5, 500),
             ({"before_alias": 500}, [tie, peer], 2, None),
@@ -418,7 +413,7 @@ async def test_authenticated_directory_schemas_filters_and_cursor(tmp_path: Path
             ({"limit": 4}, [top, tie, peer, tail[0]], 5, None),
             ({"display_to_user": True}, [tie, peer, *tail], 4, None),
             ({"display_to_user": False, "query": "  LEAD  "}, [top], 1, None),
-            ({"query": " STORED-NON-V7 "}, [top], 1, None),
+            ({"query": f" {_TOP} "}, [top], 1, None),
             ({"query": "405"}, [tie, peer], 2, None),
             ({"before_alias": MAX_SEQ + 1}, [top, tie, peer], 3, None),
         ):
@@ -426,6 +421,7 @@ async def test_authenticated_directory_schemas_filters_and_cursor(tmp_path: Path
                 "agents": expected,
                 "total": total,
                 "next_cursor": cursor,
+                "unavailable_hosts": [],
             }
     with bridge.open_db(read_only=True) as conn:
         assert tuple(conn.iterdump()) == before

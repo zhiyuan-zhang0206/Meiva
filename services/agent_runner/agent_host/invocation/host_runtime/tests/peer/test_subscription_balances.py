@@ -7,10 +7,10 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from shlex import quote
-from typing import cast
 
 import httpx
 
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.status import (
     LiveSubscriptionBalances,
     SubscriptionAccount,
@@ -24,10 +24,12 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.host_status i
     HostStatusAck,
     HostStatusPeer,
     HostStatusService,
+    PeerBalances,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.subscription_balances import (
     LocalSubscriptionBalances,
 )
+from services.agent_runner.agent_host.invocation.peer_pull import PeerRead
 
 
 async def test_claude_receipt_retains_original_observation_age_and_drops_spend(
@@ -128,11 +130,11 @@ async def test_antigravity_cli_probe_refreshes_and_replaces_expired_peer_placeho
     status = HostStatusService(
         "main-mini", frozenset({"mini", "air", "laptop-air"}), lambda: now, None, lambda: (live,)
     )
-    merged = status._merge_balances(["laptop-air"], (live,), [(stale_laptop_air,)])
+    merged = status._merge_balances((live,), _peers(now, stale_laptop_air))
     assert [(entry.node, entry.account, len(entry.windows)) for entry in merged.entries] == [
         ("main-mini", "antigravity-388", 4)
     ]
-    assert merged.unavailable_nodes == ()
+    assert merged.unavailable_hosts == ()
 
 
 async def _wait_until(predicate: Callable[[], bool], timeout_s: float = 3.0) -> None:
@@ -224,7 +226,24 @@ def test_antigravity_launcher_parser_accepts_the_balance_probe_argv(tmp_path: Pa
     ]
 
 
-def test_single_source_merge_picks_freshest_and_hides_unavailable_when_satisfied() -> None:
+def _peers(
+    now: datetime, *balances: SubscriptionBalance, unavailable: tuple[str, ...] = ()
+) -> PeerRead[PeerBalances]:
+    return PeerRead(
+        {
+            node: PeerBalances(
+                node=node,
+                observed_at=now,
+                unavailable_hosts=(),
+                entries=tuple(row for row in balances if row.node == node),
+            )
+            for node in {row.node for row in balances}
+        },
+        unavailable,
+    )
+
+
+def test_merge_picks_freshest_and_preserves_unavailable_hosts() -> None:
     now = datetime(2026, 12, 14, 14, 0, tzinfo=UTC)
     older_codex = SubscriptionBalance(
         node="main-mini",
@@ -260,27 +279,13 @@ def test_single_source_merge_picks_freshest_and_hides_unavailable_when_satisfied
         "main-mini", frozenset({"mini", "air", "laptop-air"}), lambda: now, None, lambda: (older_codex,)
     )
     merged = status._merge_balances(
-        ["office-air", "office-mini"],
-        (older_codex,),
-        [(fresher_codex,), None],
-        failed=frozenset({"office-mini"}),
+        (older_codex,), _peers(now, fresher_codex, unavailable=("office-mini",))
     )
-    assert [
-        (entry.node, entry.provider, entry.windows[0].remaining_percent) for entry in merged.entries
-    ] == [("office-air", "codex", 55.0)]
-    assert merged.unavailable_nodes == ()
-
-    missing_claude = SubscriptionBalance(node="main-mini", provider="claude", account="managed")
-    incomplete = status._merge_balances(
-        ["office-mini"],
-        (older_codex, missing_claude),
-        [None],
-        failed=frozenset({"office-mini"}),
-    )
-    assert incomplete.unavailable_nodes == ("office-mini",)
+    assert merged.entries == (fresher_codex,)
+    assert merged.unavailable_hosts == ("office-mini",)
 
 
-async def test_read_balances_is_instant_when_peer_hangs_and_uses_background_cache() -> None:
+async def test_read_balances_has_one_deadline_and_drops_unreachable_peer_data() -> None:
     now = datetime(2026, 12, 14, 14, 0, tzinfo=UTC)
     local_codex = SubscriptionBalance(
         node="mini",
@@ -312,55 +317,41 @@ async def test_read_balances_is_instant_when_peer_hangs_and_uses_background_cach
             ),
         ),
     )
-    release_hang = asyncio.Event()
-    calls: list[str] = []
+    blocked = asyncio.Event()
+    air_online = True
 
-    class _FakePeer:
-        async def balances(self, node: str) -> tuple[SubscriptionBalance, ...] | None:
-            calls.append(node)
-            if node == "laptop-air":
-                _ = await release_hang.wait()
-                return None
-            if node == "air":
-                return (peer_claude,)
-            return ()
+    async def transport(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "laptop-air":
+            _ = await blocked.wait()
+        if request.url.host == "air" and air_online:
+            return httpx.Response(
+                200, content=_peers(now, peer_claude).replies["air"].model_dump_json()
+            )
+        return httpx.Response(503)
 
-    status = HostStatusService(
-        "mini",
-        frozenset({"mini", "air", "laptop-air"}),
-        lambda: now,
-        cast("HostStatusPeer", _FakePeer()),
-        lambda: (local_codex,),
-    )
-    stop = asyncio.Event()
-    async with asyncio.TaskGroup() as group:
-        _ = group.create_task(status.sync_loop(stop))
-        deadline = time.monotonic() + 1.0
-        while "air" not in status._peer_cache.entries and time.monotonic() < deadline:
-            await asyncio.sleep(0.01)
-
+    nodes = frozenset({"air", "laptop-air"})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as http:
+        exchange = AgentMessagePeerExchange(http, lambda node: httpx.URL(f"http://{node}"))
+        status = HostStatusService(
+            "mini",
+            nodes,
+            lambda: now,
+            HostStatusPeer("mini", nodes, exchange, lambda: now),
+            lambda: (local_codex,),
+        )
+        async with asyncio.timeout(2.0):
+            code, body, _ = await status.read_balances()
+        assert code == 200
+        first = LiveSubscriptionBalances.model_validate_json(body)
+        assert first.entries == (peer_claude, local_codex)
+        assert first.unavailable_hosts == ("laptop-air",)
+        air_online = False
+        blocked.set()
         code, body, _ = await status.read_balances()
         assert code == 200
-        assert not release_hang.is_set()
-        first = LiveSubscriptionBalances.model_validate_json(body)
-        assert [(e.provider, e.node) for e in first.entries] == [
-            ("claude", "air"),
-            ("codex", "mini"),
-        ]
-        assert first.unavailable_nodes == ()
-
-        release_hang.set()
-        stop.set()
-
-    code2, body2, _ = await status.read_balances()
-    assert code2 == 200
-    second = LiveSubscriptionBalances.model_validate_json(body2)
-    assert [(e.provider, e.node) for e in second.entries] == [
-        ("claude", "air"),
-        ("codex", "mini"),
-    ]
-    assert second.unavailable_nodes == ()
-    assert calls.count("air") == 1
+        second = LiveSubscriptionBalances.model_validate_json(body)
+        assert second.entries == (local_codex,)
+        assert second.unavailable_hosts == ("air", "laptop-air")
 
 
 def test_expired_synthetic_antigravity_persists_and_beats_older_peer_reading(
@@ -420,11 +411,8 @@ def test_expired_synthetic_antigravity_persists_and_beats_older_peer_reading(
         lambda: now,
         None,
         store.read,
-        cluster_balances=lambda: (synthetic, much_older_air),
     )
-    merged = status._merge_balances(
-        ["laptop-air"], store.read(), [None], replicated=(synthetic, much_older_air)
-    )
+    merged = status._merge_balances(store.read(), _peers(now, much_older_air))
     assert [(e.node, e.account, e.windows[0].remaining_percent) for e in merged.entries] == [
         ("main-mini", "antigravity-388", 70.0)
     ]
@@ -684,7 +672,7 @@ async def test_read_balances_merges_three_models_across_any_host() -> None:
         expires_at=now + timedelta(minutes=28),
         windows=(SubscriptionWindow(name="session", duration_minutes=300, remaining_percent=65.0),),
     )
-    replicated_agy = SubscriptionBalance(
+    peer_agy = SubscriptionBalance(
         node="laptop-air",
         provider="antigravity",
         account="antigravity-388",
@@ -697,28 +685,22 @@ async def test_read_balances_merges_three_models_across_any_host() -> None:
         ),
     )
 
-    class _FakePeer:
-        async def balances(self, node: str) -> tuple[SubscriptionBalance, ...] | None:
-            if node == "air":
-                return (peer_claude,)
-            return None
+    nodes = frozenset({"air", "laptop-air"})
+    replies = _peers(now, peer_claude, peer_agy).replies
 
-    status = HostStatusService(
-        "mini",
-        frozenset({"mini", "air", "laptop-air"}),
-        lambda: now,
-        cast("HostStatusPeer", _FakePeer()),
-        lambda: (local_codex,),
-        cluster_balances=lambda: (replicated_agy,),
-    )
-    stop = asyncio.Event()
-    async with asyncio.TaskGroup() as group:
-        _ = group.create_task(status.sync_loop(stop))
-        deadline = time.monotonic() + 1.0
-        while "air" not in status._peer_cache.entries and time.monotonic() < deadline:
-            await asyncio.sleep(0.01)
+    def transport(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=replies[request.url.host].model_dump_json())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as http:
+        exchange = AgentMessagePeerExchange(http, lambda node: httpx.URL(f"http://{node}"))
+        status = HostStatusService(
+            "mini",
+            nodes,
+            lambda: now,
+            HostStatusPeer("mini", nodes, exchange, lambda: now),
+            lambda: (local_codex,),
+        )
         code, body, _ = await status.read_balances()
-        stop.set()
     assert code == 200
     merged = LiveSubscriptionBalances.model_validate_json(body)
     assert [(e.provider, e.account, e.node) for e in merged.entries] == [
@@ -726,12 +708,12 @@ async def test_read_balances_merges_three_models_across_any_host() -> None:
         ("claude", "claude", "air"),
         ("codex", "codex", "mini"),
     ]
-    assert merged.unavailable_nodes == ()
+    assert merged.unavailable_hosts == ()
 
 
 async def test_host_status_peer_routes_validate_requests_replies_and_failures() -> None:
     now = datetime(2026, 12, 14, 3, tzinfo=UTC)
-    reply_body: list[bytes] = [b'{"ok":true}']
+    reply_body: list[bytes] = [b'{"ok":true,"node":"air","harnesses":["meiva"]}']
     seen_headers: list[dict[str, str]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -747,19 +729,19 @@ async def test_host_status_peer_routes_validate_requests_replies_and_failures() 
             lambda: now,
             local_balances=lambda: (_ for _ in ()).throw(OSError("gone")),
         )
-        observation = await peer.observe("air")
-        assert observation.state == "responding"
+        observation = await peer.observations(frozenset({"air"}))
+        assert observation.replies["air"].harnesses == (Harness.MEIVA,)
         assert "x-meiva-peer-host" not in seen_headers[0]
 
         for bad in (b'{"ok":false}', b"{}"):
             reply_body[0] = bad
-            assert (await peer.observe("air")).state == "unavailable"
+            assert (await peer.observations(frozenset({"air"}))).unavailable_hosts == ("air",)
         for sender in ("mini", "removed"):
             raw = json.dumps({"sender_host": sender}).encode()
-            assert (await peer.receive(raw))[0] == 403
-            assert (await peer.receive_balances(raw))[0] == 403
+            assert (await peer.receive(raw))[0] == 400
+            assert (await peer.receive_balances(raw))[0] == 400
 
-        status, body, _ = await peer.receive(b'{"sender_host":"air"}')
+        status, body, _ = await peer.receive(b"{}")
         assert status == 200 and HostStatusAck.model_validate_json(body).ok is True
         status, body, _ = await peer.receive(b"nope")
         assert (status, PeerErrorReply.model_validate_json(body)) == (
@@ -771,7 +753,7 @@ async def test_host_status_peer_routes_validate_requests_replies_and_failures() 
             400,
             PeerErrorReply(error="invalid host status request"),
         )
-        status, body, _ = await peer.receive_balances(b'{"sender_host":"air"}')
+        status, body, _ = await peer.receive_balances(b"{}")
         assert (status, PeerErrorReply.model_validate_json(body)) == (
             503,
             PeerErrorReply(error="subscription balances are unavailable"),

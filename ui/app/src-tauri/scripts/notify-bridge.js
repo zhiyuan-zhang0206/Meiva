@@ -10,7 +10,7 @@
   if (location.protocol === "tauri:" || location.hostname === "tauri.localhost") return;
   if (window.__MEIVA_APP_NOTIFY__) return;
 
-  var POLL_MS = 2000;
+  var POLL_MS = 15000;
   var FETCH_TIMEOUT_MS = 5000;
   var BROWSER_ORIGIN_HEADER = "X-Meiva-Browser-Origin";
   var MAX_TAG_CHARS = 128;
@@ -59,6 +59,7 @@
     var hasSnapshot = false;
     var pollTimer = null;
     var checkingClick = false;
+    var polling = false;
     var navigating = false;
 
     function invoke(command, args) {
@@ -155,7 +156,12 @@
     function parseSnapshot(raw) {
       if (!isObject(raw)) return null;
       var keys = Object.keys(raw);
-      if (keys.length !== 1 || keys[0] !== "notifications") return null;
+      if (keys.length !== 2 || !Array.isArray(raw.unavailable_hosts)) return null;
+      for (var hostIndex = 0; hostIndex < raw.unavailable_hosts.length; hostIndex += 1) {
+        var host = raw.unavailable_hosts[hostIndex];
+        if (typeof host !== "string" || !host.trim()) return null;
+        if (hostIndex > 0 && compareCodePoints(raw.unavailable_hosts[hostIndex - 1], host) >= 0) return null;
+      }
       if (!Array.isArray(raw.notifications)) return null;
       var notifications = [];
       var seen = Object.create(null);
@@ -377,8 +383,10 @@
     }
 
     function poll() {
+      if (polling) return;
+      if (pollTimer !== null) window.clearTimeout(pollTimer);
       pollTimer = null;
-      reconcileLatest();
+      polling = true;
       fetchSnapshot()
         .then(function (payload) {
           var notifications = parseSnapshot(payload);
@@ -390,19 +398,21 @@
           });
         })
         .catch(function (error) {
+          latest = null;
+          hasSnapshot = false;
           console.error("[meiva-app] notification snapshot poll failed", error);
         })
-        .then(schedulePoll, schedulePoll);
+        .finally(function () {
+          polling = false;
+          schedulePoll();
+        });
     }
 
-    function consumeClickThenReconcile() {
-      consumePendingClick().then(reconcileLatest);
-    }
-
-    window.addEventListener("focus", consumeClickThenReconcile);
+    window.addEventListener("focus", poll);
+    window.addEventListener("online", poll);
     window.addEventListener("blur", reconcileLatest);
     document.addEventListener("visibilitychange", function () {
-      if (document.visibilityState === "visible") consumeClickThenReconcile();
+      if (document.visibilityState === "visible") poll();
       else reconcileLatest();
     });
     window.addEventListener("popstate", function () {

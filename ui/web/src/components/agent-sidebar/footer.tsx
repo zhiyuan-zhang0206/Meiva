@@ -54,7 +54,7 @@ export const STATUS_POPOVER_CLASS =
 // selector only governs the time-aggregated grid below.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
 export function StatusCards({
-  stats: liveUsage,
+  stats,
   error,
   fetching,
   windowHours,
@@ -70,6 +70,7 @@ export function StatusCards({
 }) {
   const wallNow = useWallNow();
   const now = useNow(1000, wallNow);
+  const liveUsage = error ? undefined : stats;
   const errMsg = error ? "Current Agent Host usage is unavailable." : null;
   const failedWithoutData = errMsg !== null && liveUsage === undefined;
   const firstLoad = liveUsage === undefined && error === null && fetching;
@@ -243,6 +244,11 @@ export function StatusCards({
                 : `Observed on ${liveUsage.node} since ${formatAbsolute(liveUsage.recording_since)}. Provider tokens and costs are unavailable.`
               : errMsg}
           </div>
+        )}
+        {liveUsage && liveUsage.unavailable_hosts.length > 0 && (
+          <p role="status" className="px-3 pb-1.5 text-[11px] text-muted-foreground">
+            {`Partial usage and attention. Unavailable hosts: ${liveUsage.unavailable_hosts.join(", ")}`}
+          </p>
         )}
         <div className="grid grid-cols-2 gap-1 px-3 pb-2">
           {coreCards.map(renderUsageCard)}

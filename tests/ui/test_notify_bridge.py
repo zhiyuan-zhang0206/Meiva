@@ -388,7 +388,7 @@ def test_polls_the_same_origin_snapshot_with_the_browser_origin_header() -> None
         }
     ]
     assert result["localStorageAccesses"] == []
-    assert result["pendingTimerDelays"] == [2000]
+    assert result["pendingTimerDelays"] == [15000]
 
 
 def test_a_distinct_pinned_gateway_is_rejected_with_a_clear_error() -> None:
@@ -549,7 +549,7 @@ def test_a_hung_poll_times_out_and_schedules_the_next_tick() -> None:
     )
     assert result["scriptError"] is None
     assert len(result["fetchCalls"]) == 2
-    assert result["pendingTimerDelays"] == [2000]
+    assert result["pendingTimerDelays"] == [15000]
     assert any("timed out" in error for error in result["errors"])
 
 

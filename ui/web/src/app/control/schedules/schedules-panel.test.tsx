@@ -47,7 +47,7 @@ function target(id: number): NodeScheduleTarget {
 }
 
 function snapshot(schedules: ScheduleSummary[]): NodeSchedulesSnapshot {
-  return { observed_at: "2026-06-29T09:00:00Z", schedules, unavailable_nodes: [], unavailable_scopes: [] };
+  return { observed_at: "2026-06-29T09:00:00Z", schedules, unavailable_hosts: [], unavailable_scopes: [] };
 }
 
 afterEach(() => {
@@ -363,7 +363,7 @@ describe("Schedule status", () => {
 });
 
 describe("Node mode multi-host schedules", () => {
-  it("disambiguates colliding numeric IDs across hosts, routes controls by target, and shows unavailable_nodes", async () => {
+  it("disambiguates colliding numeric IDs across hosts, routes controls by target, and shows unavailable_hosts", async () => {
     const airMachine = scheduleRow({
       id: 1,
       schedule_key: "laptop-air:machine::1",
@@ -398,7 +398,7 @@ describe("Node mode multi-host schedules", () => {
       list: vi.fn().mockResolvedValue({
         observed_at: "2026-12-15T10:00:00Z",
         schedules: [airMachine, miniMachine, miniAgent],
-        unavailable_nodes: ["orphan-node"],
+        unavailable_hosts: ["orphan-node"],
         unavailable_scopes: [
           {
             host: "laptop-air",

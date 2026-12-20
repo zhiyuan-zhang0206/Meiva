@@ -114,4 +114,9 @@ def _live_snapshot(host: LiveHostStatus) -> NodeStatusSnapshot:
                 node=peer.node, state=peer.state, observed_at=seen_at, services=(observed,)
             )
         )
-    return NodeStatusSnapshot(scope="live_node_hosts", observed_at=seen, nodes=(local, *peers))
+    return NodeStatusSnapshot(
+        scope="live_node_hosts",
+        observed_at=seen,
+        nodes=(local, *peers),
+        unavailable_hosts=host.unavailable_hosts,
+    )

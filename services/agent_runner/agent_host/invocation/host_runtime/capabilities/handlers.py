@@ -126,7 +126,12 @@ async def directory_sdk(
 ) -> HostSDKResult | HostSDKRefusal:
     query = AgentDirectoryQuery.model_validate(request, from_attributes=True)
     page = await service.list_agents(query)
-    return AgentDirectoryRead(agents=page.agents, next_cursor=page.next_cursor, total=page.total)
+    return AgentDirectoryRead(
+        agents=page.agents,
+        next_cursor=page.next_cursor,
+        total=page.total,
+        unavailable_hosts=page.unavailable_hosts,
+    )
 
 
 async def directory_mcp(

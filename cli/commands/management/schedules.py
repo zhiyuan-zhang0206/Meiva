@@ -110,8 +110,8 @@ def _ls(client: httpx.Client) -> None:
         nxt = "-" if entry.next_launch_at is None else entry.next_launch_at.isoformat()
         error = _error_line(entry.last_error)
         print(entry.schedule_key, entry.name, entry.enabled, entry.status, nxt, error, sep="\t")
-    if snapshot.unavailable_nodes:
-        unreachable = ", ".join(snapshot.unavailable_nodes)
+    if snapshot.unavailable_hosts:
+        unreachable = ", ".join(snapshot.unavailable_hosts)
         print(f"meiva schedules: not listed, unreachable: {unreachable}", file=sys.stderr)
     for issue in snapshot.unavailable_scopes:
         scope = (

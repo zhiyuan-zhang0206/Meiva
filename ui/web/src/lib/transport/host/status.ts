@@ -20,7 +20,7 @@ export function readNodeStatus(value: unknown): NodeSystemStatus {
   for (const node of nodes) {
     if (new Set(node.services.map(({ service }) => service)).size !== node.services.length) return invalid();
   }
-  return { scope: value.scope ?? "live_node_hosts", full_cluster_status: value.full_cluster_status ?? "unavailable", observed_at: value.observed_at, nodes };
+  return { scope: value.scope ?? "live_node_hosts", full_cluster_status: value.full_cluster_status ?? "unavailable", observed_at: value.observed_at, nodes, unavailable_hosts: value.unavailable_hosts };
 }
 
 export function readNodeUsage(value: unknown, hours: LiveHostUsage["window_hours"]): LiveHostUsage {
@@ -55,13 +55,7 @@ function validBalance(balance: SubscriptionBalance, asOf: string): boolean {
 export function readNodeBalances(value: unknown): LiveSubscriptionBalances {
   if (!validateLiveSubscriptionBalances(value)) return invalid();
   const entries = value.entries;
-  const unavailableNodes = value.unavailable_nodes ?? [];
   if (entries.length !== new Set(entries.map(({ provider, account }) => `${provider}/${account}`)).size) return invalid();
   if (!entries.every((entry) => validBalance(entry, value.observed_at))) return invalid();
-  const nodes = unavailableNodes.map((node) => {
-    if (!node.trim() || node.length > 80) return invalid();
-    return node;
-  });
-  if (nodes.length !== new Set(nodes).size) return invalid();
-  return { observed_at: value.observed_at, entries, unavailable_nodes: nodes };
+  return { observed_at: value.observed_at, entries, unavailable_hosts: value.unavailable_hosts };
 }

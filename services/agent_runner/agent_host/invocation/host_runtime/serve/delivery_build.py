@@ -163,7 +163,6 @@ def host_delivery(
         driver,
         usage.usage_ledger.prices,
         partial(_profile, meiva_config, harness),
-        usage.observe_delivery_turn,
     )
     service = DeliveryService(
         writes,

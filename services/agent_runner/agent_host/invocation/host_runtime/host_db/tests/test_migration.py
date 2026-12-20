@@ -19,13 +19,10 @@ from services.agent_runner.agent_host.invocation.agent_message_delivery import (
 )
 from services.agent_runner.agent_host.invocation.host_local import HOST_DB_BUSY_TIMEOUT_MS
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
-    AgentSummaryInput,
-    append_sync_event,
     ensure_host_db,
     host_db_connection,
     mcp_subscriptions,
     record_attention_focus,
-    upsert_local_agent_summary,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.registry_store import (
     read_stored_registry,
@@ -39,14 +36,6 @@ from services.agent_runner.host_deploy import read_active_agent_ids
 
 EXPECTED_HOST_TABLES = frozenset(
     {
-        "local_agent_summary",
-        "peer_agent_summary_cache",
-        "host_sync_outbox",
-        "peer_sync_cursors",
-        "local_usage_hourly",
-        "peer_usage_hourly_cache",
-        "local_turn_activity_hourly",
-        "peer_turn_activity_hourly_cache",
         "subscription_balances",
         "user_attention_spans",
         "mcp_oauth_clients",
@@ -65,10 +54,6 @@ EXPECTED_HOST_TABLES = frozenset(
 )
 EXPECTED_HOST_INDEXES = frozenset(
     {
-        "idx_peer_agent_summary_host",
-        "idx_host_sync_outbox_kind_key",
-        "idx_peer_usage_hourly_hour",
-        "idx_peer_turn_activity_hourly_hour",
         "idx_user_attention_started",
         "idx_host_agent_registry_kind",
         "agent_message_outbox_pending",
@@ -118,7 +103,7 @@ def test_fresh_host_db_installs_target_schema_with_private_permissions(tmp_path:
 
     with host_db_connection(host_db, read_only=True) as conn:
         _assert_wal_and_busy_timeout(conn)
-        assert conn.execute("PRAGMA user_version").fetchone() == (1,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (2,)
         assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         tables, indexes = _schema_objects(conn)
         assert tables == EXPECTED_HOST_TABLES
@@ -135,13 +120,6 @@ def test_host_writes_do_not_create_tables_after_ensure(tmp_path: Path) -> None:
     target = UUID("0190a000-0000-7000-8000-000000000001")
     numbering = AgentNumbering("a" * 64, 1000, (("mini", 0),))
     with host_db_connection(host_db) as conn:
-        _ = append_sync_event(
-            conn,
-            kind="agent_summary",
-            entity_key=str(target),
-            payload={},
-            updated_at=now_text,
-        )
         record_attention_focus(
             conn,
             host="mini",
@@ -159,15 +137,6 @@ def test_host_writes_do_not_create_tables_after_ensure(tmp_path: Path) -> None:
             webhook_url="https://example.invalid/hook",
             hmac_secret="fixture-secret",  # noqa: S106
             now=now_text,
-        )
-        _ = upsert_local_agent_summary(
-            conn,
-            AgentSummaryInput(
-                agent_id=1,
-                agent_uuid=str(target),
-                host="mini",
-                updated_at=now_text,
-            ),
         )
         _ = insert_schedule(
             conn,
@@ -202,12 +171,11 @@ def test_host_writes_do_not_create_tables_after_ensure(tmp_path: Path) -> None:
 
     with host_db_connection(host_db, read_only=True) as conn:
         assert _schema_objects(conn) == before
-        assert conn.execute("PRAGMA user_version").fetchone() == (1,)
-        assert conn.execute("SELECT COUNT(*) FROM local_agent_summary").fetchone() == (1,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (2,)
         assert conn.execute("SELECT COUNT(*) FROM agent_message_outbox").fetchone() == (1,)
 
 
-@pytest.mark.parametrize("version", [0, 7])
+@pytest.mark.parametrize("version", [0, 1, 7])
 def test_wrong_version_host_db_fails_owner_readers_without_modification(
     tmp_path: Path, version: int
 ) -> None:

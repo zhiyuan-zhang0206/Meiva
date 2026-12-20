@@ -69,7 +69,10 @@ class _Directory:
     silent: set[str] = field(default_factory=set[str])
 
     async def locate(self, agent: UUID) -> AgentHome | None:
-        return self.homes.get(agent)
+        home = self.homes.get(agent)
+        if home is None and self.silent:
+            raise ConnectionError("Peer directory is incomplete")
+        return home
 
     def forget(self, agent: UUID) -> None:
         self.forgotten.append(agent)
@@ -440,7 +443,6 @@ async def test_moved_target_is_located_again_and_keeps_its_original_receipt(
         raise ConnectionError("response lost")
 
     assert await source.dispatch_pending(OTHER_AGENT, commit_and_lose_reply) == 0
-    assert directory.forgotten == [AGENT]
     (committed,) = _facts(target)
     _move(target, successor)
     addressed: list[str] = []

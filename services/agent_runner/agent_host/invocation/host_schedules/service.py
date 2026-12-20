@@ -156,22 +156,17 @@ class HostSchedulesService:
             local = await local_task
             unavailable = tuple(names) if self.peer is None else ()
             return json_reply(200, self._snapshot(local, unavailable))
-        peer_tasks = [self.peer.list_schedules(node) for node in names]
-        local, remote_results = await asyncio.gather(local_task, asyncio.gather(*peer_tasks))
-        unavailable_nodes: list[str] = []
-        for node, remote in zip(names, remote_results, strict=True):
-            if remote is None:
-                unavailable_nodes.append(node)
-            else:
-                local.entries.extend(remote.schedules)
-                local.issues.extend(remote.unavailable_scopes)
-        return json_reply(200, self._snapshot(local, tuple(sorted(unavailable_nodes))))
+        local, remote = await asyncio.gather(local_task, self.peer.list_schedules(frozenset(names)))
+        for snapshot in remote.replies.values():
+            local.entries.extend(snapshot.schedules)
+            local.issues.extend(snapshot.unavailable_scopes)
+        return json_reply(200, self._snapshot(local, remote.unavailable_hosts))
 
     def _snapshot(self, local: _Local, unavailable: tuple[str, ...]) -> HostSchedulesSnapshot:
         return HostSchedulesSnapshot(
             observed_at=self.clock(),
             schedules=self._sorted(local.entries),
-            unavailable_nodes=unavailable,
+            unavailable_hosts=unavailable,
             unavailable_scopes=tuple(
                 sorted(local.issues, key=lambda i: (i.host, i.scope, i.scope_agent or ""))
             ),

@@ -70,7 +70,7 @@ export interface components {
         };
         AgentRoster: {
             agents: components["schemas"]["LiveRosterAgent"][];
-            incomplete_nodes: string[];
+            unavailable_hosts: components["schemas"]["UnavailableHosts"];
         };
         AgentStatus: "running" | "idling";
         AgentStepsSnapshot: {
@@ -320,7 +320,7 @@ export interface components {
         HostSchedulesSnapshot: {
             observed_at: string;
             schedules: components["schemas"]["HostScheduleEntry"][];
-            unavailable_nodes: string[];
+            unavailable_hosts: components["schemas"]["UnavailableHosts"];
             unavailable_scopes: components["schemas"]["HostScheduleScopeIssue"][];
         };
         HostTurnActivity: {
@@ -378,14 +378,17 @@ export interface components {
         LiveHostPeerObservation: {
             node: string;
             state: components["schemas"]["LiveHostState"];
+            harnesses: components["schemas"]["Harness"][];
         };
         LiveHostState: "responding" | "unavailable" | "unverified";
         LiveHostStatus: {
             node: string;
             observed_at: string;
             peers: components["schemas"]["LiveHostPeerObservation"][];
+            unavailable_hosts: components["schemas"]["UnavailableHosts"];
         };
         LiveHostUsage: {
+            unavailable_hosts: components["schemas"]["UnavailableHosts"];
             scope: "live_host_usage";
             node: string;
             as_of: string;
@@ -475,7 +478,7 @@ export interface components {
         LiveSubscriptionBalances: {
             observed_at: string;
             entries: components["schemas"]["SubscriptionBalance"][];
-            unavailable_nodes: string[];
+            unavailable_hosts: components["schemas"]["UnavailableHosts"];
         };
         LiveTimelineEntry: {
             timeline_key: string;
@@ -636,6 +639,7 @@ export interface components {
             scope: "live_node_hosts";
             observed_at: string;
             nodes: components["schemas"]["NodeStatusObservation"][];
+            unavailable_hosts: components["schemas"]["UnavailableHosts"];
             full_cluster_status: "unavailable";
         };
         Notification: {
@@ -649,6 +653,7 @@ export interface components {
         NotificationKind: "question" | "unread";
         NotificationSnapshot: {
             notifications: components["schemas"]["Notification"][];
+            unavailable_hosts: components["schemas"]["UnavailableHosts"];
         };
         Object: {
             ordinal: number;
@@ -1056,6 +1061,7 @@ export interface components {
             version: string | null;
         };
         TriggerKind: "at" | "cron" | "every";
+        UnavailableHosts: string[];
         UnitIdentity: {
             machine: string;
             home: string;

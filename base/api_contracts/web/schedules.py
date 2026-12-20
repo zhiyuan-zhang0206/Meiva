@@ -5,6 +5,8 @@ from typing import Annotated, Literal, Self
 
 from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from base.api_contracts.runtime_event import UnavailableHosts
+
 type TriggerKind = Literal["at", "cron", "every"]
 
 type HostScheduleScope = Literal["machine", "local_agent"]
@@ -84,7 +86,7 @@ class HostSchedulesSnapshot(BaseModel):
 
     observed_at: AwareDatetime
     schedules: tuple[HostScheduleEntry, ...]
-    unavailable_nodes: tuple[str, ...] = ()
+    unavailable_hosts: UnavailableHosts
     unavailable_scopes: tuple[HostScheduleScopeIssue, ...] = ()
 
 

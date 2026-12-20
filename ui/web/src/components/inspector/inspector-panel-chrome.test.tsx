@@ -26,7 +26,7 @@ it.each([
     harness, status, kind, capabilities: { submit: true, stop },
   };
   const report = vi.fn();
-  const { agents: [metadata] } = readLiveRosterResult({ agents: [{ ...row, alias: 42 }, row] }, report);
+  const { agents: [metadata] } = readLiveRosterResult({ agents: [{ ...row, alias: 42 }, row], unavailable_hosts: [] }, report);
   render(<WallClockProvider wallNow={() => 0}><CurrentInspector metadata={metadata} /></WallClockProvider>);
   expect(report).toHaveBeenCalledOnce();
   const configuration = screen.getByText("Configuration").closest("section")!;

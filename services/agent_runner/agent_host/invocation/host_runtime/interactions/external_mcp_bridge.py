@@ -45,7 +45,7 @@ from ..capabilities.lifecycle_capability import LifecycleAccess
 from ..capabilities.memory import SemanticMemory
 from ..capabilities.peer import HostDeliverFn, PeerAccess, peer_row
 from ..capabilities.self_capability import SelfAccess
-from ..capabilities.service import HostCapabilityService, MemoryAccess
+from ..capabilities.service import HostCapabilityService, MemoryAccess, UnknownAgentError
 from ..capabilities.user.capability import UserAccess
 from ..config import AgentConfig, ManagedBirthFacts
 from ..host_db import (
@@ -54,12 +54,12 @@ from ..host_db import (
 )
 from ..peer.agent_calls import AgentPeerCalls, TurnCancelPort
 from ..peer.agent_label import ShownLabels, birth_labels
+from ..peer.directory import ReadPeerDirectory
 from ..peer.host_status import HostStatusPeer
 from .external_host_state import (
     HostScheduleSubscriptionMixin,
-    HostSyncMixin,
     configured_agent_maps,
-    resolve_agent_target,
+    resolve_local_agent,
 )
 from .mcp_ops.attached_inbox import client_claim
 from .mcp_ops.attached_status import AttachedRunStatusReader
@@ -70,7 +70,7 @@ from .steps import HostSteps
 
 
 @dataclass(slots=True)
-class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostSyncMixin):
+class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     host_db_path: Path
     local_node: str
     darwin: bool
@@ -90,6 +90,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
     host_deliver: HostDeliverFn | None = None
     agent_calls: AgentPeerCalls | None = None
     peer_status: HostStatusPeer | None = None
+    peer_directory: ReadPeerDirectory | None = None
     managed_births: Mapping[UUID, ManagedBirthFacts] = field(
         default_factory=dict[UUID, ManagedBirthFacts]
     )
@@ -122,6 +123,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             read_running=self._read_cluster_turn_id,
             read_attached=self.attached_run_status.read_if_attached,
             peer_status=self.peer_status,
+            directory=self.peer_directory,
             available_harnesses=self.available_harnesses,
             allocate_uuid=self.allocate_uuid,
         )
@@ -131,7 +133,6 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             questions=HostQuestions(self.writes, self.clock),
             steps=HostSteps(self.writes, self.clock, self.steps_notify),
             client_claim=client_claim,
-            seed_sync_state=self.seed_sync_state,
             publish_reply=self._publish_agent_reply,
             notify=self._notify_snapshot,
         )
@@ -181,7 +182,6 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
     def _sender(self, agent: UUID) -> tuple[str | None, int | None]:
         row = peer_row(
             agent,
-            open_db=lambda: self.open_db(read_only=True),
             local_agents=self.provider_roster,
             labels=self.labels.read,
             alias_for=self._cluster_alias_for,
@@ -189,18 +189,20 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
         return row.label, row.alias
 
     def resolve_target(self, target: int | str) -> UUID | None:
-        return resolve_agent_target(
+        return resolve_local_agent(
             target,
             provider_roster=self.provider_roster,
             aliases=self.aliases,
             birth_service=self.birth_service,
             managed_births=self.managed_births,
             writes=self.writes,
-            open_db=lambda: self.open_db(read_only=True),
         )
 
-    def resolve_alias(self, alias: int) -> UUID | None:
-        return self.resolve_target(alias)
+    async def resolve_alias(self, alias: int) -> UUID | None:
+        try:
+            return await self.capabilities.resolve_agent(alias)
+        except UnknownAgentError:
+            return None
 
     def _cluster_alias_for(self, agent: UUID) -> int | None:
         if self.aliases is not None and (found := self.aliases.by_agent.get(agent)) is not None:
@@ -262,6 +264,7 @@ def build_external_mcp_router(
     host_deliver: HostDeliverFn | None = None,
     agent_calls: AgentPeerCalls | None = None,
     peer_status: HostStatusPeer | None = None,
+    peer_directory: ReadPeerDirectory | None = None,
     managed_births: Mapping[UUID, ManagedBirthFacts] | None = None,
     configured_agents: Sequence[AgentConfig] = (),
     available_harnesses: tuple[str, ...] = ("meiva", "claude_code", "codex", "antigravity"),
@@ -299,6 +302,7 @@ def build_external_mcp_router(
         host_deliver=host_deliver,
         agent_calls=agent_calls,
         peer_status=peer_status,
+        peer_directory=peer_directory,
         managed_births={} if managed_births is None else managed_births,
         configured_agents=configured_agents,
         available_harnesses=available_harnesses,

@@ -37,7 +37,7 @@ export default function StatusPanel() {
       </div>
     );
   }
-  if (error && !data) {
+  if (error) {
     return (
       <div className="space-y-4">
         <div className={cn("p-8 justify-center", FLEX)}>
@@ -60,10 +60,10 @@ export default function StatusPanel() {
 
   return (
     <div className="space-y-4">
-      {error && (
-        <InlineError onRetry={() => void refetch()} retryLabel={RETRY}>
-          The latest Node probe failed. Showing the previous result.
-        </InlineError>
+      {data.unavailable_hosts.length > 0 && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {`Unavailable hosts: ${data.unavailable_hosts.join(", ")}`}
+        </p>
       )}
       <MachinesCard machines={data.nodes} />
       <p className="text-xs text-muted-foreground">This view shows verified Node responses. Full cluster health, agent counts, and uptime are unavailable.</p>

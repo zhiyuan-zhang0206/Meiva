@@ -327,7 +327,12 @@ function HomeContent({
               {"Could not load live conversations."}
             </InlineError>
           )}
-          {!liveRoster?.failure && selectedAddress !== null && !liveRoster?.loading && !resumed && (
+          {(liveRoster?.unavailableHosts?.length ?? 0) > 0 && (
+            <p role="status" className="px-4 pt-2 text-sm text-muted-foreground">
+              {`Unavailable hosts: ${liveRoster?.unavailableHosts?.join(", ")}`}
+            </p>
+          )}
+          {!liveRoster?.failure && !liveRoster?.unavailableHosts?.length && selectedAddress !== null && !liveRoster?.loading && !resumed && (
             <p role="status" className="px-4 pt-2 text-sm text-muted-foreground">{"This conversation is unavailable."}</p>
           )}
           <TimelineView

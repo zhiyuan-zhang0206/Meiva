@@ -85,9 +85,9 @@ function setupLiveHarness(
         if (!autoRoster) {
           const d = deferred<LiveChatAgent[]>();
           rosterQueue.push(d);
-          return d.promise.then((rows) => ({ agents: rows }));
+          return d.promise.then((rows) => ({ agents: rows, unavailable_hosts: [] }));
         }
-        return Promise.resolve({ agents: serverAgents });
+        return Promise.resolve({ agents: serverAgents, unavailable_hosts: [] });
       }
       if (path.endsWith("/view")) {
         const reply = deferred<unknown>();

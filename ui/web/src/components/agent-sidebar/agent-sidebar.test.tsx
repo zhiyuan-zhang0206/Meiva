@@ -289,7 +289,7 @@ it("renders hosted and external roster rows, skipping a malformed row", async ()
 
     const report = vi.fn();
     const malformed = { ...roster[0], agent: "bad-id", label: "Malformed row" };
-    const { agents } = readLiveRosterResult({ agents: [roster[0], malformed, roster[1]] }, report);
+    const { agents } = readLiveRosterResult({ agents: [roster[0], malformed, roster[1]], unavailable_hosts: [] }, report);
     const { container } = wrap(<AgentSidebar {...handlers} liveAgents={agents} />);
     expect(report).toHaveBeenCalledOnce();
     expect(screen.queryByText("Malformed row")).toBeNull();

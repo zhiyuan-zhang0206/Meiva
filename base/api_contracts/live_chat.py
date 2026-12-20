@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from operator import not_
 from typing import Annotated, Literal, Self
 
 from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+
+from base.api_contracts.runtime_event import UnavailableHosts
 
 from .agent_contract import Harness
 from .runtime_event import ConfirmedSeq, Seq
@@ -285,13 +286,8 @@ class LiveUserAgent(_LiveRosterAgent[Harness, Literal["running", "idling"]]):
 
 
 class AgentRosterPage[Row](_Wire):
-    model_config = ConfigDict(validate_by_name=True, serialize_by_alias=True)
-
     agents: tuple[Row, ...]
-    incomplete: Annotated[
-        tuple[Annotated[str, Field(pattern=r"\S")], ...],
-        Field(alias="incomplete_nodes", exclude_if=not_),
-    ] = ()
+    unavailable_hosts: UnavailableHosts
 
 
 class AgentRoster(AgentRosterPage[LiveRosterAgent]):

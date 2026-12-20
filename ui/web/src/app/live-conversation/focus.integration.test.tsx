@@ -8,7 +8,7 @@ import { useStore } from "@/lib/state/store";
 import { resetTransport } from "@/lib/transport/tests/fake-api";
 import { renderWithProviders } from "@/test-support/render";
 
-import { LIVE_FOCUS_WAIT_MS, LiveChat } from "./index";
+import { LiveChat } from "./index";
 
 const ROSTER = "/api/chat/live/agents";
 const PARENT: LiveChatAgent = {
@@ -20,14 +20,14 @@ const HIDDEN: LiveChatAgent = {
   harness: "claude_code", capabilities: { submit: true, stop: true },
 };
 
-function harness(answer: (path: string) => { agents: LiveChatAgent[]; incomplete_nodes?: string[] }) {
+function harness(answer: (path: string) => { agents: LiveChatAgent[]; unavailable_hosts?: string[] }) {
   const paths: string[] = [];
   const scope = { liveAgents: new Map() };
   const client = createLiveChatClient(
     () => scope,
     (path) => {
       paths.push(path);
-      if (path.startsWith(ROSTER)) return Promise.resolve(answer(path));
+      if (path.startsWith(ROSTER)) return Promise.resolve({ unavailable_hosts: [], ...answer(path) });
       if (path.endsWith("/questions")) return Promise.resolve({ open: [] });
       if (path.endsWith("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
       if (path.includes("/timeline?")) return Promise.resolve({ entries: [], next_cursor: null });
@@ -75,7 +75,7 @@ it("opens a hidden worker the plain roster does not list by asking for it as the
 
 it("does not ask for a focus when the opened Agent is already listed", async () => {
   useStore.getState().setActiveId(405);
-  const paths = harness(() => ({ agents: [PARENT] }));
+  const paths = harness(() => ({ agents: [PARENT], unavailable_hosts: [] }));
   await waitFor(() => expect(screen.getByTestId("continuing").textContent).toBe(PARENT.agent));
   expect(paths.filter((path) => path.startsWith(ROSTER)).every((path) => path === ROSTER)).toBe(true);
 });
@@ -83,12 +83,11 @@ it("does not ask for a focus when the opened Agent is already listed", async () 
 // meiva:note
 // An Agent no host answers for, while a node stays incomplete, used to keep the view loading
 // forever. The wait is bounded: the view then reports the conversation unavailable.
-it("stops loading an Agent no host lists after the bounded wait", async () => {
+it("keeps the selected conversation pending across partial snapshots", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   useStore.getState().setActiveId(99999);
-  harness(() => ({ agents: [PARENT], incomplete_nodes: ["air"] }));
-  await waitFor(() => expect(screen.getByTestId("loading").textContent).toBe("true"));
-  await vi.advanceTimersByTimeAsync(LIVE_FOCUS_WAIT_MS + 100);
+  harness(() => ({ agents: [PARENT], unavailable_hosts: ["air"] }));
   await waitFor(() => expect(screen.getByTestId("loading").textContent).toBe("false"));
   expect(screen.getByTestId("continuing").textContent).toBe("");
+  expect(useStore.getState().activeId).toBe(99999);
 });

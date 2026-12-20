@@ -20,7 +20,7 @@ from base.agents.inbox.host_write import (
     OriginPrincipal,
 )
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_roster import AgentDirectoryQuery
+from base.api_contracts.agent_roster import AgentDirectoryQuery, RosterAgent
 from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
@@ -42,6 +42,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.servi
     ExternalCaller,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    RecordedDirectory,
     RecordedTurns,
     recorded_schedule_engine,
 )
@@ -51,12 +52,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     PeerConfig,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
-    AgentSummaryInput,
-    HostSyncClient,
-    PeerSyncTarget,
     ensure_host_db,
-    host_db_connection,
-    upsert_local_agent_summary,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
@@ -577,21 +573,20 @@ async def test_bridge_delivers_from_an_ordinary_identity_to_a_peer(tmp_path: Pat
         delivery=RecordedTurns(),
         projection=ProjectionReader(writes, now=lambda: now),
         attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
+        peer_directory=RecordedDirectory(
+            (
+                RosterAgent(
+                    agent=remote_uuid,
+                    alias=499,
+                    node="air",
+                    label="RemoteWorker",
+                    harness="claude_code",
+                    display_to_user=True,
+                ),
+            )
+        ),
         host_deliver=fake_host_deliver,
     )
-    with host_db_connection(bridge.host_db_path, darwin=False) as conn:
-        _ = upsert_local_agent_summary(
-            conn,
-            AgentSummaryInput(
-                499,
-                str(remote_uuid),
-                "air",
-                bridge.now_iso(),
-                name="RemoteWorker",
-                harness="claude_code",
-                status="running",
-            ),
-        )
     caller = str(AGENT)
 
     result = await bridge.capabilities.send_message(
@@ -616,7 +611,7 @@ async def test_bridge_delivers_from_an_ordinary_identity_to_a_peer(tmp_path: Pat
     assert call["delivery"] is None
 
 
-async def test_bridge_syncs_configured_ordinary_labels(tmp_path: Path) -> None:
+async def test_bridge_reads_current_configured_ordinary_labels(tmp_path: Path) -> None:
     writes, _ = _setup_host(tmp_path)
     now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
     cfg = AgentConfig(
@@ -663,68 +658,10 @@ async def test_bridge_syncs_configured_ordinary_labels(tmp_path: Path) -> None:
         "label": "Meiva Lead",
     }
 
-    mini_bridge.seed_sync_state()
-    mini_route = mini_bridge.sync_route()
-    air_db = ensure_host_db(tmp_path / "air" / "state")
-
-    async def sync_handler(request: httpx.Request) -> httpx.Response:
-        status, body, content_type = await mini_route.handler(request.content)
-        return httpx.Response(
-            status, stream=httpx.ByteStream(body), headers={"Content-Type": content_type}
-        )
-
-    async def sync_air() -> dict[str, int]:
-        async with httpx.AsyncClient(transport=httpx.MockTransport(sync_handler)) as http_client:
-            return await HostSyncClient(
-                db_path=air_db,
-                local_host="air",
-                peers=(PeerSyncTarget("mini", httpx.URL("http://mini.ts.net:18282")),),
-                client=http_client,
-                clock=lambda: now,
-            ).sync_all_once()
-
-    assert await sync_air() == {"mini": 1}
-
-    air_bridge = HostExternalMcpBridge(
-        host_db_path=air_db,
-        schedule_engine=recorded_schedule_engine(air_db, air_db.parent, lambda: now),
-        default_timezone="UTC",
-        local_node="air",
-        darwin=False,
-        clock=lambda: now,
-        allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000009002"),
-        hub=EventHub(clock=lambda: now),
-        writes=writes,
-        provider_roster={},
-        aliases=None,
-        delivery=RecordedTurns(),
-        projection=ProjectionReader(writes, now=lambda: now),
-        attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
-    )
-    air_page = await air_bridge.capabilities.list_agents(AgentDirectoryQuery())
-    assert air_page == mini_page
-    machines = await air_bridge.capabilities.list_machines()
-    mini_machine = next(m for m in machines if m["name"] == "mini")
-    assert mini_machine["harnesses"] == ["antigravity"]
-    await _relabel_reaches_both_hosts(writes, mini_bridge, air_bridge, sync_air)
-
-
-async def _relabel_reaches_both_hosts(
-    writes: HostLocalWrites,
-    mini: HostExternalMcpBridge,
-    air: HostExternalMcpBridge,
-    sync_air: Callable[[], Awaitable[dict[str, int]]],
-) -> None:
-    """The user relabels the Agent on its own host; the summary is republished, so
-    `list_agents` on both hosts shows the new label, not the configured birth label."""
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         _ = write_label(conn, "Renamed")
-    mini.seed_sync_state((AGENT,))
-    mini_page = await mini.capabilities.list_agents(AgentDirectoryQuery(display_to_user=False))
-    assert mini_page.agents[0].label == "Renamed"
-    assert await sync_air() == {"mini": 1}
-    air_page = await air.capabilities.list_agents(AgentDirectoryQuery())
-    assert air_page == mini_page
+    page = await mini_bridge.capabilities.list_agents(AgentDirectoryQuery())
+    assert page.agents[0].label == "Renamed"
 
 
 async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Path) -> None:
@@ -732,6 +669,7 @@ async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Pat
     now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
     uuids = iter(UUID(f"0190a000-0000-7000-8000-{i:012d}") for i in range(950, 960))
 
+    peer_uuid = "0190a000-0000-7000-8000-000000009099"
     bridge = HostExternalMcpBridge(
         host_db_path=ensure_host_db(tmp_path / "state"),
         schedule_engine=recorded_schedule_engine(
@@ -743,6 +681,18 @@ async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Pat
         clock=lambda: now,
         allocate_uuid=lambda: next(uuids),
         hub=EventHub(clock=lambda: now),
+        peer_directory=RecordedDirectory(
+            (
+                RosterAgent(
+                    agent=UUID(peer_uuid),
+                    alias=405,
+                    node="air",
+                    label="Peer",
+                    harness="claude_code",
+                    display_to_user=True,
+                ),
+            )
+        ),
         writes=writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE},
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
@@ -752,13 +702,6 @@ async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Pat
     )
     caller_uuid = str(AGENT)
     assert await bridge.caller_exists(caller_uuid)
-
-    peer_uuid = "0190a000-0000-7000-8000-000000009099"
-    with host_db_connection(bridge.host_db_path, darwin=False) as conn:
-        _ = upsert_local_agent_summary(
-            conn,
-            AgentSummaryInput(405, peer_uuid, "air", bridge.now_iso(), name="Peer"),
-        )
 
     with pytest.raises(ValueError, match="UUID"):
         _ = await bridge.capabilities.read_peer_status(405, ExternalCaller(None))

@@ -4,18 +4,19 @@ import asyncio
 import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta, tzinfo
+from datetime import datetime, tzinfo
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from base.agents.inbox.attention.host_store import (
-    read_host_focus_events as read_attention_focus_events,
-)
-from base.agents.inbox.attention.host_store import (
-    read_host_user_sends as read_user_send_rows,
+    FocusSpan,
+    UserSendRow,
+    read_host_focus_spans,
+    read_host_user_sends,
 )
 from base.agents.inbox.attention.model import (
+    FocusEvent,
     QuietHours,
     UserSend,
     segments,
@@ -23,11 +24,12 @@ from base.agents.inbox.attention.model import (
 )
 from base.api_contracts.status import HostAttentionSummary
 from base.api_contracts.web.attention import AttentionFocusIn
-from base.db.sqlite.write import WriteConnectionRejectedError, read_transaction, write_transaction
+from base.db.sqlite.schemas.host import HOST_DB
+from base.db.sqlite.schemas.turn_activity import USER_SENDS_DB
+from base.db.sqlite.write import WriteConnectionRejectedError
 from base.log import logger
 
 from .migrate import host_db_connection
-from .outbox import append_sync_event
 from .usage_balances import format_utc_us
 
 
@@ -40,7 +42,7 @@ def record_attention_focus(
     at: datetime,
     span_id: str,
 ) -> None:
-    """Persist one user focus sample to host_db and enqueue peer replication."""
+    """Persist one local user focus sample."""
     at_str = format_utc_us(at)
 
     def _write() -> None:
@@ -51,21 +53,6 @@ def record_attention_focus(
             ) VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (span_id, host, client_id, agent_id, at_str, at_str, at_str),
-        )
-        _ = append_sync_event(
-            conn,
-            kind="attention_span",
-            entity_key=span_id,
-            payload={
-                "span_id": span_id,
-                "source_host": host,
-                "client_id": client_id,
-                "agent_id": agent_id,
-                "started_at": at_str,
-                "ended_at": at_str,
-                "updated_at": at_str,
-            },
-            updated_at=at_str,
         )
 
     if conn.in_transaction:
@@ -92,15 +79,14 @@ def _coerce_timezone(raw: object) -> str | tzinfo | None:
 
 
 def summarize_host_attention(
-    conn: sqlite3.Connection,
-    *,
+    events: Sequence[FocusEvent],
     sends: Sequence[UserSend],
+    *,
     since: datetime,
     until: datetime,
     default_timezone: str | tzinfo | None = None,
 ) -> HostAttentionSummary:
-    """Summarize user attention from replicated spans, user sends, and default quiet hours."""
-    events = read_attention_focus_events(conn, since=since, until=until)
+    """Summarize the current snapshot's focus evidence and user sends."""
     quiet = QuietHours(0, 6, _coerce_timezone(default_timezone))
     spans = segments(events, until=until)
     summary = summarize(spans, sends, since=since, until=until, quiet=quiet)
@@ -124,32 +110,26 @@ _ATTENTION_TIMEOUT_S = 0.25
 @dataclass(frozen=True, slots=True)
 class HostAttentionService:
     turn_db: Path
-    host_db: Path | None
+    host_db: Path
     node: str
     darwin: bool
     clock: Callable[[], datetime]
     mint_span_id: Callable[[], str] | None = None
     default_timezone: str | tzinfo | None = None
 
-    def init_user_sends(self, conn: sqlite3.Connection, cutoff: str) -> None:
-        _ = conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS user_sends (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                agent_id INTEGER NOT NULL,
-                sent_at TEXT NOT NULL
-            ) STRICT
-            """
-        )
-        _ = conn.execute("CREATE INDEX IF NOT EXISTS user_sends_window ON user_sends (sent_at)")
-        _ = conn.execute("DELETE FROM user_sends WHERE sent_at < ?", (cutoff,))
+    def initialize(self, cutoff: datetime) -> None:
+        USER_SENDS_DB.ensure(self.turn_db, darwin=self.darwin, timeout_s=_ATTENTION_TIMEOUT_S)
+        with USER_SENDS_DB.write(
+            self.turn_db, darwin=self.darwin, timeout_s=_ATTENTION_TIMEOUT_S
+        ) as conn:
+            _ = conn.execute("DELETE FROM user_sends WHERE sent_at < ?", (format_utc_us(cutoff),))
 
     def record_user_send(self, agent_id: int, at: datetime | None = None) -> None:
         if agent_id <= 0:
             return
         sent_at = self.clock() if at is None else at
         try:
-            with write_transaction(
+            with USER_SENDS_DB.write(
                 self.turn_db, darwin=self.darwin, timeout_s=_ATTENTION_TIMEOUT_S
             ) as conn:
                 _ = conn.execute(
@@ -160,7 +140,7 @@ class HostAttentionService:
             logger.warning("Unable to record user send for attention summary")
 
     def _store_focus(self, request: AttentionFocusIn) -> None:
-        if self.host_db is None or not self.host_db.is_file() or self.mint_span_id is None:
+        if self.mint_span_id is None:
             raise ValueError("Host attention storage is unavailable")
         now = self.clock()
         span_id = self.mint_span_id()
@@ -183,23 +163,11 @@ class HostAttentionService:
             return 503, b'{"error":"Host attention tracking is unavailable"}', "application/json"
         return 202, b'{"accepted":true}', "application/json"
 
-    def summarize(self, now: datetime, duration: timedelta) -> HostAttentionSummary | None:
-        if self.host_db is None or not self.host_db.is_file():
-            return None
-        since = now - duration
-        sends: list[UserSend] = []
-        try:
-            with read_transaction(self.turn_db, timeout_s=_ATTENTION_TIMEOUT_S) as conn:
-                sends = read_user_send_rows(conn, since=since, until=now)
-        except (OSError, SQLiteError, WriteConnectionRejectedError, TypeError):
-            sends = []
-        with host_db_connection(
-            self.host_db, read_only=True, timeout_s=_ATTENTION_TIMEOUT_S
-        ) as host_conn:
-            return summarize_host_attention(
-                host_conn,
-                sends=sends,
-                since=since,
-                until=now,
-                default_timezone=self.default_timezone,
-            )
+    def read(
+        self, since: datetime, until: datetime
+    ) -> tuple[tuple[FocusSpan, ...], tuple[UserSendRow, ...]]:
+        with USER_SENDS_DB.read(self.turn_db, timeout_s=_ATTENTION_TIMEOUT_S) as conn:
+            sends = read_host_user_sends(conn, since=since, until=until)
+        with HOST_DB.read(self.host_db, timeout_s=_ATTENTION_TIMEOUT_S) as conn:
+            spans = read_host_focus_spans(conn, host=self.node, since=since, until=until)
+        return spans, sends

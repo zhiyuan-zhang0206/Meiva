@@ -141,7 +141,9 @@ def _agent_routes(
 
     @router.get(AGENTS)
     async def roster() -> Response:
-        return await call_host("roster", {})
+        reply = await call_host("roster", {})
+        reply.headers["Cache-Control"] = "no-store"
+        return reply
 
     @router.get(AGENT_TIMELINE)
     async def timeline(
@@ -421,7 +423,9 @@ def build_browser_fastapi_app(
 
     @app.get(CHAT_LIVE_AGENTS, dependencies=[Depends(sessions.authenticate)])
     async def user_live_agents(focus: LiveRosterFocus = None) -> Response:
-        return await call_host("user-live-agents", {} if focus is None else {"focus": focus})
+        reply = await call_host("user-live-agents", {} if focus is None else {"focus": focus})
+        reply.headers["Cache-Control"] = "no-store"
+        return reply
 
     @app.post(ATTENTION_FOCUS, dependencies=[Depends(sessions.authenticate)])
     async def attention_focus(submission: AttentionFocusIn) -> Response:

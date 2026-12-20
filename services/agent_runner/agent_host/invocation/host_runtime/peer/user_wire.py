@@ -3,6 +3,8 @@ from uuid import UUID
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
+from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_roster import RosterAgent
 from base.api_contracts.live_chat import (
     ActiveSchedule,
     LiveHostModel,
@@ -15,7 +17,7 @@ from base.api_contracts.live_chat import (
 from base.api_contracts.live_chat import (
     LiveNodeID as NodeID,
 )
-from base.api_contracts.notification import Notification
+from base.api_contracts.notification import Notification, NotificationSnapshot
 from base.api_contracts.runtime_event import ConfirmedSeq
 from base.api_contracts.web.user_capability import UserAction
 from base.cluster.authority.peer_contract.trust import canonical_json
@@ -23,27 +25,17 @@ from base.cluster.authority.peer_contract.trust import canonical_json
 USER_PEER_PATH = "/host-local/user-peer"
 USER_DIRECTORY_PATH = "/host-local/user-peer-directory"
 USER_ROSTER_PATH = "/host-local/user-peer-roster"
-USER_LINEAGE_PATH = "/host-local/user-peer-lineage"
-USER_AGENTS_PATH = "/host-local/user-peer-agents"
 USER_NOTIFICATIONS_PATH = "/host-local/user-peer-notifications"
-USER_WORKERS_PEER_PATH = "/host-local/user-workers"
 MAX_USER_REQUEST = 64 << 10
 MAX_USER_REPLY = 8 << 20
-USER_WORKERS_REQUEST_LIMIT = 64 << 10
-USER_WORKERS_REPLY_LIMIT = 1 << 20
 
 __all__ = [
     "MAX_USER_REPLY",
     "MAX_USER_REQUEST",
-    "USER_AGENTS_PATH",
     "USER_DIRECTORY_PATH",
-    "USER_LINEAGE_PATH",
     "USER_NOTIFICATIONS_PATH",
     "USER_PEER_PATH",
     "USER_ROSTER_PATH",
-    "USER_WORKERS_PEER_PATH",
-    "USER_WORKERS_REPLY_LIMIT",
-    "USER_WORKERS_REQUEST_LIMIT",
     "ActiveSchedule",
     "Digest",
     "LiveHostModel",
@@ -52,12 +44,8 @@ __all__ = [
     "LiveSubagent",
     "LiveUserAgent",
     "NodeID",
-    "PeerAgentsReply",
     "PeerDirectoryReply",
     "PeerDirectoryRequest",
-    "PeerHostedAgent",
-    "PeerLineageReply",
-    "PeerLineageRequest",
     "PeerNotificationsReply",
     "PeerNotificationsRequest",
     "PeerRosterReply",
@@ -67,8 +55,6 @@ __all__ = [
     "ScopedUserCall",
     "UserAction",
     "UserReply",
-    "UserWorkersReply",
-    "UserWorkersRequest",
     "WorkerObservation",
     "live_operations",
 ]
@@ -99,15 +85,6 @@ class UserReply(_Wire):
     values: dict[str, JsonValue]
 
 
-class UserWorkersRequest(_Wire):
-    sender_host: str
-    roots: tuple[UUID7, ...]
-
-
-class UserWorkersReply(_Wire):
-    workers: tuple[WorkerObservation, ...]
-
-
 class RosterFocus(_Wire):
     """The one Agent the user opened, by UUID or alias: listed even when it is a hidden worker."""
 
@@ -136,35 +113,36 @@ class PeerDirectoryRequest(_PeerRosterRequest):
     focus: RosterFocus | None = Field(default=None, exclude_if=_no_focus)
 
 
-class PeerHostedAgent(_Wire):
-    agent: UUID7
-
-
 class PeerDirectoryReply(_Wire):
     node: HostID
-    agents: tuple[PeerHostedAgent, ...]
+    agents: tuple[RosterAgent, ...]
+
+    @model_validator(mode="after")
+    def own_agents(self) -> Self:
+        for row in self.agents:
+            _ = Harness(row.harness)
+        if any(row.node != self.node for row in self.agents):
+            raise ValueError("Directory agent belongs to another Host")
+        if len({row.agent for row in self.agents}) != len(self.agents):
+            raise ValueError("Directory contains duplicate Agents")
+        return self
 
 
-# A peer's user roster rows for `meiva agents ls` (`RosterAgent`, the roster's own row): every
-# Agent it runs, hidden workers and External MCP Agents included. The live roster
-# (`PeerRosterReply`) cannot carry these: it lists only Agents shown in Chat and computes full
-# activity for each, while `ls` needs every Agent's identity and no activity.
-class PeerAgentsReply[Row](_Wire):
+class PeerRosterReply(_Wire):
     node: HostID
-    agents: tuple[Row, ...]
-
-
-class PeerRosterReply[Row](_Wire):
-    node: HostID
-    agents: tuple[Row, ...]
-
-
-class PeerLineageRequest(_PeerRosterRequest):
-    agents: tuple[UUID7, ...]
-
-
-class PeerLineageReply(_Wire):
+    agents: tuple[LiveUserAgent, ...]
     parents: dict[UUID7, UUID7]
+    workers: tuple[WorkerObservation, ...]
+
+    @model_validator(mode="after")
+    def own_agents(self) -> Self:
+        if any(
+            row.node != self.node for row in (*self.agents, *(item.worker for item in self.workers))
+        ):
+            raise ValueError("Roster row belongs to another Host")
+        if len({row.agent for row in self.agents}) != len(self.agents):
+            raise ValueError("Roster contains duplicate Agents")
+        return self
 
 
 class PeerNotificationsRequest(_PeerRosterRequest):
@@ -174,6 +152,11 @@ class PeerNotificationsRequest(_PeerRosterRequest):
 class PeerNotificationsReply(_Wire):
     node: HostID
     notifications: tuple[Notification, ...]
+
+    @model_validator(mode="after")
+    def ordered_notifications(self) -> Self:
+        _ = NotificationSnapshot(notifications=self.notifications, unavailable_hosts=())
+        return self
 
 
 class ScopedUserCall(_Wire):

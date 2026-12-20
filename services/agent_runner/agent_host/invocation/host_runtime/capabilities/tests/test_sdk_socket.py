@@ -63,7 +63,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.servi
     AgentCaller,
     MemoryAccess,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
+from services.agent_runner.agent_host.invocation.host_runtime.peer.directory import (
     AmbiguousAgentAliasError,
 )
 
