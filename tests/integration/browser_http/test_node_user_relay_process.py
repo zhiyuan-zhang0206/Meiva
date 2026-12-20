@@ -12,7 +12,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.peer_contract.trust import canonical_json
-from base.db.sqlite.write import read_transaction, write_transaction
+from base.db.sqlite.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     CLUSTER_TOKEN,
     GATEWAY_TOKEN,
@@ -265,7 +265,7 @@ async def test_user_relay_real_nodes_drop_ack_cold_retry_and_cancel(
 
     assert not (source / "state" / "agents" / str(AGENT)).exists()
     db = target / "state" / "agents" / str(AGENT) / "agent.db"
-    with read_transaction(db, timeout_s=3) as conn:
+    with AGENT_DB.read(db, timeout_s=3) as conn:
         inputs = conn.execute(
             "SELECT content FROM host_inbox WHERE principal = ? ORDER BY id",
             (f"user:{CLUSTER}",),
@@ -626,7 +626,7 @@ async def _assert_prior_pages(
 async def _assert_prior_custody(
     client: httpx.AsyncClient, database: Path, route: str, oldest: dict[str, JsonValue]
 ) -> None:
-    with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
+    with AGENT_DB.write(database, darwin=False, timeout_s=5.0) as conn:
         _ = conn.execute(
             "UPDATE host_prior_chat_messages SET content = content || 'x' "
             "WHERE agent = ? AND position = 1",
@@ -634,7 +634,7 @@ async def _assert_prior_custody(
         )
     too_large = _VALUES.validate_json((await client.get(route)).content)
     assert "prior_messages" not in too_large and too_large["next_cursor"] is None
-    with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
+    with AGENT_DB.write(database, darwin=False, timeout_s=5.0) as conn:
         _ = conn.execute(
             "UPDATE host_prior_chat_messages SET agent = ?, content = substr(content, 1, 512) "
             "WHERE agent = ?",
@@ -646,7 +646,7 @@ async def _assert_prior_custody(
         _ROWS.validate_python(outside_scope["entries"])[0]["inbox_id"]
         == _ROWS.validate_python(oldest["entries"])[0]["inbox_id"]
     )
-    with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
+    with AGENT_DB.write(database, darwin=False, timeout_s=5.0) as conn:
         _ = conn.execute(
             "UPDATE host_prior_chat_messages SET agent = ?, position = position + 4096 "
             "WHERE agent = ?",
@@ -657,7 +657,7 @@ async def _assert_prior_custody(
 
 
 def seed_prior_chat(database: Path, messages: list[dict[str, str]]) -> None:
-    with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
+    with AGENT_DB.write(database, darwin=False, timeout_s=5.0) as conn:
         _ = conn.executemany(
             "INSERT INTO host_prior_chat_messages "
             "(agent, position, id, role, content, created_at) "
@@ -670,7 +670,7 @@ def seed_prior_chat(database: Path, messages: list[dict[str, str]]) -> None:
 
 
 async def _assert_prior_pagination(client: httpx.AsyncClient, database: Path) -> None:
-    with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
+    with AGENT_DB.write(database, darwin=False, timeout_s=5.0) as conn:
         _ = conn.execute("DELETE FROM host_prior_chat_messages WHERE agent = ?", (str(AGENT),))
         _ = conn.execute(
             "INSERT INTO host_prior_chat_messages "
@@ -708,7 +708,7 @@ async def _assert_prior_pagination(client: httpx.AsyncClient, database: Path) ->
         assert page["entries"] == [] and page["next_cursor"] is None
     assert seen == [f"{index:064x}" for index in range(10050, 0, -1)]
     assert (await client.get(f"{route}&before=seq1:1&before_prior_id={initial}")).status_code == 400
-    with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
+    with AGENT_DB.write(database, darwin=False, timeout_s=5.0) as conn:
         _ = conn.execute(
             "UPDATE host_prior_chat_messages SET id = printf('%064x', 10051) "
             "WHERE agent = ? AND position = 10050",

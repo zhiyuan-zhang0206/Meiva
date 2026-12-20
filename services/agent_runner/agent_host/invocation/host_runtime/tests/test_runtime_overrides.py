@@ -22,7 +22,7 @@ from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, SubscriptionWindow
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.tests.ids import OTHER_AGENT
-from base.db.sqlite.write import read_transaction
+from base.db.sqlite.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
 from base.host.private_storage import write_private_bytes
 from services.agent_runner.agent_host.invocation.host_runtime.config import read_config
 
@@ -267,7 +267,7 @@ while not Path("release-provider").exists():
             assert json.dumps(letter)[1:-1] in raw_input
             assert "Harness handoff from MMH" in raw_input
             database = request.home / "state" / "runtime-overrides.sqlite3"
-            with read_transaction(database, timeout_s=3) as conn:
+            with RUNTIME_OVERRIDES_DB.read(database, timeout_s=3) as conn:
                 assert conn.execute(
                     "SELECT count(*) FROM host_runtime_overrides WHERE pin LIKE '%Goal: %'"
                 ).fetchone() == (0,)

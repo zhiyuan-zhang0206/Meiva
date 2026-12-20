@@ -6,7 +6,7 @@ import httpx
 from pydantic import JsonValue, TypeAdapter
 
 from base.cluster.authority.peer_contract.tests.ids import AGENT
-from base.db.sqlite.write import read_transaction
+from base.db.sqlite.schemas.turn_activity import USER_SENDS_DB
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     get_when,
@@ -155,7 +155,7 @@ async def test_chat_view_preferences_use_the_current_host_and_survive_restart(
                 )
             await _assert_chat_view_after_restart(local, remote, marked)
 
-    with read_transaction(target / "turn-activity.sqlite3", timeout_s=3) as conn:
+    with USER_SENDS_DB.read(target / "turn-activity.sqlite3", timeout_s=3) as conn:
         assert conn.execute("SELECT agent_id FROM user_sends").fetchall() == [(42,)]
-    with read_transaction(source / "turn-activity.sqlite3", timeout_s=3) as conn:
+    with USER_SENDS_DB.read(source / "turn-activity.sqlite3", timeout_s=3) as conn:
         assert conn.execute("SELECT agent_id FROM user_sends").fetchall() == []

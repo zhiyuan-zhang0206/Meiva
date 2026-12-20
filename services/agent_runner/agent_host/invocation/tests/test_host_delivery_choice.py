@@ -21,7 +21,7 @@ from base.api_contracts.inbox_delivery import InboxDelivery
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
-from base.db.sqlite.write import read_transaction
+from base.db.sqlite.schemas.agent import AGENT_DB
 from base.host.boundary.untyped import object_of
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
@@ -163,7 +163,7 @@ async def _wait_turn(
     writes: HostLocalWrites, inbox_id: int, *, status: ProjectedTurnStatus | None = None
 ):
     for _ in range(500):
-        with read_transaction(
+        with AGENT_DB.read(
             writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
             turn = read_projected_turn_for_inbox(conn, inbox_id)
@@ -175,7 +175,7 @@ async def _wait_turn(
 
 async def _wait_batch(writes: HostLocalWrites, members: tuple[int, ...]) -> None:
     for _ in range(500):
-        with read_transaction(
+        with AGENT_DB.read(
             writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
             if members in read_delivery_batches(conn).values():
@@ -197,7 +197,7 @@ async def test_steer_while_idle_starts_the_turn(tmp_path: Path) -> None:
         only = host.accept("Idle steer", InboxDelivery.STEER)
         turn = await _wait_turn(host.writes, only)
         assert turn.status is ProjectedTurnStatus.COMPLETED
-        with read_transaction(
+        with AGENT_DB.read(
             host.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
             assert read_projected_turn_inputs(conn, turn.turn_key) == (only,)
@@ -218,7 +218,7 @@ async def test_queue_then_steer_batches_both_into_the_running_turn(tmp_path: Pat
         root_turn = await _wait_turn(host.writes, root_id)
         assert turn.turn_key == root_turn.turn_key
         assert turn.status is ProjectedTurnStatus.COMPLETED
-        with read_transaction(
+        with AGENT_DB.read(
             host.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
             assert read_projected_turn_inputs(conn, turn.turn_key) == (root_id, queued, steered)
@@ -242,7 +242,7 @@ async def test_steer_then_queue_keeps_the_queue_for_the_next_turn(tmp_path: Path
         root_turn = await _wait_turn(host.writes, root_id)
         assert steered_turn.turn_key == root_turn.turn_key
         assert queued_turn.turn_key != steered_turn.turn_key
-        with read_transaction(
+        with AGENT_DB.read(
             host.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
             assert read_projected_turn_inputs(conn, steered_turn.turn_key) == (root_id, steered)
@@ -261,7 +261,7 @@ async def test_two_queued_rows_start_one_next_turn_in_order(tmp_path: Path) -> N
         first = host.accept("First queued", InboxDelivery.QUEUE)
         second = host.accept("Second queued", InboxDelivery.QUEUE)
         await asyncio.sleep(0.2)
-        with read_transaction(
+        with AGENT_DB.read(
             host.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
             assert list(read_delivery_batches(conn).values()) == [(root_id,)]
@@ -270,7 +270,7 @@ async def test_two_queued_rows_start_one_next_turn_in_order(tmp_path: Path) -> N
         second_turn = await _wait_turn(host.writes, second)
         root_turn = await _wait_turn(host.writes, root_id)
         assert first_turn.turn_key == second_turn.turn_key != root_turn.turn_key
-        with read_transaction(
+        with AGENT_DB.read(
             host.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
             assert read_projected_turn_inputs(conn, second_turn.turn_key) == (first, second)
@@ -352,7 +352,7 @@ async def test_delivered_turn_updates_host_usage_and_activity(tmp_path: Path) ->
         inbox_id = host.accept("usage fixture")
         turn = await _wait_turn(host.writes, inbox_id)
         assert turn.status is ProjectedTurnStatus.COMPLETED
-        with read_transaction(
+        with AGENT_DB.read(
             host.writes.node.agent_state_dir / str(AGENT) / "agent.db",
             timeout_s=2,
         ) as conn:

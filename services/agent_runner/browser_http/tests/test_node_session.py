@@ -6,7 +6,7 @@ import httpx
 import pytest
 from fastapi import APIRouter, Depends, FastAPI
 
-from base.db.sqlite.write import read_transaction
+from base.db.sqlite.schemas.browser_sessions import BROWSER_SESSIONS_DB
 from base.host.net.auth import new_session_id
 from services.agent_runner.browser_http.session import NodeSessions
 
@@ -130,7 +130,7 @@ async def test_session_expirations_are_durable_at_the_exact_deadline(
         cookie = login.headers["set-cookie"].split(";", 1)[0]
 
     token = cookie.split("=", 1)[1]
-    with read_transaction(db_path, timeout_s=3) as conn:
+    with BROWSER_SESSIONS_DB.read(db_path, timeout_s=3) as conn:
         assert conn.execute("SELECT token_sha256 FROM browser_sessions").fetchone() == (
             sha256(token.encode()).hexdigest(),
         )
@@ -155,7 +155,7 @@ async def test_session_expirations_are_durable_at_the_exact_deadline(
         assert (await browser.get(f"{_AUTH}/check", headers=headers)).json() == {
             "authenticated": False
         }
-    with read_transaction(db_path, timeout_s=3) as conn:
+    with BROWSER_SESSIONS_DB.read(db_path, timeout_s=3) as conn:
         assert conn.execute("SELECT COUNT(*) FROM browser_sessions").fetchone() == (0,)
 
 

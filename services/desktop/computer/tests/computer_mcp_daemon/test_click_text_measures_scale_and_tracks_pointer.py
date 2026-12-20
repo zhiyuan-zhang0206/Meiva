@@ -14,7 +14,7 @@ import pytest
 from base.clock import Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
 from base.clock.tests.manual_timers import ManualTimers
-from base.db.sqlite.write import write_transaction
+from base.db.sqlite.schemas.computer_audit import COMPUTER_AUDIT_DB
 from base.host.permissions_helper.client import PermissionsHelperError
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
@@ -359,7 +359,7 @@ async def test_task_session_emit_failure_warns_but_action_succeeds(
     """A failing session-envelope emit (contract mismatch, FK hiccup) must not
     fail the action nor stay silent — it warns."""
     path = audit_db_path(meiva_home())
-    with write_transaction(path, darwin=False, timeout_s=5.0) as conn:
+    with COMPUTER_AUDIT_DB.write(path, darwin=False, timeout_s=5.0) as conn:
         _ = conn.execute(
             "CREATE TRIGGER reject_session_events BEFORE INSERT ON computer_audit_events "
             "WHEN NEW.event_type LIKE 'computer_session_%' "
@@ -373,7 +373,7 @@ async def test_task_session_emit_failure_warns_but_action_succeeds(
         # the computer_action row still landed (the envelope is auxiliary)
         assert [e["event_type"] for e in audit_log] == ["computer_action"]
     finally:
-        with write_transaction(path, darwin=False, timeout_s=5.0) as conn:
+        with COMPUTER_AUDIT_DB.write(path, darwin=False, timeout_s=5.0) as conn:
             _ = conn.execute("DROP TRIGGER IF EXISTS reject_session_events")
 
 

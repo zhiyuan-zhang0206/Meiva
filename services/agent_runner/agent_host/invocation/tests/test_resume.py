@@ -12,7 +12,7 @@ import pytest
 from base.agents.messages.reply_intent import DISPLAY_TO_USER
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
-from base.db.sqlite.write import read_transaction
+from base.db.sqlite.schemas.agent import AGENT_DB
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
 from services.agent_runner.agent_host.invocation.external.host_projection import (
@@ -232,9 +232,7 @@ def test_verify_startup_session_checks_the_projected_record_identity(
         _ = follow_external_record(conn, source, _SESSION, now=fixed_now(), writer_alive=True)
     entry = _entry(home)
     config = _config(home, entry)
-    with read_transaction(
-        writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
-    ) as conn:
+    with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
         assert read_projected_turn_for_inbox(conn, inbox_id) is not None
         verify_startup_session(conn, entry, config, home=home, user_home=home)
         path.unlink()
@@ -264,9 +262,7 @@ async def test_verify_startup_session_checks_the_external_handoff_anchor(
     )
     entry = _entry(home, harness=Harness.ANTIGRAVITY, handoff=handoff)
     config = _config(home, entry)
-    with read_transaction(
-        writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
-    ) as conn:
+    with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
         verify_startup_session(conn, entry, config, home=home, user_home=home)
         bad = entry.model_copy(
             update={"external_handoff": handoff.model_copy(update={"result_sha256": "0" * 64})}

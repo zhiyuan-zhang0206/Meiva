@@ -127,7 +127,7 @@ def test_frozen_history_is_excluded_but_live_docs_fail(
             {
                 "docs/decisions/x.md": "pkg_old.mod_name\n",
                 "docs/postmortems/y.md": "pkg_old.mod_name\n",
-                "db/schema.sql": "-- pkg_old.mod_name\n",
+                "pkg_new/queries.sql": "-- pkg_old.mod_name\n",
                 "base/packages/docs/notes.py": "# pkg_old.mod_name\n",
             },
         )
@@ -136,7 +136,7 @@ def test_frozen_history_is_excluded_but_live_docs_fail(
     output = capsys.readouterr().out
     assert "docs/decisions/x.md:" not in output
     assert "docs/postmortems/y.md:" not in output
-    assert "db/schema.sql:1: old reference" in output
+    assert "pkg_new/queries.sql:1: old reference" in output
     assert "base/packages/docs/notes.py:1: old reference" in output
 
 

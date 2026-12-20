@@ -17,7 +17,7 @@ from base.clock import Clock
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
-from base.db.sqlite.write import read_transaction
+from base.db.sqlite.schemas.agent import AGENT_DB
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.base_session import SessionBinding, SessionClock
 from base.lm.harness.codex import CodexConfig, JsonRpcError
@@ -104,7 +104,7 @@ async def _wait_turn(
     writes: HostLocalWrites, inbox_id: int, *, status: ProjectedTurnStatus | None = None
 ):
     for _ in range(500):
-        with read_transaction(
+        with AGENT_DB.read(
             writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
             turn = read_projected_turn_for_inbox(conn, inbox_id)
@@ -340,7 +340,7 @@ async def test_codex_delivery_batches_pending_rows(tmp_path: Path) -> None:
         second_turn = await _wait_turn(writes, second)
         assert first_turn.turn_key == second_turn.turn_key
         assert first_turn.status is ProjectedTurnStatus.COMPLETED
-        with read_transaction(
+        with AGENT_DB.read(
             writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
             assert read_projected_turn_inputs(conn, first_turn.turn_key) == (
@@ -423,7 +423,7 @@ async def test_codex_rejected_flush_returns_the_steer_row_to_the_next_turn(
         assert root_turn.status is ProjectedTurnStatus.COMPLETED
         assert steered_turn.status is ProjectedTurnStatus.COMPLETED
         assert root_turn.turn_key != steered_turn.turn_key
-        with read_transaction(
+        with AGENT_DB.read(
             writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
             assert read_projected_turn_inputs(conn, root_turn.turn_key) == (root_id,)
@@ -474,7 +474,7 @@ async def test_antigravity_delivery_batches_pending_rows(tmp_path: Path) -> None
         second_turn = await _wait_turn(writes, second)
         assert first_turn.turn_key == second_turn.turn_key
         assert first_turn.status is ProjectedTurnStatus.COMPLETED
-        with read_transaction(
+        with AGENT_DB.read(
             writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
             assert read_projected_turn_inputs(conn, first_turn.turn_key) == (

@@ -26,7 +26,7 @@ from base.api_contracts.live_chat import AttachedRunStatus
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_host, record_local
-from base.db.sqlite.write import read_transaction
+from base.db.sqlite.schemas.agent import AGENT_DB
 from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import PeerHTTPStatusError
 from base.native_process.loaded_commit import LoadedCommit
@@ -245,7 +245,7 @@ async def test_host_deliver_round_trip_and_idempotency(tmp_path: Path) -> None:
             )
         assert conflict.value.status == 409
 
-    with read_transaction(tmp_path / str(AGENT) / "agent.db", timeout_s=2.0) as conn:
+    with AGENT_DB.read(tmp_path / str(AGENT) / "agent.db", timeout_s=2.0) as conn:
         row = object_of(
             conn.execute(
                 "SELECT principal, content, payload_json, delivery FROM host_inbox WHERE id = ?",
@@ -289,7 +289,7 @@ async def test_host_deliver_stores_the_chosen_delivery_and_rejects_unknown(
             delivery=delivery,
         )
 
-    with read_transaction(tmp_path / str(AGENT) / "agent.db", timeout_s=2.0) as conn:
+    with AGENT_DB.read(tmp_path / str(AGENT) / "agent.db", timeout_s=2.0) as conn:
         row = object_of(
             conn.execute(
                 "SELECT delivery FROM host_inbox WHERE id = ?", (delivered.inbox_id,)

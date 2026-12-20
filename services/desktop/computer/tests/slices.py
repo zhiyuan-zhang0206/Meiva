@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from base.db.sqlite.write import write_transaction
+from base.db.sqlite.schemas.computer_audit import COMPUTER_AUDIT_DB
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.paths import meiva_home
 from services.desktop.computer import ocr as ocr_mod
@@ -86,7 +86,7 @@ class AuditLog:
         return rows
 
     def clear(self) -> None:
-        with write_transaction(self._path, darwin=False, timeout_s=5.0) as conn:
+        with COMPUTER_AUDIT_DB.write(self._path, darwin=False, timeout_s=5.0) as conn:
             _ = conn.execute("DELETE FROM computer_audit_events")
 
     def __iter__(self) -> Iterator[AuditRow]:

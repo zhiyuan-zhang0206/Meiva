@@ -276,7 +276,7 @@ family-modules = [
 
 # single-owner (scripts.rules.owners.decisions): modules that bypass a decision's one owner, per decision.
 [single-owner]
-sqlite-connect-owners = ["base/db/sqlite/write.py"]
+sqlite-connect-owners = ["base/db/sqlite/schema.py"]
 usage-ledger-insert-owners = ["base/db/usage_ledger.py"]
 usage-ledger-reprice-owners = []
 usage-ledger-writer-owners = ["base/lm/usage/__init__.py"]

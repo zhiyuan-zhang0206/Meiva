@@ -25,7 +25,7 @@ from base.cluster.authority.peer_contract.legacy_aliases import (
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_host, record_local
 from base.daemon.http_transport import RouteHandler
-from base.db.sqlite.write import read_transaction
+from base.db.sqlite.schemas.agent import AGENT_DB
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import HostQuiesceReply, PeerErrorReply
@@ -175,7 +175,7 @@ async def test_live_sdk_lease_refuses_writes_after_handoff_and_revokes(
             record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
             assert (await _request(caller, b"send")).endswith("unavailable")
         assert (await _request(caller, b"identity")).endswith("unauthorized")
-    with read_transaction(home / str(AGENT) / "agent.db", timeout_s=3) as conn:
+    with AGENT_DB.read(home / str(AGENT) / "agent.db", timeout_s=3) as conn:
         assert conn.execute("SELECT COUNT(*) FROM agent_message_outbox").fetchone() == (0,)
 
 

@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Keep SQLite DDL in schema modules and version access in the shared primitive."""
+
+from __future__ import annotations
+
+import ast
+import re
+import sys
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(_REPO_ROOT))
+
+from meizel import is_test_path  # noqa: E402
+from meizel.api import lint_common, source_tree, tracked_files  # noqa: E402
+
+_SCHEMA_DIR = "base/db/sqlite/schemas/"
+_PRIMITIVE = "base/db/sqlite/schema.py"
+_SQL_GAP = r"(?:\s|--[^\n]*\n|/\*[\s\S]*?\*/)"
+_DDL = re.compile(
+    rf"(?:^|;){_SQL_GAP}*(?:"
+    rf"CREATE{_SQL_GAP}+(?:(?:TEMP(?:ORARY)?|UNIQUE|VIRTUAL){_SQL_GAP}+)?|"
+    rf"(?:ALTER|DROP){_SQL_GAP}+)"
+    r"(?:TABLE|INDEX|VIEW|TRIGGER)\b",
+    re.IGNORECASE,
+)
+_VERSION_PRAGMA = re.compile(
+    rf"(?:^|;){_SQL_GAP}*PRAGMA{_SQL_GAP}+"
+    rf"(?:[\w\x22\x27\x60\[\]]+{_SQL_GAP}*\.{_SQL_GAP}*)?"
+    r"(?:\x22|\x27|\x60|\[)?user_version\b",
+    re.IGNORECASE,
+)
+
+
+def _violations(source: str, path: str) -> list[tuple[int, str]]:
+    violations: list[tuple[int, str]] = []
+    for node in ast.walk(ast.parse(source, filename=path)):
+        if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+            continue
+        if not path.startswith(_SCHEMA_DIR) and _DDL.search(node.value):
+            violations.append((node.lineno, f"SQLite DDL belongs in {_SCHEMA_DIR}"))
+        if path != _PRIMITIVE and _VERSION_PRAGMA.search(node.value):
+            violations.append((node.lineno, f"SQLite user_version access belongs in {_PRIMITIVE}"))
+    return sorted(violations)
+
+
+def main(argv: list[str], *, repo_root: Path = _REPO_ROOT) -> int:
+    """Check production Python for SQL schema and version statements."""
+    tree = source_tree(repo_root)
+    argv, only = lint_common.split_only(argv)
+    scope = lint_common.changed_scope(tree, only)
+    if argv:
+        paths, missing = lint_common.resolve_targets(tree, argv)
+        if missing:
+            print(f"error: target path(s) not found: {', '.join(missing)}", file=sys.stderr)
+            return 1
+    else:
+        paths = sorted(scope) if scope is not None else tracked_files(repo_root)
+
+    failed = False
+    for path in paths:
+        name = Path(path).name
+        if not path.endswith(".py") or is_test_path(path):
+            continue
+        if name == "conftest.py" or name.startswith("test_") or name.endswith("_test.py"):
+            continue
+        source = lint_common.read_utf8_text(tree, repo_root / path)
+        if source is None:
+            continue
+        for lineno, message in _violations(source, path):
+            print(f"{path}:{lineno}: {message}")
+            failed = True
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -11,7 +11,7 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from base.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
-from base.db.sqlite.write import read_transaction, write_transaction
+from base.db.sqlite.schemas.agent import AGENT_DB
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
@@ -165,7 +165,7 @@ async def _assert_question_scope(client: httpx.AsyncClient, database: Path) -> N
             headers={"Authorization": "Bearer denied"},
         )
     ).status_code == 401
-    with read_transaction(database, timeout_s=3) as conn:
+    with AGENT_DB.read(database, timeout_s=3) as conn:
         outcomes = object_of(
             conn.execute(
                 "SELECT group_concat(resolution, ',') FROM host_questions ORDER BY id"
@@ -344,7 +344,7 @@ def _switch_to_codex(target: Path, host: Path, newest: int) -> None:
     directory = target / ".codex"
     directory.mkdir(exist_ok=True)
     database = target / "state" / "agents" / str(AGENT) / "agent.db"
-    with read_transaction(database, timeout_s=3) as conn:
+    with AGENT_DB.read(database, timeout_s=3) as conn:
         key = object_of(
             conn.execute(
                 "SELECT inbox_operation_id FROM host_inbox WHERE id = ?", (newest,)
@@ -353,7 +353,7 @@ def _switch_to_codex(target: Path, host: Path, newest: int) -> None:
     assert isinstance(key, tuple)
     (operation,) = TypeAdapter(tuple[str]).validate_python(key)
     result = _codex_fixture_head(directory, operation)
-    with write_transaction(database, darwin=False, timeout_s=3) as conn:
+    with AGENT_DB.write(database, darwin=False, timeout_s=3) as conn:
         old = TypeAdapter(tuple[str]).validate_python(
             object_of(
                 conn.execute(

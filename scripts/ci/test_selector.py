@@ -66,7 +66,6 @@ _GLOBAL_FILES = frozenset(
 )
 _GLOBAL_PREFIXES = (
     "tests/fixtures/",  # the suite's global fixture plugins
-    "db/",
     "deploy/",  # operational configuration that tests read by path, not by import
     "commands/",  # slash-command prompt data read at runtime and by tests by path
 )

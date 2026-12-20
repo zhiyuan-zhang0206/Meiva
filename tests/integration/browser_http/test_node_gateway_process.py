@@ -22,7 +22,7 @@ from base.agents.incarnation.host_sdk import HostSDKClient, HostSDKError
 from base.agents.to_user.delivery.timeline_row import record_inbox_timeline_row
 from base.api_contracts.status import LiveHostUsage
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
-from base.db.sqlite.write import read_transaction, write_transaction
+from base.db.sqlite.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     HOST_TOKEN,
@@ -90,7 +90,7 @@ def _seed_existing_user_receipt(home: Path) -> None:
     request = InboundRequest(AGENT, principal, key, "chat", "already committed")
     operation = inbox_operation_id(AGENT, principal, key)
     database = home / "state" / "agents" / str(AGENT) / "agent.db"
-    with write_transaction(database, timeout_s=2, darwin=False) as conn:
+    with AGENT_DB.write(database, timeout_s=2, darwin=False) as conn:
         _ = conn.execute(
             "INSERT INTO host_inbox "
             "(id, inbox_operation_id, principal, kind, content, delivery) "
@@ -567,7 +567,7 @@ async def test_host_shutdown_interrupts_active_turn_and_its_steered_input(
         assert await asyncio.wait_for(host.wait(), timeout=10) == 0
 
     database = home / "state" / "agents" / str(AGENT) / "agent.db"
-    with read_transaction(database, timeout_s=2) as conn:
+    with AGENT_DB.read(database, timeout_s=2) as conn:
         # A stop cancels the running turn (the drain is the user quiesce before a restart, not
         # SIGTERM). The running turn is projected as interrupted; the steered input was not yet
         # consumed by the provider record, so it stays pending in the inbox for redelivery.
@@ -726,7 +726,7 @@ async def _probe_harness_sdk(home: Path, unused_tcp_port_factory: Callable[[], i
             "other",
         }
         database = home / "state" / "agents" / str(OTHER_AGENT) / "agent.db"
-        with read_transaction(database, timeout_s=3) as conn:
+        with AGENT_DB.read(database, timeout_s=3) as conn:
             assert conn.execute(
                 "SELECT principal, operation_key FROM host_inbox_receipts"
             ).fetchall() == [

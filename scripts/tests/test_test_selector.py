@@ -262,7 +262,6 @@ def test_a_registry_test_joins_every_selected_subset(tmp_path: Path) -> None:
         ("pyproject.toml", "global-path:pyproject.toml"),
         ("conftest.py", "global-path:conftest.py"),
         ("tests/fixtures/env.py", "global-path:tests/fixtures/env.py"),
-        ("db/schema.sql", "global-path:db/schema.sql"),
         ("deploy/config.yml", "global-path:deploy/config.yml"),
         ("mystery/thing.py", "unmapped"),
     ],

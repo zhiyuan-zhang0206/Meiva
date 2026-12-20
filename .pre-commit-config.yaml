@@ -348,6 +348,13 @@ repos:
         language: system
         stages: [pre-push, manual]
 
+      - id: lint-sqlite-schema
+        name: lint SQLite schema ownership
+        entry: .venv/bin/python scripts/content_lint/lint_sqlite_schema.py --only
+        language: system
+        stages: [pre-push, manual]
+        types: [python]
+
       # Agent-visible docstring lint — docstrings in meiva/*.py + plugin namespace
       # modules + plugin.py wrap targets are spliced into the LLM system prompt
       # and must be all English with no framework impl-details. Rules and the

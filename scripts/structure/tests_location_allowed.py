@@ -9,7 +9,7 @@ repo-relative POSIX path:
   test checks a ui artifact and so has no package home either.
 - `ALLOWED`: one test file with a category and a one-line reason a reviewer can check.
   `contract`: it reads repository artifacts no package owns (workflows, `pyproject.toml`,
-  `db/schema.sql`, migrations, `ui/`, `schedules/`, `deploy/`, skill scripts, the test harness
+  `ui/`, `schedules/`, `deploy/`, skill scripts, the test harness
   itself) or scans the whole tree. `integration`: it spans units that may not import each other,
   so no package may hold it. An entry whose file is gone, that no longer needs one (it moved under
   `BY_DESIGN`) or that has another category or an empty reason fails the lint.

@@ -17,7 +17,7 @@ from base.clock import SYSTEM_TIMERS
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.daemon.http_transport import start_daemon_http
-from base.db.sqlite.write import read_transaction
+from base.db.sqlite.schemas.agent import AGENT_DB
 from base.host.boundary.untyped import object_of
 from base.host.env.processes import ProcessHomes
 from services.agent_runner.agent_host.invocation.agent_message_delivery import (
@@ -129,7 +129,7 @@ def _message(target: UUID, content: str, created_by: str) -> NewSchedule:
 
 def _inbox(delivery: AgentMessageDelivery, agent: UUID) -> list[tuple[str, str]]:
     database = delivery.writes.node.agent_state_dir / str(agent) / "agent.db"
-    with read_transaction(database, timeout_s=2) as conn:
+    with AGENT_DB.read(database, timeout_s=2) as conn:
         facts = read_inbound_facts(conn, agent, after_id=0, limit=10)
     return [(fact.receipt.principal.value, fact.content) for fact in facts]
 

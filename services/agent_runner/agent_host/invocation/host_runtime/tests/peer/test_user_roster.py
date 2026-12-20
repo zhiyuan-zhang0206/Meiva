@@ -16,7 +16,8 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import AgentRoster, LiveAgentParent, LiveSubagent
 from base.cluster.authority.peer_contract.tests.ids import CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
-from base.db.sqlite.write import write_transaction
+from base.db.sqlite.schemas.agent import AGENT_DB
+from base.db.sqlite.schemas.host import HOST_DB
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.peer.user_activity import (
@@ -250,8 +251,9 @@ async def test_route_and_roster_read_committed_snapshots_while_writers_hold_lock
     )
     with ExitStack() as locks:
         _ = locks.enter_context(node.commit_gate)
-        for database in (node.host_db, node.agent_state_dir / str(agent) / "agent.db"):
-            _ = locks.enter_context(write_transaction(database, timeout_s=0, darwin=False))
+        _ = locks.enter_context(HOST_DB.write(node.host_db, timeout_s=0, darwin=False))
+        agent_db = node.agent_state_dir / str(agent) / "agent.db"
+        _ = locks.enter_context(AGENT_DB.write(agent_db, timeout_s=0, darwin=False))
         async with asyncio.timeout(1):
             placement = await asyncio.to_thread(writes.read_route_snapshot, agent)
             status, body, _ = await relay.live_roster(b"{}")
@@ -289,7 +291,7 @@ async def test_user_activity_caches_unchanged_worker_snapshots(tmp_path: Path) -
     finally:
         child_db.chmod(0o600)
 
-    with write_transaction(child_db, timeout_s=1, darwin=False) as conn:
+    with AGENT_DB.write(child_db, timeout_s=1, darwin=False) as conn:
         _ = conn.execute("PRAGMA user_version = 7")
     child_db.chmod(0)
     try:

@@ -11,7 +11,6 @@ from base.cluster.authority.peer_contract.authority_store import AgentAuthorityS
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.db.sqlite.schemas.agent import AGENT_DB
 from base.db.sqlite.schemas.host import HOST_DB
-from base.db.sqlite.write import write_transaction
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     HOST_TOKEN,
@@ -188,7 +187,7 @@ async def test_archived_agent_history_is_unavailable_with_a_malformed_row(
     home = tmp_path.resolve()
     host_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     database = seed_publications(home)
-    with write_transaction(database, darwin=False, timeout_s=3) as conn:
+    with AGENT_DB.write(database, darwin=False, timeout_s=3) as conn:
         _ = conn.execute("UPDATE agent_publications SET created_at = 'not-a-date' WHERE id = 12000")
     config = configure_node(home, host_port, activate=False)
     history = f"{_AGENT_ROUTE}/history"

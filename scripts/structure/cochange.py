@@ -75,7 +75,6 @@ _GENERATED_EXCLUDE = (
     "uv.lock",
     "pnpm-lock.yaml",
     "*/pnpm-lock.yaml",
-    "db/schema.sql",
 )
 # Declared cross-process contract boundaries: a pair of path prefixes whose
 # co-change is carried by codegen, not a leaked decision. See the module

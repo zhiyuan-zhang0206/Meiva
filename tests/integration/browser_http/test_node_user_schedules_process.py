@@ -9,7 +9,7 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from base.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
-from base.db.sqlite.write import write_transaction
+from base.db.sqlite.schemas.agent import AGENT_DB
 from services.agent_runner.agent_host.invocation.host_schedules.plan import ScheduleTrigger
 from services.agent_runner.agent_host.invocation.host_schedules.store import (
     NewSchedule,
@@ -39,7 +39,7 @@ def _seed_rows(database: Path, *, alias: int, machine: str = "mini") -> None:
     # An enabled `at` schedule, a stopped one and a fired one (an `at` stops after it fires).
     definitions: tuple[tuple[int, bool], ...] = ((17, True), (18, False), (20, False))
     trigger = ScheduleTrigger(kind="at", timezone="UTC", run_at=_DUE)
-    with write_transaction(database, darwin=False, timeout_s=3) as conn:
+    with AGENT_DB.write(database, darwin=False, timeout_s=3) as conn:
         for schedule_id, enabled in definitions:
             _ = insert_schedule(
                 conn,

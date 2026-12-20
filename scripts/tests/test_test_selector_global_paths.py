@@ -62,7 +62,6 @@ def _repo(root: Path) -> Path:
     _write(root, "deploy/fleet/config.yml", "key: value\n")
     _write(root, "commands/review.md", "prompt\n")
     _write(root, "tests/fixtures/README.md", "notes\n")
-    _write(root, "db/schema.sql", "select 1;\n")
     _git(root, "init", "-q")
     _git(root, "add", ".")
     _git(root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "base")
@@ -79,8 +78,7 @@ def test_prose_under_a_global_prefix_is_not_global(tmp_path: Path) -> None:
 
     for path in ("deploy/fleet/README.md", "commands/review.md", "tests/fixtures/README.md"):
         assert test_selector.classify_path(path, checkout) is PathClass.TREE_SCAN_ONLY, path
-    for path in ("deploy/fleet/config.yml", "db/schema.sql"):
-        assert test_selector.classify_path(path, checkout) is PathClass.GLOBAL, path
+    assert test_selector.classify_path("deploy/fleet/config.yml", checkout) is PathClass.GLOBAL
 
 
 def test_prose_under_a_global_prefix_runs_its_readers_and_the_tree_scan_tests(

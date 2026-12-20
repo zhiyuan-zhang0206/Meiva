@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import sqlite3
 import stat
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 
 from base.db.sqlite.schema import SchemaVersionError, SqliteSchema, ensure_database
-from base.db.sqlite.write import read_transaction
 
 _DDL = """
 CREATE TABLE items (
@@ -37,7 +37,7 @@ def test_ensure_installs_exact_schema_and_private_modes(tmp_path: Path) -> None:
     ensure_database(database, _SCHEMA, darwin=False, timeout_s=0)
 
     assert _mode(database) == 0o600
-    with read_transaction(database, timeout_s=0) as conn:
+    with _SCHEMA.read(database, timeout_s=0) as conn:
         assert conn.execute("PRAGMA user_version").fetchone() == (1,)
         assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert conn.execute(
@@ -140,7 +140,7 @@ def test_install_rolls_back_when_a_statement_fails(tmp_path: Path) -> None:
     with pytest.raises(sqlite3.OperationalError):
         broken.ensure(database, darwin=False, timeout_s=0)
 
-    with read_transaction(database, timeout_s=0) as conn:
+    with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as conn:
         assert conn.execute("PRAGMA user_version").fetchone() == (0,)
         assert conn.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone() is None
 

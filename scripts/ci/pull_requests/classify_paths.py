@@ -12,7 +12,7 @@ from base.toolchain.git.repo_change import classify_change
 _HIGH_RISK_PATHS = {
     "shared schema and fixtures": (
         "base/api_contracts/",
-        "db/",
+        "base/db/sqlite/",
         "tests/fixtures/",
         "ui/web/src/app/live-conversation/fixtures/",
         "ui/web/src/components/content/fixtures/",

@@ -11,11 +11,10 @@ from base.cluster.authority.peer_contract.authority_store import AgentAuthorityS
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.db.sqlite.schemas.agent import AGENT_DB
-from base.db.sqlite.write import write_transaction
 
 
 def _write(path: Path):
-    return write_transaction(path, darwin=False, timeout_s=0)
+    return AGENT_DB.write(path, darwin=False, timeout_s=0)
 
 
 def test_agent_authority_binds_one_database_to_cluster_and_agent(tmp_path: Path) -> None:

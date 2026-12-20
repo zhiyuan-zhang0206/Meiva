@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 from collections.abc import Callable, Generator
-from contextlib import contextmanager, suppress
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Connection, complete_statement
 
-from base.db.sqlite.write import read_transaction, write_transaction
+from base.db.sqlite.write import (
+    WriteConnectionRejectedError,
+    required_pragmas,
+    verify_sqlite_version,
+    verify_write_connection,
+)
 from base.host.boundary.untyped import object_of
 
 
@@ -37,7 +43,7 @@ class SqliteSchema:
 
     @contextmanager
     def read(self, database: Path, *, timeout_s: float) -> Generator[Connection]:
-        with read_transaction(database, timeout_s=timeout_s) as conn:
+        with _read_transaction(database, timeout_s=timeout_s) as conn:
             _verify_version(conn, database, self)
             yield conn
 
@@ -45,9 +51,9 @@ class SqliteSchema:
     def write(self, database: Path, *, darwin: bool, timeout_s: float) -> Generator[Connection]:
         if not database.exists():
             raise FileNotFoundError(f"SQLite database does not exist: {database}")
-        with read_transaction(database, timeout_s=timeout_s) as conn:
+        with _read_transaction(database, timeout_s=timeout_s) as conn:
             _verify_version(conn, database, self)
-        with write_transaction(database, darwin=darwin, timeout_s=timeout_s) as conn:
+        with _write_transaction(database, darwin=darwin, timeout_s=timeout_s) as conn:
             _verify_version(conn, database, self)
             yield conn
 
@@ -62,12 +68,12 @@ def ensure_database(
 ) -> None:
     """Verify or install the schema and initialize required rows in the same transaction."""
     if database.exists():
-        with read_transaction(database, timeout_s=timeout_s) as conn:
+        with _read_transaction(database, timeout_s=timeout_s) as conn:
             _ = _needs_install(conn, database, schema)
         _repair_private_mode(database)
     else:
         _repair_private_mode(database)
-    with write_transaction(database, darwin=darwin, timeout_s=timeout_s) as conn:
+    with _write_transaction(database, darwin=darwin, timeout_s=timeout_s) as conn:
         if _needs_install(conn, database, schema):
             for statement in _ddl_statements(schema.ddl):
                 _ = conn.execute(statement)
@@ -136,3 +142,45 @@ def _repair_private_mode(database: Path) -> None:
     for suffix in ("-wal", "-shm"):
         with suppress(OSError):
             Path(f"{database}{suffix}").chmod(0o600)
+
+
+@contextmanager
+def _write_connection(
+    database: Path, *, darwin: bool, timeout_s: float
+) -> Generator[sqlite3.Connection]:
+    verify_sqlite_version(sqlite3.sqlite_version_info)
+    uri = f"{database.absolute().as_uri()}?mode=rw"
+    with closing(sqlite3.connect(uri, uri=True, timeout=timeout_s, autocommit=True)) as conn:
+        readback: dict[str, object] = {}
+        for name, wanted in required_pragmas(darwin=darwin).items():
+            _ = conn.execute(f"PRAGMA {name}={wanted}")
+            match object_of(conn.execute(f"PRAGMA {name}").fetchone):
+                case (str() | int() as value,):
+                    readback[name] = value
+                case _:
+                    raise WriteConnectionRejectedError(
+                        f"PRAGMA {name} returned an invalid readback"
+                    )
+        verify_write_connection(readback, darwin=darwin)
+        yield conn
+
+
+@contextmanager
+def _write_transaction(
+    database: Path, *, darwin: bool, timeout_s: float
+) -> Generator[sqlite3.Connection]:
+    with _write_connection(database, darwin=darwin, timeout_s=timeout_s) as conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        yield conn
+        _ = conn.execute("COMMIT")
+
+
+@contextmanager
+def _read_transaction(database: Path, *, timeout_s: float) -> Generator[sqlite3.Connection]:
+    verify_sqlite_version(sqlite3.sqlite_version_info)
+    uri = f"{database.absolute().as_uri()}?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True, timeout=timeout_s, autocommit=True)) as conn:
+        _ = conn.execute("PRAGMA query_only=ON")
+        _ = conn.execute("BEGIN")
+        yield conn
+        _ = conn.execute("COMMIT")

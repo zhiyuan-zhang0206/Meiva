@@ -28,7 +28,7 @@ from base.api_contracts.inbox_delivery import InboxDelivery
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_host, record_local
 from base.daemon.http_transport import start_daemon_http
-from base.db.sqlite.write import read_transaction, write_transaction
+from base.db.sqlite.schemas.agent import AGENT_DB
 from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import NOT_HOME_STATUS, PeerHTTPStatusError, PeerNotHomeReply
 from services.agent_runner.agent_host.invocation.agent_message_delivery import (
@@ -126,7 +126,7 @@ def _restart(delivery: AgentMessageDelivery) -> AgentMessageDelivery:
 
 
 def _facts(delivery: AgentMessageDelivery, agent: UUID = AGENT) -> list[HostInboundFact]:
-    with read_transaction(_database(delivery, agent), timeout_s=2) as conn:
+    with AGENT_DB.read(_database(delivery, agent), timeout_s=2) as conn:
         return read_inbound_facts(conn, agent, after_id=0, limit=10)
 
 
@@ -179,7 +179,7 @@ async def test_empty_outbox_scan_leaves_the_outbox_empty(tmp_path: Path) -> None
         pytest.fail("an empty outbox cannot send")
 
     assert await source.dispatch_pending(OTHER_AGENT, unexpected) == 0
-    with read_transaction(_database(source, OTHER_AGENT), timeout_s=2) as conn:
+    with AGENT_DB.read(_database(source, OTHER_AGENT), timeout_s=2) as conn:
         assert conn.execute("SELECT COUNT(*) FROM agent_message_outbox").fetchone() == (0,)
 
 
@@ -304,7 +304,7 @@ async def test_omitted_and_explicit_steer_retry_the_same_outbox_entry(
     assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "hello", delivery=stored).receipt is None
     source = _restart(source)
     assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "hello", delivery=retry).receipt is None
-    with read_transaction(_database(source, OTHER_AGENT), timeout_s=2) as conn:
+    with AGENT_DB.read(_database(source, OTHER_AGENT), timeout_s=2) as conn:
         raw = object_of(
             conn.execute(
                 "SELECT delivery FROM agent_message_outbox WHERE operation_key = ?",
@@ -382,7 +382,7 @@ async def test_moved_agent_accept_returns_not_home(tmp_path: Path, action: str) 
 async def test_failed_recipient_transaction_keeps_outbox_pending(tmp_path: Path) -> None:
     source, target, _ = _pair(tmp_path)
     assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "rollback").receipt is None
-    with write_transaction(_database(target, AGENT), darwin=False, timeout_s=2) as conn:
+    with AGENT_DB.write(_database(target, AGENT), darwin=False, timeout_s=2) as conn:
         _ = conn.execute("""
             CREATE TRIGGER fail_receipt BEFORE INSERT ON host_inbox_receipts BEGIN
                 SELECT RAISE(ABORT, 'injected receipt failure');
@@ -396,7 +396,7 @@ async def test_failed_recipient_transaction_keeps_outbox_pending(tmp_path: Path)
         assert await source.dispatch_pending(OTHER_AGENT, exchange) == 0
         assert _facts(target) == []
         assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "rollback").receipt is None
-        with write_transaction(_database(target, AGENT), darwin=False, timeout_s=2) as conn:
+        with AGENT_DB.write(_database(target, AGENT), darwin=False, timeout_s=2) as conn:
             _ = conn.execute("DROP TRIGGER fail_receipt")
         assert await source.dispatch_pending(OTHER_AGENT, exchange) == 1
 

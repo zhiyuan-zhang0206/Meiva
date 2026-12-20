@@ -20,7 +20,7 @@ from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
-from base.db.sqlite.write import read_transaction
+from base.db.sqlite.schemas.agent import AGENT_DB
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
 from services.agent_runner.agent_host.invocation.external.host_projection import (
@@ -217,9 +217,7 @@ async def test_startup_projects_a_closed_delivered_turn_and_does_not_redeliver(
 
     # Recover after a new host starts: no running worker yet.
     await _recover(writes, config)
-    with read_transaction(
-        writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
-    ) as conn:
+    with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
         turn = read_projected_turn_for_inbox(conn, inbox_id)
     assert turn is not None and turn.status is ProjectedTurnStatus.COMPLETED
     assert turn.result.session_id == _SESSION
@@ -244,9 +242,7 @@ async def test_startup_projects_consumed_open_input_as_interrupted(
     _write_turn(_record_path(config), key, "Crashed mid-turn", closed=False)
 
     await _recover(writes, config)
-    with read_transaction(
-        writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
-    ) as conn:
+    with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
         turn = read_projected_turn_for_inbox(conn, inbox_id)
     assert turn is not None
     assert turn.status is ProjectedTurnStatus.INTERRUPTED

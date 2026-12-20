@@ -17,7 +17,6 @@ from base.cluster.authority.tests.hosting_fixture import record_hosts
 from base.db.sqlite.schema import ensure_database
 from base.db.sqlite.schemas.agent import AGENT_DB
 from base.db.sqlite.schemas.host import HOST_DB
-from base.db.sqlite.write import write_transaction
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
 )
@@ -97,7 +96,7 @@ def test_large_roster_reads_committed_placements_while_writers_hold_sqlite_locks
     candidates = [_agent(index) for index in range(_ROSTER_SIZE + 3)]
     with (
         HOST_DB.write(writes.node.host_db, darwin=False, timeout_s=0),
-        write_transaction(home / str(candidates[0]) / "agent.db", darwin=False, timeout_s=0),
+        AGENT_DB.write(home / str(candidates[0]) / "agent.db", darwin=False, timeout_s=0),
     ):
         roster = list(writes.read_roster_placements(candidates))
     assert [placement.agent for placement in roster] == candidates[:_ROSTER_SIZE]
@@ -391,7 +390,7 @@ def test_a_cached_roster_opens_only_the_agent_databases_that_changed(tmp_path: P
     opened.clear()
     assert read() == first
     assert opened == []
-    with write_transaction(home / str(agents[1]) / "agent.db", darwin=False, timeout_s=0) as conn:
+    with AGENT_DB.write(home / str(agents[1]) / "agent.db", darwin=False, timeout_s=0) as conn:
         _ = conn.execute("CREATE TABLE roster_probe (x INTEGER)")
     assert read() == first
     assert opened == [agents[1]]
