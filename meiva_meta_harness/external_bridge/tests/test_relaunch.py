@@ -52,6 +52,7 @@ def test_installed_bridge_unit_uses_an_independent_python_and_state_dir(tmp_path
         home_dir=tmp_path,
         python_executable=python,
         darwin=True,
+        uid=501,
     )
     agent = "0190a000-0000-7000-8000-000000000001"
     bearer, pairing, state = (tmp_path / name for name in ("bearer", "pairing", "sender"))

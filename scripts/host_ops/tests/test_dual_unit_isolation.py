@@ -88,6 +88,7 @@ from base.api_contracts.harness.arp import jsonl
 from base.host.env.harness.owned_session import OwnedSession
 from base.lm.harness.antigravity import rpc
 from base.lm.harness.claude import session as claude
+from base.lm.harness.codex import daemon_transport, desktop
 from base.lm.harness.codex import session as codex
 import sys
 distributions = {entry.metadata['Name'].lower() for entry in installed()}

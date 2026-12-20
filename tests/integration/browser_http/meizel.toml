@@ -15,3 +15,4 @@
 
 "test_node_file_transfer.py" = ["node_fixture.py", "node_user_fixture.py", "test_node_user_relay_process.py"]
 "test_node_message_files_process.py" = ["node_fixture.py", "node_user_fixture.py", "test_node_user_relay_process.py"]
+"test_codex_desktop_bridge.py" = ["codex_bridge_fixture.py"]

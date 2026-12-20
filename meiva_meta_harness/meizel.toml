@@ -1,4 +1,4 @@
-exports = ["agent_host", "browser_http", "cli", "cluster", "deploy_tools", "derived", "desktop", "domain", "entrypoints", "fleet", "host", "host_deploy", "operations", "pty_sessions", "storage"]
+exports = ["agent_host", "browser_http", "cli", "cluster", "deploy_tools", "derived", "desktop", "domain", "entrypoints", "external_bridge", "fleet", "host", "host_deploy", "operations", "pty_sessions", "storage"]
 
 [uses]
 "agent_host" = ["browser_http", "cluster", "desktop", "domain", "host", "host_deploy", "storage"]

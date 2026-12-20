@@ -25,6 +25,7 @@ from base.lm.harness.antigravity.rpc import (
     wait_for_antigravity_server,
 )
 from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
+from meiva_meta_harness.external_bridge.codex_cli import CodexEndpoint, run_codex
 from meiva_meta_harness.external_bridge.core.antigravity_record import AntigravityRecord
 from meiva_meta_harness.external_bridge.core.antigravity_session import AntigravitySession
 from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender, sender_lock
@@ -41,29 +42,39 @@ class BridgeCliContext:
     home_dir: Path
     python_executable: Path
     darwin: bool
+    uid: int
 
 
-class _ParsedBridgeArgs(BaseModel):
+class _BridgeArgs(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     bridge_url: str
     token_file: Path
     agent_uuid: str
-    ls_address: str | None = None
     binding_id: str
     generation: int
     pairing_file: Path
+    state_dir: Path
+
+
+class _ParsedBridgeArgs(_BridgeArgs):
     session_id: str
     transcript_path: Path | None = None
-    state_dir: Path
+    ls_address: str | None = None
     csrf_token: str | None = None
     install_launchd: str | None = None
 
 
-def build_parser() -> argparse.ArgumentParser:
+class _DesktopArgs(_BridgeArgs):
+    thread_id: str
+    daemon_socket: Path
+
+
+def build_parser(*, desktop: bool = False) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="python -m meiva_meta_harness.external_bridge",
-        description="Connect one selected Antigravity session to its Meiva Host.",
+        prog="python -m meiva_meta_harness.external_bridge" + (" codex-desktop" if desktop else ""),
+        description="Connect one selected external session to its Meiva Host.",
+        epilog=None if desktop else "Use codex-desktop --help for the Codex Desktop mode.",
     )
     _ = parser.add_argument(
         "--bridge-url", required=True, help="Meiva Host /bridge/v1 endpoint URL."
@@ -72,22 +83,22 @@ def build_parser() -> argparse.ArgumentParser:
         "--token-file", type=Path, required=True, help="File containing the isolated daemon bearer."
     )
     _ = parser.add_argument("--agent-uuid", required=True)
-    _ = parser.add_argument(
-        "--session-id",
-        required=True,
-        help="Local runtime conversation/session identifier.",
-    )
-    _ = parser.add_argument("--transcript-path", type=Path, help="Override transcript file path.")
     _ = parser.add_argument("--state-dir", type=Path, required=True, help="Bridge state directory.")
+    _ = parser.add_argument("--binding-id", required=True, help="Current claimed binding ID.")
+    _ = parser.add_argument("--generation", type=int, required=True)
+    _ = parser.add_argument("--pairing-file", type=Path, required=True)
+    if desktop:
+        _ = parser.add_argument(
+            "--thread-id", required=True, help="Explicitly claimed Codex thread."
+        )
+        _ = parser.add_argument("--daemon-socket", type=Path, required=True)
+        return parser
+    _ = parser.add_argument("--session-id", required=True, help="Local Cascade identifier.")
+    _ = parser.add_argument("--transcript-path", type=Path, help="Override transcript file path.")
     _ = parser.add_argument(
         "--ls-address", help="Override automatic endpoint discovery (host:port)."
     )
     _ = parser.add_argument("--csrf-token", help="Provider local RPC CSRF token.")
-    _ = parser.add_argument(
-        "--binding-id", required=True, help="Current binding ID for an ordinary attached home."
-    )
-    _ = parser.add_argument("--generation", type=int, required=True)
-    _ = parser.add_argument("--pairing-file", type=Path, required=True)
     _ = parser.add_argument(
         "--install-launchd",
         metavar="SUFFIX",
@@ -143,24 +154,43 @@ async def _app_server(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> Antigra
     return server
 
 
-def _binding(args: _ParsedBridgeArgs) -> BridgeBinding:
+def _binding(args: _BridgeArgs, provider: Harness, session: str) -> BridgeBinding:
     return BridgeBinding(
         agent_uuid=UUID(args.agent_uuid),
         binding_id=args.binding_id,
         generation=args.generation,
-        provider=Harness.ANTIGRAVITY.value,
-        native_session_id=args.session_id,
+        provider=provider.value,
+        native_session_id=session,
     )
 
 
+def _pairing(path: Path) -> str:
+    pairing = path.read_text(encoding="utf-8").strip()
+    if not pairing:
+        raise ValueError("Pairing capability file is empty")
+    return pairing
+
+
+async def _run_desktop(args: _DesktopArgs, ctx: BridgeCliContext) -> None:
+    binding = _binding(args, Harness.CODEX, args.thread_id)
+    endpoint = CodexEndpoint(args.daemon_socket, ctx.uid, ctx.darwin)
+    async with httpx.AsyncClient(trust_env=False) as http:
+        bridge = BridgeClient(
+            args.bridge_url,
+            binding,
+            make_token_provider(args.token_file),
+            _pairing(args.pairing_file),
+            http,
+        )
+        await run_codex(bridge, endpoint, args.state_dir)
+
+
 async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
-    binding = _binding(args)
+    binding = _binding(args, Harness.ANTIGRAVITY, args.session_id)
     record = _resolve_transcript_path(args, ctx).resolve(strict=True)
     if record.name != "transcript_full.jsonl" or record.parents[2].name != args.session_id:
         raise ValueError("The full record must belong to the selected Cascade")
-    pairing = args.pairing_file.read_text(encoding="utf-8").strip()
-    if not pairing:
-        raise ValueError("Pairing capability file is empty")
+    pairing = _pairing(args.pairing_file)
     args.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     state_path = args.state_dir / f"{binding.binding_id}.{binding.generation}.db"
     with sender_lock(record.with_name(".meiva-attached-sender.lock")):
@@ -181,7 +211,7 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
 
 
 def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext, suffix: str) -> Path:
-    binding = _binding(args)
+    binding = _binding(args, Harness.ANTIGRAVITY, args.session_id)
     if args.ls_address is not None or args.csrf_token is not None:
         raise ValueError("The installed LaunchAgent uses automatic endpoint discovery")
     if _LABEL_SUFFIX.fullmatch(suffix) is None or ".." in suffix:
@@ -235,6 +265,10 @@ def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext, suffix: str
 
 
 def run_cli(argv: Sequence[str], *, ctx: BridgeCliContext) -> int:
+    if argv and argv[0] == "codex-desktop":
+        desktop = build_parser(desktop=True).parse_args(list(argv[1:]))
+        asyncio.run(_run_desktop(_DesktopArgs.model_validate(vars(desktop)), ctx))
+        return 0
     ns = build_parser().parse_args(list(argv))
     args = _ParsedBridgeArgs.model_validate(vars(ns))
     if args.install_launchd is not None:

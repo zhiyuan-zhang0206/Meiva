@@ -21,6 +21,7 @@ def main() -> int:
         home_dir=user_home(),
         python_executable=Path(platform.executable),
         darwin=platform.system == "darwin",
+        uid=os.geteuid(),
     )
     return run_cli(sys.argv[1:], ctx=ctx)
 

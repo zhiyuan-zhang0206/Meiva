@@ -2,7 +2,8 @@ exports = ["cli.py", "core"]
 
 [uses]
 "__main__.py" = ["cli.py"]
-"cli.py" = ["core"]
+"cli.py" = ["codex_cli.py", "core"]
+"codex_cli.py" = ["core"]
 "tests" = ["cli.py", "core"]
 "tests/test_relaunch.py" = ["cli.py"]
 

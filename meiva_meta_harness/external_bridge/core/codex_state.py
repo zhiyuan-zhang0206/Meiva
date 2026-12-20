@@ -1,0 +1,157 @@
+"""Atomically stage Codex projections, native input evidence and delivery events."""
+
+from collections.abc import Generator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from sqlite3 import Connection
+from typing import ClassVar, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+
+from base.api_contracts.external_bridge.wire import (
+    BridgeArp,
+    BridgeBinding,
+    BridgePayload,
+    BridgeProjection,
+)
+from base.api_contracts.harness.arp.events import AckSignal, InputInContext, InputReceived
+from base.db.sqlite.schema import SqliteSchema
+from base.host.boundary.untyped import object_of
+from meiva_meta_harness.storage.schemas.bridge import CODEX_BRIDGE_DB
+
+from .state import BridgeState, Checkpoint
+
+type Origin = Literal["bridge", "native", "unknown"]
+
+
+class TurnView(BaseModel):
+    model_config = ConfigDict(strict=True)
+    origin: Origin | None = None
+    completed: bool = False
+    items: dict[str, BridgeProjection] = Field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class NativeInput:
+    operation: str
+    key: str
+    expected: str | None
+    admitted: str | None
+    context_item: str | None
+    rejected: bool
+
+
+_INPUT_ROW = TypeAdapter(tuple[str, str, str | None, str | None, str | None, Literal[0, 1]])
+
+
+def _input(row: object) -> NativeInput | None:
+    if row is None:
+        return None
+    op, key, expected, admitted, item, rejected = _INPUT_ROW.validate_python(row, strict=True)
+    return NativeInput(op, key, expected, admitted, item, rejected=bool(rejected))
+
+
+_BY_KEY = (
+    "SELECT operation_id, native_key, expected_turn, admitted_turn, context_item, rejected "
+    "FROM codex_inputs WHERE native_key = ?"
+)
+_BY_OPERATION = (
+    "SELECT operation_id, native_key, expected_turn, admitted_turn, context_item, rejected "
+    "FROM codex_inputs WHERE operation_id = ?"
+)
+
+
+@dataclass(slots=True)
+class CodexEdit:
+    conn: Connection
+    point: Checkpoint
+    generation: int
+    payloads: list[BridgePayload] = field(default_factory=list)
+
+    def turn(self, turn_id: str) -> TurnView:
+        row = object_of(
+            self.conn.execute(
+                "SELECT projection FROM codex_turns WHERE turn_id = ?", (turn_id,)
+            ).fetchone
+        )
+        match row:
+            case (str() as data,):
+                return TurnView.model_validate_json(data)
+            case None:
+                return TurnView()
+            case _:
+                raise ValueError("Malformed Codex Bridge turn state")
+
+    def put_turn(self, turn_id: str, view: TurnView) -> None:
+        _ = self.conn.execute(
+            "INSERT INTO codex_turns VALUES (?, ?) "
+            "ON CONFLICT(turn_id) DO UPDATE SET projection = excluded.projection",
+            (turn_id, view.model_dump_json()),
+        )
+
+    def for_key(self, key: str) -> NativeInput | None:
+        return _input(object_of(self.conn.execute(_BY_KEY, (key,)).fetchone))
+
+    def receive(self, native: NativeInput, turn_id: str) -> None:
+        if native.admitted is not None:
+            if native.admitted != turn_id:
+                raise ValueError("Codex input admission changed provider turn")
+            return
+        _ = self.conn.execute(
+            "UPDATE codex_inputs SET admitted_turn = ? WHERE native_key = ?",
+            (turn_id, native.key),
+        )
+        self.payloads.append(
+            BridgeArp(event=InputReceived(native.operation, AckSignal.STRONG, self.generation))
+        )
+
+    def in_context(self, native: NativeInput, turn_id: str, item_id: str) -> None:
+        if native.context_item is not None:
+            if native.context_item != item_id:
+                raise ValueError("Codex input key appeared on multiple items")
+            return
+        self.receive(native, turn_id)
+        _ = self.conn.execute(
+            "UPDATE codex_inputs SET context_item = ? WHERE native_key = ?", (item_id, native.key)
+        )
+        self.payloads.append(
+            BridgeArp(event=InputInContext(native.operation, turn_id, self.generation))
+        )
+
+
+class CodexState(BridgeState):
+    __slots__ = ()
+    schema: ClassVar[SqliteSchema] = CODEX_BRIDGE_DB
+
+    @contextmanager
+    def edit(self) -> Generator[CodexEdit]:
+        point = self.checkpoint()
+        with self._write() as conn:
+            edit = CodexEdit(conn, point, self.binding.generation)
+            yield edit
+            if edit.payloads or edit.point != point:
+                self._stage(conn, edit.point, edit.payloads)
+
+    def native_input(self, operation: str) -> NativeInput | None:
+        with self._read() as conn:
+            return _input(object_of(conn.execute(_BY_OPERATION, (operation,)).fetchone))
+
+    def record(self, operation: str, key: str, expected: str | None) -> NativeInput:
+        with self._write() as conn:
+            _ = conn.execute(
+                "INSERT INTO codex_inputs (operation_id, native_key, expected_turn) VALUES (?, ?, ?)",
+                (operation, key, expected),
+            )
+        return NativeInput(operation, key, expected, None, None, rejected=False)
+
+    def reject(self, operation: str) -> None:
+        with self._write() as conn:
+            _ = conn.execute(
+                "UPDATE codex_inputs SET rejected = 1 WHERE operation_id = ?", (operation,)
+            )
+
+
+def open_codex_state(path: Path, binding: BridgeBinding, *, darwin: bool) -> CodexState:
+    CODEX_BRIDGE_DB.ensure(path, darwin=darwin, timeout_s=2)
+    return CodexState(path, binding, darwin)

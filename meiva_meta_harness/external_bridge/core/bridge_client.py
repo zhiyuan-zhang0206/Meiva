@@ -11,6 +11,7 @@ from base.api_contracts.external_bridge.wire import (
     BRIDGE_EVENTS,
     BRIDGE_HINTS,
     BRIDGE_PULL,
+    MAX_BRIDGE_BATCH,
     PAIRING_HEADER,
     AdmissionReceipt,
     BridgeAck,
@@ -24,6 +25,7 @@ from base.api_contracts.external_bridge.wire import (
     BridgePull,
     BridgeWatermark,
 )
+from base.host.boundary.untyped import object_of
 
 
 class EventConflictError(RuntimeError):
@@ -64,15 +66,15 @@ class BridgeClient:
         }
 
     def _scope(self) -> dict[str, object]:
-        return self.binding.model_dump()
+        return self.binding.model_dump(include=set(BridgeBinding.model_fields))
 
     async def _post(self, path: str, body: BridgeBinding) -> httpx.Response:
         return await self.http.post(
             self._url(path), headers=self._headers(), content=body.model_dump_json(), timeout=15
         )
 
-    async def pull(self, cursor: int) -> BridgePage:
-        query = BridgePull.model_validate({**self._scope(), "cursor": cursor})
+    async def pull(self, cursor: int, *, limit: int = MAX_BRIDGE_BATCH) -> BridgePage:
+        query = BridgePull.model_validate({**self._scope(), "cursor": cursor, "limit": limit})
         response = await self._post(BRIDGE_PULL, query)
         _ = response.raise_for_status()
         return BridgePage.model_validate_json(response.content)
@@ -93,9 +95,13 @@ class BridgeClient:
         query = BridgeEvents.model_validate({**self._scope(), "events": events})
         response = await self._post(BRIDGE_EVENTS, query)
         if response.status_code == 409:
-            conflict = BridgeWatermark.model_validate_json(response.content, extra="ignore")
-            if events[0].seq != conflict.watermark + 1:
-                raise EventConflictError(conflict.watermark)
+            conflict = object_of(response.json)
+            match conflict:
+                case {"code": "event_gap" | "event_conflict", "watermark": int() as watermark}:
+                    if events[0].seq != watermark + 1:
+                        raise EventConflictError(watermark)
+                case _:
+                    pass
         _ = response.raise_for_status()
         return BridgeWatermark.model_validate_json(response.content).watermark
 

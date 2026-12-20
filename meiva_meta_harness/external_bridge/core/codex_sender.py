@@ -1,0 +1,177 @@
+"""Deliver claimed Meiva Inbox rows to one live Codex Desktop thread."""
+
+import asyncio
+import logging
+from collections.abc import Callable
+from contextlib import aclosing
+from dataclasses import dataclass
+from hashlib import sha256
+
+import httpx
+
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.external_bridge.wire import AdmissionReceipt, BridgeInboxItem
+from base.lm.harness.codex.desktop import (
+    DesktopAttachError,
+    DesktopSession,
+    DesktopSteerRejectedError,
+)
+from base.lm.harness.codex.frames import JsonRpcError, TransportClosedError
+from base.lm.harness.delivery import HarnessInput, TextBlock
+
+from .bridge_client import BridgeClient
+from .codex_driver import CodexDriver
+from .codex_state import CodexState, NativeInput
+
+_log = logging.getLogger(__name__)
+_SWEEP_SECONDS = 3
+
+
+@dataclass(frozen=True, slots=True)
+class CodexSender:
+    bridge: BridgeClient
+    state: CodexState
+    session: Callable[[asyncio.Event], DesktopSession]
+
+    async def _flush(self) -> None:
+        while events := self.state.pending(25):
+            watermark = await self.bridge.events(events)
+            if not events[-1].seq <= watermark <= self.state.checkpoint().seq:
+                raise ValueError("Host returned a watermark outside the Codex Bridge outbox")
+            self.state.release(watermark)
+
+    async def _ack(self, item: BridgeInboxItem, native: NativeInput) -> None:
+        await self.bridge.ack(item, AdmissionReceipt(provider="codex", native_key=native.key))
+
+    async def _submit(self, driver: CodexDriver, item: BridgeInboxItem) -> bool:
+        operation = item.operation_id
+        prior = self.state.native_input(operation)
+        if prior is not None:
+            if not prior.admitted and not prior.rejected:
+                await driver.read_tail()
+                prior = self.state.native_input(operation)
+            if prior is not None and prior.admitted:
+                await self._ack(item, prior)
+                return True
+            return bool(prior and prior.rejected)
+
+        driver.set_status(busy=await driver.session.read_status() == "active")
+        driver.drain()
+        expected = driver.active_turn
+        if driver.status == "running" and (
+            item.delivery_mode != InboxDelivery.STEER or not expected
+        ):
+            return True
+        if driver.status == "idle":
+            expected = None
+        scope = self.bridge.binding
+        key = sha256(f"{scope.binding_id}\0{scope.generation}\0{operation}".encode()).hexdigest()[
+            :32
+        ]
+        message = HarnessInput(key=key, blocks=(TextBlock(text=item.content),))
+        native = self.state.record(operation, key, expected)
+        try:
+            turn = await driver.session.send(message, expected)
+        except DesktopSteerRejectedError as error:
+            self.state.reject(operation)
+            _log.warning(
+                "Inbox %d remains pending after Codex refused the steer: %s", item.inbox_id, error
+            )
+            return False
+        except (JsonRpcError, ValueError, OSError, TransportClosedError) as error:
+            _log.warning(
+                "Inbox %d awaits exact Codex input evidence (%s)",
+                item.inbox_id,
+                type(error).__name__,
+            )
+            raise TransportClosedError(
+                "Codex admission is uncertain; reconcile the history tail"
+            ) from error
+        with self.state.edit() as edit:
+            edit.receive(native, turn)
+        driver.active_turn = turn
+        driver.status = "running"
+        driver.drain()
+        await self._ack(item, native)
+        return True
+
+    async def _sweep(self, driver: CodexDriver) -> None:
+        cursor = 0
+        while True:
+            page = await self.bridge.pull(cursor, limit=1)
+            for item in page.items:
+                if item.inbox_id <= cursor:
+                    raise ValueError("Bridge Inbox page is out of order")
+                if not await self._submit(driver, item):
+                    return
+                cursor = item.inbox_id
+            if page.next_cursor is None:
+                return
+            if page.next_cursor != cursor:
+                raise ValueError("Bridge Inbox cursor does not identify its last item")
+
+    async def cycle(self, driver: CodexDriver) -> None:
+        driver.drain()
+        if driver.session.failure is not None:
+            raise TransportClosedError(driver.session.failure)
+        driver.publish_status()
+        await self._flush()
+        await self._sweep(driver)
+        driver.publish_status()
+        await self._flush()
+
+    async def _watch(self, wake: asyncio.Event) -> None:
+        while True:
+            try:
+                async with aclosing(self.bridge.hints()) as hints:
+                    async for _hint in hints:
+                        wake.set()
+            except (httpx.TransportError, httpx.HTTPStatusError):
+                wake.set()
+            await asyncio.sleep(_SWEEP_SECONDS)
+
+    async def _serve(self, wake: asyncio.Event) -> None:
+        # The Host proves the claim before opening any provider connection.
+        _ = await self.bridge.pull(0)
+        driver = CodexDriver(self.session(wake), self.state)
+        try:
+            await driver.attach()
+            _log.info(
+                "Attached selected Codex thread via daemon PID %s", driver.session.transport.pid
+            )
+            while True:
+                wake.clear()
+                await self.cycle(driver)
+                try:
+                    _ = await asyncio.wait_for(wake.wait(), _SWEEP_SECONDS)
+                except TimeoutError:
+                    continue
+        except (DesktopAttachError, TransportClosedError, JsonRpcError, OSError) as error:
+            _log.warning("Codex Bridge blocked: %s", error)
+            driver.status = "unavailable"
+            driver.publish_status()
+            await self._flush()
+        finally:
+            await driver.session.close()
+
+    async def run(self) -> None:
+        wake = asyncio.Event()
+        async with asyncio.TaskGroup() as tasks:
+            watch = tasks.create_task(self._watch(wake))
+            try:
+                while True:
+                    try:
+                        await self._serve(wake)
+                    except httpx.HTTPStatusError as error:
+                        if error.response.status_code not in {401, 403, 409}:
+                            raise
+                        _log.warning(
+                            "Host refused the Codex Bridge binding: HTTP %d",
+                            error.response.status_code,
+                        )
+                        return
+                    except httpx.TransportError as error:
+                        _log.debug("Bridge Host connection unavailable (%s)", type(error).__name__)
+                    await asyncio.sleep(_SWEEP_SECONDS)
+            finally:
+                _ = watch.cancel()

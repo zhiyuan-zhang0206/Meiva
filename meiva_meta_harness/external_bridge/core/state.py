@@ -5,6 +5,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Connection
+from typing import ClassVar
 
 from base.api_contracts.external_bridge.wire import (
     BridgeArp,
@@ -14,6 +15,7 @@ from base.api_contracts.external_bridge.wire import (
     BridgeProjectionReset,
 )
 from base.api_contracts.harness.arp.events import InputInContext
+from base.db.sqlite.schema import SqliteSchema
 from base.host.boundary.untyped import object_of, object_sequence
 from meiva_meta_harness.storage.schemas.bridge import BRIDGE_DB
 
@@ -40,12 +42,13 @@ class BridgeState:
     database: Path
     binding: BridgeBinding
     darwin: bool
+    schema: ClassVar[SqliteSchema] = BRIDGE_DB
 
     def _read(self) -> AbstractContextManager[Connection]:
-        return BRIDGE_DB.read(self.database, timeout_s=_TIMEOUT)
+        return self.schema.read(self.database, timeout_s=_TIMEOUT)
 
     def _write(self) -> AbstractContextManager[Connection]:
-        return BRIDGE_DB.write(self.database, darwin=self.darwin, timeout_s=_TIMEOUT)
+        return self.schema.write(self.database, darwin=self.darwin, timeout_s=_TIMEOUT)
 
     def checkpoint(self) -> Checkpoint:
         with self._read() as conn:

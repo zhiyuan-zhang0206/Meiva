@@ -30,3 +30,24 @@ CREATE TABLE attempts (
 ) STRICT;
 """,
 )
+
+
+CODEX_BRIDGE_DB: Final[SqliteSchema] = SqliteSchema(
+    version=1,
+    ddl=BRIDGE_DB.ddl
+    + """
+CREATE TABLE codex_inputs (
+    operation_id TEXT PRIMARY KEY,
+    native_key TEXT NOT NULL UNIQUE,
+    expected_turn TEXT,
+    admitted_turn TEXT,
+    context_item TEXT,
+    rejected INTEGER NOT NULL DEFAULT 0 CHECK (rejected IN (0, 1))
+) STRICT;
+
+CREATE TABLE codex_turns (
+    turn_id TEXT PRIMARY KEY,
+    projection TEXT NOT NULL
+) STRICT;
+""",
+)
