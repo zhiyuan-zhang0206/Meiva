@@ -52,7 +52,18 @@ SCHEDULES_LOGS = f"{SCHEDULES}/logs"
 
 HEALTHZ = "/healthz"
 
-BROWSER_ROUTES: tuple[tuple[str, str], ...] = (
+OAUTH_RESOURCE = "/.well-known/oauth-protected-resource"
+OAUTH_SERVER = "/.well-known/oauth-authorization-server"
+OAUTH_REGISTER = "/oauth/register"
+OAUTH_AUTHORIZE = "/oauth/authorize"
+OAUTH_EXCHANGE = "/oauth/token"
+MCP = "/mcp"
+OAUTH_SCOPED_RESOURCE = OAUTH_RESOURCE + "/{resource_path:path}"
+
+WEB_PROXY = "/{path:path}"
+WEB_PROXY_METHODS = ("GET", "HEAD")
+
+BROWSER_API_ROUTES: tuple[tuple[str, str], ...] = (
     ("POST", AUTH_LOGIN),
     ("GET", AUTH_CHECK),
     ("POST", AUTH_LOGOUT),
@@ -91,3 +102,20 @@ BROWSER_ROUTES: tuple[tuple[str, str], ...] = (
     ("GET", SCHEDULES_LOGS),
     ("GET", HEALTHZ),
 )
+
+BROWSER_ROUTES = (
+    *BROWSER_API_ROUTES,
+    ("OPTIONS", MCP),
+    ("POST", MCP),
+    ("GET", MCP),
+    ("DELETE", MCP),
+    ("GET", OAUTH_RESOURCE),
+    ("GET", OAUTH_SCOPED_RESOURCE),
+    ("GET", OAUTH_SERVER),
+    ("POST", OAUTH_REGISTER),
+    ("GET", OAUTH_AUTHORIZE),
+    ("POST", OAUTH_AUTHORIZE),
+    ("POST", OAUTH_EXCHANGE),
+)
+
+LOCAL_PREFIXES = frozenset("/" + path.split("/", 2)[1] for _, path in BROWSER_ROUTES)

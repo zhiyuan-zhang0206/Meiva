@@ -19,6 +19,7 @@ from base.agents.to_user.models import (
     WorkspaceDocumentResponse,
     WorkspaceFileResponse,
 )
+from base.agents.upload_delivery.browser_submission import InboxSubmission
 from base.agents.upload_delivery.host_attachments import (
     AttachmentDiscarded,
     AttachmentInfo,
@@ -67,7 +68,7 @@ from base.api_contracts.status import (
 )
 from base.api_contracts.user_delivery import AgentStepsSnapshot
 from base.api_contracts.web.attention import AttentionFocusIn
-from base.api_contracts.web.commands import CommandItem
+from base.api_contracts.web.commands import CommandItem, CommandsResponse
 from base.api_contracts.web.config import (
     ConfigFieldWriteResult,
     ConfigWriteResult,
@@ -97,8 +98,10 @@ from base.api_contracts.web.schedules import (
     ScheduleLogsView,
     ScheduleRunView,
 )
+from base.api_contracts.web.session import AuthAck, AuthCheck, BrowserError
 from base.api_contracts.web.shell import ShellCaptureResponse
 from base.api_contracts.web.statistics import AgentCost, AgentInspectStatistics, StatsTokens
+from base.api_contracts.web.submissions import LabelSubmission, QuestionSubmission
 from base.api_contracts.web.suggestions import ReplySuggestionResponse
 from base.api_contracts.web.timeline import TimelinePage
 from base.host.boundary.json_values import is_object_dict
@@ -121,11 +124,15 @@ _RESPONSE_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     AttachmentStaged,
     AttachmentWindow,
     AttachedSendReceipt,
+    AuthAck,
+    AuthCheck,
+    BrowserError,
     CancelTurnReceipt,
     ChatViewReceipt,
     ChatViewState,
     ClusterStatus,
     CommandItem,
+    CommandsResponse,
     ConfigFieldWriteResult,
     ConfigWriteResult,
     ContextBreakdownResponse,
@@ -196,6 +203,9 @@ _REQUEST_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     AttentionFocusIn,
     ChatViewWrite,
     HostScheduleTarget,
+    InboxSubmission,
+    LabelSubmission,
+    QuestionSubmission,
     QuestionAnswer,
     Quote,
 )

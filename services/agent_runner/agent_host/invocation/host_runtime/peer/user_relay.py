@@ -18,6 +18,7 @@ from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.agent_roster import RosterAgent, read_roster_rows
 from base.api_contracts.live_chat import AgentRosterPage
 from base.api_contracts.notification import NotificationSnapshot
+from base.api_contracts.web.session import REQUEST_VERIFICATION_FAILED, BrowserError
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.trust import PeerContractError, canonical_json
 from base.host.net.peer_exchange import (
@@ -120,7 +121,8 @@ def _not_found() -> JSONAnswer:
 
 
 def _peer_refused() -> JSONAnswer:
-    return _error_answer(403, "user peer refused")
+    reply = BrowserError(code=REQUEST_VERIFICATION_FAILED, error="user peer refused")
+    return 403, reply.model_dump_json(exclude_none=True).encode(), _JSON_CONTENT
 
 
 def _placement_changed() -> JSONAnswer:
@@ -744,6 +746,8 @@ def _not_home(host_name: str | None) -> JSONAnswer:
 
 
 def _peer_refusal(exc: PeerHTTPStatusError, action: UserAction) -> JSONAnswer:
+    if exc.status == 403:
+        return _peer_refused()
     if exc.body:
         try:
             values = _JSON_OBJECT.validate_json(exc.body)

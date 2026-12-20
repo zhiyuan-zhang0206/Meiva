@@ -19,6 +19,8 @@ import { createLiveChatClient, INBOX_REJECTED_BEFORE_ADMISSION, LIVE_ROSTER, typ
 import { readLiveChatStream, type LiveChatFrame } from "./live-stream";
 import type { LiveChatAgent } from "./live-wire";
 
+import { validateAuthAck, validateAuthCheck, validateBrowserError, validateQuestionsChanged } from "./wire-validators-generated.cjs";
+
 const BROWSER_ORIGIN = "X-Meiva-Browser-Origin";
 const LIVE_ROSTER_TIMEOUT_MS = 12_000;
 
@@ -57,19 +59,19 @@ async function readSigned(
   const issue: unknown = response.ok ? null : await response.json().catch(() => null);
   if (response.status === 409) {
     if (body !== undefined && path.endsWith("/questions/answers") &&
-        typeof issue === "object" && issue !== null && "code" in issue && issue.code === "questions_changed") {
+        validateQuestionsChanged(issue)) {
       return issue;
     }
     if (body !== undefined && path.endsWith("/inbox") &&
-        typeof issue === "object" && issue !== null && "code" in issue && issue.code === "quote_unavailable") {
+        validateBrowserError(issue) && issue.code === "quote_unavailable") {
       throw new ApiError(409, "The quoted message is unavailable.", issue);
     }
   }
   if (!response.ok) {
     const proven = body !== undefined && response.status === 422 &&
       response.headers.get("X-Meiva-Inbox-Disposition") === INBOX_REJECTED_BEFORE_ADMISSION;
-    const details = typeof issue === "object" && issue !== null && !Array.isArray(issue) ? issue : undefined;
-    const code = details && "code" in details ? details.code : undefined;
+    const details = validateBrowserError(issue) ? issue : undefined;
+    const code = details?.code ?? undefined;
     const files = /\/files\/(?:list|content|raw)\?/.test(path);
     const schedules = path.startsWith(SCHEDULES_API);
     const message = code === "file_is_directory" ? "Directories cannot be opened as a file." :
@@ -84,7 +86,7 @@ async function readSigned(
       response.status === 503 ? (schedules ? "The schedule's host is temporarily unreachable." : "The agent's host is temporarily unreachable.") :
       response.status === 400 || response.status === 422 ? (schedules ? "The schedule request contains invalid data." : "The Chat request contains invalid data.") :
       "The node could not complete the Chat request.";
-    const retryable = path === LIVE_ROSTER && details && "retryable" in details ? details.retryable : undefined;
+    const retryable = path === LIVE_ROSTER ? details?.retryable : undefined;
     const errorCode = proven ? INBOX_REJECTED_BEFORE_ADMISSION : code;
     throw new ApiError(response.status, message, {
       code: errorCode,
@@ -171,11 +173,15 @@ export function createHostApi(
   const liveChat = createLiveChatClient(authorized, requestLive, watchLive);
   const nodeSchedules = createNodeSchedulesClient(requestLive);
 
+  async function changeSession(path: typeof AUTH_LOGIN | typeof AUTH_LOGOUT, origin: string, token?: string) {
+    const reply = await readSigned(transport, path, origin, undefined, {}, token);
+    if (!validateAuthAck(reply)) throw new ApiError(502, "The node returned an invalid session response.");
+  }
+
   async function resumeSession(origin: string, revision: number, signal?: AbortSignal): Promise<NodeSession | null> {
     const reply = await readSigned(transport, AUTH_CHECK, origin, signal);
     if (revision !== sessionRevision) throw new DOMException("Chat session changed", "AbortError");
-    if (typeof reply !== "object" || reply === null || !("authenticated" in reply) ||
-        typeof reply.authenticated !== "boolean") throw new ApiError(502, "The node returned an invalid session response.");
+    if (!validateAuthCheck(reply)) throw new ApiError(502, "The node returned an invalid session response.");
     if (!reply.authenticated) {
       session = null;
       return null;
@@ -208,7 +214,7 @@ export function createHostApi(
       if (password.length === 0) throw new ApiError(401, "Invalid credentials.");
       const origin = browserOrigin();
       const revision = ++sessionRevision;
-      await readSigned(transport, AUTH_LOGIN, origin, undefined, {}, password);
+      await changeSession(AUTH_LOGIN, origin, password);
       if (revision !== sessionRevision) throw new DOMException("Chat session changed", "AbortError");
       session = null;
       let loggedIn: NodeSession | null;
@@ -216,7 +222,7 @@ export function createHostApi(
         loggedIn = await resumeSession(origin, revision);
       } catch (error: unknown) {
         if (revision === sessionRevision) {
-          await readSigned(transport, AUTH_LOGOUT, origin, undefined, {}).catch(() => undefined);
+          await changeSession(AUTH_LOGOUT, origin).catch(() => undefined);
         }
         throw error;
       }
@@ -225,7 +231,7 @@ export function createHostApi(
     async logout() {
       sessionRevision += 1;
       session = null;
-      await readSigned(transport, AUTH_LOGOUT, browserOrigin(), undefined, {});
+      await changeSession(AUTH_LOGOUT, browserOrigin());
     },
     async checkAuth(signal) {
       await resumeSession(browserOrigin(), sessionRevision, signal);

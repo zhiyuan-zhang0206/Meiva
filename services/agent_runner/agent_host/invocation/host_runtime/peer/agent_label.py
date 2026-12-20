@@ -9,32 +9,15 @@
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from sqlite3 import Connection
-from typing import Annotated
 from uuid import UUID
 
-from pydantic import AfterValidator
-
+from base.api_contracts.web.submissions import LabelText
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, RosterCache
 
 from ..config import AgentConfig, ManagedBirthFacts
-
-MAX_LABEL_LENGTH = 256
-
-
-def _checked(value: str) -> str:
-    text = value.strip()
-    if len(text) > MAX_LABEL_LENGTH:
-        raise ValueError(f"a label is at most {MAX_LABEL_LENGTH} characters")
-    if any(not char.isprintable() for char in text):
-        raise ValueError("a label holds no control characters or line breaks")
-    return text
-
-
-# The text a user sets; the empty string clears the label.
-type LabelText = Annotated[str, AfterValidator(_checked)]
 
 
 @dataclass(frozen=True, slots=True)

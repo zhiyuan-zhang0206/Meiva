@@ -20,6 +20,7 @@ from base.agents.questions.model import OpenQuestionsFeed, QuestionsChanged
 from base.agents.to_user.host_links import LinkedFilePolicy
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.web.attention import AttentionFocusIn
+from base.api_contracts.web.commands import CommandsResponse
 from base.api_contracts.web.receipts import QuestionAnswerReceipt
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from services.agent_runner.agent_host.invocation.external.host_commands import HostCommands
@@ -183,11 +184,11 @@ class UserRouteActions:
     ) -> JSONAnswer:
         if agent is None:
             if self.commands is None:
-                return _json(200, {"commands": []})
+                return _json(200, CommandsResponse(commands=[]).model_dump(mode="json"))
             return await asyncio.to_thread(self.commands.response)
         _ = self.require_agent(agent)
         if self.commands is None:
-            return _json(200, {"commands": []})
+            return _json(200, CommandsResponse(commands=[]).model_dump(mode="json"))
         return await asyncio.to_thread(self.commands.agent_response, harness=self.agents[agent])
 
     async def _user_files(

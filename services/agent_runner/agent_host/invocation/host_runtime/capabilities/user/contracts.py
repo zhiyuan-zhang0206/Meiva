@@ -30,10 +30,10 @@ from base.api_contracts.live_chat import LiveWatch
 from base.api_contracts.runtime_event import ConfirmedSeq, Seq
 from base.api_contracts.web.receipts import Receipt, SendReceipt
 from base.api_contracts.web.statistics import StatsWindowHours
+from base.api_contracts.web.submissions import LabelText
 from base.lm.effort import EFFORT_VOCAB
 
 from ...config import InboxID, StrictJSON
-from ...peer.agent_label import LabelText
 from ...peer.user_attachments import AttachmentSend
 
 RUNTIME_CONFIGURE_PATH = "/host-local/agents/runtime"
@@ -57,10 +57,6 @@ class UserAgentTarget(StrictJSON):
 
 class UserLabel(UserAgentTarget):
     label: LabelText
-
-
-class LabelBody(StrictJSON):
-    label: str
 
 
 class LabelResult(UserAgentTarget):

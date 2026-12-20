@@ -21,6 +21,8 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from base.agents.history.live_timeline import LiveTimelinePage
 from base.api_contracts.agent_roster import AgentRosterEnvelope, read_roster_rows
 from base.api_contracts.web.receipts import SendReceipt
+from base.api_contracts.web.session import BrowserError
+from base.api_contracts.web.submissions import LabelSubmission
 from base.host.boundary.options import options
 from base.host.host_bootstrap import (
     DEFAULT_HOST_PORT,
@@ -32,7 +34,6 @@ from base.host.net.auth import bearer_header
 from base.paths.host_home import host_home
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     RUNTIME_CONFIGURE_PATH,
-    LabelBody,
     LabelResult,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_json import host_json_document
@@ -223,11 +224,11 @@ def print_timeline(client: httpx.Client, opts: TimelineOptions) -> None:
 def set_label(client: httpx.Client, opts: LabelOptions) -> None:
     response = client.post(
         f"{_AGENTS}/{opts.agent_id}/label",
-        json=LabelBody(label=opts.text).model_dump(mode="json"),
+        json=LabelSubmission(label=opts.text).model_dump(mode="json"),
     )
-    if response.status_code in {400, 404, 409, 422}:
-        error = _NODE_ERROR.validate_json(response.content)
-        raise ValueError(f"label refused: {error.get('error') or error.get('detail')}")
+    if response.status_code in {400, 403, 404, 409, 422}:
+        error = BrowserError.model_validate_json(response.content)
+        raise ValueError(f"label refused: {error.error or error.code}")
     reply = LabelResult.model_validate_json(response.raise_for_status().content)
     print(f"{reply.agent}\t{reply.label or '-'}")
 

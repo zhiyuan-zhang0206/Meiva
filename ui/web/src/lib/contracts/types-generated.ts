@@ -96,6 +96,7 @@ export interface components {
             discarded: true;
         };
         AttachmentId: string;
+        AttachmentIds: components["schemas"]["AttachmentId"][];
         AttachmentInfo: {
             id: components["schemas"]["AttachmentId"];
             name: string;
@@ -116,6 +117,17 @@ export interface components {
         AttentionFocusIn: {
             client_id: string;
             agent_id: number | null;
+        };
+        AuthAck: {
+            ok: true;
+        };
+        AuthCheck: {
+            authenticated: boolean;
+        };
+        BrowserError: {
+            error?: string | null;
+            code?: string | null;
+            retryable?: boolean | null;
         };
         CancelTurnReceipt: {
             agent: string;
@@ -168,6 +180,9 @@ export interface components {
             name: string;
             description: string;
             instruction_hint: string;
+        };
+        CommandsResponse: {
+            commands: components["schemas"]["CommandItem"][];
         };
         ConfigFieldWriteResult: {
             ok: boolean;
@@ -296,6 +311,17 @@ export interface components {
         };
         InboxDelivery: "steer" | "queue";
         InboxId: number;
+        InboxSubmission: {
+            operation_key: string;
+            content: string;
+            quote?: components["schemas"]["HostChatQuote"] | null;
+            delivery?: components["schemas"]["InboxDelivery"] | null;
+            attachment_ids?: components["schemas"]["AttachmentIds"];
+        };
+        LabelSubmission: {
+            label: components["schemas"]["LabelText"];
+        };
+        LabelText: string;
         LegacyAgentAlias: number;
         LiveAgentParent: {
             agent: string;
@@ -641,6 +667,10 @@ export interface components {
             id: number;
             answer?: components["schemas"]["QuestionAnswer"] | null;
             reply?: string | null;
+        };
+        QuestionSubmission: {
+            operation_key: string;
+            answers: components["schemas"]["AnswerQuestions"];
         };
         QuestionsChanged: {
             code: "questions_changed";

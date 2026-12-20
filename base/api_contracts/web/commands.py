@@ -6,6 +6,8 @@ from pydantic import BaseModel, ConfigDict
 class CommandItem(BaseModel):
     model_config = ConfigDict(
         frozen=True,
+        strict=True,
+        extra="forbid",
         json_schema_extra={
             "description": (
                 "One composer command, as surfaced in the `/`-autocomplete: name +\n"
@@ -20,3 +22,9 @@ class CommandItem(BaseModel):
     name: str
     description: str
     instruction_hint: str
+
+
+class CommandsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    commands: list[CommandItem]

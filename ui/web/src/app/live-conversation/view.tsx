@@ -1,5 +1,6 @@
 "use client";
 
+import { BROWSER_SEND_PREFIX, USER_SEND_OPERATION_PREFIX } from "@/lib/contracts/constants-generated";
 import { type InfiniteData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -299,12 +300,12 @@ export function useLiveConversation(
       const retryContent = reference
         ? JSON.stringify(files.length ? [content, reference, files] : [content, reference])
         : content;
-      attempt = await preserveLiveSend(journal, row.agent, retryContent, () => composerKey.replace(/^web-send:/, ""), reference ? [] : files);
+      attempt = await preserveLiveSend(journal, row.agent, retryContent, () => composerKey.startsWith(BROWSER_SEND_PREFIX) ? composerKey.slice(BROWSER_SEND_PREFIX.length) : composerKey, reference ? [] : files);
     } catch (error: unknown) {
       setSendIssue(error instanceof RetryTextMismatch ? "retryTextMismatch" : "sendJournalUnavailable");
       return false;
     }
-    const browserSendId = attempt.key.replace(/^node-send-v2:/, "web-send:");
+    const browserSendId = BROWSER_SEND_PREFIX + attempt.key.slice(USER_SEND_OPERATION_PREFIX.length);
     setInFlightSends((current) => new Map(current).set(scope, browserSendId));
     try {
       const receipt = await send(attempt.key, content, reference, files, delivery);

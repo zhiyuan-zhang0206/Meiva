@@ -9,14 +9,16 @@ from ipaddress import ip_address
 from pathlib import Path
 
 import uvicorn
-from fastapi import APIRouter, HTTPException, Response
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, FastAPI, HTTPException, Response
+from pydantic import TypeAdapter, ValidationError
 
+from base.agents.questions.model import QuestionsChanged
+from base.api_contracts.web.session import BrowserError
 from base.api_contracts.web.user_capability import HostLocalAction
 from base.clock import Clock
 from base.daemon.health import RouteHandler
 
-from .app import CallHost, create_browser_app
+from .app import CallHost, build_browser_fastapi_app, with_release_header
 
 _log = logging.getLogger(__name__)
 _SHUTDOWN_TIMEOUT_S = 5.0
@@ -78,21 +80,38 @@ def build_browser_listener(
     )
 
 
+_BROWSER_CONFLICT: TypeAdapter[BrowserError | QuestionsChanged] = TypeAdapter(
+    BrowserError | QuestionsChanged
+)
+
+
+def _browser_failure(status: int, body: bytes) -> bytes:
+    try:
+        reply = (
+            _BROWSER_CONFLICT.validate_json(body)
+            if status == 409
+            else BrowserError.model_validate_json(body)
+        )
+    except ValidationError:
+        reply = BrowserError(error="Host request failed")
+    return reply.model_dump_json(exclude_none=isinstance(reply, BrowserError)).encode()
+
+
 def local_route_caller(routes: Mapping[tuple[str, str], RouteHandler]) -> CallHost:
     async def call_host(path: HostLocalAction, payload: dict[str, object]) -> Response:
         handler = routes.get(("POST", f"/host-local/{path}"))
         if handler is None:
             raise HTTPException(503, "Local agent host is unavailable")
         status_code, body, content_type = await handler(json.dumps(payload).encode())
-        if status_code == 403 and body == b'{"error":"user peer proof refused"}':
-            return JSONResponse({"code": "request_verification_failed"}, status_code=403)
         if (
-            content_type.partition(";")[0] != "application/json"
-            or status_code in {401, 403}
+            status_code == 401
             or 300 <= status_code < 400
             or status_code >= 500
+            or (status_code < 400 and content_type.partition(";")[0] != "application/json")
         ):
             raise HTTPException(503, "Local agent host is unavailable")
+        if status_code >= 400:
+            body = _browser_failure(status_code, body)
         return Response(
             body,
             status_code=status_code,
@@ -119,17 +138,14 @@ async def _stop_browser_server(server: uvicorn.Server, task: asyncio.Task[None])
             await task
 
 
-async def maybe_start_browser_server(
-    tasks: asyncio.TaskGroup,
-    listeners: AsyncExitStack,
-    browser: BrowserListenerConfig | None,
+def build_browser_listener_app(
+    browser: BrowserListenerConfig,
     routes: Mapping[tuple[str, str], RouteHandler],
     *,
+    mcp_router: APIRouter,
     clock: Clock,
-) -> None:
-    if browser is None:
-        return
-    app = create_browser_app(
+) -> FastAPI:
+    return build_browser_fastapi_app(
         local_route_caller(routes),
         gateway_token_digest=browser.token_digest,
         monotonic=clock.timers.monotonic,
@@ -137,13 +153,28 @@ async def maybe_start_browser_server(
         mint_session=browser.mint_session,
         browser_origins=browser.browser_origins,
         session_db_path=browser.session_db_path,
-        extra_routers=browser.extra_routers,
+        extra_routers=(*browser.extra_routers, mcp_router),
         commit_sha=browser.commit_sha,
         web_upstream_port=browser.web_upstream_port,
         updating=browser.updating,
     )
+
+
+async def maybe_start_browser_server(
+    tasks: asyncio.TaskGroup,
+    listeners: AsyncExitStack,
+    browser: BrowserListenerConfig | None,
+    routes: Mapping[tuple[str, str], RouteHandler],
+    *,
+    mcp_router: APIRouter,
+    clock: Clock,
+) -> None:
+    if browser is None:
+        return
+    app = build_browser_listener_app(browser, routes, mcp_router=mcp_router, clock=clock)
+    release = f"rel-{browser.commit_sha}" if browser.commit_sha is not None else "unknown"
     config = uvicorn.Config(
-        app,
+        with_release_header(app, release),
         host=browser.host,
         port=browser.port,
         ssl_certfile=None if browser.tls_cert_file is None else str(browser.tls_cert_file),

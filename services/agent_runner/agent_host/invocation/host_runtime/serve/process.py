@@ -731,11 +731,9 @@ async def _run_live_services(
         )
         _ = listeners.push_async_callback(stop_health_server, server)
         browser = process.browser
-        browser_cfg = browser and replace(
-            browser, extra_routers=(*browser.extra_routers, mcp_router), updating=quiesce.updating
-        )
+        browser_cfg = browser and replace(browser, updating=quiesce.updating)
         await maybe_start_browser_server(
-            tasks, listeners, browser_cfg, extra_routes, clock=process.clock
+            tasks, listeners, browser_cfg, extra_routes, mcp_router=mcp_router, clock=process.clock
         )
         _log.info("Agent Host ready on 127.0.0.1:%s", config.port)
         workers.start_active(provisioned.attached_agents | provisioned.record_free_agents)

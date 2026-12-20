@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from base.api_contracts.web.routes import AUTH_CHECK, AUTH_LOGIN, AUTH_LOGOUT
+from base.api_contracts.web.session import AuthAck, AuthCheck
 from base.db.sqlite.write import write_transaction
 from base.host.net.auth import verify_bearer_digest
 from base.host.net.browser_origins import parse_node_browser_origin
@@ -257,7 +258,7 @@ class NodeSessions:
         key = scope.value, sha256(token.encode()).hexdigest()
         if not self._sessions.issue(key, self._key(request, scope), self.bearer_digest):
             raise HTTPException(503, "Node browser session capacity reached", headers=_NO_CACHE)
-        reply = JSONResponse({"ok": True}, headers=_NO_CACHE)
+        reply = JSONResponse(AuthAck(ok=True).model_dump(mode="json"), headers=_NO_CACHE)
         reply.set_cookie(
             scope.cookie,
             token,
@@ -272,22 +273,24 @@ class NodeSessions:
     def router(self) -> APIRouter:
         router = APIRouter()
 
-        @router.post(AUTH_LOGIN)
+        @router.post(AUTH_LOGIN, response_model=AuthAck)
         def login(request: Request) -> JSONResponse:
             return self._open(request, self._browser(request))
 
-        @router.get(AUTH_CHECK)
+        @router.get(AUTH_CHECK, response_model=AuthCheck)
         def check(request: Request) -> JSONResponse:
             return JSONResponse(
-                {"authenticated": self._is_valid(request, self._browser(request))},
+                AuthCheck(authenticated=self._is_valid(request, self._browser(request))).model_dump(
+                    mode="json"
+                ),
                 headers=_NO_CACHE,
             )
 
-        @router.post(AUTH_LOGOUT)
+        @router.post(AUTH_LOGOUT, response_model=AuthAck)
         def logout(request: Request) -> JSONResponse:
             scope = self._browser(request)
             self._revoke(request, scope)
-            reply = JSONResponse({"ok": True}, headers=_NO_CACHE)
+            reply = JSONResponse(AuthAck(ok=True).model_dump(mode="json"), headers=_NO_CACHE)
             for cookie_path in (_COOKIE_PATH, _LEGACY_COOKIE_PATH):
                 reply.delete_cookie(
                     scope.cookie,

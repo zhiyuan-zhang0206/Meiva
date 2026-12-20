@@ -48,7 +48,7 @@ def _target_payload(
 def _forward_reply(reply: Response) -> Response:
     if reply.status_code == 200:
         return Response(bytes(reply.body), media_type="application/json", headers=_NO_CACHE)
-    if reply.status_code in {400, 404, 409, 422}:
+    if reply.status_code in {400, 403, 404, 409, 422}:
         return Response(
             bytes(reply.body),
             status_code=reply.status_code,

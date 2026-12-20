@@ -1,5 +1,6 @@
 "use client";
 
+import { BROWSER_SEND_PREFIX } from "@/lib/contracts/constants-generated";
 import type { AgentUuid, ChatQuote, CommandItem, InboxDelivery } from "@/lib/contracts/types";
 import type { HostAttachmentUpload } from "@/lib/transport/host/live";
 
@@ -263,7 +264,7 @@ export function Composer({
         sendAttemptRef.current,
         content,
         fileIds,
-        fileIds.length === 0 ? () => `web-send:${newOperationKey()}` : newOperationKey,
+        fileIds.length === 0 ? () => `${BROWSER_SEND_PREFIX}${newOperationKey()}` : newOperationKey,
         sendingQuote ?? undefined,
       );
       sendAttemptRef.current = attempt;

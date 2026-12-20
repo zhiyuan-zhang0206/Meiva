@@ -18,7 +18,7 @@ import {
   COMMANDS,
   USER_SEND_OPERATION_PREFIX,
 } from "@/lib/contracts/constants-generated";
-import { isAgentUuid, type AgentInspectStatistics, type AgentStepsSnapshot, type AgentUuid, type AnswerQuestions, type ChatQuote, type ConversationAddress, type CommandItem, type HostQuoteInput, type InboxDelivery, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
+import { isAgentUuid, type AgentInspectStatistics, type AgentStepsSnapshot, type AgentUuid, type AnswerQuestions, type ChatQuote, type ConversationAddress, type CommandItem, type HostQuoteInput, type InboxDelivery, type InboxSubmissionWire, type QuestionSubmissionWire, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 
 import { ApiError } from "../api-error";
 import { fillRoute, record } from "./wire-values";
@@ -26,7 +26,7 @@ import { readLiveQuestions, readQuestionsChanged } from "./live-question-wire";
 import { parseAgentStepsSnapshot } from "./live-steps-wire";
 import type { LiveChatFrame } from "./live-stream";
 import { attachmentFileBlob, readWorkspaceFile, readWorkspaceList, stageHostAttachment, workspaceFileBlob, type HostAttachmentUpload, type HostWorkspace } from "./host-files";
-import { validateAgentInspectStatistics, validateCommandItem, validateQuestionAnswerReceipt, validateQuote } from "./wire-validators-generated.cjs";
+import { validateAgentInspectStatistics, validateAttachmentDiscarded, validateCommandsResponse, validateQuestionAnswerReceipt, validateQuote } from "./wire-validators-generated.cjs";
 import {
   checkLiveSubmission,
   readLiveCancellation,
@@ -82,17 +82,9 @@ function resource(
   return `${path}${parameters}`;
 }
 
-function readLiveCommands(payload: unknown): CommandItem[] {
-  const list = Array.isArray(payload)
-    ? payload
-    : (record(payload) && Array.isArray(payload.commands) ? payload.commands : null);
-  if (list === null) throw new ApiError(502, "Invalid command catalog.");
-  const items: CommandItem[] = [];
-  for (const entry of list) {
-    if (!validateCommandItem(entry)) throw new ApiError(502, "Invalid command catalog entry.");
-    items.push(entry);
-  }
-  return items;
+export function readLiveCommands(payload: unknown): CommandItem[] {
+  if (!validateCommandsResponse(payload)) throw new ApiError(502, "Invalid command catalog.");
+  return payload.commands;
 }
 
 type Stream = (path: string, signal: AbortSignal, emit: (frame: LiveChatFrame) => void) => Promise<void>;
@@ -164,7 +156,8 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
           );
         },
         discard: async (id) => {
-          await scopedFileRequest(row, "attachments")(AGENT_ATTACHMENT_DISCARD, undefined, {}, new URLSearchParams(), { attachment: encodeURIComponent(id) });
+          const reply = await scopedFileRequest(row, "attachments")(AGENT_ATTACHMENT_DISCARD, undefined, {}, new URLSearchParams(), { attachment: encodeURIComponent(id) });
+          if (!validateAttachmentDiscarded(reply)) throw new ApiError(502, "Invalid attachment discard receipt.");
         },
       };
     },
@@ -273,9 +266,8 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       const session = authorize();
       requireGrant(row, "submit");
       const operationKey = `${USER_SEND_OPERATION_PREFIX}${key}`;
-      const reply = await request(resource(row, AGENT_QUESTION_ANSWERS), undefined, {
-          operation_key: operationKey, answers,
-      });
+      const body: QuestionSubmissionWire = { operation_key: operationKey, answers };
+      const reply = await request(resource(row, AGENT_QUESTION_ANSWERS), undefined, body);
       requireScope(session, row);
       if (record(reply) && reply.code === "questions_changed") {
         return { kind: "changed", open: readQuestionsChanged(reply) } as const;
@@ -322,9 +314,11 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         if (authorize() !== session) throw new ApiError(403, "The live Chat session changed.");
         const current = requireGrant(row, "submit");
         if (attachments.length > 0) requireGrant(row, "attachments");
-        const receipt = await request(resource(current, AGENT_INBOX), undefined, {
-          operation_key: operationKey, content, ...(delivery ? { delivery } : {}), ...(quote ? { quote } : {}), ...(attachments.length > 0 ? { attachment_ids: attachments } : {}),
-        });
+        const body: InboxSubmissionWire = {
+          operation_key: operationKey, content, delivery, quote,
+          ...(attachments.length > 0 ? { attachment_ids: [...attachments] } : {}),
+        };
+        const receipt = await request(resource(current, AGENT_INBOX), undefined, body);
         return checkLiveSubmission(receipt, current, operationKey);
       };
     },

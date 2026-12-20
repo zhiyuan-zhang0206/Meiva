@@ -4,16 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { HttpTransport } from "../transport";
 import { createHostApi } from "./api";
 import { isAgentStepsSnapshot } from "./live-steps-wire";
-import { readLiveQuestions, readQuestionsChanged } from "./live-question-wire";
-import { readLiveWorkspaceDocument } from "./live-wire";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readLiveQuestions } from "./live-question-wire";
 
-import {
-  validateAttachedSendReceipt, validateAttachmentWindow, validateCancelTurnReceipt,
-  validateChatViewReceipt, validateOpenQuestionsFeed, validateQuestionsChanged,
-  validateSendReceipt, validateWorkspaceDocumentResponse,
-} from "./wire-validators-generated.cjs";
 import { readEarlierChatTimeline, readLiveRosterResult, readLiveTimeline, type LiveChatAgent, type LiveInboxTurn, type LiveTurn } from "./live-wire";
 
 const readLiveRoster = (value: unknown) => readLiveRosterResult(value, ignore).agents;
@@ -727,8 +719,8 @@ it("fetches unscoped host commands and scoped per-agent commands", async () => {
   const base = `/api/agents/${live.agent}`;
   const { client, fetch } = await connected((path) => {
     if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live] }));
-    if (path === "/api/commands") return Promise.resolve(Response.json(catalog));
-    if (path === `${base}/commands`) return Promise.resolve(Response.json(catalog));
+    if (path === "/api/commands") return Promise.resolve(Response.json({ commands: catalog }));
+    if (path === `${base}/commands`) return Promise.resolve(Response.json({ commands: catalog }));
     return Promise.resolve(new Response(null, { status: 404 }));
   });
 
@@ -801,24 +793,4 @@ it("rejects the retired allow_other question flag through the feed validator", (
     id: 1, title: "Ship?", content: null, created_at: "2026-12-16T00:00:00Z",
     question: { type: "single_select", options: [{ id: "yes", label: "Yes" }], allow_other: true },
   }] })).toThrow("Invalid live questions.");
-});
-
-
-it("consumes the shared wire fixture through the generated validators and owners", () => {
-  const cases = JSON.parse(readFileSync(resolve(process.cwd(), "../../base/api_contracts/tests/fixtures/web_wire_cases.json"), "utf8")) as {
-    open_questions_feed: unknown; questions_changed: unknown; send_receipt: unknown;
-    attached_send_receipt: unknown; cancel_turn_receipt: unknown; chat_view_receipt: unknown;
-    workspace_document: unknown; attachment_window: unknown;
-  };
-  expect(validateOpenQuestionsFeed(cases.open_questions_feed)).toBe(true);
-  expect(validateQuestionsChanged(cases.questions_changed)).toBe(true);
-  expect(validateSendReceipt(cases.send_receipt)).toBe(true);
-  expect(validateAttachedSendReceipt(cases.attached_send_receipt)).toBe(true);
-  expect(validateCancelTurnReceipt(cases.cancel_turn_receipt)).toBe(true);
-  expect(validateChatViewReceipt(cases.chat_view_receipt)).toBe(true);
-  expect(validateWorkspaceDocumentResponse(cases.workspace_document)).toBe(true);
-  expect(validateAttachmentWindow(cases.attachment_window)).toBe(true);
-  expect(readLiveQuestions(cases.open_questions_feed)).toHaveLength(1);
-  expect(readQuestionsChanged(cases.questions_changed)).toHaveLength(1);
-  expect(readLiveWorkspaceDocument(cases.workspace_document)).toEqual({ content: null, modified_at: null });
 });

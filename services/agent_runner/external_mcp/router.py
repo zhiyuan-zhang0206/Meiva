@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from base.api_contracts.caller_identity import CALLER_IDENTITY_RECOVERY
+from base.api_contracts.web.routes import MCP
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 
@@ -140,7 +141,7 @@ def create_external_mcp_router(
             return "gateway_token"
         return raw if raw.startswith("oauth:") else f"oauth:{raw}"
 
-    @router.options("/mcp", status_code=204)
+    @router.options(MCP, status_code=204)
     async def mcp_options() -> Response:
         return Response(
             status_code=204,
@@ -156,7 +157,7 @@ def create_external_mcp_router(
             },
         )
 
-    @router.post("/mcp")
+    @router.post(MCP)
     async def mcp_rpc(request: Request) -> Response:
         principal = _require_auth(request)
         session_id = request.headers.get("mcp-session-id")
@@ -191,7 +192,7 @@ def create_external_mcp_router(
             return Response(status_code=202, headers=headers)
         return JSONResponse(reply, headers=headers)
 
-    @router.get("/mcp")
+    @router.get(MCP)
     async def mcp_stream(
         request: Request,
         agent_uuid: str | None = Query(None),
@@ -224,7 +225,7 @@ def create_external_mcp_router(
             session_id=session_id,
         )
 
-    @router.delete("/mcp", status_code=204)
+    @router.delete(MCP, status_code=204)
     async def mcp_close(request: Request) -> Response:
         _ = _require_auth(request)
         session_id = request.headers.get("mcp-session-id")

@@ -12,7 +12,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, JsonValue
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.web.commands import CommandItem
+from base.api_contracts.web.commands import CommandItem, CommandsResponse
 from base.host.env.agent_slices import agent_default_reader
 from base.packages.composer_commands import CommandCatalog
 from base.packages.skills.tree import Skill
@@ -76,16 +76,16 @@ class HostCommands:
 
     def response(self) -> JSONAnswer:
         items = self.list_items()
-        return _json(200, {"commands": [item.model_dump(mode="json") for item in items]})
+        return _json(200, CommandsResponse(commands=items).model_dump(mode="json"))
 
     def agent_response(self, *, harness: Harness | None) -> JSONAnswer:
         items = self.for_agent(harness=harness)
-        return _json(200, {"commands": [item.model_dump(mode="json") for item in items]})
+        return _json(200, CommandsResponse(commands=items).model_dump(mode="json"))
 
 
 async def _local_response(commands: HostCommands | None) -> JSONAnswer:
     if commands is None:
-        return _json(200, {"commands": []})
+        return _json(200, CommandsResponse(commands=[]).model_dump(mode="json"))
     return await asyncio.to_thread(commands.response)
 
 

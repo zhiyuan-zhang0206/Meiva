@@ -1,38 +1,260 @@
-"""Owner models accept the shared web wire fixture consumed by the browser tests."""
+"""Generate and check the shared Python/browser wire examples."""
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID
 
-from pydantic import BaseModel
+import pytest
+from pydantic import BaseModel, ValidationError
 
-from base.agents.questions.model import OpenQuestionsFeed, QuestionsChanged
-from base.agents.to_user.models import WorkspaceDocumentResponse
-from base.agents.upload_delivery.host_attachments import AttachmentWindow
+from base.agents.history.live_timeline import LiveTimelineEntry, LiveTimelinePage
+from base.agents.questions.model import OpenQuestionsFeed, PendingQuestion, QuestionsChanged
+from base.agents.to_user.host_workspace import WorkspaceFileChunk
+from base.agents.to_user.models import (
+    FileRoot,
+    WorkspaceDirListing,
+    WorkspaceDocumentResponse,
+    WorkspaceFileResponse,
+)
+from base.agents.upload_delivery.host_attachments import (
+    AttachmentDiscarded,
+    AttachmentInfo,
+    AttachmentStaged,
+    AttachmentWindow,
+)
+from base.api_contracts.live_chat import (
+    AgentRoster,
+    ChatViewState,
+    LiveOperations,
+    LiveRosterAgent,
+    RuntimeDraft,
+)
+from base.api_contracts.question import QuestionType, TextQuestion
+from base.api_contracts.status import LiveHostUsage, LiveSubscriptionBalances, NodeStatusSnapshot
+from base.api_contracts.web.commands import CommandItem, CommandsResponse
 from base.api_contracts.web.receipts import (
     AttachedSendReceipt,
     CancelTurnReceipt,
     ChatViewReceipt,
     SendReceipt,
 )
+from base.api_contracts.web.schedules import (
+    HostScheduleEntry,
+    HostSchedulesSnapshot,
+    schedule_key,
+)
+from base.api_contracts.web.statistics import AgentCost, AgentInspectStatistics
 
 _FIXTURE = Path("base/api_contracts/tests/fixtures/web_wire_cases.json")
+_AGENT = UUID("0190a000-0000-7000-8000-000000000001")
+_ATTACHMENT = UUID("00000000-0000-4000-9000-00000000f019")
+_AT = datetime(2026, 12, 16, tzinfo=UTC)
+
+type Example = tuple[BaseModel, str, object]
 
 
-def _cases() -> dict[str, object]:
-    return json.loads(_FIXTURE.read_text())
+def _chat_examples(attachment: AttachmentInfo) -> dict[str, Example]:
+    question = PendingQuestion(
+        id=1,
+        title="Ship it?",
+        content=None,
+        created_at=_AT,
+        question=TextQuestion(type=QuestionType.TEXT),
+    )
+    roster = LiveRosterAgent(
+        agent=_AGENT,
+        harness="codex",
+        node="node-a",
+        capabilities=LiveOperations(submit=True, stop=True, attachments=True, activity=True),
+        alias="1",
+    )
+    entry = LiveTimelineEntry(
+        timeline_key="inbox:1",
+        timeline_seq="1",
+        inbox_id=1,
+        inbox_id_decimal="1",
+        status="running",
+        input="Hello",
+        reply=None,
+        attachments=(attachment,),
+    )
+    return {
+        "roster": (AgentRoster(agents=(roster,)), "agents", {}),
+        "timeline": (LiveTimelinePage(entries=(entry,), next_cursor=None), "entries", {}),
+        "stream": (RuntimeDraft(inbox_id="1", block=0, index=0, text="Draft"), "block", -1),
+        "open_questions_feed": (OpenQuestionsFeed(open=[question]), "open", {}),
+        "questions_changed": (
+            QuestionsChanged(code="questions_changed", open=[question]),
+            "open",
+            {},
+        ),
+        "commands": (
+            CommandsResponse(
+                commands=[CommandItem(name="ship", description="Ship", instruction_hint="What?")]
+            ),
+            "commands",
+            {},
+        ),
+    }
 
 
-def _validate[Model: BaseModel](model: type[Model], raw: object) -> Model:
-    return model.model_validate_json(json.dumps(raw))
+def _receipt_examples(attachment: AttachmentInfo) -> dict[str, Example]:
+    sent = SendReceipt(
+        agent=_AGENT,
+        operation_key="op-1",
+        digest="digest",
+        inbox_id=1,
+        inbox_operation_id="inbox-op-1",
+        inserted=True,
+    )
+    attached = AttachedSendReceipt(
+        agent=_AGENT,
+        operation_key="op-2",
+        digest="digest",
+        inbox_id=2,
+        inbox_operation_id="inbox-op-2",
+        inserted=True,
+        attachment_payload=json.dumps({"attachments": [attachment.model_dump(mode="json")]}),
+    )
+    cancel = CancelTurnReceipt(
+        agent=_AGENT,
+        inbox_id_decimal="1",
+        status="running",
+        cancel_requested=True,
+    )
+    view = ChatViewReceipt(
+        agent=_AGENT,
+        chat_view=ChatViewState(
+            hidden=False, unread=False, seen_seq="0", manual_unread_revision=None
+        ),
+    )
+    return {
+        "send_receipt": (sent, "inserted", "true"),
+        "attached_send_receipt": (attached, "attachment_payload", {}),
+        "cancel_turn_receipt": (cancel, "status", "unknown"),
+        "chat_view_receipt": (view, "chat_view", {}),
+    }
 
 
-def test_owner_models_validate_the_shared_web_wire_cases() -> None:
-    cases = _cases()
-    assert _validate(OpenQuestionsFeed, cases["open_questions_feed"]).open[0].id == 1
-    assert _validate(QuestionsChanged, cases["questions_changed"]).code == "questions_changed"
-    assert _validate(SendReceipt, cases["send_receipt"]).inserted is True
-    assert _validate(AttachedSendReceipt, cases["attached_send_receipt"]).attachment_payload
-    assert _validate(CancelTurnReceipt, cases["cancel_turn_receipt"]).cancel_requested is True
-    assert _validate(ChatViewReceipt, cases["chat_view_receipt"]).chat_view.seen_seq == "0"
-    assert _validate(WorkspaceDocumentResponse, cases["workspace_document"]).content is None
-    assert _validate(AttachmentWindow, cases["attachment_window"]).data == "AA=="
+def _status_examples() -> dict[str, Example]:
+    usage = LiveHostUsage(
+        node="node-a", as_of=_AT, recording_since=_AT, window_hours=0, activity=None, running=0
+    )
+    cost = AgentCost(
+        cost_usd=0,
+        cost_usd_api=0,
+        cost_usd_subscription=0,
+        unpriced_calls=0,
+        unpriced_calls_api=0,
+        unpriced_calls_subscription=0,
+        llm_calls=0,
+        tokens_in=0,
+        tokens_out=0,
+        tokens_cached=0,
+        tokens_reasoning=0,
+        cache_hit_pct=None,
+    )
+    schedule = HostScheduleEntry(
+        schedule_key=schedule_key("node-a", "machine", 1),
+        host="node-a",
+        scope="machine",
+        id=1,
+        name="Fixture",
+        action="script",
+        enabled=True,
+        status="scheduled",
+        trigger_kind="every",
+        interval_seconds=60,
+        timezone="UTC",
+        timeout_seconds=30,
+    )
+    return {
+        "activity": (AgentInspectStatistics(agent_id=1, cost=cost), "cost", {}),
+        "status": (NodeStatusSnapshot(observed_at=_AT, nodes=()), "nodes", {}),
+        "usage": (usage, "window_hours", -1),
+        "balances": (LiveSubscriptionBalances(observed_at=_AT, entries=()), "entries", {}),
+        "schedules": (
+            HostSchedulesSnapshot(observed_at=_AT, schedules=(schedule,)),
+            "schedules",
+            {},
+        ),
+    }
+
+
+def _file_examples(attachment: AttachmentInfo) -> dict[str, Example]:
+    root = FileRoot(kind="workspace", path="", agent_id=None)
+    listing = WorkspaceDirListing(path="", root=root, parent=None, entries=[], truncated=False)
+    file = WorkspaceFileResponse(
+        path="a.txt",
+        root=root,
+        name="a.txt",
+        extension=".txt",
+        content="a",
+        size=1,
+        binary=False,
+        modified_at=_AT,
+    )
+    chunk = WorkspaceFileChunk(
+        content_base64="YQ==",
+        name="a.txt",
+        size=1,
+        content_type="text/plain",
+        version="fixture",
+        next_offset=None,
+    )
+    window = AttachmentWindow(
+        id=attachment.id,
+        name=attachment.name,
+        size=attachment.size,
+        content_type=attachment.content_type,
+        data="YQ==",
+        next_offset=None,
+    )
+    return {
+        "workspace_document": (
+            WorkspaceDocumentResponse(content=None, modified_at=None),
+            "content",
+            {},
+        ),
+        "workspace_listing": (listing, "entries", {}),
+        "workspace_file": (file, "root", {}),
+        "workspace_chunk": (chunk, "content_base64", {}),
+        "attachment_info": (attachment, "size", 0),
+        "attachment_window": (window, "data", {}),
+        "attachment_staged": (AttachmentStaged(received=1), "received", -1),
+        "attachment_discarded": (AttachmentDiscarded(), "discarded", False),
+    }
+
+
+def _examples() -> dict[str, Example]:
+    attachment = AttachmentInfo(id=_ATTACHMENT, name="a.txt", size=1, content_type="text/plain")
+    return {
+        **_chat_examples(attachment),
+        **_receipt_examples(attachment),
+        **_status_examples(),
+        **_file_examples(attachment),
+    }
+
+
+def _wire_cases(examples: dict[str, Example]) -> str:
+    cases: dict[str, dict[str, object]] = {}
+    for name, (model, field, invalid) in examples.items():
+        valid = model.model_dump(mode="json")
+        cases[name] = {"valid": valid, "invalid": {**valid, field: invalid}}
+    return json.dumps(cases, indent=2, sort_keys=True) + "\n"
+
+
+def test_owner_models_and_shared_web_wire_fixtures_agree() -> None:
+    examples = _examples()
+    assert _FIXTURE.read_text() == _wire_cases(examples)
+    for model, field, invalid in examples.values():
+        owner = type(model)
+        valid = model.model_dump(mode="json")
+        assert owner.model_validate_json(json.dumps(valid)) == model
+        with pytest.raises(ValidationError):
+            _ = owner.model_validate_json(json.dumps({**valid, field: invalid}))
+
+
+if __name__ == "__main__":
+    _ = _FIXTURE.write_text(_wire_cases(_examples()))

@@ -15,8 +15,8 @@ from fastapi.responses import PlainTextResponse
 from starlette.background import BackgroundTask
 from starlette.responses import StreamingResponse
 
-LOCAL_PREFIXES = ("/api", "/mcp", "/healthz", "/oauth", "/.well-known")
-_PROXY_METHODS = ["GET", "HEAD"]
+from base.api_contracts.web.routes import LOCAL_PREFIXES, WEB_PROXY, WEB_PROXY_METHODS
+
 _HOP_BY_HOP = frozenset(
     {
         "connection",
@@ -68,7 +68,7 @@ def install_web_proxy(app: FastAPI, upstream_port: int) -> None:
         async for chunk in request.stream():
             yield chunk
 
-    @app.api_route("/{path:path}", methods=_PROXY_METHODS, include_in_schema=False)
+    @app.api_route(WEB_PROXY, methods=list(WEB_PROXY_METHODS), include_in_schema=False)
     async def web_proxy(path: str, request: Request) -> Response:
         if is_local_path(f"/{path}"):
             return PlainTextResponse("Not Found", status_code=404)

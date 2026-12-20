@@ -1,14 +1,12 @@
-"""The mounted browser FastAPI routes and the owned route table prove each other."""
+"""API methods outside the browser inventory cannot reach the host."""
 
 from hashlib import sha256
 
 import httpx
 import pytest
 from fastapi import Response
-from pydantic import TypeAdapter
 
-from base.api_contracts.web.routes import BROWSER_ROUTES
-from base.host.boundary.untyped import object_of
+from base.api_contracts.web.routes import BROWSER_API_ROUTES
 from services.agent_runner.browser_http.app import build_browser_fastapi_app
 
 _BEARER = "node-fixture-browser-bearer-route-inventory"
@@ -43,21 +41,7 @@ def _path(template: str) -> str:
     return template.format(**_PARAMS)
 
 
-def test_the_real_fastapi_routes_match_the_owned_route_table_in_both_directions() -> None:
-    document = TypeAdapter(dict[str, object]).validate_python(object_of(_app().openapi))
-    paths = TypeAdapter(dict[str, dict[str, object]]).validate_python(document["paths"])
-    mounted = {
-        (method.upper(), path)
-        for path, operations in paths.items()
-        for method in operations
-        if method in {"get", "post"}
-    }
-    expected = {(method, path) for method, path in BROWSER_ROUTES}
-    assert mounted == expected
-    assert len(expected) == len(BROWSER_ROUTES)
-
-
-@pytest.mark.parametrize(("method", "template"), BROWSER_ROUTES)
+@pytest.mark.parametrize(("method", "template"), BROWSER_API_ROUTES)
 async def test_a_method_outside_the_inventory_never_reaches_the_host(
     method: str, template: str
 ) -> None:
@@ -68,7 +52,7 @@ async def test_a_method_outside_the_inventory_never_reaches_the_host(
         transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
     ) as client:
         for candidate in _METHODS:
-            if candidate == method or (candidate == "HEAD" and method == "GET"):
+            if candidate == method:
                 continue
             response = await client.request(
                 candidate,

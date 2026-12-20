@@ -3,8 +3,8 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
+from base.agents.upload_delivery.browser_submission import InboxSubmission
 from base.api_contracts.inbox_delivery import InboxDelivery
-from services.agent_runner.browser_http.app import InboxSubmission
 
 
 def test_inbox_submission_accepts_optional_or_explicit_delivery() -> None:
@@ -23,3 +23,14 @@ def test_inbox_submission_rejects_an_unknown_delivery() -> None:
         _ = InboxSubmission.model_validate_json(
             '{"operation_key":"k3","content":"hello","delivery":"later"}'
         )
+
+
+def test_attachment_ids_follow_the_host_attachment_contract() -> None:
+    attachment = "00000000-0000-4000-9000-00000000f019"
+    raw = {"operation_key": "k4", "content": "", "attachment_ids": [attachment]}
+    submission = InboxSubmission.model_validate(raw)
+    assert submission.model_dump(mode="json")["attachment_ids"] == [attachment]
+    with pytest.raises(ValidationError):
+        _ = InboxSubmission.model_validate({**raw, "attachment_ids": [attachment] * 17})
+    with pytest.raises(ValidationError):
+        _ = InboxSubmission.model_validate({**raw, "attachment_ids": ["invalid"]})

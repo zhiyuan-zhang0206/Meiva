@@ -12,6 +12,7 @@ from uuid import UUID
 import httpx
 import jsonschema
 from fastapi import FastAPI
+from fastapi.routing import iter_route_contexts
 from pydantic import TypeAdapter
 
 from base.agents.inbox.host_write import OriginPrincipal, machine_schedule_principal
@@ -22,6 +23,8 @@ from base.agents.to_user.delivery.sqlite_store import (
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.api_contracts.runtime_event import MAX_SEQ
+from base.api_contracts.web.routes import BROWSER_ROUTES, WEB_PROXY, WEB_PROXY_METHODS
+from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.peer_contract.trust import AgentNumbering
@@ -76,6 +79,10 @@ from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecut
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
     HostTurnResult,
+)
+from services.agent_runner.browser_http.server import (
+    build_browser_listener,
+    build_browser_listener_app,
 )
 from services.agent_runner.external_mcp import (
     AuthConfig,
@@ -781,9 +788,21 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         allow_fake_ip_webhooks=over.external_mcp_allow_fake_ip_webhooks,
     )
     assert b2.hub.allow_fake_ip_webhooks is True
-    oauth_app = FastAPI()
-    oauth_app.include_router(router)
-    async with mcp_client(oauth_app) as client:
+    browser = build_browser_listener(
+        host="127.0.0.1",
+        port=18080,
+        token_digest=_TOKEN_DIGEST,
+        mint_session=lambda: "unused",
+        web_upstream_port=18081,
+    )
+    app = build_browser_listener_app(browser, {}, mcp_router=router, clock=system_clock())
+    contexts = list(iter_route_contexts(app.routes))
+    assert all(route.path is not None and route.methods for route in contexts)
+    mounted = [(method, route.path) for route in contexts for method in route.methods or ()]
+    assert sorted(mounted) == sorted(
+        (*BROWSER_ROUTES, *((method, WEB_PROXY) for method in WEB_PROXY_METHODS))
+    )
+    async with app.router.lifespan_context(app), mcp_client(app) as client:
         resp = await client.get("/.well-known/oauth-authorization-server")
         assert _OBJ.validate_python(resp.json())["issuer"] == "https://mini.example.ts.net"
         assert (await tool_call(client, "list_agents", {"query": "405"}))["agents"] == [

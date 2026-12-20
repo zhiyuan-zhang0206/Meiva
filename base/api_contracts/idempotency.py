@@ -5,10 +5,14 @@ from __future__ import annotations
 import re
 
 USER_SEND_OPERATION_PREFIX = "node-send-v2:"
+BROWSER_SEND_PREFIX = "web-send:"
 
 
 _UUID4 = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
-_BROWSER_SEND = re.compile(rf"(web-send:{_UUID4})(?::{_UUID4})?")
+_BROWSER_SEND_ID = rf"{BROWSER_SEND_PREFIX}{_UUID4}"
+BROWSER_SEND_ID_PATTERN = rf"^{_BROWSER_SEND_ID}$"
+BROWSER_SEND_PATTERN = rf"^({_BROWSER_SEND_ID})(?::{_UUID4})?$"
+_BROWSER_SEND = re.compile(BROWSER_SEND_PATTERN)
 
 
 def browser_send_id(key: str | None) -> str | None:

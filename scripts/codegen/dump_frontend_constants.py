@@ -32,7 +32,11 @@ from base.agents.history.live_cursor import LIVE_CURSOR_PATTERN
 from base.agents.inbox.attention.model import HEARTBEAT_SECONDS
 from base.agents.messages.kwargs import NoteTag
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
+from base.api_contracts.idempotency import (
+    BROWSER_SEND_PATTERN,
+    BROWSER_SEND_PREFIX,
+    USER_SEND_OPERATION_PREFIX,
+)
 from base.api_contracts.status import HOST_USAGE_WINDOWS
 from base.api_contracts.web import routes as web_routes
 from base.api_contracts.web.statistics import StatsWindowHours
@@ -71,6 +75,8 @@ export const HOST_USAGE_WINDOWS = [
 
 // meiva:link base/api_contracts/idempotency.py
 export const USER_SEND_OPERATION_PREFIX = {operation_prefix};
+export const BROWSER_SEND_PREFIX = {browser_send_prefix};
+export const BROWSER_SEND_PATTERN = {browser_send_pattern};
 
 // meiva:link base/agents/history/live_cursor.py
 export const LIVE_CURSOR_PATTERN = {live_cursor_pattern};
@@ -98,6 +104,8 @@ def main(out_dir: str | None = None) -> None:
             stats_windows="\n".join(f"  {int(hours)}," for hours in StatsWindowHours),
             host_usage_windows="\n".join(f"  {hours}," for hours in HOST_USAGE_WINDOWS),
             operation_prefix=json.dumps(USER_SEND_OPERATION_PREFIX),
+            browser_send_prefix=json.dumps(BROWSER_SEND_PREFIX),
+            browser_send_pattern=json.dumps(BROWSER_SEND_PATTERN),
             live_cursor_pattern=json.dumps(LIVE_CURSOR_PATTERN),
         )
     )

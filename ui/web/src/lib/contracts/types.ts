@@ -22,6 +22,13 @@ export type AgentStepsSnapshot = Readonly<Omit<AgentStepsSnapshotWire, "steps">>
   readonly steps: readonly StepItem[];
 };
 // Each schema a generated host wire validator checks, as `<Schema>Wire`.
+export type AuthAckWire = Schemas["AuthAck"];
+export type AuthCheckWire = Schemas["AuthCheck"];
+export type BrowserErrorWire = Schemas["BrowserError"];
+export type CommandsResponseWire = Schemas["CommandsResponse"];
+export type InboxSubmissionWire = Schemas["InboxSubmission"];
+export type QuestionSubmissionWire = Schemas["QuestionSubmission"];
+export type LabelSubmissionWire = Schemas["LabelSubmission"];
 export type AgentRosterWire = Schemas["AgentRoster"];
 export type LiveHostModelWire = Schemas["LiveHostModel"];
 // Ajv leaves omitted worker fields absent. The view fills the Pydantic defaults.

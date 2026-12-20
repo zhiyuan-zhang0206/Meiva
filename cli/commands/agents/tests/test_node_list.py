@@ -163,7 +163,7 @@ def test_label_posts_the_text_and_prints_what_the_agent_now_shows(
 def test_label_reports_the_host_refusal() -> None:
     refused = httpx.Response(400, json={"error": "a label holds no control characters"})
     with pytest.raises(ValueError, match="label refused: a label holds no control"):
-        set_label(_label_client([], refused), LabelOptions(agent_id=7, text="a\tb"))
+        set_label(_label_client([], refused), LabelOptions(agent_id=7, text="Reviewer"))
 
 
 def test_ls_names_a_host_that_did_not_answer(capsys: pytest.CaptureFixture[str]) -> None:

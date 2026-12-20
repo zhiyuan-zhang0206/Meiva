@@ -1,3 +1,4 @@
+import { USER_SEND_OPERATION_PREFIX } from "@/lib/contracts/constants-generated";
 import {
   hashPendingContent, loadPendingSends, storePendingSends, type PendingSendIO,
 } from "@/lib/transport/api";
@@ -8,8 +9,8 @@ export async function preserveLiveSend(
   io: PendingSendIO, agent: string, content: string, newKey: () => string, files: readonly string[] = [],
 ): Promise<{ key: string; firstAttempt: boolean }> {
   const existing = loadPendingSends(io.storage).get(agent);
-  if (existing && !existing.key.startsWith("node-send-v2:")) throw new RetryTextMismatch();
-  const key = existing?.key ?? `node-send-v2:${newKey()}`;
+  if (existing && !existing.key.startsWith(USER_SEND_OPERATION_PREFIX)) throw new RetryTextMismatch();
+  const key = existing?.key ?? `${USER_SEND_OPERATION_PREFIX}${newKey()}`;
   const digest = await hashPendingContent(io.subtle, key, files.length ? JSON.stringify([content, files]) : content);
   const current = loadPendingSends(io.storage);
   const latest = current.get(agent);

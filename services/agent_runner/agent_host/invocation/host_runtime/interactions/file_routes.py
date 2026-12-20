@@ -19,6 +19,7 @@ from base.agents.to_user.host_workspace import (
 )
 from base.agents.to_user.models import WorkspaceDocumentResponse, WorkspaceFileResponse
 from base.api_contracts.web.receipts import AttachedSendReceipt
+from base.api_contracts.web.session import BrowserError
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 
 from ..capabilities.user.contracts import (
@@ -34,16 +35,16 @@ from .quote_admission import valid_host_quote
 
 def _file_failure(error: Exception) -> JSONAnswer:
     if isinstance(error, WorkspaceFileChangedError):
-        return user_json(409, {"code": "file_changed"})
+        return user_json(409, BrowserError(code="file_changed").wire())
     if isinstance(error, WorkspaceDirectoryError):
-        return user_json(400, {"code": "file_is_directory"})
+        return user_json(400, BrowserError(code="file_is_directory").wire())
     if isinstance(error, (FileNotFoundError, NotADirectoryError, LookupError)):
-        return user_json(404, {"code": "file_not_found"})
+        return user_json(404, BrowserError(code="file_not_found").wire())
     if isinstance(error, (ValueError, PermissionError)) or (
         isinstance(error, OSError) and error.errno == errno.ELOOP
     ):
-        return user_json(400, {"code": "file_outside_scope"})
-    return user_json(503, {"code": "file_host_unreachable"})
+        return user_json(400, BrowserError(code="file_outside_scope").wire())
+    return user_json(503, BrowserError(code="file_host_unreachable").wire())
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,7 +73,7 @@ class UserFiles:
         self._require_agent(query.agent)
         workspace = self.workspace
         if workspace is None:
-            return user_json(503, {"error": "workspace document is unavailable"})
+            return user_json(503, BrowserError(error="workspace document is unavailable").wire())
         try:
             with self.writes.local_turn_transaction(
                 self.agent, write=False, authorize=self.authorize
@@ -81,7 +82,7 @@ class UserFiles:
                     workspace, query.kind, max_bytes=1 << 20
                 )
         except (OSError, ValueError):
-            return user_json(503, {"error": "workspace document is unavailable"})
+            return user_json(503, BrowserError(error="workspace document is unavailable").wire())
         return user_json(
             200,
             WorkspaceDocumentResponse(content=content, modified_at=modified).model_dump(
@@ -94,7 +95,7 @@ class UserFiles:
         self._require_agent(query.agent)
         workspace = self.workspace
         if workspace is None:
-            return user_json(503, {"code": "file_host_unreachable"})
+            return user_json(503, BrowserError(code="file_host_unreachable").wire())
         if query.source_item_id is None:
             return await asyncio.to_thread(self._read_workspace, workspace, query)
         return await self._linked_workspace(workspace, query, query.source_item_id)
@@ -106,12 +107,12 @@ class UserFiles:
         source: str,
     ) -> JSONAnswer:
         if query.mode == "list" or self.policy is None:
-            return user_json(400, {"code": "file_outside_scope"})
+            return user_json(400, BrowserError(code="file_outside_scope").wire())
         reply = LinkedReply(self.writes, self.agent, self.authorize, self.read_reply)
         try:
             markdown = await reply.text(source, workspace)
             if markdown is None:
-                return user_json(404, {"code": "file_source_unavailable"})
+                return user_json(404, BrowserError(code="file_source_unavailable").wire())
             return await asyncio.to_thread(
                 self._read_linked, workspace, query, markdown, self.policy
             )
@@ -173,15 +174,14 @@ class UserFiles:
         except QuoteUnavailableError:
             return user_json(
                 409,
-                {
-                    "code": "quote_unavailable",
-                    "error": "The quoted message is unavailable",
-                },
+                BrowserError(
+                    code="quote_unavailable", error="The quoted message is unavailable"
+                ).wire(),
             )
         except LookupError:
-            return user_json(404, {"error": "attachment is unavailable"})
+            return user_json(404, BrowserError(error="attachment is unavailable").wire())
         except OSError:
-            return user_json(503, {"code": "file_host_unreachable"})
+            return user_json(503, BrowserError(code="file_host_unreachable").wire())
         if isinstance(result, AttachedReceipt):
             if result.result.inserted and self.on_attachment_committed is not None:
                 self.on_attachment_committed()

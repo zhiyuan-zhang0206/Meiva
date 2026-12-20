@@ -5,7 +5,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Never
 from uuid import UUID
 
 if TYPE_CHECKING:
@@ -24,6 +24,8 @@ from base.api_contracts.ask import AskBatch, AskQuestion
 from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.question import QuestionType, TextQuestion
 from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
+from base.api_contracts.web.commands import CommandsResponse
+from base.api_contracts.web.session import REQUEST_VERIFICATION_FAILED, BrowserError
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.peer_contract.trust import canonical_json
@@ -38,7 +40,11 @@ from services.agent_runner.agent_host.invocation.external.host_commands import H
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
 )
-from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import (
+    HostLocalNode,
+    HostLocalWrites,
+    HostScopeCheck,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     UserSubmit,
 )
@@ -68,11 +74,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.routes import (
     LocalRoutes,
     local_user_routes,
 )
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
-    HostTurnResult,
-)
 from services.agent_runner.agent_host.invocation.provider.usage_record import price_usage_row
 from services.agent_runner.agent_host.invocation.settlement.usage_rows import upsert_usage_rows
 from services.agent_runner.browser_http.app import create_browser_app
@@ -93,15 +94,29 @@ def _no_schedules(_agent: UUID) -> tuple[()]:
     return ()
 
 
-async def _no_execute(_request: HostTurnInput) -> HostTurnResult:
-    raise AssertionError("not executed")
+class _NoDelivery:
+    def request_cancel(
+        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
+    ) -> Never:
+        del agent, inbox_id, authorize
+        raise AssertionError("this relay test does not cancel turns")
+
+    async def read_reply(
+        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
+    ) -> Never:
+        del agent, inbox_id, authorize
+        raise AssertionError("this relay test does not read completed replies")
 
 
-def _build_node(home: Path, node_name: str, *, host_node: str) -> HostLocalWrites:
+def _build_node(
+    home: Path,
+    node_name: str,
+    *,
+    host_node: str,
+    known_hosts: frozenset[str] = frozenset({"mini", "air"}),
+) -> HostLocalWrites:
     home.mkdir(parents=True, exist_ok=True)
-    node = HostLocalNode(
-        home, home / "host.db", CLUSTER, frozenset({"mini", "air"}), node_name, False, 2, Lock()
-    )
+    node = HostLocalNode(home, home / "host.db", CLUSTER, known_hosts, node_name, False, 2, Lock())
     writes = HostLocalWrites(node, lambda _principal, _agent: True, _NoWake())
     (home / str(_RELAY_AGENT)).mkdir(parents=True, exist_ok=True)
     if node_name == host_node:
@@ -118,8 +133,9 @@ def _build_remote_host_relay(
     *,
     harness: Harness = Harness.CLAUDE_CODE,
     context_usage: Callable[[UUID], ContextUsage | None] | None = None,
+    known_hosts: frozenset[str] = frozenset({"mini", "air"}),
 ) -> tuple[LocalRoutes, UserRelay]:
-    writes_b = _build_node(tmp_path / "node-b", "mini", host_node="mini")
+    writes_b = _build_node(tmp_path / "node-b", "mini", host_node="mini", known_hosts=known_hosts)
     prices = PriceBook(load_archive(), {})
     with writes_b.local_turn_transaction(_RELAY_AGENT, write=True) as (conn, _):
         _ = write_agent_steps(
@@ -176,7 +192,7 @@ def _build_remote_host_relay(
     )
     routes_b = LocalRoutes(
         writes_b,
-        HostTurnExecutor(writes_b, _no_execute, lambda: _NOW),
+        _NoDelivery(),
         {_RELAY_AGENT: harness},
         OriginPrincipal(f"user:{writes_b.node.cluster_id}"),
         projection=ProjectionReader(writes_b, now=lambda: _NOW),
@@ -260,8 +276,11 @@ async def _relay_http(
     peers: frozenset[str] = frozenset({"mini"}),
     legacy_live_roster: bytes | None = None,
     context_usage: Callable[[UUID], ContextUsage | None] | None = None,
+    receiver_hosts: frozenset[str] = frozenset({"mini", "air"}),
 ) -> "AsyncGenerator[httpx.AsyncClient]":
-    _, relay_b = _build_remote_host_relay(tmp_path, context_usage=context_usage)
+    _, relay_b = _build_remote_host_relay(
+        tmp_path, context_usage=context_usage, known_hosts=receiver_hosts
+    )
     writes_a = _build_node(tmp_path / "node-a", "air", host_node="mini")
 
     async def peer_handler(request: httpx.Request) -> httpx.Response:
@@ -279,7 +298,7 @@ async def _relay_http(
         exchange = AgentMessagePeerExchange(client, lambda _node: httpx.URL("https://mini.local"))
         routes_a = LocalRoutes(
             writes_a,
-            HostTurnExecutor(writes_a, _no_execute, lambda: _NOW),
+            _NoDelivery(),
             {},
             OriginPrincipal(f"user:{writes_a.node.cluster_id}"),
             projection=ProjectionReader(writes_a, now=lambda: _NOW),
@@ -369,6 +388,15 @@ async def test_live_roster_skips_a_blank_label_from_an_old_peer(
     assert len(warnings) == 1
     assert "Peer mini skipped live roster row 2" in warnings[0]
     assert "label" in warnings[0]
+
+
+async def test_browser_keeps_a_peer_refusal_at_403(tmp_path: Path) -> None:
+    async with _relay_http(
+        tmp_path, stale_home=AgentHome("mini"), receiver_hosts=frozenset({"mini"})
+    ) as http:
+        response = await http.get(f"/api/agents/{_RELAY_AGENT}/activity")
+    assert response.status_code == 403
+    assert BrowserError.model_validate_json(response.content).code == REQUEST_VERIFICATION_FAILED
 
 
 async def test_cross_node_browser_http_activity_relay(tmp_path: Path) -> None:
@@ -577,7 +605,7 @@ async def test_an_agent_placed_elsewhere_is_not_served_locally(tmp_path: Path) -
     writes_a = _build_node(tmp_path / "node-a", "air", host_node="mini")
     routes_a = LocalRoutes(
         writes_a,
-        HostTurnExecutor(writes_a, _no_execute, lambda: _NOW),
+        _NoDelivery(),
         {_RELAY_AGENT: Harness.CLAUDE_CODE},
         OriginPrincipal(f"user:{writes_a.node.cluster_id}"),
         projection=ProjectionReader(writes_a, now=lambda: _NOW),
@@ -592,22 +620,14 @@ async def test_an_agent_placed_elsewhere_is_not_served_locally(tmp_path: Path) -
     )
 
 
-_COMMAND_ROWS = TypeAdapter(list[dict[str, object]])
-
-
-def _names_of_rows(rows: list[dict[str, object]]) -> set[str]:
-    return {str(row["name"]) for row in rows}
-
-
 def _command_names(response: tuple[int, bytes, str]) -> set[str]:
     status, raw, _ = response
     assert status == 200
-    payload = _JSON_OBJ.validate_json(raw)
-    return _names_of_rows(_COMMAND_ROWS.validate_python(payload["commands"]))
+    return _command_names_body(raw)
 
 
 def _command_names_body(raw: bytes) -> set[str]:
-    return _names_of_rows(_COMMAND_ROWS.validate_json(raw))
+    return {row.name for row in CommandsResponse.model_validate_json(raw).commands}
 
 
 async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Path) -> None:
@@ -624,7 +644,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
     writes_b = _build_node(tmp_path / "node-b", "mini", host_node="mini")
     routes_b = LocalRoutes(
         writes_b,
-        HostTurnExecutor(writes_b, _no_execute, lambda: _NOW),
+        _NoDelivery(),
         {_RELAY_AGENT: Harness.CODEX},
         OriginPrincipal(f"user:{writes_b.node.cluster_id}"),
         projection=ProjectionReader(writes_b, now=lambda: _NOW),
@@ -670,7 +690,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         )
         routes_a = LocalRoutes(
             writes_a,
-            HostTurnExecutor(writes_a, _no_execute, lambda: _NOW),
+            _NoDelivery(),
             {},
             OriginPrincipal(f"user:{writes_a.node.cluster_id}"),
             projection=ProjectionReader(writes_a, now=lambda: _NOW),
@@ -773,7 +793,7 @@ async def test_user_compact_command_is_queued_for_an_external_agent(tmp_path: Pa
     writes = _build_node(tmp_path / "node", "mini", host_node="mini")
     routes = LocalRoutes(
         writes,
-        HostTurnExecutor(writes, _no_execute, lambda: _NOW),
+        _NoDelivery(),
         {_RELAY_AGENT: Harness.CODEX},
         OriginPrincipal(f"user:{writes.node.cluster_id}"),
         projection=ProjectionReader(writes, now=lambda: _NOW),

@@ -7,23 +7,22 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
-from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue, TypeAdapter, model_validator
+from pydantic import UUID7, Field
 from starlette.datastructures import MutableHeaders
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from base.agents.history.live_cursor import MAX_TIMELINE_CURSOR_LENGTH
-from base.agents.messages.quote import HostChatQuote
 from base.agents.to_user.models import WorkspaceDocumentKind
+from base.agents.upload_delivery.browser_submission import InboxSubmission
 from base.agents.upload_delivery.host_attachments import (
     AttachmentChunk,
     AttachmentId,
 )
-from base.api_contracts.ask import AnswerQuestions
-from base.api_contracts.inbox_delivery import StrictInboxDelivery
 from base.api_contracts.runtime_event import ConfirmedSeq
 from base.api_contracts.web.attention import AttentionFocusIn
 from base.api_contracts.web.routes import (
@@ -44,12 +43,15 @@ from base.api_contracts.web.routes import (
     AGENT_TIMELINE,
     AGENT_WORKSPACE_DOCUMENT,
     AGENTS,
+    API,
     ATTENTION_FOCUS,
     CHAT_LIVE_AGENTS,
     COMMANDS,
     HEALTHZ,
 )
+from base.api_contracts.web.session import BrowserError
 from base.api_contracts.web.statistics import StatsWindowHours
+from base.api_contracts.web.submissions import LabelSubmission, QuestionSubmission
 from base.api_contracts.web.user_capability import HostLocalAction, UserAction
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 
@@ -72,47 +74,6 @@ type LiveRosterFocus = Annotated[
     ),
 ]
 type _InvokeFn = Callable[[UserAction, AgentRef, dict[str, object]], Awaitable[Response]]
-_FILE_VALUES = TypeAdapter(dict[str, JsonValue])
-
-
-class InboxSubmission(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    operation_key: Annotated[str, Field(min_length=1)]
-    content: str
-    quote: HostChatQuote | None = None
-    delivery: StrictInboxDelivery | None = None
-    attachment_ids: Annotated[
-        list[
-            Annotated[
-                str,
-                Field(
-                    pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-                ),
-            ]
-        ],
-        Field(max_length=16),
-    ] = Field(default_factory=list)
-
-    @model_validator(mode="after")
-    def require_input(self) -> "InboxSubmission":
-        if not self.content and not self.attachment_ids:
-            raise ValueError("A Chat send requires text or attachments")
-        return self
-
-
-class QuestionSubmission(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    operation_key: Annotated[str, Field(min_length=1)]
-    answers: AnswerQuestions
-
-
-class LabelSubmission(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    # The user's label for the Agent; the empty text clears it. The Agent's host validates it.
-    label: str
 
 
 def read_gateway_token(home: Path, file: Path) -> str:
@@ -135,24 +96,11 @@ async def _workspace_read(read: Awaitable[Response]) -> Response:
     except HTTPException as error:
         if error.status_code != 503:
             raise
-        return JSONResponse({"code": "file_host_unreachable"}, status_code=503)
+        return JSONResponse(BrowserError(code="file_host_unreachable").wire(), status_code=503)
     if response.status_code == 400:
-        values = _FILE_VALUES.validate_json(bytes(response.body))
-        if values.get("code") == "file_outside_scope":
+        values = BrowserError.model_validate_json(bytes(response.body))
+        if values.code == "file_outside_scope":
             response.status_code = 403
-    return response
-
-
-def _unwrap_commands_response(response: Response) -> Response:
-    if response.status_code != 200:
-        return response
-    try:
-        parsed = _FILE_VALUES.validate_json(bytes(response.body))
-    except ValueError:
-        return response
-    commands = parsed.get("commands")
-    if isinstance(commands, list):
-        return JSONResponse(commands, headers={"Cache-Control": "no-store"})
     return response
 
 
@@ -167,7 +115,7 @@ def _register_question_and_display_routes(router: APIRouter, invoke: _InvokeFn) 
 
     @router.get(AGENT_COMMANDS)
     async def commands(agent: AgentRef) -> Response:
-        return _unwrap_commands_response(await invoke("commands", agent, {}))
+        return await invoke("commands", agent, {})
 
     @router.post(AGENT_QUESTION_ANSWERS)
     async def answer_questions(agent: AgentRef, submission: QuestionSubmission) -> Response:
@@ -252,7 +200,7 @@ def _agent_routes(
         ] = None,
     ) -> Response:
         if mode == "list" and source_item_id is not None:
-            return JSONResponse({"code": "file_outside_scope"}, status_code=403)
+            return JSONResponse(BrowserError(code="file_outside_scope").wire(), status_code=403)
         return await _workspace_read(
             invoke(
                 "workspace_files",
@@ -347,17 +295,31 @@ async def _invalid_request(request: Request, error: Exception) -> Response:
     route = request.scope.get("route")
     if isinstance(route, APIRoute) and route.name == "agent_inbox":
         return JSONResponse(
-            {"detail": "The Node rejected this message before admission."},
+            BrowserError(error="The Node rejected this message before admission.").wire(),
             status_code=422,
             headers={
                 "Cache-Control": "no-store",
                 "X-Meiva-Inbox-Disposition": "rejected-before-admission",
             },
         )
+    if request.url.path.startswith(API + "/"):
+        return JSONResponse(BrowserError(error="Invalid request payload").wire(), status_code=422)
     return await request_validation_exception_handler(request, error)
 
 
-def _with_release_header(app: ASGIApp, release: str) -> ASGIApp:
+async def _browser_http_error(request: Request, error: Exception) -> Response:
+    if not isinstance(error, StarletteHTTPException):
+        raise error
+    if not request.url.path.startswith(API + "/"):
+        return await http_exception_handler(request, error)
+    return JSONResponse(
+        BrowserError(error=str(error.detail)).wire(),
+        status_code=error.status_code,
+        headers=error.headers,
+    )
+
+
+def with_release_header(app: ASGIApp, release: str) -> ASGIApp:
     # Wrap the entire app so even FastAPI's outer error handler gets the serving release.
     async def serve(scope: Scope, receive: Receive, send: Send) -> None:
         async def send_release(message: Message) -> None:
@@ -365,7 +327,7 @@ def _with_release_header(app: ASGIApp, release: str) -> ASGIApp:
                 MutableHeaders(scope=message)["X-Meiva-Release"] = release
             await send(message)
 
-        if scope["type"] == "http" and Request(scope).url.path.startswith("/api/"):
+        if scope["type"] == "http" and Request(scope).url.path.startswith(API + "/"):
             await app(scope, receive, send_release)
         else:
             await app(scope, receive, send)
@@ -402,7 +364,7 @@ def create_browser_app(
         web_upstream_port=web_upstream_port,
         updating=updating,
     )
-    return _with_release_header(app, f"rel-{commit_sha}" if commit_sha is not None else "unknown")
+    return with_release_header(app, f"rel-{commit_sha}" if commit_sha is not None else "unknown")
 
 
 def build_browser_fastapi_app(
@@ -442,7 +404,7 @@ def build_browser_fastapi_app(
 
     @app.get(COMMANDS, dependencies=[Depends(sessions.authenticate)])
     async def host_commands() -> Response:
-        return _unwrap_commands_response(await call_host("commands", {}))
+        return await call_host("commands", {})
 
     @app.get(CHAT_LIVE_AGENTS, dependencies=[Depends(sessions.authenticate)])
     async def user_live_agents(focus: LiveRosterFocus = None) -> Response:
@@ -471,6 +433,7 @@ def build_browser_fastapi_app(
         return {"ok": True}
 
     app.add_exception_handler(RequestValidationError, _invalid_request)
+    app.add_exception_handler(StarletteHTTPException, _browser_http_error)
     if web_upstream_port is not None:
         install_web_proxy(app, web_upstream_port)
     return app

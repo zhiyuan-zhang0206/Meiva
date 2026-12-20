@@ -19,6 +19,7 @@ from base.agents.history.live_cursor import (
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.messages.quote import HostChatQuote
 from base.agents.upload_delivery.host_attachments import AttachmentInfo
+from base.api_contracts.idempotency import BROWSER_SEND_ID_PATTERN
 from base.api_contracts.inbox_delivery import StrictInboxDelivery
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
@@ -27,12 +28,7 @@ UtcInstant = Annotated[
     str, Field(pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$")
 ]
 InboxId = Annotated[int, Field(ge=1, le=MAX_SEQ)]
-BrowserSendId = Annotated[
-    str,
-    Field(
-        pattern=r"^web-send:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-    ),
-]
+BrowserSendId = Annotated[str, Field(pattern=BROWSER_SEND_ID_PATTERN)]
 PriorCursor = Annotated[str, Field(pattern=r"^[0-9a-z:]{1,234}$")]
 TimelineKeyText = Annotated[str, Field(min_length=1, max_length=MAX_TIMELINE_CURSOR_LENGTH)]
 

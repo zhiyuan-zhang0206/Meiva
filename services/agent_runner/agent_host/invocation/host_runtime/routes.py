@@ -34,6 +34,7 @@ from base.api_contracts.inbox_delivery import InboxDelivery, delivery_argument
 from base.api_contracts.live_chat import TimelineHead
 from base.api_contracts.web.attention import AttentionFocusIn
 from base.api_contracts.web.receipts import CancelTurnReceipt, ChatViewReceipt
+from base.api_contracts.web.session import BrowserError
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.daemon.health import RouteHandler
@@ -131,22 +132,34 @@ type RouteMap = dict[tuple[str, str], RouteHandler]
 type UserForward = Callable[[UserAction, UUID, bytes], Awaitable[JSONAnswer | None]]
 
 
-_ERROR_RESPONSES: tuple[tuple[type[Exception], int, dict[str, object]], ...] = (
-    (ValidationError, 400, {"error": "invalid request payload"}),
-    (PrincipalNotAuthorizedError, 404, {"error": "agent is not registered on this host"}),
-    (ClientOwnedError, 409, {"error": "the current session is owned by the attached client"}),
-    (NotCurrentHostError, 503, {"error": "local host is unavailable"}),
+_ERROR_RESPONSES: tuple[tuple[type[Exception], int, BrowserError], ...] = (
+    (ValidationError, 400, BrowserError(error="invalid request payload")),
+    (PrincipalNotAuthorizedError, 404, BrowserError(error="agent is not registered on this host")),
+    (
+        ClientOwnedError,
+        409,
+        BrowserError(error="the current session is owned by the attached client"),
+    ),
+    (NotCurrentHostError, 503, BrowserError(error="local host is unavailable")),
     (
         PriorChatCursorStaleError,
         409,
-        {"code": "prior_cursor_stale", "error": "prior message cursor is stale"},
+        BrowserError(code="prior_cursor_stale", error="prior message cursor is stale"),
     ),
-    (PriorChatPageUnavailableError, 503, {"error": "prior message page is unavailable"}),
-    (HistoryUnavailableError, 503, {"error": "agent history is unavailable"}),
-    (HostTurnNotFoundError, 404, {"error": "turn has not been claimed"}),
-    (AttachmentConflictError, 409, {"error": "attachment operation identifies different content"}),
-    (OperationKeyConflictError, 409, {"error": "operation key identifies another message"}),
-    (ValueError, 400, {"error": "invalid request values"}),
+    (PriorChatPageUnavailableError, 503, BrowserError(error="prior message page is unavailable")),
+    (HistoryUnavailableError, 503, BrowserError(error="agent history is unavailable")),
+    (HostTurnNotFoundError, 404, BrowserError(error="turn has not been claimed")),
+    (
+        AttachmentConflictError,
+        409,
+        BrowserError(error="attachment operation identifies different content"),
+    ),
+    (
+        OperationKeyConflictError,
+        409,
+        BrowserError(error="operation key identifies another message"),
+    ),
+    (ValueError, 400, BrowserError(error="invalid request values")),
 )
 
 
@@ -157,7 +170,7 @@ def _errors(route: Callable[[bytes], Awaitable[JSONAnswer]]) -> RouteHandler:
         except Exception as exc:
             for exc_type, status, payload in _ERROR_RESPONSES:
                 if isinstance(exc, exc_type):
-                    return _json(status, payload)
+                    return _json(status, payload.wire())
             raise
 
     return handle

@@ -16,6 +16,15 @@ from fastapi import APIRouter, Form, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from base.api_contracts.web.routes import (
+    MCP,
+    OAUTH_AUTHORIZE,
+    OAUTH_EXCHANGE,
+    OAUTH_REGISTER,
+    OAUTH_RESOURCE,
+    OAUTH_SCOPED_RESOURCE,
+    OAUTH_SERVER,
+)
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 
@@ -154,7 +163,7 @@ button{{flex:1;padding:10px 14px;border-radius:8px;font-size:14px;font-weight:60
 <div class="meta">Scope: <code>{html.escape(scope)}</code></div>
 <div class="meta">Redirect: <code>{html.escape(redirect_uri)}</code></div>
 {err_html}
-<form method="post" action="/oauth/authorize">
+<form method="post" action=OAUTH_AUTHORIZE>
 <input type="hidden" name="client_id" value="{html.escape(client_id)}" />
 <input type="hidden" name="redirect_uri" value="{html.escape(redirect_uri)}" />
 <input type="hidden" name="scope" value="{html.escape(scope)}" />
@@ -279,9 +288,7 @@ class McpAuthService:
     def unauthorized_headers(self, request: Request) -> dict[str, str]:
         issuer = self._resolve_issuer(request)
         return {
-            "WWW-Authenticate": (
-                f'Bearer resource_metadata="{issuer}/.well-known/oauth-protected-resource"'
-            ),
+            "WWW-Authenticate": (f'Bearer resource_metadata="{issuer}{OAUTH_RESOURCE}"'),
             "Cache-Control": "no-store",
         }
 
@@ -413,7 +420,7 @@ class McpAuthService:
     def _protected_resource_payload(self, request: Request) -> dict[str, object]:
         issuer = self._resolve_issuer(request)
         return {
-            "resource": f"{issuer}/mcp",
+            "resource": f"{issuer}{MCP}",
             "authorization_servers": [issuer],
             "bearer_methods_supported": ["header"],
             "scopes_supported": [_DEFAULT_SCOPE],
@@ -422,13 +429,13 @@ class McpAuthService:
     def build_router(self) -> APIRouter:
         router = APIRouter()
 
-        @router.get("/.well-known/oauth-protected-resource")
+        @router.get(OAUTH_RESOURCE)
         async def protected_resource_metadata(request: Request) -> JSONResponse:
             return JSONResponse(
                 self._protected_resource_payload(request), headers=_oauth_cors_headers()
             )
 
-        @router.get("/.well-known/oauth-protected-resource/{resource_path:path}")
+        @router.get(OAUTH_SCOPED_RESOURCE)
         async def protected_resource_metadata_scoped(
             request: Request, resource_path: str
         ) -> JSONResponse:
@@ -437,15 +444,15 @@ class McpAuthService:
                 self._protected_resource_payload(request), headers=_oauth_cors_headers()
             )
 
-        @router.get("/.well-known/oauth-authorization-server")
+        @router.get(OAUTH_SERVER)
         async def auth_server_metadata(request: Request) -> JSONResponse:
             issuer = self._resolve_issuer(request)
             return JSONResponse(
                 {
                     "issuer": issuer,
-                    "authorization_endpoint": f"{issuer}/oauth/authorize",
-                    "token_endpoint": f"{issuer}/oauth/token",
-                    "registration_endpoint": f"{issuer}/oauth/register",
+                    "authorization_endpoint": f"{issuer}{OAUTH_AUTHORIZE}",
+                    "token_endpoint": f"{issuer}{OAUTH_EXCHANGE}",
+                    "registration_endpoint": f"{issuer}{OAUTH_REGISTER}",
                     "response_types_supported": ["code"],
                     "grant_types_supported": ["authorization_code", "refresh_token"],
                     "code_challenge_methods_supported": ["S256"],
@@ -455,7 +462,7 @@ class McpAuthService:
                 headers=_oauth_cors_headers(),
             )
 
-        @router.post("/oauth/register", status_code=201)
+        @router.post(OAUTH_REGISTER, status_code=201)
         async def register_client(body: _DynamicClientRequest) -> JSONResponse:
             validated_uris = tuple(_validate_redirect_uri(uri) for uri in body.redirect_uris)
             client_id = f"mcp-{self.config.mint_secret()[:16]}"
@@ -481,7 +488,7 @@ class McpAuthService:
                 headers=_oauth_cors_headers(),
             )
 
-        @router.get("/oauth/authorize")
+        @router.get(OAUTH_AUTHORIZE)
         async def authorize_page(
             client_id: str = Query(..., min_length=1),
             redirect_uri: str = Query(..., min_length=1),
@@ -528,7 +535,7 @@ class McpAuthService:
                 headers=_consent_headers(redirect_uri),
             )
 
-        @router.post("/oauth/authorize")
+        @router.post(OAUTH_AUTHORIZE)
         async def authorize_submit(
             client_id: str = Form(...),
             redirect_uri: str = Form(...),
@@ -597,5 +604,5 @@ class McpAuthService:
                 params["state"] = state
             return RedirectResponse(_append_query(redirect_uri, params), status_code=302)
 
-        _ = router.add_api_route("/oauth/token", self._exchange_token_request, methods=["POST"])
+        _ = router.add_api_route(OAUTH_EXCHANGE, self._exchange_token_request, methods=["POST"])
         return router

@@ -37,7 +37,13 @@ export const VALIDATORS = {
   validateCancelTurnReceipt: { schema: 'CancelTurnReceipt', rows: [] },
   validateChatViewState: { schema: 'ChatViewState', rows: [] },
   validateChatViewReceipt: { schema: 'ChatViewReceipt', rows: [] },
-  validateCommandItem: { schema: 'CommandItem', rows: [] },
+  validateCommandsResponse: { schema: 'CommandsResponse', rows: [], closed: true },
+  validateAuthAck: { schema: 'AuthAck', rows: [], closed: true },
+  validateAuthCheck: { schema: 'AuthCheck', rows: [], closed: true },
+  validateBrowserError: { schema: 'BrowserError', rows: [], closed: true },
+  validateInboxSubmission: { schema: 'InboxSubmission', rows: [], closed: true },
+  validateQuestionSubmission: { schema: 'QuestionSubmission', rows: [], closed: true },
+  validateLabelSubmission: { schema: 'LabelSubmission', rows: [], closed: true },
   validateAgentInspectStatistics: { schema: 'AgentInspectStatistics', rows: [] },
   validateAgentCost: { schema: 'AgentCost', rows: [] },
   validateQuote: { schema: 'Quote', rows: [] },
@@ -67,12 +73,12 @@ const FORMATS = {
 // Annotations do not validate; leaving them out keeps the shipped validators small.
 const ANNOTATIONS = new Set(['title', 'description', 'examples', 'default', 'deprecated', 'discriminator']);
 
-function tolerant(schema, inProperties = false) {
-  if (Array.isArray(schema)) return schema.map((item) => tolerant(item));
+function normalize(schema, closed = false, inProperties = false) {
+  if (Array.isArray(schema)) return schema.map((item) => normalize(item, closed));
   if (schema === null || typeof schema !== 'object') return schema;
   return Object.fromEntries(Object.entries(schema)
-    .filter(([key, value]) => inProperties || !(ANNOTATIONS.has(key) || (key === 'additionalProperties' && value === false)))
-    .map(([key, value]) => [key, key === '$ref' ? value.replace('#/components/schemas/', '#/$defs/') : tolerant(value, !inProperties && key === 'properties')]));
+    .filter(([key, value]) => inProperties || !(ANNOTATIONS.has(key) || (!closed && key === 'additionalProperties' && value === false)))
+    .map(([key, value]) => [key, key === '$ref' ? value.replace('#/components/schemas/', closed ? '#/$defs/closed_' : '#/$defs/') : normalize(value, closed, !inProperties && key === 'properties')]));
 }
 
 function withRows(schema, rows) {
@@ -87,15 +93,18 @@ function withRows(schema, rows) {
 }
 
 export function generateValidators(openapi) {
-  const components = tolerant(openapi.components.schemas);
+  const components = normalize(openapi.components.schemas);
+  const closedComponents = normalize(openapi.components.schemas, true);
   const ajv = new Ajv2020({
     code: { source: true, esm: false }, strict: true, allErrors: false,
     unicodeRegExp: true, formats: FORMATS,
   });
   addFormats(ajv, { mode: 'full', formats: ['date', 'date-time'], keywords: false });
-  const schemas = { ...components };
-  for (const [name, { schema, rows }] of Object.entries(VALIDATORS)) {
-    schemas[name] = withRows(components[schema], rows);
+  const schemas = { ...components, ...Object.fromEntries(
+    Object.entries(closedComponents).map(([name, schema]) => [`closed_${name}`, schema]),
+  ) };
+  for (const [name, { schema, rows, closed }] of Object.entries(VALIDATORS)) {
+    schemas[name] = withRows((closed ? closedComponents : components)[schema], rows);
   }
   ajv.addSchema({ $id: 'meiva', $defs: schemas });
   const refs = Object.fromEntries(Object.keys(VALIDATORS).map((name) => [name, `meiva#/$defs/${name}`]));
