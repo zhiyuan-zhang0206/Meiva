@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import AbstractContextManager
 from sqlite3 import Connection
 
-from meiva_meta_harness.browser_http.external_mcp import OAuthClientInfo
+from meiva_meta_harness.browser_http.external_mcp import OAuthClientInfo, Wakeability
 
 from ...host_db import oauth_store
 
@@ -32,8 +32,18 @@ class HostOAuthMixin:
             return (
                 None
                 if rec is None
-                else OAuthClientInfo(rec.client_id, rec.client_name, rec.redirect_uris)
+                else OAuthClientInfo(
+                    rec.client_id,
+                    rec.client_name,
+                    rec.redirect_uris,
+                    rec.agent_uuid,
+                    Wakeability(rec.wakeability),
+                )
             )
+
+    def assign_client_agent(self, client_id: str, agent_uuid: str) -> bool:
+        with self.open_db() as conn:
+            return oauth_store.assign_client_agent(conn, client_id, agent_uuid)
 
     def issue_auth_code(
         self,

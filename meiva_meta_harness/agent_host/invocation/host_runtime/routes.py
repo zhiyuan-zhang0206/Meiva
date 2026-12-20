@@ -107,9 +107,9 @@ from .config import HostConfig, ManagedBirthFacts
 from .history import HistoryUnavailableError
 from .interactions.mcp_ops.attached_chat import (
     AttachedCursorStaleError,
-    ReadRunStatus,
     attached_chat_page,
 )
+from .interactions.mcp_ops.attached_status import ActiveBridgeBinding
 from .interactions.prior_timeline import (
     prior_timeline_fields,
     prior_window_page,
@@ -224,7 +224,7 @@ class LocalRoutes(UserRouteActions):
     labels: UserLabels = field(default_factory=UserLabels)
     birth_displays: Callable[[UUID], bool] = field(default_factory=lambda: birth_displays((), {}))
     runtime: RouteHandler | None = None
-    attached_run_status: ReadRunStatus | None = None
+    active_bridge_binding: ActiveBridgeBinding | None = None
     projection: ProjectionReader | None = None
     user_access: UserAccess = field(default_factory=UserAccess)
     attention_focus: Callable[[AttentionFocusIn], Awaitable[JSONAnswer]] | None = None
@@ -668,7 +668,7 @@ class LocalRoutes(UserRouteActions):
                 user=self.local_principal.value,
                 authorize=authorize,
                 clock=self.projection_reader.now,
-                read_status=self.attached_run_status,
+                active_binding=self.active_bridge_binding,
             )
         except AttachedCursorStaleError:
             return _json(409, {"code": "attached_cursor_stale", "error": "Attached Chat changed"})

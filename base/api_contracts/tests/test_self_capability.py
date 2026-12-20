@@ -9,7 +9,6 @@ from base.api_contracts.host.self_capability import (
     AckInboxQuery,
     AskQuery,
     AskQuestionsResult,
-    ClientInboxMessage,
     CloseQuestionResult,
     DisplayToUserQuery,
     DisplayToUserResult,
@@ -18,7 +17,6 @@ from base.api_contracts.host.self_capability import (
     InboxAckResult,
     InboxMessageEvent,
     InboxMessageEventTarget,
-    InboxMessageRow,
     InboxPageResult,
     OpenQuestionRow,
     OpenQuestionsResult,
@@ -111,7 +109,7 @@ def test_set_steps_query_enforces_goal_coherence_and_publishes_the_schema_rule()
 
 
 def test_self_results_keep_their_wire_names_and_optional_fields() -> None:
-    host_messages: list[InboxMessageRow] = [
+    host_messages: list[HostInboxMessage] = [
         HostInboxMessage(
             id=1,
             from_principal="user",
@@ -142,31 +140,10 @@ def test_self_results_keep_their_wire_names_and_optional_fields() -> None:
             }
         ],
     }
-    attached_messages: list[InboxMessageRow] = [
-        ClientInboxMessage(
-            id=2,
-            operation_id="a" * 64,
-            content="hi",
-            delivery=InboxDelivery.QUEUE,
-        )
-    ]
-    attached = InboxPageResult(
-        agent_uuid=_CALLER,
-        messages=attached_messages,
-    )
-    assert attached.model_dump(mode="json")["messages"] == [
-        {"id": 2, "operation_id": "a" * 64, "content": "hi", "delivery": "queue"}
-    ]
     assert InboxAckResult(agent_uuid=_CALLER, acked=1).model_dump(mode="json") == {
         "agent_uuid": _CALLER,
         "acked": 1,
     }
-    assert (
-        InboxAckResult(agent_uuid=_CALLER, acked=0, already_acked=True).model_dump(mode="json")[
-            "already_acked"
-        ]
-        is True
-    )
     assert (
         DisplayToUserResult.model_validate(
             {
@@ -230,24 +207,6 @@ def test_self_results_keep_their_wire_names_and_optional_fields() -> None:
         ).goal
         == "G"
     )
-
-
-def test_client_inbox_message_keeps_its_native_transcript_constraints() -> None:
-    message = ClientInboxMessage(
-        id=2,
-        operation_id="a" * 64,
-        content="hi",
-        delivery=InboxDelivery.QUEUE,
-    )
-    assert message.id == 2
-    for invalid in (
-        {"id": 0, "operation_id": "a" * 64, "content": "hi", "delivery": "steer"},
-        {"id": 2, "operation_id": "not-hex", "content": "hi", "delivery": "steer"},
-        {"id": 2, "operation_id": "a" * 64, "content": "", "delivery": "steer"},
-        {"id": 2, "operation_id": "a" * 64, "content": "hi", "delivery": "steer", "extra": 1},
-    ):
-        with pytest.raises(ValidationError):
-            _ = ClientInboxMessage.model_validate(invalid)
 
 
 _VALID_EVENT = {

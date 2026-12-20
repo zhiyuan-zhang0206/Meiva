@@ -1,5 +1,4 @@
 import asyncio
-import hashlib
 import json
 import os
 import stat
@@ -477,15 +476,7 @@ async def test_attached_home_boot_and_restart_keep_managed_runtime_disabled(
     (writes.node.agent_state_dir / str(entry.agent)).mkdir()
     writes.activate(entry.agent)
     with writes.local_turn_transaction(entry.agent, write=True) as (conn, _):
-        _ = conn.execute(
-            "INSERT INTO host_client_binding VALUES (1, ?, ?, ?, ?)",
-            (
-                "a" * 32,
-                hashlib.sha256(b"test-pairing").digest(),
-                "cascade",
-                "/fixture/transcript_full.jsonl",
-            ),
-        )
+        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
     _ = writes.accept(
         InboundRequest(
             entry.agent,

@@ -19,7 +19,7 @@ from base.host.boundary.json_values import is_object_dict
 
 from ._tool_schemas import IDENTITY_INSTRUCTIONS, MCP_EVENTS
 from ._validation import McpArgs, McpEventParams
-from .client_inbox import ClientInbox
+from .principals import CloudMcpPrincipal, LocalMcpPrincipal, SurfacePrincipal, Wakeability
 from .webhooks import CallbackEndpointError, EventHub, safe_url_host, validate_webhook_url
 
 _log = logging.getLogger(__name__)
@@ -45,6 +45,7 @@ class ClusterMcpBackend(Protocol):
         webhook_url: str | None,
         hmac_secret: str | None,
         *,
+        client_id: str,
         subscription_id: str | None = None,
         expires_at: str | None = None,
         prev_secret_until: str | None = None,
@@ -66,19 +67,49 @@ def _rpc_ok(rpc_id: object, result: object) -> dict[str, object]:
     return {"jsonrpc": "2.0", "id": rpc_id, "result": result}
 
 
+def _describe_server(
+    method: str, params: Mapping[str, object], *, local: bool
+) -> dict[str, object]:
+    instructions = (
+        "Use claim_identity with your Host grant to connect your selected native session."
+        if local
+        else IDENTITY_INSTRUCTIONS
+    )
+    capabilities: dict[str, object] = {"tools": {"listChanged": False}}
+    if not local:
+        capabilities["events"] = {}
+    if method == "server/discover":
+        return {
+            "resultType": "complete",
+            "supportedVersions": ["2026-07-28"],
+            "instructions": instructions,
+            "capabilities": {**capabilities, "tools": {}},
+        }
+    requested = params.get("protocolVersion")
+    version = requested if requested in _SUPPORTED_PROTOCOL_VERSIONS else _PROTOCOL_VERSION
+    return {
+        "protocolVersion": version,
+        "instructions": instructions,
+        "serverInfo": {
+            "name": "meiva-local-bridge" if local else "meiva-agent-network",
+            "version": "1.0.0",
+        },
+        "capabilities": capabilities,
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class _CallerContext:
-    principal: str | None = None
-    caller_header: str | None = None
-    client_pairing: str | None = field(default=None, repr=False)
+    surface_principal: SurfacePrincipal
+    caller_header: str | None
 
 
 @dataclass(frozen=True, slots=True)
 class McpToolContext:
     principal: str | None
     require_caller: Callable[[str], Awaitable[str]]
-    client_pairing: str | None = None
-    client_inbox: ClientInbox | None = None
+    local_principal: LocalMcpPrincipal | None = None
+    cloud_principal: CloudMcpPrincipal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,7 +162,7 @@ class McpService:
     allow_fake_ip_webhooks: bool = False
     resolve_host: Callable[[str], Sequence[str]] | None = None
 
-    client_inbox: ClientInbox | None = None
+    require_active_local: Callable[[LocalMcpPrincipal], Awaitable[bool]] | None = None
 
     def __post_init__(self) -> None:
         self._bound_tools = {}
@@ -147,6 +178,8 @@ class McpService:
             raise ValueError(
                 f"X-Meiva-Agent-UUID disagrees with caller. {CALLER_IDENTITY_RECOVERY}"
             )
+        if ctx.surface_principal.agent_uuid not in {None, caller}:
+            raise ValueError("Caller disagrees with the provisioned MCP Agent")
         if not await self.backend.caller_exists(caller):
             raise ValueError(f"Unknown caller UUID {caller!r}. {CALLER_IDENTITY_RECOVERY}")
         return caller
@@ -155,14 +188,12 @@ class McpService:
         self,
         payload: Mapping[str, object],
         *,
-        principal: str | None = None,
+        surface_principal: SurfacePrincipal,
         caller_header: str | None = None,
-        client_pairing: str | None = None,
     ) -> dict[str, object] | None:
         ctx = _CallerContext(
-            principal=principal,
             caller_header=caller_header,
-            client_pairing=client_pairing,
+            surface_principal=surface_principal,
         )
         method = payload.get("method")
         rpc_id = payload.get("id")
@@ -173,35 +204,9 @@ class McpService:
         if rpc_id is None:
             return None
 
-        if method == "initialize":
-            requested = params.get("protocolVersion")
-            version = (
-                requested
-                if isinstance(requested, str) and requested in _SUPPORTED_PROTOCOL_VERSIONS
-                else _PROTOCOL_VERSION
-            )
-            return _rpc_ok(
-                rpc_id,
-                {
-                    "protocolVersion": version,
-                    "instructions": IDENTITY_INSTRUCTIONS,
-                    "serverInfo": {"name": "meiva-agent-network", "version": "1.0.0"},
-                    "capabilities": {
-                        "tools": {"listChanged": False},
-                        "events": {},
-                    },
-                },
-            )
-        if method == "server/discover":
-            return _rpc_ok(
-                rpc_id,
-                {
-                    "resultType": "complete",
-                    "supportedVersions": ["2026-07-28"],
-                    "instructions": IDENTITY_INSTRUCTIONS,
-                    "capabilities": {"tools": {}, "events": {}},
-                },
-            )
+        local = isinstance(surface_principal, LocalMcpPrincipal)
+        if method in {"initialize", "server/discover"}:
+            return _rpc_ok(rpc_id, _describe_server(method, params, local=local))
         if method == "ping":
             return _rpc_ok(rpc_id, {})
         if method == "tools/list":
@@ -211,7 +216,7 @@ class McpService:
             )
         if method == "tools/call":
             return await self._handle_tool_call(rpc_id, params, ctx)
-        if method in {"events/list", "events/subscribe", "events/unsubscribe"}:
+        if not local and method in {"events/list", "events/subscribe", "events/unsubscribe"}:
             return await self._handle_events(rpc_id, method, params, ctx)
         return _rpc_error(rpc_id, -32601, f"Unknown MCP method: {method}")
 
@@ -221,6 +226,26 @@ class McpService:
             raise ValueError(f"Unknown tool: {name}")
         return tool
 
+    async def _tool_context(self, ctx: _CallerContext, name: str) -> McpToolContext:
+        local = (
+            ctx.surface_principal if isinstance(ctx.surface_principal, LocalMcpPrincipal) else None
+        )
+        cloud = (
+            ctx.surface_principal if isinstance(ctx.surface_principal, CloudMcpPrincipal) else None
+        )
+        if (
+            local is not None
+            and name != "claim_identity"
+            and (self.require_active_local is None or not await self.require_active_local(local))
+        ):
+            raise PermissionError("The Local Bridged Agent requires an active binding")
+        return McpToolContext(
+            principal=ctx.surface_principal.client_id,
+            require_caller=partial(self._verify_caller, ctx=ctx),
+            local_principal=local,
+            cloud_principal=cloud,
+        )
+
     async def _handle_tool_call(
         self, rpc_id: object, params: Mapping[str, object], ctx: _CallerContext
     ) -> dict[str, object]:
@@ -229,12 +254,7 @@ class McpService:
             return _rpc_error(rpc_id, -32602, "tools/call requires string tool name")
         try:
             tool = self._tool(name)
-            context = McpToolContext(
-                principal=ctx.principal,
-                require_caller=partial(self._verify_caller, ctx=ctx),
-                client_pairing=ctx.client_pairing,
-                client_inbox=self.client_inbox,
-            )
+            context = await self._tool_context(ctx, name)
             data = await tool.call(params.get("arguments", {}), context)
         except (
             TypeError,
@@ -266,6 +286,8 @@ class McpService:
             )
         if ctx.caller_header is not None and canonical_agent_uuid(ctx.caller_header) != target:
             raise ValueError("X-Meiva-Agent-UUID disagrees with arguments.agent_uuid")
+        if ctx.surface_principal.agent_uuid not in {None, target}:
+            raise ValueError("Subscription target disagrees with the provisioned MCP Agent")
         if not await self.backend.has_mcp_inbox(target):
             raise ValueError(f"Unknown agent UUID {target!r}. {CALLER_IDENTITY_RECOVERY}")
         return target
@@ -273,6 +295,12 @@ class McpService:
     async def _subscribe_event(
         self, ctx: _CallerContext, params: Mapping[str, object]
     ) -> dict[str, object]:
+        principal = ctx.surface_principal
+        if (
+            not isinstance(principal, CloudMcpPrincipal)
+            or principal.wakeability is not Wakeability.WAKEABLE
+        ):
+            raise ValueError("Webhook subscriptions require a wakeable OAuth client")
         name = McpArgs.req_str(params, "name")
         if name != INBOX_MESSAGE_RECEIVED_EVENT_NAME:
             raise ValueError(f"Unsupported event name: {name!r}")
@@ -291,7 +319,7 @@ class McpService:
         now = self.hub.clock().astimezone(UTC)
         expires_at = McpEventParams.parse_ttl(params, now)
         prev_secret_until = (now + timedelta(minutes=5)).isoformat().replace("+00:00", "Z")
-        principal_key = ctx.principal or ""
+        principal_key = ctx.surface_principal.client_id
         sub_id = McpEventParams.subscription_id(
             principal_key, validated_url, name, {"agent_uuid": target_uuid}
         )
@@ -309,6 +337,7 @@ class McpService:
             validated_url,
             secret,
             subscription_id=sub_id,
+            client_id=principal.client_id,
             expires_at=expires_at,
             prev_secret_until=prev_secret_until,
         )
@@ -340,7 +369,7 @@ class McpService:
             resolve_host=self.resolve_host,
         )
         sub_id = McpEventParams.subscription_id(
-            ctx.principal or "", validated_url, name, {"agent_uuid": target_uuid}
+            ctx.surface_principal.client_id, validated_url, name, {"agent_uuid": target_uuid}
         )
         _ = await self.backend.delete_subscription(sub_id)
         _log.warning(

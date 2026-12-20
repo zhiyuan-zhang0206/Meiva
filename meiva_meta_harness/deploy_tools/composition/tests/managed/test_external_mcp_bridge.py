@@ -5,6 +5,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from itertools import count
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
@@ -16,7 +17,7 @@ from fastapi.routing import iter_route_contexts
 from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.external_bridge.wire import PAIRING_HEADER, BridgeBinding
 from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.clock.tests.fakes import system_clock
@@ -34,6 +35,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig, HostConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import ensure_host_db
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_identity import (
+    BridgeIdentityStore,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
     build_external_mcp_router,
@@ -88,10 +92,6 @@ _ROWS = TypeAdapter(list[dict[str, object]])
 _INTS = TypeAdapter(list[int])
 _TOKEN = hashlib.sha256(b"bridge-fixture-token").hexdigest()
 _TOKEN_DIGEST = hashlib.sha256(_TOKEN.encode("ascii")).hexdigest()
-
-
-async def _unavailable_status(_cascade: str) -> AttachedRunStatus:
-    return "unavailable"
 
 
 class _NoWake:
@@ -238,7 +238,7 @@ def setup_bridge_app(
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
         delivery=turns,
         projection=ProjectionReader(writes, now=lambda: now),
-        attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
+        attached_run_status=AttachedRunStatusReader(writes, lambda _: None),
         birth_service=birth,
         memory_root=memory_root,
     )
@@ -735,6 +735,15 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
     )
     sub_tmp = tmp_path / "b"
     _app, bridge, _reg = setup_bridge_app(sub_tmp)
+    sequence = count()
+    identity = BridgeIdentityStore(
+        bridge.host_db_path,
+        False,
+        bridge.clock,
+        lambda: f"fixture-router-secret-{next(sequence):032d}",
+        bridge.writes.node.commit_gate,
+        {AGENT: Harness.ANTIGRAVITY},
+    )
     b2, router = build_external_mcp_router(
         state_dir=sub_tmp / "host" / "state",
         local_node="mini",
@@ -749,7 +758,8 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         delivery=bridge.delivery,
         schedule_engine=bridge.schedule_engine,
         default_timezone="UTC",
-        attached_status=AttachedRunStatusReader(bridge.writes, _unavailable_status),
+        attached_status=AttachedRunStatusReader(bridge.writes, identity.active_binding),
+        bridge_identity=identity,
         projection=bridge.projection,
         issuer_url=over.external_mcp_issuer_url,
         allow_fake_ip_webhooks=over.external_mcp_allow_fake_ip_webhooks,
@@ -775,3 +785,95 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         assert (await tool_call(client, "list_agents", {"query": "405"}))["agents"] == [
             {"uuid": str(AGENT), "alias": 405, "label": None}
         ]
+
+    with bridge.writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    async with app.router.lifespan_context(app), mcp_client(app) as client:
+        await _exercise_bridge_admission(client)
+
+
+async def _local_tool(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    name: str,
+    arguments: dict[str, object],
+) -> dict[str, object]:
+    response = await client.post(
+        "/mcp/local",
+        headers=headers,
+        json={
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        },
+    )
+    assert response.status_code == 200, response.text
+    return _OBJ.validate_python(_OBJ.validate_python(response.json())["result"])
+
+
+async def _local_headers(client: httpx.AsyncClient, token: str) -> dict[str, str]:
+    model = {"Authorization": f"Bearer {token}"}
+    reply = await client.post(
+        "/mcp/local",
+        headers=model,
+        json={"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+    )
+    assert reply.status_code == 200, reply.text
+    return {**model, "Mcp-Session-Id": reply.headers["mcp-session-id"]}
+
+
+async def _exercise_bridge_admission(client: httpx.AsyncClient) -> None:
+    credentials = await client.post("/bridge/admin/clients", json={"agent_uuid": str(AGENT)})
+    assert credentials.status_code == 200, credentials.text
+    registered = _OBJ.validate_python(credentials.json())
+    grant = await client.post(
+        "/bridge/admin/grants",
+        json={
+            "client_id": registered["client_id"],
+            "provider": "antigravity",
+            "native_session_id": "explicit-selection",
+        },
+    )
+    assert grant.status_code == 200, grant.text
+    secrets = _OBJ.validate_python(grant.json())
+    model = await _local_headers(client, str(registered["model_token"]))
+    args = {
+        "agent_uuid": str(AGENT),
+        "provider": "antigravity",
+        "native_session_id": "explicit-selection",
+        "operation_key": "route-test",
+        "claim_grant": secrets["claim_grant"],
+    }
+    reply = await _local_tool(client, model, "claim_identity", args)
+    claimed = _OBJ.validate_python(reply["structuredContent"])
+    assert claimed.pop("state") == "pending_bridge"
+    assert (await _local_tool(client, model, "claim_identity", args)) == reply
+    for name in ("get_inbox", "ack_inbox"):
+        rejected = await _local_tool(client, model, name, {})
+        assert rejected["isError"] is True
+        assert "Unknown tool" in str(rejected["content"])
+
+    binding = BridgeBinding.model_validate_json(json.dumps(claimed))
+    daemon = {
+        "Authorization": f"Bearer {registered['daemon_token']}",
+        PAIRING_HEADER: str(secrets["pairing"]),
+    }
+    payload = binding.model_dump(mode="json")
+    assert (
+        await client.post("/bridge/v1/inbox/pull", headers=model, json=payload)
+    ).status_code == 401
+    assert (
+        await client.post("/bridge/v1/inbox/pull", headers=daemon, json=payload)
+    ).status_code == 200
+    displayed = await _local_tool(
+        client,
+        model,
+        "display_to_user",
+        {"caller": str(AGENT), "content": "Visible Local message"},
+    )
+    assert displayed["isError"] is False, displayed
+    revoke = await client.post("/bridge/admin/revoke", json={"binding_id": binding.binding_id})
+    assert revoke.status_code == 204, revoke.text
+    stale = await client.post("/bridge/v1/inbox/pull", headers=daemon, json=payload)
+    assert stale.status_code == 409, stale.text

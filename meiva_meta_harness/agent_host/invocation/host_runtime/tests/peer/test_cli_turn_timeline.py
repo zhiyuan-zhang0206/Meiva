@@ -2,6 +2,7 @@
 
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 from sqlite3 import IntegrityError
 from uuid import UUID
@@ -16,11 +17,20 @@ from base.api_contracts.conversation.live_timeline import (
     LiveTimelineEntry,
     LiveTimelinePage,
 )
+from base.api_contracts.external_bridge.wire import (
+    BridgeBinding,
+    BridgeEvent,
+    BridgeProjection,
+    BridgeProjectionReset,
+)
 from base.api_contracts.harness.values import TimelineItem
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.projection import (
+    apply_projection,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     read_chat_view,
 )
@@ -108,34 +118,37 @@ def _cli_turn(writes: HostLocalWrites, name: str) -> int:
         return stored.publication_id
 
 
-def _attach_home(
-    writes: HostLocalWrites,
-    *,
-    record_path: Path | None = None,
-    binding_id: str = "a" * 32,
-    record_free: bool = False,
-) -> None:
+def _attach_home(writes: HostLocalWrites, *, record_free: bool = False) -> None:
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         if record_free:
             _ = conn.execute("INSERT INTO host_record_free_client VALUES (1)")
         else:
-            assert record_path is not None
-            _ = conn.execute(
-                "INSERT INTO host_client_binding VALUES (1, ?, ?, ?, ?)",
-                (binding_id, b"v" * 32, "fixture-cascade", str(record_path)),
-            )
+            _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
 
 
-def _record_row(kind: str, body: str, offset: int) -> bytes:
-    row: dict[str, object] = {
-        "type": kind,
-        "status": "DONE",
-        "step_index": offset,
-        "content": body,
-        "created_at": f"2026-12-19T00:00:{offset:02d}Z",
-        "tool_calls": [],
-    }
-    return (json.dumps(row) + "\n").encode()
+def _stage_native_projection(writes: HostLocalWrites, binding: BridgeBinding) -> None:
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        apply_projection(
+            conn,
+            binding,
+            BridgeEvent(
+                binding_id=binding.binding_id,
+                generation=binding.generation,
+                event_id="first",
+                seq=1,
+                payload=BridgeProjection(
+                    provider_turn_id="turn",
+                    provider_item_id="first",
+                    position=1,
+                    item=TimelineItem(
+                        item_id="first",
+                        kind="inbound_chat",
+                        payload="Native input",
+                        created_at=fixed_now().isoformat(),
+                    ),
+                ),
+            ),
+        )
 
 
 class _Evidence:
@@ -274,12 +287,12 @@ async def _timeline(tmp_path: Path) -> LocalRoutes:
     Row two comes from a peer agent that has a label and no number.
     """
     writes, routes = await _host(tmp_path)
-    _cli_turn(writes, "before any input")
+    _ = _cli_turn(writes, "before any input")
     for name in ("one", "two", "three"):
         inbox_id = _peer_says(writes, name) if name == "two" else submit_chat(writes, name)
         _commit_inbox(writes, inbox_id)
         if name != "two":
-            _cli_turn(writes, f"after {name}")
+            _ = _cli_turn(writes, f"after {name}")
     return routes
 
 
@@ -416,8 +429,7 @@ async def test_managed_cursor_on_attached_home_is_rejected(
     tmp_path: Path, record_free: bool
 ) -> None:
     writes, routes = await _host(tmp_path)
-    record = tmp_path / "record.jsonl"
-    _attach_home(writes, record_path=record, record_free=record_free)
+    _attach_home(writes, record_free=record_free)
     status, page = await _response(
         routes,
         2,
@@ -434,55 +446,66 @@ async def test_managed_cursor_on_attached_home_is_rejected(
 )
 async def test_malformed_attached_cursor_is_rejected(tmp_path: Path, before: str) -> None:
     writes, routes = await _host(tmp_path)
-    record = tmp_path / "record.jsonl"
-    _ = record.write_bytes(b"")
-    _attach_home(writes, record_path=record)
+    _attach_home(writes)
     status, _page_body = await _response(routes, 2, order="desc", before=before)
     assert status == 400
 
 
-async def test_attached_route_rejects_replaced_record_and_binding_cursors(
+async def test_attached_route_rejects_reset_projection_and_replaced_binding_cursors(
     tmp_path: Path,
 ) -> None:
     writes, routes = await _host(tmp_path)
-    record = tmp_path / "record.jsonl"
-    _ = record.write_bytes(_record_row("USER_INPUT", "Native input", 1))
-    _attach_home(writes, record_path=record)
+    _attach_home(writes)
+    binding = BridgeBinding(
+        agent_uuid=AGENT,
+        binding_id="a" * 32,
+        generation=1,
+        provider="antigravity",
+        native_session_id="fixture-cascade",
+    )
+
+    def active_binding(_agent: UUID) -> BridgeBinding:
+        return binding
+
+    routes = replace(routes, active_bridge_binding=active_binding)
+    _stage_native_projection(writes, binding)
     _ = submit_chat(writes, "first")
     _ = submit_chat(writes, "second")
 
     first = await _page(routes, 1, order="desc", before_prior_id="latest")
     cursor = first["next_cursor"]
-    assert isinstance(cursor, str) and cursor.startswith("attached:")
+    assert isinstance(cursor, str) and AttachedCursor.decode(cursor).upper == 1
 
-    replacement = record.with_suffix(".new")
-    _ = replacement.write_bytes(record.read_bytes())
-    _ = replacement.replace(record)
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        apply_projection(
+            conn,
+            binding,
+            BridgeEvent(
+                binding_id=binding.binding_id,
+                generation=binding.generation,
+                event_id="reset",
+                seq=2,
+                payload=BridgeProjectionReset(),
+            ),
+        )
     status, page = await _response(routes, 1, order="desc", before=cursor, before_prior_id="latest")
     assert (status, page.get("code")) == (409, "attached_cursor_stale")
 
     fresh = await _page(routes, 1, order="desc", before_prior_id="latest")
     fresh_cursor = fresh["next_cursor"]
     assert isinstance(fresh_cursor, str) and fresh_cursor.startswith("attached:")
-    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute("UPDATE host_client_binding SET binding_id=?", ("b" * 32,))
+    binding = binding.model_copy(update={"binding_id": "b" * 32, "generation": 2})
     status, page = await _response(
         routes, 1, order="desc", before=fresh_cursor, before_prior_id="latest"
     )
     assert (status, page.get("code")) == (409, "attached_cursor_stale")
 
 
-@pytest.mark.parametrize(
-    "record_bytes",
-    [b"", b'{"type":"USER_INPUT","content":"partial first line"'],
-)
-async def test_attached_first_page_from_incomplete_record_pages_through_rows(
-    tmp_path: Path, record_bytes: bytes
+async def test_attached_first_page_without_native_projection_pages_through_rows(
+    tmp_path: Path,
 ) -> None:
     writes, routes = await _host(tmp_path)
-    record = tmp_path / "record.jsonl"
-    _ = record.write_bytes(record_bytes)
-    _attach_home(writes, record_path=record)
+    _attach_home(writes)
     for index in range(4):
         _ = submit_chat(writes, f"row-{index}")
 
@@ -573,7 +596,7 @@ async def test_a_cli_turn_is_unread_and_the_last_message(tmp_path: Path) -> None
     _commit_inbox(writes, submit_chat(writes, "one"))
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         seen = read_chat_view(conn, born_displayed=True).seen_seq
-    _cli_turn(writes, "later")
+    _ = _cli_turn(writes, "later")
 
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         view = read_chat_view(conn, born_displayed=True)

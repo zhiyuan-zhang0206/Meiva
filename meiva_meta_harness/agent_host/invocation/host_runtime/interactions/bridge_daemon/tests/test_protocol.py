@@ -1,0 +1,343 @@
+"""Exercise the daemon routes, Host ledger and SQL replay boundary together."""
+
+import asyncio
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from threading import Lock
+from uuid import UUID
+
+import httpx
+from fastapi import FastAPI
+
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.external_bridge.wire import (
+    BRIDGE_ACK,
+    BRIDGE_EVENTS,
+    BRIDGE_HINTS,
+    BRIDGE_PULL,
+    PAIRING_HEADER,
+    BridgeArp,
+    BridgeBinding,
+    BridgeEvent,
+    BridgeHint,
+    BridgePage,
+    BridgePayload,
+    BridgeProjection,
+    BridgeProjectionReset,
+    BridgeStatus,
+)
+from base.api_contracts.harness.arp.events import AssistantText, TextDelta
+from base.api_contracts.harness.values import TimelineItem
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.projection import (
+    read_projected_status,
+    read_projection_epoch,
+    read_projection_page,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.service import (
+    HostBridgeProtocol,
+)
+from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError, bridge_hint_key
+from meiva_meta_harness.browser_http.bridge.router import create_bridge_router
+from meiva_meta_harness.browser_http.external_mcp import EventHub
+from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
+from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
+from meiva_meta_harness.domain.inbox.host_write import (
+    InboundRequest,
+    OperationKey,
+    OriginPrincipal,
+)
+
+_SCOPE = BridgeBinding(
+    agent_uuid=AGENT,
+    binding_id="a" * 32,
+    generation=1,
+    provider="antigravity",
+    native_session_id="fixture-cascade",
+)
+_AUTH = {"Authorization": "Bearer daemon-token", PAIRING_HEADER: "daemon-pairing"}
+
+
+class _NoWake:
+    def wake(self, agent: UUID) -> None:
+        del agent
+
+
+@dataclass
+class _Grant:
+    loop: asyncio.AbstractEventLoop
+    checked: asyncio.Event = field(default_factory=asyncio.Event)
+    calls: int = 0
+    generation: int = 1
+
+    def authenticate(self, token: str) -> str:
+        if f"Bearer {token}" != _AUTH["Authorization"]:
+            raise BridgeRequestError(401, "unauthorized", "Invalid Bridge daemon token")
+        return "daemon-id"
+
+    def authorize(self, binding: BridgeBinding, daemon: str, pairing: str) -> None:
+        if binding.generation != self.generation:
+            raise BridgeRequestError(409, "generation_conflict", "Stale generation")
+        if (
+            daemon != "daemon-id"
+            or pairing != "daemon-pairing"
+            or binding.agent_uuid != _SCOPE.agent_uuid
+            or binding.binding_id != _SCOPE.binding_id
+            or binding.provider != _SCOPE.provider
+            or binding.native_session_id != _SCOPE.native_session_id
+        ):
+            raise BridgeRequestError(403, "binding_forbidden", "Binding not authorized")
+        self.calls += 1
+        if self.calls == 2:
+            _ = self.loop.call_soon_threadsafe(self.checked.set)
+
+
+def _fixture(path: Path) -> tuple[httpx.AsyncClient, HostLocalWrites, EventHub, _Grant]:
+    node = HostLocalNode(
+        path, path / "host.db", CLUSTER, frozenset({"mini"}), "mini", False, 2, Lock()
+    )
+    (path / str(AGENT)).mkdir()
+    writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, _NoWake())
+    writes.activate(AGENT)
+    record_local(node.host_db, node.local_node, AGENT)
+    grant = _Grant(asyncio.get_running_loop())
+    hub = EventHub(clock=lambda: datetime(2026, 12, 20, tzinfo=UTC))
+    app = FastAPI()
+    app.include_router(
+        create_bridge_router(HostBridgeProtocol(writes, grant.authenticate, grant.authorize), hub)
+    )
+    return (
+        httpx.AsyncClient(
+            base_url="http://host", transport=httpx.ASGITransport(app=app), headers=_AUTH
+        ),
+        writes,
+        hub,
+        grant,
+    )
+
+
+def _accept(writes: HostLocalWrites, key: str, mode: InboxDelivery = InboxDelivery.STEER) -> int:
+    return writes.accept(
+        InboundRequest(
+            AGENT, OriginPrincipal("user"), OperationKey(key), "chat", key, delivery=mode
+        )
+    ).receipt.inbox_id
+
+
+async def _post(client: httpx.AsyncClient, path: str, body: Mapping[str, object]) -> httpx.Response:
+    return await client.post(path, json={**_SCOPE.model_dump(mode="json"), **body})
+
+
+async def _page(client: httpx.AsyncClient, *, cursor: int = 0, limit: int = 100) -> BridgePage:
+    reply = await _post(client, BRIDGE_PULL, {"cursor": cursor, "limit": limit})
+    _ = reply.raise_for_status()
+    return BridgePage.model_validate_json(reply.content)
+
+
+def _event(seq: int, payload: BridgePayload, *, key: str | None = None) -> BridgeEvent:
+    return BridgeEvent(
+        binding_id=_SCOPE.binding_id,
+        generation=_SCOPE.generation,
+        event_id=str(seq) if key is None else key,
+        seq=seq,
+        payload=payload,
+    )
+
+
+async def _events(client: httpx.AsyncClient, *events: BridgeEvent) -> httpx.Response:
+    return await _post(
+        client, BRIDGE_EVENTS, {"events": [e.model_dump(mode="json") for e in events]}
+    )
+
+
+async def test_daemon_enforces_schema_auth_and_generation(tmp_path: Path) -> None:
+    client, _writes, _hub, _grant = _fixture(tmp_path)
+    scope = _SCOPE.model_dump(mode="json")
+    async with client:
+        assert (await _post(client, BRIDGE_PULL, {"cursor": "1"})).status_code == 400
+        assert (await _post(client, BRIDGE_PULL, {"limit": 101})).status_code == 400
+        assert (await _post(client, BRIDGE_PULL, {"extra": True})).status_code == 400
+        assert (await _post(client, BRIDGE_PULL, {"generation": True})).status_code == 400
+        assert (await _post(client, BRIDGE_PULL, {"generation": 2})).status_code == 409
+        assert (
+            await _post(client, BRIDGE_PULL, {"agent_uuid": "0190a000-0000-4232-8f8f-0798ebb90c0e"})
+        ).status_code == 400
+        assert (
+            await _post(client, BRIDGE_PULL, {"agent_uuid": "0190a000-0000-772c-82a6-a415f48c80ed"})
+        ).status_code == 403
+        duplicate_auth = [*_AUTH.items(), ("Authorization", "Bearer second")]
+        assert (
+            await client.post(BRIDGE_PULL, json=scope, headers=duplicate_auth)
+        ).status_code == 400
+        assert (await _post(client, BRIDGE_PULL, {"native_session_id": "other"})).status_code == 403
+        assert (
+            await client.post(BRIDGE_ACK, json=scope, headers={"Authorization": ""})
+        ).status_code == 401
+        assert (
+            await client.post(BRIDGE_PULL, json=scope, headers={"Authorization": "Bearer model"})
+        ).status_code == 401
+        assert (
+            await client.post(BRIDGE_PULL, json=scope, headers={PAIRING_HEADER: ""})
+        ).status_code == 403
+        assert (
+            await client.get(BRIDGE_HINTS, params={**scope, "unexpected": "bad"})
+        ).status_code == 400
+
+
+async def test_pull_rescans_pending_and_ack_commits_receipt_atomically(tmp_path: Path) -> None:
+    client, writes, _hub, _grant = _fixture(tmp_path)
+    ids = [_accept(writes, key) for key in ("first", "second", "third")]
+    async with client:
+        gap = await _post(client, BRIDGE_PULL, {"cursor": ids[-1] + 1})
+        assert (gap.status_code, gap.json()["code"], gap.json()["watermark"]) == (
+            409,
+            "cursor_gap",
+            ids[-1],
+        )
+        first_page = await _page(client, limit=2)
+        assert [item.inbox_id for item in first_page.items] == ids[:2]
+        assert first_page.next_cursor == ids[1]
+        assert [item.inbox_id for item in (await _page(client, cursor=ids[1])).items] == ids[2:]
+        first, second = first_page.items
+        ack = first.model_dump(exclude={"delivery_mode"}, mode="json")
+        receipt = {"provider": "antigravity", "native_key": "native-first"}
+        ack["receipt"] = receipt
+        assert (await _post(client, BRIDGE_ACK, {**ack, "content": "changed"})).status_code == 409
+        assert (
+            await _post(client, BRIDGE_ACK, {**ack, "operation_id": "other"})
+        ).status_code == 409
+        assert (await _post(client, BRIDGE_ACK, ack)).json() == {"already_acked": False}
+        assert (await _post(client, BRIDGE_ACK, ack)).json() == {"already_acked": True}
+        assert (
+            await _post(
+                client, BRIDGE_ACK, {**ack, "receipt": {**receipt, "native_key": "changed"}}
+            )
+        ).status_code == 409
+        other = {**second.model_dump(exclude={"delivery_mode"}, mode="json"), "receipt": receipt}
+        assert (await _post(client, BRIDGE_ACK, other)).status_code == 409
+        assert [item.inbox_id for item in (await _page(client)).items] == ids[1:]
+
+
+async def test_running_bridge_holds_queue_after_steer_until_idle(tmp_path: Path) -> None:
+    client, writes, _hub, _grant = _fixture(tmp_path)
+    async with client:
+        assert (await _events(client, _event(1, BridgeStatus(status="running")))).status_code == 200
+        before = _accept(writes, "queued-before", InboxDelivery.QUEUE)
+        assert (await _page(client)).items == []
+        steer = _accept(writes, "steering")
+        after = _accept(writes, "queued-after", InboxDelivery.QUEUE)
+        page = await _page(client)
+        assert [(item.inbox_id, item.delivery_mode) for item in page.items] == [
+            (before, InboxDelivery.QUEUE),
+            (steer, InboxDelivery.STEER),
+        ]
+        assert (await _events(client, _event(2, BridgeStatus(status="idle")))).status_code == 200
+        assert [item.inbox_id for item in (await _page(client)).items] == [before, steer, after]
+
+
+def _projection(text: str) -> BridgeProjection:
+    return BridgeProjection(
+        provider_turn_id="native-turn",
+        provider_item_id="native-item",
+        position=1,
+        item=TimelineItem(item_id="native-item", kind="agent_chat", payload=text),
+    )
+
+
+async def test_event_replay_gap_conflict_and_projection_recovery(tmp_path: Path) -> None:
+    client, writes, _hub, _grant = _fixture(tmp_path)
+    first = _event(1, _projection("reply"))
+    second = _event(2, BridgeStatus(status="idle"))
+    async with client:
+        gap = await _events(client, first, _event(3, BridgeStatus(status="idle")))
+        assert (gap.status_code, gap.json()["code"], gap.json()["watermark"]) == (
+            409,
+            "event_gap",
+            0,
+        )
+        assert (await _events(client, first, second)).json() == {"watermark": 2}
+        assert (await _events(client, first, second)).json() == {"watermark": 2}
+        conflict = await _events(client, _event(1, _projection("different")))
+        assert (conflict.status_code, conflict.json()["watermark"]) == (409, 2)
+        duplicate_id = await _events(client, _event(3, BridgeStatus(status="running"), key="2"))
+        assert (duplicate_id.status_code, duplicate_id.json()["code"]) == (409, "event_conflict")
+        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            page = read_projection_page(conn, _SCOPE.binding_id, 1, through=None, limit=10)
+            assert [item.item.payload for item in page] == ["reply"]
+            assert read_projected_status(conn, _SCOPE.binding_id, 1) == "idle"
+        reset = _event(3, BridgeProjectionReset())
+        updated = _event(4, _projection("new record"))
+        assert (await _events(client, reset, updated)).json() == {"watermark": 4}
+        assert (await _events(client, reset, updated)).json() == {"watermark": 4}
+        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            assert read_projection_epoch(conn, _SCOPE.binding_id, 1) == 3
+            page = read_projection_page(conn, _SCOPE.binding_id, 1, through=1, limit=10)
+            assert [item.item.payload for item in page] == ["new record"]
+
+
+async def test_arp_replay_retains_completed_events_and_rejects_unknown_fields(
+    tmp_path: Path,
+) -> None:
+    client, writes, _hub, _grant = _fixture(tmp_path)
+    delta = _event(1, BridgeArp(event=TextDelta(turn_id="turn", text="partial")))
+    complete = _event(2, BridgeArp(event=AssistantText(turn_id="turn", text="complete")))
+    async with client:
+        invalid = {
+            "binding_id": _SCOPE.binding_id,
+            "generation": 1,
+            "event_id": "test-extra-field",
+            "seq": 1,
+            "payload": {
+                "kind": "projection",
+                "provider_turn_id": "turn",
+                "provider_item_id": "item",
+                "position": 1,
+                "item": {"item_id": "item", "kind": "agent_chat", "payload": "reply", "extra": 1},
+            },
+        }
+        assert (await _post(client, BRIDGE_EVENTS, {"events": [invalid]})).status_code == 400
+        assert (await _events(client, delta, complete)).json() == {"watermark": 2}
+        assert (await _events(client, delta, complete)).json() == {"watermark": 2}
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        rows = conn.execute("SELECT arp_event FROM host_bridge_event ORDER BY seq").fetchall()
+        assert rows == [(None,), (complete.payload.model_dump_json(),)]
+
+
+async def test_stream_reports_durable_watermark_and_stops_after_revoke(tmp_path: Path) -> None:
+    client, writes, hub, grant = _fixture(tmp_path)
+    inbox_id = _accept(writes, "pending-before-reconnect")
+    query = {
+        "agent_uuid": str(_SCOPE.agent_uuid),
+        "binding_id": _SCOPE.binding_id,
+        "provider": _SCOPE.provider,
+        "native_session_id": _SCOPE.native_session_id,
+        "generation": str(_SCOPE.generation),
+    }
+    async with client, asyncio.timeout(5):
+        stream = asyncio.create_task(client.get(BRIDGE_HINTS, params=query))
+        _ = await grant.checked.wait()
+        grant.generation = 2
+        hub.nudge(bridge_hint_key(AGENT))
+        response = await stream
+        assert response.status_code == 200
+        [data] = [line.removeprefix("data: ") for line in response.text.splitlines() if line]
+        hint = BridgeHint.model_validate_json(data)
+        assert (hint.generation, hint.inbox_watermark) == (1, inbox_id)
+        for path in (BRIDGE_PULL, BRIDGE_ACK, BRIDGE_EVENTS):
+            match path:
+                case "/bridge/v1/inbox/pull":
+                    payload: dict[str, object] = {}
+                case "/bridge/v1/inbox/ack":
+                    payload = {
+                        "inbox_id": inbox_id,
+                        "operation_id": "pending",
+                        "content": "pending",
+                        "receipt": {"provider": "antigravity", "native_key": "pending"},
+                    }
+                case _:
+                    payload = {
+                        "events": [_event(1, BridgeStatus(status="idle")).model_dump(mode="json")]
+                    }
+            assert (await _post(client, path, payload)).status_code == 409

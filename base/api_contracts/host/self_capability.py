@@ -22,7 +22,6 @@ from base.api_contracts.conversation.user_delivery import (
     reject_goal_when_clearing,
     validate_steps_goal,
 )
-from base.api_contracts.external_bridge.wire import AdmissionReceipt
 from base.api_contracts.harness.values import (
     ChoiceQuestion,
     NonBlank,
@@ -60,7 +59,6 @@ class SetLabelQuery(_Strict):
 
     caller: CallerAgent
     label: str
-    binding_id: str | None = None
 
 
 class SetLabelResult(_Strict):
@@ -80,15 +78,6 @@ class HostInboxMessage(_Strict):
     operation_key: str
     delivery: StrictInboxDelivery
     quote: dict[str, object] | None
-
-
-class ClientInboxMessage(_Strict):
-    """One attached-client inbox message rendered for its native transcript."""
-
-    id: int = Field(gt=0)
-    operation_id: str = Field(pattern=r"^[a-f0-9]{64}$")
-    content: str = Field(min_length=1)
-    delivery: StrictInboxDelivery
 
 
 INBOX_MESSAGE_EVENT_TYPE: Final[str] = "inbox_message"
@@ -134,15 +123,10 @@ class InboxMessageEvent(_Strict):
     )
 
 
-type InboxMessageRow = HostInboxMessage | ClientInboxMessage
-
-
 class GetInboxQuery(_Strict):
-    """MCP `get_inbox` reads the caller's inbox, optionally scoped to a paired client."""
+    """MCP `get_inbox` reads the Cloud Personal Agent's own inbox."""
 
     caller: CallerAgent
-    binding_id: str | None = None
-    cascade_id: str | None = None
     unread_only: bool = True
     after_id: int = 0
     limit: int = 50
@@ -150,32 +134,25 @@ class GetInboxQuery(_Strict):
 
 class InboxPageResult(_Strict):
     agent_uuid: str
-    messages: list[InboxMessageRow]
+    messages: list[HostInboxMessage]
 
 
 class AckInboxQuery(_Strict):
     """MCP `ack_inbox` acknowledges inbox ids for the calling agent."""
 
     caller: CallerAgent
-    binding_id: str | None = None
-    cascade_id: str | None = None
     inbox_ids: list[int]
-    receipt: AdmissionReceipt | None = None
 
 
 class InboxAckResult(_Strict):
     agent_uuid: str
     acked: int
-    already_acked: bool | None = Field(default=None, exclude_if=_missing)
 
 
 class DisplayToUserQuery(_Strict):
     """MCP `display_to_user` publishes a durable human-facing message."""
 
     caller: CallerAgent
-    binding_id: str | None = None
-    cascade_id: str | None = None
-    receipt: AdmissionReceipt | None = None
     content: Annotated[str, Field(min_length=1, pattern=r"\S")]
     suggestions: list[str] | None = None
     inbox_id: int | None = None
@@ -251,7 +228,6 @@ class AskQuery(_Strict):
     """MCP `ask` posts persistent structured questions to the human user."""
 
     caller: CallerAgent
-    binding_id: str | None = None
     questions: Annotated[list[AskItem], Field(min_length=1)]
     operation_key: str | None = None
 
@@ -270,7 +246,6 @@ class CloseQuestionQuery(_Strict):
     """MCP `close_question` withdraws one open question of the calling agent."""
 
     caller: CallerAgent
-    binding_id: str | None = None
     question_id: int
 
 
@@ -285,7 +260,6 @@ class ListOpenQuestionsQuery(_Strict):
     """MCP `list_open_questions` reads the calling agent's open questions."""
 
     caller: CallerAgent
-    binding_id: str | None = None
 
 
 class OpenQuestionRow(_Strict):
@@ -324,7 +298,6 @@ class SetStepsQuery(_Strict):
     )
 
     caller: CallerAgent
-    binding_id: str | None = None
     goal: StepGoal | None = None
     steps: list[StepItemIn] = Field(max_length=MAX_AGENT_STEPS)
 

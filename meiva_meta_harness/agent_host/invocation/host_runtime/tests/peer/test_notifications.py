@@ -24,7 +24,6 @@ from base.api_contracts.host.self_capability import AskQuery, CloseQuestionQuery
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import (
-    ClientBinding,
     HostLocalNode,
     HostLocalWrites,
     HostScopeCheck,
@@ -35,9 +34,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.callers 
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.self_capability import (
     SelfAccess,
     SelfCapability,
-)
-from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_publications import (
-    publish_explicit,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.questions import (
     HostQuestions,
@@ -270,7 +266,8 @@ def _self_capability(world: _World, *, alias_for: Callable[[UUID], int | None]) 
         inbox=_Inbox(),  # pyright: ignore[reportArgumentType]
         questions=HostQuestions(world.writes, fixed_now),
         steps=None,
-        client_claim=lambda _scope: lambda _conn: None,
+        record_free_check=lambda _conn: None,
+        local_authorize=lambda _client, _agent: None,
     )
     return SelfCapability(
         access,
@@ -636,22 +633,12 @@ async def test_self_display_to_user_and_attached_publications_become_unread(
     (unread,) = (await _snapshot(world)).notifications
     assert unread.body == "Host message"
 
-    binding = ClientBinding(
-        binding_id="a" * 32,
-        verifier=b"v" * 32,
-        cascade_id="fixture-cascade",
-        record_path=tmp_path / "transcript.jsonl",
+    _ = await capability.display_to_user(
+        DisplayToUserQuery(
+            caller=str(AGENT), content="Attached **reply**", operation_key="explicit-1"
+        ),
+        ExternalCaller(str(AGENT), local_client_id="fixture-bridge-client"),
     )
-    with world.writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = publish_explicit(
-            conn,
-            binding,
-            operation="explicit-1",
-            content="Attached **reply**",
-            suggestions=(),
-            inbox_id=None,
-            now=fixed_now(),
-        )
     (unread,) = (await _snapshot(world)).notifications
     assert unread.body == "Attached reply"
 

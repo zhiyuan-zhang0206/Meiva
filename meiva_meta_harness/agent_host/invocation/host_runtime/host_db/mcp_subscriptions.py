@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -32,6 +33,7 @@ def _decode_str_tuple(raw: str) -> tuple[str, ...]:
 class McpSubscription:
     id: str
     agent_uuid: str
+    client_id: str
     event_types: tuple[str, ...]
     delivery_mode: str
     webhook_url: str | None
@@ -48,6 +50,7 @@ class McpSubscription:
             case (
                 str() as sub_id,
                 str() as agent_uuid,
+                str() as client_id,
                 str() as types_json,
                 str() as mode,
                 str() | None as webhook_url,
@@ -61,6 +64,7 @@ class McpSubscription:
                 return cls(
                     id=sub_id,
                     agent_uuid=agent_uuid,
+                    client_id=client_id,
                     event_types=_decode_str_tuple(types_json),
                     delivery_mode=mode,
                     webhook_url=webhook_url,
@@ -123,6 +127,7 @@ def create_subscription(
     conn: sqlite3.Connection,
     *,
     subscription_id: str,
+    client_id: str,
     agent_uuid: str,
     event_types: tuple[str, ...],
     delivery_mode: str,
@@ -145,12 +150,13 @@ def create_subscription(
         now=now,
         prev_secret_until=prev_secret_until,
     )
-    _ = conn.execute(
+    cursor = conn.execute(
         """
         INSERT OR REPLACE INTO mcp_event_subscriptions (
-            id, agent_uuid, event_types_json, delivery_mode, webhook_url, hmac_secret,
+            id, agent_uuid, client_id, event_types_json, delivery_mode, webhook_url, hmac_secret,
             created_at, last_cursor, expires_at, prev_hmac_secret, prev_secret_until
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+        ) SELECT ?, ?, client_id, ?, ?, ?, ?, ?, 0, ?, ?, ? FROM mcp_oauth_clients
+        WHERE client_id = ? AND agent_uuid = ? AND wakeability = 'wakeable'
         """,
         (
             subscription_id,
@@ -163,10 +169,15 @@ def create_subscription(
             expires_at,
             prev_hmac_secret,
             effective_prev_until,
+            client_id,
+            agent_uuid,
         ),
     )
+    if cursor.rowcount != 1:
+        raise ValueError("Webhook subscriptions require a wakeable OAuth client for this Agent")
     return McpSubscription(
         id=subscription_id,
+        client_id=client_id,
         agent_uuid=agent_uuid,
         event_types=event_types,
         delivery_mode=delivery_mode,
@@ -183,29 +194,21 @@ def create_subscription(
 def list_subscriptions(
     conn: sqlite3.Connection, *, agent_uuid: str | None = None
 ) -> tuple[McpSubscription, ...]:
-    if agent_uuid is None:
-        rows = object_sequence(
-            conn.execute(
-                """
-                SELECT id, agent_uuid, event_types_json, delivery_mode,
-                       webhook_url, hmac_secret, created_at, last_cursor,
-                       expires_at, prev_hmac_secret, prev_secret_until
-                FROM mcp_event_subscriptions ORDER BY created_at ASC
-                """
-            ).fetchall()
-        )
-    else:
-        rows = object_sequence(
-            conn.execute(
-                """
-                SELECT id, agent_uuid, event_types_json, delivery_mode,
-                       webhook_url, hmac_secret, created_at, last_cursor,
-                       expires_at, prev_hmac_secret, prev_secret_until
-                FROM mcp_event_subscriptions WHERE agent_uuid = ? ORDER BY created_at ASC
-                """,
-                (agent_uuid,),
-            ).fetchall()
-        )
+    rows = object_sequence(
+        conn.execute(
+            """
+            SELECT s.id, s.agent_uuid, s.client_id, s.event_types_json, s.delivery_mode,
+                   s.webhook_url, s.hmac_secret, s.created_at, s.last_cursor,
+                   s.expires_at, s.prev_hmac_secret, s.prev_secret_until
+            FROM mcp_event_subscriptions AS s
+            JOIN mcp_oauth_clients AS c
+              ON c.client_id = s.client_id AND c.agent_uuid = s.agent_uuid
+            WHERE c.wakeability = 'wakeable' AND (? IS NULL OR s.agent_uuid = ?)
+            ORDER BY s.created_at ASC
+            """,
+            (agent_uuid, agent_uuid),
+        ).fetchall()
+    )
     return tuple(McpSubscription.from_row(row) for row in rows)
 
 
@@ -215,3 +218,30 @@ def delete_subscription(conn: sqlite3.Connection, subscription_id: str) -> bool:
         (subscription_id,),
     )
     return cursor.rowcount > 0
+
+
+def record_inbox_observations(
+    conn: sqlite3.Connection,
+    client_id: str,
+    agent_uuid: str,
+    inbox_ids: Sequence[int],
+    *,
+    webhook_delivered_at: str | None = None,
+    pulled_at: str | None = None,
+) -> None:
+    _ = conn.executemany(
+        """
+        INSERT INTO mcp_inbox_observations (
+            client_id, agent_uuid, inbox_id, webhook_delivered_at, pulled_at
+        ) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (client_id, agent_uuid, inbox_id) DO UPDATE SET
+            webhook_delivered_at = coalesce(
+                mcp_inbox_observations.webhook_delivered_at, excluded.webhook_delivered_at
+            ),
+            pulled_at = coalesce(mcp_inbox_observations.pulled_at, excluded.pulled_at)
+        """,
+        (
+            (client_id, agent_uuid, inbox_id, webhook_delivered_at, pulled_at)
+            for inbox_id in inbox_ids
+        ),
+    )

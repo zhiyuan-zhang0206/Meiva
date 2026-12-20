@@ -1,10 +1,10 @@
 import asyncio
-import json
 import os
 import sys
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
-from hashlib import sha256
+from datetime import UTC, datetime
+from itertools import count
 from pathlib import Path
 from uuid import UUID
 
@@ -14,13 +14,31 @@ from pydantic import JsonValue, TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.live_timeline import LiveTimelinePage
+from base.api_contracts.external_bridge.wire import (
+    BRIDGE_EVENTS,
+    PAIRING_HEADER,
+    BridgeBinding,
+    BridgeEvent,
+    BridgeEvents,
+    BridgeStatus,
+)
 from base.api_contracts.harness.values import AttachedRunStatus
-from base.host.boundary.untyped import object_of
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     HostConfig,
     NodeConfig,
     read_config,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_contracts import (
+    BridgeClaim,
+    BridgeClientCredentials,
+    BridgeGrant,
+    IssueBridgeGrant,
+    ProvisionBridgeClient,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_identity import (
+    BridgeIdentityStore,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import agent_row
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import upsert_rows
@@ -193,16 +211,9 @@ async def test_bad_external_agent_stays_offline_while_host_serves(
         assert f"Agent {broken.agent} stays inactive" in log and diagnostic in log
 
 
-_CASCADE = "app-cascade"
-_BINDING = "a" * 32
-_PAIRING = "fixture-only-pairing"
-_TICKET = "fixture-ticket"
-
-
 async def _agent_status(client: httpx.AsyncClient, agent: UUID) -> str:
     reply = await client.post(
         "/mcp",
-        headers={"X-Meiva-Client-Pairing": _PAIRING},
         json={
             "jsonrpc": "2.0",
             "id": 1,
@@ -232,97 +243,79 @@ async def _timeline_run_status(client: httpx.AsyncClient, agent: UUID) -> Attach
     return status
 
 
-class _AgyStatus:
-    def __init__(self) -> None:
-        self.status = "CASCADE_RUN_STATUS_IDLE"
-        self.broken = False
-        self.malformed = False
-        self.reads: list[str] = []
-
-    async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        status = 500
-        wire = b"{}"
-        try:
-            head = (await reader.readuntil(b"\r\n\r\n")).decode("ascii").splitlines()
-            _method, path, _ = head[0].split()
-            fields = dict(line.lower().split(": ", 1) for line in head[1:] if line)
-            body = await reader.readexactly(int(fields.get("content-length", "0")))
-            if fields.get("x-codeium-csrf-token") != _TICKET:
-                status = 403
-            elif path.endswith("/GetWorkspaceInfos"):
-                status, wire = 200, b"{}"
-            elif path.endswith("/GetCascadeTrajectory"):
-                payload = _MCP.validate_json(body)
-                self.reads.append(str(payload["cascadeId"]))
-                if not self.broken:
-                    status = 200
-                    wire = (
-                        b'{"status":"CASCADE_RUN_STATUS_RUNNING","numTotalSteps":1}'
-                        if self.malformed
-                        else json.dumps(
-                            {
-                                "status": self.status,
-                                "numTotalSteps": 0,
-                                "trajectory": {"steps": []},
-                            }
-                        ).encode()
-                    )
-            else:
-                status = 404
-        except (asyncio.IncompleteReadError, OSError, ValueError):
-            status, wire = 400, b"{}"
-        writer.write(
-            f"HTTP/1.1 {status} Test\r\nContent-Length: {len(wire)}\r\n"
-            "Connection: close\r\n\r\n".encode()
-            + wire
+def _stage_bridge(
+    writes: HostLocalWrites,
+    agent: UUID,
+) -> tuple[BridgeBinding, BridgeClientCredentials, BridgeGrant]:
+    with writes.local_turn_transaction(agent, write=True) as (conn, _):
+        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    sequence = count()
+    store = BridgeIdentityStore(
+        writes.node.host_db,
+        False,
+        lambda: datetime(2026, 12, 13, tzinfo=UTC),
+        lambda: f"fixture-{next(sequence):032d}",
+        writes.node.commit_gate,
+        {agent: Harness.ANTIGRAVITY},
+    )
+    credentials = store.provision(ProvisionBridgeClient(agent_uuid=str(agent)))
+    grant = store.issue(
+        IssueBridgeGrant(
+            client_id=credentials.client_id,
+            provider=Harness.ANTIGRAVITY,
+            native_session_id="fixture-cascade",
         )
-        await writer.drain()
-        writer.close()
-        await writer.wait_closed()
+    )
+    claim = store.claim(
+        credentials.client_id,
+        BridgeClaim(
+            agent_uuid=str(agent),
+            provider=Harness.ANTIGRAVITY,
+            native_session_id="fixture-cascade",
+            claim_grant=grant.claim_grant,
+            operation_key="fixture-claim",
+        ),
+    )
+    binding = BridgeBinding.model_validate(claim.model_dump(exclude={"state"}))
+    return binding, credentials, grant
 
 
-@asynccontextmanager
-async def _agy_server() -> AsyncGenerator[tuple[_AgyStatus, int]]:
-    app = _AgyStatus()
-    listener = await asyncio.start_server(app.handle, "127.0.0.1", 0)
-    async with listener:
-        address = object_of(listener.sockets[0].getsockname)
-        _, port = TypeAdapter(tuple[str, int]).validate_python(address)
-        yield app, port
+async def _push_status(
+    client: httpx.AsyncClient,
+    binding: BridgeBinding,
+    credentials: BridgeClientCredentials,
+    grant: BridgeGrant,
+    status: AttachedRunStatus,
+    seq: int,
+) -> None:
+    body = BridgeEvents(
+        agent_uuid=binding.agent_uuid,
+        binding_id=binding.binding_id,
+        generation=binding.generation,
+        provider=binding.provider,
+        native_session_id=binding.native_session_id,
+        events=[
+            BridgeEvent(
+                binding_id=binding.binding_id,
+                generation=binding.generation,
+                event_id=f"status-{seq}",
+                seq=seq,
+                payload=BridgeStatus(status=status),
+            )
+        ],
+    )
+    reply = await client.post(
+        BRIDGE_EVENTS,
+        json=body.model_dump(mode="json"),
+        headers={
+            "Authorization": f"Bearer {credentials.daemon_token}",
+            PAIRING_HEADER: grant.pairing,
+        },
+    )
+    assert reply.status_code == 200, reply.text
 
 
-def _register_agy_hub(home: Path, port: int) -> None:
-    hub = home / ".gemini" / "antigravity" / "daemon" / "hub_fixture.json"
-    hub.parent.mkdir(parents=True, exist_ok=True)
-    _ = hub.write_text(json.dumps({"httpPort": port, "csrfToken": _TICKET}))
-
-
-async def _assert_on_demand_run_status(client: httpx.AsyncClient, agent: UUID, home: Path) -> None:
-    assert await _timeline_run_status(client, agent) == "unavailable"
-    assert await _agent_status(client, agent) == "unavailable"
-    async with _agy_server() as (app, port):
-        _register_agy_hub(home, port)
-        app.status = "CASCADE_RUN_STATUS_RUNNING"
-        assert await _timeline_run_status(client, agent) == "running"
-        assert app.reads == [_CASCADE]
-        assert await _agent_status(client, agent) == "running"
-        assert app.reads == [_CASCADE, _CASCADE]
-        app.status = "CASCADE_RUN_STATUS_IDLE"
-        assert await _timeline_run_status(client, agent) == "idle"
-        assert await _agent_status(client, agent) == "idling"
-        app.broken = True
-        assert await _timeline_run_status(client, agent) == "unavailable"
-        assert await _agent_status(client, agent) == "unavailable"
-        app.broken = False
-        app.malformed = True
-        assert await _timeline_run_status(client, agent) == "unavailable"
-        assert await _agent_status(client, agent) == "unavailable"
-        reads = len(app.reads)
-        await asyncio.sleep(0.3)
-        assert len(app.reads) == reads
-
-
-async def test_attached_home_reads_run_status_on_demand(
+async def test_attached_home_serves_bridge_status_projection(
     tmp_path: Path,
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
@@ -342,15 +335,15 @@ async def test_attached_home_reads_run_status_on_demand(
     writes = birth_writer(request, config)
     (writes.node.agent_state_dir / str(attached.agent)).mkdir()
     writes.activate(attached.agent)
-    record = home / _CASCADE / ".system_generated" / "logs" / "transcript_full.jsonl"
-    record.parent.mkdir(parents=True)
-    record.touch()
-    with writes.local_turn_transaction(attached.agent, write=True) as (conn, _):
-        _ = conn.execute(
-            "INSERT INTO host_client_binding VALUES (1,?,?,?,?)",
-            (_BINDING, sha256(_PAIRING.encode()).digest(), _CASCADE, str(record)),
-        )
-
+    binding, credentials, grant = _stage_bridge(writes, attached.agent)
     async with _host(home, request.config, host_port, "host.log", browser=browser_port) as client:
-        await _assert_on_demand_run_status(client, attached.agent, home)
-    assert not record.read_bytes()
+        assert await _agent_status(client, attached.agent) == "unavailable"
+        statuses: tuple[tuple[AttachedRunStatus, str], ...] = (
+            ("running", "running"),
+            ("idle", "idling"),
+            ("unavailable", "unavailable"),
+        )
+        for seq, (status, agent_status) in enumerate(statuses, start=1):
+            await _push_status(client, binding, credentials, grant, status, seq)
+            assert await _timeline_run_status(client, attached.agent) == status
+            assert await _agent_status(client, attached.agent) == agent_status

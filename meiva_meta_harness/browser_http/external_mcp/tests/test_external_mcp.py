@@ -243,21 +243,11 @@ async def test_mcp_webhook_subscription_delivery() -> None:
         return httpx.Response(202)
 
     app, _now, backend = make_unit_app(webhook_transport=httpx.MockTransport(handler))
-    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+    agent_uuid = str((await backend.register_agent("Webhook Agent"))["uuid"])
     async with httpx.AsyncClient(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
-        session_hdrs = await _init_session(client, hdrs)
-        claimed = await call_tool(
-            client,
-            4,
-            "register_agent",
-            {"label": "Webhook Agent"},
-            session_hdrs,
-        )
-        assert claimed["isError"] is False
-        agent_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
-
+        session_hdrs = await _init_session(client, backend.oauth_headers(agent_uuid))
         sub_resp = await client.post(
             "/mcp",
             json={
@@ -617,7 +607,8 @@ async def test_oauth_protected_resource_metadata_unit() -> None:
 
 
 async def test_oauth_pkce_dcr_claude_duet_resource_and_rotation_unit() -> None:
-    app, now_box, _backend = make_unit_app()
+    app, now_box, backend = make_unit_app()
+    agent_uuid = str((await backend.register_agent("Claude Duet"))["uuid"])
     async with httpx.AsyncClient(
         base_url="https://net.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
@@ -693,6 +684,7 @@ async def test_oauth_pkce_dcr_claude_duet_resource_and_rotation_unit() -> None:
                 "code_challenge_method": "S256",
                 "resource": resource_uri,
                 "gateway_token": TEST_TOKEN,
+                "agent_uuid": agent_uuid,
                 "decision": "approve",
             },
             follow_redirects=False,

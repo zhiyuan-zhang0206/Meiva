@@ -1,4 +1,4 @@
-exports = ["agent.py", "browser_sessions.py", "host.py", "runtime_overrides.py", "shells.py", "turn_activity.py"]
+exports = ["agent.py", "bridge.py", "browser_sessions.py", "host.py", "runtime_overrides.py", "shells.py", "turn_activity.py"]
 
 
 [uses]

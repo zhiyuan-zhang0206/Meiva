@@ -33,7 +33,9 @@ CREATE TABLE mcp_oauth_clients (
     client_id TEXT PRIMARY KEY,
     client_name TEXT NOT NULL,
     redirect_uris_json TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    agent_uuid TEXT,
+    wakeability TEXT NOT NULL DEFAULT 'pull-only' CHECK (wakeability IN ('wakeable', 'pull-only'))
 ) STRICT;
 
 CREATE TABLE mcp_oauth_codes (
@@ -56,6 +58,42 @@ CREATE TABLE mcp_oauth_tokens (
     revoked INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 ) STRICT;
+
+CREATE TABLE bridge_clients (
+    client_id TEXT PRIMARY KEY,
+    agent_uuid TEXT NOT NULL,
+    model_token_digest TEXT NOT NULL UNIQUE,
+    daemon_token_digest TEXT NOT NULL UNIQUE,
+    CHECK (model_token_digest <> daemon_token_digest)
+) STRICT;
+
+CREATE TABLE bridge_claim_grants (
+    grant_digest TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL REFERENCES bridge_clients(client_id),
+    agent_uuid TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    native_session_id TEXT NOT NULL,
+    pairing_verifier BLOB NOT NULL CHECK (length(pairing_verifier) = 32),
+    expires_at REAL NOT NULL
+) STRICT;
+
+CREATE TABLE bridge_bindings (
+    binding_id TEXT PRIMARY KEY CHECK (length(binding_id) = 32),
+    client_id TEXT NOT NULL REFERENCES bridge_clients(client_id),
+    agent_uuid TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    native_session_id TEXT NOT NULL,
+    generation INTEGER NOT NULL CHECK (generation > 0),
+    pairing_verifier BLOB NOT NULL CHECK (length(pairing_verifier) = 32),
+    claim_digest TEXT UNIQUE REFERENCES bridge_claim_grants(grant_digest),
+    operation_key TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('pending_bridge', 'active', 'revoked')),
+    UNIQUE(client_id, operation_key),
+    UNIQUE(agent_uuid, generation)
+) STRICT;
+CREATE UNIQUE INDEX bridge_bindings_current ON bridge_bindings(agent_uuid) WHERE state <> 'revoked';
+CREATE UNIQUE INDEX bridge_native_current ON bridge_bindings(provider, native_session_id)
+    WHERE state <> 'revoked';
 
 CREATE TABLE host_agent_registry (
     agent_uuid TEXT PRIMARY KEY,
@@ -111,6 +149,7 @@ CREATE TABLE host_remote_agent_numbers (
 
 CREATE TABLE mcp_event_subscriptions (
     id TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL REFERENCES mcp_oauth_clients(client_id) ON DELETE CASCADE,
     agent_uuid TEXT NOT NULL,
     event_types_json TEXT NOT NULL,
     delivery_mode TEXT NOT NULL,
@@ -123,8 +162,17 @@ CREATE TABLE mcp_event_subscriptions (
     prev_secret_until TEXT
 ) STRICT;
 
+CREATE TABLE mcp_inbox_observations (
+    client_id TEXT NOT NULL REFERENCES mcp_oauth_clients(client_id) ON DELETE CASCADE,
+    agent_uuid TEXT NOT NULL,
+    inbox_id INTEGER NOT NULL CHECK (inbox_id > 0),
+    webhook_delivered_at TEXT,
+    pulled_at TEXT,
+    PRIMARY KEY (client_id, agent_uuid, inbox_id)
+) STRICT, WITHOUT ROWID;
+
 {SCHEDULES_DDL}
 {AGENT_MESSAGE_OUTBOX_DDL}
 """
 
-HOST_DB: Final[SqliteSchema] = SqliteSchema(version=2, ddl=_DDL)
+HOST_DB: Final[SqliteSchema] = SqliteSchema(version=3, ddl=_DDL)

@@ -112,10 +112,6 @@ async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> Attac
     return None
 
 
-async def _unavailable_cascade(_cascade: str) -> AttachedRunStatus:
-    return "unavailable"
-
-
 def capability_bridge(
     *,
     state_dir: Path,
@@ -149,7 +145,7 @@ def capability_bridge(
         provider_roster=provider_roster,
         aliases=aliases,
         delivery=turns,
-        attached_run_status=AttachedRunStatusReader(writes, _unavailable_cascade),
+        attached_run_status=AttachedRunStatusReader(writes, lambda _agent: None),
         birth_service=birth_service,
         agent_calls=agent_calls,
         message_outbox=None if agent_calls is None else agent_calls.delivery,

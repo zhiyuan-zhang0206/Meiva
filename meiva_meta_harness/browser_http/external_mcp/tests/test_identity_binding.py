@@ -5,7 +5,6 @@ import httpx
 from ._fakes import (
     OBJ,
     TEST_TOKEN,
-    MemoryBackend,
     call_tool,
     fixture_agent_uuid,
     init_session,
@@ -110,55 +109,35 @@ async def test_mcp_initialize_protocol_version_negotiation_unit() -> None:
         )
 
 
-async def test_shared_oauth_uses_explicit_conversation_identity() -> None:
+async def test_cloud_oauth_is_bound_to_one_provisioned_agent_and_session() -> None:
     app, _now, backend = make_unit_app()
+    own = str((await backend.register_agent("Cloud Personal"))["uuid"])
+    other = str((await backend.register_agent("Another Agent"))["uuid"])
     async with httpx.AsyncClient(
         base_url="https://net.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
-        _, access, _, _ = await issue_oauth_tokens(client)
-        oauth = {"Authorization": f"Bearer {access}"}
-        shared_session = await init_session(client, oauth)
-        await _assert_shared_oauth_senders(client, oauth, shared_session, backend)
-        assert len(backend.agents_by_uuid) == 3
-
-
-async def _assert_shared_oauth_senders(
-    client: httpx.AsyncClient,
-    oauth: dict[str, str],
-    shared_session: dict[str, str],
-    backend: MemoryBackend,
-) -> None:
-    identities: dict[str, object] = {}
-    for name in (
-        "Claude Duet",
-        "Claude Code A",
-        "Claude Code B",
-    ):
-        claimed = await call_tool(
-            client,
-            10,
-            "register_agent",
-            {"label": name},
-            shared_session,
-        )
-        assert claimed["isError"] is False
-        identities[name] = OBJ.validate_python(claimed["structuredContent"])["uuid"]
-
-    reconnected = await init_session(client, oauth)
-    assert reconnected["Mcp-Session-Id"] != shared_session["Mcp-Session-Id"]
-    for name, request_headers in zip(identities, (shared_session, oauth, reconnected), strict=True):
-        result = await call_tool(
-            client,
-            11,
-            "send_message",
-            {"caller": identities[name], "to": 405, "content": name},
-            request_headers,
-        )
-        assert OBJ.validate_python(result["structuredContent"])["delivered"] is True
-        assert backend.peer_calls[-1] == (
-            "send_message",
-            {"caller": identities[name], "to": 405, "content": name},
-        )
+        _, access, _, _ = await issue_oauth_tokens(client, own)
+        headers = await init_session(client, {"Authorization": f"Bearer {access}"})
+        for agent, accepted in ((own, True), (other, False)):
+            result = await call_tool(
+                client,
+                11,
+                "send_message",
+                {"caller": agent, "to": 405, "content": "Hello"},
+                headers,
+            )
+            assert result["isError"] is not accepted
+        other_headers = {
+            **backend.oauth_headers(other),
+            "Mcp-Session-Id": headers["Mcp-Session-Id"],
+        }
+        assert (
+            await client.post(
+                "/mcp",
+                headers=other_headers,
+                json={"jsonrpc": "2.0", "id": 12, "method": "ping"},
+            )
+        ).status_code == 404
 
 
 async def test_sse_requires_one_explicit_identity() -> None:

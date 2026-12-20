@@ -12,10 +12,10 @@ from uuid import UUID
 import httpx
 import pytest
 
+from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeEvent, BridgeStatus
 from base.api_contracts.harness.values import AgentRunStatus, AttachedRunStatus
 from base.daemon.http_transport import start_daemon_http
 from base.host.boundary.untyped import object_of
-from base.lm.harness.antigravity.rpc import AntigravityServer
 from meiva.support.host_sdk import AgentStatusRead, ReadAgentStatus
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
     AgentHome,
@@ -33,8 +33,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer imp
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.projection import (
+    apply_projection,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
-    AgyProviderStatus,
     AttachedRunStatusReader,
 )
 from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
@@ -149,14 +151,6 @@ async def _wire(
         yield transmission, server
 
 
-def _bind_attached(writes: HostLocalWrites, agent: UUID, cascade: str) -> None:
-    with writes.local_turn_transaction(agent, write=True) as (conn, _):
-        _ = conn.execute(
-            "INSERT INTO host_client_binding VALUES (1, ?, ?, ?, ?)",
-            ("a" * 32, b"v" * 32, cascade, "/fixture/transcript_full.jsonl"),
-        )
-
-
 @pytest.mark.parametrize(
     ("attached", "expected"),
     [("idle", "idling"), ("running", "running"), ("unavailable", "unavailable")],
@@ -191,46 +185,60 @@ async def test_peer_status_read_uses_injected_attached_status(
     assert result == AgentStatusRead(status=expected)
 
 
-async def test_peer_status_read_stalls_provider_and_returns_unavailable(
+@pytest.mark.parametrize("has_projection", [False, True])
+async def test_peer_status_reads_durable_bridge_projection(
     tmp_path: Path,
+    has_projection: bool,
 ) -> None:
     ingress = _node(tmp_path / "source", "mini", "air")
     host = _node(tmp_path / "target", "air", "air")
-    _bind_attached(host, OTHER_AGENT, "fixture-cascade")
-
-    async def stalled(request: httpx.Request) -> httpx.Response:
-        del request
-        await asyncio.sleep(30)
-        return httpx.Response(200, content=b"{}")
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(stalled)) as provider_http:
-        provider = AgyProviderStatus(
-            home_dir=tmp_path,
-            environ={},
-            server=AntigravityServer("127.0.0.1:1", "fixture-ticket"),
-            http_client=provider_http,
-        )
-        reader = AttachedRunStatusReader(host, provider)
-        async with _wire(
-            host,
+    binding = BridgeBinding(
+        agent_uuid=OTHER_AGENT,
+        binding_id="a" * 32,
+        generation=1,
+        provider="antigravity",
+        native_session_id="fixture-cascade",
+    )
+    _stage_attached_home(host, binding, has_projection=has_projection)
+    reader = AttachedRunStatusReader(host, lambda _agent: binding)
+    async with _wire(
+        host,
+        RecordedTurns(),
+        read_attached_status=reader.read_if_attached,
+    ) as (exchange, _server):
+        calls = AgentPeerCalls(
+            ingress,
             RecordedTurns(),
-            read_attached_status=reader.read_if_attached,
-            http_timeout=5.0,
-        ) as (exchange, _server):
-            calls = AgentPeerCalls(
-                ingress,
-                RecordedTurns(),
-                _nonce_factory(),
-                AgentMessageDelivery(ingress, locator=_AirHostsTarget()),
-                exchange,
-                projection=ProjectionReader(ingress, now=_now),
-                read_attached_status=_no_attached_status,
+            _nonce_factory(),
+            AgentMessageDelivery(ingress, locator=_AirHostsTarget()),
+            exchange,
+            projection=ProjectionReader(ingress, now=_now),
+            read_attached_status=_no_attached_status,
+        )
+        result = await calls.call(AGENT, OTHER_AGENT, ReadAgentStatus(target=42), require_claim)
+    assert result == AgentStatusRead(status="running" if has_projection else "unavailable")
+
+
+def _stage_attached_home(
+    writes: HostLocalWrites,
+    binding: BridgeBinding,
+    *,
+    has_projection: bool,
+) -> None:
+    with writes.local_turn_transaction(binding.agent_uuid, write=True) as (conn, _):
+        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+        if has_projection:
+            apply_projection(
+                conn,
+                binding,
+                BridgeEvent(
+                    binding_id=binding.binding_id,
+                    generation=binding.generation,
+                    event_id="running",
+                    seq=1,
+                    payload=BridgeStatus(status="running"),
+                ),
             )
-            started = asyncio.get_running_loop().time()
-            result = await calls.call(AGENT, OTHER_AGENT, ReadAgentStatus(target=42), require_claim)
-            elapsed = asyncio.get_running_loop().time() - started
-    assert result == AgentStatusRead(status="unavailable")
-    assert elapsed < 5.0
 
 
 def _unexpected_running(_agent: UUID) -> str | None:

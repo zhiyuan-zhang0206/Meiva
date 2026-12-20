@@ -6,7 +6,7 @@ import hmac
 import html
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final, Protocol
@@ -16,6 +16,7 @@ from fastapi import APIRouter, Form, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from base.api_contracts.host.self_capability import canonical_agent_uuid
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.browser_http.contracts.routes import (
@@ -27,6 +28,8 @@ from meiva_meta_harness.browser_http.contracts.routes import (
     OAUTH_SCOPED_RESOURCE,
     OAUTH_SERVER,
 )
+
+from .principals import GatewayMcpPrincipal, Wakeability
 
 _CODE_TTL_S: Final[float] = 300.0
 _ACCESS_TTL_S: Final[float] = 3600.0
@@ -42,6 +45,8 @@ class OAuthClientInfo:
     client_id: str
     client_name: str
     redirect_uris: tuple[str, ...]
+    agent_uuid: str | None = None
+    wakeability: Wakeability = Wakeability.PULL_ONLY
 
 
 class OAuthStoreProtocol(Protocol):
@@ -50,6 +55,8 @@ class OAuthStoreProtocol(Protocol):
     ) -> OAuthClientInfo: ...
 
     def get_client(self, client_id: str) -> OAuthClientInfo | None: ...
+
+    def assign_client_agent(self, client_id: str, agent_uuid: str) -> bool: ...
 
     def issue_auth_code(
         self,
@@ -131,6 +138,7 @@ def _render_consent_html(
     code_challenge: str,
     code_challenge_method: str,
     resource: str = "",
+    agent_uuid: str = "",
     error_message: str | None = None,
 ) -> str:
     err_html = (
@@ -159,7 +167,7 @@ button{{flex:1;padding:10px 14px;border-radius:8px;font-size:14px;font-weight:60
 <body>
 <div class="card">
 <h2>Meiva Agent Network</h2>
-<p><strong>{html.escape(client_name)}</strong> requests trusted cluster identity and full agent orchestration access.</p>
+<p><strong>{html.escape(client_name)}</strong> requests Cloud Personal Agent access.</p>
 <div class="meta">Scope: <code>{html.escape(scope)}</code></div>
 <div class="meta">Redirect: <code>{html.escape(redirect_uri)}</code></div>
 {err_html}
@@ -171,6 +179,8 @@ button{{flex:1;padding:10px 14px;border-radius:8px;font-size:14px;font-weight:60
 <input type="hidden" name="code_challenge" value="{html.escape(code_challenge)}" />
 <input type="hidden" name="code_challenge_method" value="{html.escape(code_challenge_method)}" />
 <input type="hidden" name="resource" value="{html.escape(resource)}" />
+<label for="agent">Provisioned Agent UUID</label>
+<input type="text" id="agent" name="agent_uuid" value="{html.escape(agent_uuid)}" required />
 <label for="token">Meiva User / Gateway Token</label>
 <input id="token" name="gateway_token" type="password" autocomplete="current-password" required />
 <div class="actions">
@@ -271,7 +281,9 @@ class McpAuthService:
             return f"{forwarded_proto}://{forwarded_host}".rstrip("/")
         return str(request.base_url).rstrip("/")
 
-    def verify_bearer(self, authorization: str | None) -> str | None:
+    def verify_bearer(
+        self, authorization: str | None
+    ) -> OAuthClientInfo | GatewayMcpPrincipal | None:
         if not authorization:
             return None
         scheme, _, token = authorization.partition(" ")
@@ -279,11 +291,11 @@ class McpAuthService:
             return None
         digest = _sha256_hex(token)
         if hmac.compare_digest(digest, self.config.gateway_token_digest):
-            return "local-user"
+            return GatewayMcpPrincipal()
         verified = self.store.verify_token(
             token_hash=digest, token_kind=_KIND_ACCESS, now_ts=self._now_ts()
         )
-        return None if verified is None else verified[0]
+        return None if verified is None else self.store.get_client(verified[0])
 
     def unauthorized_headers(self, request: Request) -> dict[str, str]:
         issuer = self._resolve_issuer(request)
@@ -426,7 +438,22 @@ class McpAuthService:
             "scopes_supported": [_DEFAULT_SCOPE],
         }
 
-    def build_router(self) -> APIRouter:
+    async def _assign_agent(
+        self,
+        client: OAuthClientInfo,
+        agent_uuid: str,
+        can_authorize_agent: Callable[[str], Awaitable[bool]],
+    ) -> None:
+        try:
+            target = canonical_agent_uuid(agent_uuid or client.agent_uuid or "")
+        except ValueError as exc:
+            raise HTTPException(400, "Select a provisioned Cloud Personal Agent UUID") from exc
+        if not await can_authorize_agent(target):
+            raise HTTPException(403, "The Cloud Personal Agent is unavailable")
+        if not self.store.assign_client_agent(client.client_id, target):
+            raise HTTPException(409, "OAuth client already has a different provisioned Agent")
+
+    def build_router(self, can_authorize_agent: Callable[[str], Awaitable[bool]]) -> APIRouter:
         router = APIRouter()
 
         @router.get(OAUTH_RESOURCE)
@@ -439,7 +466,8 @@ class McpAuthService:
         async def protected_resource_metadata_scoped(
             request: Request, resource_path: str
         ) -> JSONResponse:
-            del resource_path
+            if f"/{resource_path}" != MCP:
+                raise HTTPException(404, "Unknown OAuth resource")
             return JSONResponse(
                 self._protected_resource_payload(request), headers=_oauth_cors_headers()
             )
@@ -529,6 +557,7 @@ class McpAuthService:
                 code_challenge=code_challenge,
                 code_challenge_method=code_challenge_method,
                 resource=resource,
+                agent_uuid=client.agent_uuid or "",
             )
             return HTMLResponse(
                 page,
@@ -545,6 +574,7 @@ class McpAuthService:
             code_challenge_method: str = Form("S256"),
             resource: str = Form(""),
             gateway_token: str = Form(""),
+            agent_uuid: str = Form(""),
             decision: str = Form("approve"),
         ) -> Response:
             client = self.store.get_client(client_id)
@@ -581,9 +611,11 @@ class McpAuthService:
                     code_challenge=code_challenge,
                     code_challenge_method=code_challenge_method,
                     resource=resource,
+                    agent_uuid=client.agent_uuid or "",
                     error_message="Invalid gateway token",
                 )
                 return HTMLResponse(page, status_code=401, headers=_consent_headers(redirect_uri))
+            await self._assign_agent(client, agent_uuid, can_authorize_agent)
             raw_code = self.config.mint_secret()
             self.store.issue_auth_code(
                 code_hash=_sha256_hex(raw_code),

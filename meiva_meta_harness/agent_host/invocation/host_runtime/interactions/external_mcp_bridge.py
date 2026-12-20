@@ -39,7 +39,6 @@ from meiva_meta_harness.browser_http.external_mcp import (
     McpService,
     create_external_mcp_router,
 )
-from meiva_meta_harness.browser_http.external_mcp.client_inbox import ClientInbox
 from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 
@@ -58,15 +57,17 @@ from ..host_db import (
     ensure_host_db,
     host_db_connection,
 )
-from .external_host_state import (
+from ..host_db.bridge_identity import BridgeIdentityStore
+from .bridge_daemon.service import HostBridgeProtocol
+from .mcp_ops.attached_status import AttachedRunStatusReader
+from .mcp_ops.bridge_routes import bridge_routes, daemon_credentials
+from .mcp_ops.external_host_state import (
     HostScheduleSubscriptionMixin,
     configured_agent_maps,
     resolve_local_agent,
 )
-from .mcp_ops.attached_inbox import client_claim
-from .mcp_ops.attached_status import AttachedRunStatusReader
 from .mcp_ops.external_oauth import HostOAuthMixin
-from .mcp_ops.record_free import RecordFreeInbox
+from .mcp_ops.record_free import RecordFreeInbox, require_record_free
 from .questions import HostQuestions
 from .steps import HostSteps
 
@@ -86,6 +87,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     schedule_engine: HostScheduleEngine
     default_timezone: str | None
     attached_run_status: AttachedRunStatusReader
+    bridge_identity: BridgeIdentityStore | None = None
     birth_service: ManagedBirthService | None = None
     projection: ProjectionReader | None = None
     loop: asyncio.AbstractEventLoop | None = None
@@ -134,7 +136,11 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             inbox=self._mailbox(),
             questions=HostQuestions(self.writes, self.clock),
             steps=HostSteps(self.writes, self.clock, self.steps_notify),
-            client_claim=client_claim,
+            record_free_check=require_record_free,
+            local_authorize=None
+            if self.bridge_identity is None
+            else self.bridge_identity.require_active,
+            pull_observed=self.record_cloud_pull,
             publish_reply=self._publish_agent_reply,
             notify=self._notify_snapshot,
         )
@@ -277,7 +283,7 @@ def build_external_mcp_router(
     send_schedule_message: Callable[[UUID, str, str], None] | None = None,
     steps_notify: Callable[[UUID], None] | None = None,
     hub: EventHub | None = None,
-    client_inbox: ClientInbox | None = None,
+    bridge_identity: BridgeIdentityStore | None = None,
     attached_status: AttachedRunStatusReader,
     lifecycle: LifecycleAccess | None = None,
     user: UserAccess | None = None,
@@ -314,6 +320,7 @@ def build_external_mcp_router(
         memory_search_uri=memory_search_uri,
         memory_semantic=memory_semantic,
         attached_run_status=attached_status,
+        bridge_identity=bridge_identity,
         send_schedule_message=send_schedule_message,
         steps_notify=steps_notify,
         lifecycle=LifecycleAccess() if lifecycle is None else lifecycle,
@@ -327,11 +334,32 @@ def build_external_mcp_router(
     )
     auth = McpAuthService(cfg, bridge)
     hub.on_gone = bridge.delete_subscription
+    hub.on_delivered = bridge.record_notification_delivery
     mcp_service = McpService(
         bridge,
         tools=mcp_tools(bridge.capabilities),
         hub=hub,
         allow_fake_ip_webhooks=allow_fake_ip_webhooks,
-        client_inbox=client_inbox,
     )
-    return bridge, create_external_mcp_router(auth, mcp_service, hub)
+    router = create_external_mcp_router(auth, mcp_service, hub)
+    if bridge_identity is not None:
+        authenticate, authorize = daemon_credentials(bridge_identity)
+        service = HostBridgeProtocol(
+            writes,
+            authenticate,
+            authorize,
+            sender_lookup=bridge._sender,
+            notify=bridge._notify_snapshot,
+        )
+        router.include_router(
+            bridge_routes(
+                bridge_identity,
+                backend=bridge,
+                capabilities=bridge.capabilities,
+                gateway_digest=gateway_token_digest,
+                service=service,
+                hub=hub,
+                notify=bridge._notify_snapshot,
+            )
+        )
+    return bridge, router

@@ -780,10 +780,7 @@ async def test_user_compact_command_is_queued_for_an_external_agent(tmp_path: Pa
 async def test_attached_activity_omits_stop_and_attachment_controls(tmp_path: Path) -> None:
     routes, relay = _build_remote_host_relay(tmp_path, harness=Harness.ANTIGRAVITY)
     with routes.writes.local_turn_transaction(_RELAY_AGENT, write=True) as (conn, _):
-        _ = conn.execute(
-            "INSERT INTO host_client_binding VALUES (1, ?, ?, ?, ?)",
-            ("a" * 32, b"b" * 32, "fixture-cascade", "/fixture/transcript_full.jsonl"),
-        )
+        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
     status, body, _ = await relay.live_roster(b"{}")
     assert status == 200
     (row,) = TypeAdapter(list[LiveUserAgent]).validate_python(

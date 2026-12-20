@@ -51,6 +51,10 @@ export const HARNESSES = [
 export const ATTENTION_HEARTBEAT_MS = 300000;
 
 // meiva:link meiva_meta_harness/browser_http/contracts/routes.py
+export const BRIDGE_ACK = "/bridge/v1/inbox/ack";
+export const BRIDGE_EVENTS = "/bridge/v1/events";
+export const BRIDGE_HINTS = "/bridge/v1/hints";
+export const BRIDGE_PULL = "/bridge/v1/inbox/pull";
 export const API = "/api";
 export const AUTH_LOGIN = "/api/auth/login";
 export const AUTH_CHECK = "/api/auth/check";
@@ -95,6 +99,10 @@ export const OAUTH_REGISTER = "/oauth/register";
 export const OAUTH_AUTHORIZE = "/oauth/authorize";
 export const OAUTH_EXCHANGE = "/oauth/token";
 export const MCP = "/mcp";
+export const MCP_LOCAL = "/mcp/local";
+export const BRIDGE_ADMIN_CLIENTS = "/bridge/admin/clients";
+export const BRIDGE_ADMIN_GRANTS = "/bridge/admin/grants";
+export const BRIDGE_ADMIN_REVOKE = "/bridge/admin/revoke";
 export const OAUTH_SCOPED_RESOURCE = "/.well-known/oauth-protected-resource/{resource_path:path}";
 export const WEB_PROXY = "/{path:path}";
 

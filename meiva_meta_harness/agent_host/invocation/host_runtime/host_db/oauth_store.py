@@ -14,6 +14,8 @@ class OAuthClientRecord:
     client_name: str
     redirect_uris: tuple[str, ...]
     created_at: str
+    agent_uuid: str | None = None
+    wakeability: str = "pull-only"
 
 
 def _decode_uris(raw: str) -> tuple[str, ...]:
@@ -55,7 +57,7 @@ def register_oauth_client(
 def get_oauth_client(conn: sqlite3.Connection, client_id: str) -> OAuthClientRecord | None:
     raw = object_of(
         conn.execute(
-            "SELECT client_id, client_name, redirect_uris_json, created_at "
+            "SELECT client_id, client_name, redirect_uris_json, created_at, agent_uuid, wakeability "
             "FROM mcp_oauth_clients WHERE client_id = ?",
             (client_id,),
         ).fetchone
@@ -63,15 +65,35 @@ def get_oauth_client(conn: sqlite3.Connection, client_id: str) -> OAuthClientRec
     if raw is None:
         return None
     match raw:
-        case (str() as cid, str() as cname, str() as uris_json, str() as created_at):
+        case (
+            str() as cid,
+            str() as cname,
+            str() as uris_json,
+            str() as created_at,
+            str() | None as agent_uuid,
+            str() as wakeability,
+        ):
             return OAuthClientRecord(
                 client_id=cid,
                 client_name=cname,
                 redirect_uris=_decode_uris(uris_json),
                 created_at=created_at,
+                agent_uuid=agent_uuid,
+                wakeability=wakeability,
             )
         case _:
             raise TypeError("expected OAuth client row tuple")
+
+
+def assign_client_agent(conn: sqlite3.Connection, client_id: str, agent_uuid: str) -> bool:
+    result = conn.execute(
+        """
+        UPDATE mcp_oauth_clients SET agent_uuid = ?
+        WHERE client_id = ? AND (agent_uuid IS NULL OR agent_uuid = ?)
+        """,
+        (agent_uuid, client_id, agent_uuid),
+    )
+    return result.rowcount > 0
 
 
 def issue_auth_code(

@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
+from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 from base.paths import repo_root
@@ -18,6 +19,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     prepare_managed_birth,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig, HostConfig
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import ensure_host_db
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_identity import (
+    BridgeIdentityStore,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.subscription_balances import (
     LocalSubscriptionBalances,
 )
@@ -25,11 +30,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity
     HostBalanceHandles,
     prepare_host_balances,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_inbox import (
-    AttachedInbox,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
-    AgyProviderStatus,
     AttachedRunStatusReader,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.runtime_overrides import (
@@ -54,12 +55,40 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers i
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
+from meiva_meta_harness.browser_http.bridge.protocol import bridge_hint_key
 from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 
 _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0
 _PEERS = ("agent:", "machine-schedule:")
+
+
+@dataclass(slots=True)
+class ClientInboxSignals:
+    hub: EventHub
+    loop: asyncio.AbstractEventLoop
+    bridged_agents: frozenset[UUID] = frozenset()
+    cloud_agents: frozenset[UUID] = frozenset()
+    cloud_delivery: Callable[[UUID, int], None] | None = None
+
+    def committed(self, agent: UUID, inbox_id: int) -> None:
+        if agent in self.bridged_agents:
+            _ = self.loop.call_soon_threadsafe(self.hub.nudge, bridge_hint_key(agent))
+        if agent in self.cloud_agents and self.cloud_delivery is not None:
+            try:
+                self.cloud_delivery(agent, inbox_id)
+            except (OSError, SQLiteError, ValueError) as exc:
+                _log.warning(
+                    "Cloud MCP notification unavailable for %s (%s)", agent, type(exc).__name__
+                )
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedClients:
+    identity: BridgeIdentityStore
+    signals: ClientInboxSignals
+    status: AttachedRunStatusReader
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,12 +98,10 @@ class PreparedHost:
     provisioned: ProvisionedHost
     writes: HostLocalWrites
     active: set[UUID]
-    attached: set[UUID]
     inbox: QueueWake
     outbox: QueueWake
     user: OriginPrincipal
-    attached_inbox: AttachedInbox
-    attached_status: AttachedRunStatusReader
+    clients: PreparedClients
     runtime: RuntimeStore
     balances: LocalSubscriptionBalances
     balance_db: HostBalanceHandles
@@ -97,7 +124,6 @@ async def prepare_host(
         process = replace(process, config=managed.config)
     config = process.config
     active: set[UUID] = set()
-    attached: set[UUID] = set()
     loop = asyncio.get_running_loop()
     inbox, outbox = QueueWake(loop), QueueWake(loop)
     mint_secret = process.read_nonce or (lambda: str(fresh_agent(process.clock)))
@@ -125,19 +151,11 @@ async def prepare_host(
         lambda _: {},
     )
 
-    def hint_client(agent: UUID) -> None:
-        attached_inbox.hint(agent, loop)
-
-    def notify_delivery(agent: UUID, inbox_id: int) -> None:
-        attached_inbox.notify_delivery(agent, inbox_id)
-
+    signals = ClientInboxSignals(mcp_hub, loop)
     writes = replace(
         boot.open_writer(instance, local_node=config.node, darwin=process.darwin),
-        hint_client=hint_client,
-        notify_delivery=notify_delivery,
+        notify_delivery=signals.committed,
     )
-    attached_status = _attached_run_status(process, writes)
-    attached_inbox = AttachedInbox(writes, attached, mcp_hub, attached_status)
     runtime = RuntimeStore(writes, config)
     resume_config = await asyncio.to_thread(runtime.load)
     balance_db = await asyncio.to_thread(
@@ -167,7 +185,23 @@ async def prepare_host(
         home,
     )
     active.update(provisioned.local_agents)
-    attached.update(provisioned.attached_agents)
+    signals.bridged_agents = provisioned.attached_agents
+    signals.cloud_agents = provisioned.record_free_agents
+    identity = BridgeIdentityStore(
+        await asyncio.to_thread(ensure_host_db, home / "state", darwin=process.darwin),
+        process.darwin,
+        process.clock.now,
+        mint_secret,
+        writes.node.commit_gate,
+        {
+            entry.agent: entry.harness
+            for entry in config.agents
+            if entry.agent in provisioned.attached_agents
+        },
+    )
+    clients = PreparedClients(
+        identity, signals, AttachedRunStatusReader(writes, identity.active_binding)
+    )
 
     return PreparedHost(
         process,
@@ -175,12 +209,10 @@ async def prepare_host(
         provisioned,
         writes,
         active,
-        attached,
         inbox,
         outbox,
         user,
-        attached_inbox,
-        attached_status,
+        clients,
         runtime,
         balances,
         balance_db,
@@ -258,10 +290,3 @@ async def _provision_harnesses(
         prepare_agent=prepare_agent,
     )
     return provisioned, harness_configs, make_settings
-
-
-def _attached_run_status(process: HostProcess, writes: HostLocalWrites) -> AttachedRunStatusReader:
-    return AttachedRunStatusReader(
-        writes,
-        AgyProviderStatus(home_dir=process.user_home, environ=process.environ),
-    )

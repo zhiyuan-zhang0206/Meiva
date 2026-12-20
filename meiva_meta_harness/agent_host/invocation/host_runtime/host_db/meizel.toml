@@ -1,6 +1,7 @@
-exports = ["__init__.py", "agent_numbers.py", "attention.py", "mcp_subscriptions.py", "migrate.py", "oauth_store.py", "subscription_balances.py", "usage_balances.py"]
+exports = ["__init__.py", "agent_numbers.py", "attention.py", "bridge_contracts.py", "bridge_identity.py", "mcp_subscriptions.py", "migrate.py", "oauth_store.py", "subscription_balances.py", "usage_balances.py"]
 
 [uses]
 "__init__.py" = ["attention.py", "migrate.py", "usage_balances.py"]
 "attention.py" = ["migrate.py", "usage_balances.py"]
-"tests" = ["__init__.py", "agent_numbers.py", "mcp_subscriptions.py"]
+"bridge_identity.py" = ["bridge_contracts.py", "migrate.py"]
+"tests" = ["__init__.py", "agent_numbers.py", "bridge_contracts.py", "bridge_identity.py", "mcp_subscriptions.py", "oauth_store.py"]

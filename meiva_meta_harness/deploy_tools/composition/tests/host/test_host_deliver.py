@@ -16,7 +16,6 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.harness.values import AttachedRunStatus
 from base.api_contracts.host.agent_roster import AgentDirectoryQuery, RosterAgent
 from base.host.boundary.untyped import object_of
 from base.native_process.loaded_commit import LoadedCommit
@@ -78,10 +77,6 @@ from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 _OBJ = TypeAdapter(dict[str, object])
 _TOKEN = "cluster-bearer-token-host-deliver-0123456789"  # noqa: S105
-
-
-async def _unavailable_status(_cascade: str) -> AttachedRunStatus:
-    return "unavailable"
 
 
 class _WakeRecorder:
@@ -571,7 +566,7 @@ async def test_bridge_delivers_from_an_ordinary_identity_to_a_peer(tmp_path: Pat
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
         delivery=RecordedTurns(),
         projection=ProjectionReader(writes, now=lambda: now),
-        attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
+        attached_run_status=AttachedRunStatusReader(writes, lambda _agent: None),
         peer_directory=RecordedDirectory(
             (
                 RosterAgent(
@@ -644,7 +639,7 @@ async def test_bridge_reads_current_configured_ordinary_labels(tmp_path: Path) -
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
         delivery=RecordedTurns(),
         projection=ProjectionReader(writes, now=lambda: now),
-        attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
+        attached_run_status=AttachedRunStatusReader(writes, lambda _agent: None),
         configured_agents=(cfg,),
     )
     mini_page = await mini_bridge.capabilities.list_agents(
@@ -697,7 +692,7 @@ async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Pat
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
         delivery=RecordedTurns(),
         projection=ProjectionReader(writes, now=lambda: now),
-        attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
+        attached_run_status=AttachedRunStatusReader(writes, lambda _agent: None),
     )
     caller_uuid = str(AGENT)
     assert await bridge.caller_exists(caller_uuid)

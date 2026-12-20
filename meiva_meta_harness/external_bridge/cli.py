@@ -12,6 +12,8 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, ConfigDict
 
+from base.api_contracts.agent_contract import Harness
+from base.api_contracts.external_bridge.wire import BridgeBinding
 from base.host.env.process_lifecycle import SERVICE_UNIT_LIFECYCLE
 from base.host.env.processes import BASE_OS_KEYS
 from base.host.system.launchd import render_unit_plist, write_launchd_plist
@@ -23,8 +25,11 @@ from base.lm.harness.antigravity.rpc import (
     wait_for_antigravity_server,
 )
 from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
-from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender
-from meiva_meta_harness.external_bridge.core.mcp_client import McpStreamableClient
+from meiva_meta_harness.external_bridge.core.antigravity_record import AntigravityRecord
+from meiva_meta_harness.external_bridge.core.antigravity_session import AntigravitySession
+from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender, sender_lock
+from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient
+from meiva_meta_harness.external_bridge.core.state import open_state
 
 _log = logging.getLogger(__name__)
 _LABEL_SUFFIX = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -35,17 +40,18 @@ class BridgeCliContext:
     environ: Mapping[str, str]
     home_dir: Path
     python_executable: Path
+    darwin: bool
 
 
 class _ParsedBridgeArgs(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    mcp_url: str
-    token_file: Path | None = None
-    token: str | None = None
+    bridge_url: str
+    token_file: Path
     agent_uuid: str
     ls_address: str | None = None
     binding_id: str
+    generation: int
     pairing_file: Path
     session_id: str
     transcript_path: Path | None = None
@@ -57,20 +63,17 @@ class _ParsedBridgeArgs(BaseModel):
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m meiva_meta_harness.external_bridge",
-        description="Standalone client bridge connecting an external coding runtime to Meiva MCP.",
+        description="Connect one selected Antigravity session to its Meiva Host.",
     )
     _ = parser.add_argument(
-        "--mcp-url", required=True, help="Meiva External MCP /mcp endpoint URL."
+        "--bridge-url", required=True, help="Meiva Host /bridge/v1 endpoint URL."
     )
     _ = parser.add_argument(
-        "--token-file", type=Path, help="File containing the Meiva bearer token."
+        "--token-file", type=Path, required=True, help="File containing the isolated daemon bearer."
     )
-    _ = parser.add_argument("--token", help="Literal Meiva bearer token (prefer --token-file).")
     _ = parser.add_argument("--agent-uuid", required=True)
     _ = parser.add_argument(
         "--session-id",
-        "--conversation-id",
-        dest="session_id",
         required=True,
         help="Local runtime conversation/session identifier.",
     )
@@ -83,6 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
     _ = parser.add_argument(
         "--binding-id", required=True, help="Current binding ID for an ordinary attached home."
     )
+    _ = parser.add_argument("--generation", type=int, required=True)
     _ = parser.add_argument("--pairing-file", type=Path, required=True)
     _ = parser.add_argument(
         "--install-launchd",
@@ -99,22 +103,15 @@ def _resolve_transcript_path(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> 
     return transcript_paths(args.session_id, home=ctx.home_dir)[0]
 
 
-def make_token_provider(token_file: Path | None, token: str | None) -> Callable[[], str]:
-    if token_file is not None:
+def make_token_provider(token_file: Path) -> Callable[[], str]:
+    def read() -> str:
+        token = token_file.read_text(encoding="utf-8").strip()
+        if not token:
+            raise ValueError("Daemon bearer file is empty")
+        return token
 
-        def _from_file() -> str:
-            token = token_file.read_text(encoding="utf-8").strip()
-            if not token:
-                raise ValueError(f"Bearer token file {token_file} is empty")
-            return token
-
-        _ = _from_file()
-        return _from_file
-
-    literal = (token or "").strip()
-    if literal:
-        return lambda: literal
-    raise ValueError("One of --token-file or --token is required")
+    _ = read()
+    return read
 
 
 def _discover_cascade(cascade: str, home: Path) -> AntigravityServer:
@@ -146,47 +143,45 @@ async def _app_server(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> Antigra
     return server
 
 
-@dataclass(slots=True)
-class _CascadeConnection:
-    cascade: str
-    http: httpx.AsyncClient
-    server: AntigravityServer
-
-    async def send(self, text: str, key: str) -> object:
-        port = HttpAgyConversationPort(server=self.server, http_client=self.http, timeout_s=8)
-        return await port.send_user_message(self.cascade, text, client_message_id=key)
+def _binding(args: _ParsedBridgeArgs) -> BridgeBinding:
+    return BridgeBinding(
+        agent_uuid=UUID(args.agent_uuid),
+        binding_id=args.binding_id,
+        generation=args.generation,
+        provider=Harness.ANTIGRAVITY.value,
+        native_session_id=args.session_id,
+    )
 
 
 async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
+    binding = _binding(args)
     record = _resolve_transcript_path(args, ctx).resolve(strict=True)
     if record.name != "transcript_full.jsonl" or record.parents[2].name != args.session_id:
         raise ValueError("The full record must belong to the selected Cascade")
     pairing = args.pairing_file.read_text(encoding="utf-8").strip()
     if not pairing:
         raise ValueError("Pairing capability file is empty")
+    args.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    state_path = args.state_dir / f"{binding.binding_id}.{binding.generation}.db"
+    with sender_lock(record.with_name(".meiva-attached-sender.lock")):
+        state = open_state(state_path, binding, darwin=ctx.darwin)
+        async with httpx.AsyncClient(trust_env=False) as http:
+            bridge = BridgeClient(
+                args.bridge_url, binding, make_token_provider(args.token_file), pairing, http
+            )
 
-    async with httpx.AsyncClient(trust_env=False) as http:
-        server = await wait_for_antigravity_server(lambda: _app_server(args, ctx))
-        delivery = _CascadeConnection(args.session_id, http, server)
-        mcp = McpStreamableClient(
-            args.mcp_url,
-            make_token_provider(args.token_file, args.token),
-            http,
-            agent_uuid=args.agent_uuid,
-            binding_id=args.binding_id,
-            cascade_id=args.session_id,
-            client_pairing=pairing,
-        )
-        await AttachedSender(
-            mcp,
-            record.with_name(".meiva-attached-sender.lock"),
-            delivery.send,
-        ).run()
+            async def connect() -> AntigravityServer:
+                return await _app_server(args, ctx)
+
+            server = await wait_for_antigravity_server(connect)
+            session = AntigravitySession(args.session_id, http, connect, server=server)
+            await AttachedSender(
+                bridge, state, AntigravityRecord(record), session.send, session.observe
+            ).run()
 
 
 def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext, suffix: str) -> Path:
-    if args.token_file is None or args.token is not None:
-        raise ValueError("--install-launchd requires a bearer token file")
+    binding = _binding(args)
     if args.ls_address is not None or args.csrf_token is not None:
         raise ValueError("The installed LaunchAgent uses automatic endpoint discovery")
     if _LABEL_SUFFIX.fullmatch(suffix) is None or ".." in suffix:
@@ -202,14 +197,16 @@ def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext, suffix: str
         "utf8",
         "-m",
         "meiva_meta_harness.external_bridge",
-        "--mcp-url",
-        args.mcp_url,
+        "--bridge-url",
+        args.bridge_url,
         "--token-file",
         str(args.token_file.resolve()),
         "--agent-uuid",
-        str(UUID(args.agent_uuid)),
+        str(binding.agent_uuid),
         "--binding-id",
-        args.binding_id,
+        binding.binding_id,
+        "--generation",
+        str(binding.generation),
         "--pairing-file",
         str(args.pairing_file.resolve()),
         "--session-id",

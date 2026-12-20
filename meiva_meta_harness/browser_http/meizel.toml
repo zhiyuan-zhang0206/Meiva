@@ -1,6 +1,7 @@
-exports = ["external_mcp", "app.py", "chat_view.py", "contracts", "live_chat.py", "notification_wire.py", "notifications.py", "schedules.py", "server.py", "session.py", "status.py", "web_proxy.py"]
+exports = ["bridge", "external_mcp", "app.py", "chat_view.py", "contracts", "live_chat.py", "notification_wire.py", "notifications.py", "schedules.py", "server.py", "session.py", "status.py", "web_proxy.py"]
 
 [uses]
+"bridge" = ["external_mcp"]
 "external_mcp" = ["contracts"]
 "app.py" = ["chat_view.py", "contracts", "live_chat.py", "notifications.py", "schedules.py", "session.py", "status.py", "web_proxy.py"]
 "chat_view.py" = ["contracts", "session.py"]

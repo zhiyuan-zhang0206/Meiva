@@ -7,4 +7,4 @@ exports = ["cli.py", "core"]
 "tests/test_relaunch.py" = ["cli.py"]
 
 [roots]
-"__main__.py" = { kinds = ["argv", "environ", "home", "pid"], why = "standalone sender captures user configuration, user home and the toolchain interpreter for LaunchAgent installation" }
+"__main__.py" = { kinds = ["argv", "environ", "home", "pid", "platform"], why = "standalone sender captures user configuration, user home and the toolchain interpreter for LaunchAgent installation" }

@@ -1,3 +1,5 @@
+"""OAuth discovery and model transport for Cloud Personal Agents."""
+
 from __future__ import annotations
 
 import asyncio
@@ -6,31 +8,21 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from typing import Final
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 
-from base.api_contracts.external_bridge.wire import INBOX_HINT, PAIRING_HEADER
+from base.api_contracts.external_bridge.wire import INBOX_HINT
 from base.api_contracts.host.caller_identity import CALLER_IDENTITY_RECOVERY
 from base.api_contracts.host.self_capability import canonical_agent_uuid
-from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.untyped import object_of
 from meiva_meta_harness.browser_http.contracts.routes import MCP
 
 from .auth import McpAuthService
-from .client_inbox import ClientInbox, ClientScope, client_stream_key
+from .principals import CloudMcpPrincipal, GatewayMcpPrincipal
 from .protocol import McpService
+from .streamable import McpSessions, rpc_response, session_headers
 from .webhooks import EventHub
 
 _SSE_KEEPALIVE_S: Final[float] = 15.0
 _HINT_FRAME = "data: " + json.dumps({"event_type": INBOX_HINT}) + "\n\n"
-
-
-def _session_headers(session_id: str | None) -> dict[str, str]:
-    if not session_id:
-        return {}
-    return {
-        "Mcp-Session-Id": session_id,
-        "Access-Control-Expose-Headers": "Mcp-Session-Id",
-    }
 
 
 def _sse_stream_response(
@@ -39,75 +31,33 @@ def _sse_stream_response(
     *,
     resolved_uuid: str,
     session_id: str | None,
-    current: Callable[[], Awaitable[bool]] | None = None,
+    current: Callable[[], Awaitable[bool]],
 ) -> StreamingResponse:
-    headers = {
-        "Cache-Control": "no-cache",
-        "X-Accel-Buffering": "no",
-        **_session_headers(session_id),
-    }
-
     async def event_generator() -> AsyncGenerator[str]:
         queue = hub.subscribe_stream(resolved_uuid)
         try:
-            if current is not None and not await current():
-                return
             yield _HINT_FRAME
             while not await request.is_disconnected():
                 try:
                     await asyncio.wait_for(queue.get(), timeout=_SSE_KEEPALIVE_S)
+                    frame = _HINT_FRAME
                 except TimeoutError:
-                    if current is not None and not await current():
-                        return
-                    yield ": keepalive\n\n"
-                    continue
-                if current is not None and not await current():
+                    frame = ": keepalive\n\n"
+                if not await current():
                     return
-                yield _HINT_FRAME
+                yield frame
         finally:
             hub.unsubscribe_stream(resolved_uuid, queue)
 
     return StreamingResponse(
         event_generator(),
         media_type="text/event-stream",
-        headers=headers,
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            **session_headers(session_id),
+        },
     )
-
-
-async def _client_stream(
-    request: Request,
-    hub: EventHub,
-    inbox: ClientInbox | None,
-    *,
-    resolved_uuid: str,
-    binding_id: str | None,
-    session_id: str | None,
-) -> Response | None:
-    pairing = request.headers.get(PAIRING_HEADER)
-    if binding_id is not None or pairing is not None:
-        if inbox is None or not binding_id or not pairing:
-            raise HTTPException(403, "Client binding unavailable")
-        scope = ClientScope(resolved_uuid, binding_id, pairing)
-
-        async def current() -> bool:
-            try:
-                await inbox.check(scope)
-            except (PermissionError, RuntimeError, ValueError):
-                return False
-            return True
-
-        if not await current():
-            raise HTTPException(403, "Client binding unavailable")
-        return _sse_stream_response(
-            request,
-            hub,
-            resolved_uuid=client_stream_key(scope.agent_uuid, scope.binding_id),
-            session_id=session_id,
-            current=current,
-        )
-    if inbox is not None and await inbox.selected(resolved_uuid):
-        raise HTTPException(403, "The client inbox requires its current binding")
-    return None
 
 
 def create_external_mcp_router(
@@ -118,9 +68,10 @@ def create_external_mcp_router(
     if service.hub is None:
         service.hub = hub
     router = APIRouter()
-    router.include_router(auth.build_router())
+    router.include_router(auth.build_router(service.backend.has_mcp_inbox))
+    sessions = McpSessions(auth.config.mint_secret)
 
-    def _require_auth(request: Request) -> str:
+    def require_auth(request: Request) -> CloudMcpPrincipal | GatewayMcpPrincipal:
         raw = auth.verify_bearer(request.headers.get("authorization"))
         if raw is None:
             raise HTTPException(
@@ -128,9 +79,11 @@ def create_external_mcp_router(
                 "Unauthorized MCP client",
                 headers=auth.unauthorized_headers(request),
             )
-        if raw == "local-user":
-            return "gateway_token"
-        return raw if raw.startswith("oauth:") else f"oauth:{raw}"
+        if isinstance(raw, GatewayMcpPrincipal):
+            return raw
+        if raw.agent_uuid is None:
+            raise HTTPException(403, "OAuth client has no provisioned Agent")
+        return CloudMcpPrincipal(raw.client_id, raw.agent_uuid, raw.wakeability)
 
     @router.options(MCP, status_code=204)
     async def mcp_options() -> Response:
@@ -141,8 +94,7 @@ def create_external_mcp_router(
                 "Access-Control-Allow-Origin": "*",
                 "Access-Control-Allow-Methods": "POST, GET, DELETE, OPTIONS",
                 "Access-Control-Allow-Headers": (
-                    "Authorization, Content-Type, Accept, Mcp-Session-Id, "
-                    f"X-Meiva-Agent-UUID, {PAIRING_HEADER}"
+                    "Authorization, Content-Type, Accept, Mcp-Session-Id, X-Meiva-Agent-UUID"
                 ),
                 "Access-Control-Expose-Headers": "Mcp-Session-Id",
             },
@@ -150,83 +102,48 @@ def create_external_mcp_router(
 
     @router.post(MCP)
     async def mcp_rpc(request: Request) -> Response:
-        principal = _require_auth(request)
-        session_id = request.headers.get("mcp-session-id")
-        caller_header = request.headers.get("x-meiva-agent-uuid")
-        raw = await request.body()
-        try:
-            parsed = object_of(json.loads, raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            return JSONResponse(
-                {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(exc)}},
-                status_code=400,
-            )
-        if not is_object_dict(parsed):
-            return JSONResponse(
-                {
-                    "jsonrpc": "2.0",
-                    "id": None,
-                    "error": {"code": -32600, "message": "Expected JSON-RPC object"},
-                },
-                status_code=400,
-            )
-        if parsed.get("method") == "initialize":
-            session_id = session_id or auth.config.mint_secret()
-        reply = await service.handle_jsonrpc(
-            parsed,
-            principal=principal,
-            caller_header=caller_header,
-            client_pairing=request.headers.get(PAIRING_HEADER),
-        )
-        headers = _session_headers(session_id)
-        if reply is None:
-            return Response(status_code=202, headers=headers)
-        return JSONResponse(reply, headers=headers)
+        principal = require_auth(request)
+        if principal.agent_uuid is not None and not await service.backend.has_mcp_inbox(
+            principal.agent_uuid
+        ):
+            raise HTTPException(403, "The provisioned Cloud Personal Agent is unavailable")
+        return await rpc_response(request, service, sessions, principal)
 
     @router.get(MCP)
     async def mcp_stream(
         request: Request,
         agent_uuid: str | None = Query(None),
-        binding_id: str | None = Query(None),
     ) -> Response:
-        _ = _require_auth(request)
-        session_id = request.headers.get("mcp-session-id")
+        principal = require_auth(request)
+        session_id = sessions.current(request, (principal.client_id, principal.agent_uuid))
         caller = request.headers.get("x-meiva-agent-uuid")
-        if caller is None and agent_uuid is None:
-            raise HTTPException(400, "Provide agent_uuid or X-Meiva-Agent-UUID.")
         try:
-            resolved_uuid = canonical_agent_uuid(caller if caller is not None else agent_uuid or "")
-            query_uuid = None if agent_uuid is None else canonical_agent_uuid(agent_uuid)
+            given = [canonical_agent_uuid(arg) for arg in (agent_uuid, caller) if arg is not None]
         except ValueError as exc:
-            raise HTTPException(400, "Invalid agent UUID.") from exc
-        if query_uuid is not None and resolved_uuid != query_uuid:
-            raise HTTPException(403, "X-Meiva-Agent-UUID disagrees with agent_uuid")
-        scoped = await _client_stream(
-            request,
-            hub,
-            service.client_inbox,
-            resolved_uuid=resolved_uuid,
-            binding_id=binding_id,
-            session_id=session_id,
-        )
-        if scoped is not None:
-            return scoped
+            raise HTTPException(400, "Invalid agent UUID") from exc
+        resolved_uuid = principal.agent_uuid or (given[0] if given else None)
+        if resolved_uuid is None:
+            raise HTTPException(400, "Provide agent_uuid or X-Meiva-Agent-UUID")
+        if any(arg != resolved_uuid for arg in given):
+            raise HTTPException(403, "The requested Agent disagrees with the MCP identity")
         if not await service.backend.has_mcp_inbox(resolved_uuid):
             raise HTTPException(403, f"Unknown agent UUID. {CALLER_IDENTITY_RECOVERY}")
+
+        async def current() -> bool:
+            try:
+                fresh = require_auth(request)
+                _ = sessions.current(request, (fresh.client_id, fresh.agent_uuid))
+            except HTTPException:
+                return False
+            return fresh == principal and await service.backend.has_mcp_inbox(resolved_uuid)
+
         return _sse_stream_response(
-            request,
-            hub,
-            resolved_uuid=resolved_uuid,
-            session_id=session_id,
+            request, hub, resolved_uuid=resolved_uuid, session_id=session_id, current=current
         )
 
     @router.delete(MCP, status_code=204)
     async def mcp_close(request: Request) -> Response:
-        _ = _require_auth(request)
-        session_id = request.headers.get("mcp-session-id")
-        return Response(
-            status_code=204,
-            headers=_session_headers(session_id),
-        )
+        principal = require_auth(request)
+        return sessions.close(request, (principal.client_id, principal.agent_uuid))
 
     return router

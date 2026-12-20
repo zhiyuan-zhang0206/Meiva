@@ -1,4 +1,5 @@
-exports = ["attached_sender.py", "mcp_client.py"]
+exports = ["antigravity_record.py", "antigravity_session.py", "attached_sender.py", "bridge_client.py", "state.py"]
 
 [uses]
-"attached_sender.py" = ["mcp_client.py"]
+"antigravity_record.py" = ["state.py"]
+"attached_sender.py" = ["antigravity_record.py", "bridge_client.py", "state.py"]

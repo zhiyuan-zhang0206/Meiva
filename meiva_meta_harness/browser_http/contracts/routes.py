@@ -7,6 +7,13 @@
 
 from __future__ import annotations
 
+from base.api_contracts.external_bridge.wire import (
+    BRIDGE_ACK,
+    BRIDGE_EVENTS,
+    BRIDGE_HINTS,
+    BRIDGE_PULL,
+)
+
 API = "/api"
 
 AUTH_LOGIN = f"{API}/auth/login"
@@ -58,6 +65,10 @@ OAUTH_REGISTER = "/oauth/register"
 OAUTH_AUTHORIZE = "/oauth/authorize"
 OAUTH_EXCHANGE = "/oauth/token"
 MCP = "/mcp"
+MCP_LOCAL = f"{MCP}/local"
+BRIDGE_ADMIN_CLIENTS = "/bridge/admin/clients"
+BRIDGE_ADMIN_GRANTS = "/bridge/admin/grants"
+BRIDGE_ADMIN_REVOKE = "/bridge/admin/revoke"
 OAUTH_SCOPED_RESOURCE = OAUTH_RESOURCE + "/{resource_path:path}"
 
 WEB_PROXY = "/{path:path}"
@@ -109,6 +120,15 @@ BROWSER_ROUTES = (
     ("POST", MCP),
     ("GET", MCP),
     ("DELETE", MCP),
+    ("POST", MCP_LOCAL),
+    ("DELETE", MCP_LOCAL),
+    ("POST", BRIDGE_ADMIN_CLIENTS),
+    ("POST", BRIDGE_ADMIN_GRANTS),
+    ("POST", BRIDGE_ADMIN_REVOKE),
+    ("POST", BRIDGE_PULL),
+    ("POST", BRIDGE_ACK),
+    ("POST", BRIDGE_EVENTS),
+    ("GET", BRIDGE_HINTS),
     ("GET", OAUTH_RESOURCE),
     ("GET", OAUTH_SCOPED_RESOURCE),
     ("GET", OAUTH_SERVER),

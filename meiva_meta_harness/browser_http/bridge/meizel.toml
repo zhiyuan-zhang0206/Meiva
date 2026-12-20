@@ -1,0 +1,7 @@
+exports = ["protocol.py", "router.py"]
+
+[uses]
+"router.py" = ["protocol.py"]
+
+[purity]
+"protocol.py" = "strict"

@@ -12,14 +12,13 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.host.self_capability import InboxMessageEvent, InboxMessageEventTarget
 from base.host.boundary.json_values import is_object_dict
-from meiva_meta_harness.browser_http.external_mcp import sign_webhook_payload
+from meiva_meta_harness.browser_http.external_mcp import Wakeability, sign_webhook_payload
 from meiva_meta_harness.browser_http.external_mcp._validation import McpEventParams
 
 from ._fakes import (
     OBJ,
     ROWS,
     TEST_TOKEN,
-    call_tool,
     fixture_agent_uuid,
     init_session,
     make_unit_app,
@@ -138,15 +137,46 @@ async def test_mcp_events_instructions_require_a_provisioned_caller() -> None:
     assert "register_agent is unavailable" in instructions
 
 
-async def test_mcp_events_rejects_invalid_secret_ttl_and_agent_unit() -> None:
-    app, _now_box, _backend = make_unit_app()
-    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+async def test_only_wakeable_oauth_clients_can_request_callback_verification() -> None:
+    verified: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        verified.append(str(request.url))
+        body = OBJ.validate_json(request.content)
+        return httpx.Response(200, json={"challenge": body["challenge"]})
+
+    app, _, backend = make_unit_app(webhook_transport=httpx.MockTransport(handler))
+    agent = str((await backend.register_agent("Cloud Personal"))["uuid"])
+    params: dict[str, object] = {
+        "name": "inbox.message_received",
+        "arguments": {"agent_uuid": agent},
+        "delivery": {
+            "mode": "webhook",
+            "url": "https://hooks.example.com/cb",
+            "secret": _whsec(),
+        },
+    }
     async with httpx.AsyncClient(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
-        session_hdrs = await init_session(client, hdrs)
-        claimed = await call_tool(client, 10, "register_agent", {"label": "Agent 1"}, session_hdrs)
-        agent_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
+        headers = backend.oauth_headers(agent, Wakeability.PULL_ONLY)
+        result = await _rpc(client, 1, "events/subscribe", params, headers)
+        assert "wakeable OAuth client" in str(OBJ.validate_python(result["error"])["message"])
+        assert verified == [] and backend.subs == []
+        headers = backend.oauth_headers(agent, Wakeability.WAKEABLE)
+        result = await _rpc(client, 2, "events/subscribe", params, headers)
+        assert "id" in OBJ.validate_python(result["result"])
+    assert verified == ["https://hooks.example.com/cb"]
+    assert len(backend.subs) == 1
+
+
+async def test_mcp_events_rejects_invalid_secret_ttl_and_agent_unit() -> None:
+    app, _now_box, backend = make_unit_app()
+    async with httpx.AsyncClient(
+        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        agent_uuid = str((await backend.register_agent("Agent 1"))["uuid"])
+        session_hdrs = await init_session(client, backend.oauth_headers(agent_uuid))
         for bad_secret in (
             "not-whsec",
             "whsec_***",
@@ -216,13 +246,11 @@ async def test_mcp_events_ttl_cache_and_unsubscribe_unit() -> None:
         return httpx.Response(200, json={"challenge": body["challenge"]})
 
     app, now_box, backend = make_unit_app(webhook_transport=httpx.MockTransport(handler))
-    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
     async with httpx.AsyncClient(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
-        session_hdrs = await init_session(client, hdrs)
-        claimed = await call_tool(client, 10, "register_agent", {"label": "Agent 1"}, session_hdrs)
-        u1 = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
+        u1 = str((await backend.register_agent("Agent 1"))["uuid"])
+        session_hdrs = await init_session(client, backend.oauth_headers(u1))
 
         min_ttl_resp = await _rpc(
             client,
@@ -323,14 +351,12 @@ async def test_mcp_events_verification_failure_codes_unit() -> None:
             return httpx.Response(503)
         raise httpx.ReadTimeout("timed out")
 
-    app, _now, _backend = make_unit_app(webhook_transport=httpx.MockTransport(handler))
-    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
+    app, _now, backend = make_unit_app(webhook_transport=httpx.MockTransport(handler))
     async with httpx.AsyncClient(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
-        session_hdrs = await init_session(client, hdrs)
-        claimed = await call_tool(client, 1, "register_agent", {"label": "Fail"}, session_hdrs)
-        agent_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
+        agent_uuid = str((await backend.register_agent("Fail"))["uuid"])
+        session_hdrs = await init_session(client, backend.oauth_headers(agent_uuid))
         for next_mode, expected_reason in (
             ("mismatch", "challenge_failed"),
             ("http_error", "http_error"),
@@ -370,19 +396,19 @@ async def test_mcp_events_rotation_truncation_expiry_and_retry_unit() -> None:
         return httpx.Response(code)
 
     app, now_box, backend = make_unit_app(webhook_transport=httpx.MockTransport(handler))
-    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
     old_secret = _whsec(32, 0x41)
     new_secret = _whsec(32, 0x42)
 
     async with httpx.AsyncClient(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
-        listed = await _rpc(client, 99, "events/list", {}, hdrs)
+        listed = await _rpc(
+            client, 99, "events/list", {}, {"Authorization": f"Bearer {TEST_TOKEN}"}
+        )
         event = ROWS.validate_python(OBJ.validate_python(listed["result"])["events"])[0]
         payload_schema = OBJ.validate_python(event["payloadSchema"])
-        session_hdrs = await init_session(client, hdrs)
-        claimed = await call_tool(client, 1, "register_agent", {"label": "Rot"}, session_hdrs)
-        agent_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
+        agent_uuid = str((await backend.register_agent("Rot"))["uuid"])
+        session_hdrs = await init_session(client, backend.oauth_headers(agent_uuid))
 
         _ = await _rpc(
             client,
@@ -480,13 +506,11 @@ async def test_webhook_inbox_payload_carries_delivery() -> None:
         return httpx.Response(200)
 
     app, _now_box, backend = make_unit_app(webhook_transport=httpx.MockTransport(handler))
-    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
     async with httpx.AsyncClient(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
-        session_hdrs = await init_session(client, hdrs)
-        claimed = await call_tool(client, 1, "register_agent", {"label": "Web"}, session_hdrs)
-        agent_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
+        agent_uuid = str((await backend.register_agent("Web"))["uuid"])
+        session_hdrs = await init_session(client, backend.oauth_headers(agent_uuid))
         _ = await _rpc(
             client,
             2,
@@ -544,18 +568,16 @@ async def test_mcp_events_fake_ip_ergonomics_and_sanitized_logs_unit(
         return httpx.Response(202)
 
     caplog.set_level(logging.WARNING)
-    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
 
-    app_default, _now, _backend = make_unit_app(
+    app_default, _now, backend = make_unit_app(
         webhook_transport=httpx.MockTransport(handler),
         resolve_host=lambda _h: ("198.18.0.48",),
     )
     async with httpx.AsyncClient(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app_default)
     ) as client:
-        session_hdrs = await init_session(client, hdrs)
-        claimed = await call_tool(client, 1, "register_agent", {"label": "Dot"}, session_hdrs)
-        agent_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
+        agent_uuid = str((await backend.register_agent("Dot"))["uuid"])
+        session_hdrs = await init_session(client, backend.oauth_headers(agent_uuid))
         rejected = await _rpc(
             client,
             2,
@@ -583,9 +605,8 @@ async def test_mcp_events_fake_ip_ergonomics_and_sanitized_logs_unit(
     async with httpx.AsyncClient(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app_optin)
     ) as client:
-        session_hdrs = await init_session(client, hdrs)
-        claimed = await call_tool(client, 1, "register_agent", {"label": "Dot2"}, session_hdrs)
-        agent_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
+        agent_uuid = str((await backend2.register_agent("Dot2"))["uuid"])
+        session_hdrs = await init_session(client, backend2.oauth_headers(agent_uuid))
         sub = await _rpc(
             client,
             3,

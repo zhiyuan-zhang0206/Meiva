@@ -137,10 +137,6 @@ async def _no_attached_status(_agent: UUID, _authorize: object) -> AttachedRunSt
     return None
 
 
-async def _unavailable_cascade(_cascade: str) -> AttachedRunStatus:
-    return "unavailable"
-
-
 def _sdk_bridge(node: PeerNodeFixture, aliases: LegacyAgentAliases) -> HostExternalMcpBridge:
     db = ensure_host_db(node.home / "state")
     return HostExternalMcpBridge(
@@ -157,7 +153,7 @@ def _sdk_bridge(node: PeerNodeFixture, aliases: LegacyAgentAliases) -> HostExter
         aliases=aliases,
         delivery=node.turns,
         projection=ProjectionReader(node.writes, now=lambda: node.now_box[0]),
-        attached_run_status=AttachedRunStatusReader(node.writes, _unavailable_cascade),
+        attached_run_status=AttachedRunStatusReader(node.writes, lambda _agent: None),
         birth_service=node.birth,
         agent_calls=node.calls,
     )

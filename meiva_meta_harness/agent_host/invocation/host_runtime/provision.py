@@ -7,12 +7,11 @@ from sqlite3 import Connection
 from typing import Literal
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
 from meiva_meta_harness.agent_host.invocation.external.harness_process import HarnessProcessRecord
 from meiva_meta_harness.agent_host.invocation.harness_process_store import read_harness_process
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
-    read_client_binding,
+    bridge_home,
     record_free_home,
 )
 from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import (
@@ -152,9 +151,9 @@ def _selected_client(
         if conn is None or not record_free_home(conn):
             raise ResumeEvidenceError("The record-free client requires a staged ordinary home")
         return "record_free"
-    if conn is not None and (read_client_binding(conn) is not None or record_free_home(conn)):
-        if entry.harness is not Harness.ANTIGRAVITY or record_free_home(conn):
-            raise ResumeEvidenceError("Attached session requires an active Antigravity home")
+    if conn is not None and record_free_home(conn):
+        raise ResumeEvidenceError("The record-free home requires a record-free Agent")
+    if conn is not None and bridge_home(conn):
         return "attached"
     return None
 

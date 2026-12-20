@@ -40,15 +40,21 @@ async def admit_mcp_caller(
     def external(caller: str | None) -> ExternalCaller:
         return ExternalCaller(
             caller,
-            client_principal=context.principal,
-            client_pairing=context.client_pairing,
-            client_inbox=context.client_inbox,
+            cloud_client_id=(
+                context.cloud_principal.client_id if context.cloud_principal is not None else None
+            ),
+            local_client_id=(
+                context.local_principal.client_id if context.local_principal is not None else None
+            ),
         )
 
     if rule == "none":
         return external(None)
     if rule == "optional" and "caller" not in query.model_fields_set:
-        return external(None)
+        principal = context.local_principal or context.cloud_principal
+        if principal is None:
+            return external(None)
+        return external(await context.require_caller(principal.agent_uuid))
     raw = getattr(query, "caller", None)
     if not isinstance(raw, str):
         raise TypeError(

@@ -11,6 +11,7 @@ exports = ["agent_host", "browser_http", "cli", "cluster", "deploy_tools", "deri
 "desktop" = ["cluster", "host"]
 "domain" = ["cluster", "storage"]
 "entrypoints" = ["desktop"]
+"external_bridge" = ["storage"]
 "fleet" = ["agent_host", "browser_http", "cluster", "domain", "host", "host_deploy"]
 "host_deploy" = ["host", "storage"]
 "operations" = ["cluster", "host", "pty_sessions"]

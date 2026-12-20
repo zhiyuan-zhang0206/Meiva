@@ -5,6 +5,7 @@ import os
 import sys
 from pathlib import Path
 
+from base.native_process.os_platform import Platform
 from base.paths.home import user_home
 from meiva_meta_harness.external_bridge.cli import BridgeCliContext, run_cli
 
@@ -14,10 +15,12 @@ def main() -> int:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
     )
+    platform = Platform.current()
     ctx = BridgeCliContext(
         environ=dict(os.environ),
         home_dir=user_home(),
-        python_executable=Path(sys.executable),
+        python_executable=Path(platform.executable),
+        darwin=platform.system == "darwin",
     )
     return run_cli(sys.argv[1:], ctx=ctx)
 

@@ -1,31 +1,21 @@
-"""A backwards Chat window over the ordinary ledger and the selected full record."""
+"""A backwards Chat window over the ordinary ledger and durable Bridge projections."""
 
 import asyncio
-import logging
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from hashlib import sha256
-from pathlib import Path
+from itertools import groupby
 from sqlite3 import Connection
 from uuid import UUID
 
 from base.api_contracts.conversation.live_cursor import AttachedCursor
-from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeProjection
 from base.host.boundary.untyped import object_sequence
-from base.lm.harness.session.transcript.record_file import UnreadRows
 from meiva_meta_harness.agent_host.history.page_assembly import PageAssembly
-from meiva_meta_harness.agent_host.history.transcript_timeline.items import (
-    ReplyPolicy,
-    format_tool_use,
-)
-from meiva_meta_harness.agent_host.history.transcript_timeline.record.harness import record_file
-from meiva_meta_harness.agent_host.history.transcript_timeline.record.read import read_window
 from meiva_meta_harness.agent_host.invocation.host_local import (
-    ClientBinding,
     HostLocalWrites,
     HostScopeCheck,
-    read_client_binding,
+    bridge_home,
     record_free_home,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import (
@@ -36,12 +26,14 @@ from meiva_meta_harness.domain.inbox.sqlite_store import (
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import publication_by_id
 from meiva_meta_harness.domain.to_user.delivery.timeline_row import latest_timeline_seq
 
+from ..bridge_daemon.projection import (
+    read_projected_status,
+    read_projection_epoch,
+    read_projection_high_watermark,
+    read_projection_page,
+)
 from ..timeline_turn import input_metadata_fields
-
-type ReadRunStatus = Callable[[UUID, str], Awaitable[AttachedRunStatus]]
-
-_log = logging.getLogger(__name__)
-_POLICY = ReplyPolicy(explicit_visibility=False, delivery_mode=None)
+from .attached_status import ActiveBridgeBinding
 
 
 class AttachedCursorStaleError(ValueError):
@@ -60,16 +52,6 @@ def _stamp(value: str | None) -> datetime | None:
         return None
     ts = datetime.fromisoformat(value)
     return ts.astimezone(UTC) if ts.utcoffset() is not None else None
-
-
-def _signature(path: Path, upper: int) -> str:
-    stat = path.stat()
-    if stat.st_size < upper:
-        raise AttachedCursorStaleError("Selected record was truncated")
-    with path.open("rb") as stream:
-        _ = stream.seek(max(0, upper - 128))
-        anchor = stream.read(min(upper, 128))
-    return sha256(f"{stat.st_dev}:{stat.st_ino}:".encode() + anchor).hexdigest()[:32]
 
 
 def _inbox_group(conn: Connection, fact: HostInboundFact, user: str, *, seq: int) -> Group:
@@ -128,55 +110,76 @@ def _publication_group(conn: Connection, publication_id: int, *, seq: int) -> Gr
     return Group((entry,), pub.created_at, seq - 1)
 
 
-def _native_group(binding: ClientBinding, before: int) -> Group:
-    window = read_window(
-        record_file("antigravity", binding.record_path),
-        harness="antigravity",
-        limit=1,
-        before=before,
-        native_session=True,
-        policy=_POLICY,
-        render_tool=format_tool_use,
-        load_sent=lambda _date, _wanted: {},
-        unread=UnreadRows(),
-    )
-    if not window.items:
-        return Group((), None, window.before or 0)
-    # Keep one Working group and preserve each item's own record identity.
-    parts = tuple(window.items)
-    opening = parts[0]
-    idx = opening.offset + 1
-    started = next((_stamp(part.at) for part in parts if part.at), None)
-    ended = next((_stamp(part.at) for part in reversed(parts) if part.at), None)
+_NATIVE_FETCH = 32
+_NATIVE_GROUP_BYTES = 256 * 1024
+
+
+def _native_group(binding: BridgeBinding, projections: list[BridgeProjection]) -> Group:
+    first = projections[-1]
+    parts = [part.item for part in reversed(projections)]
+    started = next((item.created_at for item in parts if item.created_at), None)
+    ended = next((item.created_at for item in reversed(parts) if item.created_at), None)
     entry: dict[str, object] = {
-        "inbox_id": idx,
-        "inbox_id_decimal": str(idx),
-        "timeline_key": f"native:{binding.binding_id}:{opening.item.item_id}",
+        "inbox_id": first.position,
+        "inbox_id_decimal": str(first.position),
+        "timeline_key": f"native:{binding.binding_id}:{first.provider_item_id}",
         "entry_kind": "display_to_user",
         "input": "",
         "reply": None,
         "status": "completed",
-        "started_at": None if started is None else started.isoformat(),
-        "ended_at": None if ended is None else ended.isoformat(),
+        "started_at": started,
+        "ended_at": ended,
         "native_items": tuple(
-            part.item.model_copy(update={"user_facing": False}).model_dump(mode="json")
-            for part in parts
+            item.model_copy(update={"user_facing": False}).model_dump(mode="json") for item in parts
         ),
     }
-    return Group((entry,), ended, window.before or 0)
+    return Group((entry,), _stamp(ended), first.position - 1)
 
 
-def _initial(conn: Connection, binding: ClientBinding | None, *, native: bool) -> AttachedCursor:
-    upper = (
-        record_file("antigravity", binding.record_path).complete_end() if binding and native else 0
-    )
-    return AttachedCursor(
-        binding.binding_id if binding else "record-free",
-        _signature(binding.record_path, upper) if binding and native and upper > 0 else "",
-        upper,
-        upper,
-        latest_timeline_seq(conn),
-    )
+def _native_projections(
+    conn: Connection,
+    binding: BridgeBinding,
+    *,
+    through: int,
+) -> Iterator[BridgeProjection]:
+    while through > 0:
+        page = read_projection_page(
+            conn, binding.binding_id, binding.generation, through=through, limit=_NATIVE_FETCH
+        )
+        yield from page
+        if len(page) < _NATIVE_FETCH:
+            return
+        through = page[-1].position - 1
+
+
+def _native_page(
+    conn: Connection,
+    binding: BridgeBinding | None,
+    *,
+    through: int,
+) -> Iterator[Group]:
+    if binding is None:
+        return
+    projections = _native_projections(conn, binding, through=through)
+    for _, turn in groupby(projections, key=lambda item: item.provider_turn_id):
+        batch: list[BridgeProjection] = []
+        size = 0
+        for item in turn:
+            needed = len(item.item.model_dump_json().encode())
+            if batch and size + needed > _NATIVE_GROUP_BYTES:
+                yield _native_group(binding, batch)
+                batch, size = [], 0
+            batch.append(item)
+            size += needed
+        if batch:
+            yield _native_group(binding, batch)
+
+
+def _cursor_facts(conn: Connection, binding: BridgeBinding | None) -> tuple[str, str]:
+    if binding is None:
+        return "record-free", ""
+    epoch = read_projection_epoch(conn, binding.binding_id, binding.generation)
+    return binding.binding_id, f"{binding.generation}.{epoch}"
 
 
 def _choose(candidates: dict[str, Group]) -> str:
@@ -221,77 +224,64 @@ def _mmh_page(
                 raise ValueError("Malformed attached timeline row")
 
 
-def _load_native_head(
-    binding: ClientBinding | None,
-    native: int,
-    heads: dict[str, Group],
-    native_group: Callable[[ClientBinding, int], Group],
-) -> bool:
-    if native and binding is not None and "native" not in heads:
-        heads["native"] = native_group(binding, native)
-    return bool(heads)
-
-
-def _advance_heads(
-    source: str,
-    group: Group,
-    streams: dict[str, Iterator[Group]],
-    heads: dict[str, Group],
-    native: int,
-) -> int:
-    if source == "native":
-        return group.before
-    head = next(streams[source], None)
-    if head is not None:
-        heads[source] = head
-    return native
-
-
 def _page(
     conn: Connection,
     agent: UUID,
-    binding: ClientBinding | None,
+    binding: BridgeBinding | None,
     position: AttachedCursor,
     *,
     limit: int,
     user: str,
-    native_group: Callable[[ClientBinding, int], Group] = _native_group,
 ) -> dict[str, object]:
-    streams = {"mmh": _mmh_page(conn, agent, position.mmh_seq, limit + 1, user)}
+    streams = {
+        "mmh": _mmh_page(conn, agent, position.mmh_seq, limit + 1, user),
+        "native": _native_page(conn, binding, through=position.native),
+    }
     heads = {name: row for name, it in streams.items() if (row := next(it, None)) is not None}
     assembly: PageAssembly[dict[str, object], AttachedCursor] = PageAssembly(512 * 1024)
-    native = position.native
-    accepted = 0
-    while accepted < limit:
-        if not _load_native_head(binding, native, heads, native_group):
+    for _ in range(limit):
+        if not heads:
             break
         source = _choose(heads)
-        group = heads.pop(source)
+        group = heads[source]
         updated = (
             replace(position, native=group.before)
             if source == "native"
             else replace(position, mmh_seq=group.before)
         )
-        current = position.native if source == "native" else position.mmh_seq
-        if group.before >= current:
-            raise AttachedCursorStaleError("Attached Chat timeline did not advance")
-        if not group.entries:
-            position = updated
-            native = _advance_heads(source, group, streams, heads, native)
-            continue
         size = sum(len(str(entry).encode()) for entry in group.entries)
         if not assembly.append(group.entries, before=updated, size=size):
-            heads[source] = group
             break
         position = updated
-        accepted += 1
-        native = _advance_heads(source, group, streams, heads, native)
-    more = bool(heads or native)
-    next_position = assembly.continuation(more=more)
+        next_group = next(streams[source], None)
+        if next_group is None:
+            del heads[source]
+        else:
+            heads[source] = next_group
+    next_position = assembly.continuation(more=bool(heads))
     return {
         "entries": assembly.entries,
         "next_cursor": None if next_position is None else next_position.encode(),
     }
+
+
+def _position(
+    conn: Connection, binding: BridgeBinding | None, *, before: str | None
+) -> AttachedCursor:
+    binding_id, signature = _cursor_facts(conn, binding)
+    if before is not None:
+        cursor = AttachedCursor.decode(before)
+        if cursor.binding != binding_id or (cursor.upper > 0 and cursor.signature != signature):
+            raise AttachedCursorStaleError("Attached Chat projection changed")
+        return cursor
+    upper = (
+        0
+        if binding is None
+        else read_projection_high_watermark(conn, binding.binding_id, binding.generation)
+    )
+    return AttachedCursor(
+        binding_id, signature if upper else "", upper, upper, latest_timeline_seq(conn)
+    )
 
 
 async def attached_chat_page(
@@ -303,61 +293,23 @@ async def attached_chat_page(
     user: str,
     authorize: HostScopeCheck | None,
     clock: Callable[[], datetime],
-    read_status: ReadRunStatus | None = None,
+    active_binding: ActiveBridgeBinding | None,
 ) -> dict[str, object] | None:
-    def read() -> tuple[dict[str, object], str | None] | None:
+    def read() -> dict[str, object] | None:
         with writes.local_turn_transaction(agent, write=False, authorize=authorize) as (conn, _):
-            binding = read_client_binding(conn)
-            if binding is None and not record_free_home(conn):
+            if not bridge_home(conn) and not record_free_home(conn):
                 if before is not None:
                     raise AttachedCursorStaleError("Attached Chat binding changed")
                 return None
-            native = binding is not None and authorize is not None and binding.record_path.is_file()
-            position = (
-                _initial(conn, binding, native=native)
-                if before is None
-                else AttachedCursor.decode(before)
-            )
-            binding_id = binding.binding_id if binding else "record-free"
-            if position.binding != binding_id or (
-                position.signature
-                and (
-                    binding is None
-                    or not native
-                    or position.signature != _signature(binding.record_path, position.upper)
-                )
-            ):
-                raise AttachedCursorStaleError("Attached Chat record changed")
-            page = _page(
-                conn,
-                agent,
-                binding,
-                position,
-                limit=limit,
-                user=user,
-            )
+            binding = None if authorize is None or active_binding is None else active_binding(agent)
+            position = _position(conn, binding, before=before)
+            page = _page(conn, agent, binding, position, limit=limit, user=user)
+            if before is None:
+                page["server_now"] = clock().astimezone(UTC).isoformat()
+                if binding is not None:
+                    page["attached_run_status"] = read_projected_status(
+                        conn, binding.binding_id, binding.generation
+                    )
+            return page
 
-            return page, binding.binding_id if binding is not None else None
-
-    result = await asyncio.to_thread(read)
-    if result is None:
-        return None
-    page, binding_id = result
-    if before is None:
-        page["server_now"] = clock().astimezone(UTC).isoformat()
-        if authorize is not None and binding_id is not None:
-            try:
-                status = (
-                    await read_status(agent, binding_id)
-                    if read_status is not None
-                    else "unavailable"
-                )
-            except Exception as error:
-                _log.warning(
-                    "Attached timeline status unavailable (%s)",
-                    type(error).__name__,
-                    exc_info=True,
-                )
-                status = "unavailable"
-            page["attached_run_status"] = status
-    return page
+    return await asyncio.to_thread(read)

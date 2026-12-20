@@ -51,18 +51,21 @@ def test_installed_bridge_unit_uses_an_independent_python_and_state_dir(tmp_path
         environ={"MEIVA_NODE_HOME": "/unused/host", "MEIVA_HOME": "/unused/meiva", "LANG": "C"},
         home_dir=tmp_path,
         python_executable=python,
+        darwin=True,
     )
     agent = "0190a000-0000-7000-8000-000000000001"
     bearer, pairing, state = (tmp_path / name for name in ("bearer", "pairing", "sender"))
     bridge_args = [
-        "--mcp-url",
-        "https://mcp.example.test/mcp",
+        "--bridge-url",
+        "https://mcp.example.test/bridge/v1",
         "--token-file",
         str(bearer),
         "--agent-uuid",
         agent,
         "--binding-id",
         _BINDING,
+        "--generation",
+        "1",
         "--pairing-file",
         str(pairing),
         "--session-id",
@@ -103,7 +106,12 @@ def test_installed_bridge_unit_uses_an_independent_python_and_state_dir(tmp_path
         _ = run_cli([*bridge_args, "--install-launchd", "../outside"], ctx=options)
 
 
-def test_bridge_auth_requires_an_explicit_token_and_ignores_the_environment() -> None:
-    with pytest.raises(ValueError, match="--token-file or --token"):
-        _ = make_token_provider(None, None)
-    assert make_token_provider(None, "literal")() == "literal"
+def test_bridge_credential_has_an_explicit_file(tmp_path: Path) -> None:
+    token_file = tmp_path / "daemon-bearer"
+    _ = token_file.write_text("")
+    with pytest.raises(ValueError, match="Daemon bearer file is empty"):
+        _ = make_token_provider(token_file)
+    _ = token_file.write_text("initial")
+    read = make_token_provider(token_file)
+    _ = token_file.write_text("changed")
+    assert read() == "changed"

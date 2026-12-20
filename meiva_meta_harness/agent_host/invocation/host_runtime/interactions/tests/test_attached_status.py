@@ -1,33 +1,32 @@
 from __future__ import annotations
 
-import asyncio
 import json
-from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
-import httpx
 import pytest
-from pydantic import TypeAdapter
 
 from base.api_contracts.conversation.live_timeline import LiveTimelinePage
-from base.api_contracts.harness.values import (
-    AttachedRunStatus,
-    agent_run_status_from_attached,
+from base.api_contracts.external_bridge.wire import (
+    BridgeBinding,
+    BridgeEvent,
+    BridgePayload,
+    BridgeProjection,
+    BridgeProjectionReset,
+    BridgeStatus,
 )
-from base.lm.harness.antigravity.rpc import AntigravityServer
-from base.lm.harness.antigravity.trajectory import (
-    AgyInterfaceError,
-    UnknownRunStatusError,
-)
+from base.api_contracts.harness.values import TimelineItem, agent_run_status_from_attached
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.projection import (
+    apply_projection,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_chat import (
+    AttachedCursorStaleError,
     attached_chat_page,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
-    AgyProviderStatus,
     AttachedRunStatusReader,
 )
 from meiva_meta_harness.cluster.authority.peer_contract.authority import AuthorityState
@@ -35,9 +34,14 @@ from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, 
 from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
 from meiva_meta_harness.domain.inbox.host_write import PrincipalNotAuthorizedError
 
-_OBJ = TypeAdapter(dict[str, object])
-_BINDING = "a" * 32
-_CASCADE = "fixture-cascade"
+_BINDING = BridgeBinding(
+    agent_uuid=AGENT,
+    binding_id="a" * 32,
+    generation=3,
+    provider="antigravity",
+    native_session_id="selected-cascade",
+)
+_STAMP = datetime(2026, 12, 20, tzinfo=UTC)
 
 
 class _NoWake:
@@ -68,274 +72,97 @@ def _writes(root: Path) -> HostLocalWrites:
     return writes
 
 
-def _bind(writes: HostLocalWrites, *, record_path: Path | None = None) -> None:
+def _project(writes: HostLocalWrites, seq: int, payload: BridgePayload) -> None:
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute(
-            "INSERT INTO host_client_binding VALUES (1, ?, ?, ?, ?)",
-            (_BINDING, b"v" * 32, _CASCADE, str(record_path or "/fixture/transcript_full.jsonl")),
+        apply_projection(
+            conn,
+            _BINDING,
+            BridgeEvent(
+                binding_id=_BINDING.binding_id,
+                generation=_BINDING.generation,
+                event_id=f"projection-{seq}",
+                seq=seq,
+                payload=payload,
+            ),
         )
 
 
-def _install_record_free(writes: HostLocalWrites) -> None:
+async def test_attached_status_reader_uses_only_the_current_projection(tmp_path: Path) -> None:
+    writes = _writes(tmp_path)
+    binding: BridgeBinding | None = None
+
+    def active(_agent: UUID) -> BridgeBinding | None:
+        return binding
+
+    reader = AttachedRunStatusReader(writes, active)
+    assert await reader.read_if_attached(AGENT) is None
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute("INSERT INTO host_record_free_client VALUES (1)")
-
-
-def _payload(status: str, steps: tuple[dict[str, object], ...] = ()) -> bytes:
-    return json.dumps(
-        {
-            "status": status,
-            "numTotalSteps": len(steps),
-            "trajectory": {"steps": list(steps)},
-        }
-    ).encode()
-
-
-def _provider(
-    tmp_path: Path,
-    handler: Callable[[httpx.Request], Coroutine[None, None, httpx.Response]],
-    *,
-    timeout_s: float | None = None,
-    max_bytes: int | None = None,
-) -> tuple[AgyProviderStatus, httpx.AsyncClient]:
-    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    provider = AgyProviderStatus(
-        home_dir=tmp_path,
-        environ={},
-        server=AntigravityServer("app:1234", "fixture-ticket"),
-        http_client=client,
-    )
-    if timeout_s is not None:
-        provider.timeout_s = timeout_s
-    if max_bytes is not None:
-        provider.max_bytes = max_bytes
-    return provider, client
-
-
-def test_provider_default_deadline_precedes_transport_deadlines(tmp_path: Path) -> None:
-    provider = AgyProviderStatus(home_dir=tmp_path, environ={})
-    assert 0 < provider.timeout_s < 5
-
-
-@pytest.mark.parametrize(
-    ("status", "steps", "expected"),
-    [
-        ("CASCADE_RUN_STATUS_RUNNING", (), "running"),
-        ("CASCADE_RUN_STATUS_IDLE", (), "idle"),
-        (
-            "CASCADE_RUN_STATUS_IDLE",
-            ({"type": "CORTEX_STEP_TYPE_TOOL", "status": "CORTEX_STEP_STATUS_RUNNING"},),
-            "running",
-        ),
-    ],
-)
-async def test_agy_provider_status_reads_one_trajectory(
-    tmp_path: Path,
-    status: str,
-    steps: tuple[dict[str, object], ...],
-    expected: str,
-) -> None:
-    reads: list[str] = []
-
-    async def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path.endswith("/GetCascadeTrajectory")
-        reads.append(str(_OBJ.validate_json(request.content)["cascadeId"]))
-        return httpx.Response(200, content=_payload(status, steps))
-
-    provider, client = _provider(tmp_path, handler)
-    async with client:
-        assert await provider("fixture-cascade") == expected
-    assert reads == ["fixture-cascade"]
-
-
-async def test_agy_provider_status_reports_unavailable_on_failed_or_timed_out_read(
-    tmp_path: Path,
-) -> None:
-    async def failed(request: httpx.Request) -> httpx.Response:
-        del request
-        raise httpx.ReadTimeout("fixture timeout")
-
-    provider, client = _provider(tmp_path, failed)
-    async with client:
-        assert await provider("fixture-cascade") == "unavailable"
-
-    async def slow(request: httpx.Request) -> httpx.Response:
-        del request
-        await asyncio.sleep(1)
-        return httpx.Response(200, content=_payload("CASCADE_RUN_STATUS_RUNNING"))
-
-    provider, client = _provider(tmp_path, slow, timeout_s=0.01)
-    async with client:
-        assert await provider("fixture-cascade") == "unavailable"
-
-
-async def test_agy_provider_status_fails_fast_on_unknown_status(tmp_path: Path) -> None:
-    async def handler(request: httpx.Request) -> httpx.Response:
-        del request
-        return httpx.Response(200, content=_payload("CASCADE_RUN_STATUS_UNKNOWN"))
-
-    provider, client = _provider(tmp_path, handler)
-    async with client:
-        with pytest.raises(UnknownRunStatusError, match="unknown status") as raised:
-            _ = await provider("fixture-cascade")
-    assert isinstance(raised.value, AgyInterfaceError)
-
-
-@pytest.mark.parametrize(
-    "content",
-    [
-        b"{not-json",
-        b'{"status":"CASCADE_RUN_STATUS_RUNNING","numTotalSteps":1,"trajectory":{}}',
-        b'{"status":"CASCADE_RUN_STATUS_RUNNING","numTotalSteps":1,"trajectory":{"steps":[1]}}',
-    ],
-)
-async def test_agy_provider_status_maps_interface_errors_to_unavailable(
-    tmp_path: Path, content: bytes
-) -> None:
-    async def handler(request: httpx.Request) -> httpx.Response:
-        del request
-        return httpx.Response(200, content=content)
-
-    provider, client = _provider(tmp_path, handler)
-    async with client:
-        assert await provider("fixture-cascade") == "unavailable"
-
-
-async def test_agy_provider_status_maps_oversized_response_to_unavailable(tmp_path: Path) -> None:
-    content = _payload("CASCADE_RUN_STATUS_RUNNING")
-
-    async def handler(request: httpx.Request) -> httpx.Response:
-        del request
-        return httpx.Response(200, content=content)
-
-    provider, client = _provider(tmp_path, handler, max_bytes=len(content) - 1)
-    async with client:
-        assert await provider("fixture-cascade") == "unavailable"
-
-
-async def test_agy_provider_status_caches_discovered_server_and_resets_on_failure(
-    tmp_path: Path,
-) -> None:
-    requests: list[str] = []
-    failure = False
-
-    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        status = 200
-        wire = b"{}"
-        try:
-            head = (await reader.readuntil(b"\r\n\r\n")).decode("ascii").splitlines()
-            _method, path, _ = head[0].split()
-            fields = dict(line.lower().split(": ", 1) for line in head[1:] if line)
-            _ = await reader.readexactly(int(fields.get("content-length", "0")))
-            method = path.rsplit("/", 1)[-1]
-            requests.append(method)
-            if method == "GetWorkspaceInfos":
-                pass
-            elif method == "GetCascadeTrajectory":
-                if failure:
-                    status, wire = 500, b"{}"
-                else:
-                    status, wire = 200, _payload("CASCADE_RUN_STATUS_RUNNING")
-            else:
-                status, wire = 404, b"{}"
-        except (asyncio.IncompleteReadError, OSError, ValueError):
-            status, wire = 400, b"{}"
-        writer.write(
-            f"HTTP/1.1 {status} Test\r\nContent-Length: {len(wire)}\r\n"
-            "Connection: close\r\n\r\n".encode()
-            + wire
-        )
-        await writer.drain()
-        writer.close()
-        await writer.wait_closed()
-
-    listener = await asyncio.start_server(handle, "127.0.0.1", 0)
-    try:
-        address = TypeAdapter(tuple[str, int]).validate_python(listener.sockets[0].getsockname())
-        _, port = address
-        hub = tmp_path / ".gemini" / "antigravity" / "daemon" / "hub_fixture.json"
-        hub.parent.mkdir(parents=True)
-        _ = hub.write_text(json.dumps({"httpPort": port, "csrfToken": "fixture-ticket"}))
-        provider = AgyProviderStatus(home_dir=tmp_path, environ={})
-        assert await provider("cascade-1") == "running"
-        assert await provider("cascade-2") == "running"
-        assert requests.count("GetWorkspaceInfos") == 1
-        assert requests.count("GetCascadeTrajectory") == 2
-        failure = True
-        assert await provider("cascade-3") == "unavailable"
-        failure = False
-        assert await provider("cascade-4") == "running"
-        assert requests.count("GetWorkspaceInfos") == 2
-    finally:
-        listener.close()
-        await listener.wait_closed()
-
-
-async def test_attached_status_reader_binding_states(tmp_path: Path) -> None:
-    calls: list[str] = []
-
-    async def provider(cascade_id: str) -> AttachedRunStatus:
-        calls.append(cascade_id)
-        return "running"
-
-    plain = _writes(tmp_path / "plain")
-    plain_reader = AttachedRunStatusReader(plain, provider)
-    assert await plain_reader.read_if_attached(AGENT) is None
-
-    free = _writes(tmp_path / "free")
-    _install_record_free(free)
-    free_reader = AttachedRunStatusReader(free, provider)
-    assert await free_reader.read_if_attached(AGENT) == "unavailable"
-
-    bound = _writes(tmp_path / "bound")
-    _bind(bound)
-    bound_reader = AttachedRunStatusReader(bound, provider)
-    assert await bound_reader.read_current(AGENT, _BINDING) == "running"
-    assert await bound_reader.read_current(AGENT, "b" * 32) == "unavailable"
-    assert await bound_reader.read_if_attached(AGENT) == "running"
-    assert calls == [_CASCADE, _CASCADE]
-
-    denied = _writes(tmp_path / "denied")
-    denied_reader = AttachedRunStatusReader(denied, provider)
+        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    assert await reader.read_if_attached(AGENT) == "unavailable"
+    _project(writes, 1, BridgeStatus(status="running"))
+    binding = _BINDING
+    assert await reader.read_if_attached(AGENT) == "running"
 
     def authorize(_state: AuthorityState) -> None:
         raise PrincipalNotAuthorizedError("agent:fixture")
 
     with pytest.raises(PrincipalNotAuthorizedError):
-        _ = await denied_reader.read_if_attached(AGENT, authorize)
+        _ = await reader.read_if_attached(AGENT, authorize)
+    binding = None
+    assert await reader.read_if_attached(AGENT) == "unavailable"
 
 
-async def test_attached_chat_page_isolates_failing_status_read(tmp_path: Path) -> None:
-    record = tmp_path / "transcript_full.jsonl"
-    row: dict[str, object] = {
-        "type": "USER_INPUT",
-        "status": "DONE",
-        "step_index": 1,
-        "content": "Native input",
-        "created_at": "2026-12-19T00:00:01Z",
-        "tool_calls": [],
-    }
-    _ = record.write_text(json.dumps(row) + "\n", encoding="utf-8")
-    writes = _writes(tmp_path / "timeline")
-    _bind(writes, record_path=record)
-
-    async def failed_status(_agent: UUID, _binding: str) -> AttachedRunStatus:
-        raise UnknownRunStatusError("fixture unknown status")
-
-    payload = await attached_chat_page(
-        writes,
-        AGENT,
-        before=None,
-        limit=5,
-        user="user",
-        authorize=lambda _state: None,
-        clock=lambda: datetime(2026, 12, 19, tzinfo=UTC),
-        read_status=failed_status,
+def _item(turn: str, position: int) -> BridgeProjection:
+    item_id = f"native-{position}"
+    return BridgeProjection(
+        provider_turn_id=turn,
+        provider_item_id=item_id,
+        position=position,
+        item=TimelineItem(
+            item_id=item_id, kind="agent_chat", payload=item_id, created_at=_STAMP.isoformat()
+        ),
     )
-    assert payload is not None
-    page = LiveTimelinePage.model_validate_json(json.dumps(payload))
-    assert page.attached_run_status == "unavailable"
-    assert page.entries
+
+
+async def test_attached_chat_materializes_only_authorized_durable_history(tmp_path: Path) -> None:
+    writes = _writes(tmp_path)
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    _project(writes, 1, _item("first", 1))
+    _project(writes, 2, _item("second", 2))
+    _project(writes, 3, _item("second", 3))
+    _project(writes, 4, BridgeStatus(status="idle"))
+
+    async def page(before: str | None, *, authorized: bool = True) -> LiveTimelinePage:
+        payload = await attached_chat_page(
+            writes,
+            AGENT,
+            before=before,
+            limit=1,
+            user="user",
+            authorize=(lambda _state: None) if authorized else None,
+            clock=lambda: _STAMP,
+            active_binding=lambda _agent: _BINDING,
+        )
+        assert payload is not None
+        return LiveTimelinePage.model_validate_json(json.dumps(payload))
+
+    newest = await page(None)
+    assert newest.attached_run_status == "idle"
+    (entry,) = newest.entries
+    assert entry.entry_kind == "display_to_user"
+    assert [item.payload for item in entry.native_items or ()] == ["native-2", "native-3"]
+    assert newest.next_cursor is not None
+    older = await page(newest.next_cursor)
+    (old_entry,) = older.entries
+    assert old_entry.entry_kind == "display_to_user"
+    assert [item.payload for item in old_entry.native_items or ()] == ["native-1"]
+    assert older.next_cursor is None
+
+    assert (await page(None, authorized=False)).entries == ()
+    _project(writes, 5, BridgeProjectionReset())
+    with pytest.raises(AttachedCursorStaleError):
+        _ = await page(newest.next_cursor)
 
 
 def test_agent_run_status_from_attached_maps_and_rejects_unknown() -> None:

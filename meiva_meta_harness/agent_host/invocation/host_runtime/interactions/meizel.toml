@@ -1,12 +1,12 @@
-exports = ["activity.py", "activity_contracts.py", "external_mcp_bridge.py", "file_routes.py", "host_shells.py", "mcp_ops", "prior_timeline.py", "questions.py", "quote_admission.py", "runtime_overrides", "sdk_contracts.py", "steps.py", "tests", "timeline_turn.py", "usage_ledger.py", "user_routing"]
+exports = ["activity.py", "activity_contracts.py", "bridge_daemon", "external_mcp_bridge.py", "file_routes.py", "host_shells.py", "mcp_ops", "prior_timeline.py", "questions.py", "quote_admission.py", "runtime_overrides", "sdk_contracts.py", "steps.py", "tests", "timeline_turn.py", "usage_ledger.py", "user_routing"]
 
 [uses]
 "activity.py" = ["activity_contracts.py", "activity_turns.py", "usage_ledger.py"]
-"external_mcp_bridge.py" = ["external_host_state.py", "mcp_ops", "questions.py", "steps.py"]
+"external_mcp_bridge.py" = ["bridge_daemon", "mcp_ops", "questions.py", "steps.py"]
 "file_routes.py" = ["linked_reply.py", "quote_admission.py"]
-"mcp_ops" = ["timeline_turn.py"]
+"mcp_ops" = ["bridge_daemon", "timeline_turn.py"]
 "runtime_overrides" = ["questions.py"]
-"tests" = ["linked_reply.py", "mcp_ops", "quote_admission.py", "steps.py", "timeline_turn.py", "user_routing"]
+"tests" = ["bridge_daemon", "linked_reply.py", "mcp_ops", "quote_admission.py", "steps.py", "timeline_turn.py", "user_routing"]
 "user_routing" = ["file_routes.py", "questions.py", "steps.py", "usage_ledger.py"]
 
 [purity]

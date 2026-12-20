@@ -12,9 +12,8 @@ from meiva_meta_harness.agent_host.invocation.directory_activity import (
     record_directory_activity,
 )
 from meiva_meta_harness.agent_host.invocation.host_local import (
-    ClientBinding,
+    bridge_home,
     client_owned_home,
-    read_client_binding,
     record_free_home,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
@@ -35,8 +34,13 @@ _TABLES = frozenset(
         "host_agent_steps",
         "host_authority",
         "host_chat_attachments",
+        "host_bridge_event",
+        "host_bridge_home",
+        "host_bridge_inbox_offer",
+        "host_bridge_projection",
+        "host_bridge_projection_epoch",
+        "host_bridge_status",
         "host_client_admission",
-        "host_client_binding",
         "host_client_inbox_ack",
         "host_delivery_batch",
         "host_delivery_interrupt_result",
@@ -113,24 +117,15 @@ def test_activation_installs_exact_schema_and_operations_run_without_ddl(tmp_pat
 @pytest.mark.parametrize("kind", ("ordinary", "attached", "record_free"))
 def test_client_ownership_is_selected_by_rows(tmp_path: Path, kind: str) -> None:
     writes = fixture_host(tmp_path.resolve())
-    binding = ClientBinding("a" * 32, b"v" * 32, "cascade", tmp_path / "record.jsonl")
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         if kind == "attached":
-            _ = conn.execute(
-                "INSERT INTO host_client_binding VALUES (1, ?, ?, ?, ?)",
-                (
-                    binding.binding_id,
-                    binding.verifier,
-                    binding.cascade_id,
-                    str(binding.record_path),
-                ),
-            )
+            _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
         if kind == "record_free":
             _ = conn.execute("INSERT INTO host_record_free_client VALUES (1)")
 
     writes.activate(AGENT)
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        assert read_client_binding(conn) == (binding if kind == "attached" else None)
+        assert bridge_home(conn) is (kind == "attached")
         assert record_free_home(conn) == (kind == "record_free")
         assert client_owned_home(conn) == (kind != "ordinary")
 
@@ -140,11 +135,11 @@ def test_activation_and_local_opens_reject_an_unstamped_database(tmp_path: Path)
     database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
     with closing(sqlite3.connect(database)) as conn:
         _ = conn.execute("PRAGMA user_version = 0")
-    with pytest.raises(SchemaVersionError, match="version 0, expected 2"):
+    with pytest.raises(SchemaVersionError, match="version 0, expected 3"):
         writes.activate(AGENT)
     for write in (False, True):
         with (
-            pytest.raises(SchemaVersionError, match="version 0, expected 2"),
+            pytest.raises(SchemaVersionError, match="version 0, expected 3"),
             writes.local_turn_transaction(AGENT, write=write),
         ):
             pytest.fail("An unstamped database reached the caller")

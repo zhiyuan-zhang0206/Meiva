@@ -182,6 +182,7 @@ from .user.table import (
 )
 
 __all__ = [
+    "LOCAL_MCP_TOOLS",
     "OPERATIONS",
     "AgentSdkBinding",
     "McpBinding",
@@ -190,6 +191,7 @@ __all__ = [
     "ScheduleSdkBinding",
     "SdkBinding",
     "ShellCompletionSdkBinding",
+    "local_mcp_tools",
     "mcp_tools",
     "provider_tools",
 ]
@@ -474,8 +476,7 @@ DISPLAY_TO_USER = OperationBinding(
         "(tracked in DB with unread state). Strictly independent of send_message (which is "
         "agent-to-agent). Use this to deliver updates or final answers to the human user, "
         "optionally with composer suggestions, an inbox_id being answered, or an idempotency "
-        "operation_key. A paired caller can link a proved final by supplying its "
-        "admission receipt and the corresponding inbox_id."
+        "operation_key."
     ),
     mcp=mcp_binding(
         DisplayToUserQuery, DisplayToUserResult, display_to_user_mcp, caller="required"
@@ -720,8 +721,45 @@ def provider_tools(*, service_available: bool) -> tuple[str, ...]:
 
 
 def mcp_tools(service: HostCapabilityService) -> tuple[McpTool, ...]:
+    return _mcp_surface_tools(service, frozenset(OPERATIONS.mcp_bindings()))
+
+
+LOCAL_MCP_TOOLS = frozenset(
+    {
+        "list_agents",
+        "get_status",
+        "get_last_message",
+        HOST_INVENTORY.key,
+        "send_message",
+        "spawn_agent",
+        "interrupt_agent",
+        "create_schedule",
+        "manage_schedule",
+        "list_schedules",
+        "get_schedule",
+        "memory_search",
+        "memory_read",
+        "set_label",
+        "display_to_user",
+        "ask",
+        "close_question",
+        "list_open_questions",
+        "set_steps",
+    }
+)
+
+
+def local_mcp_tools(service: HostCapabilityService, claim: McpTool) -> tuple[McpTool, ...]:
+    return (claim, *_mcp_surface_tools(service, LOCAL_MCP_TOOLS))
+
+
+def _mcp_surface_tools(
+    service: HostCapabilityService, allowed: frozenset[str]
+) -> tuple[McpTool, ...]:
     tools: list[McpTool] = []
     for operation, binding in OPERATIONS.mcp_bindings().values():
+        if operation.key not in allowed:
+            continue
 
         async def call(
             query: BaseModel,

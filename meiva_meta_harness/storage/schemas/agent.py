@@ -226,17 +226,15 @@ CREATE TABLE user_agent_label (
     label TEXT
 ) STRICT;
 
-CREATE TABLE host_client_binding (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    binding_id TEXT NOT NULL CHECK (length(binding_id) = 32),
-    verifier BLOB NOT NULL CHECK (length(verifier) = 32),
-    cascade_id TEXT NOT NULL CHECK (length(cascade_id) > 0),
-    record_path TEXT NOT NULL CHECK (substr(record_path, 1, 1) = '/')
+CREATE TABLE host_bridge_home (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1)
 ) STRICT;
 
 CREATE TABLE host_client_inbox_ack (
     inbox_id INTEGER PRIMARY KEY REFERENCES host_inbox(id),
-    binding_id TEXT CHECK (binding_id IS NULL OR length(binding_id) = 32)
+    binding_id TEXT CHECK (binding_id IS NULL OR length(binding_id) = 32),
+    generation INTEGER CHECK (generation IS NULL OR (binding_id IS NOT NULL AND generation > 0)),
+    operation_id TEXT CHECK (operation_id IS NULL OR operation_id <> '')
 ) STRICT;
 
 CREATE TABLE host_client_admission (
@@ -245,6 +243,50 @@ CREATE TABLE host_client_admission (
     native_key TEXT NOT NULL CHECK (length(native_key) BETWEEN 1 AND 256),
     UNIQUE (provider, native_key)
 ) STRICT;
+
+CREATE TABLE host_bridge_inbox_offer (
+    binding_id TEXT NOT NULL,
+    generation INTEGER NOT NULL CHECK (generation > 0),
+    inbox_id INTEGER NOT NULL REFERENCES host_inbox(id),
+    content TEXT NOT NULL,
+    PRIMARY KEY (binding_id, generation, inbox_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE host_bridge_event (
+    binding_id TEXT NOT NULL,
+    generation INTEGER NOT NULL CHECK (generation > 0),
+    seq INTEGER NOT NULL CHECK (seq > 0),
+    event_id TEXT NOT NULL,
+    digest BLOB NOT NULL CHECK (length(digest) = 32),
+    arp_event TEXT CHECK (arp_event IS NULL OR json_valid(arp_event)),
+    PRIMARY KEY (binding_id, generation, seq),
+    UNIQUE (binding_id, generation, event_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE host_bridge_projection (
+    binding_id TEXT NOT NULL,
+    generation INTEGER NOT NULL CHECK (generation > 0),
+    provider_turn_id TEXT NOT NULL,
+    provider_item_id TEXT NOT NULL,
+    position INTEGER NOT NULL CHECK (position > 0),
+    payload TEXT NOT NULL CHECK (json_valid(payload)),
+    PRIMARY KEY (binding_id, generation, provider_turn_id, provider_item_id),
+    UNIQUE (binding_id, generation, position)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE host_bridge_projection_epoch (
+    binding_id TEXT NOT NULL,
+    generation INTEGER NOT NULL CHECK (generation > 0),
+    seq INTEGER NOT NULL CHECK (seq > 0),
+    PRIMARY KEY (binding_id, generation)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE host_bridge_status (
+    binding_id TEXT NOT NULL,
+    generation INTEGER NOT NULL CHECK (generation > 0),
+    status TEXT NOT NULL CHECK (status IN ('running', 'idle', 'unavailable')),
+    PRIMARY KEY (binding_id, generation)
+) STRICT, WITHOUT ROWID;
 
 CREATE TABLE host_record_free_client (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1)
@@ -255,4 +297,4 @@ CREATE TABLE host_record_free_client (
 {AGENT_MESSAGE_OUTBOX_DDL}
 """
 
-AGENT_DB: Final[SqliteSchema] = SqliteSchema(version=2, ddl=_DDL)
+AGENT_DB: Final[SqliteSchema] = SqliteSchema(version=3, ddl=_DDL)

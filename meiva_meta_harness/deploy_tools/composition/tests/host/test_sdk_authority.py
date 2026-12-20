@@ -346,10 +346,7 @@ async def _assert_mounted_directory(
 
 def _pair_directory_identity(writes: HostLocalWrites) -> None:
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute(
-            "INSERT INTO host_client_binding VALUES (1, ?, ?, ?, ?)",
-            ("a" * 32, b"v" * 32, "fixture-cascade", "/fixture/transcript.jsonl"),
-        )
+        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
 
 
 async def _assert_point_collision(

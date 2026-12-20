@@ -24,7 +24,6 @@ from base.api_contracts.host.self_capability import (
     AckInboxQuery,
     AskQuery,
     AskQuestionsResult,
-    ClientInboxMessage,
     CloseQuestionQuery,
     CloseQuestionResult,
     DisplayToUserQuery,
@@ -44,7 +43,6 @@ from base.api_contracts.host.self_capability import (
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import write_label
-from meiva_meta_harness.browser_http.external_mcp.client_inbox import ClientInbox, ClientScope
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError, OperationKey
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
 from meiva_meta_harness.domain.to_user.delivery.inline import visible_inline_content
@@ -95,7 +93,9 @@ class SelfAccess:
     inbox: SelfInbox | None
     questions: SelfQuestions | None
     steps: SelfSteps | None
-    client_claim: Callable[[ClientScope | None], QuestionClaim]
+    record_free_check: QuestionClaim
+    local_authorize: Callable[[str, UUID], None] | None = None
+    pull_observed: Callable[[str, UUID, Sequence[int]], Awaitable[None]] | None = None
     publish_reply: Callable[[str, dict[str, object]], Awaitable[None]] | None = None
     notify: Callable[[UUID], None] | None = None
 
@@ -144,53 +144,31 @@ class SelfCapability:
         if self._access.notify is not None:
             self._access.notify(agent)
 
-    def _claim(self, scope: ClientScope | None) -> QuestionClaim:
-        return self._access.client_claim(scope)
-
     @staticmethod
     def _caller(caller: ExternalCaller) -> str:
         if caller.caller is None:
             raise PermissionError("A self operation requires a verified caller")
         return caller.caller
 
-    @staticmethod
-    def _scope(
-        caller: ExternalCaller, caller_uuid: str, binding_id: str | None
-    ) -> ClientScope | None:
-        if caller.client_pairing is not None and caller.client_principal is not None:
-            return ClientScope(caller_uuid, binding_id or "", caller.client_pairing)
-        return None
+    async def _authorization(self, caller: ExternalCaller, agent: UUID) -> QuestionClaim:
+        client = caller.local_client_id
+        if client is None:
+            if not await self.has_mcp_inbox(str(agent)):
+                raise ValueError("This caller's own tools are available through its own runtime.")
+            return self._access.record_free_check
+        authorize = self._access.local_authorize
+        if authorize is None:
+            raise PermissionError("Local Bridged Agent authorization is unavailable")
 
-    async def _require_available(self, caller_uuid: str, scope: ClientScope | None) -> None:
-        if scope is None and not await self.has_mcp_inbox(caller_uuid):
-            raise ValueError("This caller's own tools are available through its own runtime.")
+        def check(_conn: Connection) -> None:
+            authorize(client, agent)
 
-    async def _client_inbox(
-        self,
-        caller: ExternalCaller,
-        caller_uuid: str,
-        *,
-        binding_present: bool,
-    ) -> ClientInbox | None:
-        if not binding_present and caller.client_pairing is None:
-            inbox = caller.client_inbox
-            if inbox is not None and await inbox.selected(caller_uuid):
-                raise PermissionError("The client inbox requires its current binding")
-            return None
-        if (
-            caller.client_inbox is None
-            or caller.client_principal is None
-            or not caller.client_pairing
-        ):
-            raise PermissionError("The client inbox requires an authenticated pairing")
-        return caller.client_inbox
+        return check
 
     async def set_label(self, query: SetLabelQuery, caller: ExternalCaller) -> SetLabelResult:
         caller_uuid = self._caller(caller)
-        scope = self._scope(caller, caller_uuid, query.binding_id)
-        await self._require_available(caller_uuid, scope)
         agent = UUID(caller_uuid)
-        claim = self._claim(scope)
+        claim = await self._authorization(caller, agent)
 
         def update() -> str | None:
             with self._access.writes.local_turn_transaction(agent, write=True) as (conn, state):
@@ -207,26 +185,6 @@ class SelfCapability:
 
     async def get_inbox(self, query: GetInboxQuery, caller: ExternalCaller) -> InboxPageResult:
         caller_uuid = self._caller(caller)
-        inbox = await self._client_inbox(
-            caller,
-            caller_uuid,
-            binding_present="binding_id" in query.model_fields_set,
-        )
-        if inbox is not None:
-            if query.binding_id is None or not query.binding_id.strip():
-                raise ValueError("Expected non-empty string for 'binding_id'")
-            if query.cascade_id is None or not query.cascade_id.strip():
-                raise ValueError("Expected non-empty string for 'cascade_id'")
-            scope = ClientScope(caller_uuid, query.binding_id, caller.client_pairing or "")
-            items = await inbox.pull(
-                scope, query.cascade_id, after_id=query.after_id, limit=query.limit
-            )
-            return InboxPageResult(
-                agent_uuid=caller_uuid,
-                messages=[ClientInboxMessage.model_validate(item) for item in items],
-            )
-        scope = self._scope(caller, caller_uuid, query.binding_id)
-        await self._require_available(caller_uuid, scope)
         host_inbox = self._access.inbox
         if host_inbox is None:
             raise RuntimeError("This host has no ordinary inbox")
@@ -237,34 +195,19 @@ class SelfCapability:
             after_id=query.after_id,
             limit=query.limit,
         )
-        return InboxPageResult(
-            agent_uuid=caller_uuid,
-            messages=[HostInboxMessage.model_validate(item) for item in items],
-        )
+        messages = [HostInboxMessage.model_validate(item) for item in items]
+        if (
+            caller.cloud_client_id is not None
+            and messages
+            and self._access.pull_observed is not None
+        ):
+            await self._access.pull_observed(
+                caller.cloud_client_id, UUID(caller_uuid), tuple(item.id for item in messages)
+            )
+        return InboxPageResult(agent_uuid=caller_uuid, messages=messages)
 
     async def ack_inbox(self, query: AckInboxQuery, caller: ExternalCaller) -> InboxAckResult:
         caller_uuid = self._caller(caller)
-        inbox = await self._client_inbox(
-            caller,
-            caller_uuid,
-            binding_present="binding_id" in query.model_fields_set,
-        )
-        if inbox is not None:
-            if query.binding_id is None or not query.binding_id.strip():
-                raise ValueError("Expected non-empty string for 'binding_id'")
-            if query.cascade_id is None or not query.cascade_id.strip():
-                raise ValueError("Expected non-empty string for 'cascade_id'")
-            if len(query.inbox_ids) != 1:
-                raise ValueError("Client inbox ACK requires exactly one integer inbox ID")
-            scope = ClientScope(caller_uuid, query.binding_id, caller.client_pairing or "")
-            result = await inbox.ack(
-                scope, query.cascade_id, query.inbox_ids[0], receipt=query.receipt
-            )
-            return InboxAckResult.model_validate({"agent_uuid": caller_uuid, **dict(result)})
-        if query.receipt is not None:
-            raise ValueError("An admission receipt requires a paired inbox")
-        scope = self._scope(caller, caller_uuid, query.binding_id)
-        await self._require_available(caller_uuid, scope)
         host_inbox = self._access.inbox
         if host_inbox is None:
             raise RuntimeError("This host has no ordinary inbox")
@@ -277,40 +220,18 @@ class SelfCapability:
         self, query: DisplayToUserQuery, caller: ExternalCaller
     ) -> DisplayToUserResult:
         caller_uuid = self._caller(caller)
-        inbox = await self._client_inbox(
-            caller,
-            caller_uuid,
-            binding_present="binding_id" in query.model_fields_set,
-        )
-        if inbox is not None:
-            expect = query.binding_id or ""
-            if bool(expect) != (query.cascade_id is not None):
-                raise ValueError("Publication expects both the binding and the Cascade")
-            published = await inbox.publish(
-                ClientScope(caller_uuid, expect, caller.client_pairing or ""),
-                query.cascade_id,
-                query.content,
-                operation_key=query.operation_key,
-                suggestions=tuple(query.suggestions or ()),
-                inbox_id=query.inbox_id,
-                receipt=query.receipt,
-            )
-            return DisplayToUserResult.model_validate(dict(published))
-        if query.receipt is not None:
-            raise ValueError("An admission receipt requires a paired inbox")
-        scope = self._scope(caller, caller_uuid, query.binding_id)
-        await self._require_available(caller_uuid, scope)
-        host_inbox = self._access.inbox
-        if host_inbox is None:
-            raise RuntimeError("This host has no ordinary inbox")
         agent = UUID(caller_uuid)
+        claim = await self._authorization(caller, agent)
         visible = visible_inline_content(query.content)
         if visible is None:
             raise ValueError("The publication requires visible content")
         key = query.operation_key or spawn_op_key(self._allocate_uuid, "mcp-display")
 
         def commit() -> dict[str, object]:
-            with host_inbox.open(agent, write=True) as conn:
+            with self._access.writes.local_turn_transaction(agent, write=True) as (conn, state):
+                if not state.writable:
+                    raise NotCurrentHostError("Publications require the current writable Home")
+                claim(conn)
                 if (
                     query.inbox_id is not None
                     and read_inbound_fact(conn, agent, query.inbox_id) is None
@@ -344,8 +265,6 @@ class SelfCapability:
 
     async def ask(self, query: AskQuery, caller: ExternalCaller) -> AskQuestionsResult:
         caller_uuid = self._caller(caller)
-        scope = self._scope(caller, caller_uuid, query.binding_id)
-        await self._require_available(caller_uuid, scope)
         questions = self._access.questions
         if questions is None:
             raise RuntimeError("Questions are not configured on this host")
@@ -356,7 +275,7 @@ class SelfCapability:
             agent,
             query.batch(),
             OperationKey(key),
-            self._claim(scope),
+            await self._authorization(caller, agent),
         )
         self._notify(agent)
         return AskQuestionsResult(
@@ -370,13 +289,12 @@ class SelfCapability:
         self, query: CloseQuestionQuery, caller: ExternalCaller
     ) -> CloseQuestionResult:
         caller_uuid = self._caller(caller)
-        scope = self._scope(caller, caller_uuid, query.binding_id)
-        await self._require_available(caller_uuid, scope)
         questions = self._access.questions
         if questions is None:
             raise RuntimeError("Questions are not configured on this host")
         agent = UUID(caller_uuid)
-        await asyncio.to_thread(questions.close, agent, query.question_id, self._claim(scope))
+        claim = await self._authorization(caller, agent)
+        await asyncio.to_thread(questions.close, agent, query.question_id, claim)
         self._notify(agent)
         return CloseQuestionResult(
             agent_alias=self._alias_for(agent),
@@ -386,15 +304,15 @@ class SelfCapability:
         )
 
     async def list_open_questions(
-        self, query: ListOpenQuestionsQuery, caller: ExternalCaller
+        self, _query: ListOpenQuestionsQuery, caller: ExternalCaller
     ) -> OpenQuestionsResult:
         caller_uuid = self._caller(caller)
-        scope = self._scope(caller, caller_uuid, query.binding_id)
-        await self._require_available(caller_uuid, scope)
         questions = self._access.questions
         if questions is None:
             raise RuntimeError("Questions are not configured on this host")
-        rows = await asyncio.to_thread(questions.read, UUID(caller_uuid), claim=self._claim(scope))
+        agent = UUID(caller_uuid)
+        claim = await self._authorization(caller, agent)
+        rows = await asyncio.to_thread(questions.read, agent, claim=claim)
         return OpenQuestionsResult(
             agent_uuid=caller_uuid,
             questions=[OpenQuestionRow.model_validate(row.model_dump(mode="json")) for row in rows],
@@ -402,14 +320,12 @@ class SelfCapability:
 
     async def set_steps(self, query: SetStepsQuery, caller: ExternalCaller) -> StepsResult:
         caller_uuid = self._caller(caller)
-        scope = self._scope(caller, caller_uuid, query.binding_id)
-        await self._require_available(caller_uuid, scope)
         steps = self._access.steps
         if steps is None:
             raise RuntimeError("Steps are not configured on this host")
         agent = UUID(caller_uuid)
         snapshot = await asyncio.to_thread(
-            steps.set, agent, query.steps, self._claim(scope), goal=query.goal
+            steps.set, agent, query.steps, await self._authorization(caller, agent), goal=query.goal
         )
         return StepsResult.model_validate(
             {

@@ -4,7 +4,8 @@ import asyncio
 import base64
 import hashlib
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -27,9 +28,9 @@ from meiva_meta_harness.browser_http.external_mcp import (
     McpService,
     OAuthClientInfo,
     SubscriptionTarget,
+    Wakeability,
     create_external_mcp_router,
 )
-from meiva_meta_harness.browser_http.external_mcp.client_inbox import ClientScope
 from meiva_meta_harness.browser_http.external_mcp.protocol import McpToolContext
 
 from ._capability_fakes import capability_tools
@@ -68,6 +69,13 @@ class MemoryOAuthStore:
 
     def get_client(self, client_id: str) -> OAuthClientInfo | None:
         return self.clients.get(client_id)
+
+    def assign_client_agent(self, client_id: str, agent_uuid: str) -> bool:
+        client = self.clients.get(client_id)
+        if client is None or client.agent_uuid not in {None, agent_uuid}:
+            return False
+        self.clients[client_id] = replace(client, agent_uuid=agent_uuid)
+        return True
 
     def issue_auth_code(
         self,
@@ -132,8 +140,9 @@ class MemoryOAuthStore:
 
 
 class MemoryBackend:
-    def __init__(self, hub: EventHub) -> None:
+    def __init__(self, hub: EventHub, oauth: MemoryOAuthStore) -> None:
         self.hub = hub
+        self.oauth = oauth
         self.directory_reads: list[tuple[AgentDirectoryQuery, str | None]] = []
         self.subs: list[dict[str, object]] = []
         self.peer_calls: list[tuple[str, dict[str, object]]] = []
@@ -143,6 +152,24 @@ class MemoryBackend:
         self.next_question_id = 1
         self.work_steps: list[dict[str, object]] = []
         self.steps_by_agent: dict[str, AgentSteps] = {}
+
+    def oauth_headers(
+        self, agent_uuid: str, wakeability: Wakeability = Wakeability.WAKEABLE
+    ) -> dict[str, str]:
+        client_id = f"fixture-client-{len(self.oauth.clients)}"
+        token = f"fixture-access-{client_id}"
+        self.oauth.clients[client_id] = OAuthClientInfo(
+            client_id, "Test Client", (), agent_uuid, wakeability
+        )
+        self.oauth.store_token(
+            token_hash=hashlib.sha256(token.encode()).hexdigest(),
+            token_kind="access",  # noqa: S106
+            client_id=client_id,
+            scope="mcp:cluster",
+            expires_at=(self.hub.clock() + timedelta(days=2)).timestamp(),
+            now=self.hub.clock().isoformat(),
+        )
+        return {"Authorization": f"Bearer {token}"}
 
     def _require_agent(self, agent_uuid: str) -> dict[str, object]:
         rec = self.agents_by_uuid.get(agent_uuid)
@@ -164,10 +191,7 @@ class MemoryBackend:
     async def has_mcp_inbox(self, agent_uuid: str) -> bool:
         return agent_uuid in self.agents_by_uuid
 
-    async def set_label(
-        self, agent_uuid: str, label: str, *, client: ClientScope | None = None
-    ) -> dict[str, object]:
-        del client
+    async def set_label(self, agent_uuid: str, label: str) -> dict[str, object]:
         rec = self._require_agent(agent_uuid)
         rec["label"] = label
         self.labels[agent_uuid] = label
@@ -178,7 +202,18 @@ class MemoryBackend:
     ) -> list[dict[str, object]]:
         del unread_only, after_id, limit
         _ = self._require_agent(agent_uuid)
-        return [{"id": 1, "operation_id": "a" * 64, "content": "hi", "delivery": "steer"}]
+        return [
+            {
+                "id": 1,
+                "from_principal": "user",
+                "from_alias": None,
+                "content": "hi",
+                "created_at": None,
+                "operation_key": "op",
+                "delivery": "steer",
+                "quote": None,
+            }
+        ]
 
     async def ack_inbox(self, agent_uuid: str, inbox_ids: Sequence[int]) -> int:
         _ = self._require_agent(agent_uuid)
@@ -271,9 +306,7 @@ class MemoryBackend:
         questions: Sequence[Mapping[str, object]],
         *,
         operation_key: str | None = None,
-        client: ClientScope | None = None,
     ) -> dict[str, object]:
-        del client
         rec = self._require_agent(agent_uuid)
         ids: list[int] = []
         for q in questions:
@@ -300,10 +333,7 @@ class MemoryBackend:
             "operation_key": operation_key,
         }
 
-    async def close_question(
-        self, agent_uuid: str, question_id: int, *, client: ClientScope | None = None
-    ) -> dict[str, object]:
-        del client
+    async def close_question(self, agent_uuid: str, question_id: int) -> dict[str, object]:
         rec_agent = self._require_agent(agent_uuid)
         rec = self.questions.get(question_id)
         if rec is None or rec["agent_uuid"] != agent_uuid:
@@ -316,10 +346,7 @@ class MemoryBackend:
             "closed": True,
         }
 
-    async def list_open_questions(
-        self, agent_uuid: str, *, client: ClientScope | None = None
-    ) -> list[dict[str, object]]:
-        del client
+    async def list_open_questions(self, agent_uuid: str) -> list[dict[str, object]]:
         _ = self._require_agent(agent_uuid)
         return [
             OBJ.validate_python(q["row"])
@@ -333,9 +360,7 @@ class MemoryBackend:
         steps: Sequence[Mapping[str, object]],
         *,
         goal: str | None = None,
-        client: ClientScope | None = None,
     ) -> dict[str, object]:
-        del client
         rec = self._require_agent(agent_uuid)
         request = parse_set_steps(goal, list(steps))
         now = self.hub.clock().astimezone(UTC)
@@ -406,6 +431,7 @@ class MemoryBackend:
         webhook_url: str | None,
         hmac_secret: str | None,
         *,
+        client_id: str,
         subscription_id: str | None = None,
         expires_at: str | None = None,
         prev_secret_until: str | None = None,
@@ -434,6 +460,7 @@ class MemoryBackend:
             self.subs = [s for s in self.subs if s["id"] != sub_id]
         sub: dict[str, object] = {
             "id": sub_id,
+            "client_id": client_id,
             "agent_uuid": agent_uuid,
             "agent_alias": rec["alias"],
             "event_types": list(event_types),
@@ -465,7 +492,7 @@ def make_unit_app(
     resolve_host: Callable[[str], tuple[str, ...]] = resolve_public,
 ) -> tuple[FastAPI, list[datetime], MemoryBackend]:
     now_box = [datetime(2026, 12, 15, 12, 0, tzinfo=UTC)]
-    secrets_iter = iter(f"fixture-tok-{i:024d}" for i in range(1, 50))
+    secrets_iter = iter(f"fixture-tok-{i:03d}-test-secret" for i in range(1, 100))
     http_client = (
         None
         if webhook_transport is None
@@ -482,11 +509,12 @@ def make_unit_app(
         retry_base_s=0.01,
         mint_secret=lambda: next(hub_tokens),
     )
-    backend = MemoryBackend(hub)
+    store = MemoryOAuthStore()
+    backend = MemoryBackend(hub, store)
     hub.on_gone = backend.delete_subscription
     auth = McpAuthService(
         AuthConfig(TEST_TOKEN_DIGEST, lambda: now_box[0], lambda: next(secrets_iter)),
-        MemoryOAuthStore(),
+        store,
     )
     app = FastAPI()
     app.include_router(
@@ -538,7 +566,9 @@ async def init_session(client: httpx.AsyncClient, hdrs: dict[str, str]) -> dict[
     return {**hdrs, "Mcp-Session-Id": session_id}
 
 
-async def issue_oauth_tokens(client: httpx.AsyncClient) -> tuple[str, str, str, str]:
+async def issue_oauth_tokens(
+    client: httpx.AsyncClient, agent_uuid: str
+) -> tuple[str, str, str, str]:
     reg = await client.post(
         "/oauth/register",
         json={
@@ -565,6 +595,7 @@ async def issue_oauth_tokens(client: httpx.AsyncClient) -> tuple[str, str, str, 
             "code_challenge_method": "S256",
             "resource": resource_uri,
             "gateway_token": TEST_TOKEN,
+            "agent_uuid": agent_uuid,
             "decision": "approve",
         },
         follow_redirects=False,

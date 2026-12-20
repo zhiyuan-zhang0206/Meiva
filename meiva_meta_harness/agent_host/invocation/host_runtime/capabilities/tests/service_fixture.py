@@ -591,7 +591,7 @@ def capability_host(
             inbox=None,
             questions=None,
             steps=None,
-            client_claim=lambda _client: lambda _conn: None,
+            record_free_check=lambda _conn: None,
         ),
         lifecycle=lifecycle,
         user=UserAccess(),

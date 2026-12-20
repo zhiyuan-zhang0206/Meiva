@@ -21,6 +21,7 @@ if __name__ == "__main__":
     enter_scratch_home()
 
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.bindings import (  # noqa: E402
+    LOCAL_MCP_TOOLS,
     OPERATIONS,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.table import (  # noqa: E402
@@ -55,7 +56,8 @@ The table lists every operation once, sorted by family and operation name. It is
 for which operations exist, who may call them, through which surface, and which strict contracts
 they use. An SDK socket call may answer with its listed response contract or with `HostSDKRefusal`.
 User host-local routes accept `POST` with a JSON request body and answer with status, JSON body
-and content type (`JSONAnswer`).
+and content type (`JSONAnswer`). The Local router also exposes `claim_identity` for binding its
+provisioned Agent to the selected native session.
 
 | Operation | Family | Caller / principal | Grant | Surfaces | Placement | Request / response contracts | Summary |
 |---|---|---|---|---|---|---|---|
@@ -68,6 +70,8 @@ def _surface_names(operation: OperationBinding) -> str:
         surfaces.append("SDK socket")
     if operation.mcp is not None:
         surfaces.append("`/mcp`")
+        if operation.key in LOCAL_MCP_TOOLS:
+            surfaces.append("`/mcp/local`")
     if operation.user is not None:
         binding = operation.user
         if binding.local_path is not None:

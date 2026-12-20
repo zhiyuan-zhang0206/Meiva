@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -13,23 +12,15 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.external
 )
 from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
 
-from .test_cross_host_inbox_wake import client_call, inbound, make_bridge
+from .test_cross_host_inbox_wake import client_call, inbound, make_bridge, oauth_token
 
 _OBJ = TypeAdapter(dict[str, object])
 
 
 def _ordinary_bridge_app(tmp_path: Path) -> tuple[HostExternalMcpBridge, FastAPI, str]:
     now = datetime(2026, 12, 19, tzinfo=UTC)
-    bridge, app = make_bridge(tmp_path, node="mini", now=now)
-    token = "fixture-access-token-0000000000002"  # noqa: S105
-    bridge.store_token(
-        token_hash=hashlib.sha256(token.encode()).hexdigest(),
-        token_kind="access",  # noqa: S106 — token kind, not a credential
-        client_id="fixture-oauth-client",
-        scope="mcp",
-        expires_at=now.timestamp() + 100,
-        now=bridge.now_iso(),
-    )
+    token = "fixture-gateway-token-000000000000"  # noqa: S105
+    bridge, app = make_bridge(tmp_path, node="mini", now=now, bearer_token=token)
     return bridge, app, token
 
 
@@ -109,7 +100,8 @@ async def test_bridge_self_rows_refuse_disagreed_unknown_and_ordinary_callers(
                 {"caller": str(AGENT), **arguments},
             )
             assert ordinary["isError"] is True, name
-            assert "own runtime" in str(ordinary["content"]), name
+            error = "record-free home" if name in {"get_inbox", "ack_inbox"} else "own runtime"
+            assert error in str(ordinary["content"]), name
         refused = await _call(client, "register_agent", {"label": "must not register"})
         assert refused["isError"] is True
         assert "user before connecting" in str(refused["content"])
@@ -119,15 +111,7 @@ async def test_bridge_self_rows_refuse_disagreed_unknown_and_ordinary_callers(
 def _record_free_self_app(tmp_path: Path) -> tuple[HostExternalMcpBridge, FastAPI, str]:
     now = datetime(2026, 12, 19, tzinfo=UTC)
     bridge, app = make_bridge(tmp_path, node="mini", now=now, record_free=True)
-    token = "fixture-access-token-0000000000001"  # noqa: S105
-    bridge.store_token(
-        token_hash=hashlib.sha256(token.encode()).hexdigest(),
-        token_kind="access",  # noqa: S106 — token kind, not a credential
-        client_id="fixture-oauth-client",
-        scope="mcp",
-        expires_at=now.timestamp() + 100,
-        now=bridge.now_iso(),
-    )
+    token = oauth_token(bridge)
     return bridge, app, token
 
 
@@ -142,7 +126,7 @@ def _self_mcp_client(app: FastAPI, token: str) -> httpx.AsyncClient:
 async def test_record_free_self_rows_label_inbox_and_publication(tmp_path: Path) -> None:
     bridge, app, token = _record_free_self_app(tmp_path)
     async with _self_mcp_client(app, token) as mcp:
-        relabeled = await client_call(mcp, "set_label", {"label": " Renamed "}, pairing=None)
+        relabeled = await client_call(mcp, "set_label", {"label": " Renamed "})
         assert relabeled["isError"] is False
         label = _OBJ.validate_python(relabeled["structuredContent"])
         assert (label["agent_uuid"], label["agent_alias"], label["label"]) == (
@@ -150,19 +134,19 @@ async def test_record_free_self_rows_label_inbox_and_publication(tmp_path: Path)
             405,
             "Renamed",
         )
-        cleared = await client_call(mcp, "set_label", {"label": ""}, pairing=None)
+        cleared = await client_call(mcp, "set_label", {"label": ""})
         assert _OBJ.validate_python(cleared["structuredContent"])["label"] is None
 
         inbox_id = inbound(bridge.writes, "self-row")
-        inbox = await client_call(mcp, "get_inbox", {}, pairing=None)
+        inbox = await client_call(mcp, "get_inbox", {})
         messages = TypeAdapter(list[dict[str, object]]).validate_python(
             _OBJ.validate_python(inbox["structuredContent"])["messages"]
         )
         assert [message["id"] for message in messages] == [inbox_id]
         assert "self-row" in str(messages[0]["content"])
-        ack = await client_call(mcp, "ack_inbox", {"inbox_ids": [inbox_id]}, pairing=None)
+        ack = await client_call(mcp, "ack_inbox", {"inbox_ids": [inbox_id]})
         assert _OBJ.validate_python(ack["structuredContent"])["acked"] == 1
-        drained = await client_call(mcp, "get_inbox", {}, pairing=None)
+        drained = await client_call(mcp, "get_inbox", {})
         assert _OBJ.validate_python(drained["structuredContent"])["messages"] == []
 
         args: dict[str, object] = {
@@ -170,7 +154,7 @@ async def test_record_free_self_rows_label_inbox_and_publication(tmp_path: Path)
             "suggestions": ["Next"],
             "operation_key": "self-row-publish",
         }
-        published = await client_call(mcp, "display_to_user", args, pairing=None)
+        published = await client_call(mcp, "display_to_user", args)
         assert published["isError"] is False
         wire = _OBJ.validate_python(published["structuredContent"])
         assert (wire["agent_uuid"], wire["content"], wire["suggestions"]) == (
@@ -179,7 +163,7 @@ async def test_record_free_self_rows_label_inbox_and_publication(tmp_path: Path)
             ["Next"],
         )
         assert isinstance(wire["id"], int) and wire["display_id"] == wire["id"]
-        replayed = await client_call(mcp, "display_to_user", args, pairing=None)
+        replayed = await client_call(mcp, "display_to_user", args)
         assert replayed["structuredContent"] == published["structuredContent"]
 
         response = await mcp.post(
@@ -213,20 +197,19 @@ async def test_record_free_self_rows_questions_and_steps(tmp_path: Path) -> None
                 ],
                 "operation_key": "self-row-ask",
             },
-            pairing=None,
         )
         assert asked["isError"] is False
         asked_data = _OBJ.validate_python(asked["structuredContent"])
         ids = TypeAdapter(list[int]).validate_python(asked_data["question_ids"])
         assert len(ids) == 2 and asked_data["operation_key"] == "self-row-ask"
-        open_questions = await client_call(mcp, "list_open_questions", {}, pairing=None)
+        open_questions = await client_call(mcp, "list_open_questions", {})
         rows = TypeAdapter(list[dict[str, object]]).validate_python(
             _OBJ.validate_python(open_questions["structuredContent"])["questions"]
         )
         assert [row["id"] for row in rows] == ids
-        closed = await client_call(mcp, "close_question", {"question_id": ids[0]}, pairing=None)
+        closed = await client_call(mcp, "close_question", {"question_id": ids[0]})
         assert _OBJ.validate_python(closed["structuredContent"])["closed"] is True
-        remaining = await client_call(mcp, "list_open_questions", {}, pairing=None)
+        remaining = await client_call(mcp, "list_open_questions", {})
         rows = TypeAdapter(list[dict[str, object]]).validate_python(
             _OBJ.validate_python(remaining["structuredContent"])["questions"]
         )
@@ -239,12 +222,11 @@ async def test_record_free_self_rows_questions_and_steps(tmp_path: Path) -> None
                 "goal": "Ship the self rows",
                 "steps": [{"title": "Wire rows", "status": "in_progress"}],
             },
-            pairing=None,
         )
         assert steps["isError"] is False
         step_data = _OBJ.validate_python(steps["structuredContent"])
         assert step_data["goal"] == "Ship the self rows"
         assert len(TypeAdapter(list[dict[str, object]]).validate_python(step_data["steps"])) == 1
-        cleared_steps = await client_call(mcp, "set_steps", {"steps": []}, pairing=None)
+        cleared_steps = await client_call(mcp, "set_steps", {"steps": []})
         cleared_data = _OBJ.validate_python(cleared_steps["structuredContent"])
         assert cleared_data["goal"] is None and cleared_data["steps"] == []

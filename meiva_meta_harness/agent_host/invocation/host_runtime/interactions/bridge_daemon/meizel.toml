@@ -1,0 +1,7 @@
+exports = ["projection.py", "service.py"]
+
+[uses]
+"events.py" = ["projection.py"]
+"inbox.py" = ["projection.py"]
+"service.py" = ["events.py", "inbox.py"]
+"tests" = ["projection.py", "service.py"]

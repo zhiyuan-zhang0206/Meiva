@@ -11,7 +11,7 @@ from pathlib import Path
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from threading import Lock
-from typing import Annotated, ClassVar, Literal, Protocol
+from typing import Annotated, Literal, Protocol
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -19,7 +19,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from base.agents.messages.envelope import REPLY_SOURCE, validate_source
 from base.agents.messages.inbound import InboundPeer
 from base.agents.messages.reply_intent import parse_reply_visibility, resolve_agent_reply
-from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.quote import host_chat_quote
 from base.api_contracts.harness.arp.jsonl import OpeningNote
 from base.api_contracts.identity import parse_agent_uuid
@@ -254,32 +253,6 @@ class HarnessTurn:
 _log = logging.getLogger(__name__)
 
 
-@dataclass(frozen=True, slots=True)
-class ClientBinding:
-    provider: ClassVar[Harness] = Harness.ANTIGRAVITY
-
-    binding_id: str
-    verifier: bytes
-    cascade_id: str
-    record_path: Path
-
-
-def read_client_binding(conn: Connection) -> ClientBinding | None:
-    row = object_of(
-        conn.execute(
-            "SELECT binding_id, verifier, cascade_id, record_path FROM host_client_binding "
-            "WHERE singleton=1"
-        ).fetchone
-    )
-    match row:
-        case (str() as binding_id, bytes() as verifier, str() as cascade_id, str() as path):
-            return ClientBinding(binding_id, verifier, cascade_id, Path(path))
-        case None:
-            return None
-        case _:
-            raise ValueError("Client binding row is malformed")
-
-
 class ClientOwnedError(PermissionError): ...
 
 
@@ -290,8 +263,12 @@ def record_free_home(conn: Connection) -> bool:
     )
 
 
+def bridge_home(conn: Connection) -> bool:
+    return conn.execute("SELECT 1 FROM host_bridge_home").fetchone() is not None
+
+
 def client_owned_home(conn: Connection) -> bool:
-    return read_client_binding(conn) is not None or record_free_home(conn)
+    return bridge_home(conn) or record_free_home(conn)
 
 
 def require_managed(conn: Connection) -> None:
@@ -509,10 +486,6 @@ class HostLocalWrites:
         if inserted and self.notify_delivery is not None:
             self.notify_delivery(agent, inbox_id)
 
-    def client_binding(self, agent: UUID) -> ClientBinding | None:
-        with self.local_turn_transaction(agent, write=False) as (conn, _):
-            return read_client_binding(conn)
-
     def client_owned(self, agent: UUID) -> bool:
         with self.local_turn_transaction(agent, write=False) as (conn, _):
             return client_owned_home(conn)
@@ -593,7 +566,7 @@ class HostLocalWrites:
         decision = decide_inbound(receipt, request)
         if not isinstance(decision, Insert):
             return DeliveryResult(decision.receipt, inserted=False)
-        if read_client_binding(conn) is not None:
+        if bridge_home(conn):
             validate_client_input(request)
         return DeliveryResult(
             sqlite_store.insert_inbound(conn, request, digest=decision.digest),

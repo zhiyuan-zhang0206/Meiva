@@ -14,13 +14,13 @@ from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
     AmbiguousAgentAliasError,
 )
-from meiva_meta_harness.browser_http.external_mcp import EventHub, SubscriptionTarget
+from meiva_meta_harness.browser_http.external_mcp import EventHub, SubscriptionTarget, WebhookEvent
 from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 
-from ..birth import ManagedBirthService
-from ..config import AgentConfig, ManagedBirthFacts
-from ..host_db import mcp_subscriptions
+from ...birth import ManagedBirthService
+from ...config import AgentConfig, ManagedBirthFacts
+from ...host_db import mcp_subscriptions
 
 
 def resolve_local_agent(
@@ -79,6 +79,7 @@ class HostScheduleSubscriptionMixin:
         webhook_url: str | None,
         hmac_secret: str | None,
         *,
+        client_id: str,
         subscription_id: str | None = None,
         expires_at: str | None = None,
         prev_secret_until: str | None = None,
@@ -91,6 +92,7 @@ class HostScheduleSubscriptionMixin:
                     conn,
                     subscription_id=subscription_id or str(self.allocate_uuid()),
                     agent_uuid=target_uuid,
+                    client_id=client_id,
                     event_types=event_types,
                     delivery_mode=delivery_mode,
                     webhook_url=webhook_url,
@@ -119,13 +121,11 @@ class HostScheduleSubscriptionMixin:
     def list_targets_for(self, agent_uuid: str) -> tuple[SubscriptionTarget, ...]:
         target_uuid = canonical_agent_uuid(agent_uuid)
         with self.open_db(read_only=True) as conn:
-            subs = (
-                *mcp_subscriptions.list_subscriptions(conn, agent_uuid=target_uuid),
-                *mcp_subscriptions.list_subscriptions(conn, agent_uuid="*"),
-            )
+            subs = mcp_subscriptions.list_subscriptions(conn, agent_uuid=target_uuid)
         return tuple(
             SubscriptionTarget(
                 id=s.id,
+                client_id=s.client_id,
                 agent_uuid=s.agent_uuid,
                 event_types=s.event_types,
                 delivery_mode=s.delivery_mode,
@@ -137,6 +137,37 @@ class HostScheduleSubscriptionMixin:
             )
             for s in subs
         )
+
+    async def record_cloud_pull(
+        self, client_id: str, agent: UUID, inbox_ids: Sequence[int]
+    ) -> None:
+        def run() -> None:
+            with self.open_db() as conn:
+                mcp_subscriptions.record_inbox_observations(
+                    conn, client_id, str(agent), inbox_ids, pulled_at=self.now_iso()
+                )
+
+        await asyncio.to_thread(run)
+
+    async def record_notification_delivery(
+        self, event: WebhookEvent, target: SubscriptionTarget
+    ) -> None:
+        client_id = target.client_id
+        inbox_id = event.payload.get("inbox_id")
+        if client_id is None or not isinstance(inbox_id, int):
+            return
+
+        def run() -> None:
+            with self.open_db() as conn:
+                mcp_subscriptions.record_inbox_observations(
+                    conn,
+                    client_id,
+                    event.agent_uuid,
+                    (inbox_id,),
+                    webhook_delivered_at=self.now_iso(),
+                )
+
+        await asyncio.to_thread(run)
 
     def _publish_event(self, event_type: str, agent_uuid: str, payload: dict[str, object]) -> None:
         targets = self.list_targets_for(agent_uuid)

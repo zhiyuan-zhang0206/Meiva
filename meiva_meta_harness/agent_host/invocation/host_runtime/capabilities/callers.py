@@ -15,7 +15,6 @@ from sqlite3 import Connection
 from uuid import UUID
 
 from base.native_process.ownership import OwnedProcess
-from meiva_meta_harness.browser_http.external_mcp.client_inbox import ClientInbox
 from meiva_meta_harness.cluster.authority.peer_contract.authority import AuthorityState
 
 from .schedule_process import ScheduleProcess
@@ -41,9 +40,8 @@ class AgentCaller:
 @dataclass(frozen=True, slots=True)
 class ExternalCaller:
     caller: str | None
-    client_principal: str | None = None
-    client_pairing: str | None = None
-    client_inbox: ClientInbox | None = None
+    cloud_client_id: str | None = None
+    local_client_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

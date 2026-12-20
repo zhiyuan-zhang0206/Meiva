@@ -78,6 +78,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.bindings
     McpBinding,
     OperationBinding,
     OperationTable,
+    local_mcp_tools,
     mcp_tools,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.decisions import (
@@ -91,7 +92,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.service 
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.bindings import (
     USER_BINDINGS,
 )
-from meiva_meta_harness.browser_http.external_mcp.protocol import McpToolContext
+from meiva_meta_harness.browser_http.external_mcp.protocol import McpTool, McpToolContext
 
 from .service_fixture import ROOT, capability_host
 
@@ -510,6 +511,21 @@ def test_operation_table_rejects_mcp_caller_rule_drift() -> None:
     for binding, message in drifted:
         with pytest.raises(ValueError, match=message):
             _ = OperationTable((OperationBinding(key="drift", description="drift", mcp=binding),))
+
+
+def test_local_mcp_registry_excludes_cloud_inbox_tools(tmp_path: Path) -> None:
+    host = capability_host(tmp_path)
+
+    async def claim(_args: object, _context: McpToolContext) -> dict[str, object]:
+        return {}
+
+    claim_tool = McpTool("claim_identity", {"name": "claim_identity"}, claim)
+    local_names = {tool.name for tool in local_mcp_tools(host.service, claim_tool)}
+    cloud_names = {tool.name for tool in mcp_tools(host.service)}
+    assert {"claim_identity", "display_to_user", "send_message"}.issubset(local_names)
+    assert local_names.isdisjoint({"get_inbox", "ack_inbox"})
+    assert {"get_inbox", "ack_inbox", "display_to_user", "send_message"}.issubset(cloud_names)
+    assert "claim_identity" not in cloud_names
 
 
 async def test_mcp_tools_enforce_the_row_caller_rule_before_dispatch(tmp_path: Path) -> None:
