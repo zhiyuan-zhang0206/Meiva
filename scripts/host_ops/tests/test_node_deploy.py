@@ -108,6 +108,7 @@ def test_node_entry_dynamic_symlink(tmp_path: Path) -> None:
     assert env["PYTHONPATH"] == str(resolved_src)
     assert env["MEIVA_NODE_HOME"] == str(home.resolve())
     assert env["MEIVA_HOME"] == str(tmp_path / "meiva")
+    assert "MEIVA_HOME" not in build_entry_env({}, source_root=resolved_src, home=home)
 
 
 def test_stage_preflight_pass_and_fail_closed(tmp_path: Path) -> None:

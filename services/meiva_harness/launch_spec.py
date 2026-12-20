@@ -27,6 +27,7 @@ class HarnessLaunchSpec(BaseModel):
     workspace: Path
     user_home: Path
     meiva_home: Path
+    host_home: Path
     database: Path
     executable: Path
     node: str = Field(min_length=1)
@@ -51,6 +52,7 @@ class HarnessLaunchSpec(BaseModel):
             ("workspace", self.workspace),
             ("user_home", self.user_home),
             ("meiva_home", self.meiva_home),
+            ("host_home", self.host_home),
             ("database", self.database),
             ("executable", self.executable),
             ("credentials_file", self.credentials_file),

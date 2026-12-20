@@ -445,7 +445,7 @@ async def test_real_process_discovers_host_sdk_and_direct_desktop_mcp_sockets(
             llm_override="services.meiva_harness.tests.fake_model:make_sdk_probe_model",
             host_sdk_socket=stub.path,
         )
-        run_dir(spec.meiva_home).mkdir(exist_ok=True)
+        run_dir(spec.meiva_home).mkdir(parents=True, exist_ok=True)
         chrome_mcp_socket(spec.meiva_home, 9222).touch()
         computer_mcp_socket(spec.meiva_home).touch()
         process = await _spawn_real(spec, tmp_path.resolve() / "sdk.json")

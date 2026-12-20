@@ -29,7 +29,7 @@ import subprocess
 import sys
 import urllib.error
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
@@ -331,7 +331,9 @@ class BrowserDaemonArgs:
 
 def parse_args(argv: Sequence[str] | None = None) -> BrowserDaemonArgs:
     parser = argparse.ArgumentParser(description="Shared headed Chrome daemon")
-    _ = parser.add_argument("--home", type=Path, default=None, help="Meiva node home directory")
+    _ = parser.add_argument(
+        "--meiva-home", dest="home", type=Path, default=None, help="Meiva data home directory"
+    )
     _ = parser.add_argument("--cdp-port", type=int, default=None, help="Override Chrome CDP port")
     _ = parser.add_argument(
         "--chrome-profile", type=Path, default=None, help="Override Chrome user-data directory"
@@ -359,10 +361,11 @@ def parse_args(argv: Sequence[str] | None = None) -> BrowserDaemonArgs:
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     homes = ProcessHomes.from_environment(os.environ, user_home=user_home())
+    home = (homes.meiva_home if args.home is None else args.home.expanduser()).resolve()
+    homes = replace(homes, meiva_home=home)
     env = process_environment(
         ProcessKind.SIDECAR, environ=os.environ, homes=homes, sidecar=SidecarKind.BROWSER
     )
-    home = (homes.meiva_home if args.home is None else args.home.expanduser()).resolve()
     cdp_port = args.cdp_port if args.cdp_port is not None else FIXED_PORTS["browser"]
     profile = (
         args.chrome_profile.expanduser().resolve()

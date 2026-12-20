@@ -13,6 +13,7 @@ from base.host.boundary.options import attribute, raw
 from base.host.env.port_table import FIXED_PORTS
 from base.host.system.hostport import Host
 from base.paths import meiva_home
+from base.paths.host_home import host_home
 from base.sessions.helperproc import helper_client
 from services.desktop.permissions_helper import lifecycle
 from services.desktop.permissions_helper.launchd_job import LaunchdFacts, helper_job_label
@@ -65,9 +66,11 @@ def verify_signature(app: Path) -> None:
 def install_env(artifact_dir: Path | None = None) -> lifecycle.InstallEnv:
     home = meiva_home()
     host = Host.system(environ=os.environ)
+    account_home = Path.home()
     build = lifecycle.BuildEnv(
         home=home,
-        facts=LaunchdFacts.of(host, user_home=Path.home()),
+        host_home=host_home(host.environ, user_home=account_home),
+        facts=LaunchdFacts.of(host, user_home=account_home),
         run=host.run,
         timers=SYSTEM_TIMERS,
         clock=Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS),

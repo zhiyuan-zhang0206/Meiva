@@ -84,11 +84,19 @@ def test_a_launched_context_takes_the_system_zone_and_the_stated_node() -> None:
 def test_a_launched_context_carries_the_homes_and_the_generator_its_sampling_owner_uses(
     unit_home: Path,
 ) -> None:
-    context = boot.launched_context(env={"MEIVA_AGENT_ID": "7"})
+    host_home = unit_home / "node"
+    meiva_home = unit_home / "data"
+    env = {
+        "MEIVA_AGENT_ID": "7",
+        "MEIVA_NODE_HOME": str(host_home),
+        "MEIVA_HOME": str(meiva_home),
+    }
+    context = boot.launched_context(env=env)
     assert context is not None
     assert context.require_user_home() == Path.home()
-    assert context.require_meiva_home() == unit_home
-    assert context.require_environ() == {"MEIVA_AGENT_ID": "7"}
+    assert context.host_home == host_home
+    assert context.require_meiva_home() == meiva_home
+    assert context.require_environ() == env
     assert not isinstance(context.require_rng(), random.SystemRandom)
 
     previous = process_context.unbind_context()

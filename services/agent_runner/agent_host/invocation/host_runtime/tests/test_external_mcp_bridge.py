@@ -156,7 +156,7 @@ def setup_bridge_app(
     state = prepare_managed_birth(
         config,
         registry=HostRegistry(home.resolve(), darwin=False, now=lambda: now),
-        user_home=user_home,
+        meiva_home=user_home,
     )
     assert state is not None
     agents_dir = home / "state" / "agents"

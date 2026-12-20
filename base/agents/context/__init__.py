@@ -199,6 +199,9 @@ class MeivaContext:
     # that needs it asks `require_meiva_home()` instead of resolving the home a second way.
     meiva_home: Path | None = None
 
+    # The Agent Host bootstrap and state root (MEIVA_NODE_HOME).
+    host_home: Path | None = None
+
     # meiva:note
     # The random source of this process, which the root fills with the generator it builds once:
     # general entropy for retry jitter, idempotency keys and identifiers no secret rides on.

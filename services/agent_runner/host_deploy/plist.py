@@ -16,7 +16,7 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.credentials import NO_CREDENTIALS, HostCredentials
 from base.host.env.agent_env import GATEWAY_URL_ENV, HOST_NAME_ENV
-from base.host.env.port_table import FIXED_PORTS
+from base.host.env.port_table import DEFAULT_MEMORY_SEARCH_URI
 from base.host.env.process_lifecycle import ProcessKind, SidecarKind, unit_lifecycle
 from base.host.env.processes import ProcessHomes, process_environment
 from base.host.system.process_supervisor import ServiceRef, UnitSpec
@@ -322,7 +322,7 @@ def _embedding(context: UnitSpecContext, *, what: str) -> EmbeddingDeployConfig:
 
 
 def _memory_search_uri(context: UnitSpecContext) -> str:
-    return context.memory_search_uri or f"http://127.0.0.1:{FIXED_PORTS['memory_search']}"
+    return context.memory_search_uri or DEFAULT_MEMORY_SEARCH_URI
 
 
 def _memory_search_port(context: UnitSpecContext) -> int:
@@ -355,6 +355,10 @@ def _embeddinggemma_args(
     context: UnitSpecContext, config: EmbeddingGemmaSidecarConfig
 ) -> list[str]:
     embedding = _embedding(context, what="embeddinggemma sidecar")
+    endpoint = urlsplit(embedding.endpoint)
+    port = endpoint.port or (443 if endpoint.scheme == "https" else 80)
+    if port != config.port:
+        raise ValueError("deploy.embedding.endpoint port must match the embeddinggemma bind port")
     args = [
         "--model-path",
         config.model_path,
@@ -381,8 +385,6 @@ def _embeddinggemma_args(
 
 def _memory_indexer_args(context: UnitSpecContext, config: MemoryIndexerSidecarConfig) -> list[str]:
     args = [
-        "--home",
-        str(context.meiva_home),
         "--memory-dir",
         str(config.memory_dir.resolve()),
         "--health-port",
@@ -416,8 +418,6 @@ def _memory_indexer_args(context: UnitSpecContext, config: MemoryIndexerSidecarC
 
 def _memory_search_args(context: UnitSpecContext, config: MemorySearchSidecarConfig) -> list[str]:
     args = [
-        "--home",
-        str(context.meiva_home),
         "--data-dir",
         str(config.data_dir.resolve()),
         "--port",
@@ -435,9 +435,9 @@ def _sidecar_args(context: UnitSpecContext, kind: str) -> list[str]:
     config = _sidecar_config(context, kind)
     node = _node(context, what=f"{kind} sidecar spec")
     if kind in {"browser", "computer-mcp"}:
-        return ["--home", str(context.meiva_home), "--machine-name", node]
+        return ["--machine-name", node]
     if kind == "pty-sessions":
-        return ["--home", str(context.meiva_home)]
+        return []
     if kind == "embeddinggemma":
         if not isinstance(config, EmbeddingGemmaSidecarConfig):
             raise TypeError("embeddinggemma sidecar requires its typed deploy config")

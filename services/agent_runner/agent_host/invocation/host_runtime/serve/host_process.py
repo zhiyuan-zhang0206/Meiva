@@ -7,6 +7,7 @@ from uuid import UUID
 from base.agents.to_user.host_links import LinkedFilePolicy
 from base.clock import Clock
 from base.host.credentials import NO_CREDENTIALS, HostCredentials
+from base.host.env.processes import ProcessHomes
 from base.host.system.process_supervisor import ProcessSupervisor
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.browser_http.server import BrowserListenerConfig
@@ -45,7 +46,7 @@ class HostProcess:
     read_nonce: Callable[[], str] | None = None
     linked_files: LinkedFilePolicy | None = None
     browser: BrowserListenerConfig | None = None
-    user_home: Path = field(kw_only=True)
+    homes: ProcessHomes = field(kw_only=True)
     # The live host environment, used only to close the Claude SDK merge at launch.
     parent_environ: Mapping[str, str] = field(kw_only=True, repr=False)
     config_path: Path | None = None
@@ -54,6 +55,10 @@ class HostProcess:
     embedding_locator: EmbeddingLocator | None = None
     meiva_harness_fallbacks: MeivaHarnessFallbacks | None = None
     supervisor: ProcessSupervisor = field(kw_only=True)
+
+    @property
+    def user_home(self) -> Path:
+        return self.homes.user_home
 
     def meiva_database(self, agent: UUID) -> Path | None:
         fallback = self.meiva_harness_fallbacks

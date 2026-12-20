@@ -41,7 +41,8 @@ from base.host.env.agent_env import AGENT_ID_ENV, SCHEDULE_ID_ENV
 from base.host.env.agent_slices import CHILD_SETTING_NAMES, LaunchedFields, setting_default
 from base.lm.catalog import ModelCatalog
 from base.log import guard_default_logging
-from base.paths.home import user_home
+from base.paths.home import home_from_env, user_home
+from base.paths.host_home import host_home
 from meiva.mcps import McpClients
 from meiva.mcps.config import MCP_CONNECT_TIMEOUT_SECONDS
 from meiva.sdk_surface import meiva_module, process_context
@@ -127,22 +128,23 @@ def launched_context(*, env: Mapping[str, str]) -> MeivaContext | None:
     identity = launched_identity(env)
     if identity is None:
         return None
-    from base.paths.home import resolve_meiva_home
-
     # The configuration this process was launched with: later writes to the live environment
     # (which `environ` still carries for the processes this one starts) do not reconfigure it.
     launch = dict(env)
     machine = launched_machine(launch)
     clock = launched_clock(launch)
     rng = _new_rng()
+    account_home = user_home()
+    meiva_home = home_from_env(launch, user_home=account_home)
     return MeivaContext(
         identity=identity,
         harness=DEFAULT_HARNESS,
-        clients=process_clients(inputs=ClientInputs.launched()),
+        clients=process_clients(inputs=ClientInputs.launched(), home=meiva_home),
         machine=machine,
         clock_factory=lambda: clock,
-        user_home=user_home(),
-        meiva_home=resolve_meiva_home(),
+        user_home=account_home,
+        meiva_home=meiva_home,
+        host_home=host_home(launch, user_home=account_home),
         environ=env,
         rng=rng,
     )
@@ -372,7 +374,6 @@ def _load_inputs(
     home: Path,
     credentials: HostCredentials | None = None,
 ) -> LoadInputs:
-    from base.paths.home import user_home
     from meiva.sdk_surface.extensions import build_sdk_model_catalog
 
     # meiva:note

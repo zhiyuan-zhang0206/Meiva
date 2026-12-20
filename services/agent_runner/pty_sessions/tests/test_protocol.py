@@ -158,7 +158,8 @@ def test_a_second_service_refuses_to_start_over_a_live_one(
     from base.sessions.pty.tests.pty_service import REPO
 
     env = {
-        "MEIVA_HOME": str(pty_service.home),
+        "MEIVA_NODE_HOME": str(pty_service.home),
+        "MEIVA_HOME": str(pty_service.home / "meiva"),
         "PATH": "/usr/bin:/bin",
     }
     result = subprocess.run(

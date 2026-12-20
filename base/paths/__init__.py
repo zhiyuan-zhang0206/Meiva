@@ -138,7 +138,7 @@ def permissions_helper_socket(home: Path, port: int) -> Path:
 
 
 def permissions_helper_run_dir(home: Path) -> Path:
-    """Host-owned runtime directory of this home's permissions helper.
+    """Runtime directory of the permissions helper under MEIVA_HOME.
 
     Holds the durable `helper-stopped` shutdown intent. Pure: the installing
     or retiring process creates it."""
@@ -160,14 +160,9 @@ def vault_dir(*, home: Path) -> Path:
     return _root(home) / "vault"
 
 
-def memory_dir(*, home: Path, fallback_home: Path | None = None) -> Path:
-    """Shared Markdown notes in the authoring Vault checkout."""
-    primary = vault_dir(home=home) / "memory"
-    if fallback_home is not None and not primary.is_dir():
-        fallback = fallback_home / "vault" / "memory"
-        if fallback.is_dir():
-            return fallback
-    return primary
+def memory_dir(*, home: Path) -> Path:
+    """Shared Markdown notes in the Meiva home's authoring Vault checkout."""
+    return vault_dir(home=home) / "memory"
 
 
 def skills_dir(home: Path) -> Path:

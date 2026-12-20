@@ -351,7 +351,7 @@ def _module_args(raw: bytes) -> list[str]:
 def test_machine_sidecar_specs_always_carry_machine_name(tmp_path: Path, kind: str) -> None:
     args = _module_args(render_unit_content(kind, _unit_context(tmp_path)))
     assert args[-2:] == ["--machine-name", "n1"]
-    assert args[:2] == ["--home", str((tmp_path / "user" / ".meiva").resolve())]
+    assert args == ["--machine-name", "n1"]
     with pytest.raises(ValueError, match="node"):
         _ = render_unit_content(kind, _unit_context(tmp_path, node="  "))
 
@@ -511,10 +511,10 @@ def test_host_renderer_separates_homes_and_applies_deploy_proxy(tmp_path: Path) 
     assert "fixture-secret" not in env.values()
     host_args = _plist_arguments(raw_host)
     assert host_args[host_args.index("--home") + 1] == str((tmp_path / "host").resolve())
-    sidecar_args = _module_args(
-        render_unit_content("browser", _unit_context(tmp_path, deploy=deployment))
-    )
-    assert sidecar_args[:2] == ["--home", str((tmp_path / "meiva-home").resolve())]
+    sidecar = render_unit_content("browser", _unit_context(tmp_path, deploy=deployment))
+    assert _plist_env(sidecar)["MEIVA_HOME"] == env["MEIVA_HOME"]
+    assert _plist_env(sidecar)["MEIVA_NODE_HOME"] == env["MEIVA_NODE_HOME"]
+    assert _module_args(sidecar) == ["--machine-name", "n1"]
 
 
 def test_every_unit_renderer_applies_deploy_proxy_keys(tmp_path: Path) -> None:

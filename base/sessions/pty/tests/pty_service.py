@@ -74,7 +74,13 @@ class PtyServiceProcess:
     def start(self) -> None:
         assert self.process is None or self.process.poll() is not None, "already running"
         _assert_not_shared(service_socket_path(run_dir(self.home)))
-        env = {**os.environ, "MEIVA_HOME": str(self.home), "HOME": str(self.home), **self.extra_env}
+        env = {
+            **os.environ,
+            "MEIVA_NODE_HOME": str(self.home),
+            "MEIVA_HOME": str(self.home / "meiva"),
+            "HOME": str(self.home),
+            **self.extra_env,
+        }
         with self.log.open("ab") as log:
             self.process = subprocess.Popen(
                 [sys.executable, "-m", "services.agent_runner.pty_sessions.daemon"],

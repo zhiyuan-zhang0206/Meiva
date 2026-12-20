@@ -56,6 +56,7 @@ def helper_build_env(
         clock_timers, clock = timers, Clock(config, timers=timers)
     env = BuildEnv(
         home=home,
+        host_home=home / "host",
         facts=launchd_facts(home),
         run=run,
         timers=clock_timers,

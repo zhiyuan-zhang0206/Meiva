@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter
 
+from base.host.env.processes import ProcessHomes
 from services.desktop.permissions_helper import activation_plan as plan
 
 _STOP_PROTOCOL = {"helper_shutdown_v1": True}
@@ -73,7 +74,7 @@ def test_the_plist_pins_the_binary_the_socket_and_a_restart_on_failure() -> None
         log="/logs/permissions-helper.log",
         socket="/run/permissions-helper.1.sock",
         run_dir="/run/permissions-helper",
-        user_home=Path("/Users/fixture"),
+        homes=ProcessHomes(Path("/Users/fixture"), Path("/deployment"), Path("/meiva-data")),
     )
 
     assert result["Label"] == "com.meiva.permissions-helper.x"
@@ -82,8 +83,8 @@ def test_the_plist_pins_the_binary_the_socket_and_a_restart_on_failure() -> None
     assert environment["MEIVA_PERMISSIONS_HELPER_SOCKET"] == "/run/permissions-helper.1.sock"
     assert environment["MEIVA_PERMISSIONS_HELPER_RUN_DIR"] == "/run/permissions-helper"
     assert environment["HOME"] == "/Users/fixture"
-    assert environment["MEIVA_NODE_HOME"] == "/Users/fixture/.meiva/host"
-    assert environment["MEIVA_HOME"] == "/Users/fixture/.meiva"
+    assert environment["MEIVA_NODE_HOME"] == "/deployment"
+    assert environment["MEIVA_HOME"] == "/meiva-data"
     assert result["KeepAlive"] == {"SuccessfulExit": False}
     assert (
         result["StandardOutPath"] == result["StandardErrorPath"] == "/logs/permissions-helper.log"

@@ -12,8 +12,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from base.clock import SYSTEM_TIMERS
+from meiva.mcps._clients import McpClients
 from meiva.mcps._guards import socket_is_live
-from meiva.mcps._remote import RemoteMCPClient
 from meiva.mcps.tests.daemon.daemon_support import fixture_entry, write_servers
 from meiva.mcps.tests.line_streams import leftover_socket
 from meiva.mcps.tests.line_streams import short_dir as short_dir
@@ -70,13 +70,18 @@ def test_the_daemon_serves_the_shared_socket_and_stops_on_sigterm(short_dir: Pat
     home.mkdir()
     env_log = home / "child-environment.json"
     write_servers(home, {"fs": fixture_entry(fixture_env_log=env_log)})
-    socket_path = str(home / "run" / "mcp_daemon.sock")
+    host_home = home.with_name("host")
+    host_home.mkdir()
+    write_servers(host_home, {"other": fixture_entry()})
+    clients = McpClients.for_home(home, 30.0, timers=SYSTEM_TIMERS)
+    socket_path = str(clients.socket_path)
 
     with running_daemon(home, short_dir) as proc:
         wait_until_live(socket_path, proc)
-        tools = RemoteMCPClient(socket_path, timers=SYSTEM_TIMERS).list_tools(
-            "fs", timeout_seconds=30.0, agent_id=None
-        )
+        try:
+            tools = clients.list_tools("fs", timeout_seconds=30.0, agent_id=None)
+        finally:
+            clients.close()
         proc.send_signal(signal.SIGTERM)
         assert proc.wait(timeout=15) == 0
 

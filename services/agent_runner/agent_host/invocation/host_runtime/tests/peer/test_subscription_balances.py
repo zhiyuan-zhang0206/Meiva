@@ -641,6 +641,7 @@ async def test_synthetic_codex_and_claude_discovery_and_observer_without_managed
         {"HOME": str(user_home)},
         parent_environ={"HOME": str(user_home)},
         user_home=user_home,
+        meiva_home=user_home,
         clock=lambda: now,
     )
     assert harness_cfg.harness is Harness.CLAUDE_CODE

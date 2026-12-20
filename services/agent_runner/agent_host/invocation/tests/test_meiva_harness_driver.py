@@ -180,13 +180,14 @@ def _config(
     llm_override: str = _FAST,
     gate: Path | None = None,
 ) -> MeivaHarnessConfig:
+    homes = ProcessHomes(home.resolve(), home.resolve(), home.resolve())
     environment = process_environment(
         ProcessKind.MEIVA_HARNESS,
         environ={
             "PATH": os.environ.get("PATH", os.defpath),
             "TMPDIR": os.environ.get("TMPDIR", "/tmp"),  # noqa: S108
         },
-        homes=ProcessHomes(home.resolve(), home.resolve(), home.resolve()),
+        homes=homes,
         launch_facts={"MEIVA_MACHINE_NAME": "mini", "TZ": "UTC"},
     )
     if gate is not None:
@@ -204,8 +205,7 @@ def _config(
     credentials_file.chmod(0o600)
     built = meiva_harness_configs(
         _node_config(home),
-        home=home.resolve(),
-        user_home=home.resolve(),
+        homes=homes,
         executable=sys.executable,
         environment=environment,
         rng=seeded_rng(),

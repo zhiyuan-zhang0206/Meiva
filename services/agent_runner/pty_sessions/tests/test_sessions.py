@@ -396,22 +396,21 @@ def test_a_process_inside_a_session_is_told_it_is_hosted_there(unit_home: Path) 
     from base.sessions.pty.tests.pty_service import REPO
 
     name = "meiva-test-hosting-1"
-    new(name, REPO, {"MEIVA_HOME": str(unit_home)})
+    new(name, REPO)
     probe = (
         "import os; from pathlib import Path; "
         "from base.sessions.hosting import hosting_supervised_session as hosting; "
-        "print('hosted-in=' + str(hosting(Path(os.environ['MEIVA_HOME']))))"
+        "print('hosted-in=' + str(hosting(Path(os.environ['MEIVA_NODE_HOME']))))"
     )
     type_line(name, f'{sys.executable} -c "{probe}"')
     output_until(name, f"hosted-in={name}")
-    assert wait_for(lambda: hosting_from_outside() is None)
+    assert wait_for(lambda: hosting_from_outside(unit_home) is None)
 
 
-def hosting_from_outside() -> str | None:
-    from base.paths import meiva_home
+def hosting_from_outside(host_home: Path) -> str | None:
     from base.sessions.hosting import hosting_supervised_session
 
-    return hosting_supervised_session(meiva_home())
+    return hosting_supervised_session(host_home)
 
 
 def test_initial_command_provenance_is_opt_in_and_keeps_original_allocation(

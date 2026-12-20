@@ -13,6 +13,7 @@ from base.daemon.schedules.inputs import ScheduleInputs
 from base.log import prepare_process_logging
 from base.native_process.loaded_commit import LoadedCommit
 from base.paths.home import user_home
+from base.paths.host_home import host_home
 from meiva.boot import (
     ClientInputs,
     launched_clock,
@@ -46,6 +47,7 @@ def fresh_schedule_entry(
     clock = launched_clock(process_env)
     prior = getattr(meiva, "context", None)
     rng = random.SystemRandom()
+    account_home = user_home()
     clients = process_clients(inputs=ClientInputs.launched(), home=home)
     process_context.bind_context(
         MeivaContext(
@@ -54,7 +56,8 @@ def fresh_schedule_entry(
             machine=machine,
             clock_factory=lambda: clock,
             meiva_home=home,
-            user_home=user_home(),
+            user_home=account_home,
+            host_home=host_home(process_env, user_home=account_home),
             environ=process_env,
             rng=rng,
         )

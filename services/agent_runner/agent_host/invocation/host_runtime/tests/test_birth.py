@@ -5,6 +5,7 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
+from base.agents.context import AgentIdentity, MeivaContext
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.host.atomic_io import write_text_atomic
@@ -111,6 +112,7 @@ def test_external_provider_permissions_follow_the_node_setting(
         {"HOME": str(tmp_path)},
         parent_environ={"HOME": str(tmp_path)},
         user_home=tmp_path,
+        meiva_home=tmp_path,
         clock=system_clock().now,
     )
     assert options.harness_skip_permissions is node_opt_in
@@ -162,16 +164,16 @@ def test_local_birth_profiles_build_from_executables_and_workspace_root(
             _ = prepare_managed_birth(
                 configured,
                 registry=fixture_registry(request.home),
-                user_home=tmp_path,
+                meiva_home=tmp_path,
             )
         return
 
     state = prepare_managed_birth(
-        configured, registry=fixture_registry(request.home), user_home=tmp_path
+        configured, registry=fixture_registry(request.home), meiva_home=tmp_path
     )
     assert state is not None
     expected_profiles = build_local_birth_profiles(
-        configured, home=request.home, user_home=tmp_path
+        configured, home=request.home, meiva_home=tmp_path
     )
     assert state.profiles == expected_profiles
     assert tuple(profile.harness for profile in state.profiles) == (
@@ -179,6 +181,27 @@ def test_local_birth_profiles_build_from_executables_and_workspace_root(
         Harness.CODEX,
         Harness.ANTIGRAVITY,
     )
+
+
+def test_managed_workspace_root_matches_the_context_meiva_home(tmp_path: Path) -> None:
+    request, _ = birth_fixture(tmp_path)
+    meiva_home = tmp_path / "meiva-data"
+    config = read_config(request.config, home=request.home).model_copy(
+        update={"workspace_root": None, "codex": Path("/usr/bin/false"), "enable_sdk": True}
+    )
+    state = prepare_managed_birth(
+        config, registry=fixture_registry(request.home), meiva_home=meiva_home
+    )
+    assert state is not None
+    context = MeivaContext(
+        identity=AgentIdentity(17, True),
+        host_home=request.home,
+        meiva_home=meiva_home,
+        user_home=tmp_path / "account",
+    )
+    assert context.host_home != context.meiva_home
+    assert state.profiles[0].workspace_root == context.agent_workspace(17).parent
+    assert state.profiles[0].workspace_root == meiva_home / "workspaces"
 
 
 def test_meiva_harness_profile_has_no_per_agent_credential_source(tmp_path: Path) -> None:

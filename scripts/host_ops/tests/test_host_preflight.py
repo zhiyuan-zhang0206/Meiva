@@ -8,6 +8,7 @@ import plistlib
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 from pydantic import TypeAdapter
@@ -69,6 +70,7 @@ def _write_config(
     deploy: LocalDeployConfig,
     *,
     credentials_file: str | None = "credentials",
+    memory_search_uri: str | None = None,
 ) -> Path:
     config = home / "host.json"
     document: dict[str, Any] = {
@@ -78,6 +80,8 @@ def _write_config(
         "local_token_file": str(home / "local-token"),
         "deploy": deploy.model_dump(mode="json"),
     }
+    if memory_search_uri is not None:
+        document["memory_search_uri"] = memory_search_uri
     if credentials_file is not None:
         document["credentials_file"] = credentials_file
     _ = config.write_text(json.dumps(document), encoding="utf-8")
@@ -231,41 +235,53 @@ def _render_context(tmp_path: Path):
         config_path=home / "host.json",
         node="mini",
         deploy=_deploy(tmp_path, embedding=True).model_copy(
-            update={"web_label": "io.meiva.web.mini"}
+            update={"web_label": "io.meiva.web.mini", "meiva_home": tmp_path / "user-data"}
         ),
         agents_dir=tmp_path / "agents",
         credentials_file=credentials,
         credentials=HostCredentials(
             {"MEIVA_EMBEDDINGGEMMA_API_KEY": "fixture-secret", "GEMINI_API_KEY": "fixture-secret"}
         ),
-        memory_search_uri="http://127.0.0.1:19531",
+        memory_search_uri="http://127.0.0.1:21191",
     )
 
 
-def test_every_rendered_unit_argv_parses_with_its_real_daemon_parser(tmp_path: Path) -> None:
+def test_web_and_desktop_unit_argv_parse_with_the_real_daemons(tmp_path: Path) -> None:
     import argparse
-    import os
 
-    from services.agent_runner.agent_host.invocation.host_runtime.__main__ import build_arg_parser
+    from scripts.host_ops.host_deploy.web_entry import build_parser as build_web_parser
     from services.agent_runner.pty_sessions.daemon import parse_args as parse_pty_args
-    from services.derived.embeddinggemma.config import parse_args as parse_gemma_args
-    from services.derived.memory_indexer.cli import parse_explicit_launch
-    from services.derived.memory_search.cli import parse_explicit_config
     from services.desktop.browser.daemon import parse_args as parse_browser_args
     from services.desktop.computer.mcp_daemon import parse_args as parse_computer_args
 
     context = _render_context(tmp_path)
-    host_args = _program_arguments_for_test(render_unit_content("host", context))
-    _ = build_arg_parser(exit_on_error=False).parse_args(host_args[2:])
     web_args = _program_arguments_for_test(render_unit_content("web", context))
-    from scripts.host_ops.host_deploy.web_entry import build_parser as build_web_parser
-
     _ = build_web_parser().parse_args(web_args[2:])
     _ = parse_browser_args(_module_arguments_for_test(render_unit_content("browser", context)))
     _ = parse_computer_args(
         _module_arguments_for_test(render_unit_content("computer-mcp", context))
     )
-    _ = parse_pty_args(_module_arguments_for_test(render_unit_content("pty-sessions", context)))
+    parse_pty_args(_module_arguments_for_test(render_unit_content("pty-sessions", context)))
+    with pytest.raises((SystemExit, argparse.ArgumentError, ValueError)):
+        _ = parse_browser_args([])
+
+
+def test_rendered_memory_units_share_search_and_embedding_coordinates(tmp_path: Path) -> None:
+    import argparse
+
+    from services.agent_runner.agent_host.invocation.host_runtime.__main__ import build_arg_parser
+    from services.agent_runner.agent_host.invocation.host_runtime.config import (
+        read_bootstrap_config,
+    )
+    from services.derived.embeddinggemma.config import parse_args as parse_gemma_args
+    from services.derived.memory_indexer.cli import parse_explicit_launch
+    from services.derived.memory_search.cli import parse_explicit_config
+
+    context = _render_context(tmp_path)
+    host_args = _program_arguments_for_test(render_unit_content("host", context))
+    parsed_host = build_arg_parser(exit_on_error=False).parse_args(host_args[2:])
+    _write_config(context.host_home, context.deploy, memory_search_uri=context.memory_search_uri)
+    host_config = read_bootstrap_config(parsed_host.config, home=parsed_host.home)
     gemma = _module_arguments_for_test(render_unit_content("embeddinggemma", context))
     parsed_gemma = parse_gemma_args(gemma)
     assert parsed_gemma.require_api_key is True
@@ -273,12 +289,31 @@ def test_every_rendered_unit_argv_parses_with_its_real_daemon_parser(tmp_path: P
     parsed_indexer = parse_explicit_launch(
         indexer, default_home=context.meiva_home, uid=os.geteuid()
     )
-    assert parsed_indexer.inputs.embeddinggemma_config is not None
+    assert parsed_indexer.home == context.meiva_home != context.host_home
+    assert parsed_indexer.inputs.search_uri == host_config.memory_search_uri
+    locator = parsed_indexer.inputs.embeddinggemma_config
+    assert locator is not None
+    assert locator.endpoint == parsed_host.embedding_endpoint
+    assert locator.model == parsed_host.embedding_model == parsed_gemma.model
+    assert locator.revision == parsed_host.embedding_revision == parsed_gemma.revision
+    assert parsed_gemma.port == urlsplit(locator.endpoint).port
     search = _module_arguments_for_test(render_unit_content("memory-search", context))
     parsed_search = parse_explicit_config(search, default_home=context.meiva_home)
-    assert parsed_search.embedding_revision == "0" * 64
-
-    with pytest.raises((SystemExit, argparse.ArgumentError, ValueError)):
-        _ = parse_browser_args([])
+    assert parsed_search.home == context.meiva_home
+    assert host_config.memory_search_uri is not None
+    assert parsed_search.memory_search_port == urlsplit(host_config.memory_search_uri).port
+    assert parsed_search.embedding_revision == locator.revision
     with pytest.raises((SystemExit, argparse.ArgumentError, ValueError)):
         _ = parse_explicit_config(["--port", "0"], default_home=context.meiva_home)
+
+
+@pytest.mark.parametrize(
+    "kind", ("host", "pty-sessions", "computer-mcp", "memory-search", "memory-indexer")
+)
+def test_unit_environment_separates_the_three_homes(tmp_path: Path, kind: str) -> None:
+    context = _render_context(tmp_path)
+    doc = _OBJ.validate_python(plistlib.loads(render_unit_content(kind, context)))
+    env = _STR.validate_python(doc["EnvironmentVariables"])
+    assert env["HOME"] == str(context.user_home)
+    assert env["MEIVA_NODE_HOME"] == str(context.host_home)
+    assert env["MEIVA_HOME"] == str(context.meiva_home)

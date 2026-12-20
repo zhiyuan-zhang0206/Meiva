@@ -1,7 +1,7 @@
 # meiva:note
 # Explicit CLI launch of the memory-indexer daemon: the embedding provider, the search service
 # address, the memory directory and the health port all come from flags, with defaults derived
-# from `--home`, so a managed host sidecar starts it with no configuration owner and no remote
+# from `--meiva-home`, so a managed host sidecar starts it with no configuration owner and no remote
 # configuration fetch. The API keys are never flags: the sidecar takes `--credentials-file` (the
 # host.json-named host credentials file) and reads `GEMINI_API_KEY` and
 # `MEIVA_EMBEDDINGGEMMA_API_KEY` from it with the shared strict reader; `--require-api-key` fails
@@ -16,12 +16,11 @@ from pathlib import Path
 
 from base.daemon.endpoints import ServiceEndpoint
 from base.host.credentials import NO_CREDENTIALS, HostCredentials, read_credentials_file
-from base.host.env.port_table import FIXED_PORTS
+from base.host.env.port_table import DEFAULT_MEMORY_SEARCH_URI, FIXED_PORTS
 from base.paths import memory_dir
 from services.derived.memory_indexer.config import MemoryIndexerInputs
 from services.derived.memory_indexer.embeddings import factory
 
-DEFAULT_SEARCH_URI = "http://127.0.0.1:19531"
 DEFAULT_EMBED_TIMEOUT_S = 60.0
 _GEMINI_KEY_ENV = "GEMINI_API_KEY"
 _GEMMA_KEY_ENV = "MEIVA_EMBEDDINGGEMMA_API_KEY"
@@ -58,11 +57,11 @@ class _Args(argparse.Namespace):
 
 def parse_explicit_launch(argv: Sequence[str], *, default_home: Path, uid: int) -> ExplicitLaunch:
     parser = argparse.ArgumentParser(description="Memory indexer (explicit launch)")
-    _ = parser.add_argument("--home", type=Path, default=default_home)
+    _ = parser.add_argument("--meiva-home", dest="home", type=Path, default=default_home)
     _ = parser.add_argument("--memory-dir", type=Path, default=None)
     _ = parser.add_argument("--pidfile", type=Path, default=None)
     _ = parser.add_argument("--health-port", type=int, default=FIXED_PORTS["memory_indexer"])
-    _ = parser.add_argument("--search-uri", default=DEFAULT_SEARCH_URI)
+    _ = parser.add_argument("--search-uri", default=DEFAULT_MEMORY_SEARCH_URI)
     _ = parser.add_argument("--search-backend", default="numpy")
     _ = parser.add_argument("--embedding-backend", default="gemini")
     _ = parser.add_argument("--embedding-url", default=None, help="the /v1/embeddings endpoint")

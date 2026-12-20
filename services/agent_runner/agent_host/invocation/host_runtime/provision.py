@@ -14,7 +14,6 @@ from base.cluster.authority.peer_contract.legacy_aliases import (
 )
 from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.db.sqlite.write import read_transaction
-from base.paths import memory_dir
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
     read_client_binding,
@@ -181,7 +180,3 @@ def _agent_snapshot(writes: HostLocalWrites, agent: UUID) -> Generator[Connectio
         return
     with node.commit_gate, read_transaction(database, timeout_s=node.timeout_s) as connection:
         yield connection
-
-
-def vault_memory_root(home: Path, user_home: Path) -> Path:
-    return memory_dir(home=home, fallback_home=user_home / ".meiva")

@@ -12,6 +12,7 @@ from base.clock import Clock
 from base.cluster.machine import MachineFacts
 from base.lm.harness import HarnessInput, ImageBlock
 from base.lm.system_note import context_window_note, unwrap_system_note
+from base.paths.host_home import host_home
 from meiva.input_composer.compose import note, text_input, turn_guidance
 from meiva.input_composer.prompt.note_text import RuntimeSelection
 from meiva.input_composer.skill_context import external_skill_recall
@@ -88,6 +89,7 @@ async def compose_external_window(
             identity=AgentIdentity(alias, owns_loop=True),
             machine=MachineFacts.of(name=host_name, role="agent-runner"),
             meiva_home=config.meiva_home,
+            host_home=host_home(config.environ, user_home=Path(config.environ["HOME"])),
             user_home=Path(config.environ["HOME"]),
             environ=config.environ,
             harness=config.harness,

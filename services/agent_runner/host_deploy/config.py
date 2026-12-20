@@ -269,7 +269,7 @@ class LocalDeployConfig(BaseModel):
         return self
 
     def meiva_home_for(self, *, user_home: Path) -> Path:
-        """The Meiva home this deploy config coordinates; default is the one-home owner."""
+        """The Meiva home this deploy config coordinates; default is the Meiva data path for the account."""
         return (
             self.meiva_home
             if self.meiva_home is not None

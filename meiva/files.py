@@ -89,7 +89,7 @@ def workspace_base_for(context: MeivaContext) -> Path:
     aid = agent_identity.agent_id(context)
     if aid is None:
         return context.require_user_home()
-    return workspace_dir(aid, home=context.require_meiva_home())
+    return context.agent_workspace(aid)
 
 
 def default_cwd() -> str:

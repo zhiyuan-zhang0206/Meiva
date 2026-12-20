@@ -36,7 +36,7 @@ def companion_argv(
         python,
         "-m",
         MCP_MODULE,
-        "--home",
+        "--meiva-home",
         str(home),
         "--cdp-port",
         str(cdp_port),

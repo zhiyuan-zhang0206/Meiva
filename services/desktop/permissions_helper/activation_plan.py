@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Literal, TypeGuard
 
 from base.host.env.process_lifecycle import ProcessKind, unit_lifecycle
@@ -95,13 +94,8 @@ def helper_plist(
     log: str,
     socket: str,
     run_dir: str,
-    user_home: Path,
+    homes: ProcessHomes,
 ) -> dict[str, object]:
-    homes = ProcessHomes(
-        user_home,
-        user_home / ".meiva" / "host",
-        user_home / ".meiva",
-    )
     environment = process_environment(
         ProcessKind.PERMISSIONS_HELPER,
         environ={},

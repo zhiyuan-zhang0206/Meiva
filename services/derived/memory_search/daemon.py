@@ -117,7 +117,7 @@ def _main_explicit(config: MemorySearchConfig) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    """Entry point: every value comes from flags (defaults derive from `--home`)."""
+    """Entry point: every value comes from flags (defaults derive from `MEIVA_HOME`)."""
     args = sys.argv[1:] if argv is None else list(argv)
     _main_explicit(parse_explicit_config(args, default_home=meiva_home()))
 

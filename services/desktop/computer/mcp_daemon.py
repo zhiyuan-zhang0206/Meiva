@@ -5,7 +5,7 @@ physical-pixel Retina scaling, Vision OCR (`find_text`, `click_text`, `snapshot`
 screen ownership leases (`session.py`), and auditing (local `0600`
 SQLite `<home>/state/computer-audit.sqlite3`).
 
-Run: `.venv/bin/python -m services.desktop.computer.mcp_daemon [--home <node-home>]`
+Run: `.venv/bin/python -m services.desktop.computer.mcp_daemon [--meiva-home <meiva-home>]`
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import sys
 import threading
 from collections.abc import Callable, Sequence
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from pydantic import TypeAdapter
@@ -620,7 +620,7 @@ class ComputerMcpArgs:
 
 def parse_args(argv: Sequence[str] | None = None) -> ComputerMcpArgs:
     parser = argparse.ArgumentParser(description="Shared computer-use MCP daemon")
-    _ = parser.add_argument("--home", type=Path, default=None)
+    _ = parser.add_argument("--meiva-home", dest="home", type=Path, default=None)
     _ = parser.add_argument("--socket", type=Path, default=None)
     add_launch_arguments(parser)
     ns = vars(parser.parse_args(argv))
@@ -642,10 +642,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     image = LoadedCommit.capture()
     homes = ProcessHomes.from_environment(os.environ, user_home=resolve_user_home())
+    process_home = (homes.meiva_home if args.home is None else args.home.expanduser()).resolve()
+    homes = replace(homes, meiva_home=process_home)
     env = process_environment(
         ProcessKind.SIDECAR, environ=os.environ, homes=homes, sidecar=SidecarKind.COMPUTER_MCP
     )
-    process_home = (homes.meiva_home if args.home is None else args.home.expanduser()).resolve()
     launch = resolve_launch(name=args.machine_name)
     machine = MachineFacts.of(name=launch.name, role=())
     clock = system_clock(env)

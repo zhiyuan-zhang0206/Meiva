@@ -361,7 +361,7 @@ async def _start_peer_node(
         now=now,
         include_parent=include_parent,
     )
-    state = prepare_managed_birth(config, registry=fixture_registry(home), user_home=home)
+    state = prepare_managed_birth(config, registry=fixture_registry(home), meiva_home=home)
     assert state is not None
     agents_dir = home / "state" / "agents"
     agents_dir.mkdir(parents=True, exist_ok=True)

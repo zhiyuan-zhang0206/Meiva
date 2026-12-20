@@ -43,3 +43,5 @@ FIXED_PORTS: dict[str, int] = {
     # probes the real /search endpoint).
     "memory_search": 19531,
 }
+
+DEFAULT_MEMORY_SEARCH_URI = f"http://127.0.0.1:{FIXED_PORTS['memory_search']}"

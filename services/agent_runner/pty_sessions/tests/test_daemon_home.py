@@ -15,28 +15,24 @@ from base.sessions.pty.paths import ledger_path, lock_path, service_socket_path
 from services.agent_runner.pty_sessions import daemon as pty_daemon
 
 
-def test_pty_daemon_parse_args_defaults_to_none(tmp_path: Path) -> None:
+def test_pty_daemon_accepts_an_empty_arg_list() -> None:
     assert pty_daemon.parse_args([]) is None
-    example = tmp_path / "example-home"
-    assert pty_daemon.parse_args(["--home", str(example)]) == example
 
 
-def test_pty_daemon_home_cli_binds_under_explicit_node_home(
-    tmp_path: Path, short_tmp: Path
-) -> None:
+def test_pty_daemon_binds_under_host_home(tmp_path: Path, short_tmp: Path) -> None:
     node_home = (short_tmp / "node-home").resolve()
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": os.environ.get("HOME", str(tmp_path)),
+        "MEIVA_NODE_HOME": str(node_home),
+        "MEIVA_HOME": str(short_tmp / "meiva-home"),
         "PYTHONPATH": f"{repo_root()}:{os.environ.get('PYTHONPATH', '')}",
     }
-    proc = subprocess.Popen(  # noqa: S603
+    proc = subprocess.Popen(
         [
             sys.executable,
             "-m",
             "services.agent_runner.pty_sessions.daemon",
-            "--home",
-            str(node_home),
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -52,6 +48,7 @@ def test_pty_daemon_home_cli_binds_under_explicit_node_home(
             time.sleep(0.05)
         assert sock.exists(), f"expected pty socket at {sock}"
         assert lock_path(run).exists(), f"expected pty lock at {lock_path(run)}"
+        assert not service_socket_path(run_dir(short_tmp / "meiva-home")).exists()
         backend = PtySessionBackend(PtyClientConfig(socket_path=sock), node_home)
         assert backend.service_available()
         assert backend.new_session("cli-home-check", "", tmp_path, env={"TERM": "dumb"})

@@ -286,7 +286,7 @@ async def test_managed_birth_writes_only_host_db(
     config = read_config(request.config, home=request.home)
     assert config == base
     bootstrap = request.config.read_bytes()
-    state = prepare_managed_birth(config, registry=registry, user_home=request.home)
+    state = prepare_managed_birth(config, registry=registry, meiva_home=request.home)
     assert state is not None
     writes = birth_writer(request, state.config)
     provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
@@ -314,7 +314,7 @@ async def test_managed_birth_writes_only_host_db(
     assert facts is not None and facts.alias == alias
 
     child.workspace.rmdir()
-    resumed = prepare_managed_birth(config, registry=registry, user_home=request.home)
+    resumed = prepare_managed_birth(config, registry=registry, meiva_home=request.home)
     assert resumed is not None
     resumed_agents = provision(
         writes,
@@ -334,7 +334,7 @@ async def test_managed_birth_commits_registry_and_number_together(
     registry = fixture_registry(request.home)
     config = read_config(request.config, home=request.home)
     assert config == base
-    state = prepare_managed_birth(config, registry=registry, user_home=request.home)
+    state = prepare_managed_birth(config, registry=registry, meiva_home=request.home)
     assert state is not None
     writes = birth_writer(request, state.config)
     provisioned = provision(writes, state.config, home=request.home, user_home=request.home)

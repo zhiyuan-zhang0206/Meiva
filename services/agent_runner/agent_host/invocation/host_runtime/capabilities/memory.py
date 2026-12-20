@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
 from base.api_contracts.memory_search import clean_memory_path
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.env.port_table import DEFAULT_MEMORY_SEARCH_URI
 from base.packages.docs.notes import parse_note
 from services.derived.memory_indexer.backends.base import EMBEDDING_SPACE_HEADER, INDEX_API_PREFIX
 from services.derived.memory_indexer.chunking import chunk_text
@@ -31,7 +32,6 @@ from services.derived.memory_indexer.embeddings.embeddinggemma import (
 _log = logging.getLogger(__name__)
 _RAW_JSON = TypeAdapter(object)
 
-DEFAULT_MEMORY_SEARCH_URI = "http://127.0.0.1:19531"
 _PASSAGE_CHARS = 1200
 API_KEY_ENV = "MEIVA_EMBEDDINGGEMMA_API_KEY"
 

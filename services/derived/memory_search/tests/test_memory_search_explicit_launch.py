@@ -21,7 +21,7 @@ _CHILD = Path(__file__).with_name("explicit_launch_child.py")
 
 
 def test_defaults_derive_from_home(tmp_path: Path) -> None:
-    config = parse_explicit_config(["--home", str(tmp_path)], default_home=Path("/unused"))
+    config = parse_explicit_config(["--meiva-home", str(tmp_path)], default_home=Path("/unused"))
     home = tmp_path.resolve()
     assert config.memory_search_data_dir == home / "memory-search"
     assert config.memory_search_pidfile == home / "run" / "memory_search.pid"
@@ -31,7 +31,7 @@ def test_defaults_derive_from_home(tmp_path: Path) -> None:
 def test_explicit_values_win(tmp_path: Path) -> None:
     config = parse_explicit_config(
         [
-            "--home",
+            "--meiva-home",
             str(tmp_path),
             "--data-dir",
             str(tmp_path / "d"),
@@ -60,7 +60,7 @@ def test_invalid_port_is_rejected(tmp_path: Path) -> None:
 def test_explicit_launch_serves_healthz_without_config_boot(tmp_path: Path) -> None:
     port = port_lease.lease_ports(1, rng=random.SystemRandom())[0]
     proc = subprocess.Popen(  # noqa: S603
-        [sys.executable, str(_CHILD), "--home", str(tmp_path), "--port", str(port)],
+        [sys.executable, str(_CHILD), "--meiva-home", str(tmp_path), "--port", str(port)],
         cwd=_REPO,
         env={**os.environ, "PYTHONPATH": str(_REPO)},
         stdout=subprocess.PIPE,

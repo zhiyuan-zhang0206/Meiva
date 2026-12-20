@@ -59,10 +59,7 @@ def __getattr__(name: str) -> Path:
     if name == "SHARED_PATH":
         if ctx.hosted_context is not None:
             return _documented_pool(ctx.hosted_context.shared_memory)
-        fallback = None if host is None else ctx.require_user_home() / ".meiva"
-        return _documented_pool(
-            base.paths.memory_dir(home=ctx.require_meiva_home(), fallback_home=fallback)
-        )
+        return _documented_pool(base.paths.memory_dir(home=ctx.require_meiva_home()))
     if host is not None:
         return const(host.identity().workspace / "memory", doc=_PERSONAL_PATH_DOC)
 

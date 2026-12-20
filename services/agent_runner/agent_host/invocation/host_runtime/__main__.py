@@ -194,8 +194,7 @@ def _reap_stale_deploys(
 
 def _meiva_harness_configs(
     config: HostConfig,
-    home: Path,
-    user_home: Path,
+    homes: ProcessHomes,
     environment: Mapping[str, str],
     credentials: HostCredentials,
 ) -> Mapping[UUID, MeivaHarnessConfig]:
@@ -205,8 +204,7 @@ def _meiva_harness_configs(
 
     return meiva_harness_configs(
         config,
-        home=home,
-        user_home=user_home,
+        homes=homes,
         executable=sys.executable,
         environment=environment,
         rng=random.SystemRandom(),
@@ -220,8 +218,7 @@ def _build_meiva_fallback(
     entry: AgentConfig,
     *,
     config: HostConfig,
-    home: Path,
-    user_home: Path,
+    homes: ProcessHomes,
     environment: Mapping[str, str],
     credentials: HostCredentials,
 ) -> MeivaHarnessConfig | None:
@@ -229,8 +226,7 @@ def _build_meiva_fallback(
 
     built = meiva_harness_configs(
         config.model_copy(update={"agents": [entry]}),
-        home=home,
-        user_home=user_home,
+        homes=homes,
         executable=sys.executable,
         environment=environment,
         rng=random.SystemRandom(),
@@ -367,8 +363,7 @@ def main() -> None:
         )
         meiva_harness = _meiva_harness_configs(
             config,
-            home,
-            user_home,
+            homes,
             meiva_harness_environment,
             credentials,
         )
@@ -390,7 +385,7 @@ def main() -> None:
                 config, home, user_home, args.config, darwin=sys.platform == "darwin"
             ),
             browser=browser,
-            user_home=user_home,
+            homes=homes,
             parent_environ=os.environ,
             config_path=args.config.resolve(),
             system_timezone=system_timezone,
@@ -404,8 +399,7 @@ def main() -> None:
                 partial(
                     _build_meiva_fallback,
                     config=config,
-                    home=home,
-                    user_home=user_home,
+                    homes=homes,
                     environment=meiva_harness_environment,
                     credentials=credentials,
                 )

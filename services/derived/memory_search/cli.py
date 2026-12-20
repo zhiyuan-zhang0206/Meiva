@@ -1,6 +1,6 @@
 # meiva:note
 # Explicit CLI launch of the memory-search daemon: every value comes from flags and defaults
-# derived from `--home`, so a managed host sidecar starts it with no configuration owner, no
+# derived from `--meiva-home`, so a managed host sidecar starts it with no configuration owner, no
 # remote configuration fetch and no database.
 
 from __future__ import annotations
@@ -9,9 +9,10 @@ import argparse
 from collections.abc import Sequence
 from pathlib import Path
 
+from base.host.env.port_table import FIXED_PORTS
 from services.derived.memory_search.config import MemorySearchConfig
 
-DEFAULT_PORT = 19531
+DEFAULT_PORT = FIXED_PORTS["memory_search"]
 DEFAULT_MAX_BATCH_ROWS = 65536
 DEFAULT_EMBEDDING_BACKEND = "gemini"
 
@@ -28,7 +29,7 @@ class _Args(argparse.Namespace):
 
 def parse_explicit_config(argv: Sequence[str], *, default_home: Path) -> MemorySearchConfig:
     parser = argparse.ArgumentParser(description="Memory search service (explicit launch)")
-    _ = parser.add_argument("--home", type=Path, default=default_home)
+    _ = parser.add_argument("--meiva-home", dest="home", type=Path, default=default_home)
     _ = parser.add_argument("--data-dir", type=Path, default=None)
     _ = parser.add_argument("--pidfile", type=Path, default=None)
     _ = parser.add_argument("--port", type=int, default=DEFAULT_PORT)

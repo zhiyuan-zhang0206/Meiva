@@ -16,7 +16,7 @@ from base.api_contracts.notification import NotificationSnapshot
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.daemon.health import RouteHandler, start_health_server, stop_health_server
 from base.daemon.schedules.builtin_schedules import BuiltinSchedule
-from base.paths import repo_root
+from base.paths import memory_dir, repo_root
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 from services.agent_runner.browser_http.server import (
     maybe_start_browser_server,
@@ -84,7 +84,7 @@ from ..provider_settings import (
     harness_config,
     initial_known_principals,
 )
-from ..provision import ProvisionedHost, provision, vault_memory_root
+from ..provision import ProvisionedHost, provision
 from ..quiesce import HOST_QUIESCE_PATH, QuiesceGate, quiesce_route
 from ..registry.host_registry import HostRegistry
 from ..routes import HostCommands, LocalRoutes, local_user_routes, user_worker_identities
@@ -224,10 +224,13 @@ async def _provision_harnesses(
         environ=process.environ,
         parent_environ=process.parent_environ,
         user_home=process.user_home,
+        meiva_home=process.homes.meiva_home,
         clock=process.clock.now,
         on_persist_balance=balances.persist_balance,
         prepare_home=skills.prepare,
-        input_settings=await asyncio.to_thread(InputSettings.load, home, process.credentials),
+        input_settings=await asyncio.to_thread(
+            InputSettings.load, process.homes.meiva_home, process.credentials
+        ),
     )
     harness_configs: dict[UUID, HostHarnessConfig] = {}
 
@@ -283,7 +286,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         prepare_managed_birth,
         process.config,
         registry=HostRegistry(home, darwin=process.darwin, now=process.clock.now),
-        user_home=process.user_home,
+        meiva_home=process.homes.meiva_home,
     )
     if managed is not None:
         process = replace(process, config=managed.config)
@@ -610,7 +613,7 @@ async def _run_live_services(
             managed_births=usage.births,
             configured_agents=config.agents,
             available_harnesses=config.available_harnesses(),
-            memory_root=vault_memory_root(home, process.user_home),
+            memory_root=memory_dir(home=process.homes.meiva_home),
             memory_search_uri=config.memory_search_uri,
             memory_semantic=semantic_memory(
                 config.memory_search_uri,
@@ -623,9 +626,7 @@ async def _run_live_services(
             lifecycle=lifecycle,
         )
         await asyncio.to_thread(mcp_bridge.seed_sync_state)
-        _bind_external_services(
-            sdk, harness, mcp_bridge, vault_memory_root(home, process.user_home)
-        )
+        _bind_external_services(sdk, harness, mcp_bridge, memory_dir(home=process.homes.meiva_home))
         sdk.bind_schedules(engine)
         sender_lookup = harness.sender_lookup = timeline_sender_lookup(
             mcp_bridge.labels,
@@ -664,7 +665,7 @@ async def _run_live_services(
             models=harness.models,
             usage_activity=usage.query_activity,
             on_user_send=usage.observe_user_send,
-            commands=HostCommands(home=home, environ=process.environ),
+            commands=HostCommands(home=process.homes.meiva_home, environ=process.environ),
             labels=UserLabels(
                 mcp_bridge.labels.birth, lambda agent: mcp_bridge.seed_sync_state((agent,))
             ),

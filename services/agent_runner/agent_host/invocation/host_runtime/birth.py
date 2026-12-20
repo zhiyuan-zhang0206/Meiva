@@ -252,14 +252,14 @@ def prepare_managed_birth(
     config: HostConfig,
     *,
     registry: HostRegistry,
-    user_home: Path,
+    meiva_home: Path,
 ) -> ManagedBirthState | None:
     home = registry.home
     if any(entry.managed_birth is not None for entry in config.agents):
         raise ValueError("Managed births must belong to the private runtime state")
     if not config.enable_sdk:
         return None
-    profiles = build_local_birth_profiles(config, home=home, user_home=user_home)
+    profiles = build_local_birth_profiles(config, home=home, meiva_home=meiva_home)
     if not profiles:
         return None
     by_harness = {profile.harness: profile for profile in profiles}

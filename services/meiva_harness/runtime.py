@@ -305,7 +305,8 @@ class HarnessRuntime:
             identity=AgentIdentity(spec.thread_id, owns_loop=True),
             clients=ClientSet(),
             meiva_home=spec.meiva_home,
-            user_home=spec.meiva_home,
+            host_home=spec.host_home,
+            user_home=spec.user_home,
             environ=environment,
             rng=self._rng,
             llm=self._llm,
@@ -327,7 +328,7 @@ class HarnessRuntime:
             (),
             spec.node,
             spec.user_home,
-            spec.meiva_home,
+            spec.host_home,
             spec.meiva_home,
             host_sdk=attachment,
         )

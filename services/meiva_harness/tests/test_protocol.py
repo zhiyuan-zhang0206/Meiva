@@ -129,6 +129,7 @@ def _spec_dict(root: Path, **overrides: object) -> dict[str, object]:
         "workspace": str(root),
         "user_home": str(root),
         "meiva_home": str(root),
+        "host_home": str(root / "host"),
         "database": str(root / "meiva_harness.db"),
         "executable": "/usr/bin/python3",
         "node": "mini",

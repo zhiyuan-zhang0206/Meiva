@@ -40,7 +40,7 @@ from base.host.system.cron.mechanics import LAUNCHD_PLIST_MODE
 from base.host.system.hostport import Host
 from base.log import logger
 from base.native_process.ownership import OwnedProcess, capture_tree, leader_owns_pids
-from base.paths import permissions_helper_run_dir
+from base.paths import permissions_helper_run_dir, permissions_helper_socket
 
 HELPER_BUNDLE_ID = "com.meiva.permissions-helper"
 """Fixed across clusters so one TCC grant covers all (the grant keys on this)."""
@@ -378,7 +378,7 @@ def _request_helper_shutdown(
     if state is None:
         return None
     path = helper_job_plist_path(home, facts=facts)
-    socket_path = home / "run" / f"permissions-helper.{port}.sock"
+    socket_path = permissions_helper_socket(home, port)
     original, executable = retirement_plist(path, home, socket_path, uid=facts.uid)
     if _job_pid(state) is None:
         _require_idle_job(state, home, uid=facts.uid)
@@ -427,7 +427,7 @@ def _unregister_stopped_helper(
     target = f"{facts.domain}/{helper_job_label(home)}"
     path = helper_job_plist_path(home, facts=facts)
     state = retirement_query(target, deadline, run=run, timers=timers)
-    socket_path = home / "run" / f"permissions-helper.{port}.sock"
+    socket_path = permissions_helper_socket(home, port)
     if state is None and not path.exists() and not path.is_symlink():
         _require_absent_socket(socket_path, deadline, timers=timers)
         return

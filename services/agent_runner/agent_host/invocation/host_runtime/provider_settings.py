@@ -22,6 +22,7 @@ from base.host.env.processes import ProcessHomes, probe_environment
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.providers.registry import build_model_catalog
+from base.paths import workspaces_path
 from meiva.input_composer.startup import ComposerSettings
 from services.agent_runner.agent_host.invocation.host_local import ExternalHarnessHandoff
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
@@ -72,6 +73,7 @@ def harness_config(
     *,
     parent_environ: Mapping[str, str],
     user_home: Path,
+    meiva_home: Path,
     clock: Callable[[], datetime],
     on_persist_balance: Callable[[SubscriptionBalance], None] | None = None,
     prepare_home: Callable[[Harness, Path], None] | None = None,
@@ -97,7 +99,7 @@ def harness_config(
         observe_claude_rate_limit=_claude_observer(
             config, home, entry, clock, on_persist=on_persist_balance
         ),
-        meiva_home=home,
+        meiva_home=meiva_home,
         input_settings=None if input_settings is None else input_settings.for_agent(entry),
         label=entry.birth_label(),
         display_to_user=entry.birth_display_to_user(),
@@ -184,9 +186,9 @@ def linked_file_policy(
 
 
 def build_local_birth_profiles(
-    config: HostConfig, *, home: Path, user_home: Path
+    config: HostConfig, *, home: Path, meiva_home: Path
 ) -> tuple[ChatBirthConfig, ...]:
-    workspace_root = config.workspace_root or (user_home / ".meiva" / "workspaces")
+    workspace_root = config.workspace_root or workspaces_path(meiva_home)
     workspace_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     verified_root = require_external_directory(workspace_root, home=home)
     for entry in config.agents:

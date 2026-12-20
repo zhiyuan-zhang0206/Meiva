@@ -536,7 +536,7 @@ async def bind_quota_fallback(
         config,
         process.user_home,
         host_home=home,
-        meiva_home=home,
+        meiva_home=process.homes.meiva_home,
         environ=process.environ,
         clock=process.clock.now,
     )

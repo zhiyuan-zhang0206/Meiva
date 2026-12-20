@@ -15,6 +15,7 @@ from base.clock import Clock, Timers
 from base.host.atomic_io import write_bytes_atomic
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.host.env.processes import ProcessHomes
 from base.host.permissions_helper.client import HelperFactory
 from base.host.system.cron.mechanics import LAUNCHD_PLIST_MODE, write_launchd_plist
 from base.log import logger
@@ -96,6 +97,7 @@ _DEFAULT_SOURCES = HelperSources()
 @dataclass(frozen=True, slots=True)
 class BuildEnv:
     home: Path
+    host_home: Path
     facts: LaunchdFacts
     run: BoundedRunner
     timers: Timers
@@ -397,7 +399,7 @@ def install_and_load(
         log=str(log),
         socket=str(sock),
         run_dir=str(permissions_helper_run_dir(home)),
-        user_home=facts.user_home,
+        homes=ProcessHomes(facts.user_home, build.host_home, home),
     )
     path = helper_job_plist_path(home, facts=facts)
     if repair := repair_job_plist_mode(path, uid=facts.uid):

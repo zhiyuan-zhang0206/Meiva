@@ -11,7 +11,7 @@ import os
 import re
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from mcp import ClientSession, types
@@ -688,7 +688,7 @@ class BrowserMcpArgs:
 
 def parse_args(argv: Sequence[str] | None = None) -> BrowserMcpArgs:
     parser = argparse.ArgumentParser(description="Shared Chrome MCP daemon")
-    _ = parser.add_argument("--home", type=Path, default=None)
+    _ = parser.add_argument("--meiva-home", dest="home", type=Path, default=None)
     _ = parser.add_argument("--cdp-port", type=int, default=FIXED_PORTS["browser"])
     _ = parser.add_argument("--chrome-profile", type=Path, default=None)
     _ = parser.add_argument(
@@ -716,8 +716,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     image = LoadedCommit.capture()
     homes = ProcessHomes.from_environment(os.environ, user_home=user_home())
-    env = process_environment(ProcessKind.BROWSER_COMPANION, environ=os.environ, homes=homes)
     home = (homes.meiva_home if args.home is None else args.home.expanduser()).resolve()
+    homes = replace(homes, meiva_home=home)
+    env = process_environment(ProcessKind.BROWSER_COMPANION, environ=os.environ, homes=homes)
     launch = resolve_launch(name=args.machine_name)
     wiring = build_entry_wiring(
         env=env, image=image, home=home, launch=launch, cdp_port=args.cdp_port

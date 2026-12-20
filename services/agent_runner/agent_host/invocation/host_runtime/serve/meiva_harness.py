@@ -25,6 +25,7 @@ from base.host.env.agent_slices import (
     Sandbox,
     SkillRecall,
 )
+from base.host.env.processes import ProcessHomes
 from base.lm.catalog import ModelCatalog
 from base.lm.providers.registry import build_model_catalog
 from services.agent_runner.agent_host.invocation.external.meiva_harness_config import (
@@ -144,8 +145,7 @@ def _entry_harness_config(
     entry: AgentConfig,
     *,
     config: _HostConfig,
-    home: Path,
-    user_home: Path,
+    homes: ProcessHomes,
     executable: Path,
     environment: Mapping[str, str],
     credentials: HostCredentials,
@@ -165,7 +165,7 @@ def _entry_harness_config(
         profiles=profiles,
         disabled_sdk=disabled_sdk,
     )
-    workspace = require_external_directory(entry.workspace, home=home)
+    workspace = require_external_directory(entry.workspace, home=homes.host_home)
     unavailable = _model_source(model, catalog=catalog, credentials=credentials)
     if unavailable is None and credentials_path is None:
         alias = _model_key_alias(model, catalog)
@@ -175,9 +175,10 @@ def _entry_harness_config(
         agent=entry.agent,
         thread_id=profile.thread_id,
         workspace=workspace,
-        user_home=user_home,
-        meiva_home=home,
-        database=home / "state" / "agents" / str(entry.agent) / HARNESS_DB_FILENAME,
+        user_home=homes.user_home,
+        meiva_home=homes.meiva_home,
+        host_home=homes.host_home,
+        database=homes.host_home / "state" / "agents" / str(entry.agent) / HARNESS_DB_FILENAME,
         executable=executable,
         node=config.node,
         darwin=darwin,
@@ -197,8 +198,7 @@ def _entry_harness_config(
 def meiva_harness_configs(
     config: _HostConfig,
     *,
-    home: Path,
-    user_home: Path,
+    homes: ProcessHomes,
     executable: str,
     environment: Mapping[str, str],
     rng: random.Random,
@@ -212,7 +212,7 @@ def meiva_harness_configs(
     ]
     if not entries:
         return {}
-    catalog = build_model_catalog(home=home)
+    catalog = build_model_catalog(home=homes.meiva_home)
     profiles: dict[tuple[str, str | None], AgentSlices] = {}
     disabled_sdk = _UNAVAILABLE_SDK + (
         _LEGACY_SDK if config.enable_sdk else ("agents", "self", "ui")
@@ -221,12 +221,11 @@ def meiva_harness_configs(
         entry.agent: _entry_harness_config(
             entry,
             config=config,
-            home=home,
-            user_home=user_home,
+            homes=homes,
             executable=_absolute_executable(executable),
             environment=environment,
             credentials=credentials,
-            credentials_path=_credentials_path(config, home),
+            credentials_path=_credentials_path(config, homes.host_home),
             credentials_uid=credentials_uid,
             catalog=catalog,
             profiles=profiles,

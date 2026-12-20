@@ -32,6 +32,7 @@ from base.host.env.agent_env import AGENT_ID_ENV
 from base.host.env.agent_slices import LaunchedFields
 from base.log import logger
 from base.paths.home import user_home
+from base.paths.host_home import host_home
 
 WATCHDOG_MARGIN_S = 5.0
 
@@ -318,6 +319,7 @@ def _request_context(
     model: object,
 ) -> MeivaContext:
     rng = context.require_rng()
+    account_home = user_home()
     return replace(
         MeivaContext.from_description(
             request.context,
@@ -328,7 +330,8 @@ def _request_context(
         clock_factory=lambda: clock,
         meiva_home=home,
         exec_model=model if isinstance(model, str) else None,
-        user_home=user_home(),
+        user_home=account_home,
+        host_home=host_home(os.environ, user_home=account_home),
         environ=os.environ,
         rng=rng,
     )

@@ -466,7 +466,7 @@ class MeivaHarnessDriver:
     def _materialize(
         self, config: MeivaHarnessConfig, input_key: str
     ) -> tuple[Path, HarnessLaunchSpec]:
-        run_dir = config.meiva_home / "run" / "meiva_harness"
+        run_dir = config.host_home / "run" / "meiva_harness"
         token = f"{config.agent}-{input_key}"
         spec_path = run_dir / f"{token}.json"
         socket = None if self._sdk is None else self._sdk.path

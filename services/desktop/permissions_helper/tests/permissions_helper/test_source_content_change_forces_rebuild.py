@@ -10,6 +10,7 @@ from typing import cast
 import pytest
 
 from base.clock.tests.manual_timers import ManualTimers
+from base.sessions.helperproc import helper_client
 from base.sessions.tests.refuse_helper import refuse_helper
 from base.sessions.tests.scripted_helper import ScriptedHelper, serve
 from services.desktop.permissions_helper import launchd_job
@@ -362,6 +363,17 @@ def test_unloaded_helper_bootstraps_and_must_answer_ping(
     plist = plistlib.loads(plist_path.read_bytes())
     assert plist["ProgramArguments"] == [str(app / "Contents" / "MacOS" / "MeivaPermissionsHelper")]
     assert plist["KeepAlive"] == {"SuccessfulExit": False}
+    launch = plist["EnvironmentVariables"]
+    build = env.build
+    assert launch["HOME"] == str(build.facts.user_home)
+    assert launch["MEIVA_NODE_HOME"] == str(build.host_home)
+    assert launch["MEIVA_HOME"] == str(build.home)
+    assert build.host_home != build.home
+    client = helper_client(home=build.home, port=env.helper_port)
+    assert launch["MEIVA_PERMISSIONS_HELPER_SOCKET"] == str(client.sock_path)
+    assert app.parent == build.app_dir
+    assert plist["Label"] == launchd_job.helper_job_label(build.home)
+    assert plist["Label"] != launchd_job.helper_job_label(build.host_home)
 
 
 @pytest.mark.parametrize("loaded", [False, True])

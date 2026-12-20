@@ -201,13 +201,13 @@ async def _pty_service(home: Path) -> AsyncGenerator[PtySessionBackend]:
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": os.environ.get("HOME", str(home)),
         "PYTHONPATH": f"{repo_root()}:{os.environ.get('PYTHONPATH', '')}",
+        "MEIVA_NODE_HOME": str(home),
+        "MEIVA_HOME": str(home / "meiva"),
     }
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
         "services.agent_runner.pty_sessions.daemon",
-        "--home",
-        str(home),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env=env,
@@ -240,6 +240,8 @@ async def _run_codeact_in_turn(
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": os.environ.get("HOME", str(workspace)),
         "PYTHONPATH": f"{repo_root()}:{os.environ.get('PYTHONPATH', '')}",
+        "MEIVA_NODE_HOME": str(workspace.parent / "host"),
+        "MEIVA_HOME": str(workspace.parent / "meiva"),
         HOST_SDK_SOCKET_ENV: str(sdk.path),
     }
     proc = await asyncio.create_subprocess_exec(

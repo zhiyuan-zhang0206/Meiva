@@ -23,7 +23,7 @@ _CHILD = Path(__file__).with_name("explicit_launch_child.py")
 
 def test_defaults_derive_from_home(tmp_path: Path) -> None:
     launch = parse_explicit_launch(
-        ["--home", str(tmp_path)], default_home=tmp_path, uid=os.geteuid()
+        ["--meiva-home", str(tmp_path)], default_home=tmp_path, uid=os.geteuid()
     )
     home = tmp_path.resolve()
     assert launch.endpoint.pidfile == home / "run" / "memory_indexer.pid"
@@ -137,7 +137,7 @@ def test_explicit_launch_serves_healthz(tmp_path: Path) -> None:
         [
             sys.executable,
             str(_CHILD),
-            "--home",
+            "--meiva-home",
             str(tmp_path),
             "--health-port",
             str(port),

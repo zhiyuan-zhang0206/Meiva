@@ -667,7 +667,7 @@ def install_env(
                     log=str(log),
                     socket=str(socket_path),
                     run_dir=str(lifecycle.base.paths.permissions_helper_run_dir(home)),
-                    user_home=facts.user_home,
+                    homes=lifecycle.ProcessHomes(facts.user_home, env.build.host_home, home),
                 )
             )
         )

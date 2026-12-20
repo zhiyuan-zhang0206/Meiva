@@ -393,12 +393,15 @@ def main(argv: list[str]) -> int:
 def _build_env(cluster_home: Path) -> BuildEnv:
     from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
     from base.host.system.hostport import Host
+    from base.paths.host_home import host_home
     from services.desktop.permissions_helper.launchd_job import LaunchdFacts
 
     host = Host.system(environ=os.environ)
+    account_home = Path.home()
     return BuildEnv(
         home=cluster_home,
-        facts=LaunchdFacts.of(host, user_home=Path.home()),
+        host_home=host_home(host.environ, user_home=account_home),
+        facts=LaunchdFacts.of(host, user_home=account_home),
         run=host.run,
         timers=SYSTEM_TIMERS,
         clock=Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS),

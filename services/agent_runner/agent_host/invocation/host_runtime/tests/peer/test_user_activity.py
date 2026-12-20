@@ -93,7 +93,7 @@ def _managed_worker_fixture(
         }
     )
     state = prepare_managed_birth(
-        config, registry=fixture_registry(request.home), user_home=request.home
+        config, registry=fixture_registry(request.home), meiva_home=request.home
     )
     assert state is not None
     return request, parent, state, now
@@ -477,7 +477,7 @@ async def test_birth_selection_allows_all_configured_harnesses_without_permits(
         enable_antigravity=enable_antigravity,
     )
     state = prepare_managed_birth(
-        config, registry=fixture_registry(request.home), user_home=request.home
+        config, registry=fixture_registry(request.home), meiva_home=request.home
     )
     assert state is not None
     writes = birth_writer(request, state.config)
@@ -511,7 +511,7 @@ async def test_birth_selection_allows_all_configured_harnesses_without_permits(
     assert (child.harness, child.model, child.reasoning_effort) == expected
 
     reloaded = prepare_managed_birth(
-        config, registry=fixture_registry(request.home), user_home=request.home
+        config, registry=fixture_registry(request.home), meiva_home=request.home
     )
     assert reloaded is not None
     assert reloaded.config.agents[-1] == child
@@ -524,7 +524,7 @@ async def test_birth_supports_grandchild_and_external_caller(
     request, parent, original, now = _managed_worker_fixture(tmp_path)
     config = _birth_selection_config(original, parent, Harness.CLAUDE_CODE)
     state = prepare_managed_birth(
-        config, registry=fixture_registry(request.home), user_home=request.home
+        config, registry=fixture_registry(request.home), meiva_home=request.home
     )
     assert state is not None
     writes = birth_writer(request, state.config)
@@ -636,7 +636,7 @@ async def test_live_sdk_process_spawns_new_model_without_static_parent_grant(
     request, parent, original, now = _managed_worker_fixture(tmp_path)
     config = _birth_selection_config(original, parent, Harness.CLAUDE_CODE)
     state = prepare_managed_birth(
-        config, registry=fixture_registry(request.home), user_home=request.home
+        config, registry=fixture_registry(request.home), meiva_home=request.home
     )
     assert state is not None
     writes = birth_writer(request, state.config)

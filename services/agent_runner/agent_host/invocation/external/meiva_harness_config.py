@@ -21,6 +21,7 @@ class MeivaHarnessConfig:
     workspace: Path
     user_home: Path
     meiva_home: Path
+    host_home: Path
     database: Path
     executable: Path
     node: str
@@ -47,6 +48,7 @@ class MeivaHarnessConfig:
             workspace=self.workspace,
             user_home=self.user_home,
             meiva_home=self.meiva_home,
+            host_home=self.host_home,
             database=self.database,
             executable=self.executable,
             node=self.node,
