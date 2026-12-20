@@ -184,7 +184,7 @@ def _require_priced(
 
 
 def _validate_reasoning_effort_range(value: object) -> str | None:
-    from base.lm.effort import EFFORT_VOCAB
+    from base.api_contracts.harness.model.reasoning_effort import EFFORT_VOCAB
 
     if value is None:
         return None

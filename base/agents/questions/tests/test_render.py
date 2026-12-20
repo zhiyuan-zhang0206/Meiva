@@ -1,4 +1,3 @@
-from base.agents.questions.model import OpenQuestion
 from base.agents.questions.render import (
     CONTENT_CHARS,
     LIST_CAP,
@@ -6,7 +5,13 @@ from base.agents.questions.render import (
     reinjection_text,
     reminder_text,
 )
-from base.api_contracts.question import ChoiceQuestion, QuestionOption, QuestionType, TextQuestion
+from base.api_contracts.harness.values import (
+    ChoiceQuestion,
+    OpenQuestion,
+    QuestionOption,
+    QuestionType,
+    TextQuestion,
+)
 
 
 def _text(question_id: int, title: str, content: str | None = None) -> OpenQuestion:

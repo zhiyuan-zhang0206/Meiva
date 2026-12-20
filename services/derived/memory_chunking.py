@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import re
 
+from base.api_contracts.memory_search import KIND_BODY, KIND_DESC
 from base.packages.docs.notes import parse_note
-from services.derived.memory_indexer.backends.base import KIND_BODY, KIND_DESC
 
 _CHUNK_MAX_CHARS = 600
 _CHUNK_OVERLAP_CHARS = 100

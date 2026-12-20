@@ -11,14 +11,14 @@ if TYPE_CHECKING:
     # `_TYPE_CHECKING_ALLOWED`).
     from langchain_core.language_models.chat_models import BaseChatModel
 
-from base.lm.effort import validate_effort
+from base.api_contracts.harness.model.model_catalog import ModelSpec, ModelTuning
+from base.api_contracts.harness.model.reasoning_effort import validate_effort
 from base.lm.provider_api import (
     BuildContext,
     PriceRates,
     ProviderBinding,
     ProviderContribution,
 )
-from base.lm.registry import ModelSpec, ModelTuning
 
 _QWEN_EFFORT_LEVELS = ("none", "high")
 

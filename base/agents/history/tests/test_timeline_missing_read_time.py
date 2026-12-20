@@ -5,8 +5,9 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMe
 
 from base.agents.history.timeline import TimelineItem, build_timeline_items
 from base.agents.messages.envelope import inbound_head, wrap_inbound
-from base.agents.messages.kwargs import MeivaMsgType, NoteTag
+from base.agents.messages.kwargs import MeivaMsgType
 from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.api_contracts.harness.values import NoteTag
 from base.clock.tests.fakes import system_clock
 from base.host.env.tests.configuration import setting_bool
 

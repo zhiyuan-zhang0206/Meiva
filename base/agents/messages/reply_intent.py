@@ -62,6 +62,10 @@ def parse_reply_visibility(text: str) -> tuple[str, bool] | None:
     return None
 
 
+def invalid_reply_text(text: str) -> bool:
+    return bool(text.strip()) and parse_reply_visibility(text) is None
+
+
 def _resolve_prefix_reply(text: str) -> tuple[str, bool] | None:
     parsed = parse_reply_visibility(text)
     if parsed is not None:

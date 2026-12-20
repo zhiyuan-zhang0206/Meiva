@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import PurePosixPath
-from typing import Annotated, Literal
+from typing import Annotated, Literal, NamedTuple
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
@@ -71,3 +71,42 @@ class MemoryReadResult(BaseModel):
     path: str
     content: str
     size_bytes: int
+
+
+EMBEDDING_SPACE_HEADER = "x-meiva-embedding-space"
+INDEX_API_PREFIX = "/v1"
+
+KIND_DESC = "desc"
+"""kind value for the frontmatter-description row of a file."""
+KIND_BODY = "body"
+"""kind value for a body-chunk row of a file."""
+
+# Unit separator — cannot appear in filesystem paths, so (path, kind, idx)
+# round-trips through the folded pk unambiguously.
+_SEP = "\x1f"
+
+
+class ChunkHit(NamedTuple):
+    """The best-scoring chunk row of one file in a top-k search.
+
+    path: the file path as stored in the index.
+    kind: `KIND_DESC` or `KIND_BODY` — which row of the file scored best.
+    chunk_idx: the row's index within its kind (always 0 for `KIND_DESC`).
+    score: cosine similarity of the row to the query vector (higher is closer).
+    """
+
+    path: str
+    kind: str
+    chunk_idx: int
+    score: float
+
+
+def pk_of(path: str, kind: str, chunk_idx: int) -> str:
+    """The single row key encoding (path, kind, chunk_idx).
+
+    Backends key rows by one primary-key field, so the triple folds
+    into a VARCHAR key joined with a unit separator — deterministic and
+    reversible, unlike a hash. All chunk rows of one path share the `path`
+    prefix, which is what delete-by-path keys on.
+    """
+    return f"{path}{_SEP}{kind}{_SEP}{chunk_idx}"

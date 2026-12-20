@@ -620,7 +620,7 @@ def test_every_codegen_input_family_selects_freshness() -> None:
         "base/agents/history/timeline.py",
         "base/api_contracts/web/schedules.py",
         "base/agents/observation/evidence.py",
-        "base/agents/history/timeline_item.py",
+        "base/api_contracts/harness/timeline_item.py",
         "ops/cluster_status/model.py",
         "ops/cluster_status/__init__.py",
         "base/agents/sdk/telemetry.py",

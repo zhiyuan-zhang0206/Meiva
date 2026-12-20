@@ -6,10 +6,13 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping
 from dataclasses import asdict, dataclass, field
 from dataclasses import fields as dataclass_fields
-from typing import Literal, overload
+from typing import Literal, Protocol, overload
 
 from base.host.boundary.untyped import object_mapping
-from base.lm.pricing import PriceBook
+
+
+class PriceLookup(Protocol):
+    def rates_at(self, model: str, *, input_tokens: int) -> object: ...
 
 
 @dataclass(frozen=True)
@@ -98,7 +101,7 @@ class ModelSpec:
         spec: ModelSpec,
         *,
         anthropic_protocol: bool,
-        prices: PriceBook,
+        prices: PriceLookup,
         pending_price_models: Collection[str] = (),
     ) -> None:
         _validate_sdk_help(spec, model_id)
@@ -155,7 +158,7 @@ class ModelSpec:
     def validate_models(
         models: Mapping[str, ModelSpec],
         *,
-        prices: PriceBook,
+        prices: PriceLookup,
         anthropic_protocol_by_model: Mapping[str, bool] | None = None,
     ) -> None:
         for tuning_name, tuning_value in object_mapping(asdict(DEFAULT_TUNING)).items():

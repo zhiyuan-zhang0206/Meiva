@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Final, Protocol
 
 __all__ = ["CREDENTIAL_NAMES", "CredentialSource", "CredentialValues"]
@@ -51,3 +53,69 @@ class CredentialSource(Protocol):
     """A lazy source of host credentials, read on first use."""
 
     def load(self) -> CredentialValues: ...
+
+
+# meiva:note
+# How one external CLI treats its own ambient-auth and config-dir variables. `blank` is for CLIs
+# that read presence as absence-or-set and whose SDK merges the parent environment under the given
+# mapping (Claude: an empty value means unset); `remove` is for CLIs whose child sees only the
+# explicit mapping and for which an empty variable still counts as present (Codex, Antigravity).
+@dataclass(frozen=True, slots=True)
+class AgentAuthEnv:
+    blank: tuple[str, ...] = ()
+    remove: tuple[str, ...] = ()
+    closes_parent: bool = False
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys((*self.blank, *self.remove)))
+
+
+# meiva:note
+# The per-CLI ambient-auth and config-dir override names (finding 5). Antigravity's list is verified
+# from its shipped CLI strings: GEMINI_API_KEY / GOOGLE_API_KEY select API-key mode, ADC mode is
+# selected by GOOGLE_APPLICATION_CREDENTIALS plus AGY_ADC_AUTH, and GOOGLE_GEMINI_BASE_URL redirects
+# that API-key client.
+AGENT_AUTH_ENV: Final[Mapping[str, AgentAuthEnv]] = MappingProxyType(
+    {
+        "claude_code": AgentAuthEnv(
+            blank=(
+                "ANTHROPIC_API_KEY",
+                "ANTHROPIC_AUTH_TOKEN",
+                "CLAUDE_CODE_OAUTH_TOKEN",
+                "ANTHROPIC_CUSTOM_HEADERS",
+                "ANTHROPIC_WORKSPACE_ID",
+                "CLAUDE_CONFIG_DIR",
+                "CLAUDECODE",
+            ),
+            closes_parent=True,
+        ),
+        "codex": AgentAuthEnv(
+            remove=(
+                "OPENAI_API_KEY",
+                "CODEX_API_KEY",
+                "CODEX_ACCESS_TOKEN",
+                "CODEX_HOME",
+            )
+        ),
+        "antigravity": AgentAuthEnv(
+            remove=(
+                "GEMINI_API_KEY",
+                "GOOGLE_API_KEY",
+                "GOOGLE_APPLICATION_CREDENTIALS",
+                "AGY_ADC_AUTH",
+                "GOOGLE_GEMINI_BASE_URL",
+            )
+        ),
+    }
+)
+_AUTH_ENV_NAMES: Final[frozenset[str]] = frozenset(
+    name for rule in AGENT_AUTH_ENV.values() for name in rule.names
+)
+# meiva:note
+# Environment-carried names that may never be emitted by the closed builder: every allowlisted
+# credential, every external CLI ambient-auth/config-dir override, and the retired cluster secret
+# still present on old hosts/plists.
+FORBIDDEN_ENV_NAMES: Final[frozenset[str]] = (
+    frozenset(CREDENTIAL_NAMES) | _AUTH_ENV_NAMES | frozenset({"MEIVA_CLUSTER_SECRET"})
+)

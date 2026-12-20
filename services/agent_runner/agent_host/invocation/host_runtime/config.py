@@ -24,6 +24,7 @@ from pydantic import (
 
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.harness.model.reasoning_effort import EFFORT_VOCAB
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.api_contracts.status import SubscriptionAccount, SubscriptionAccountID
 from base.cluster.authority.peer_contract.legacy_aliases import (
@@ -33,7 +34,6 @@ from base.cluster.authority.peer_contract.legacy_aliases import (
 )
 from base.cluster.authority.peer_contract.trust import AgentNumbering
 from base.host.credentials import relative_credentials_path
-from base.lm.effort import EFFORT_VOCAB
 from services.agent_runner.agent_host.invocation.host_local import ExternalHarnessHandoff
 from services.agent_runner.host_deploy import LocalDeployConfig
 

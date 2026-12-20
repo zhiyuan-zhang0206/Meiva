@@ -20,13 +20,13 @@ import httpx
 import numpy as np
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
-from services.derived.memory_indexer.backends.base import (
-    BATCH_COMMIT_TIMEOUT_S,
+from base.api_contracts.memory_search import (
     EMBEDDING_SPACE_HEADER,
     INDEX_API_PREFIX,
     KIND_BODY,
     ChunkHit,
 )
+from services.derived.memory_indexer.backends.base import BATCH_COMMIT_TIMEOUT_S
 
 
 # meiva:note

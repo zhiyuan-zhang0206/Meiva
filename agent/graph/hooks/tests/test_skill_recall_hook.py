@@ -30,7 +30,8 @@ from agent.state import AgentState, CompactState, SkillRecallState, build_agent_
 from base import paths
 from base.agents.context import MeivaContext
 from base.agents.context.extensions import EMPTY
-from base.agents.messages.kwargs import NoteTag, read_meiva_kwargs
+from base.agents.messages.kwargs import read_meiva_kwargs
+from base.api_contracts.harness.values import NoteTag
 from base.clock.tests.fakes import system_clock
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog

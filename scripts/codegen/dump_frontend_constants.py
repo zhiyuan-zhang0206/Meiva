@@ -30,8 +30,8 @@ if __name__ == "__main__":
 
 from base.agents.history.live_cursor import LIVE_CURSOR_PATTERN
 from base.agents.inbox.attention.model import HEARTBEAT_SECONDS
-from base.agents.messages.kwargs import NoteTag
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.harness.values import NoteTag
 from base.api_contracts.idempotency import (
     BROWSER_SEND_PATTERN,
     BROWSER_SEND_PREFIX,

@@ -58,7 +58,6 @@ def _profile(
             return None
         return RecordProfile(
             "meiva",
-            meiva_database=config.database,
             meiva_thread_id=str(config.thread_id),
             fallback_model=config.model,
         )

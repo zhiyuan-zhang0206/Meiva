@@ -46,6 +46,7 @@ class SQLiteCheckpointAccess:
     write: Callable[[], AbstractContextManager[Connection]]
     require_write_transaction: Callable[[Connection], None]
     settle: Callable[[Connection, str, CheckpointSeal], None] | None = None
+    context_window: int | None = None
 
 
 class SQLiteMeivaHarnessSaver(MeivaHarnessCheckpointCodec):
@@ -131,6 +132,8 @@ class SQLiteMeivaHarnessSaver(MeivaHarnessCheckpointCodec):
         if seal is not None:
             if namespace:
                 raise ValueError("Meiva Harness checkpoint seals require the root namespace")
+            if seal.final:
+                seal = seal.model_copy(update={"context_window": self._access.context_window})
             metadata = meiva_harness_checkpoint_metadata(metadata, seal.model_dump(mode="json"))
         with self._access.write() as conn:
             self._access.require_write_transaction(conn)

@@ -59,10 +59,3 @@ class HostProcess:
     @property
     def user_home(self) -> Path:
         return self.homes.user_home
-
-    def meiva_database(self, agent: UUID) -> Path | None:
-        fallback = self.meiva_harness_fallbacks
-        if fallback is not None and agent in fallback.configs:
-            return fallback.configs[agent].database
-        config = self.meiva_harness.get(agent)
-        return None if config is None else config.database

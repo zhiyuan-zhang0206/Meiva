@@ -78,9 +78,25 @@ def fetch(
         One answer per pair, in input order.
     """
     plan = plans.plan_fetch(targets, max_chars, effort, max_concurrent)
-    from meiva.sdk_surface import settings as sdk_settings
-    from meiva.web import runner, wiring
+    from base.api_contracts.harness.jsonl import WebReadRequest
+    from meiva.sdk_surface import settings
+    from meiva.sdk_surface.installation import require_model_endpoint
 
-    return runner.run_fetch(
-        plan, wiring.fetch_deps(rng=sdk_settings.rng()), timers=sdk_settings.clock()
-    )
+    try:
+        endpoint = require_model_endpoint()
+        return endpoint.execute(
+            WebReadRequest(
+                version=2,
+                type="web_read",
+                meiva_home=endpoint.home,
+                credentials=dict(settings.provider_keys().secrets),
+                overrides=settings.model_overrides(),
+                timezone=settings.clock().timezone,
+                effort=plan.effort,
+                max_concurrent=plan.max_concurrent,
+                targets=tuple(plan.targets),
+                max_chars=plan.max_chars,
+            )
+        )
+    except RuntimeError as error:
+        raise FetchError(str(error)) from error

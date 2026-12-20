@@ -10,10 +10,11 @@ import numpy as np
 import pytest
 
 from base.daemon.health import Liveness
-from services.derived.memory_indexer import chunking, daemon
+from services.derived import memory_chunking as chunking
+from services.derived.embeddinggemma.vectors import EmbeddingAPIError
+from services.derived.memory_indexer import daemon
 from services.derived.memory_indexer.backends.base import content_hash
 from services.derived.memory_indexer.config import MemoryIndexerConfig
-from services.derived.memory_indexer.embeddings.base import EmbeddingAPIError
 from services.derived.memory_indexer.tests.fake_provider import DIM, FINGERPRINT, FakeProvider
 from services.derived.memory_search.tests.store_backend import StoreBackend
 from services.derived.memory_search.tests.test_memory_indexer import (

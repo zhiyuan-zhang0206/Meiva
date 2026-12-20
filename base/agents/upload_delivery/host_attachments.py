@@ -9,7 +9,7 @@ from sqlite3 import Blob, Connection
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import UUID4, UUID7, BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
+from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
 
 from base.agents.to_user.host_workspace import passive_content_type
 from base.agents.to_user.resources import open_workspace_directory
@@ -17,13 +17,17 @@ from base.agents.upload_delivery.naming import clean_filename
 from base.agents.upload_delivery.paths import (
     MAX_AGENT_UPLOAD_BYTES,
     MAX_AGENT_UPLOAD_FILES,
+)
+from base.api_contracts.harness.values import (
     MAX_UPLOAD_BYTES,
+    AttachmentId,
+    AttachmentInfo,
 )
 from base.host.boundary.untyped import object_of
 
 CHUNK_BYTES = 24 << 10
 READ_BYTES = 3 << 20
-type AttachmentId = UUID4
+
 type Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 type AttachmentIds = Annotated[tuple[AttachmentId, ...], Field(max_length=16)]
 
@@ -51,13 +55,6 @@ class AttachmentRequest(_Wire):
     id: AttachmentId
     mode: Literal["read", "discard"]
     offset: Annotated[int, Field(ge=0, le=MAX_UPLOAD_BYTES)] = 0
-
-
-class AttachmentInfo(_Wire):
-    id: AttachmentId
-    name: Annotated[str, Field(pattern=r"^[^/\\\x00-\x1f]+$")]
-    size: Annotated[int, Field(gt=0, le=MAX_UPLOAD_BYTES)]
-    content_type: str
 
 
 class AttachmentWindow(AttachmentInfo):

@@ -36,7 +36,7 @@
 #   401 mid-turn. A builder never reads ``os.environ``.
 # - ``ctx.resolved_effort`` keeps the provider's established wire semantics.
 #   Builders with a constrained vocabulary validate with
-#   ``base.lm.effort.validate_effort``. Supported grades pass through verbatim;
+#   ``base.api_contracts.harness.model.reasoning_effort.validate_effort``. Supported grades pass through verbatim;
 #   unsupported grades fail instead of remapping.
 # - ``thinking={"type": "disabled"}`` is honored per provider capability
 #   (mirror onto the local switch, or log-and-ignore like the Moonshot provider)
@@ -52,6 +52,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import replace
 
+from base.api_contracts.harness.model.model_catalog import ReferenceTps
 from base.lm.catalog.decide import systemone as systemone
 from base.lm.catalog.decide.http import post_json as post_json
 from base.lm.catalog.decide.types import (
@@ -134,7 +135,6 @@ from base.lm.catalog.provider_contract import (
     ThinkingConfig as ThinkingConfig,
 )
 from base.lm.catalog.provider_keys import ProviderKeys as ProviderKeys
-from base.lm.registry import ReferenceTps
 
 
 def with_fast_variants(

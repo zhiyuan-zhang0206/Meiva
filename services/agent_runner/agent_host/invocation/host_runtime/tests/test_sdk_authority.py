@@ -15,7 +15,7 @@ import pytest
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import AgentDirectoryQuery, RosterAgent
-from base.api_contracts.live_chat import AttachedRunStatus
+from base.api_contracts.harness.values import AttachedRunStatus
 from base.api_contracts.runtime_event import MAX_SAFE_INTEGER
 from base.cluster.authority.peer_contract.legacy_aliases import (
     LegacyAgentAliases,

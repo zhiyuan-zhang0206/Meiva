@@ -29,7 +29,7 @@ from agent.graph.interrupt.tests.meiva_harness_host import as_meiva_harness_host
 from agent.state import AgentState, CapabilitiesState
 from base import paths
 from base.agents.context import MeivaContext
-from base.agents.messages.kwargs import NoteTag
+from base.api_contracts.harness.values import NoteTag
 from base.clock.tests.fakes import system_clock
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices

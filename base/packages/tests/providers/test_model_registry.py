@@ -5,22 +5,22 @@ from dataclasses import fields as dataclass_fields
 
 import pytest
 
-from base.host.env.agent_slices import AGENT_SETTING_DEFAULTS
-from base.lm.catalog import ModelCatalog
-from base.lm.providers.registry import build_model_catalog
-from base.lm.registry import (
+from base.api_contracts.harness.model.model_catalog import (
     DEFAULT_TUNING,
     ModelSpec,
     ModelTuning,
     resolve_available_model,
     resolve_setting,
 )
+from base.host.env.agent_slices import AGENT_SETTING_DEFAULTS
+from base.lm.catalog import ModelCatalog
+from base.lm.providers.registry import build_model_catalog
 from base.packages.tests.default_fields import default_field
 from base.paths import meiva_home
 
 
 def _validate_with(overrides: dict[str, ModelSpec]) -> None:
-    from base.lm import registry as reg
+    from base.api_contracts.harness.model import model_catalog as reg
 
     catalog = build_model_catalog(home=meiva_home())
     reg.validate_models({**catalog.models, **overrides}, prices=catalog.prices)
@@ -30,7 +30,7 @@ def test_tuning_field_names_are_agent_setting_fields() -> None:
     for f in dataclass_fields(ModelTuning):
         assert f.name in AGENT_SETTING_DEFAULTS, (
             f"ModelTuning.{f.name} has no matching agent setting — rename it in "
-            f"base/lm/registry.py to track the setting field"
+            f"base/api_contracts/harness/model/model_catalog.py to track the setting field"
         )
 
 

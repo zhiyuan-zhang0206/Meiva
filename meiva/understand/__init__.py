@@ -40,11 +40,47 @@ def understand(
         One answer per target, in input order.
     """
     plan = plans.normalize(targets, effort, max_concurrent)
-    # Imported here: `import meiva` loads this module, and the provider stack is not needed until
-    # a call is made.
-    from meiva.understand import answer, wiring
+    from base.api_contracts.harness.jsonl import UnderstandRequest, UnderstandTarget
+    from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort
+    from meiva import files
+    from meiva.sdk_surface import agent_identity, process_context, settings
+    from meiva.sdk_surface.installation import require_model_endpoint
 
-    return answer.run(plan, wiring.understand_deps())
+    try:
+        endpoint = require_model_endpoint()
+        context = process_context.current_context()
+        if process_context.in_exec_turn():
+            from meiva.files import cwd
+
+            base_dir = cwd.get()
+        else:
+            base_dir = files.workspace_base_for(context)
+        agent_id = agent_identity.agent_id(context)
+        output = None if agent_id is None else files.agent_workspace(agent_id) / ".exec_output"
+        return endpoint.execute(
+            UnderstandRequest(
+                version=2,
+                type="understand",
+                meiva_home=endpoint.home,
+                credentials=dict(settings.provider_keys().secrets),
+                overrides=settings.model_overrides(),
+                timezone=settings.clock().timezone,
+                effort=ReasoningEffort(plan.effort),
+                max_concurrent=plan.max_concurrent,
+                workspace=base_dir,
+                output_directory=output,
+                targets=tuple(
+                    UnderstandTarget(
+                        prompt=target.prompt,
+                        text=target.text,
+                        paths=None if target.paths is None else tuple(map(str, target.paths)),
+                    )
+                    for target in plan.targets
+                ),
+            )
+        )
+    except RuntimeError as error:
+        raise UnderstandError(str(error)) from error
 
 
 # Hang the exception class off the function so agents can catch it as

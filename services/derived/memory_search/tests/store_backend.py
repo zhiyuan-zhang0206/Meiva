@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
-from services.derived.memory_indexer.backends.base import KIND_BODY, ChunkHit
+from base.api_contracts.memory_search import KIND_BODY, ChunkHit
 from services.derived.memory_search.store import MemoryStore
 
 

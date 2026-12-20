@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from base.lm.effort import ReasoningEffort, coerce_effort
+from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort, coerce_effort
 
 
 def test_coerce_effort_passes_none_through() -> None:

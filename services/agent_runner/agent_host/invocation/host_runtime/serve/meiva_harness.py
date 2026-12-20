@@ -2,36 +2,17 @@
 
 from __future__ import annotations
 
-import json
-import random
 from collections.abc import Mapping, Sequence
-from dataclasses import fields
 from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
-from pydantic import JsonValue, TypeAdapter
-
-from base.host.credentials import HostCredentials
-from base.host.env.agent_env import ModelOverrides
-from base.host.env.agent_slices import (
-    SETTING_DOMAINS,
-    AgentKernel,
-    AgentSlices,
-    HistoryDump,
-    LlmCallPolicy,
-    MemoryRecall,
-    Prompt,
-    Sandbox,
-    SkillRecall,
-)
+from base.host.env.agent_slices import AgentSlices
 from base.host.env.processes import ProcessHomes
-from base.lm.catalog import ModelCatalog
-from base.lm.providers.registry import build_model_catalog
 from services.agent_runner.agent_host.invocation.external.meiva_harness_config import (
     MeivaHarnessConfig,
+    resolved_settings,
 )
-from services.meiva_harness.record import HARNESS_DB_FILENAME
 
 from ..config import AgentConfig, require_external_directory
 
@@ -42,29 +23,6 @@ _LEGACY_SDK = (
     "self.attach",
     "self.compact",
 )
-_SLICE_TYPES = (
-    Prompt,
-    MemoryRecall,
-    SkillRecall,
-    HistoryDump,
-    LlmCallPolicy,
-    ModelOverrides,
-    Sandbox,
-    AgentKernel,
-)
-
-
-def _model_key_alias(model: str, catalog: ModelCatalog) -> str | None:
-    if model not in catalog.models:
-        return None
-    return next(
-        (
-            binding.key_env
-            for prefix, binding in catalog.bindings.items()
-            if model.startswith(prefix)
-        ),
-        None,
-    )
 
 
 class _HostConfig(Protocol):
@@ -79,17 +37,6 @@ class _HostConfig(Protocol):
 
     @property
     def credentials_file(self) -> Path | None: ...
-
-
-_SETTINGS = TypeAdapter(dict[str, JsonValue])
-
-
-def _resolved_settings(slices: AgentSlices) -> dict[str, JsonValue]:
-    names = set(SETTING_DOMAINS) | set(slices.pins)
-    for slice_type in _SLICE_TYPES:
-        names.update(field.name for field in fields(slice_type))
-    raw = {name: slices.read(SETTING_DOMAINS.get(name, "agent"), name) for name in sorted(names)}
-    return _SETTINGS.validate_json(json.dumps(raw, default=str, allow_nan=False))
 
 
 def _entry_slices(
@@ -109,20 +56,6 @@ def _entry_slices(
             }
         )
     return profiles[scope]
-
-
-def _model_source(
-    model: str,
-    catalog: ModelCatalog,
-    credentials: HostCredentials,
-) -> str | None:
-    alias = _model_key_alias(model, catalog)
-    if alias is None:
-        return f"Meiva Harness model {model} is not in the configured catalog"
-    key = credentials.get(alias)
-    if not key:
-        return f"missing model credential {alias} for {model}"
-    return None
 
 
 def _absolute_executable(executable: str) -> Path:
@@ -148,10 +81,8 @@ def _entry_harness_config(
     homes: ProcessHomes,
     executable: Path,
     environment: Mapping[str, str],
-    credentials: HostCredentials,
     credentials_path: Path | None,
     credentials_uid: int,
-    catalog: ModelCatalog,
     profiles: dict[tuple[str, str | None], AgentSlices],
     disabled_sdk: tuple[str, ...],
     darwin: bool,
@@ -166,11 +97,6 @@ def _entry_harness_config(
         disabled_sdk=disabled_sdk,
     )
     workspace = require_external_directory(entry.workspace, home=homes.host_home)
-    unavailable = _model_source(model, catalog=catalog, credentials=credentials)
-    if unavailable is None and credentials_path is None:
-        alias = _model_key_alias(model, catalog)
-        unavailable = f"missing model credential {alias} for {model}"
-    spec = catalog.models.get(model)
     return MeivaHarnessConfig(
         agent=entry.agent,
         thread_id=profile.thread_id,
@@ -178,20 +104,17 @@ def _entry_harness_config(
         user_home=homes.user_home,
         meiva_home=homes.meiva_home,
         host_home=homes.host_home,
-        database=homes.host_home / "state" / "agents" / str(entry.agent) / HARNESS_DB_FILENAME,
         executable=executable,
         node=config.node,
         darwin=darwin,
         environment=dict(environment),
-        settings=_resolved_settings(slices),
+        settings=resolved_settings(slices),
         model=model,
-        model_unavailable_reason=unavailable,
         credentials_file=credentials_path,
         credentials_uid=None if credentials_path is None else credentials_uid,
         llm_override="",
         sdk_disable=disabled_sdk,
         birth_label=entry.birth_label(),
-        context_window=None if spec is None else spec.context_window,
     )
 
 
@@ -201,18 +124,14 @@ def meiva_harness_configs(
     homes: ProcessHomes,
     executable: str,
     environment: Mapping[str, str],
-    rng: random.Random,
-    credentials: HostCredentials,
     credentials_uid: int,
     darwin: bool,
 ) -> dict[UUID, MeivaHarnessConfig]:
-    del rng
     entries = [
         entry for entry in config.agents if entry.activate and entry.meiva_harness is not None
     ]
     if not entries:
         return {}
-    catalog = build_model_catalog(home=homes.meiva_home)
     profiles: dict[tuple[str, str | None], AgentSlices] = {}
     disabled_sdk = _UNAVAILABLE_SDK + (
         _LEGACY_SDK if config.enable_sdk else ("agents", "self", "ui")
@@ -224,10 +143,8 @@ def meiva_harness_configs(
             homes=homes,
             executable=_absolute_executable(executable),
             environment=environment,
-            credentials=credentials,
             credentials_path=_credentials_path(config, homes.host_home),
             credentials_uid=credentials_uid,
-            catalog=catalog,
             profiles=profiles,
             disabled_sdk=disabled_sdk,
             darwin=darwin,

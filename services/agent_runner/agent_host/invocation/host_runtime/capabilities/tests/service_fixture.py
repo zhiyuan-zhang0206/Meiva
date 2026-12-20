@@ -29,12 +29,13 @@ from base.agents.incarnation.host_sdk import (
 from base.agents.to_user.delivery.sqlite_store import inline_publications_before
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import RosterAgent
+from base.api_contracts.harness.values import AgentRunStatus, AttachedRunStatus
 from base.api_contracts.inbox_delivery import InboxDelivery
-from base.api_contracts.live_chat import AgentRunStatus, AttachedRunStatus
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.api_contracts.status import LiveHostState
 from base.clock import SYSTEM_TIMERS
 from base.cluster.authority.tests.hosting_fixture import record_hosts
+from base.db.sqlite.schemas.agent import AGENT_DB
 from base.host.env.processes import ProcessHomes
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalNode,
@@ -150,7 +151,9 @@ class _Databases:
         self, agent: UUID, *, write: bool
     ) -> AbstractContextManager[sqlite3.Connection]:
         del write
-        return self._open(self.root / f"{agent}.db")
+        path = self.root / f"{agent}.db"
+        AGENT_DB.ensure(path, darwin=False, timeout_s=1)
+        return self._open(path)
 
     def active_agents(self) -> Iterable[UUID]:
         return (ROOT, CHILD)

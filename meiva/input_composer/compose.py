@@ -1,15 +1,14 @@
 from collections.abc import Iterable
 from datetime import datetime
 
-from langchain_core.messages import HumanMessage
-
 from base.agents.messages.envelope import inbound_head, inbound_tail
 from base.agents.messages.inbound import InboundPeer
-from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
 from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.api_contracts.harness.jsonl import OpeningNote
+from base.api_contracts.harness.values import NoteTag
 
-from .message import system_note_message
+from .note import render_note
 
 WORKSPACE_REPLY_INSTRUCTION = (
     "To share an existing workspace file in your Chat reply, use a Markdown link such as "
@@ -52,17 +51,15 @@ def inbox_text(
     return head + text + inbound_tail(source), len(head)
 
 
-def note(text: str, tag: NoteTag, *, now: datetime, inputs: TimestampPolicy) -> HumanMessage:
-    return system_note_message(
-        content=text, tag=tag, inputs=inputs, picked_up_at=now, created_at=now
-    )
+def note(text: str, tag: NoteTag, *, now: datetime, inputs: TimestampPolicy) -> OpeningNote:
+    return render_note(content=text, tag=tag, inputs=inputs, picked_up_at=now, created_at=now)
 
 
 def turn_guidance(
     *, now: datetime, inputs: TimestampPolicy, include_visibility: bool
-) -> HumanMessage:
+) -> OpeningNote:
     visibility = f"{REPLY_VISIBILITY_RULE}\n" if include_visibility else ""
-    return system_note_message(
+    return render_note(
         content=(
             "MMH delivers free human chat and system notes in the user role. Each note's first "
             "line identifies its purpose and sender.\n"
@@ -76,7 +73,7 @@ def turn_guidance(
     )
 
 
-def text_input(notes: Iterable[HumanMessage], inbound: str) -> str:
+def text_input(notes: Iterable[OpeningNote], inbound: str) -> str:
     items: list[str] = [message.text for message in notes]
     if inbound:
         items.append(inbound)

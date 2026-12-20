@@ -3,9 +3,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
 
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use, item_of
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, parse_reply_visibility
+from base.api_contracts.harness.values import TimelineItem
 from base.clock import utc_now
 from base.lm.harness import (
     AssistantText,

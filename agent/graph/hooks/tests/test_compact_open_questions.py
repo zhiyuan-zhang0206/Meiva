@@ -12,8 +12,7 @@ from agent.graph.hooks.compact import compact_reminder_update
 from agent.state import AgentState
 from base.agents.context.extensions import EMPTY
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.agents.questions.model import OpenQuestion
-from base.api_contracts.question import QuestionType, TextQuestion
+from base.api_contracts.harness.values import OpenQuestion, QuestionType, TextQuestion
 from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults

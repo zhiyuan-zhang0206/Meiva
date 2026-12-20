@@ -20,7 +20,7 @@ from typing import Literal
 from uuid import UUID
 
 from base.agents.history.runtime_locators import RecordHarness
-from base.agents.history.timeline_item import TimelineItem
+from base.api_contracts.harness.values import TimelineItem
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.harness.claude.transcript.window import project_record_path

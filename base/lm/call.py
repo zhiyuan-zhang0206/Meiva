@@ -22,13 +22,13 @@ from typing import Protocol
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 
+from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.env.agent_slices import ModelOverrides
 from base.host.net import resilience
 from base.host.net.resilience import extract_retry_after, jittered
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
-from base.lm.effort import ReasoningEffort
 
 
 # meiva:note

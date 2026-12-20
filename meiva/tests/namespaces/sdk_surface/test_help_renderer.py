@@ -743,7 +743,7 @@ def test_understand_and_web_help_surfaces_have_no_enum_or_internal_leaks() -> No
     web_out = _render(meiva.web)
     assert "ReasoningEffort" not in web_out
     assert "StrEnum" not in web_out
-    assert "base.lm.effort" not in web_out
+    assert "base.api_contracts.harness.model.reasoning_effort" not in web_out
     assert "effort: Literal['none', 'low', 'medium', 'high', 'xhigh', 'max'] = 'none'" in web_out
     assert "-> list[list[SearchResult]]:" in web_out
 

@@ -44,8 +44,8 @@ from base.lm.catalog import ModelCatalog
 from base.lm.provider_api import ProviderBinding
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
+from services.derived.embeddinggemma.vectors import EmbeddingAPIError
 from services.derived.memory_indexer.embeddings import gemini
-from services.derived.memory_indexer.embeddings.base import EmbeddingAPIError
 from services.derived.memory_indexer.embeddings.gemini import (
     DIM,
     ENDPOINT,

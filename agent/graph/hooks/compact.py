@@ -37,9 +37,9 @@ from base.agents.context import MeivaContext, agent_id_from_config
 from base.agents.context.extensions import ExtensionRegistry, activation
 from base.agents.messages.kwargs import MeivaMsgType, read_meiva_kwargs
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.agents.questions.model import OpenQuestion
 from base.agents.questions.render import reminder_text
 from base.agents.to_user import DOCUMENT_FILENAME
+from base.api_contracts.harness.values import OpenQuestion
 from base.host.env.agent_slices import AgentSlices
 from base.lm.attach.context_budget import latest_input_tokens, resolve_context_budget
 from base.lm.catalog import ModelCatalog

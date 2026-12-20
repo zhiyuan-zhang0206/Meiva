@@ -4,7 +4,7 @@
 #
 # The exec child imports `agent.execution.protocol` (request envelope),
 # `agent.process_boot` (SDK helpers), and the media-gate resolution on
-# `base.lm.registry` before any user code runs. Each probe runs in a clean
+# `base.api_contracts.harness.model.model_catalog` before any user code runs. Each probe runs in a clean
 # subprocess (isolated interpreter, agent-launch env vars stripped, repo root
 # prepended to `sys.path`) and reports the heavy modules the touch left in
 # `sys.modules`:
@@ -15,7 +15,7 @@
 # - `read_request_deferring_report` on a state-less envelope must not pull the langgraph serde
 #   or `agent.state` (they load only when a state snapshot exists);
 # - importing `agent.process_boot` must stay off the LM stack;
-# - importing `base.lm.registry` (the media-capability data leaf) must not
+# - importing `base.api_contracts.harness.model.model_catalog` (the media-capability data leaf) must not
 #   pull `base.lm.factory` / `base.lm.provider_api`;
 # - the provider-registration surface (`base.lm.provider_api` plus the built-in
 #   providers loaded by `model_catalog`) must stay off
@@ -135,7 +135,8 @@ def test_graph_reexports_resolve_through_the_lazy_getattr() -> None:
 
 
 def test_factory_reexports_the_registry_resolution() -> None:
-    from base.lm import factory, registry
+    from base.api_contracts.harness.model import model_catalog as registry
+    from base.lm import factory
 
     assert factory.media_types_for_model is registry.media_types_for_model
     assert factory.attach_modalities_for_model is registry.attach_modalities_for_model

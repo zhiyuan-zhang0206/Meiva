@@ -79,7 +79,7 @@ if TYPE_CHECKING:
 
     from base.agents.context.extensions import ExtensionRegistry
     from base.agents.incarnation.host_capability_wire import BornAncestor
-    from base.agents.questions.model import OpenQuestion
+    from base.api_contracts.harness.values import OpenQuestion
     from base.host.env.agent_slices import AgentSlices
     from base.packages.composer_commands import CommandCatalog
 
@@ -136,7 +136,7 @@ class HostedContext:
     local_host: str
     shared_memory: Path
     ancestors: Callable[[], tuple[tuple[BornAncestor, Path | None], ...]]
-    extensions: ExtensionRegistry
+    extensions: ExtensionRegistry | None = None
 
 
 @dataclass(frozen=True)

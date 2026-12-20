@@ -10,9 +10,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort, validate_effort
 from base.lm.attach.constants import ATTACH_MEDIA_MIME
 from base.lm.catalog import ModelCatalog
-from base.lm.effort import ReasoningEffort, validate_effort
 from meiva.understand.errors import UnderstandError
 from meiva.understand.routing import ROUTE_ORDER
 

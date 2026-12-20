@@ -22,8 +22,8 @@ from pydantic import ValidationError
 
 from base.agents.questions.model import OpenQuestionsFeed, PendingQuestion, QuestionsChanged
 from base.api_contracts.ask import AnswerQuestions, QuestionResult
+from base.api_contracts.harness.values import parse_question, question_instructions
 from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
-from base.api_contracts.question import parse_question, question_instructions
 from base.api_contracts.web.receipts import QuestionAnswerReceipt
 
 _AGENTS = "/api/agents"

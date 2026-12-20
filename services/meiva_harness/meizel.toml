@@ -1,20 +1,17 @@
-exports = ["__init__.py", "__main__.py", "launch_spec.py", "message_events.py", "model.py", "process.py", "protocol.py", "record.py", "runtime.py", "stop.py", "tests"]
+exports = ["__init__.py", "__main__.py", "message_events.py", "model.py", "process.py", "record.py", "record_wire.py", "runtime.py", "stop.py", "tests"]
 
 [uses]
-"__main__.py" = ["process.py"]
-"launch_spec.py" = []
-"message_events.py" = ["protocol.py"]
-"model.py" = ["launch_spec.py"]
-"process.py" = ["launch_spec.py", "message_events.py", "model.py", "protocol.py", "runtime.py", "stop.py"]
-"protocol.py" = []
-"record.py" = ["protocol.py"]
-"runtime.py" = ["launch_spec.py", "protocol.py", "record.py", "stop.py"]
+"__main__.py" = ["process.py", "prompt_wire.py", "record_wire.py", "sdk_model.py"]
+"process.py" = ["message_events.py", "model.py", "record_wire.py", "runtime.py", "stop.py"]
+"prompt_wire.py" = ["runtime.py"]
+"record_wire.py" = ["record.py", "record_usage.py"]
+"runtime.py" = ["record.py", "record_wire.py", "stop.py"]
 "stop.py" = []
-"tests" = ["__init__.py", "__main__.py", "launch_spec.py", "model.py", "process.py", "protocol.py", "record.py", "runtime.py", "stop.py"]
+"tests" = ["__init__.py", "__main__.py", "model.py", "process.py", "record.py", "record_wire.py", "runtime.py", "stop.py"]
 
 [purity]
 "__init__.py" = "strict"
 
 [roots]
-"__main__.py" = { kinds = ["argv", "clock", "pid", "random"], why = "the standalone Meiva Harness process entry captures its launch flags, builds the system clock and draws a process-random generator" }
+"__main__.py" = { kinds = ["argv", "clock", "environ", "pid", "random"], why = "the standalone Meiva Harness process entry captures its launch flags, builds the system clock and draws a process-random generator" }
 "process.py" = { kinds = ["environ"], why = "the standalone stdio endpoint applies the validated launch environment before serving turns" }

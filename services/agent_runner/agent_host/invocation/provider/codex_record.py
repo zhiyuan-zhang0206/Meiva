@@ -12,7 +12,7 @@ from typing import BinaryIO, Literal
 
 import zstandard
 
-from base.agents.history.timeline_item import TimelineItem
+from base.api_contracts.harness.values import TimelineItem
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness import TurnOrigin
 from base.lm.harness.codex.transcript.rollout import parse_rollout

@@ -21,8 +21,8 @@ from base.agents.inbox.host_write import (
 )
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import AgentDirectoryQuery, RosterAgent
+from base.api_contracts.harness.values import AttachedRunStatus
 from base.api_contracts.inbox_delivery import InboxDelivery
-from base.api_contracts.live_chat import AttachedRunStatus
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_host, record_local

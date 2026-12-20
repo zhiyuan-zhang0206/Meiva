@@ -13,10 +13,10 @@ from agent.llm.errors import (
     FatalLLMStreamError,
     FatalProviderError,
 )
+from base.api_contracts.harness.model.model_catalog import resolve_setting
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.errors import is_retryable_provider_error
-from base.lm.registry import resolve_setting
 
 from ._backoff import RetryPolicy, backoff_wait
 

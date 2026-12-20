@@ -1,0 +1,17 @@
+"""Read and validate an MH-owned batch over the source CLI."""
+
+from collections.abc import Mapping
+from pathlib import Path
+
+from base.api_contracts.harness.jsonl import RecordBatch, RecordRequest
+from meiva.sdk_surface.harness_cli import request_harness
+
+
+def read_records(
+    executable: Path, environment: Mapping[str, str], request: RecordRequest
+) -> RecordBatch:
+    batch = request_harness(
+        executable, environment, request, RecordBatch, command="--records", timeout=15
+    )
+    batch.check_request(request)
+    return batch

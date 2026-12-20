@@ -5,12 +5,12 @@ from dataclasses import replace
 
 import pytest
 
+from base.api_contracts.harness.model.model_catalog import ModelSpec
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.pricing import PriceBook
 from base.lm.provider_api import ProviderBinding
 from base.lm.providers.registry import build_model_catalog
-from base.lm.registry import ModelSpec
 from base.paths import meiva_home
 
 __all__ = ["inert_keys", "model_catalog"]

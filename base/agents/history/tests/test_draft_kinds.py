@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import get_args
 
-from base.agents.history.timeline_item import TimelineItem
+from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness.session.transcript.drafts import DraftKind
 
 

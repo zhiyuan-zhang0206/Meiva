@@ -2,10 +2,10 @@ from collections import Counter
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
 from base.agents.history.transcript_timeline.project import ProjectedItem
 from base.agents.history.transcript_timeline.record.read import project_record_rows
+from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness.session.evidence.record import RecordRow
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows, scrub
 

@@ -82,7 +82,7 @@ def process_boot_import() -> dict[str, object]:
 
 
 def registry_leaf() -> dict[str, object]:
-    import base.lm.registry  # noqa: F401  # pyright: ignore[reportUnusedImport]
+    import base.api_contracts.harness.model.model_catalog  # noqa: F401  # pyright: ignore[reportUnusedImport]
 
     loaded = sorted(
         name

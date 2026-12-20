@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from base import telemetry
-from services.derived.memory_indexer.backends.base import EMBEDDING_SPACE_HEADER, INDEX_API_PREFIX
+from base.api_contracts.memory_search import EMBEDDING_SPACE_HEADER, INDEX_API_PREFIX
 from services.derived.memory_search.store import MemoryStore
 
 _log = logging.getLogger("services.derived.memory_search.app")

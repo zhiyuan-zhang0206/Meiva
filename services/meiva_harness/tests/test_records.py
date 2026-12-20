@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from base.api_contracts.harness.jsonl import input_uuid
 from base.db.sqlite.schemas.meiva_harness import MEIVA_HARNESS_DB
-from services.meiva_harness.protocol import input_uuid
 from services.meiva_harness.record import (
     ConsumedInput,
     consumed_input_keys,
@@ -62,3 +62,30 @@ def test_a_consumed_input_requires_a_write_transaction(tmp_path: Path) -> None:
         pytest.raises(RuntimeError, match="write transaction"),
     ):
         record_consumed_inputs(conn, (_record("a" * 64, 1),))
+
+
+def test_record_reader_distinguishes_unsealed_consumption_from_absence(tmp_path: Path) -> None:
+    from base.api_contracts.harness.jsonl import RecordRequest
+    from services.meiva_harness.record_wire import database_path, read_records
+    from services.meiva_harness.tests.spec_fixture import AGENT, THREAD
+
+    home = tmp_path.resolve()
+    database = database_path(home, AGENT)
+    database.parent.mkdir(parents=True)
+    MEIVA_HARNESS_DB.ensure(database, darwin=False, timeout_s=1)
+    with MEIVA_HARNESS_DB.write(database, darwin=False, timeout_s=1) as conn:
+        record_consumed_inputs(conn, (_record("first", 1),))
+    batch = read_records(
+        RecordRequest(
+            version=2,
+            type="read_records",
+            agent=AGENT,
+            thread_id=THREAD,
+            host_home=home,
+            input_keys=("first", "missing"),
+            turn_refs=(),
+        )
+    )
+    assert batch.turns == ()
+    assert batch.consumed_without_final == ("first",)
+    assert batch.missing_input_keys == ("missing",)

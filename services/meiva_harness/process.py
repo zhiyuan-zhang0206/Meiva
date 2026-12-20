@@ -14,21 +14,12 @@ from typing import BinaryIO
 from base.agents.messages.envelope import wrap_inbound
 from base.agents.messages.inbound import ClaimedInbound, InboundKind, InboundPeer, InterruptReason
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.agents.questions.model import OpenQuestion
-from base.clock import Clock
-from base.db.sqlite.schemas.meiva_harness import MEIVA_HARNESS_DB
-from base.host.env.agent_slices import AgentSlices
-from base.lm.catalog import ModelCatalog
-from base.lm.providers.registry import build_model_catalog
-from base.log import logger
-from services.meiva_harness.launch_spec import HarnessLaunchSpec, dump_launch_spec, load_launch_spec
-from services.meiva_harness.message_events import MessageEvents
-from services.meiva_harness.model import BoundModel, bind_harness_model
-from services.meiva_harness.protocol import (
+from base.api_contracts.harness.jsonl import (
     AcceptedFrame,
     ClaimedFrame,
     CompactedFrame,
     CompactFrame,
+    ContextReading,
     ErrorFrame,
     HarnessFrame,
     InboundPeerFrame,
@@ -44,6 +35,17 @@ from services.meiva_harness.protocol import (
     dump_frame,
     parse_host_frame,
 )
+from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
+from base.api_contracts.harness.values import OpenQuestion
+from base.clock import Clock
+from base.db.sqlite.schemas.meiva_harness import MEIVA_HARNESS_DB
+from base.host.env.agent_slices import AgentSlices
+from base.lm.catalog import ModelCatalog
+from base.lm.providers.registry import build_model_catalog
+from base.log import logger
+from services.meiva_harness.message_events import MessageEvents
+from services.meiva_harness.model import BoundModel, bind_harness_model
+from services.meiva_harness.record_wire import database_path, read_committed_turn
 from services.meiva_harness.runtime import (
     DeliveredInput,
     HarnessOutcome,
@@ -103,7 +105,7 @@ class _Connection:
                     self._reject(frame.input, "The selected turn is no longer active")
                 else:
                     command.add(frame.input)
-                    self._output.send(AcceptedFrame(input_keys=(frame.input.input_key,)))
+                    self._output.send(AcceptedFrame(version=2, input_keys=(frame.input.input_key,)))
             case InterruptFrame():
                 command = self.active
                 if command is not None and command.turn_id == frame.turn_id:
@@ -115,7 +117,9 @@ class _Connection:
                 self._reject(frame, "Meiva Harness is busy")
             else:
                 self._output.send(
-                    CompactedFrame(command_id=frame.command_id, error="Meiva Harness is busy")
+                    CompactedFrame(
+                        version=2, command_id=frame.command_id, error="Meiva Harness is busy"
+                    )
                 )
             return
         command = _Command(
@@ -129,7 +133,7 @@ class _Connection:
         self.wake.set()
 
     def _reject(self, frame: InputFrame, detail: str) -> None:
-        self._output.send(RejectedFrame(input_key=frame.input_key, detail=detail))
+        self._output.send(RejectedFrame(version=2, input_key=frame.input_key, detail=detail))
 
     def stdin_eof(self) -> None:
         self.eof = True
@@ -165,6 +169,7 @@ type ModelBinder = Callable[[HarnessLaunchSpec, AgentSlices, ModelCatalog], Boun
 @dataclass(frozen=True, slots=True)
 class _Resources:
     spec: HarnessLaunchSpec
+    executable: Path
     clock: Clock
     rng: random.Random
     model: BoundModel
@@ -180,6 +185,7 @@ class _Resources:
             if batch and command.turn_id is not None:
                 output.send(
                     ClaimedFrame(
+                        version=2,
                         turn_id=command.turn_id,
                         input_keys=tuple(item.frame.input_key for item in batch),
                     )
@@ -193,6 +199,7 @@ class _Resources:
         observer = None if turn_id is None else MessageEvents(turn_id, output.send)
         return HarnessRuntime(
             self.spec,
+            executable=self.executable,
             clock=self.clock,
             catalog=self.catalog,
             slices=self.slices,
@@ -208,15 +215,21 @@ class _Resources:
 
 
 def _prepare(
-    spec: HarnessLaunchSpec, clock: Clock, rng: random.Random, bind_model: ModelBinder
+    spec: HarnessLaunchSpec,
+    executable: Path,
+    clock: Clock,
+    rng: random.Random,
+    bind_model: ModelBinder,
 ) -> _Resources:
     slices = build_slices(spec.settings)
     catalog = build_model_catalog(home=spec.meiva_home)
     model = bind_model(spec, slices, catalog)
     if not spec.workspace.is_dir():
         raise ValueError(f"Meiva harness workspace is missing: {spec.workspace}")
-    MEIVA_HARNESS_DB.ensure(spec.database, darwin=spec.darwin, timeout_s=_SQLITE_TIMEOUT_S)
-    return _Resources(spec, clock, rng, model, slices, catalog)
+    MEIVA_HARNESS_DB.ensure(
+        database_path(spec.host_home, spec.agent), darwin=spec.darwin, timeout_s=_SQLITE_TIMEOUT_S
+    )
+    return _Resources(spec, executable, clock, rng, model, slices, catalog)
 
 
 async def _graph_result(runtime: HarnessRuntime) -> HarnessOutcome | Exception:
@@ -230,7 +243,7 @@ async def _run_command(
     connection: _Connection, resources: _Resources, command: _Command, output: _FrameOutput
 ) -> HarnessOutcome:
     if command.turn_id is not None:
-        output.send(StartedFrame(turn_id=command.turn_id))
+        output.send(StartedFrame(version=2, turn_id=command.turn_id, opening_key=command.turn_id))
     async with asyncio.TaskGroup() as tasks:
         graph = tasks.create_task(
             _graph_result(resources.runtime(command, output)), name="meiva-harness-graph"
@@ -257,7 +270,9 @@ async def _serve_commands(
         command = connection.active
         if connection.error.done():
             output.send(
-                ErrorFrame(phase="before_accept", detail=_detail(connection.error.result()))
+                ErrorFrame(
+                    version=2, phase="before_accept", detail=_detail(connection.error.result())
+                )
             )
             return 2
         if command is None:
@@ -266,18 +281,22 @@ async def _serve_commands(
             try:
                 resources = prepare()
             except Exception as error:
-                output.send(ErrorFrame(phase="before_accept", detail=str(error) or _detail(error)))
+                output.send(
+                    ErrorFrame(
+                        version=2, phase="before_accept", detail=str(error) or _detail(error)
+                    )
+                )
                 return 1
         if isinstance(command.first, InputFrame):
-            output.send(AcceptedFrame(input_keys=(command.first.input_key,)))
+            output.send(AcceptedFrame(version=2, input_keys=(command.first.input_key,)))
         try:
             result = await _run_command(connection, resources, command, output)
+            _send_outcome(output, command, result, resources)
         except Exception as error:
             logger.opt(exception=True).error("Meiva Harness session failed")
-            output.send(ErrorFrame(phase="after_accept", detail=_detail(error)))
+            output.send(ErrorFrame(version=2, phase="after_accept", detail=_detail(error)))
             return 2 if connection.error.done() else 1
         connection.active = None
-        _send_outcome(output, command, result)
         if connection.eof:
             return 0
 
@@ -285,6 +304,7 @@ async def _serve_commands(
 async def run_harness(
     spec: HarnessLaunchSpec,
     *,
+    executable: Path,
     clock: Clock,
     rng: random.Random,
     reader: asyncio.StreamReader,
@@ -295,9 +315,15 @@ async def run_harness(
     frames = _FrameOutput(output)
 
     def prepare() -> _Resources:
-        return _prepare(spec, clock, rng, bind_model or bind_harness_model)
+        return _prepare(spec, executable, clock, rng, bind_model or bind_harness_model)
 
-    frames.send(ReadyFrame(thread_id=spec.thread_id))
+    frames.send(
+        ReadyFrame(
+            version=2,
+            thread_id=spec.thread_id,
+            resumed=database_path(spec.host_home, spec.agent).is_file(),
+        )
+    )
     connection = _Connection(spec, clock, frames)
     async with asyncio.TaskGroup() as group:
         reader_task = group.create_task(_read_loop(reader, connection), name="meiva-harness-stdin")
@@ -344,33 +370,62 @@ def _detail(error: BaseException) -> str:
     return f"{type(error).__name__}: {error}".strip()
 
 
-def _send_outcome(output: _FrameOutput, command: _Command, outcome: HarnessOutcome) -> None:
+def _send_outcome(
+    output: _FrameOutput, command: _Command, outcome: HarnessOutcome, resources: _Resources
+) -> None:
     first = command.first
+    spec = resources.spec
     if isinstance(first, CompactFrame):
+        context = (
+            None
+            if outcome.used_tokens is None
+            else ContextReading(
+                used_tokens=outcome.used_tokens,
+                window_tokens=resources.catalog.context_windows.get(spec.model),
+            )
+        )
         output.send(
             CompactedFrame(
-                command_id=first.command_id, error=outcome.detail, used_tokens=outcome.used_tokens
+                version=2, command_id=first.command_id, error=outcome.detail, context=context
             )
         )
         return
+    with MEIVA_HARNESS_DB.read(
+        database_path(spec.host_home, spec.agent), timeout_s=_SQLITE_TIMEOUT_S
+    ) as conn:
+        committed = read_committed_turn(conn, str(spec.thread_id), outcome.checkpoint_id)
+    if committed is None or committed.input_keys != outcome.input_keys:
+        raise ValueError("Final checkpoint does not confirm the settled inputs")
     output.send(
         ResultFrame(
+            version=2,
             turn_id=first.input_key,
-            status=outcome.status,
-            checkpoint_id=outcome.checkpoint_id,
-            inbox_id=first.inbox_id,
-            turn=outcome.turn,
-            input_keys=outcome.input_keys,
-            lost_keys=tuple(key for key in command.offered if key not in outcome.input_keys),
+            committed=committed,
+            lost_keys=tuple(key for key in command.offered if key not in committed.input_keys),
             detail=outcome.detail,
-            used_tokens=outcome.used_tokens,
         )
     )
+
+
+class LaunchSpecError(ValueError):
+    """The launch spec file is missing, malformed or names unusable inputs."""
+
+
+def load_launch_spec(path: Path) -> HarnessLaunchSpec:
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise LaunchSpecError(f"cannot read launch spec {path}: {exc}") from exc
+    try:
+        return HarnessLaunchSpec.model_validate_json(raw)
+    except ValueError as exc:
+        raise LaunchSpecError(f"invalid launch spec {path}: {exc}") from exc
 
 
 async def serve_spec(
     spec_path: Path,
     *,
+    executable: Path,
     clock: Clock,
     rng: random.Random,
     stdin: BinaryIO,
@@ -386,6 +441,7 @@ async def serve_spec(
     try:
         return await run_harness(
             spec,
+            executable=executable,
             clock=clock,
             rng=rng,
             reader=reader,

@@ -76,7 +76,7 @@ def memory_discipline_section(slices: AgentSlices, *, catalog: ModelCatalog) -> 
     the agent does not have. The mechanics of reading/writing/searching live in
     the meiva.memory SDK docstrings and the two index notes, so this section
     deliberately does not repeat them."""
-    from base.lm.registry import resolve_setting
+    from base.api_contracts.harness.model.model_catalog import resolve_setting
 
     if not resolve_setting(
         "prompt_memory_behavior_enabled",

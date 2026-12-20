@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from base.agents.incarnation.host_sdk import AgentStatusRead, ReadAgentStatus
-from base.api_contracts.live_chat import AgentRunStatus, AttachedRunStatus
+from base.api_contracts.harness.values import AgentRunStatus, AttachedRunStatus
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_hosts
 from base.daemon.http_transport import start_daemon_http

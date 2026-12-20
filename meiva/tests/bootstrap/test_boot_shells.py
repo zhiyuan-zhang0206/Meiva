@@ -25,20 +25,20 @@ from meiva.tests.bootstrap.probe_runner import run_probe
 def test_steps_that_change_nothing_leave_the_slot_as_it_was(step: LoadStep) -> None:
     held = Installation.bare(sampling=fixed_sampling_owner())
     with held_installation(held):
-        boot.settle_installed(step, None)
+        boot.settle_installed(step)
         assert slot() is held
 
 
 def test_the_recorded_failure_step_raises_the_recorded_failure() -> None:
     failure = RuntimeError("SDK load failed earlier")
     with held_installation(Loading(failure=failure)), pytest.raises(RuntimeError) as caught:
-        boot.settle_installed(LoadStep.RAISE_FAILURE, None)
+        boot.settle_installed(LoadStep.RAISE_FAILURE)
     assert caught.value is failure
 
 
 def test_a_surface_load_is_not_a_step_that_settles_an_installed_state() -> None:
     with pytest.raises(ValueError, match="needs its owners"):
-        boot.settle_installed(LoadStep.LOAD_SURFACE, None)
+        boot.settle_installed(LoadStep.LOAD_SURFACE)
 
 
 def test_a_private_name_never_loads_plugins() -> None:

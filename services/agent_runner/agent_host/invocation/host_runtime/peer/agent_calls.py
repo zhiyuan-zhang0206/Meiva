@@ -28,7 +28,7 @@ from base.agents.incarnation.host_sdk import (
     SpawnAgent,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
-from base.api_contracts.live_chat import (
+from base.api_contracts.harness.values import (
     AgentRunStatus,
     AttachedRunStatus,
     agent_run_status_from_attached,

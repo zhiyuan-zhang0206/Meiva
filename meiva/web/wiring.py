@@ -14,9 +14,8 @@ from base.lm.catalog.provider_keys import ProviderKeys
 from meiva.sdk_surface import settings as sdk_settings
 from meiva.web.configs import BraveConfig, DeepSeekFetchConfig, DeepSeekSearchConfig, JinaConfig
 from meiva.web.deps import FetchDeps, FetchModel, SearchDeps, reader_provider, search_provider
-from meiva.web.errors import FetchError
 
-__all__ = ["fetch_deps", "fetch_deps_for", "search_deps", "search_deps_for"]
+__all__ = ["fetch_deps_for", "search_deps", "search_deps_for"]
 
 
 # meiva:note
@@ -72,25 +71,6 @@ def search_deps_for(keys: ProviderKeys, *, rng: random.Random) -> SearchDeps:
             max_count=DEEPSEEK_MAX_RESULTS,
             qps=DEEPSEEK_QPS,
         ),
-        rng=rng,
-    )
-
-
-def fetch_deps(*, rng: random.Random) -> FetchDeps:
-    try:
-        catalog = sdk_settings.model_catalog()
-        keys = sdk_settings.provider_keys()
-        overrides = sdk_settings.model_overrides()
-    except RuntimeError as exc:
-        raise FetchError(
-            "web.fetch requires this SDK installation's model configuration (ModelCatalog), "
-            "but it carries none; web.search needs no model"
-        ) from exc
-    return fetch_deps_for(
-        keys,
-        catalog=catalog,
-        overrides=overrides,
-        now=sdk_settings.clock().now,
         rng=rng,
     )
 

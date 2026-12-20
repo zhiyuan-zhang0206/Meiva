@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from base.api_contracts.agent_contract import Harness
-from base.lm.registry import ModelSpec
+from base.api_contracts.harness.model.model_catalog import ModelSpec
 from meiva.sdk_surface.help import ModelHelpProfile, doc_variants, render
 from meiva.sdk_surface.pure.render.hidden import hidden_self_members
 

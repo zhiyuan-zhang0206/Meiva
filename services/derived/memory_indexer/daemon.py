@@ -24,18 +24,18 @@ from base.log import prepare_process_logging
 from base.log.process import start_process_logging
 from base.native_process.loaded_commit import LoadedCommit
 from base.paths import meiva_home
-from services.derived.memory_indexer import config as indexer_config
-from services.derived.memory_indexer.backends.base import MemorySearchBackend, content_hash
-from services.derived.memory_indexer.backends.factory import get_backend
-from services.derived.memory_indexer.backends.probe import probe_backend
-from services.derived.memory_indexer.chunking import chunk_rows
-from services.derived.memory_indexer.cli import ExplicitLaunch, parse_explicit_launch
-from services.derived.memory_indexer.config import MemoryIndexerConfig, MemoryIndexerInputs
-from services.derived.memory_indexer.embeddings.base import (
+from services.derived.embeddinggemma.vectors import (
     EmbeddingAPIError,
     EmbeddingProvider,
     row_vectors,
 )
+from services.derived.memory_chunking import chunk_rows
+from services.derived.memory_indexer import config as indexer_config
+from services.derived.memory_indexer.backends.base import MemorySearchBackend, content_hash
+from services.derived.memory_indexer.backends.factory import get_backend
+from services.derived.memory_indexer.backends.probe import probe_backend
+from services.derived.memory_indexer.cli import ExplicitLaunch, parse_explicit_launch
+from services.derived.memory_indexer.config import MemoryIndexerConfig, MemoryIndexerInputs
 from services.derived.memory_indexer.embeddings.factory import get_provider
 from services.derived.memory_indexer.patrol_plan import next_patrol
 from services.derived.memory_indexer.patrol_status import PatrolStatus, emit_patrol_event

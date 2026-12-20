@@ -10,9 +10,10 @@ import httpx
 import numpy as np
 import pytest
 
+from base.api_contracts.harness.model.embedding_space import get_descriptor
 from base.lm.catalog import ModelCatalog
+from services.derived.embeddinggemma.vectors import EmbeddingAPIError
 from services.derived.memory_indexer.embeddings import factory, gemini
-from services.derived.memory_indexer.embeddings.base import EmbeddingAPIError
 from services.derived.memory_indexer.embeddings.gemini import DIM, GeminiEmbeddingProvider
 from services.derived.memory_indexer.embeddings.tests.test_embeddings import (
     API_KEY,
@@ -208,7 +209,7 @@ def test_sync_embed_slow_resolver_deadline(model_catalog: ModelCatalog) -> None:
 
 
 def test_metadata_descriptor_is_the_provider_declaration() -> None:
-    descriptor = factory.get_descriptor("gemini")
+    descriptor = get_descriptor("gemini")
     assert descriptor.name == GeminiEmbeddingProvider.name
     assert descriptor.dim == GeminiEmbeddingProvider.dim
     assert descriptor.fingerprint == GeminiEmbeddingProvider.fingerprint
@@ -216,4 +217,4 @@ def test_metadata_descriptor_is_the_provider_declaration() -> None:
 
 def test_unknown_metadata_provider_fails_fast() -> None:
     with pytest.raises(ValueError, match="unknown embedding provider"):
-        factory.get_descriptor("unknown-provider")
+        get_descriptor("unknown-provider")

@@ -2,10 +2,10 @@ from dataclasses import replace
 
 import pytest
 
+from base.api_contracts.harness.model.model_catalog import ModelSpec
 from base.lm.compat.anthropic_thinking import ThinkingTokensChatAnthropic
 from base.lm.provider_api import BuildContext, ProviderKeys, ThinkingConfig
 from base.lm.providers.anthropic.provider import PROVIDER, build
-from base.lm.registry import ModelSpec
 
 
 def _context(

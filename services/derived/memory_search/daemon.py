@@ -9,11 +9,11 @@ from collections.abc import Sequence
 
 import uvicorn
 
+from base.api_contracts.harness.model.embedding_space import get_descriptor
 from base.daemon.shutdown import cancel_and_drain, install_graceful_shutdown
 from base.host.exit_codes import hard_exit as _hard_exit
 from base.log.process import start_process_logging
 from base.paths import meiva_home
-from services.derived.memory_indexer.embeddings.factory import get_descriptor
 from services.derived.memory_search.app import build_app
 from services.derived.memory_search.cli import parse_explicit_config
 from services.derived.memory_search.config import MemorySearchConfig

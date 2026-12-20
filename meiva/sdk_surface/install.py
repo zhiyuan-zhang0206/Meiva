@@ -200,6 +200,7 @@ def install(
         disable_batches=(tuple(disabled),),
         undo=tuple(build.undo),
         catalog=options.get("catalog"),
+        model_endpoint=options.get("model_endpoint"),
         provider_keys=options.get("provider_keys"),
         credentials=options.get("credentials"),
         authority=options.get("authority"),

@@ -21,8 +21,8 @@ from base.agents.inbox.sqlite_store import read_inbound_facts
 from base.agents.incarnation.host_sdk import InterruptAgent, SpawnAgent
 from base.agents.to_user.delivery.sqlite_store import append_inline_publication
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.harness.values import AttachedRunStatus
 from base.api_contracts.inbox_delivery import InboxDelivery
-from base.api_contracts.live_chat import AttachedRunStatus
 from base.api_contracts.peer_capability import (
     AgentMessageRow,
     AgentStatusRow,

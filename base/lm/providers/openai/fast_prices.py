@@ -5,8 +5,8 @@
 
 from __future__ import annotations
 
+from base.api_contracts.harness.model.model_catalog import ReferenceTps
 from base.lm.provider_api import PricePeriod, PriceRates, PriceTier
-from base.lm.registry import ReferenceTps
 
 FAST_PRICES = {
     "gpt-6-astra": PriceRates(

@@ -5,20 +5,27 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AbstractContextManager, suppress
 from pathlib import Path
-from sqlite3 import Connection
-from sqlite3 import Error as SQLiteError
+from subprocess import SubprocessError
 from typing import Protocol
 from uuid import UUID
 
-from langchain_core.messages import BaseMessage, HumanMessage
-
 from base.agents.context import HostedContext
 from base.agents.messages.quote import host_chat_quote, quoted_context
-from base.agents.questions.model import OpenQuestion
 from base.agents.upload_delivery.host_attachments import attachment_notice, inbound_attachments
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.harness.jsonl import (
+    RECORD_BATCH_LIMIT,
+    AncestorFrame,
+    HostedContextFrame,
+    InboundPeerFrame,
+    InputFrame,
+    InputMember,
+    RecordRequest,
+    input_uuid,
+)
+from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
+from base.api_contracts.harness.values import OpenQuestion
 from base.clock import Clock
-from base.db.sqlite.schemas.meiva_harness import MEIVA_HARNESS_DB
 from base.host.private_storage import write_private_bytes
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.protocol import HarnessSession
@@ -38,34 +45,14 @@ from services.agent_runner.agent_host.invocation.host_local import (
     inbound_source,
 )
 from services.agent_runner.agent_host.invocation.projected_turn import (
-    ProjectedTurnFailure,
-    ProjectedTurnResult,
-    ProjectedTurnStatus,
     ProjectionGap,
     RecordScan,
     TurnObservation,
+    observe_meiva_turn,
     projection_gap,
 )
-from services.meiva_harness.launch_spec import HarnessLaunchSpec, dump_launch_spec
-from services.meiva_harness.protocol import (
-    AncestorFrame,
-    HostedContextFrame,
-    InboundPeerFrame,
-    InputFrame,
-    InputMember,
-    OpeningNote,
-    input_uuid,
-)
-from services.meiva_harness.record import (
-    HARNESS_DB_FILENAME,
-    CheckpointReference,
-    consumed_input_keys,
-    read_harness_result,
-    read_harness_turn_messages,
-    recover_final_checkpoint_for_key,
-)
 
-_SQLITE_TIMEOUT_S = 5.0
+from .meiva_harness_records import read_records
 
 
 class HarnessProcessSDK(Protocol):
@@ -109,78 +96,49 @@ class MeivaHarnessSessions:
     def config(self, agent: UUID) -> MeivaHarnessConfig | None:
         return self._configs(agent)
 
-    def read_reply(self, agent: UUID, result: ProjectedTurnResult, inbox_id: int) -> str:
-        if result.harness != "meiva" or result.checkpoint_id is None:
-            raise ValueError("Meiva harness reply requires its committed checkpoint reference")
-        database = self._database(agent)
-        if not database.is_file():
-            raise ValueError("Meiva harness database is missing")
-        reference = CheckpointReference(checkpoint_id=result.checkpoint_id, inbox_id=inbox_id)
-        try:
-            with MEIVA_HARNESS_DB.read(database, timeout_s=_SQLITE_TIMEOUT_S) as conn:
-                _, reply = read_harness_result(
-                    conn,
-                    session_id=result.session_id,
-                    provider_turn_id=result.provider_turn_id,
-                    evidence_ref=reference.model_dump_json(),
-                )
-        except (OSError, SQLiteError, ValueError) as error:
-            raise ValueError("Meiva harness reply record is unavailable") from error
-        if reply is None:
-            raise ValueError("Meiva Harness checkpoint has no published reply")
-        return reply
-
-    def read_turn_messages(
-        self, agent: UUID, result: ProjectedTurnResult, inbox_id: int
-    ) -> list[BaseMessage]:
-        if result.harness != "meiva" or result.checkpoint_id is None:
-            return []
-        database = self._database(agent)
-        if not database.is_file():
-            return []
-        reference = CheckpointReference(checkpoint_id=result.checkpoint_id, inbox_id=inbox_id)
-        try:
-            with MEIVA_HARNESS_DB.read(database, timeout_s=_SQLITE_TIMEOUT_S) as conn:
-                return read_harness_turn_messages(
-                    conn,
-                    session_id=result.session_id,
-                    provider_turn_id=result.provider_turn_id,
-                    evidence_ref=reference.model_dump_json(),
-                )
-        except (OSError, SQLiteError, ValueError):
-            return []
-
     def scan_record(
         self, agent: UUID, keys: Sequence[str], *, writer_alive: bool = False
     ) -> RecordScan:
         config = self._configs(agent)
-        database = self._database(agent)
-        if config is None or not keys or not database.is_file():
+        if config is None or not keys:
             return RecordScan()
         session_id = str(config.thread_id)
         observations: dict[str, TurnObservation] = {}
         gaps: list[ProjectionGap] = []
         now = self._clock.now()
-        try:
-            with MEIVA_HARNESS_DB.read(database, timeout_s=_SQLITE_TIMEOUT_S) as conn:
-                for key in consumed_input_keys(conn, keys):
-                    observation = _record_observation(conn, session_id, key)
-                    if observation is not None:
-                        observations[observation.turn_key] = observation
-                    elif not writer_alive:
-                        gaps.append(
-                            projection_gap(
-                                "meiva",
-                                session_id,
-                                f"{database}#{key}",
-                                "Consumed input has no final checkpoint seal",
-                                now,
-                            )
-                        )
-        except (OSError, SQLiteError, ValueError) as error:
-            gaps.append(projection_gap("meiva", session_id, str(database), str(error), now))
-        # A queued suffix may be inspected before an earlier key. Order by the record's
-        # monotonic checkpoint identity before allocating any timeline sequence.
+        for start in range(0, len(keys), RECORD_BATCH_LIMIT):
+            batch_keys = tuple(keys[start : start + RECORD_BATCH_LIMIT])
+            try:
+                batch = read_records(
+                    config.executable,
+                    config.environment,
+                    RecordRequest(
+                        version=2,
+                        type="read_records",
+                        agent=agent,
+                        thread_id=config.thread_id,
+                        host_home=config.host_home,
+                        input_keys=batch_keys,
+                        turn_refs=(),
+                    ),
+                )
+            except (OSError, SubprocessError, ValueError) as error:
+                gaps.append(projection_gap("meiva", session_id, "records", str(error), now))
+                continue
+            for committed in batch.turns:
+                observation = observe_meiva_turn(committed)
+                observations[observation.turn_key] = observation
+            if not writer_alive:
+                gaps.extend(
+                    projection_gap(
+                        "meiva",
+                        session_id,
+                        f"input:{key}",
+                        "Consumed input has no final checkpoint seal",
+                        now,
+                    )
+                    for key in batch.consumed_without_final
+                )
         turns = sorted(observations.values(), key=lambda item: item.result.checkpoint_id or "")
         return RecordScan(tuple(turns), tuple(gaps))
 
@@ -195,15 +153,15 @@ class MeivaHarnessSessions:
         session = MeivaHarnessSession(
             spec,
             spec_path,
+            executable=config.executable,
             clock=self._clock,
             label=lambda: self._label_for(agent, config),
             questions=lambda: tuple(self._questions(agent)),
-            hosted_context=_hosted_context_frame(None if first is None else first.hosted_context),
-            context_window=config.context_window,
+            hosted_context=hosted_context_frame(None if first is None else first.hosted_context),
             register=None if self._sdk is None else self._sdk.register_harness_process,
         )
         try:
-            await session.start(resume=str(config.thread_id) if spec.database.is_file() else None)
+            await session.start()
         finally:
             _cleanup_file(spec_path)
         return session
@@ -232,9 +190,6 @@ class MeivaHarnessSessions:
             raise
         return spec_path, spec
 
-    def _database(self, agent: UUID) -> Path:
-        return self._writes.node.agent_state_dir / str(agent) / HARNESS_DB_FILENAME
-
     def _input_frame(self, request: HarnessTurn, session: MeivaHarnessSession) -> InputFrame:
         first = request.members[0]
         with self._writes.local_turn_transaction(request.agent, write=False) as (conn, _):
@@ -259,6 +214,7 @@ class MeivaHarnessSessions:
                 )
         lead, *followers = members
         return InputFrame(
+            version=2,
             input_key=request.key,
             input_uuid=input_uuid(request.key),
             inbox_id=first.receipt.inbox_id,
@@ -271,45 +227,12 @@ class MeivaHarnessSessions:
             followers=tuple(followers),
             label=session.label(),
             open_questions=session.questions(),
-            opening_notes=tuple(_opening_note(note) for note in request.opening_notes),
-            hosted_context=_hosted_context_frame(request.hosted_context),
+            opening_notes=request.opening_notes,
+            hosted_context=hosted_context_frame(request.hosted_context),
         )
 
 
-def _record_observation(conn: Connection, session_id: str, key: str) -> TurnObservation | None:
-    found = recover_final_checkpoint_for_key(conn, session_id=session_id, input_key=key)
-    if found is None:
-        return None
-    reference, turn, consumed, interrupted = found
-    return TurnObservation(
-        ProjectedTurnResult(
-            harness="meiva",
-            session_id=session_id,
-            provider_turn_id=str(turn),
-            checkpoint_id=reference.checkpoint_id,
-        ),
-        ProjectedTurnStatus.INTERRUPTED if interrupted else ProjectedTurnStatus.COMPLETED,
-        consumed,
-        "input",
-        failure_reason=ProjectedTurnFailure.INTERRUPTED if interrupted else None,
-    )
-
-
-def _opening_note(message: BaseMessage) -> OpeningNote:
-    if not isinstance(message, HumanMessage):
-        raise TypeError("input opening notes must be human messages")
-    return OpeningNote.model_validate(
-        {
-            "content": message.content,
-            "additional_kwargs": dict(message.additional_kwargs),
-            "response_metadata": dict(message.response_metadata),
-            "name": message.name,
-            "id": message.id,
-        }
-    )
-
-
-def _hosted_context_frame(context: HostedContext | None) -> HostedContextFrame | None:
+def hosted_context_frame(context: HostedContext | None) -> HostedContextFrame | None:
     if context is None:
         return None
     rows = context.ancestors()

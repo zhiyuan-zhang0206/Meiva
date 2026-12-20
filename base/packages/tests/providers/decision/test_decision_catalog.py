@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from base.api_contracts.harness.model.model_catalog import ModelSpec
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.catalog import CatalogBuilder, ModelCatalog
 from base.lm.catalog.decide.types import DecisionModelSpec, UnknownDecisionModelError, YesNo
@@ -18,7 +19,6 @@ from base.lm.provider_api import (
     ProviderRegistrationError,
 )
 from base.lm.providers.registry import build_model_catalog
-from base.lm.registry import ModelSpec
 from base.packages.tests.model_catalog import inert_keys
 from base.paths import meiva_home
 

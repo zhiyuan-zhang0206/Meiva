@@ -14,11 +14,11 @@ from pydantic import BaseModel, ValidationError
 
 from base.agents.history.live_cursor import TimelineCursor
 from base.agents.history.live_timeline import LiveCliTurn, LiveTimelineEntry, PageAssembly
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import EXTERNAL_MCP_PRINCIPAL, OriginPrincipal
 from base.agents.inbox.sqlite_store import HostInboundFact
 from base.agents.messages.quote import host_chat_quote
 from base.agents.upload_delivery.host_attachments import inbound_attachments
+from base.api_contracts.harness.values import TimelineItem
 from base.api_contracts.idempotency import (
     BROWSER_SEND_PREFIX,
     USER_SEND_OPERATION_PREFIX,

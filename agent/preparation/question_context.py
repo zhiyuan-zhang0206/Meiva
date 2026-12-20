@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from base.agents.context import MeivaContext
-from base.agents.questions.model import OpenQuestion
+from base.api_contracts.harness.values import OpenQuestion
 
 
 async def read_agent_open_questions(ctx: MeivaContext, agent_id: int | None) -> list[OpenQuestion]:

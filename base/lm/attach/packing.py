@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from base.api_contracts.harness.model.model_catalog import attach_modalities_for_model
 from base.lm.attach.constants import (
     ATTACH_MAX_FILE_BYTES,
     ATTACH_MAX_FILES_PER_TURN,
@@ -26,7 +27,6 @@ from base.lm.attach.constants import (
 )
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_contract import AttachPolicy
-from base.lm.registry import attach_modalities_for_model
 from base.lm.system_note import wrap_system_note
 
 # Keep the notice bare: attachments persist in the message history, so any

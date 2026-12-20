@@ -22,13 +22,13 @@ from base.agents.to_user.models import (
 from base.agents.upload_delivery.browser_submission import InboxSubmission
 from base.agents.upload_delivery.host_attachments import (
     AttachmentDiscarded,
-    AttachmentInfo,
     AttachmentStaged,
     AttachmentWindow,
 )
 from base.agents.upload_delivery.models import Acceptance, DeliveryStatus, Object, StagedFile
 from base.api_contracts.agent_contract import AgentStatus, Harness
 from base.api_contracts.ask import AnswerQuestions, QuestionResult
+from base.api_contracts.harness.values import AttachmentInfo, QuestionAnswer
 from base.api_contracts.live_chat import (
     ActiveSchedule,
     AgentRoster,
@@ -44,7 +44,6 @@ from base.api_contracts.live_chat import (
     WorkerObservation,
 )
 from base.api_contracts.notification import Notification, NotificationSnapshot
-from base.api_contracts.question import QuestionAnswer
 from base.api_contracts.runtime_event import (
     ImageDimensions,
     Quote,

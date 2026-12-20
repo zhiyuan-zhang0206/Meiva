@@ -8,6 +8,7 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
+from base.api_contracts.memory_search import EMBEDDING_SPACE_HEADER
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.memory import (
     DEFAULT_MEMORY_SEARCH_URI,
     SemanticMemory,
@@ -16,8 +17,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.memor
     semantic_memory,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.config import HostConfig
-from services.derived.memory_indexer.backends.base import EMBEDDING_SPACE_HEADER
-from services.derived.memory_indexer.embeddings.embeddinggemma import (
+from services.derived.embeddinggemma.client import (
     DIM,
     EmbeddingGemmaConfig,
     fingerprint_for_revision,

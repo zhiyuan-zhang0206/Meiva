@@ -13,7 +13,7 @@ from uuid import UUID
 import httpx
 
 from base.agents.inbox.host_write import NotCurrentHostError
-from base.api_contracts.live_chat import AttachedRunStatus
+from base.api_contracts.harness.values import AttachedRunStatus
 from base.lm.harness.antigravity.rpc import (
     AntigravityServer,
     antigravity_server_from_environment,

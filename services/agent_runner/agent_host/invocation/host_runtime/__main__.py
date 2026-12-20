@@ -18,7 +18,7 @@ from base.clock.system_zone import system_timezone as system_timezone_of
 from base.clock.system_zone import zone_name
 from base.daemon.shutdown import cancel_and_drain
 from base.db.sqlite.write import verify_sqlite_version
-from base.host.credentials import HostCredentials, read_host_credentials
+from base.host.credentials import read_host_credentials
 from base.host.env.agent_env import HOST_NAME_ENV
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import (
@@ -196,7 +196,6 @@ def _meiva_harness_configs(
     config: HostConfig,
     homes: ProcessHomes,
     environment: Mapping[str, str],
-    credentials: HostCredentials,
 ) -> Mapping[UUID, MeivaHarnessConfig]:
     if not any(entry.activate and entry.meiva_harness is not None for entry in config.agents):
         return {}
@@ -207,8 +206,6 @@ def _meiva_harness_configs(
         homes=homes,
         executable=sys.executable,
         environment=environment,
-        rng=random.SystemRandom(),
-        credentials=credentials,
         credentials_uid=os.geteuid(),
         darwin=sys.platform == "darwin",
     )
@@ -220,21 +217,17 @@ def _build_meiva_fallback(
     config: HostConfig,
     homes: ProcessHomes,
     environment: Mapping[str, str],
-    credentials: HostCredentials,
 ) -> MeivaHarnessConfig | None:
     from .serve.meiva_harness import meiva_harness_configs
 
-    built = meiva_harness_configs(
+    return meiva_harness_configs(
         config.model_copy(update={"agents": [entry]}),
         homes=homes,
         executable=sys.executable,
         environment=environment,
-        rng=random.SystemRandom(),
-        credentials=credentials,
         credentials_uid=os.geteuid(),
         darwin=sys.platform == "darwin",
     ).get(entry.agent)
-    return None if built is None or built.model_unavailable_reason is not None else built
 
 
 def build_arg_parser(*, exit_on_error: bool = True) -> argparse.ArgumentParser:
@@ -365,7 +358,6 @@ def main() -> None:
             config,
             homes,
             meiva_harness_environment,
-            credentials,
         )
         process = HostProcess(
             config,
@@ -401,7 +393,6 @@ def main() -> None:
                     config=config,
                     homes=homes,
                     environment=meiva_harness_environment,
-                    credentials=credentials,
                 )
             ),
             supervisor=supervisor,

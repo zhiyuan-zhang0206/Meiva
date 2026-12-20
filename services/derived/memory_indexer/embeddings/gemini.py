@@ -11,12 +11,8 @@
 # Deliberately does NOT use the `google-genai` SDK: importing it eagerly
 # pulls an MCP + ASGI (starlette / uvicorn) + aiohttp stack into the
 # process (~50 MB resident) for what is a single HTTPS POST. This module
-# runs inside the always-on memory-indexer daemon, and the same import is
-# lazily pulled into the gateway on the first `meiva.memory.search`, so that
-# weight is paid for the life of both processes. `httpx` is already a core
-# dependency. `google-genai` stays installed for `meiva._understand` (media)
-# and `langchain-google-genai` (LLM factory), but nothing on the
-# indexer / gateway path imports it now.
+# runs inside the memory-indexer daemon. The search service reads only the shared
+# embedding descriptor. The SDK and provider registry use their own model boundary.
 #
 # The usage ledger boundary is loaded only when a response reports billing tokens.
 #
@@ -44,15 +40,13 @@ import httpx
 import numpy as np
 from pydantic import BaseModel, Field, ValidationError
 
+from base.api_contracts.harness.model.embedding_space import GEMINI_DIM as DIM
+from base.api_contracts.harness.model.embedding_space import GEMINI_FINGERPRINT, GEMINI_NAME
+from base.api_contracts.harness.model.embedding_space import GEMINI_MODEL_ID as MODEL_ID
 from base.host.boundary.untyped import object_of
 from base.lm.catalog import ModelCatalog
-from services.derived.memory_indexer.embeddings.base import EmbeddingAPIError
-from services.derived.memory_indexer.embeddings.sync_call import run_sync
-
-MODEL_ID = "gemini-embedding-2"
-DIM = 3072
-"""3072-dim for Gemini Embedding 2 (text mode). Not reduced —
-12 KB/file is more than enough for memory pool scale (<10k files)."""
+from services.derived.embeddinggemma.sync_call import run_sync
+from services.derived.embeddinggemma.vectors import EmbeddingAPIError
 
 # Gemini Developer API (mldev). The google-genai SDK targets exactly this
 # host / version / endpoint for an api-key client; this replicates that
@@ -228,10 +222,10 @@ class GeminiEmbeddingProvider:
     root supplies the catalog used by accounting.
     """
 
-    name = "gemini"
+    name = GEMINI_NAME
     model_id = MODEL_ID
     dim = DIM
-    fingerprint = f"{name}:{MODEL_ID}:dim={DIM}"
+    fingerprint = GEMINI_FINGERPRINT
     """Identifies this provider's semantic space for the indexer's
     per-row reconcile — any change (provider, model, dim) re-embeds the
     whole index."""

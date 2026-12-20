@@ -14,8 +14,9 @@ from __future__ import annotations
 import atexit
 import os
 import random
+import sys
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import assert_never
@@ -39,7 +40,7 @@ from base.host.boundary.untyped import object_mapping
 from base.host.credentials import CredentialSource, HostCredentials
 from base.host.env.agent_env import AGENT_ID_ENV, SCHEDULE_ID_ENV
 from base.host.env.agent_slices import CHILD_SETTING_NAMES, LaunchedFields, setting_default
-from base.lm.catalog import ModelCatalog
+from base.host.env.credential_contract import FORBIDDEN_ENV_NAMES
 from base.log import guard_default_logging
 from base.paths.home import home_from_env, user_home
 from base.paths.host_home import host_home
@@ -47,6 +48,7 @@ from meiva.mcps import McpClients
 from meiva.mcps.config import MCP_CONNECT_TIMEOUT_SECONDS
 from meiva.sdk_surface import meiva_module, process_context
 from meiva.sdk_surface.installation import NO_SURFACE, SdkSurface
+from meiva.sdk_surface.model_endpoint import ModelEndpoint
 from meiva.sdk_surface.pure.plans.load_plan import (
     IdentityFacts,
     LaunchFacts,
@@ -259,7 +261,7 @@ def ensure_sdk_surface_installed(
         )
     )
     if plan.step is not LoadStep.LOAD_SURFACE:
-        settle_installed(plan.step, context)
+        settle_installed(plan.step)
         return
     if plan.prepare_launched:
         context = _prepare_launched_context(env)
@@ -290,22 +292,19 @@ def ensure_sdk_surface_installed(
 
         telemetry.bind_process_clock(inputs.clock.now)
     load_surface(inputs)
-    _bind_installed_catalog(inputs.context)
 
 
 # meiva:note
 # The steps of a load plan that need no new owner: they act on the installation already in the
 # slot and on the context the caller holds. `LOAD_SURFACE` is not one of them: it needs the owners
 # `LoadInputs` carries and goes through `load_surface`, so asking for it here is a caller bug.
-def settle_installed(step: LoadStep, context: MeivaContext | None) -> None:
+def settle_installed(step: LoadStep) -> None:
     from meiva.sdk_surface import sdk_disable
 
     match step:
         case LoadStep.RAISE_FAILURE:
             sdk_disable.raise_load_failure()
-        case LoadStep.BIND_CATALOG:
-            _bind_installed_catalog(context)
-        case LoadStep.NOTHING:
+        case LoadStep.BIND_CATALOG | LoadStep.NOTHING:
             return
         case LoadStep.LOAD_SURFACE:
             raise ValueError("a surface load needs its owners: resolve LoadInputs and load_surface")
@@ -341,7 +340,7 @@ class LoadInputs:
     caller: CallerIdentity | None
     clock: Clock
     home: Path
-    catalog: ModelCatalog
+    model_endpoint: ModelEndpoint
     credentials: CredentialSource
     context: MeivaContext | None
 
@@ -374,8 +373,6 @@ def _load_inputs(
     home: Path,
     credentials: HostCredentials | None = None,
 ) -> LoadInputs:
-    from meiva.sdk_surface.extensions import build_sdk_model_catalog
-
     # meiva:note
     # The exec child delivers its agent's settings; any other process reads the code defaults.
     # Machine, clock and clients are the caller's or the bound context's, else the launched ones
@@ -390,26 +387,16 @@ def _load_inputs(
     if clients is None:
         clients = process_clients(inputs=ClientInputs.launched())
         atexit.register(clients.close)
-    catalog = build_sdk_model_catalog(home, clients, machine)
+    endpoint = ModelEndpoint(
+        Path(sys.executable),
+        {key: value for key, value in os.environ.items() if key not in FORBIDDEN_ENV_NAMES},
+        home,
+    )
     sampling = process_sampling_owner(
         context.rng if context is not None and context.rng is not None else _new_rng(),
         environ=os.environ,
     )
-    credential_environ = (
-        context.environ if context is not None and context.environ is not None else os.environ
-    )
-    credential_user_home = (
-        context.user_home if context is not None and context.user_home is not None else user_home()
-    )
-    credential_source = (
-        CredentialSource.fixed(credentials)
-        if credentials is not None
-        else CredentialSource.from_environment(
-            environ=credential_environ,
-            user_home=credential_user_home,
-            uid=os.geteuid(),
-        )
-    )
+    credential_source = _sdk_credentials(context, credentials)
     return LoadInputs(
         sdk=sdk,
         resolve_properties=resolve_properties,
@@ -421,9 +408,25 @@ def _load_inputs(
         caller=caller,
         clock=clock,
         home=home,
-        catalog=catalog,
+        model_endpoint=endpoint,
         credentials=credential_source,
         context=context,
+    )
+
+
+def _sdk_credentials(
+    context: MeivaContext | None, credentials: HostCredentials | None
+) -> CredentialSource:
+    if credentials is not None:
+        return CredentialSource.fixed(credentials)
+    credential_environ = (
+        context.environ if context is not None and context.environ is not None else os.environ
+    )
+    credential_user_home = (
+        context.user_home if context is not None and context.user_home is not None else user_home()
+    )
+    return CredentialSource.from_environment(
+        environ=credential_environ, user_home=credential_user_home, uid=os.geteuid()
     )
 
 
@@ -445,7 +448,8 @@ def load_surface(inputs: LoadInputs) -> None:
         _ = load_extensions(
             inputs.sdk,
             resolve_properties=inputs.resolve_properties,
-            catalog=inputs.catalog,
+            catalog=None if inputs.context is None else inputs.context.catalog,
+            model_endpoint=inputs.model_endpoint,
             credentials=inputs.credentials,
             authority=inputs.authority,
             sampling=inputs.sampling,
@@ -474,18 +478,6 @@ def initialize_context(
         sdk=sdk,
         credentials=credentials,
     )
-
-
-def _bind_installed_catalog(context: MeivaContext | None) -> None:
-    if context is None:
-        return
-    from meiva.sdk_surface import settings as _settings
-    from meiva.sdk_surface.installation import installed
-
-    if installed() is not None:
-        catalog = _settings.model_catalog()
-        if context.catalog is not catalog:
-            process_context.bind_context(replace(context, catalog=catalog))
 
 
 def _prepare_launched_context(env: Mapping[str, str]) -> MeivaContext:

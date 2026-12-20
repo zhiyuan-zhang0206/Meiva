@@ -1,6 +1,7 @@
-exports = ["agent_identity.py", "attachment_transport.py", "batch.py", "discovery.py", "extensions.py", "help.py", "install.py", "installation.py", "metering.py", "process_context.py", "pure", "sdk_disable.py", "settings.py", "skill_sources.py", "tests", "validation.py", "wraps.py"]
+exports = ["agent_identity.py", "attachment_transport.py", "batch.py", "discovery.py", "extensions.py", "harness_cli.py", "help.py", "install.py", "installation.py", "metering.py", "model_endpoint.py", "process_context.py", "pure", "sdk_disable.py", "settings.py", "skill_sources.py", "tests", "validation.py", "wraps.py"]
 
 [uses]
+"model_endpoint.py" = ["harness_cli.py"]
 "pure" = ["installation.py", "validation.py"]
 "agent_identity.py" = ["installation.py", "process_context.py", "pure", "sdk_disable.py"]
 "attachment_transport.py" = ["process_context.py", "pure", "settings.py"]
@@ -32,6 +33,8 @@ exports = ["agent_identity.py", "attachment_transport.py", "batch.py", "discover
 "help.py" = { kinds = ["home"], why = "_home_relative reads Path.home() to normalize user home prefixes in rendered SDK constant defaults" }
 
 [purity]
+"harness_cli.py" = { mode = "off", why = "runs the bounded source CLI and validates its response" }
+"model_endpoint.py" = { mode = "off", why = "invokes the subprocess behind the SDK model port and reports its failure" }
 "." = "ratchet"
 "__init__.py" = "strict"
 "attachment_transport.py" = { mode = "off", why = "the shell of meiva.self.attach: it reads the agent's model, the catalog, the turn and the state-update slot, resolves the path the pure expansion named and stats the file, and appends the entry to the turn's update; the gate and the type checks, the home expansion, the refusals over the file facts, what a stat means, the model that runs and whether the process registers inside a turn are decided by the pure pure/media/attach/attach_request.py, attach_model.py and attach_plan.py" }

@@ -1,26 +1,21 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from sqlite3 import Connection
 from uuid import UUID
 
-from langchain_core.messages import AIMessage, BaseMessage
-
+from base.api_contracts.harness.jsonl import CallUsage
 from base.api_contracts.web.statistics import (
     AgentCost,
     AgentInspectStatistics,
     StatsWindowHours,
 )
-from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.lm.content import message_addl_kwargs
-from base.lm.pricing import PriceBook, tally_tokens
+from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
-from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
-from base.lm.reasoning import extract_reasoning_tokens
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
     HostScopeCheck,
@@ -169,222 +164,31 @@ def _empty_cost() -> AgentCost:
     )
 
 
-def extract_meiva_harness_messages_usage(
-    messages: Sequence[BaseMessage],
+def price_meiva_call(
+    call: CallUsage,
     *,
-    session_id: str,
     inbox_id: int,
     prices: PriceBook,
     fallback_model: str | None,
-    fallback_time: datetime,
-) -> tuple[HostUsageRow, ...]:
-    turn_messages = _slice_meiva_harness_turn_messages(messages, inbox_id)
-    rows: list[HostUsageRow] = []
-    for seq, msg in enumerate(turn_messages):
-        if not isinstance(msg, AIMessage):
-            continue
-        row = _meiva_harness_ai_usage_row(
-            msg,
-            session_id=session_id,
-            inbox_id=inbox_id,
-            seq=seq,
-            fallback_model=fallback_model,
-            fallback_time=fallback_time,
-            prices=prices,
-        )
-        if row is not None:
-            rows.append(row)
-    return tuple(rows)
-
-
-def _slice_meiva_harness_turn_messages(
-    messages: Sequence[BaseMessage], inbox_id: int
-) -> list[BaseMessage]:
-    start: int | None = None
-    for index, msg in enumerate(messages):
-        addl = message_addl_kwargs(msg)
-        if addl.get("meiva_inbound_id") == inbox_id:
-            start = index + 1
-    if start is None:
-        return []
-    result: list[BaseMessage] = []
-    for msg in messages[start:]:
-        addl = message_addl_kwargs(msg)
-        other_id = addl.get("meiva_inbound_id")
-        if other_id is not None and other_id != inbox_id:
-            break
-        result.append(msg)
-    return result
-
-
-def _extract_meiva_harness_tokens(
-    msg: AIMessage,
-) -> tuple[int, int, int | None, Mapping[str, object]] | None:
-    usage_meta = msg.usage_metadata
-    if not usage_meta:
-        return None
-    try:
-        in_total, out_total, cache_read = tally_tokens([msg])
-    except KeyError:
-        in_total = usage_meta.get("input_tokens", 0) or 0
-        out_total = usage_meta.get("output_tokens", 0) or 0
-        cache_read = (usage_meta.get("input_token_details") or {}).get("cache_read", 0) or 0
-    if in_total is None or out_total is None:
-        return None
-    details = usage_meta.get("input_token_details")
-    details_map = details if is_object_dict(details) else {}
-    metered_cache = (
-        cache_read
-        if any(key == "cache_read" or key.endswith("_cache_read") for key in details_map)
-        else None
-    )
-    return in_total, out_total, metered_cache, details_map
-
-
-def _meiva_harness_ai_usage_row(
-    msg: AIMessage,
-    *,
-    session_id: str,
-    inbox_id: int,
-    seq: int,
-    fallback_model: str | None,
-    fallback_time: datetime,
-    prices: PriceBook,
-) -> HostUsageRow | None:
-    addl = message_addl_kwargs(msg)
-    stamped = addl.get("meiva_usage")
-    if is_object_dict(stamped):
-        return _from_stamped_meiva_harness(
-            stamped,
-            msg=msg,
-            session_id=session_id,
-            inbox_id=inbox_id,
-            seq=seq,
-            fallback_model=fallback_model,
-            fallback_time=fallback_time,
-            prices=prices,
-        )
-    extracted = _extract_meiva_harness_tokens(msg)
-    if extracted is None:
-        return None
-    in_total, out_total, metered_cache, details_map = extracted
-    raw_model = _response_model(msg) or fallback_model
-    ttl = default_write_ttl(prices.vendor(raw_model) if raw_model else None)
-    w5m, w1h, w30m = cache_write_tokens(details_map, default_ttl=ttl)
-    reasoning = extract_reasoning_tokens(msg.usage_metadata, content=msg.content)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
-    call_id = _meiva_harness_call_id(msg, session_id=session_id, inbox_id=inbox_id, seq=seq)
-    return price_usage_row(
-        call_id=call_id,
-        turn_inbox_id=inbox_id,
-        occurred_at=fallback_time,
-        source="meiva",
-        raw_model=raw_model,
-        calls=1,
-        tokens_in=in_total,
-        tokens_out=out_total,
-        tokens_reasoning=reasoning,
-        cache_read=metered_cache,
-        cache_write_5m=w5m,
-        cache_write_1h=w1h,
-        cache_write_30m=w30m,
-        prices=prices,
-        has_tokens=in_total > 0 or out_total > 0,
-    )
-
-
-def _from_stamped_meiva_harness(
-    stamped: dict[str, object],
-    *,
-    msg: AIMessage,
-    session_id: str,
-    inbox_id: int,
-    seq: int,
-    fallback_model: str | None,
-    fallback_time: datetime,
-    prices: PriceBook,
 ) -> HostUsageRow:
-    raw_call_id = stamped.get("call_id")
-    call_id = (
-        raw_call_id
-        if isinstance(raw_call_id, str) and raw_call_id
-        else _meiva_harness_call_id(msg, session_id=session_id, inbox_id=inbox_id, seq=seq)
-    )
-    raw_ts = stamped.get("occurred_at")
-    occurred_at = (parse_utc_iso(raw_ts) if isinstance(raw_ts, str) else None) or fallback_time
-    raw_model = stamped.get("model")
-    model = raw_model if isinstance(raw_model, str) and raw_model else (fallback_model or "")
-    tin = _int_val(stamped.get("in_total"))
-    tout = _int_val(stamped.get("out_total"))
-    reasoning = _int_val(stamped.get("reasoning"))
-    raw_cache = stamped.get("cache_read")
-    cache_read = (
-        raw_cache if isinstance(raw_cache, int) and not isinstance(raw_cache, bool) else None
-    )
-    w5m = _int_val(stamped.get("cache_write_5m"))
-    w1h = _int_val(stamped.get("cache_write_1h"))
-    w30m = _int_val(stamped.get("cache_write_30m"))
-    raw_cost = stamped.get("cost_usd")
-    if isinstance(raw_cost, (int, float)) and not isinstance(raw_cost, bool):
-        return HostUsageRow(
-            call_id=call_id,
-            turn_inbox_id=inbox_id,
-            occurred_at=(
-                occurred_at.astimezone(UTC)
-                if occurred_at.tzinfo
-                else occurred_at.replace(tzinfo=UTC)
-            ),
-            billing_mode="api",
-            model=model,
-            calls=1,
-            tokens_in=tin,
-            tokens_out=tout,
-            tokens_reasoning=reasoning,
-            cache_read=cache_read,
-            cache_write_5m=w5m,
-            cache_write_1h=w1h,
-            cache_write_30m=w30m,
-            cost_usd=float(raw_cost),
-            priced=True,
-        )
-    return price_usage_row(
-        call_id=call_id,
+    row = price_usage_row(
+        call_id=call.call_id,
         turn_inbox_id=inbox_id,
-        occurred_at=occurred_at,
+        occurred_at=call.occurred_at,
         source="meiva",
-        raw_model=model,
+        raw_model=call.model or fallback_model,
         calls=1,
-        tokens_in=tin,
-        tokens_out=tout,
-        tokens_reasoning=reasoning,
-        cache_read=cache_read,
-        cache_write_5m=w5m,
-        cache_write_1h=w1h,
-        cache_write_30m=w30m,
+        tokens_in=call.tokens_in,
+        tokens_out=call.tokens_out,
+        tokens_reasoning=call.tokens_reasoning,
+        cache_read=call.cache_read,
+        cache_write_5m=call.cache_write_5m,
+        cache_write_1h=call.cache_write_1h,
+        cache_write_30m=call.cache_write_30m,
         prices=prices,
-        has_tokens=tin > 0 or tout > 0,
+        has_tokens=call.tokens_in > 0 or call.tokens_out > 0,
     )
-
-
-def _meiva_harness_call_id(msg: AIMessage, *, session_id: str, inbox_id: int, seq: int) -> str:
-    if isinstance(msg.id, str) and msg.id:
-        return f"meiva:{session_id}:{msg.id}"
-    return f"meiva:{session_id}:{inbox_id}:{seq}"
-
-
-def _response_model(msg: AIMessage) -> str | None:
-    meta = msg.response_metadata
-    if is_object_dict(meta):
-        for key in ("model_name", "model"):
-            value = meta.get(key)
-            if isinstance(value, str) and value.strip():
-                return value.strip()
-    return None
-
-
-def _int_val(value: object) -> int:
-    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-        return value
-    return 0
+    return row if call.cost_usd is None else replace(row, cost_usd=call.cost_usd, priced=True)
 
 
 def default_price_book() -> PriceBook:

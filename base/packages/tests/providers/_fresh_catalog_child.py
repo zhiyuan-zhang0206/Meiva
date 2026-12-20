@@ -3,10 +3,10 @@ from __future__ import annotations
 import sys
 from dataclasses import replace
 
+from base.api_contracts.harness.model.model_catalog import resolve_available_model
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.attach.context_budget import resolve_context_budget
 from base.lm.providers import registry
-from base.lm.registry import resolve_available_model
 from base.paths import meiva_home
 
 

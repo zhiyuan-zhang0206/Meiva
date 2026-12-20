@@ -14,8 +14,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validat
 
 from .ask import AskBatch, AskQuestion
 from .caller_identity import CallerAgent
-from .inbox_delivery import StrictInboxDelivery
-from .question import (
+from .harness.values import (
     ChoiceQuestion,
     NonBlank,
     QuestionOption,
@@ -23,6 +22,7 @@ from .question import (
     QuestionType,
     TextQuestion,
 )
+from .inbox_delivery import StrictInboxDelivery
 from .runtime_event import MAX_SEQ, LegacyAgentAlias
 from .user_delivery import (
     MAX_AGENT_STEPS,

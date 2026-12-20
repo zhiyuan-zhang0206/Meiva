@@ -4,9 +4,9 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.messages.quote import HostChatQuote
+from base.api_contracts.harness.values import TimelineItem
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites

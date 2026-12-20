@@ -17,12 +17,12 @@ import pytest
 from langchain_core.messages import BaseMessage
 from PIL import Image
 
+from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort
 from base.clock import Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
 from base.clock.tests.seeded_rng import seeded_rng
 from base.host.env.tests.configuration import model_overrides
 from base.lm.catalog import ModelCatalog
-from base.lm.effort import ReasoningEffort
 from base.packages.tests.model_catalog import inert_keys
 from meiva.sdk_surface.pure.plans.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
 from meiva.tests.fixtures.scripted_chat_model import OVERRIDE, Script, ScriptedModels

@@ -24,16 +24,13 @@ from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.host.env.agent_slices import AgentSlices
-from base.lm.catalog.provider_keys import ProviderKeys
-from base.lm.providers.registry import build_model_catalog
-from meiva.input_composer.startup import ComposerSettings
-from meiva_builtins.features.registry import builtin_registry
 from services.agent_runner.agent_host.invocation.external.host_input import ExternalInputComposer
 from services.agent_runner.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalNode,
     HostLocalWrites,
 )
+from services.agent_runner.agent_host.invocation.provider.prompt_settings import PromptSettings
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from services.agent_runner.agent_host.invocation.provider.session_config import HostHarnessConfig
 from services.agent_runner.agent_host.invocation.provider.session_open import (
@@ -175,10 +172,13 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
         home / "sdk.sock", Path(sys.executable), lambda _: nullcontext(), may_set_steps=True
     )
     settings = (
-        ComposerSettings(
+        PromptSettings(
             AgentSlices.resolve({"llm_model": "fixture"}),
-            build_model_catalog(home=home),
-            ProviderKeys({}),
+            Path(sys.executable),
+            {"HOME": str(home)},
+            home,
+            None,
+            None,
         )
         if with_startup_guidelines
         else None
@@ -339,10 +339,13 @@ async def test_external_startup_delivers_ranked_meiva_memory(
         path.parent.mkdir(parents=True)
         _ = path.write_text(content, encoding="utf-8")
     environ = {"HOME": str(home)}
-    settings = ComposerSettings(
+    settings = PromptSettings(
         AgentSlices.resolve({"llm_model": "fixture"}),
-        build_model_catalog(home=home),
-        ProviderKeys({}),
+        Path(sys.executable),
+        {"HOME": str(home)},
+        home,
+        None,
+        None,
     )
     config = HostHarnessConfig(
         harness,
@@ -364,7 +367,6 @@ async def test_external_startup_delivers_ranked_meiva_memory(
         "mini",
         shared,
         lambda: ((BornAncestor(agent_id=42, label="Parent", host="mini", depth=1), ancestor),),
-        builtin_registry().hosted_prompt(),
     )
     turn = _turn(
         HostInboundFact(delivery.receipt, "chat", "Continue", None, InboxDelivery.STEER),

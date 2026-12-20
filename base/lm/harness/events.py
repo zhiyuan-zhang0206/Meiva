@@ -6,6 +6,8 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Literal
 
+from base.api_contracts.harness.jsonl import CommittedTurn
+
 
 @dataclass(frozen=True, slots=True)
 class SessionStarted:
@@ -192,6 +194,7 @@ class TurnCompleted:
     # `subtype="success"`.
     error_code: str | None = None
     usage_uncertain: bool = False
+    committed: CommittedTurn | None = None
 
 
 @dataclass(frozen=True, slots=True)

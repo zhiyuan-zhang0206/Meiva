@@ -10,9 +10,11 @@ import httpx
 import numpy as np
 import pytest
 
+from base.api_contracts.harness.model.embedding_space import get_descriptor
 from base.lm.catalog import ModelCatalog
-from services.derived.memory_indexer.embeddings import embeddinggemma, factory
-from services.derived.memory_indexer.embeddings.base import EmbeddingAPIError
+from services.derived.embeddinggemma import client as embeddinggemma
+from services.derived.embeddinggemma.vectors import EmbeddingAPIError
+from services.derived.memory_indexer.embeddings import factory
 
 REVISION = "f9972ac22e696a105c482202646979e33e4b5a1e"
 
@@ -111,7 +113,7 @@ def test_artifact_revision_controls_space_independently_of_service_locator() -> 
     assert first.fingerprint == moved.fingerprint
     assert first.fingerprint != changed.fingerprint
     assert len(first.fingerprint) <= 64
-    descriptor = factory.get_descriptor("embeddinggemma", revision=REVISION)
+    descriptor = get_descriptor("embeddinggemma", revision=REVISION)
     assert descriptor.fingerprint == first.fingerprint
     assert descriptor.dim == first.dim == 768
 
@@ -140,7 +142,7 @@ def test_factory_preserves_metadata_and_uses_local_auth_only(model_catalog: Mode
 def test_missing_or_mutable_revision_is_rejected_before_network() -> None:
     for revision in (None, "main", "latest", ""):
         with pytest.raises(ValueError, match="revision"):
-            factory.get_descriptor("embeddinggemma", revision=revision)
+            get_descriptor("embeddinggemma", revision=revision)
     with pytest.raises(ValueError, match="endpoint"):
         factory.embeddinggemma_config(
             "embeddinggemma", endpoint=None, model=None, revision=None, api_key=None

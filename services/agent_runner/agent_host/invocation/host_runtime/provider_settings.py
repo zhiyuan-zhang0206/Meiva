@@ -16,15 +16,11 @@ from base.agents.incarnation.host_sdk import SpawnAgent
 from base.agents.to_user.host_links import LinkedFilePolicy
 from base.api_contracts.agent_contract import Harness, ProbedHarnessModel
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance
-from base.host.credentials import HostCredentials
 from base.host.env.agent_slices import AgentSlices, agent_default_reader
 from base.host.env.processes import ProcessHomes, probe_environment
-from base.lm.catalog import ModelCatalog
-from base.lm.catalog.provider_keys import ProviderKeys
-from base.lm.providers.registry import build_model_catalog
 from base.paths import workspaces_path
-from meiva.input_composer.startup import ComposerSettings
 from services.agent_runner.agent_host.invocation.host_local import ExternalHarnessHandoff
+from services.agent_runner.agent_host.invocation.provider.prompt_settings import PromptSettings
 from services.agent_runner.agent_host.invocation.provider.session_config import (
     ClaudeRateLimitObserver,
     HostHarnessConfig,
@@ -47,22 +43,26 @@ def default_provider_home(harness: Harness | str, user_home: Path) -> Path:
 
 @dataclass(frozen=True, slots=True)
 class InputSettings:
-    catalog: ModelCatalog
-    keys: ProviderKeys
-    read_default: Callable[[str, str], object]
+    executable: Path
+    environment: Mapping[str, str]
+    host_home: Path
+    credentials_file: Path | None
+    credentials_uid: int | None
+    read_default: Callable[[str, str], object] = agent_default_reader
 
-    @classmethod
-    def load(cls, home: Path, credentials: HostCredentials) -> InputSettings:
-        catalog = build_model_catalog(home=home)
-        keys = ProviderKeys(credentials.delivered())
-        return cls(catalog, keys, agent_default_reader)
-
-    def for_agent(self, entry: AgentConfig) -> ComposerSettings:
+    def for_agent(self, entry: AgentConfig) -> PromptSettings:
         slices = AgentSlices.resolve(
             {"llm_model": entry.model or entry.harness.value},
             default_reader=self.read_default,
         )
-        return ComposerSettings(slices, self.catalog, self.keys)
+        return PromptSettings(
+            slices,
+            self.executable,
+            self.environment,
+            self.host_home,
+            self.credentials_file,
+            self.credentials_uid,
+        )
 
 
 def harness_config(

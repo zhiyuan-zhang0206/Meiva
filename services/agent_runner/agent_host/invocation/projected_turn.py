@@ -12,6 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from base.agents.history.runtime_locators import RecordHarness
+from base.api_contracts.harness.jsonl import CommittedTurn
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.lm.harness.session.transcript.projection import LedgerStatus
 
@@ -50,6 +51,7 @@ class ProjectedTurnResult(BaseModel):
         default=None, min_length=1, max_length=256, pattern=r"\S", exclude_if=_omit_unset_mode
     )
     provider_status: HostProviderStatus | None = None
+    meiva_reply: str | None = Field(default=None, exclude_if=_omit_unset_mode)
 
     @model_validator(mode="after")
     def check_checkpoint_identity(self) -> ProjectedTurnResult:
@@ -177,6 +179,7 @@ class TurnObservation:
     ended_at: str | None = None
     failure_reason: ProjectedTurnFailure | None = None
     failure_detail: str | None = None
+    committed: CommittedTurn | None = None
 
     def __post_init__(self) -> None:
         if self.origin not in ("input", "harness"):
@@ -216,3 +219,27 @@ def normalize_projected_timestamp(value: str | None, name: str) -> str | None:
     if parsed.utcoffset() is None:
         raise ValueError(f"Projected turn {name} must be timezone-aware")
     return parsed.astimezone(UTC).isoformat()
+
+
+def observe_meiva_turn(committed: CommittedTurn) -> TurnObservation:
+    status = ProjectedTurnStatus(committed.status)
+    return TurnObservation(
+        ProjectedTurnResult(
+            harness="meiva",
+            session_id=committed.ref.session_id,
+            provider_turn_id=committed.ref.turn_id,
+            checkpoint_id=committed.ref.checkpoint_id,
+            meiva_reply=committed.reply,
+        ),
+        status,
+        committed.input_keys,
+        "input" if committed.inputs else "harness",
+        started_at=None if committed.started_at is None else committed.started_at.isoformat(),
+        ended_at=committed.ended_at.isoformat(),
+        failure_reason={
+            ProjectedTurnStatus.COMPLETED: None,
+            ProjectedTurnStatus.INTERRUPTED: ProjectedTurnFailure.INTERRUPTED,
+            ProjectedTurnStatus.FAILED: ProjectedTurnFailure.PROVIDER_FAILED,
+        }[status],
+        committed=committed,
+    )

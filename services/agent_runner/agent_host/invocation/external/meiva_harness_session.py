@@ -11,7 +11,32 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
-from base.agents.questions.model import OpenQuestion
+from base.api_contracts.harness.jsonl import (
+    AcceptedFrame,
+    ClaimedFrame,
+    CompactedFrame,
+    CompactFrame,
+    ContextReading,
+    ErrorFrame,
+    HarnessFrame,
+    HostedContextFrame,
+    InputFrame,
+    InterruptFrame,
+    LaunchableFrame,
+    MessageBlockEndedFrame,
+    MessageDeltaFrame,
+    ReadyFrame,
+    RejectedFrame,
+    ResultFrame,
+    StartedFrame,
+    SteerFrame,
+    ToolEndedFrame,
+    ToolStartedFrame,
+    dump_frame,
+    parse_harness_frame,
+)
+from base.api_contracts.harness.launch import HarnessLaunchSpec
+from base.api_contracts.harness.values import OpenQuestion
 from base.clock import Clock
 from base.host.env.lifecycle import StopOutcome, stop_process
 from base.host.env.process_lifecycle import ProcessKind, spawn_plan, stop_plan
@@ -49,30 +74,6 @@ from base.lm.harness.session import (
     ResumeIdentityMismatchError,
     SessionClosedError,
 )
-from services.meiva_harness.launch_spec import HarnessLaunchSpec
-from services.meiva_harness.protocol import (
-    AcceptedFrame,
-    ClaimedFrame,
-    CompactedFrame,
-    CompactFrame,
-    ErrorFrame,
-    HarnessFrame,
-    HostedContextFrame,
-    InputFrame,
-    InterruptFrame,
-    LaunchableFrame,
-    MessageBlockEndedFrame,
-    MessageDeltaFrame,
-    ReadyFrame,
-    RejectedFrame,
-    ResultFrame,
-    StartedFrame,
-    SteerFrame,
-    ToolEndedFrame,
-    ToolStartedFrame,
-    dump_frame,
-    parse_harness_frame,
-)
 
 _FRAME_ERROR_DETAIL_CHARS = 2000
 _PROCESS_KIND = ProcessKind.MEIVA_HARNESS
@@ -93,11 +94,11 @@ class MeivaHarnessSession:
         spec: HarnessLaunchSpec,
         spec_path: Path,
         *,
+        executable: Path,
         clock: Clock,
         label: Callable[[], str | None],
         questions: Callable[[], tuple[OpenQuestion, ...]],
         hosted_context: HostedContextFrame | None,
-        context_window: int | None,
         register: RegisterHarnessProcess | None,
     ) -> None:
         self._spec = spec
@@ -106,7 +107,7 @@ class MeivaHarnessSession:
         self.label = label
         self.questions = questions
         self._hosted_context = hosted_context
-        self._context_window = context_window
+        self._executable = executable
         self._register = register
         self._registration = ExitStack()
         self._process: asyncio.subprocess.Process | None = None
@@ -133,9 +134,8 @@ class MeivaHarnessSession:
                 "Meiva Harness session does not match requested thread"
             )
         spec = self._spec
-        self._resumed = resume is not None
         self._process = await asyncio.create_subprocess_exec(
-            str(spec.executable),
+            str(self._executable),
             "-I",
             "-B",
             "-X",
@@ -175,6 +175,7 @@ class MeivaHarnessSession:
             raise TypeError("Meiva Harness emitted an event before readiness")
         if frame.thread_id != self._spec.thread_id:
             raise ResumeIdentityMismatchError("Meiva Harness reported a different thread")
+        self._resumed = frame.resumed
 
     async def close(self, *, reason: str = "closed") -> None:
         if self._closing is not None:
@@ -238,12 +239,8 @@ class MeivaHarnessSession:
                 for key in keys:
                     self._check_offered(key)
                     yield InputReceived(key, AckSignal.STRONG, self.generation)
-            case StartedFrame(turn_id=turn_id):
-                self._check_offered(turn_id)
-                if self._turn_id is not None:
-                    raise ValueError("Meiva Harness started overlapping turns")
-                self._turn_id = turn_id
-                yield TurnStarted(turn_id, TurnOrigin.INPUT, (turn_id,), self.generation)
+            case StartedFrame(turn_id=turn_id, opening_key=opening_key):
+                yield self._start_event(turn_id, opening_key)
             case ClaimedFrame(turn_id=turn_id, input_keys=keys):
                 self._check_turn(turn_id)
                 for key in keys:
@@ -273,6 +270,16 @@ class MeivaHarnessSession:
             case ReadyFrame():
                 raise ValueError("Meiva Harness emitted duplicate readiness")
 
+    def _start_event(self, turn_id: str, opening_key: str | None) -> TurnStarted:
+        if opening_key is not None:
+            self._check_offered(opening_key)
+        if self._turn_id is not None:
+            raise ValueError("Meiva Harness started overlapping turns")
+        self._turn_id = turn_id
+        if opening_key is None:
+            return TurnStarted(turn_id, TurnOrigin.HARNESS, (), self.generation)
+        return TurnStarted(turn_id, TurnOrigin.INPUT, (opening_key,), self.generation)
+
     def _live_event(
         self,
         frame: MessageDeltaFrame | MessageBlockEndedFrame | ToolStartedFrame | ToolEndedFrame,
@@ -293,24 +300,29 @@ class MeivaHarnessSession:
 
     def _result_events(self, frame: ResultFrame) -> Iterator[BridgeEvent]:
         self._check_turn(frame.turn_id)
-        self._check_offered(frame.turn_id)
-        if self._offered[frame.turn_id] != frame.inbox_id:
-            raise ValueError("Meiva Harness result names a different opening inbox input")
-        for key in (*frame.input_keys, *frame.lost_keys):
+        committed = frame.committed
+        if committed.ref.session_id != self.session_id:
+            raise ValueError("Meiva Harness result names a different session")
+        for item in committed.inputs:
+            self._check_offered(item.input_key)
+            if self._offered[item.input_key] != item.inbox_id:
+                raise ValueError("Meiva Harness result names a different inbox input")
+            del self._offered[item.input_key]
+        for key in frame.lost_keys:
             self._check_offered(key)
             del self._offered[key]
         self._turn_id = None
-        if frame.used_tokens is not None:
-            yield self._reading(frame.used_tokens, turn_id=frame.turn_id)
+        if committed.context is not None:
+            yield self._reading(committed.context, turn_id=frame.turn_id)
         for key in frame.lost_keys:
             yield InputLost(key, self.generation)
         yield TurnCompleted(
             turn_id=frame.turn_id,
             session_id=self.session_id,
-            text="",
-            subtype=frame.status,
-            is_error=False,
-            interrupted=frame.status == "interrupted",
+            text=committed.reply or "",
+            subtype=committed.status,
+            is_error=committed.status == "failed",
+            interrupted=committed.status == "interrupted",
             stop_reason=frame.detail,
             num_turns=1,
             duration_ms=0,
@@ -319,6 +331,7 @@ class MeivaHarnessSession:
             cumulative_cost_usd=None,
             permission_denials=(),
             generation=self.generation,
+            committed=committed,
         )
 
     def _compacted_events(self, frame: CompactedFrame) -> Iterator[BridgeEvent]:
@@ -328,11 +341,13 @@ class MeivaHarnessSession:
         pending.set_result(frame.error)
         if frame.error is None:
             yield ContextCompacted()
-        if frame.used_tokens is not None:
-            yield self._reading(frame.used_tokens)
+        if frame.context is not None:
+            yield self._reading(frame.context)
 
-    def _reading(self, used_tokens: int, *, turn_id: str | None = None) -> ContextUsage:
-        self._context = ContextUsage(used_tokens, self._context_window, turn_id, self.generation)
+    def _reading(self, reading: ContextReading, *, turn_id: str | None = None) -> ContextUsage:
+        self._context = ContextUsage(
+            reading.used_tokens, reading.window_tokens, turn_id, self.generation
+        )
         return self._context
 
     def _fail_compact(self, detail: str) -> None:
@@ -369,7 +384,7 @@ class MeivaHarnessSession:
             frame = self._prepared_input(entry)
             if self.generation != generation or self._turn_id != turn_id:
                 return False
-            await self._send_input(frame, SteerFrame(turn_id=turn_id, input=frame))
+            await self._send_input(frame, SteerFrame(version=2, turn_id=turn_id, input=frame))
         return True
 
     async def _send_input(self, frame: InputFrame, message: InputFrame | SteerFrame) -> None:
@@ -396,7 +411,7 @@ class MeivaHarnessSession:
         selected = self._turn_id if turn_id is None else turn_id
         if selected is not None and selected == self._turn_id:
             # The child checks the target again at the actual dispatch boundary.
-            await self._send_control(InterruptFrame(turn_id=selected))
+            await self._send_control(InterruptFrame(version=2, turn_id=selected))
         return unobserved_cancel(
             turn_id=selected,
             cli_pid=None if process is None else process.pid,
@@ -411,6 +426,7 @@ class MeivaHarnessSession:
             pending: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()
             self._compacting = pending
             frame = CompactFrame(
+                version=2,
                 command_id=self._compact_id,
                 claimed_at=self._clock.now(),
                 label=self.label(),

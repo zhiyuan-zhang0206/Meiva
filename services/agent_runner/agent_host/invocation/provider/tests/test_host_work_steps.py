@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from base.agents.history.timeline_item import TimelineItem
+from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness import (
     AssistantText,
     InputInContext,

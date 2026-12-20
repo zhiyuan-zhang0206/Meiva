@@ -6,7 +6,5 @@ exports = ["delivery.py", "delivery_build.py", "delivery_driver.py", "delivery_s
 "quota.py" = ["host_process.py"]
 "delivery.py" = ["conversation_draft.py", "delivery_session.py"]
 "conversation_draft.py" = ["delivery_session.py"]
-"startup.py" = ["delivery_reads.py"]
-"delivery_reads.py" = []
 "delivery_build.py" = ["delivery.py", "delivery_driver.py", "host_process.py"]
 "delivery_driver.py" = ["delivery_session.py", "startup.py"]

@@ -13,20 +13,6 @@ type LiveTurnID = Annotated[str, Field(min_length=1, max_length=256, pattern=r"^
 type LiveNodeID = Annotated[str, Field(min_length=1, max_length=128)]
 type _DisplayText = Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
 type _RosterHarness = Annotated[str, Field(min_length=1, max_length=64)]
-AttachedRunStatus = Literal["running", "idle", "unavailable"]
-AgentRunStatus = Literal["running", "idling", "unavailable"]
-
-
-def agent_run_status_from_attached(status: AttachedRunStatus) -> AgentRunStatus:
-    mapped: dict[AttachedRunStatus, AgentRunStatus] = {
-        "running": "running",
-        "idle": "idling",
-        "unavailable": "unavailable",
-    }
-    try:
-        return mapped[status]
-    except KeyError:
-        raise ValueError(f"Unknown attached run status: {status!r}") from None
 
 
 def _unset(value: object) -> bool:

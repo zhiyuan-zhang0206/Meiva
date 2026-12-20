@@ -8,7 +8,6 @@ from uuid import UUID
 
 import pytest
 
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import (
     InboundRequest,
     OperationKey,
@@ -16,6 +15,7 @@ from base.agents.inbox.host_write import (
     request_digest,
 )
 from base.agents.inbox.sqlite_store import insert_inbound
+from base.api_contracts.harness.values import TimelineItem
 from base.db.sqlite.schemas.agent import AGENT_DB
 from services.agent_runner.agent_host.invocation.host_turn_projection import (
     ProjectedTurnQuery,

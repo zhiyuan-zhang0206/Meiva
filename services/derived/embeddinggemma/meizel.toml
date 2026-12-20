@@ -1,7 +1,8 @@
-exports = ["config.py", "contract.py", "daemon.py", "engine.py", "placement.py"]
+exports = ["client.py", "config.py", "contract.py", "daemon.py", "engine.py", "placement.py", "sync_call.py", "vectors.py"]
 
 [uses]
 "app.py" = ["config.py", "contract.py", "engine.py", "scheduler.py"]
+"client.py" = ["sync_call.py", "vectors.py"]
 "config.py" = ["contract.py"]
 "daemon.py" = ["app.py", "config.py", "contract.py", "engine.py"]
 "engine.py" = ["config.py", "contract.py"]

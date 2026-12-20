@@ -92,7 +92,8 @@ def get_injected_context_notes(state_update: dict[str, object]) -> list[dict[str
     from langchain_core.messages import AnyMessage
 
     from agent.messages import read_meiva_kwargs
-    from base.agents.messages.kwargs import MeivaMsgType, NoteTag
+    from base.agents.messages.kwargs import MeivaMsgType
+    from base.api_contracts.harness.values import NoteTag
 
     notes: list[dict[str, str]] = []
     for msg in cast(list[AnyMessage], state_update.get("messages", [])):

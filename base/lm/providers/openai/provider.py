@@ -20,8 +20,8 @@ if TYPE_CHECKING:
     # `_TYPE_CHECKING_ALLOWED`).
     from langchain_core.language_models.chat_models import BaseChatModel
 
+from base.api_contracts.harness.model.reasoning_effort import validate_effort
 from base.lm.compat.stop import StopCategory, StopSpec
-from base.lm.effort import validate_effort
 from base.lm.provider_api import (
     BuildContext,
     DecisionBinding,

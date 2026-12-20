@@ -6,12 +6,10 @@ import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from pathlib import Path
 from sqlite3 import Connection
 from typing import Protocol
 from uuid import UUID
 
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.sqlite_store import (
     HostInboundFact,
     read_inbound_fact,
@@ -20,6 +18,7 @@ from base.agents.inbox.sqlite_store import (
 from base.agents.incarnation.prior_messages import read_latest_prior_reply
 from base.agents.to_user.delivery.sqlite_store import publication_by_id
 from base.agents.to_user.delivery.timeline_row import TimelineRow, publication_timeline_seq
+from base.api_contracts.harness.values import TimelineItem
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.clock import utc_now
 from base.host.boundary.untyped import object_of, object_sequence
@@ -45,7 +44,6 @@ from services.agent_runner.agent_host.invocation.projected_turn import (
     ProjectedTurnStatus,
 )
 from services.agent_runner.agent_host.invocation.provider.session_config import HostHarnessConfig
-from services.agent_runner.agent_host.invocation.settlement.delivery_projection import meiva_reply
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
     projected_reply_created_at,
     read_projected_turn_for_inbox,
@@ -371,7 +369,6 @@ class ProjectionReader:
     now: Callable[[], datetime] = field(default=utc_now)
     running_inboxes: Callable[[UUID], frozenset[int]] | None = None
     running_work: Callable[[UUID], Mapping[int, tuple[TimelineItem, ...]]] | None = None
-    meiva_database: Callable[[UUID], Path | None] | None = None
     running_timing: Callable[[UUID], Mapping[int, tuple[str, str | None]]] | None = None
 
     def read_candidates(
@@ -490,8 +487,16 @@ class ProjectionReader:
                     if need_reply and published
                     else None
                 )
+                items = (
+                    read_projected_work_steps(conn, (turn.turn_key,)).get(turn.turn_key, ())
+                    if replay_work
+                    else ()
+                )
                 return ResolvedTurnEvidence(
-                    reply, need_reply and published and reply is None, None, None
+                    reply,
+                    need_reply and published and reply is None,
+                    (None, items) if items else None,
+                    None,
                 )
             return self._turn_evidence(
                 conn,
@@ -540,12 +545,7 @@ class ProjectionReader:
         self, conn: Connection, agent: UUID, turn: ProjectedTurn
     ) -> str | None:
         if turn.result.harness == "meiva":
-            database = None if self.meiva_database is None else self.meiva_database(agent)
-            if database is None:
-                return None
-            return meiva_reply(
-                database, turn.result, read_projected_turn_inputs(conn, turn.turn_key)
-            )
+            return turn.result.meiva_reply
         evidence = self.evidence(agent, conn)
         return (
             None
@@ -617,11 +617,9 @@ def runtime_projection(
     writes: HostLocalWrites,
     source: ProjectionSourceResolver,
     now: Callable[[], datetime],
-    meiva_database: Callable[[UUID], Path | None] | None = None,
 ) -> ProjectionReader:
     return ProjectionReader(
         writes,
         evidence=record_evidence_factory(source),
         now=now,
-        meiva_database=meiva_database,
     )

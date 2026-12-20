@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from langchain_core.language_models import BaseChatModel
 
+from base.api_contracts.harness.launch import HarnessLaunchSpec
 from base.host.credentials import (
     NO_CREDENTIALS,
     HostCredentials,
@@ -15,7 +16,6 @@ from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.factory import build_chat_model_bound
-from services.meiva_harness.launch_spec import HarnessLaunchSpec
 
 
 class HarnessModelUnavailableError(RuntimeError):
@@ -55,8 +55,6 @@ def read_spec_credentials(spec: HarnessLaunchSpec) -> HostCredentials:
 def bind_harness_model(
     spec: HarnessLaunchSpec, slices: AgentSlices, catalog: ModelCatalog
 ) -> BoundModel:
-    if spec.model_unavailable_reason is not None:
-        raise HarnessModelUnavailableError(spec.model_unavailable_reason)
     alias = _model_key_alias(spec.model, catalog)
     if alias is None:
         raise HarnessModelUnavailableError(
@@ -66,7 +64,7 @@ def bind_harness_model(
         delivered = read_spec_credentials(spec).delivered()
     except (OSError, ValueError) as error:
         raise HarnessModelUnavailableError(
-            f"Meiva Harness could not read host credentials: {error}"
+            "Meiva Harness could not read host credentials"
         ) from error
     key = delivered.get(alias)
     if not key:

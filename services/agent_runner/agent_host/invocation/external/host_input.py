@@ -6,25 +6,23 @@ from datetime import datetime
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
-from langchain_core.messages import HumanMessage
-
 from base.agents.inbox.host_write import NotCurrentHostError
 from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_fact
-from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.quote import host_chat_quote, quoted_context
 from base.agents.messages.timestamp_policy import TimestampPolicy, TimestampSource
 from base.agents.to_user.steps.host_store import read_agent_steps
 from base.agents.to_user.steps.model import EMPTY_STEPS, AgentSteps
 from base.agents.to_user.steps.render import STEPS_COMPACT_REMINDER, steps_context_text
 from base.agents.upload_delivery.host_attachments import (
-    AttachmentInfo,
     attachment_notice,
     inbound_attachments,
     read_claimed_attachment,
 )
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.harness.jsonl import OpeningNote
+from base.api_contracts.harness.values import AttachmentInfo, NoteTag
 from base.clock import Clock
-from base.lm.attach.files import image_dimensions_from_bytes
+from base.host.boundary.image_probe import verified_image_dimensions
 from base.lm.harness.antigravity.transcript.input_store import MAX_SCAN_BYTES
 from base.lm.harness.delivery import (
     IMAGE_MIME_TYPES,
@@ -36,7 +34,7 @@ from base.lm.harness.delivery import (
     TextBlock,
 )
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
-from meiva.input_composer.compose import inbox_text, note, text_input
+from meiva.input_composer.compose import inbox_text, note
 from services.agent_runner.agent_host.invocation.host_local import (
     CHAT_INBOUND_KINDS,
     HARNESS_HANDOFF_KIND,
@@ -250,7 +248,7 @@ class ExternalInputComposer:
                 if file.size > remaining:
                     continue
                 data = read_claimed_attachment(conn, file)
-                if image_dimensions_from_bytes(data, expected_mime=file.content_type) is not None:
+                if verified_image_dimensions(data, expected_mime=file.content_type) is not None:
                     blocks.append(ImageBlock(file.content_type, base64.b64encode(data).decode()))
                     remaining -= file.size
         return tuple(blocks)
@@ -277,13 +275,13 @@ def _turn_notes(
     *,
     policy: TimestampPolicy,
     now: datetime,
-    notes: list[HumanMessage],
-    opening: tuple[HumanMessage, ...],
+    notes: list[str],
+    opening: tuple[OpeningNote, ...],
     handoff_context: str | None,
     steps_context: str | None,
 ) -> str:
     if handoff_context is not None:
-        notes.append(note(handoff_context, NoteTag.HARNESS_SWITCH, now=now, inputs=policy))
+        notes.append(note(handoff_context, NoteTag.HARNESS_SWITCH, now=now, inputs=policy).text)
     if steps_context is not None:
-        notes.append(note(steps_context, NoteTag.CONTEXT, now=now, inputs=policy))
-    return text_input((*opening, *notes), "")
+        notes.append(note(steps_context, NoteTag.CONTEXT, now=now, inputs=policy).text)
+    return "\n\n".join((*(item.text for item in opening), *notes))

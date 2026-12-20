@@ -8,7 +8,7 @@ from enum import StrEnum
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 @dataclass(frozen=True)
@@ -83,5 +83,6 @@ class CheckpointSeal(BaseModel):
     turn: int
     final: bool
     verdicts: tuple[RowVerdict, ...]
+    context_window: int | None = Field(default=None, gt=0)
     first_stop: StopRequest | None = None
     stop_receipts: tuple[StopReceipt, ...] = ()

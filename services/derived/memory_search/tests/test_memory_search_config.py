@@ -10,8 +10,8 @@ from pathlib import Path
 import httpx
 import pytest
 
+from base.api_contracts.harness.model.embedding_space import get_descriptor
 from base.host.env import port_lease
-from services.derived.memory_indexer.embeddings import factory
 from services.derived.memory_search import daemon
 from services.derived.memory_search.config import MemorySearchConfig
 
@@ -25,7 +25,7 @@ def _free_port() -> int:
 
 
 async def test_storage_boot_serves_the_provider_width_over_a_real_socket(tmp_path: Path) -> None:
-    descriptor = factory.get_descriptor("gemini")
+    descriptor = get_descriptor("gemini")
     config = MemorySearchConfig(
         home=tmp_path,
         memory_search_pidfile=tmp_path / "memory-search.pid",

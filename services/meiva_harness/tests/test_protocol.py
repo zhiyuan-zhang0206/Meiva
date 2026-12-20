@@ -6,23 +6,29 @@ import json
 import os
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from pydantic import ValidationError
 
-from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
-from services.meiva_harness.launch_spec import HarnessLaunchSpec, dump_launch_spec, load_launch_spec
-from services.meiva_harness.protocol import (
+from base.api_contracts.harness.jsonl import (
     AcceptedFrame,
+    CommittedInput,
+    CommittedTurn,
     ErrorFrame,
     InputFrame,
     OpeningNote,
     ResultFrame,
+    TurnRef,
     dump_frame,
     input_uuid,
     parse_harness_frame,
     parse_host_frame,
 )
+from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
+from base.api_contracts.harness.values import NoteTag
+from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
+from services.meiva_harness.process import load_launch_spec
 from services.meiva_harness.tests.spec_fixture import AGENT, MODEL, THREAD, default_settings
 
 
@@ -36,6 +42,7 @@ def test_input_uuid_is_deterministic_per_key() -> None:
 def test_input_frame_round_trip_is_strict() -> None:
     key = "c" * 64
     frame = InputFrame(
+        version=2,
         input_key=key,
         input_uuid=input_uuid(key),
         inbox_id=9,
@@ -52,6 +59,7 @@ def test_input_frame_round_trip_is_strict() -> None:
         parse_host_frame(dump_frame(frame).replace(b'"inbox_id":9', b'"inbox_id":9,"extra":1'))
     with pytest.raises(ValidationError):
         InputFrame(
+            version=2,
             input_key=key,
             input_uuid="not-a-uuid",
             inbox_id=9,
@@ -61,6 +69,7 @@ def test_input_frame_round_trip_is_strict() -> None:
         )
     with pytest.raises(ValidationError, match="deterministic input_key uuid"):
         InputFrame(
+            version=2,
             input_key=key,
             input_uuid=input_uuid("b" * 64),
             inbox_id=9,
@@ -71,23 +80,34 @@ def test_input_frame_round_trip_is_strict() -> None:
 
 
 def test_output_frames_validate_strictly() -> None:
-    accepted = parse_harness_frame(dump_frame(AcceptedFrame(input_keys=("key",))))
+    accepted = parse_harness_frame(dump_frame(AcceptedFrame(version=2, input_keys=("key",))))
     assert isinstance(accepted, AcceptedFrame)
     result = parse_harness_frame(
         dump_frame(
             ResultFrame(
+                version=2,
                 turn_id="key",
-                status="completed",
-                checkpoint_id="cp",
-                inbox_id=1,
-                turn=1,
-                input_keys=("key",),
+                committed=CommittedTurn(
+                    ref=TurnRef(session_id="42", turn_id="1", checkpoint_id="cp"),
+                    status="completed",
+                    started_at=None,
+                    ended_at=datetime(2026, 1, 1, tzinfo=UTC),
+                    inputs=(
+                        CommittedInput(
+                            input_key="key", input_uuid=UUID(input_uuid("key")), inbox_id=1
+                        ),
+                    ),
+                    reply=None,
+                    items=(),
+                    usage=(),
+                    context=None,
+                ),
             )
         )
     )
     assert isinstance(result, ResultFrame)
     error = parse_harness_frame(
-        dump_frame(ErrorFrame(phase="before_accept", detail="missing credential"))
+        dump_frame(ErrorFrame(version=2, phase="before_accept", detail="missing credential"))
     )
     assert isinstance(error, ErrorFrame)
     with pytest.raises(ValidationError):
@@ -97,6 +117,7 @@ def test_output_frames_validate_strictly() -> None:
 def test_opening_notes_are_closed_human_message_models() -> None:
     key = "c" * 64
     frame = InputFrame(
+        version=2,
         input_key=key,
         input_uuid=input_uuid(key),
         inbox_id=9,
@@ -105,8 +126,10 @@ def test_opening_notes_are_closed_human_message_models() -> None:
         claimed_at=datetime(2026, 1, 1, 0, 1, tzinfo=UTC),
         opening_notes=(
             OpeningNote(
-                content="A predecessor's letter",
-                additional_kwargs={"meiva_note_tag": "harness_switch"},
+                text="A predecessor's letter",
+                tag=NoteTag.HARNESS_SWITCH,
+                picked_up_at=datetime(2026, 1, 1, tzinfo=UTC),
+                created_at=None,
             ),
         ),
     )
@@ -116,7 +139,7 @@ def test_opening_notes_are_closed_human_message_models() -> None:
     with pytest.raises(ValidationError):
         parse_host_frame(json.dumps(raw).encode())
     with pytest.raises(ValidationError):
-        OpeningNote(content=1)  # pyright: ignore[reportArgumentType]
+        OpeningNote.model_validate({"text": 1})
 
 
 def _spec_dict(root: Path, **overrides: object) -> dict[str, object]:
@@ -124,21 +147,18 @@ def _spec_dict(root: Path, **overrides: object) -> dict[str, object]:
     credentials.write_text("ANTHROPIC_API_KEY=k\n", encoding="utf-8")
     credentials.chmod(0o600)
     spec: dict[str, object] = {
-        "version": 1,
+        "version": 2,
         "agent": str(AGENT),
         "thread_id": THREAD,
         "workspace": str(root),
         "user_home": str(root),
         "meiva_home": str(root),
         "host_home": str(root / "host"),
-        "database": str(root / "meiva_harness.db"),
-        "executable": "/usr/bin/python3",
         "node": "mini",
         "darwin": False,
         "environment": {"PATH": "/usr/bin"},
         "settings": default_settings(),
         "model": MODEL,
-        "model_unavailable_reason": None,
         "credentials_file": str(credentials),
         "credentials_uid": os.geteuid(),
         "llm_override": "",
@@ -160,15 +180,6 @@ def test_launch_spec_loads_strict_json_and_validates_paths(tmp_path: Path) -> No
     bad = _spec_dict(root, workspace="relative/workspace")
     path.write_bytes(json.dumps(bad).encode())
     with pytest.raises(ValueError, match="absolute"):
-        load_launch_spec(path)
-    credentials_missing = _spec_dict(
-        root,
-        model_unavailable_reason=None,
-        credentials_file=None,
-        credentials_uid=None,
-    )
-    path.write_bytes(json.dumps(credentials_missing).encode())
-    with pytest.raises(ValueError, match="requires credentials_file or"):
         load_launch_spec(path)
     half = _spec_dict(root, credentials_uid=None)
     path.write_bytes(json.dumps(half).encode())

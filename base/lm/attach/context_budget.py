@@ -54,9 +54,9 @@ from dataclasses import dataclass
 
 from langchain_core.messages import AIMessage, BaseMessage
 
+from base.api_contracts.harness.model.model_catalog import resolve_setting
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.catalog import ModelCatalog
-from base.lm.registry import resolve_setting
 
 
 class UnknownModelWindowError(ValueError):

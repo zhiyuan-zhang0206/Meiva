@@ -11,17 +11,13 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from base.agents.context import MeivaContext
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
-from meiva import files
-from meiva.sdk_surface import agent_identity, process_context
-from meiva.sdk_surface import settings as sdk_settings
-from meiva.understand.answer import OVERFLOW_DIRNAME, OutputSite, RetryPolicy, UnderstandDeps
+from meiva.understand.answer import OutputSite, RetryPolicy, UnderstandDeps
 from meiva.understand.routing import UnderstandModels
 
-__all__ = ["understand_deps", "understand_deps_for"]
+__all__ = ["understand_deps_for"]
 
 MODELS = UnderstandModels(
     text="deepseek-flash",
@@ -39,38 +35,6 @@ RETRY = RetryPolicy(attempts=1, delay_seconds=2.0, max_delay_seconds=30.0)
 # meiva:note
 # The bound agent's `.exec_output/` site, under the Meiva home `context` carries, or None outside
 # an agent process.
-def _output_site(context: MeivaContext) -> OutputSite | None:
-    try:
-        agent_id = agent_identity.require_agent_id(context)
-    except RuntimeError:
-        return None
-    return OutputSite(
-        files.agent_workspace(agent_id) / OVERFLOW_DIRNAME,
-        context.require_clock(),
-    )
-
-
-# meiva:note
-# The deps for one `meiva.understand` call, read from this process's SDK installation.
-def understand_deps() -> UnderstandDeps:
-    context = process_context.current_context()
-    if process_context.in_exec_turn():
-        from meiva.files import cwd as _cwd
-
-        base_dir = _cwd.get()
-    else:
-        base_dir = files.workspace_base_for(context)
-    return understand_deps_for(
-        catalog=sdk_settings.model_catalog(),
-        keys=sdk_settings.provider_keys(),
-        overrides=sdk_settings.model_overrides(),
-        base_dir=base_dir,
-        output=_output_site(context),
-        now=sdk_settings.clock().now,
-        rng=context.require_rng(),
-    )
-
-
 def understand_deps_for(
     *,
     catalog: ModelCatalog,

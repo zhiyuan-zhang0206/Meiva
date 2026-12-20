@@ -19,8 +19,9 @@ if TYPE_CHECKING:
 from loguru import logger
 from pydantic import SecretStr
 
+from base.api_contracts.harness.model.model_catalog import ModelSpec
+from base.api_contracts.harness.model.reasoning_effort import validate_effort
 from base.lm.compat.stop import StopSpec
-from base.lm.effort import validate_effort
 from base.lm.provider_api import (
     AttachPolicy,
     BuildContext,
@@ -32,7 +33,6 @@ from base.lm.provider_api import (
 )
 from base.lm.providers.anthropic.models import MODELS
 from base.lm.providers.anthropic.prices import PRICES
-from base.lm.registry import ModelSpec
 
 # Budget used when the agent's reasoning_effort enables an extended-thinking-only Claude
 # model to its "on" tier and no explicit MEIVA_CLAUDE_THINKING_BUDGET_TOKENS is

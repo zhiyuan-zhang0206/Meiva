@@ -13,13 +13,13 @@ from __future__ import annotations
 import pytest
 from langchain_anthropic import ChatAnthropic
 
+from base.api_contracts.harness.model.model_catalog import resolve_setting
 from base.host.env.tests.configuration import model_overrides
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.factory import (
     build_chat_model,
 )
-from base.lm.registry import resolve_setting
 from base.packages.tests.default_fields import default_field
 
 

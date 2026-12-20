@@ -49,8 +49,8 @@ from base.api_contracts.agent_roster import (
     DirectorySearch,
 )
 from base.api_contracts.ask import AskBatch
+from base.api_contracts.harness.values import AgentRunStatus
 from base.api_contracts.inbox_delivery import InboxDelivery, StrictInboxDelivery
-from base.api_contracts.live_chat import AgentRunStatus
 from base.api_contracts.peer_capability import (
     AgentMessageRow,
     AgentStatusRow,

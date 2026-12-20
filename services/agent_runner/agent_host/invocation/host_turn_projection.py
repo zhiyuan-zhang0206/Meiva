@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from sqlite3 import Connection
 from typing import Protocol
 
-from base.agents.history.timeline_item import TimelineItem
+from base.api_contracts.harness.values import TimelineItem
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_sequence
 from services.agent_runner.agent_host.invocation.projected_turn import (

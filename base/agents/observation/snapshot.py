@@ -18,7 +18,7 @@ from base.api_contracts.agent_contract import (
     Harness,
     LivenessState,
 )
-from base.api_contracts.question import QuestionSpec
+from base.api_contracts.harness.values import QuestionSpec
 
 
 # meiva:note

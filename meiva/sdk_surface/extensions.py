@@ -8,15 +8,7 @@ uninstalls the previous load's surface on a replacing load and hands the value t
 
 from __future__ import annotations
 
-from dataclasses import replace
-from functools import partial
-from pathlib import Path
 from typing import Unpack
-
-from base.agents.context.clients import ClientSet
-from base.api_contracts.usage import UsageLedger
-from base.cluster.machine import MachineIdentityReader
-from base.lm.catalog import ModelCatalog
 
 from . import install as sdk_install
 from .installation import NO_SURFACE, InstallOptions, SamplingPolicyOwner, SdkSurface, installed
@@ -58,6 +50,7 @@ def load_extensions(
         surface,
         resolve_properties=options.get("resolve_properties", True),
         catalog=options.get("catalog"),
+        model_endpoint=options.get("model_endpoint"),
         provider_keys=options.get("provider_keys"),
         credentials=options.get("credentials"),
         authority=options.get("authority"),
@@ -66,23 +59,3 @@ def load_extensions(
         external_caller=options.get("external_caller"),
         disabled_entries=options.get("disabled_entries", ()),
     )
-
-
-def build_sdk_model_catalog(
-    home: Path,
-    clients: ClientSet,
-    machine: MachineIdentityReader,
-) -> ModelCatalog:
-    from base.lm.providers.registry import build_model_catalog
-
-    catalog = build_model_catalog(home=home)
-    return replace(catalog, usage_ledger=partial(_sdk_usage_ledger, home, clients, machine))
-
-
-def _sdk_usage_ledger(
-    home: Path,
-    clients: ClientSet,
-    machine: MachineIdentityReader,
-) -> UsageLedger | None:
-    del home, clients, machine
-    return None

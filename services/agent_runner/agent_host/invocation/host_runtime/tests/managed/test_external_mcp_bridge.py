@@ -21,7 +21,7 @@ from base.agents.to_user.delivery.sqlite_store import (
 )
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import RosterAgent
-from base.api_contracts.live_chat import AttachedRunStatus
+from base.api_contracts.harness.values import AttachedRunStatus
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.api_contracts.web.routes import BROWSER_ROUTES, WEB_PROXY, WEB_PROXY_METHODS
 from base.clock.tests.fakes import system_clock

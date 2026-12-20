@@ -18,12 +18,12 @@ import openai
 import pytest
 from langchain_core.messages import AIMessage
 
+from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort
 from base.host.env.agent_slices import ModelOverrides
 from base.host.env.tests.configuration import model_overrides
 from base.lm.call import answer_text, extract_text, invoke_text
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
-from base.lm.effort import ReasoningEffort
 from base.log.tests.log_records import LogRecords
 from base.packages.tests.model_catalog import inert_keys
 

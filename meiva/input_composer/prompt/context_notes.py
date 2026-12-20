@@ -11,7 +11,6 @@ from langchain_core.messages import HumanMessage
 
 from base.agents.context import MeivaContext
 from base.agents.context.extensions import ContextNote, ExtensionRegistry
-from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.to_user import (
     ToUserLimits,
@@ -19,6 +18,7 @@ from base.agents.to_user import (
     to_user_limits_from_agent,
 )
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.harness.values import NoteTag
 from base.host.env.agent_slices import Prompt
 from base.log import logger
 from base.packages.skills.tree import Skill, identifier, target
@@ -233,7 +233,7 @@ def agent_id_note(ctx: MeivaContext) -> HumanMessage | None:
         if ctx.require_agent().read("agent", "workspace_in_system_prompt")
         else None
     )
-    from base.lm.registry import resolve_setting
+    from base.api_contracts.harness.model.model_catalog import resolve_setting
 
     slices = ctx.require_agent()
     catalog = ctx.catalog

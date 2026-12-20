@@ -5,10 +5,10 @@ from langchain_core.messages import HumanMessage
 from base.agents.messages.kwargs import (
     COMPACT_SUMMARY_HEADER,
     MeivaMsgType,
-    NoteTag,
     is_compact_summary_text,
     read_meiva_kwargs,
 )
+from base.api_contracts.harness.values import NoteTag
 
 
 def test_msg_type_value_set() -> None:

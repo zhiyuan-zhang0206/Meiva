@@ -14,7 +14,7 @@ from langchain_core.messages import BaseMessage
 
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
-from base.agents.messages.kwargs import NoteTag
+from base.api_contracts.harness.values import NoteTag
 from base.clock import Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
 from base.host.env.tests.configuration import defaults, fixture_slices

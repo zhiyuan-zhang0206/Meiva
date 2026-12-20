@@ -1,12 +1,11 @@
-exports = ["backends", "chunking.py", "cli.py", "config.py", "daemon.py", "embeddings", "patrol_status.py", "recall_regression.py", "rerank.py", "tests"]
+exports = ["backends", "cli.py", "config.py", "daemon.py", "embeddings", "patrol_status.py", "recall_regression.py", "rerank.py", "tests"]
 
 [uses]
-"chunking.py" = ["backends"]
-"config.py" = ["backends", "embeddings", "patrol_plan.py"]
+"config.py" = ["backends", "patrol_plan.py"]
 "cli.py" = ["config.py", "embeddings"]
-"daemon.py" = ["backends", "chunking.py", "cli.py", "config.py", "embeddings", "patrol_plan.py", "patrol_status.py"]
-"rerank.py" = ["backends", "chunking.py", "rerank_plan.py"]
-"tests" = ["backends", "chunking.py", "cli.py", "config.py", "daemon.py", "embeddings", "patrol_plan.py", "recall_regression.py", "rerank.py", "rerank_plan.py"]
+"daemon.py" = ["backends", "cli.py", "config.py", "embeddings", "patrol_plan.py", "patrol_status.py"]
+"rerank.py" = ["rerank_plan.py"]
+"tests" = ["cli.py", "config.py", "daemon.py", "embeddings", "patrol_plan.py", "recall_regression.py", "rerank.py", "rerank_plan.py"]
 
 [purity]
 "__init__.py" = "strict"

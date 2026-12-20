@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from services.derived.memory_indexer import chunking
-from services.derived.memory_indexer.backends.base import KIND_BODY, KIND_DESC
+from base.api_contracts.memory_search import KIND_BODY, KIND_DESC
+from services.derived import memory_chunking as chunking
 
 
 def test_split_note_prefers_frontmatter_description() -> None:

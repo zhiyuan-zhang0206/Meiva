@@ -44,8 +44,15 @@ from base.agents.context.extensions import EMPTY
 from base.agents.context.identity import AgentIdentity
 from base.agents.incarnation.host_capability_wire import BornAncestor
 from base.agents.messages.inbound import ClaimedInbound, InboundKind
-from base.agents.messages.kwargs import NoteTag, read_meiva_kwargs
-from base.agents.questions.model import OpenQuestion
+from base.agents.messages.kwargs import read_meiva_kwargs
+from base.api_contracts.harness.jsonl import (
+    AncestorFrame,
+    CompactFrame,
+    HostedContextFrame,
+    InputFrame,
+)
+from base.api_contracts.harness.launch import HarnessLaunchSpec
+from base.api_contracts.harness.values import NoteTag, OpenQuestion
 from base.clock import Clock
 from base.clock.ids import new_uuid
 from base.db.sqlite.schemas.meiva_harness import MEIVA_HARNESS_DB
@@ -71,14 +78,14 @@ from base.packages.composer_commands import CommandCatalog
 from base.packages.skills.tree import Skill
 from base.toolchain.editable_install import current_interpreter_source_root
 from meiva import skills as meiva_skills
+from meiva.input_composer.message import opening_note_message
 from meiva_builtins.features.registry import builtin_registry, meiva_harness_memory_context
-from services.meiva_harness.launch_spec import HarnessLaunchSpec
-from services.meiva_harness.protocol import AncestorFrame, CompactFrame, InputFrame
 from services.meiva_harness.record import (
     ConsumedInput,
     record_consumed_inputs,
     stop_seal_interrupted,
 )
+from services.meiva_harness.record_wire import database_path
 from services.meiva_harness.stop import LocalStopAuthority
 
 _SQLITE_TIMEOUT_S = 5.0
@@ -152,10 +159,7 @@ def _born_ancestor(item: AncestorFrame) -> BornAncestor:
     return BornAncestor(agent_id=item.agent_id, label=item.label, host=item.host, depth=item.depth)
 
 
-def _hosted_context(frame: InputFrame | CompactFrame) -> HostedContext | None:
-    hosted = frame.hosted_context
-    if hosted is None:
-        return None
+def hosted_context(hosted: HostedContextFrame) -> HostedContext:
     ancestors = tuple((_born_ancestor(item), item.workspace) for item in hosted.ancestors)
     return HostedContext(
         hosted.workspace,
@@ -167,16 +171,7 @@ def _hosted_context(frame: InputFrame | CompactFrame) -> HostedContext | None:
 
 
 def _opening_notes(frame: InputFrame) -> tuple[HumanMessage, ...]:
-    return tuple(
-        HumanMessage(
-            content=note.content,
-            additional_kwargs=dict(note.additional_kwargs),
-            response_metadata=dict(note.response_metadata),
-            name=note.name,
-            id=note.id,
-        )
-        for note in frame.opening_notes
-    )
+    return tuple(opening_note_message(note) for note in frame.opening_notes)
 
 
 class HarnessRuntime:
@@ -184,6 +179,7 @@ class HarnessRuntime:
         self,
         spec: HarnessLaunchSpec,
         *,
+        executable: Path,
         clock: Clock,
         catalog: ModelCatalog,
         slices: AgentSlices,
@@ -197,6 +193,7 @@ class HarnessRuntime:
         observe_message: Callable[[str, AIMessageChunk | AIMessage | ToolMessage], None] | None,
     ) -> None:
         self._spec = spec
+        self._executable = str(executable)
         self._clock = clock
         self._catalog = catalog
         self._slices = slices
@@ -219,11 +216,15 @@ class HarnessRuntime:
         )
 
     def _read(self) -> AbstractContextManager[Connection]:
-        return MEIVA_HARNESS_DB.read(self._spec.database, timeout_s=_SQLITE_TIMEOUT_S)
+        return MEIVA_HARNESS_DB.read(
+            database_path(self._spec.host_home, self._spec.agent), timeout_s=_SQLITE_TIMEOUT_S
+        )
 
     def _write(self) -> AbstractContextManager[Connection]:
         return MEIVA_HARNESS_DB.write(
-            self._spec.database, darwin=self._spec.darwin, timeout_s=_SQLITE_TIMEOUT_S
+            database_path(self._spec.host_home, self._spec.agent),
+            darwin=self._spec.darwin,
+            timeout_s=_SQLITE_TIMEOUT_S,
         )
 
     def _require_write_transaction(self, conn: Connection) -> None:
@@ -306,7 +307,11 @@ class HarnessRuntime:
 
     def _context(self, resources: HostedTurnResources) -> MeivaContext:
         spec = self._spec
-        hosted = _hosted_context(self._first)
+        hosted = (
+            None
+            if self._first.hosted_context is None
+            else hosted_context(self._first.hosted_context)
+        )
         environment = self._environment()
         skills: Callable[[], Sequence[Skill]] = (
             _no_skills
@@ -359,8 +364,8 @@ class HarnessRuntime:
         return ParentFacts(
             environment,
             spec.workspace,
-            str(spec.executable),
-            current_interpreter_source_root(str(spec.executable)),
+            self._executable,
+            current_interpreter_source_root(self._executable),
             (),
             spec.node,
             spec.user_home,
@@ -383,6 +388,7 @@ class HarnessRuntime:
                 self._write,
                 self._require_write_transaction,
                 self._settle,
+                context_window=self._catalog.context_windows.get(spec.model),
             )
         )
         ctx = self._context(scope)

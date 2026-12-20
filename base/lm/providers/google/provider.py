@@ -13,8 +13,9 @@ if TYPE_CHECKING:
 from loguru import logger
 from pydantic import SecretStr
 
+from base.api_contracts.harness.model.model_catalog import ModelSpec, ModelTuning
+from base.api_contracts.harness.model.reasoning_effort import validate_effort
 from base.lm.compat.stop import StopSpec
-from base.lm.effort import validate_effort
 from base.lm.provider_api import (
     BuildContext,
     PricePeriod,
@@ -23,7 +24,6 @@ from base.lm.provider_api import (
     ProviderBinding,
     ProviderContribution,
 )
-from base.lm.registry import ModelSpec, ModelTuning
 
 from .decision import DECISION_PROVIDER
 

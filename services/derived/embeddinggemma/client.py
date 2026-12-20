@@ -4,10 +4,8 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import math
-import re
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
@@ -15,34 +13,21 @@ import httpx
 import numpy as np
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from base.api_contracts.harness.model.embedding_space import (
+    DOCUMENT_PREFIX,
+    INSERT_SPECIAL_TOKENS,
+    QUERY_PREFIX,
+    fingerprint_for_revision,
+)
+from base.api_contracts.harness.model.embedding_space import (
+    GEMMA_DIM as DIM,
+)
+from base.api_contracts.harness.model.embedding_space import (
+    GEMMA_NAME as NAME,
+)
 from base.host.boundary.untyped import object_of
-from services.derived.memory_indexer.embeddings.base import EmbeddingAPIError, row_vectors
-from services.derived.memory_indexer.embeddings.sync_call import run_sync
-
-NAME = "embeddinggemma"
-DIM = 768
-QUERY_PREFIX = "task: search result | query: "
-DOCUMENT_PREFIX = "title: none | text: "
-INSERT_SPECIAL_TOKENS = True
-
-
-def fingerprint_for_revision(revision: str | None) -> str:
-    # meiva:note
-    # Identify a user-pinned artifact and this exact retrieval protocol.
-    if revision is None or re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", revision) is None:
-        raise ValueError(
-            "the embedding revision must pin a lowercase 40-hex checkpoint commit "
-            "or 64-hex artifact SHA256"
-        )
-    protocol = (
-        revision,
-        DIM,
-        QUERY_PREFIX,
-        DOCUMENT_PREFIX,
-        INSERT_SPECIAL_TOKENS,
-        "l2-normalized-float32",
-    )
-    return hashlib.sha256(json.dumps(protocol).encode()).hexdigest()
+from services.derived.embeddinggemma.sync_call import run_sync
+from services.derived.embeddinggemma.vectors import EmbeddingAPIError, row_vectors
 
 
 @dataclass(frozen=True)

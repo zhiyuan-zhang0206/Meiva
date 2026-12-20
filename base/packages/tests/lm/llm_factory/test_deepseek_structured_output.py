@@ -9,9 +9,9 @@ from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import AIMessage
 from pydantic import BaseModel, ConfigDict
 
+from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.catalog import ModelCatalog
-from base.lm.effort import ReasoningEffort
 from base.lm.factory import build_chat_model
 from base.packages.tests.model_catalog import inert_keys
 

@@ -8,9 +8,9 @@ from typing import NamedTuple
 import numpy as np
 from numpy.typing import NDArray
 
+from base.api_contracts.memory_search import ChunkHit
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
-from services.derived.memory_indexer.backends.base import ChunkHit
 
 
 def array_items(array: NDArray[np.generic]) -> list[object]:

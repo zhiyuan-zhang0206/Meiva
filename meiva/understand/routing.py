@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from base.api_contracts.harness.model.model_catalog import media_types_for_model
 from base.lm.catalog import ModelCatalog
-from base.lm.registry import media_types_for_model
 from meiva.understand.errors import UnderstandError
 
 __all__ = ["ROUTE_ORDER", "UnderstandModels", "model_setting", "route"]

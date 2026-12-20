@@ -2,12 +2,12 @@ from datetime import UTC, datetime
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from base.agents.history.runtime_locators import BodyIdentity, source_key
+from base.agents.history.runtime_locators import source_key
 from base.agents.history.timeline import build_timeline_items
-from base.agents.history.timeline_item import ResolvedTimelineBody
-from base.agents.messages.kwargs import MeivaMsgType, NoteTag
+from base.agents.messages.kwargs import MeivaMsgType
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.api_contracts.runtime_event import RuntimeBodyState
+from base.api_contracts.harness.values import NoteTag, ResolvedTimelineBody
+from base.api_contracts.runtime_event import BodyIdentity, RuntimeBodyState
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 
 _INSTANT = datetime(2026, 10, 4, 12, tzinfo=UTC)

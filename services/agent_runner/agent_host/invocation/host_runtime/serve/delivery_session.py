@@ -7,8 +7,8 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.sqlite_store import HostInboundFact
+from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.events import BridgeEvent, TurnCompleted, TurnFaulted, TurnStarted
 from base.lm.harness.protocol import HarnessSession

@@ -7,14 +7,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
 from base.agents.history.transcript_timeline.record.read import Window, read_window
 from base.agents.messages.image_dimensions import ImageDimensions
 from base.agents.messages.inbound import InboundKind, payload_browser_send_id
 from base.agents.messages.inbound_images import inbound_image_dimensions, inbound_upload_files
-from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.quote import payload_quote
+from base.api_contracts.harness.values import NoteTag, TimelineItem
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.session.transcript.record_file import RecordFile, UnreadRows

@@ -9,8 +9,8 @@ from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Fie
 from .agent_contract import Harness
 from .agent_roster import AgentDirectoryRow
 from .caller_identity import CallerAgent
+from .harness.values import AgentRunStatus
 from .inbox_delivery import StrictInboxDelivery
-from .live_chat import AgentRunStatus
 from .runtime_event import LegacyAgentAlias
 
 

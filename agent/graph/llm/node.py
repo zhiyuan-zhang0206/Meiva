@@ -37,9 +37,10 @@ from agent.llm.errors import (
 from agent.llm.usage import log_llm_usage
 from agent.nodes import BEFORE_TURN, CLAIM, EXEC
 from base.agents.context import MeivaContext, agent_id_from_config
-from base.agents.messages.kwargs import NoteTag, read_meiva_kwargs
+from base.agents.messages.kwargs import read_meiva_kwargs
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
 from base.agents.observation.ended_with import BUDGET
+from base.api_contracts.harness.values import NoteTag
 from base.api_contracts.runtime_event import format_utc_ms
 from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock.ids import new_uuid

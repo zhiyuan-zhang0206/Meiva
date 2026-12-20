@@ -2,9 +2,9 @@ from dataclasses import replace
 
 from langchain_openai import ChatOpenAI
 
+from base.api_contracts.harness.model.model_catalog import ModelSpec
 from base.lm.provider_api import BuildContext, InferenceSpeed, ProviderKeys, ThinkingConfig
 from base.lm.providers.openai.provider import PROVIDER, build, served_speed
-from base.lm.registry import ModelSpec
 
 
 def _context(

@@ -46,12 +46,8 @@ from agent.messages.tail import (
 from base.agents.messages.kwargs import (
     COMPACT_SUMMARY_HEADER as COMPACT_SUMMARY_HEADER,  # public: the header's owner is the base leaf
 )
-from base.agents.messages.kwargs import (
-    ExecStatus,
-    MeivaMsgType,
-    NoteTag,
-    read_meiva_kwargs,
-)
+from base.agents.messages.kwargs import ExecStatus, MeivaMsgType, read_meiva_kwargs
+from base.api_contracts.harness.values import NoteTag
 from meiva.input_composer.message import InboundTimes, inbound_message, system_note_message
 
 __all__ = [

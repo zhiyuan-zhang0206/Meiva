@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from base.agents.history.timeline_item import TimelineItem
+from base.api_contracts.harness.values import TimelineItem
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness import TurnOrigin
 from base.lm.harness.claude.delivery import key_uuid

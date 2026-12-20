@@ -16,11 +16,11 @@ from datetime import datetime
 from hashlib import sha256
 from sqlite3 import Connection
 
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.to_user.delivery.sqlite_store import (
     PublicationMode,
     append_publication_reference,
 )
+from base.api_contracts.harness.values import TimelineItem
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.projected_turn import (

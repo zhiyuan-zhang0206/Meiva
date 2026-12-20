@@ -1,4 +1,4 @@
-from collections.abc import Mapping, Set
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -9,19 +9,17 @@ from langchain_core.messages import HumanMessage
 
 from base.agents.context import MeivaContext
 from base.agents.context.extensions import EMPTY
-from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.to_user import to_user_limits_from_agent
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.harness.values import NoteTag
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
-from base.packages.skills import project_skill_roots
-from base.packages.skills.tree import identifier, target
-from meiva.skills import skills_in
 
-from .compose import note
-from .profile import INPUT_PROFILES
+from .compose import note as plain_note
+from .external_notes import project_skills_note
+from .message import opening_note_message
 from .prompt.context_notes import (
     RANK_AGENT_ID,
     RANK_PRELOADED_SKILLS,
@@ -32,7 +30,6 @@ from .prompt.context_notes import (
 )
 from .prompt.note_text import RuntimeSelection, Workspace, agent_id_text, timezone_text
 from .prompt.system_prompt import portable_startup_guidelines
-from .recall.skill_questions import index_entry
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,37 +39,8 @@ class ComposerSettings:
     keys: ProviderKeys
 
 
-def project_skills_note(
-    workspace: Path,
-    harness: Harness,
-    *,
-    now: datetime,
-    inputs: TimestampPolicy,
-    indexed: Set[str] = frozenset(),
-) -> HumanMessage | None:
-    skills = [
-        skill
-        for skill in skills_in(project_skill_roots(workspace))
-        if identifier(skill) not in indexed
-    ]
-    if not skills:
-        return None
-    entries = [
-        index_entry(
-            target(skill),
-            " ".join(skill["description"].split()),
-            skill_md=str(Path(skill["path"]) / "SKILL.md"),
-        )
-        for skill in skills
-    ]
-    file_tool = INPUT_PROFILES[harness].file_tool
-    return note(
-        f"Project skills. Read the relevant SKILL.md with {file_tool} before using a skill.\n\n"
-        + "\n".join(entries),
-        NoteTag.PROJECT_SKILLS,
-        now=now,
-        inputs=inputs,
-    )
+def _note(text: str, tag: NoteTag, *, now: datetime, inputs: TimestampPolicy) -> HumanMessage:
+    return opening_note_message(plain_note(text, tag, now=now, inputs=inputs))
 
 
 def external_startup(
@@ -98,7 +66,7 @@ def external_startup(
     framework = [
         (
             RANK_TIMEZONE,
-            note(
+            _note(
                 timezone_text(inputs.timezone, now.astimezone(ZoneInfo(inputs.timezone))),
                 NoteTag.TIMEZONE,
                 now=now,
@@ -107,7 +75,7 @@ def external_startup(
         ),
         (
             RANK_AGENT_ID,
-            note(
+            _note(
                 agent_id_text(
                     agent, label=label, machine=machine, workspace=facts, runtime=runtime
                 ),
@@ -123,7 +91,7 @@ def external_startup(
         guidance = portable_startup_guidelines(
             settings.slices, settings.catalog, harness, extensions
         )
-        result.append(note(guidance, NoteTag.CONTEXT, now=now, inputs=inputs))
+        result.append(_note(guidance, NoteTag.CONTEXT, now=now, inputs=inputs))
         if home is not None:
             preloaded = configured_skills_note(
                 settings.slices.prompt,
@@ -142,5 +110,5 @@ def external_startup(
     )
     project = project_skills_note(workspace, harness, now=now, inputs=inputs)
     if project is not None:
-        result.append(project)
+        result.append(opening_note_message(project))
     return result

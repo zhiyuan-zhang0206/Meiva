@@ -27,9 +27,9 @@ from base.api_contracts.agent_contract import (
     DEFAULT_HARNESS,
     Harness,
 )
+from base.api_contracts.harness.jsonl import ModelFacts
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.lm.catalog import ModelCatalog
 from base.paths.home import user_home
 from meiva.sdk_surface import meiva_module
 
@@ -145,7 +145,7 @@ class ModelHelpProfile:
         cls,
         model: str,
         *,
-        catalog: ModelCatalog,
+        catalog: ModelFacts,
         harness: Harness = DEFAULT_HARNESS,
     ) -> "ModelHelpProfile":
         spec = catalog.models.get(model)
@@ -169,7 +169,7 @@ class ModelHelpProfile:
         *,
         harness: Harness,
         model_setting: str | None,
-        catalog: ModelCatalog | None,
+        catalog: ModelFacts | None,
     ) -> "ModelHelpProfile":
         if model_setting is None or catalog is None:
             harness_hidden = hidden_self_members(harness)

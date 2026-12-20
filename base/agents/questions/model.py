@@ -4,14 +4,7 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
-from base.api_contracts.question import QuestionSpec
-
-
-class OpenQuestion(BaseModel):
-    id: int
-    title: str
-    content: str | None
-    question: QuestionSpec
+from base.api_contracts.harness.values import OpenQuestion
 
 
 class PendingQuestion(OpenQuestion):

@@ -14,13 +14,12 @@ from pathlib import Path
 from sqlite3 import Connection
 from typing import TypedDict
 
-from base.agents.history.timeline_item import TimelineItem
+from base.agents.messages.reply_intent import invalid_reply_text
 from base.agents.to_user.delivery.sqlite_store import PublicationMode
-from base.db.sqlite.schemas.meiva_harness import MEIVA_HARNESS_DB
+from base.api_contracts.harness.values import TimelineItem
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
 from base.log import logger
-from meiva.input_composer.reply_visibility import invalid_reply_text
 from services.agent_runner.agent_host.invocation.directory_activity import (
     record_directory_activity,
 )
@@ -31,7 +30,6 @@ from services.agent_runner.agent_host.invocation.host_local import (
 from services.agent_runner.agent_host.invocation.projected_turn import (
     ProjectedHarness,
     ProjectedTurn,
-    ProjectedTurnResult,
     ProjectedTurnStatus,
     TurnObservation,
 )
@@ -70,7 +68,6 @@ from services.agent_runner.agent_host.invocation.settlement.projection_store imp
     write_projected_turn,
 )
 from services.agent_runner.agent_host.invocation.settlement.usage_rows import upsert_usage_rows
-from services.meiva_harness.record import CheckpointReference, read_harness_result
 
 type ReplyMode = PublicationMode
 
@@ -81,7 +78,6 @@ class RecordProfile:
     provider_home: Path | None = None
     workspace: Path | None = None
     fallback_model: str | None = None
-    meiva_database: Path | None = None
     meiva_thread_id: str | None = None
 
 
@@ -263,33 +259,10 @@ def write_projection(
     return stored
 
 
-def meiva_reply(
-    database: Path, result: ProjectedTurnResult, inbox_ids: Sequence[int]
-) -> str | None:
-    if not database.is_file() or result.checkpoint_id is None:
-        return None
-    for inbox_id in reversed(tuple(inbox_ids)):
-        reference = CheckpointReference(checkpoint_id=result.checkpoint_id, inbox_id=inbox_id)
-        try:
-            with MEIVA_HARNESS_DB.read(database, timeout_s=5.0) as harness:
-                _, reply = read_harness_result(
-                    harness,
-                    session_id=result.session_id,
-                    provider_turn_id=result.provider_turn_id,
-                    evidence_ref=reference.model_dump_json(),
-                )
-        except (OSError, RuntimeError, ValueError) as error:
-            logger.warning("Meiva checkpoint reply unavailable: {}", type(error).__name__)
-        else:
-            return reply
-    return None
-
-
 __all__ = [
     "RecordProfile",
     "TurnEvidencePlan",
     "expand_members",
-    "meiva_reply",
     "plan_turn_evidence",
     "resolve_members",
     "write_projection",

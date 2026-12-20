@@ -14,7 +14,6 @@ from threading import Lock
 from typing import Annotated, Literal, Protocol
 from uuid import UUID
 
-from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from base.agents.context import HostedContext
@@ -39,6 +38,7 @@ from base.agents.messages.envelope import REPLY_SOURCE, validate_source
 from base.agents.messages.inbound import InboundPeer
 from base.agents.messages.quote import host_chat_quote
 from base.agents.messages.reply_intent import parse_reply_visibility, resolve_agent_reply
+from base.api_contracts.harness.jsonl import OpeningNote
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.hosting import Hosting, read_hosting
 from base.cluster.authority.peer_contract.authority import AuthorityState, AuthorityStatus
@@ -242,7 +242,7 @@ class HarnessTurn:
     members: tuple[HostInboundFact, ...]
     previous: PreviousTurn | None = None
     sender_lookup: SenderLookup | None = None
-    opening_notes: tuple[HumanMessage, ...] = ()
+    opening_notes: tuple[OpeningNote, ...] = ()
     handoff: HostInboundFact | None = None
     quota_warnings: tuple[QuotaWarningNote, ...] = ()
     hosted_context: HostedContext | None = None

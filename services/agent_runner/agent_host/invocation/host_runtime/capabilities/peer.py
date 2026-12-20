@@ -37,12 +37,12 @@ from base.agents.incarnation.host_sdk import (
 )
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import AgentDirectoryRow
-from base.api_contracts.inbox_delivery import InboxDelivery, delivery_argument
-from base.api_contracts.live_chat import (
+from base.api_contracts.harness.values import (
     AgentRunStatus,
     AttachedRunStatus,
     agent_run_status_from_attached,
 )
+from base.api_contracts.inbox_delivery import InboxDelivery, delivery_argument
 from base.api_contracts.peer_capability import SpawnAgentResult
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     LatestReplyReader,

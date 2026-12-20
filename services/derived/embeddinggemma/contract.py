@@ -5,8 +5,6 @@ from __future__ import annotations
 import re
 from typing import Final, Literal, get_args
 
-DIM: Final = 768
-
 DEFAULT_MODEL: Final = "embeddinggemma-2"
 
 DEFAULT_PORT: Final = 9379

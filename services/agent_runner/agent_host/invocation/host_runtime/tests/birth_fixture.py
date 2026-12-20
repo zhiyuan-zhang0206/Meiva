@@ -14,7 +14,7 @@ import httpx
 from base.agents.inbox.host_write import OriginPrincipal
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import RosterAgent
-from base.api_contracts.live_chat import AttachedRunStatus
+from base.api_contracts.harness.values import AttachedRunStatus
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER

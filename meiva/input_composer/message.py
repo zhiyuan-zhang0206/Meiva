@@ -4,9 +4,12 @@ from datetime import datetime
 
 from langchain_core.messages import HumanMessage
 
-from base.agents.messages.kwargs import MeivaMsgType, NoteTag
+from base.agents.messages.kwargs import MeivaMsgType
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.lm.system_note import wrap_system_note
+from base.api_contracts.harness.jsonl import OpeningNote
+from base.api_contracts.harness.values import NoteTag
+
+from .note import render_note
 
 
 # meiva:note
@@ -97,21 +100,26 @@ def system_note_message(
         meiva_picked_up_at: ISO-8601 wall-clock the note was put into the LLM
             context.
     """
+    return opening_note_message(
+        render_note(
+            content=content,
+            inputs=inputs,
+            tag=tag,
+            picked_up_at=picked_up_at,
+            created_at=created_at,
+            heading=heading,
+        )
+    )
+
+
+def opening_note_message(note: OpeningNote) -> HumanMessage:
     kwargs: dict[str, object] = {
         "meiva_msg_type": MeivaMsgType.SYSTEM_NOTE.value,
-        "meiva_note_tag": tag.value,
+        "meiva_note_tag": note.tag.value,
     }
-    stamp = inputs.prefix(created_at or picked_up_at)
-    if heading is None:
-        topic = (
-            "Reply visibility correction"
-            if tag is NoteTag.REPLY_VISIBILITY
-            else tag.value.replace("_", " ").capitalize()
-        )
-        heading = f"{topic} from MMH {stamp}".rstrip()
-    else:
-        heading = f"{stamp}{heading}"
     return HumanMessage(
-        content=wrap_system_note(f"{heading}:\n\n{content}"),
-        additional_kwargs=_stamp_created_at(_stamp_picked_up(kwargs, picked_up_at), created_at),
+        content=note.text,
+        additional_kwargs=_stamp_created_at(
+            _stamp_picked_up(kwargs, note.picked_up_at), note.created_at
+        ),
     )

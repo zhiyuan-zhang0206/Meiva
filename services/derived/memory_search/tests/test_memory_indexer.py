@@ -24,19 +24,19 @@ from typing import cast
 import numpy as np
 import pytest
 
+from base.api_contracts.memory_search import ChunkHit
 from base.daemon.health import Liveness
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
+from services.derived.embeddinggemma.vectors import EmbeddingAPIError
 from services.derived.memory_indexer import config, daemon
 from services.derived.memory_indexer.backends.base import (
     BATCH_COMMIT_TIMEOUT_S,
-    ChunkHit,
     MemorySearchBackend,
     content_hash,
 )
 from services.derived.memory_indexer.config import MemoryIndexerConfig
 from services.derived.memory_indexer.embeddings import factory
-from services.derived.memory_indexer.embeddings.base import EmbeddingAPIError
 from services.derived.memory_indexer.tests.fake_provider import (
     DIM,
     FINGERPRINT,

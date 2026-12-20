@@ -17,9 +17,9 @@ from langchain_core.messages import BaseMessage
 
 from agent.graph.tests.prompt.skill_support import skill_view, write_skill
 from base.agents.context import MeivaContext
-from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.harness.values import NoteTag
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.packages.skills.tree import Skill, identifier

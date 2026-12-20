@@ -4,9 +4,9 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.identity import record_identity
 from base.agents.history.transcript_timeline.items import ReplyPolicy, item_of
+from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness.session.transcript.drafts import (
     DraftKind,
     InboundPart,

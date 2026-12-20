@@ -5,7 +5,8 @@ exports = ["harness_process.py", "harness_skills.py", "host_commands.py", "host_
 "host_input.py" = ["host_commands.py", "input_context.py"]
 "host_projection.py" = []
 "host_projection_reads.py" = ["host_projection.py"]
-"meiva_harness.py" = ["meiva_harness_config.py", "meiva_harness_session.py"]
+"input_context.py" = ["meiva_harness.py", "meiva_harness_config.py"]
+"meiva_harness.py" = ["meiva_harness_config.py", "meiva_harness_records.py", "meiva_harness_session.py"]
 
 [purity]
 "__init__.py" = "strict"

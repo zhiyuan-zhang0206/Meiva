@@ -8,7 +8,7 @@ from typing import Annotated, Self
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
-from base.api_contracts.question import NonBlank, QuestionAnswer, QuestionSpec
+from base.api_contracts.harness.values import NonBlank, QuestionAnswer, QuestionSpec
 from base.host.boundary.json_values import is_object_dict
 
 

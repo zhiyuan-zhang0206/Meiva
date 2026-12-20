@@ -24,7 +24,7 @@ from base.agents.to_user.delivery.sqlite_store import (
     publication_by_id,
 )
 from base.agents.to_user.delivery.timeline_row import latest_timeline_seq
-from base.api_contracts.live_chat import AttachedRunStatus
+from base.api_contracts.harness.values import AttachedRunStatus
 from base.host.boundary.untyped import object_sequence
 from base.lm.harness.session.transcript.record_file import UnreadRows
 from services.agent_runner.agent_host.invocation.host_local import (

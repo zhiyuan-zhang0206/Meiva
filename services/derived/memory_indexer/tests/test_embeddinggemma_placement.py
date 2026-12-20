@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import pytest
 
+from base.api_contracts.harness.model.embedding_space import get_descriptor
+from services.derived.embeddinggemma import client as embeddinggemma
 from services.derived.embeddinggemma.contract import DEFAULT_MODEL
-from services.derived.memory_indexer.embeddings import embeddinggemma, factory
+from services.derived.memory_indexer.embeddings import factory
 
 REVISION = "e7a8a2204b91e0f96e92960e84a09a89212e1633dcb7575a9bf3378b4df77f4c"
 HOST = "10.64.0.7"
@@ -82,7 +84,7 @@ def test_the_space_fingerprint_survives_every_device_and_placement_change() -> N
     )
     managed = _indexer(host=HOST, self_host=HOST)
     moved = _indexer(host=OTHER, port=9500, self_host=HOST)
-    expected = factory.get_descriptor("embeddinggemma", revision=REVISION).fingerprint
+    expected = get_descriptor("embeddinggemma", revision=REVISION).fingerprint
     for config in (legacy_cpu, legacy_gpu, managed, moved):
         assert _fingerprint(config) == expected
 

@@ -193,3 +193,10 @@ def answer_reply(question: QuestionSpec, answer: QuestionAnswer) -> str:
     if answer.comment is not None:
         lines.append(f"Comment: {answer.comment}")
     return "\n".join(lines)
+
+
+class OpenQuestion(BaseModel):
+    id: int
+    title: str
+    content: str | None
+    question: QuestionSpec

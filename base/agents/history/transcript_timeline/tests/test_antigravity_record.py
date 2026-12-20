@@ -14,7 +14,6 @@ from base.agents.history.runtime_locators import (
     anchor_digest,
     source_key,
 )
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
 from base.agents.history.transcript_timeline.record.harness import (
     record_location,
@@ -23,6 +22,7 @@ from base.agents.history.transcript_timeline.record.harness import (
 )
 from base.agents.history.transcript_timeline.record.read import read_sealed_record_bodies
 from base.agents.history.transcript_timeline.tests.support import window, write
+from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
 from base.lm.harness.antigravity.transcript.input_store import (
     inputs_path,

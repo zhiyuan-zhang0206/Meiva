@@ -6,7 +6,6 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 from base.agents.history.runtime_locators import RecordBodyBatch, anchor_digest
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import ReplyPolicy
 from base.agents.history.transcript_timeline.project import (
     Projected,
@@ -20,6 +19,7 @@ from base.agents.history.transcript_timeline.record.harness import (
     reply_key,
     wire_id,
 )
+from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness.session.transcript.entries import (
     MAIN_RECORD,
     AgentText,

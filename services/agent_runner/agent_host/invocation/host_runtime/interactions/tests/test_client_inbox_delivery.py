@@ -8,8 +8,8 @@ from threading import Lock
 from uuid import UUID
 
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from base.api_contracts.harness.values import AttachedRunStatus
 from base.api_contracts.inbox_delivery import InboxDelivery
-from base.api_contracts.live_chat import AttachedRunStatus
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites

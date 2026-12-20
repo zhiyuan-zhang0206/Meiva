@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 import zstandard
 
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import format_tool_use
 from base.agents.history.transcript_timeline.record.read import (
     MAX_REQUEST_BYTES,
@@ -21,6 +20,7 @@ from base.agents.history.transcript_timeline.tests.support import (
     with_wire_ids,
     write,
 )
+from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness.session.transcript.record_file import UnreadRows, ZstdRecordFile
 from base.log import logger
 

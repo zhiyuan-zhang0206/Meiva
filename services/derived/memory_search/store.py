@@ -11,7 +11,7 @@ from threading import Lock
 import numpy as np
 from numpy.typing import NDArray
 
-from services.derived.memory_indexer.backends.base import KIND_BODY, ChunkHit, pk_of
+from base.api_contracts.memory_search import KIND_BODY, ChunkHit, pk_of
 from services.derived.memory_search.cache import load_snapshot, save_snapshot, write_npz
 from services.derived.memory_search.snapshot import Row, Snapshot
 

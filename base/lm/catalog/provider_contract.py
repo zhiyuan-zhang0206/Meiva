@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     # does not use the type).
     from langchain_core.language_models.chat_models import BaseChatModel
 
+from base.api_contracts.harness.model.model_catalog import ModelSpec
 from base.host.env.agent_env import ModelOverrides
 from base.lm.catalog.decide.types import DecisionBinding, DecisionBuildContext, DecisionModelSpec
 from base.lm.catalog.provider_keys import ProviderKeys
@@ -35,7 +36,6 @@ from base.lm.pricing.catalog import (
 from base.lm.pricing.catalog import (
     PriceWindow as PriceWindow,
 )
-from base.lm.registry import ModelSpec
 
 # Increment for breaking contract changes; additive optional fields stay on the
 # current version. A plugin written against an older shape keeps working —

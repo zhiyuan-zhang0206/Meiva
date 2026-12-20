@@ -5,15 +5,15 @@ from typing import Literal
 
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 
-from base.host.boundary.json_values import is_object_dict
-from base.lm.reasoning import to_canonical_reasoning
-from services.meiva_harness.protocol import (
+from base.api_contracts.harness.jsonl import (
     HarnessFrame,
     MessageBlockEndedFrame,
     MessageDeltaFrame,
     ToolEndedFrame,
     ToolStartedFrame,
 )
+from base.host.boundary.json_values import is_object_dict
+from base.lm.reasoning import to_canonical_reasoning
 
 type BlockKind = Literal["reply", "reasoning"]
 
@@ -33,6 +33,7 @@ class MessageEvents:
             case ToolMessage():
                 self._send(
                     ToolEndedFrame(
+                        version=2,
                         turn_id=self._turn_id,
                         tool_call_id=message.tool_call_id,
                         failed=message.status == "error",
@@ -67,15 +68,20 @@ class MessageEvents:
             return
         block = f"{message_id}:{kind}:{index}"
         self._blocks.setdefault(message_id, {})[block] = kind
-        self._send(MessageDeltaFrame(turn_id=self._turn_id, block=block, kind=kind, text=text))
+        self._send(
+            MessageDeltaFrame(version=2, turn_id=self._turn_id, block=block, kind=kind, text=text)
+        )
 
     def _finish(self, message_id: str, message: AIMessage) -> None:
         for block, kind in self._blocks.pop(message_id, {}).items():
-            self._send(MessageBlockEndedFrame(turn_id=self._turn_id, block=block, kind=kind))
+            self._send(
+                MessageBlockEndedFrame(version=2, turn_id=self._turn_id, block=block, kind=kind)
+            )
         for call in message.tool_calls:
             if call["id"] is not None:
                 self._send(
                     ToolStartedFrame(
+                        version=2,
                         turn_id=self._turn_id,
                         tool_call_id=call["id"],
                         name=call["name"],

@@ -6,7 +6,6 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from base.agents.history.live_cursor import TimelineCursor
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import (
     InboundRequest,
     OperationKey,
@@ -14,6 +13,7 @@ from base.agents.inbox.host_write import (
 )
 from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.harness.values import TimelineItem
 from base.cluster.authority.peer_contract.tests.ids import AGENT
 from base.lm.harness import AssistantText
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (

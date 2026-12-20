@@ -9,9 +9,9 @@ import numpy as np
 import pytest
 
 from base.daemon.health import Liveness
+from services.derived.embeddinggemma.vectors import EmbeddingAPIError
 from services.derived.memory_indexer import daemon
 from services.derived.memory_indexer.config import MemoryIndexerConfig
-from services.derived.memory_indexer.embeddings.base import EmbeddingAPIError
 from services.derived.memory_indexer.patrol_status import PatrolStatus
 from services.derived.memory_indexer.tests.fake_provider import DIM, FakeProvider
 from services.derived.memory_search.tests.store_backend import StoreBackend

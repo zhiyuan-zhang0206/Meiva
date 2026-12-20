@@ -20,7 +20,7 @@ from base.agents.to_user.steps.host_store import write_agent_steps
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import RosterAgent
 from base.api_contracts.ask import AskBatch, AskQuestion
-from base.api_contracts.question import QuestionType, TextQuestion
+from base.api_contracts.harness.values import QuestionType, TextQuestion
 from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
 from base.api_contracts.web.commands import CommandsResponse
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases

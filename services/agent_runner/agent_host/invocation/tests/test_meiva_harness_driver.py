@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import re
 import sys
 from collections.abc import AsyncIterator
 from contextlib import aclosing, contextmanager
@@ -14,19 +13,19 @@ from threading import Lock
 from uuid import UUID
 
 import pytest
-from langchain_core.messages import HumanMessage
 
 from base.agents.context import HostedContext
 from base.agents.context.extensions import EMPTY
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.incarnation.host_capability_wire import BornAncestor
+from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
+from base.api_contracts.harness.values import NoteTag
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
-from base.db.sqlite.schema import SchemaVersionError
 from base.db.sqlite.schemas.meiva_harness import MEIVA_HARNESS_DB
 from base.host.credentials import NO_CREDENTIALS, HostCredentials
 from base.host.env.process_lifecycle import ProcessKind
@@ -45,6 +44,7 @@ from base.lm.harness.events import (
     TurnStarted,
 )
 from base.lm.harness.protocol import HarnessSession
+from meiva.input_composer.compose import note
 from services.agent_runner.agent_host.invocation.external.meiva_harness import (
     MeivaHarnessSessions,
     clean_stale_run_files,
@@ -67,7 +67,8 @@ from services.agent_runner.agent_host.invocation.host_runtime.serve.meiva_harnes
 )
 from services.agent_runner.agent_host.invocation.projected_turn import ProjectedTurnStatus
 from services.agent_runner.agent_host.invocation.settlement.delivery_store import combined_input_key
-from services.meiva_harness.launch_spec import HarnessLaunchSpec, dump_launch_spec, load_launch_spec
+from services.meiva_harness.process import load_launch_spec
+from services.meiva_harness.record_wire import database_path
 
 _MODEL = "claude-haiku-4-5-20251001"
 _FAST = "services.meiva_harness.tests.fake_model:make_model"
@@ -176,8 +177,6 @@ def _config(
         homes=homes,
         executable=sys.executable,
         environment=environment,
-        rng=seeded_rng(),
-        credentials=values,
         credentials_uid=os.geteuid(),
         darwin=False,
     )[AGENT]
@@ -253,7 +252,6 @@ async def _assert_live_batch(
 
 
 def _assert_sealed_batches(
-    factory: MeivaHarnessSessions,
     recovered: MeivaHarnessSessions,
     first: HarnessTurn,
     second: HarnessTurn,
@@ -262,21 +260,12 @@ def _assert_sealed_batches(
     assert [obs.input_keys for obs in observations] == [(first.key,), (second.key,)]
     assert all(obs.status is ProjectedTurnStatus.COMPLETED for obs in observations)
     assert observations[0].result.checkpoint_id != observations[1].result.checkpoint_id
-    assert (
-        factory.read_reply(AGENT, observations[1].result, second.inbound.receipt.inbox_id)
-        == "Meiva harness reply"
-    )
-    messages = factory.read_turn_messages(
-        AGENT, observations[1].result, second.inbound.receipt.inbox_id
-    )
-    complete = "\n".join(str(message.content) for message in messages)
-    stamp = r"\[\d{4}-\d{2}-\d{2} [A-Z][a-z]{2} \d{2}:\d{2}:\d{2}\]"
-    assert re.search(stamp + r"\n\nQueued member one", complete)
-    assert re.search(stamp + r"\n\nQueued member two", complete)
-    first_messages = factory.read_turn_messages(
-        AGENT, observations[0].result, first.inbound.receipt.inbox_id
-    )
-    assert any("A predecessor's letter" in str(m.content) for m in first_messages)
+    assert observations[1].result.meiva_reply == "Meiva harness reply"
+    assert observations[0].committed is not None
+    assert observations[1].committed is not None
+    complete = "\n".join(item.payload for item in observations[1].committed.items)
+    assert "Queued member one" in complete
+    assert "Queued member two" in complete
 
 
 async def test_resident_child_keeps_sdk_scope_and_projects_successive_batches(
@@ -289,7 +278,14 @@ async def test_resident_child_keeps_sdk_scope_and_projects_successive_batches(
     factory = MeivaHarnessSessions(lambda _agent: config, factory_writes, clock=_clock(), sdk=sdk)
     first = replace(
         _offer(factory_writes, "First message"),
-        opening_notes=(HumanMessage(content="A predecessor's letter"),),
+        opening_notes=(
+            note(
+                "A predecessor's letter",
+                NoteTag.HARNESS_SWITCH,
+                now=_clock().now(),
+                inputs=TimestampPolicy.off(),
+            ),
+        ),
     )
     second = _offer(factory_writes, "Queued member one", "Queued member two")
     session = await factory.open_session(AGENT, first)
@@ -301,7 +297,7 @@ async def test_resident_child_keeps_sdk_scope_and_projects_successive_batches(
                 await _assert_live_batch(factory, session, batch, events)
 
         recovered = MeivaHarnessSessions(lambda _agent: config, factory_writes, clock=_clock())
-        _assert_sealed_batches(factory, recovered, first, second)
+        _assert_sealed_batches(recovered, first, second)
         assert sdk.active and len(sdk.registered) == 1
     finally:
         await session.close()
@@ -342,13 +338,16 @@ def test_scan_record_rejects_wrong_harness_schema_version(tmp_path: Path) -> Non
     writes = _host(home)
     config = _config(home)
     factory = MeivaHarnessSessions(lambda _agent: config, writes, clock=_clock())
-    replace(MEIVA_HARNESS_DB, version=2).ensure(config.database, darwin=False, timeout_s=1)
-    before = config.database.read_bytes()
+    replace(MEIVA_HARNESS_DB, version=2).ensure(
+        database_path(config.host_home, config.agent), darwin=False, timeout_s=1
+    )
+    before = database_path(config.host_home, config.agent).read_bytes()
 
-    with pytest.raises(SchemaVersionError, match="SQLite schema version 2, expected 1"):
-        _ = factory.scan_record(AGENT, ("a" * 64,))
+    scan = factory.scan_record(AGENT, ("a" * 64,))
+    assert not scan.turns
+    assert len(scan.gaps) == 1 and "SchemaVersionError" in scan.gaps[0].detail
 
-    assert config.database.read_bytes() == before
+    assert database_path(config.host_home, config.agent).read_bytes() == before
 
 
 async def test_compact_can_open_a_session_before_any_chat(tmp_path: Path) -> None:
@@ -384,7 +383,7 @@ async def test_missing_model_key_reports_session_failure_before_acceptance(tmp_p
             await _deliver(factory, session, batch)
             error = await _wait_for(events, SessionFailed)
             assert error.error == f"missing model credential ANTHROPIC_API_KEY for {_MODEL}"
-        assert not config.database.exists()
+        assert not database_path(config.host_home, config.agent).exists()
         assert factory.scan_record(AGENT, (batch.key,)).turns == ()
     finally:
         await session.close()
@@ -395,7 +394,7 @@ async def test_malformed_harness_frame_fails_the_session(tmp_path: Path) -> None
     script = home / "bad-harness"
     _ = script.write_text(
         """#!/bin/sh
-printf '%s\\n' '{"type":"ready","thread_id":42}' 'not-json'
+printf '%s\\n' '{"version":2,"type":"ready","thread_id":42,"resumed":false}' 'not-json'
 """,
         encoding="utf-8",
     )
@@ -441,10 +440,10 @@ async def test_hosted_context_with_ancestors_remains_in_checkpoint(tmp_path: Pat
             await _deliver(factory, session, batch)
             _ = await _wait_for(events, TurnCompleted)
         (observation,) = factory.scan_record(AGENT, (batch.key,)).turns
-        messages = factory.read_turn_messages(
-            AGENT, observation.result, batch.inbound.receipt.inbox_id
+        assert observation.committed is not None
+        assert any(
+            "ancestor inheritance fixture" in item.payload for item in observation.committed.items
         )
-        assert any("ancestor inheritance fixture" in str(m.content) for m in messages)
     finally:
         await session.close()
 
@@ -486,15 +485,9 @@ def test_meiva_harness_uses_host_credentials_not_a_home_dotenv(tmp_path: Path) -
 
     assert config.credentials_file == home.resolve() / "credentials"
     assert config.credentials_uid == os.geteuid()
-    assert config.model_unavailable_reason is None
     dumped = config.launch_spec(host_sdk_socket=None).model_dump_json()
     assert "credentials-key" not in dumped
     assert "gemini-fixture" not in dumped
-    ignored = _config(home, credentials=NO_CREDENTIALS)
-    assert (
-        ignored.model_unavailable_reason
-        == f"missing model credential ANTHROPIC_API_KEY for {_MODEL}"
-    )
 
 
 def test_runtime_cleanup_removes_stale_spec_and_key_files(tmp_path: Path) -> None:
@@ -513,3 +506,56 @@ def test_runtime_cleanup_removes_stale_spec_and_key_files(tmp_path: Path) -> Non
     assert set(removed) == {stale, stale_key}
     assert not stale.exists() and not stale_key.exists()
     assert leftover_dir.is_dir()
+
+
+async def test_autonomous_commit_crosses_the_real_session_parser(tmp_path: Path) -> None:
+    import shlex
+
+    from base.api_contracts.harness.jsonl import (
+        CommittedTurn,
+        ReadyFrame,
+        ResultFrame,
+        StartedFrame,
+        TurnRef,
+        dump_frame,
+    )
+    from base.lm.harness.events import TurnOrigin
+    from services.agent_runner.agent_host.invocation.projected_turn import observe_meiva_turn
+
+    home = tmp_path.resolve()
+    executable = home / "mh-autonomous-fixture"
+    clock = _clock()
+    committed = CommittedTurn(
+        ref=TurnRef(session_id="42", turn_id="1", checkpoint_id="checkpoint"),
+        status="completed",
+        started_at=None,
+        ended_at=clock.now(),
+        inputs=(),
+        reply="Autonomous reply",
+        items=(),
+        usage=(),
+        context=None,
+    )
+    frames = (
+        ReadyFrame(version=2, thread_id=42, resumed=False),
+        StartedFrame(version=2, turn_id="native-turn", opening_key=None),
+        ResultFrame(version=2, turn_id="native-turn", committed=committed),
+    )
+    output = b"".join(map(dump_frame, frames)).decode()
+    _ = executable.write_text(f"#!/bin/sh\nprintf %s {shlex.quote(output)}\n", encoding="utf-8")
+    executable.chmod(0o700)
+    writes = _host(home)
+    config = replace(_config(home), executable=executable)
+    driver = MeivaHarnessSessions(lambda _agent: config, writes, clock=clock)
+    session = await driver.open_session(AGENT)
+    try:
+        async with aclosing(session.events()) as events:
+            await _assert_identity(events)
+            started = await _wait_for(events, TurnStarted)
+            ended = await _wait_for(events, TurnCompleted)
+        assert started.origin is TurnOrigin.HARNESS and started.keys == ()
+        assert ended.committed == committed
+        observation = observe_meiva_turn(committed)
+        assert observation.origin == "harness" and observation.input_keys == ()
+    finally:
+        await session.close()

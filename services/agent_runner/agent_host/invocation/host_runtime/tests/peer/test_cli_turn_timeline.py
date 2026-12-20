@@ -11,11 +11,11 @@ from pydantic import JsonValue, TypeAdapter
 
 from base.agents.history.live_cursor import AttachedCursor, TimelineCursor
 from base.agents.history.live_timeline import LiveCliTurn, LiveTimelineEntry, LiveTimelinePage
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.to_user.delivery.sqlite_store import latest_publication_id
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.harness.values import TimelineItem
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.tests.ids import AGENT
 from base.host.boundary.untyped import object_of

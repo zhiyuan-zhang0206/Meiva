@@ -8,8 +8,8 @@ from types import MappingProxyType
 from base.api_contracts.agent_contract import Harness
 from base.host.credentials import CREDENTIAL_NAMES
 from base.lm.harness.events import RateLimitObserved
-from meiva.input_composer.startup import ComposerSettings
 from services.agent_runner.agent_host.invocation.host_local import ExternalHarnessHandoff
+from services.agent_runner.agent_host.invocation.provider.prompt_settings import PromptSettings
 
 from .sdk_tools import HostToolLaunch
 
@@ -35,7 +35,7 @@ class HostHarnessConfig:
     # the closed recipe (Claude). Empty means no parent merge to close.
     parent_environ: Mapping[str, str] = field(default=MappingProxyType({}), repr=False)
     meiva_home: Path | None = None
-    input_settings: ComposerSettings | None = None
+    input_settings: PromptSettings | None = None
     label: str | None = None
 
     def record_provider_home(self, harness: str) -> Path | None:

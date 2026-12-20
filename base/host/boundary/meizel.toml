@@ -1,4 +1,4 @@
-exports = ["fields.py", "json_values.py", "jsonl.py", "options.py", "process.py", "tests", "untyped.py"]
+exports = ["fields.py", "image_probe.py", "json_values.py", "jsonl.py", "options.py", "process.py", "tests", "untyped.py"]
 
 [uses]
 "fields.py" = ["json_values.py"]

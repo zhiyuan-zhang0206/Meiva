@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from base.api_contracts.agent_contract import IndexerUnavailable
-from base.api_contracts.memory_search import MemorySearchPurpose
+from base.api_contracts.memory_search import KIND_BODY, KIND_DESC, ChunkHit, MemorySearchPurpose
 from base.lm.catalog import CatalogBuilder, ModelCatalog
 from base.lm.catalog.decide.types import (
     FALSE,
@@ -33,9 +33,8 @@ from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.packages.tests.model_catalog import inert_keys
 from base.paths import meiva_home
+from services.derived.memory_chunking import chunk_text
 from services.derived.memory_indexer import rerank
-from services.derived.memory_indexer.backends.base import KIND_BODY, KIND_DESC, ChunkHit
-from services.derived.memory_indexer.chunking import chunk_text
 
 _MODEL = "m-1"
 

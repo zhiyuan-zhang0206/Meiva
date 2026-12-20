@@ -35,7 +35,7 @@ from base.agents.incarnation.host_sdk import (
 )
 from base.agents.to_user.delivery.sqlite_store import append_inline_publication
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import AttachedRunStatus
+from base.api_contracts.harness.values import AttachedRunStatus
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT

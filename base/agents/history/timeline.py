@@ -17,7 +17,6 @@ from base.agents.history.meiva_harness_source import (
     ai_source_blocks,
     meiva_harness_message_identity,
 )
-from base.agents.history.timeline_item import TimelineItem as TimelineItem
 from base.agents.messages.envelope import REPLY_SOURCE, inbound_body
 from base.agents.messages.image_dimensions import (
     ImageDimensions,
@@ -28,7 +27,6 @@ from base.agents.messages.inbound_images import kwargs_upload_files
 from base.agents.messages.kwargs import (
     MeivaMessageKwargs,
     MeivaMsgType,
-    NoteTag,
     kwargs_read_time,
     read_meiva_kwargs,
 )
@@ -36,6 +34,8 @@ from base.agents.messages.quote import Quote
 from base.agents.messages.reply_intent import resolve_agent_reply
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.sdk.tally import SdkCall, sdk_calls_by_tool_call_id
+from base.api_contracts.harness.values import NoteTag
+from base.api_contracts.harness.values import TimelineItem as TimelineItem
 from base.host.boundary.json_values import is_object_dict
 from base.lm.content import message_content
 from base.lm.system_note import unwrap_system_note

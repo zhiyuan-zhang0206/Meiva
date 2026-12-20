@@ -10,7 +10,7 @@ exports = [
 ]
 
 [uses]
-"__init__.py" = ["answer.py", "errors.py", "plans.py", "wiring.py"]
+"__init__.py" = ["errors.py", "plans.py"]
 "answer.py" = ["calls.py", "content.py", "errors.py", "outputs.py", "plans.py", "routing.py"]
 "calls.py" = ["errors.py", "routing.py"]
 "content.py" = ["errors.py"]

@@ -10,6 +10,7 @@ import pytest
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from langchain_core.messages import AIMessage
 
+from base.api_contracts.harness.model.model_catalog import ModelSpec, ModelTuning
 from base.host.env.agent_slices import ModelOverrides
 from base.lm import pricing, provider_api
 from base.lm.catalog import CatalogBuilder, ModelCatalog
@@ -22,7 +23,6 @@ from base.lm.factory import (
 from base.lm.pricing.archive import load_archive
 from base.lm.provider_api import PriceRates, ProviderBinding, ProviderContribution
 from base.lm.providers.registry import build_model_catalog
-from base.lm.registry import ModelSpec, ModelTuning
 from base.packages.tests.lm.providers.fake_provider import catalog_of, fake_provider, install_all
 from base.packages.tests.model_catalog import AddBindings, inert_keys
 from base.paths import meiva_home

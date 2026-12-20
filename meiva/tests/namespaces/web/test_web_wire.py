@@ -10,7 +10,7 @@ import json
 import pytest
 from pydantic import SecretStr
 
-from base.lm.effort import ReasoningEffort
+from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort
 from meiva.web.configs import BraveConfig, DeepSeekFetchConfig, DeepSeekSearchConfig, JinaConfig
 from meiva.web.deepseek_wire import (
     deepseek_fetch_request,

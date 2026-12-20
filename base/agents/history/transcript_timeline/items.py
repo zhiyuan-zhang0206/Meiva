@@ -5,9 +5,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TypeGuard
 
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.messages.reply_intent import resolve_agent_reply
 from base.agents.sdk.tally import SdkCall
+from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness.session.transcript.drafts import DraftKind, TimelineDraft
 
 # meiva:note

@@ -10,8 +10,6 @@
 "scripts/codegen/openapi_schema.py" = ["ops"]
 "services" = ["meiva", "base"]
 "services/meiva_harness" = ["agent", "meiva", "meiva_builtins", "base"]
-"services/agent_runner/agent_host/invocation/host_runtime/serve/standing_context.py" = ["meiva_builtins/features/registry.py"]
-"services/agent_runner/agent_host/invocation/tests/test_host_steps_prompt.py" = ["meiva_builtins/features/registry.py"]
 "tests" = ["agent", "meiva", "meiva_builtins", "base", "cli", "scripts", "services", "ui"]
 [roles]
 # The shipped packages: the wheel, the framework scans.

@@ -33,10 +33,10 @@ from agent.llm.errors import (
     LLMStreamUnexpectedStopReasonError,
 )
 from agent.state import AgentState
+from base.api_contracts.harness.model.model_catalog import ModelSpec, ModelTuning
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
 from base.lm.providers.registry import build_model_catalog
-from base.lm.registry import ModelSpec, ModelTuning
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home
 

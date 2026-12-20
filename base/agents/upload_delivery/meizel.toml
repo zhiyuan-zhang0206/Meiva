@@ -2,7 +2,7 @@ exports = ["browser_submission.py", "host_attachments.py", "models.py", "paths.p
 
 [uses]
 "browser_submission.py" = ["host_attachments.py"]
-"models.py" = ["naming.py", "paths.py"]
+"models.py" = ["naming.py"]
 "host_attachments.py" = ["naming.py", "paths.py"]
 "tests" = ["models.py", "naming.py"]
 

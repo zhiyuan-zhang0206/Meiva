@@ -16,7 +16,7 @@ from base.agents.inbox.host_write import (
 from base.agents.messages.envelope import REPLY_SOURCE
 from base.agents.questions.model import PendingQuestion
 from base.api_contracts.ask import AnswerQuestions, AskBatch, AskResult, QuestionResult
-from base.api_contracts.question import (
+from base.api_contracts.harness.values import (
     answer_reply,
     parse_numbered_answer,
     validate_answer,

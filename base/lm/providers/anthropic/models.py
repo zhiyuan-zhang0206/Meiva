@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from base.lm.registry import ModelSpec, ModelTuning
+from base.api_contracts.harness.model.model_catalog import ModelSpec, ModelTuning
 
 # meiva:note
 # Effort vocabulary shared by adaptive-thinking Claude models. The per-model declarations remain

@@ -19,6 +19,7 @@ from base.agents.to_user.delivery.sqlite_store import append_inline_publication
 from base.agents.to_user.delivery.timeline_row import latest_publication_seq
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import AnswerQuestions, AskBatch, AskQuestion
+from base.api_contracts.harness.values import QuestionType, TextQuestion
 from base.api_contracts.live_chat import AdvanceChatSeen
 from base.api_contracts.notification import (
     Notification,
@@ -26,7 +27,6 @@ from base.api_contracts.notification import (
     question_tag,
     unread_tag,
 )
-from base.api_contracts.question import QuestionType, TextQuestion
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.daemon.health import start_health_server, stop_health_server

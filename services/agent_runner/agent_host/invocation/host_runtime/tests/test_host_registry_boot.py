@@ -14,7 +14,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from base.agents.history.live_timeline import LiveTimelinePage
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import AttachedRunStatus
+from base.api_contracts.harness.values import AttachedRunStatus
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,

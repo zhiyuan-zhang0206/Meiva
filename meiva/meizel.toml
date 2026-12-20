@@ -1,4 +1,4 @@
-exports = ["agents", "boot.py", "files.py", "input_composer", "mcps", "memory.py", "schedules", "sdk_surface", "self", "shell", "skills", "tests", "ui.py", "understand"]
+exports = ["agents", "boot.py", "files.py", "input_composer", "mcps", "memory.py", "schedules", "sdk_surface", "self", "shell", "skills", "tests", "ui.py", "understand", "web"]
 
 [uses]
 "__init__.py" = ["agents", "boot.py", "files.py", "mcps", "memory.py", "schedules", "sdk_surface", "self", "shell", "skills", "ui.py", "understand", "web"]

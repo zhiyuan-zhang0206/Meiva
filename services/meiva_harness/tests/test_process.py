@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import io
-import json
 import signal
 import sys
 from dataclasses import replace
@@ -22,21 +21,7 @@ from base.agents.incarnation.host_capability_wire import (
     SearchMemory,
 )
 from base.agents.incarnation.tests.host_sdk_stub import host_sdk_stub
-from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.clock.tests.seeded_rng import seeded_rng
-from base.db.sqlite.schema import SchemaVersionError
-from base.db.sqlite.schemas.meiva_harness import MEIVA_HARNESS_DB
-from base.lm.catalog.provider_keys import ProviderKeys
-from base.lm.providers.registry import build_model_catalog
-from base.native_process.runtime_incarnation import (
-    MEIVA_HARNESS_CHECKPOINT_METADATA,
-    CheckpointSeal,
-)
-from base.paths import chrome_mcp_socket, computer_mcp_socket, run_dir
-from services.meiva_harness.launch_spec import HarnessLaunchSpec, dump_launch_spec
-from services.meiva_harness.model import BoundModel, bind_harness_model
-from services.meiva_harness.process import run_harness
-from services.meiva_harness.protocol import (
+from base.api_contracts.harness.jsonl import (
     AcceptedFrame,
     ClaimedFrame,
     CompactedFrame,
@@ -47,6 +32,8 @@ from services.meiva_harness.protocol import (
     MessageBlockEndedFrame,
     MessageDeltaFrame,
     ReadyFrame,
+    RecordBatch,
+    RecordRequest,
     RejectedFrame,
     ResultFrame,
     StartedFrame,
@@ -57,15 +44,29 @@ from services.meiva_harness.protocol import (
     input_uuid,
     parse_harness_frame,
 )
+from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
+from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
+from base.clock.tests.seeded_rng import seeded_rng
+from base.db.sqlite.schema import SchemaVersionError
+from base.db.sqlite.schemas.meiva_harness import MEIVA_HARNESS_DB
+from base.host.env.lifecycle import run_bounded
+from base.host.env.process_lifecycle import ProcessKind
+from base.lm.catalog.provider_keys import ProviderKeys
+from base.lm.providers.registry import build_model_catalog
+from base.native_process.runtime_incarnation import (
+    MEIVA_HARNESS_CHECKPOINT_METADATA,
+    CheckpointSeal,
+)
+from base.paths import chrome_mcp_socket, computer_mcp_socket, run_dir
+from services.meiva_harness.model import BoundModel, bind_harness_model
+from services.meiva_harness.process import run_harness
 from services.meiva_harness.record import (
     consumed_input_keys,
-    find_final_checkpoint_for_key,
-    read_harness_result,
-    read_harness_turn_messages,
 )
+from services.meiva_harness.record_wire import database_path, read_records
 from services.meiva_harness.runtime import build_slices, harness_environment
 from services.meiva_harness.tests.fake_model import make_slow_model
-from services.meiva_harness.tests.spec_fixture import THREAD, make_launch_spec
+from services.meiva_harness.tests.spec_fixture import MODEL, THREAD, make_launch_spec
 
 _FAST = "services.meiva_harness.tests.fake_model:make_model"
 _SLOW = "services.meiva_harness.tests.fake_model:make_slow_model"
@@ -77,6 +78,7 @@ def _clock() -> Clock:
 
 def _input_frame(key: str, *, inbox_id: int = 1) -> InputFrame:
     return InputFrame(
+        version=2,
         input_key=key,
         input_uuid=input_uuid(key),
         inbox_id=inbox_id,
@@ -119,6 +121,7 @@ async def test_process_completes_a_turn_and_records_consumed_inputs(tmp_path: Pa
     output = _SessionOutput(reader)
     code = await run_harness(
         spec,
+        executable=Path(sys.executable),
         clock=_clock(),
         rng=seeded_rng(),
         reader=reader,
@@ -132,41 +135,65 @@ async def test_process_completes_a_turn_and_records_consumed_inputs(tmp_path: Pa
     assert isinstance(frames[1], AcceptedFrame) and frames[1].input_keys == (key,)
     result = frames[-1]
     assert isinstance(result, ResultFrame)
-    assert result.status == "completed"
-    assert result.inbox_id == 1 and result.turn == 1
-    assert result.input_keys == (key,)
-    with MEIVA_HARNESS_DB.read(spec.database, timeout_s=1) as conn:
-        assert consumed_input_keys(conn, (key,)) == frozenset({key})
-        evidence_ref = json.dumps(
-            {"checkpoint_id": result.checkpoint_id, "inbox_id": result.inbox_id}
+    assert result.committed.status == "completed"
+    assert result.committed.ref.turn_id == "1"
+    assert result.committed.inputs[0].inbox_id == 1
+    assert result.committed.reply == "Meiva harness reply"
+    request = RecordRequest(
+        version=2,
+        type="read_records",
+        agent=spec.agent,
+        thread_id=spec.thread_id,
+        host_home=spec.host_home,
+        input_keys=(key,),
+        turn_refs=(result.committed.ref,),
+    )
+    batch = read_records(request)
+    assert batch.turns == (result.committed,)
+
+    _check_record_cli_without_credentials(spec, request, batch)
+
+
+def _check_record_cli_without_credentials(
+    spec: HarnessLaunchSpec, request: RecordRequest, batch: RecordBatch
+) -> None:
+    (turn,) = batch.turns
+    assert turn.context is not None
+    assert turn.context.used_tokens > 0
+    assert turn.context.window_tokens
+    assert spec.credentials_file is not None
+    spec.credentials_file.unlink()
+    cli = [sys.executable, "-I", "-m", "services.meiva_harness"]
+    checked = run_bounded(
+        ProcessKind.MEIVA_HARNESS,
+        [*cli, "--records"],
+        15,
+        input=dump_frame(request),
+        capture_output=True,
+    )
+    assert checked.returncode == 0
+    assert RecordBatch.model_validate_json(checked.stdout) == batch
+    help_result = run_bounded(ProcessKind.MEIVA_HARNESS, [*cli, "--help"], 15, capture_output=True)
+    assert help_result.returncode == 0
+    assert b"--records" in help_result.stdout
+    for invalid in (b"not-json\n", dump_frame(request).replace(b'"version":2', b'"version":3')):
+        refused = run_bounded(
+            ProcessKind.MEIVA_HARNESS,
+            [*cli, "--records"],
+            15,
+            input=invalid,
+            capture_output=True,
         )
-        _, reply = read_harness_result(
-            conn,
-            session_id=str(THREAD),
-            provider_turn_id="1",
-            evidence_ref=evidence_ref,
-        )
-        messages = read_harness_turn_messages(
-            conn,
-            session_id=str(THREAD),
-            provider_turn_id="1",
-            evidence_ref=evidence_ref,
-        )
-        with pytest.raises(ValueError, match="different turn"):
-            _ = read_harness_turn_messages(
-                conn,
-                session_id=str(THREAD),
-                provider_turn_id="2",
-                evidence_ref=evidence_ref,
-            )
-    assert reply == "Meiva harness reply"
-    assert any("Meiva harness reply" in str(message.content) for message in messages)
+        assert refused.returncode == 2
+        assert not refused.stdout
 
 
 async def test_process_rejects_wrong_harness_schema_before_accepting(tmp_path: Path) -> None:
     spec = make_launch_spec(tmp_path)
-    replace(MEIVA_HARNESS_DB, version=2).ensure(spec.database, darwin=spec.darwin, timeout_s=1)
-    before = spec.database.read_bytes()
+    replace(MEIVA_HARNESS_DB, version=2).ensure(
+        database_path(spec.host_home, spec.agent), darwin=spec.darwin, timeout_s=1
+    )
+    before = database_path(spec.host_home, spec.agent).read_bytes()
     output = io.BytesIO()
 
     with pytest.RaisesGroup(
@@ -174,6 +201,7 @@ async def test_process_rejects_wrong_harness_schema_before_accepting(tmp_path: P
     ):
         _ = await run_harness(
             spec,
+            executable=Path(sys.executable),
             clock=_clock(),
             rng=seeded_rng(),
             reader=_reader(dump_frame(_input_frame("d" * 64))),
@@ -182,15 +210,16 @@ async def test_process_rejects_wrong_harness_schema_before_accepting(tmp_path: P
         )
 
     assert [parse_harness_frame(line).type for line in output.getvalue().splitlines()] == ["ready"]
-    assert spec.database.read_bytes() == before
+    assert database_path(spec.host_home, spec.agent).read_bytes() == before
 
 
 async def test_process_reports_unavailable_model_before_accepting(tmp_path: Path) -> None:
-    reason = "missing model credential ANTHROPIC_API_KEY for x"
-    spec = make_launch_spec(tmp_path, model_unavailable_reason=reason)
+    reason = f"missing model credential ANTHROPIC_API_KEY for {MODEL}"
+    spec = make_launch_spec(tmp_path, credentials={})
     output = io.BytesIO()
     code = await run_harness(
         spec,
+        executable=Path(sys.executable),
         clock=_clock(),
         rng=seeded_rng(),
         reader=_reader(dump_frame(_input_frame("e" * 64))),
@@ -215,12 +244,13 @@ async def test_process_interrupts_a_running_turn_and_exits_after_drain(tmp_path:
 
     async def interrupt() -> None:
         await asyncio.sleep(0.2)
-        reader.feed_data(dump_frame(InterruptFrame(turn_id=key)))
+        reader.feed_data(dump_frame(InterruptFrame(version=2, turn_id=key)))
 
     output = _SessionOutput(reader)
     running = asyncio.create_task(
         run_harness(
             spec,
+            executable=Path(sys.executable),
             clock=_clock(),
             rng=seeded_rng(),
             reader=reader,
@@ -235,8 +265,8 @@ async def test_process_interrupts_a_running_turn_and_exits_after_drain(tmp_path:
     assert frames[1].type == "accepted"
     result = frames[-1]
     assert isinstance(result, ResultFrame)
-    assert result.status == "interrupted"
-    assert result.inbox_id == 1
+    assert result.committed.status == "interrupted"
+    assert result.committed.inputs[0].inbox_id == 1
 
 
 async def test_process_exits_without_work_on_empty_stdin(tmp_path: Path) -> None:
@@ -244,13 +274,16 @@ async def test_process_exits_without_work_on_empty_stdin(tmp_path: Path) -> None
     output = io.BytesIO()
     code = await run_harness(
         spec,
+        executable=Path(sys.executable),
         clock=_clock(),
         rng=seeded_rng(),
         reader=_reader(b""),
         output=output,
     )
     assert code == 0
-    assert parse_harness_frame(output.getvalue()) == ReadyFrame(thread_id=THREAD)
+    assert parse_harness_frame(output.getvalue()) == ReadyFrame(
+        version=2, thread_id=THREAD, resumed=False
+    )
 
 
 def _real_spec(
@@ -345,7 +378,7 @@ async def _write_frame(process: asyncio.subprocess.Process, frame: object) -> No
 
 
 def _seal(spec: HarnessLaunchSpec) -> CheckpointSeal:
-    with MEIVA_HARNESS_DB.read(spec.database, timeout_s=2) as conn:
+    with MEIVA_HARNESS_DB.read(database_path(spec.host_home, spec.agent), timeout_s=2) as conn:
         checkpoint = read_meiva_harness_checkpoint(conn, thread_id=str(THREAD))
     assert checkpoint is not None
     raw = checkpoint.metadata.get(MEIVA_HARNESS_CHECKPOINT_METADATA)
@@ -402,35 +435,26 @@ async def test_real_process_stdin_eof_mid_turn_writes_a_clean_interrupted_checkp
         await process.stdin.wait_closed()
         frame = await _read_real_frame(process)
         assert isinstance(frame, ResultFrame)
-        assert frame.status == "interrupted"
+        assert frame.committed.status == "interrupted"
         assert await _wait_real_exit(process) == 0
         seal = _seal(spec)
         assert seal.final
         assert [
             receipt.request.kind for receipt in seal.stop_receipts if receipt.state == "stopped"
         ] == ["interrupt"]
-        with MEIVA_HARNESS_DB.read(spec.database, timeout_s=2) as conn:
+        with MEIVA_HARNESS_DB.read(database_path(spec.host_home, spec.agent), timeout_s=2) as conn:
             assert consumed_input_keys(conn, (key,)) == frozenset({key})
-            with pytest.raises(ValueError, match="interrupted or stalled"):
-                _ = read_harness_result(
-                    conn,
-                    session_id=str(THREAD),
-                    provider_turn_id=str(frame.turn),
-                    evidence_ref=json.dumps(
-                        {"checkpoint_id": frame.checkpoint_id, "inbox_id": frame.inbox_id}
-                    ),
-                )
-            with pytest.raises(ValueError, match="interrupted or stalled"):
-                _ = find_final_checkpoint_for_key(conn, session_id=str(THREAD), input_key=key)
-            with pytest.raises(ValueError, match="interrupted or stalled"):
-                _ = read_harness_turn_messages(
-                    conn,
-                    session_id=str(THREAD),
-                    provider_turn_id=str(frame.turn),
-                    evidence_ref=json.dumps(
-                        {"checkpoint_id": frame.checkpoint_id, "inbox_id": frame.inbox_id}
-                    ),
-                )
+        assert frame.committed.reply is None
+        request = RecordRequest(
+            version=2,
+            type="read_records",
+            agent=spec.agent,
+            thread_id=spec.thread_id,
+            host_home=spec.host_home,
+            input_keys=(key,),
+            turn_refs=(),
+        )
+        assert read_records(request).turns == (frame.committed,)
     finally:
         await _stop_real(process)
 
@@ -449,7 +473,7 @@ async def test_real_process_self_stops_on_a_stall_with_a_stall_receipt(tmp_path:
         assert isinstance(accepted, AcceptedFrame)
         frame = await _read_real_frame(process, timeout=20.0)
         assert isinstance(frame, ResultFrame)
-        assert frame.status == "interrupted"
+        assert frame.committed.status == "interrupted"
         assert await _wait_real_exit(process) == 0
         seal = _seal(spec)
         assert seal.final
@@ -473,7 +497,7 @@ async def test_real_harness_reads_its_credentials_file_only_when_a_turn_arrives(
         idle.stdin.close()
         assert parse_harness_frame(
             await asyncio.wait_for(idle.stdout.read(), timeout=15)
-        ) == ReadyFrame(thread_id=THREAD)
+        ) == ReadyFrame(version=2, thread_id=THREAD, resumed=False)
         assert await _wait_real_exit(idle) == 0
     finally:
         await _stop_real(idle)
@@ -484,7 +508,7 @@ async def test_real_harness_reads_its_credentials_file_only_when_a_turn_arrives(
         error = await _read_real_frame(active)
         assert isinstance(error, ErrorFrame)
         assert error.phase == "before_accept"
-        assert str(spec.credentials_file) in error.detail
+        assert error.detail == "Meiva Harness could not read host credentials"
     finally:
         await _stop_real(active)
 
@@ -524,7 +548,7 @@ async def test_real_process_discovers_host_sdk_and_direct_desktop_mcp_sockets(
             assert isinstance(await _read_real_frame(process), AcceptedFrame)
             result = await _read_real_frame(process)
             assert isinstance(result, ResultFrame), result
-            assert result.status == "completed"
+            assert result.committed.status == "completed"
             assert await _wait_real_exit(process) == 0
         finally:
             await _stop_real(process)
@@ -571,9 +595,11 @@ async def test_real_process_consumed_inputs_are_written_before_the_final_checkpo
         assert isinstance(accepted, AcceptedFrame)
         seen = False
         for _ in range(200):
-            if spec.database.is_file():
+            if database_path(spec.host_home, spec.agent).is_file():
                 try:
-                    with MEIVA_HARNESS_DB.read(spec.database, timeout_s=2) as conn:
+                    with MEIVA_HARNESS_DB.read(
+                        database_path(spec.host_home, spec.agent), timeout_s=2
+                    ) as conn:
                         seen = consumed_input_keys(conn, (key,)) == frozenset({key})
                 except (OSError, SQLiteError, ValueError):
                     seen = False
@@ -587,7 +613,7 @@ async def test_real_process_consumed_inputs_are_written_before_the_final_checkpo
         await process.stdin.wait_closed()
         frame = await _read_real_frame(process)
         assert isinstance(frame, ResultFrame)
-        assert frame.status == "interrupted"
+        assert frame.committed.status == "interrupted"
         assert await _wait_real_exit(process) == 0
     finally:
         await _stop_real(process)
@@ -645,9 +671,11 @@ async def test_real_process_records_consumed_inputs_for_a_steered_mid_turn_check
         assert isinstance(accepted, AcceptedFrame)
         first_seen = False
         for _ in range(200):
-            if spec.database.is_file():
+            if database_path(spec.host_home, spec.agent).is_file():
                 try:
-                    with MEIVA_HARNESS_DB.read(spec.database, timeout_s=2) as conn:
+                    with MEIVA_HARNESS_DB.read(
+                        database_path(spec.host_home, spec.agent), timeout_s=2
+                    ) as conn:
                         first_seen = consumed_input_keys(conn, (first,)) == frozenset({first})
                 except (OSError, SQLiteError, ValueError):
                     first_seen = False
@@ -656,7 +684,7 @@ async def test_real_process_records_consumed_inputs_for_a_steered_mid_turn_check
             await asyncio.sleep(0.02)
         assert first_seen, "the first input was not recorded as consumed"
         await _write_frame(
-            process, SteerFrame(turn_id=first, input=_input_frame(second, inbox_id=2))
+            process, SteerFrame(version=2, turn_id=first, input=_input_frame(second, inbox_id=2))
         )
         accepted = await _read_real_frame(process)
         assert isinstance(accepted, AcceptedFrame) and accepted.input_keys == (second,)
@@ -664,7 +692,9 @@ async def test_real_process_records_consumed_inputs_for_a_steered_mid_turn_check
         seen_both = False
         for _ in range(300):
             try:
-                with MEIVA_HARNESS_DB.read(spec.database, timeout_s=2) as conn:
+                with MEIVA_HARNESS_DB.read(
+                    database_path(spec.host_home, spec.agent), timeout_s=2
+                ) as conn:
                     seen_both = consumed_input_keys(conn, (first, second)) == frozenset(
                         {first, second}
                     )
@@ -686,10 +716,12 @@ async def _assert_real_turn_started(
     process: asyncio.subprocess.Process, key: str, *, inbox_id: int
 ) -> None:
     await _write_frame(process, _input_frame(key, inbox_id=inbox_id))
-    assert await _read_real_frame(process) == AcceptedFrame(input_keys=(key,))
-    assert await _read_real_frame(process, all_events=True) == StartedFrame(turn_id=key)
+    assert await _read_real_frame(process) == AcceptedFrame(version=2, input_keys=(key,))
+    assert await _read_real_frame(process, all_events=True) == StartedFrame(
+        version=2, turn_id=key, opening_key=key
+    )
     assert await _read_real_frame(process, all_events=True) == ClaimedFrame(
-        turn_id=key, input_keys=(key,)
+        version=2, turn_id=key, input_keys=(key,)
     )
 
 
@@ -699,7 +731,11 @@ async def _run_real_turn(
     await _assert_real_turn_started(process, key, inbox_id=inbox_id)
     result = await _read_real_frame(process)
     assert isinstance(result, ResultFrame)
-    assert (result.turn_id, result.status, result.input_keys) == (key, "completed", (key,))
+    assert (result.turn_id, result.committed.status, result.committed.input_keys) == (
+        key,
+        "completed",
+        (key,),
+    )
     assert process.returncode is None
     return result
 
@@ -710,26 +746,26 @@ async def test_real_session_keeps_one_child_across_turns_and_compact(tmp_path: P
     first, second, stale = "1" * 64, "2" * 64, "3" * 64
     started_at = datetime(2026, 1, 1, tzinfo=UTC)
     try:
-        assert await _read_real_frame(process, all_events=True) == ReadyFrame(thread_id=THREAD)
+        assert await _read_real_frame(process, all_events=True) == ReadyFrame(
+            version=2, thread_id=THREAD, resumed=False
+        )
         result = await _run_real_turn(process, first, inbox_id=1)
 
-        await _write_frame(process, InterruptFrame(turn_id=first))
+        await _write_frame(process, InterruptFrame(version=2, turn_id=first))
         await _write_frame(
-            process, SteerFrame(turn_id=first, input=_input_frame(stale, inbox_id=3))
+            process, SteerFrame(version=2, turn_id=first, input=_input_frame(stale, inbox_id=3))
         )
         assert isinstance(await _read_real_frame(process), RejectedFrame)
-        await _write_frame(process, CompactFrame(command_id=1, claimed_at=started_at))
+        await _write_frame(process, CompactFrame(version=2, command_id=1, claimed_at=started_at))
         compacted = await _read_real_frame(process)
         assert isinstance(compacted, CompactedFrame) and compacted.error is None
         assert process.returncode is None
 
         later = await _run_real_turn(process, second, inbox_id=2)
-        assert later.checkpoint_id != result.checkpoint_id
+        assert later.committed.ref.checkpoint_id != result.committed.ref.checkpoint_id
         assert await _wait_real_exit(process) == 0
-        with MEIVA_HARNESS_DB.read(spec.database, timeout_s=2) as conn:
+        with MEIVA_HARNESS_DB.read(database_path(spec.host_home, spec.agent), timeout_s=2) as conn:
             assert consumed_input_keys(conn, (first, second, stale)) == {first, second}
-            assert find_final_checkpoint_for_key(conn, session_id=str(THREAD), input_key=first)
-            assert find_final_checkpoint_for_key(conn, session_id=str(THREAD), input_key=second)
     finally:
         await _stop_real(process)
 
@@ -738,7 +774,7 @@ async def _host_child_identity(host: asyncio.subprocess.Process) -> psutil.Proce
     assert host.stdout is not None
     line = await asyncio.wait_for(host.stdout.readline(), 10)
     if line.startswith(b"{"):
-        assert parse_harness_frame(line) == ReadyFrame(thread_id=THREAD)
+        assert parse_harness_frame(line) == ReadyFrame(version=2, thread_id=THREAD, resumed=False)
         line = await asyncio.wait_for(host.stdout.readline(), 10)
     pid, group, host_group = map(int, line.split())
     assert group == host_group == host.pid

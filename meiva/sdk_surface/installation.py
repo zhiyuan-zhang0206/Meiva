@@ -24,9 +24,9 @@ from base.agents.sdk import (
     SamplingPolicyLike as SamplingPolicyOwner,
 )
 from base.api_contracts.caller_identity import CallerIdentity
+from base.api_contracts.harness.jsonl import ModelEndpoint, ModelFacts
 from base.clock import Clock
 from base.host.env.credential_contract import CredentialSource
-from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 
 from . import meiva_module
@@ -117,7 +117,8 @@ type Reversal = WrapAdded | ProviderAdded | SDKDisabled | MeteringAdded
 # a configuration authority is -- and to refuse a value that is not one -- is
 # `settings.config_authority`, which reads through it.
 class InstallOptions(TypedDict, total=False):
-    catalog: ModelCatalog | None
+    catalog: ModelFacts | None
+    model_endpoint: ModelEndpoint | None
     provider_keys: ProviderKeys | None
     credentials: CredentialSource | None
     authority: object | None
@@ -142,7 +143,8 @@ class Installation:
     undo: tuple[Reversal, ...]
     sampling: SamplingPolicyOwner
     disable_batches: tuple[tuple[str, ...], ...] = ((),)
-    catalog: ModelCatalog | None = None
+    catalog: ModelFacts | None = None
+    model_endpoint: ModelEndpoint | None = None
     provider_keys: ProviderKeys | None = None
     credentials: CredentialSource | None = None
     authority: object | None = None
@@ -156,7 +158,7 @@ class Installation:
         cls,
         *,
         sampling: SamplingPolicyOwner,
-        catalog: ModelCatalog | None = None,
+        catalog: ModelFacts | None = None,
         provider_keys: ProviderKeys | None = None,
         credentials: CredentialSource | None = None,
         authority: object | None = None,
@@ -182,11 +184,13 @@ class Installation:
     def bare_provider_mount(cls, provider: SkillProvider) -> Installation:
         return replace(cls.bare(sampling=InertSamplingPolicy()), skill_providers=(provider,))
 
-    def require_catalog(self) -> ModelCatalog:
+    def require_catalog(self) -> ModelFacts:
         """Return this installation's explicit model facts or refuse a non-model installation."""
-        if self.catalog is None:
+        if self.catalog is not None:
+            return self.catalog
+        if self.model_endpoint is None:
             raise RuntimeError("the SDK installation carries no ModelCatalog")
-        return self.catalog
+        return self.model_endpoint.catalog
 
     # meiva:note
     # Return the provider keys this installation's root read or refuse a keyless one.
@@ -236,8 +240,15 @@ def provider_keys() -> ProviderKeys:
     return installation.require_provider_keys()
 
 
-def model_catalog() -> ModelCatalog:
+def model_catalog() -> ModelFacts:
     installation = installed()
-    if installation is None or installation.catalog is None:
+    if installation is None:
         raise RuntimeError("the SDK installation carries no ModelCatalog")
-    return installation.catalog
+    return installation.require_catalog()
+
+
+def require_model_endpoint() -> ModelEndpoint:
+    installation = installed()
+    if installation is None or installation.model_endpoint is None:
+        raise RuntimeError("the SDK installation carries no model configuration (ModelCatalog)")
+    return installation.model_endpoint

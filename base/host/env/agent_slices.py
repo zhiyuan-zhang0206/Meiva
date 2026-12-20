@@ -18,7 +18,7 @@ Cadence = Literal["once_per_compaction", "every_time"]
 
 # meiva:note
 # The owning defaults for the agent settings this module resolves. A value that has another owner
-# stays there: model tuning defaults live in `base.lm.registry.DEFAULT_TUNING` (the `None` entries
+# stays there: model tuning defaults live in `base.api_contracts.harness.model.model_catalog.DEFAULT_TUNING` (the `None` entries
 # below mean "leave the model's tuning resolved by the owner"), and the machine's identity comes
 # from its `host.json` bootstrap. These are the per-agent settings of the retired config plane.
 type SettingValue = bool | int | float | str | list[str] | None

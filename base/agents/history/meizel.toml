@@ -1,11 +1,10 @@
-exports = [ "checkpoint_serde.py", "checkpoint_serializer.py", "closing_request.py", "context_breakdown.py", "live_cursor.py", "live_timeline.py", "runtime_locators.py", "timeline.py", "timeline_item.py", "transcript_timeline"]
+exports = ["checkpoint_serde.py", "checkpoint_serializer.py", "closing_request.py", "context_breakdown.py", "live_cursor.py", "live_timeline.py", "runtime_locators.py", "timeline.py", "transcript_timeline"]
 
 [uses]
-"live_timeline.py" = ["live_cursor.py", "timeline_item.py"]
-"tests" = ["checkpoint_serde.py", "checkpoint_serializer.py", "live_cursor.py", "runtime_locators.py", "timeline.py", "timeline_item.py"]
-"timeline.py" = ["meiva_harness_source.py", "timeline_item.py"]
-"timeline_item.py" = ["runtime_locators.py"]
-"transcript_timeline" = ["runtime_locators.py", "timeline_item.py"]
+"live_timeline.py" = ["live_cursor.py"]
+"tests" = ["checkpoint_serde.py", "checkpoint_serializer.py", "live_cursor.py", "runtime_locators.py", "timeline.py"]
+"timeline.py" = ["meiva_harness_source.py"]
+"transcript_timeline" = ["runtime_locators.py"]
 
 [purity]
 "__init__.py" = "strict"
@@ -17,4 +16,3 @@ exports = [ "checkpoint_serde.py", "checkpoint_serializer.py", "closing_request.
 "meiva_harness_source.py" = "strict"
 "runtime_locators.py" = "strict"
 "timeline.py" = "strict"
-"timeline_item.py" = "strict"

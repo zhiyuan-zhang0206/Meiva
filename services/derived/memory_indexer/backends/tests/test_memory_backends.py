@@ -3,8 +3,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from base.api_contracts.memory_search import KIND_DESC, pk_of
 from services.derived.memory_indexer.backends import factory
-from services.derived.memory_indexer.backends.base import KIND_DESC, pk_of
 from services.derived.memory_indexer.backends.numpy import NumPyBackend
 
 _DIM = 8

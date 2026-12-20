@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from types import MappingProxyType
 
+from base.api_contracts.harness.model.model_catalog import ModelSpec, validate_models, validate_spec
 from base.api_contracts.usage import UsageLedger
 from base.lm.catalog.decide.types import DecisionModelSpec
 from base.lm.catalog.provider_contract import (
@@ -35,7 +36,6 @@ from base.lm.catalog.provider_contract import (
 )
 from base.lm.compat.stop import StopSpec
 from base.lm.pricing import ModelPrice, PriceBook, plugin_model_price
-from base.lm.registry import ModelSpec, validate_models, validate_spec
 
 
 @dataclass(frozen=True)
@@ -57,6 +57,12 @@ class ModelCatalog:
         default_factory=lambda: MappingProxyType({})
     )
     """Decision providers keyed by their id prefix."""
+
+    @property
+    def vision_prefixes(self) -> Mapping[str, bool]:
+        return MappingProxyType(
+            {prefix: binding.vision for prefix, binding in self.bindings.items()}
+        )
 
     @cached_property
     def supported_models(self) -> Mapping[str, list[str]]:

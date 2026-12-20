@@ -21,7 +21,7 @@ from base.agents.upload_delivery.naming import (
     SEND_DIRECTORY_PATTERN,
     name_key,
 )
-from base.agents.upload_delivery.paths import MAX_UPLOAD_BYTES
+from base.api_contracts.harness.values import MAX_UPLOAD_BYTES
 
 BATCH_ID_PATTERN = r"^[0-9a-f]{32}$"
 FILE_ID_PATTERN = r"^[0-9a-f]{32}$"

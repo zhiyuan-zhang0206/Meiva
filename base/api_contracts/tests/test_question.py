@@ -1,6 +1,6 @@
 import pytest
 
-from base.api_contracts.question import (
+from base.api_contracts.harness.values import (
     QuestionAnswer,
     answer_reply,
     parse_numbered_answer,

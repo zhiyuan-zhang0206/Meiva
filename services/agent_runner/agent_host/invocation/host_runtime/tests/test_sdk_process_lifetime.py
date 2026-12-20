@@ -40,7 +40,7 @@ from base.agents.incarnation.host_sdk import (
 )
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import parse_ask_items
-from base.api_contracts.live_chat import AttachedRunStatus
+from base.api_contracts.harness.values import AttachedRunStatus
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, SubscriptionWindow
 from base.api_contracts.user_delivery import parse_set_steps
 from base.cluster.authority.peer_contract.legacy_aliases import (
@@ -712,7 +712,7 @@ def _verify_successor_handoff(
         ).fetchone() == (1,)
     assert fact is not None and handoff is not None
     notes = compose_handoff(HarnessTurn(new_input.inbox_operation_id, (fact,), handoff=handoff))
-    assert all(note.additional_kwargs.get("meiva_note_tag") == "harness_switch" for note in notes)
+    assert all(note.tag == "harness_switch" for note in notes)
     letter, context = (unwrap_system_note(note.text) for note in notes)
     assert letter.partition("\n\n")[2] == " \nGoal: transfer this turn. \u72b6\u6001\r\n" * 800
     assert f"Previous harness: {origin.value}. Current harness: {target.value}." in context

@@ -34,9 +34,9 @@ from typing import NamedTuple
 
 from langchain_core.messages import AnyMessage, HumanMessage
 
-from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.agent_contract import DEFAULT_HARNESS
+from base.api_contracts.harness.values import NoteTag
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.decide.types import (

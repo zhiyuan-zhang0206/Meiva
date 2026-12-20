@@ -10,8 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from base.agents.questions.model import OpenQuestion
-from base.api_contracts.question import ChoiceQuestion, numbered_options
+from base.api_contracts.harness.values import ChoiceQuestion, OpenQuestion, numbered_options
 
 TITLE_CHARS = 1000
 CONTENT_CHARS = 800

@@ -11,8 +11,9 @@ from langchain_core.messages import BaseMessage
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
 from agent.messages import InboundTimes, exec_output_message, inbound_message, system_note_message
-from base.agents.messages.kwargs import ExecStatus, MeivaMsgType, NoteTag, read_meiva_kwargs
+from base.agents.messages.kwargs import ExecStatus, MeivaMsgType, read_meiva_kwargs
 from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.api_contracts.harness.values import NoteTag
 from base.host.boundary.untyped import object_of
 
 _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)

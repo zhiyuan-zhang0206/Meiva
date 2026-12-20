@@ -15,15 +15,15 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort
 from base.clock import Clock
+from base.host.boundary.image_probe import image_dimensions
 from base.host.env.agent_slices import ModelOverrides
 from base.lm import factory
 from base.lm.attach.constants import media_type_for_mime
-from base.lm.attach.files import image_dimensions
 from base.lm.call import invoke_text
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
-from base.lm.effort import ReasoningEffort
 from base.lm.usage.metering import unmeter
 from meiva.sdk_surface.batch import run_batch
 from meiva.sdk_surface.pure.media.attach.attach_plan import resolve_in

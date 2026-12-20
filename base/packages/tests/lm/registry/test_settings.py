@@ -4,9 +4,7 @@ from dataclasses import fields as dataclass_fields
 
 import pytest
 
-from base.host.env.agent_slices import per_agent_field_names
-from base.lm.catalog import ModelCatalog
-from base.lm.registry import (
+from base.api_contracts.harness.model.model_catalog import (
     ModelSpec,
     ModelTuning,
     explain_setting,
@@ -14,6 +12,8 @@ from base.lm.registry import (
     resolve_setting,
     tuning_field_names,
 )
+from base.host.env.agent_slices import per_agent_field_names
+from base.lm.catalog import ModelCatalog
 from base.packages.tests.default_fields import default_field
 from base.packages.tests.model_catalog import AddModels
 
@@ -371,7 +371,7 @@ def test_attach_modalities_declaration_must_stay_within_media_types(
 ) -> None:
     from dataclasses import replace
 
-    from base.lm import registry as reg
+    from base.api_contracts.harness.model import model_catalog as reg
 
     bad = replace(model_catalog.models["glm-5.3-flash"], attach_modalities=frozenset({"video"}))
     with pytest.raises(RuntimeError, match="attach_modalities"):
@@ -391,7 +391,7 @@ def test_reasoning_effort_default_must_stay_within_effort_levels(
 ) -> None:
     from dataclasses import replace
 
-    from base.lm import registry as reg
+    from base.api_contracts.harness.model import model_catalog as reg
 
     spec = model_catalog.models["glm-5.3-flash"]
     bad = replace(spec, tuning=replace(spec.tuning, reasoning_effort="ultra"))

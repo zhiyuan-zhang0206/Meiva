@@ -12,9 +12,9 @@ from datetime import UTC, datetime
 
 import pytest
 
+from base.api_contracts.harness.model.model_catalog import ModelSpec
+from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort
 from base.lm.catalog import ModelCatalog
-from base.lm.effort import ReasoningEffort
-from base.lm.registry import ModelSpec
 from base.packages.tests.model_catalog import AddModels
 from meiva.understand import wiring
 from meiva.understand.calls import MediaSettings, media_mime, plan_call, plan_text_call

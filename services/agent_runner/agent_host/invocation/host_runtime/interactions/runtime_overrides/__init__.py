@@ -3,7 +3,6 @@ from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from functools import partial
-from pathlib import Path
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from typing import Protocol
@@ -101,12 +100,9 @@ class RuntimeStore:
         self,
         writes: HostLocalWrites,
         config: HostConfig,
-        *,
-        meiva_database: Callable[[UUID], Path | None] | None = None,
     ) -> None:
         self.writes = writes
         self.config = config
-        self.meiva_database = meiva_database
         node = writes.node
         self.database = node.host_db.with_name("runtime-overrides.sqlite3")
         with node.commit_gate:
@@ -277,7 +273,6 @@ class RuntimeHarnesses:
             store.writes,
             self._projection_source,
             clock.now,
-            meiva_database=store.meiva_database,
         )
         self.notify_handoff: Callable[[UUID], None] | None = None
         self.sender_lookup: SenderLookup | None = None

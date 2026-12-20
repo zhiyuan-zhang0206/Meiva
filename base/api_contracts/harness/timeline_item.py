@@ -1,9 +1,6 @@
 """The TimelineItem model — one element of the rendered timeline view.
 
-Extracted from `base/agents/history/timeline.py` (file line budget; an earlier task): the model
-contains the wire fields and their metadata models. The projection logic
-that builds the items stays in `base/agents/history/timeline.py`, which re-exports this class so existing
-importers keep working.
+The projection logic stays in `base/agents/history/timeline.py`.
 """
 
 from __future__ import annotations
@@ -13,12 +10,14 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
 
-from base.agents.history.runtime_locators import BodyIdentity
-from base.agents.messages.image_dimensions import ImageDimensions
-from base.agents.messages.inbound_images import TimelineUploadFile
-from base.agents.messages.quote import Quote
-from base.agents.sdk.tally import SdkCall
-from base.api_contracts.runtime_event import RuntimeBodyState
+from base.api_contracts.runtime_event import (
+    BodyIdentity,
+    ImageDimensions,
+    Quote,
+    RuntimeBodyState,
+    SdkCall,
+    TimelineUploadFile,
+)
 
 
 def _omitted_when_none(value: object) -> bool:

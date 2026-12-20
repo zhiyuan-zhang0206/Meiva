@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
+from base.api_contracts.harness.model.model_catalog import ModelSpec, ModelTuning
 from base.lm.catalog import CatalogBuilder, ModelCatalog
 from base.lm.compat.stop import StopSpec
 from base.lm.pricing.archive import load_archive
 from base.lm.provider_api import PriceRates, ProviderBinding, ProviderContribution
-from base.lm.registry import ModelSpec, ModelTuning
 
 
 def fake_provider(

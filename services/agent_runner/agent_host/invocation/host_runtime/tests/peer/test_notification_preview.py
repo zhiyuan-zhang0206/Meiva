@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import sys
 from collections.abc import Buffer
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,6 +21,13 @@ from base.agents.inbox.host_write import (
     OriginPrincipal,
 )
 from base.agents.to_user.delivery.sqlite_store import append_inline_publication
+from base.api_contracts.harness.jsonl import (
+    InputFrame,
+    ResultFrame,
+    dump_frame,
+    input_uuid,
+    parse_harness_frame,
+)
 from base.api_contracts.notification import NotificationSnapshot, unread_tag
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.fakes import clock_at
@@ -59,9 +67,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.serve.startup impo
     record_observations,
 )
 from services.agent_runner.agent_host.invocation.projected_turn import (
-    ProjectedTurnResult,
-    ProjectedTurnStatus,
-    TurnObservation,
+    observe_meiva_turn,
 )
 from services.agent_runner.agent_host.invocation.settlement.delivery_projection import (
     RecordProfile,
@@ -73,13 +79,6 @@ from services.agent_runner.agent_host.invocation.settlement.projection_store imp
 )
 from services.meiva_harness.model import BoundModel
 from services.meiva_harness.process import run_harness
-from services.meiva_harness.protocol import (
-    InputFrame,
-    ResultFrame,
-    dump_frame,
-    input_uuid,
-    parse_harness_frame,
-)
 from services.meiva_harness.tests.spec_fixture import make_launch_spec
 
 _USER = OriginPrincipal("user:fixture")
@@ -371,10 +370,12 @@ def _model() -> _ReplyModel:
 async def test_preview_resolves_a_meiva_harness_checkpoint_reply(tmp_path: Path) -> None:
     root = tmp_path.resolve()
     spec = make_launch_spec(root)
-    spec = spec.model_copy(update={"agent": _AGENT, "database": root / "meiva_harness.db"})
+    spec = spec.model_copy(update={"agent": _AGENT})
+    (spec.host_home / "state" / "agents" / str(_AGENT)).mkdir(parents=True)
     writes = _writes(root)
     receipt = _receipt(writes, "meiva-input")
     frame = InputFrame(
+        version=2,
         input_key=receipt.inbox_operation_id,
         input_uuid=input_uuid(receipt.inbox_operation_id),
         inbox_id=receipt.inbox_id,
@@ -399,6 +400,7 @@ async def test_preview_resolves_a_meiva_harness_checkpoint_reply(tmp_path: Path)
 
     code = await run_harness(
         spec,
+        executable=Path(sys.executable),
         clock=Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS),
         rng=seeded_rng(),
         reader=reader,
@@ -407,29 +409,19 @@ async def test_preview_resolves_a_meiva_harness_checkpoint_reply(tmp_path: Path)
     )
     assert code == 0
     parsed = [parse_harness_frame(line) for line in output.getvalue().splitlines()]
-    assert isinstance(parsed[-1], ResultFrame) and parsed[-1].status == "completed"
+    assert isinstance(parsed[-1], ResultFrame) and parsed[-1].committed.status == "completed"
     result = parsed[-1]
-    identity = ProjectedTurnResult(
-        harness="meiva",
-        session_id=str(spec.thread_id),
-        provider_turn_id=str(result.turn),
-        checkpoint_id=result.checkpoint_id,
-    )
-    observation = TurnObservation(
-        identity, ProjectedTurnStatus.COMPLETED, (receipt.inbox_operation_id,)
-    )
+    observation = observe_meiva_turn(result.committed)
     with writes.local_turn_transaction(_AGENT, write=True) as (conn, _):
         _ = write_projection(
             conn,
             observation,
-            profile=RecordProfile("meiva", meiva_database=spec.database),
+            profile=RecordProfile("meiva"),
             now=_NOW,
             has_reply=True,
             reply_mode="naive",
         )
-    projection = ProjectionReader(
-        writes, meiva_database=lambda _agent: spec.database, now=_fixed_now
-    )
+    projection = ProjectionReader(writes, now=_fixed_now)
     assert (
         await projection.read_latest_reply(_AGENT, authorize=lambda _state: None)
         == "Meiva **preview**"

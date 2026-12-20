@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TypeGuard
 
-from base.lm.effort import ReasoningEffort
+from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort
 from meiva.web.configs import BraveConfig, JinaConfig
 from meiva.web.errors import FetchError, SearchError
 

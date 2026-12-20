@@ -19,10 +19,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from base.agents.history.live_cursor import MAX_TIMELINE_CURSOR_LENGTH
 from base.agents.to_user.models import WorkspaceDocumentKind
 from base.agents.upload_delivery.browser_submission import InboxSubmission
-from base.agents.upload_delivery.host_attachments import (
-    AttachmentChunk,
-    AttachmentId,
-)
+from base.agents.upload_delivery.host_attachments import AttachmentChunk
+from base.api_contracts.harness.values import AttachmentId
 from base.api_contracts.live_chat import LiveTurnID
 from base.api_contracts.web.attention import AttentionFocusIn
 from base.api_contracts.web.routes import (

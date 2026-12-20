@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
@@ -12,8 +11,8 @@ from uuid import UUID
 
 from pydantic import JsonValue
 
+from base.api_contracts.harness.launch import HarnessLaunchSpec
 from base.host.env.agent_slices import SETTING_DOMAINS, agent_default_reader
-from services.meiva_harness.launch_spec import HarnessLaunchSpec
 
 MODEL = "claude-haiku-4-5-20251001"
 AGENT = UUID("01900000-0000-7000-8000-000000000001")
@@ -58,7 +57,6 @@ def make_launch_spec(
     root: Path,
     *,
     llm_override: str = "",
-    model_unavailable_reason: str | None = None,
     credentials: Mapping[str, str] | None = None,
     host_sdk_socket: Path | None = None,
 ) -> HarnessLaunchSpec:
@@ -71,7 +69,7 @@ def make_launch_spec(
     database.parent.mkdir(parents=True, exist_ok=True)
     credentials_path: str | None = None
     credentials_uid: int | None = None
-    if model_unavailable_reason is None:
+    if credentials != {}:
         file = home / "credentials"
         values = (
             {"ANTHROPIC_API_KEY": "test-model-key"} if credentials is None else dict(credentials)
@@ -84,15 +82,13 @@ def make_launch_spec(
         credentials_path = str(file)
         credentials_uid = os.geteuid()
     spec: dict[str, object] = {
-        "version": 1,
+        "version": 2,
         "agent": str(AGENT),
         "thread_id": THREAD,
         "workspace": str(workspace),
         "user_home": str(root),
         "meiva_home": str(root / "meiva"),
         "host_home": str(home),
-        "database": str(database),
-        "executable": str(Path(sys.executable).resolve()),
         "node": "mini",
         "darwin": False,
         "environment": {
@@ -104,7 +100,6 @@ def make_launch_spec(
         },
         "settings": default_settings(llm_override=llm_override),
         "model": MODEL,
-        "model_unavailable_reason": model_unavailable_reason,
         "credentials_file": credentials_path,
         "credentials_uid": credentials_uid,
         "llm_override": llm_override,

@@ -6,10 +6,10 @@ from __future__ import annotations
 
 from typing import assert_never
 
+from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort
 from base.host.net.resilience import Policy
 from base.lm import factory
 from base.lm.call import answer_text
-from base.lm.effort import ReasoningEffort
 from meiva.web import deepseek, transport, wire
 from meiva.web.deps import FetchDeps, ReaderProvider
 from meiva.web.errors import FetchError

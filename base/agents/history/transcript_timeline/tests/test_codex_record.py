@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 import zstandard
 
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import format_tool_use
 from base.agents.history.transcript_timeline.project import ProjectedItem, RecordProjector
 from base.agents.history.transcript_timeline.record.harness import (
@@ -21,6 +20,7 @@ from base.agents.history.transcript_timeline.record.harness import (
     wire_id,
 )
 from base.agents.history.transcript_timeline.tests.support import POLICY, inbound, window
+from base.api_contracts.harness.values import TimelineItem
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.session.transcript.record_file import (
     BLOCK_BYTES,

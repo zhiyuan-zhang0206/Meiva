@@ -47,8 +47,8 @@ Adding a provider means adding a `base/lm/providers/<vendor>/provider.py` and li
 `base/lm/provider_api.py`).
 
 **`max_tokens` + reasoning effort dispatching** — per-model facts (output caps,
-effort vocabularies) live in `base/lm/registry.py` (`ModelSpec`, held by the catalog); the
-per-model effort validation lives in the companion module `base/lm/effort.py`
+effort vocabularies) live in `base/api_contracts/harness/model/model_catalog.py` (`ModelSpec`, held by the catalog); the
+per-model effort validation lives in the companion module `base/api_contracts/harness/model/reasoning_effort.py`
 (its docstring has the detail). In short: the two anthropic-protocol branches
 pin max_tokens explicitly to the model's documented output cap
 (`ModelSpec.max_output_tokens`) and fail fast on unregistered models —
@@ -88,29 +88,29 @@ from base.api_contracts.agent_contract import (
     HarnessAdapterKind,
     harness_adapter_facts,
 )
+from base.api_contracts.harness.model.model_catalog import (
+    attach_modalities_for_model as attach_modalities_for_model,  # re-exported resolution
+)
+from base.api_contracts.harness.model.model_catalog import (
+    media_types_for_model as media_types_for_model,  # re-exported resolution
+)
+from base.api_contracts.harness.model.model_catalog import (
+    resolve_available_model,
+    resolve_setting,
+)
+
+# Reasoning-effort dispatch lives in the companion module base/api_contracts/harness/model/reasoning_effort.py
+# (split for the file-size ceiling); per-model facts and the media-capability
+# resolution live in base/api_contracts/harness/model/model_catalog.py. Both are re-imported here so
+# factory stays the catalog import surface for callers and tests.
+from base.api_contracts.harness.model.reasoning_effort import (
+    validate_effort as validate_effort,
+)  # re-exported (tests import it via factory)
 from base.host.env.agent_slices import ModelOverrides
 from base.lm import provider_api
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
-
-# Reasoning-effort dispatch lives in the companion module base/lm/effort.py
-# (split for the file-size ceiling); per-model facts and the media-capability
-# resolution live in base/lm/registry.py. Both are re-imported here so
-# factory stays the catalog import surface for callers and tests.
-from base.lm.effort import (
-    validate_effort as validate_effort,
-)  # re-exported (tests import it via factory)
 from base.lm.provider_api import ThinkingConfig
-from base.lm.registry import (
-    attach_modalities_for_model as attach_modalities_for_model,  # re-exported resolution
-)
-from base.lm.registry import (
-    media_types_for_model as media_types_for_model,  # re-exported resolution
-)
-from base.lm.registry import (
-    resolve_available_model,
-    resolve_setting,
-)
 
 
 class _LLMFactory(Protocol):

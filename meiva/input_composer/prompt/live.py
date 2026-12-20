@@ -53,7 +53,7 @@ class SectionInputs:
 
 
 def resolved_setting(setting: str, inputs: SectionInputs) -> object:
-    from base.lm.registry import resolve_setting
+    from base.api_contracts.harness.model.model_catalog import resolve_setting
 
     return resolve_setting(
         setting,

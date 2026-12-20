@@ -6,13 +6,13 @@ from typing import Any
 import pytest
 from langchain_anthropic import ChatAnthropic
 
+from base.api_contracts.harness.model.model_catalog import resolve_setting
 from base.host.env.agent_slices import AgentSlices, ModelOverrides
 from base.host.env.tests.configuration import defaults, model_overrides
 from base.lm.attach.context_budget import resolve_context_budget
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.factory import build_chat_model
-from base.lm.registry import resolve_setting
 from base.packages.tests.default_fields import default_field
 
 _MODEL = "deepseek-flash"

@@ -19,10 +19,10 @@ from uuid import UUID
 
 from base.agents.inbox.host_write import NotCurrentHostError, OperationKey
 from base.agents.inbox.sqlite_store import read_inbound_fact
-from base.agents.questions.model import OpenQuestion
 from base.agents.to_user.delivery.inline import visible_inline_content
 from base.agents.to_user.delivery.sqlite_store import append_inline_publication
 from base.api_contracts.ask import AskBatch, AskResult
+from base.api_contracts.harness.values import OpenQuestion
 from base.api_contracts.self_capability import (
     AckInboxQuery,
     AskQuery,

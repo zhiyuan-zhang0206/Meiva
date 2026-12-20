@@ -43,7 +43,7 @@ from services.agent_runner.agent_host.invocation.settlement.projection_store imp
     record_projection_gap,
 )
 
-from .delivery_reads import meiva_evidence
+from ..interactions.usage_ledger import default_price_book, price_meiva_call
 
 type ProfileFor = Callable[[UUID, str], RecordProfile | None]
 type StartupObservations = Callable[
@@ -114,8 +114,7 @@ def _evidence_plan(
     if observation.status is not ProjectedTurnStatus.COMPLETED:
         return TurnEvidencePlan(work_steps=(), has_reply=False, reply_mode="prefix", usage_rows=())
     if profile.harness == "meiva":
-        reply, usage = meiva_evidence(profile, observation, inbox_ids, now, prices)
-        return TurnEvidencePlan((), reply is not None, "naive", usage, reply)
+        return _meiva_evidence_plan(conn, observation, inbox_ids, prices, profile.fallback_model)
     return plan_turn_evidence(
         conn,
         profile,
@@ -124,6 +123,40 @@ def _evidence_plan(
         now=now,
         prices=prices,
     )
+
+
+def _meiva_evidence_plan(
+    conn: Connection,
+    observation: TurnObservation,
+    inbox_ids: tuple[int, ...],
+    prices: PriceBook | None,
+    fallback_model: str | None,
+) -> TurnEvidencePlan:
+    committed = observation.committed
+    if committed is None:
+        raise ValueError("Meiva Harness projection requires committed wire evidence")
+    if any(
+        item.inbox_id is not None and item.inbox_id not in inbox_ids for item in committed.inputs
+    ):
+        raise ValueError("Meiva Harness committed inbox differs from the host delivery")
+    book = default_price_book() if prices is None else prices
+    primary = inbox_ids[0] if inbox_ids else _prior_usage_inbox(conn)
+    usage = tuple(
+        price_meiva_call(
+            call,
+            inbox_id=call.inbox_id or primary,
+            prices=book,
+            fallback_model=fallback_model,
+        )
+        for call in committed.usage
+    )
+    work = tuple(
+        item
+        for item in committed.items
+        if item.kind in ("agent_reasoning", "agent_code", "code_output", "attach")
+        or (item.kind == "agent_chat" and not item.user_facing)
+    )
+    return TurnEvidencePlan(work, committed.reply is not None, "naive", usage, committed.reply)
 
 
 def _observation_gap(observation: TurnObservation, detail: str, now: datetime) -> ProjectionGap:

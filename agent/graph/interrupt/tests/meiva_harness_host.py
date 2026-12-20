@@ -10,7 +10,7 @@ from pathlib import Path
 
 from base.agents.context import MeivaContext, MeivaHarnessHostPrompt
 from base.agents.messages.inbound import ClaimedInbound
-from base.agents.questions.model import OpenQuestion
+from base.api_contracts.harness.values import OpenQuestion
 
 __all__ = ["as_meiva_harness_host"]
 

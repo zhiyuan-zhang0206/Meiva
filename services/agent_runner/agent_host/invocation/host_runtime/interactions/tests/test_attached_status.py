@@ -14,7 +14,10 @@ from pydantic import TypeAdapter
 
 from base.agents.history.live_timeline import LiveTimelinePage
 from base.agents.inbox.host_write import PrincipalNotAuthorizedError
-from base.api_contracts.live_chat import AttachedRunStatus, agent_run_status_from_attached
+from base.api_contracts.harness.values import (
+    AttachedRunStatus,
+    agent_run_status_from_attached,
+)
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local

@@ -11,46 +11,32 @@
 #
 # Each call returns a fresh provider holding the root's captured inputs; construction does no
 # network I/O. Gemini alone uses the model catalog for accounting.
-# `get_descriptor()` exposes dim/fingerprint for storage and health probes without
-# constructing a billing-capable provider or loading a catalog.
+# The shared embedding-space contract supplies dimension and fingerprint independently.
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import datetime
 
 import httpx
 
 from base.lm.catalog import ModelCatalog
+from services.derived.embeddinggemma import client as embeddinggemma
 from services.derived.embeddinggemma.contract import DEFAULT_PORT
 from services.derived.embeddinggemma.placement import client_target
-from services.derived.memory_indexer.embeddings import embeddinggemma, gemini
-from services.derived.memory_indexer.embeddings.base import EmbeddingProvider
+from services.derived.embeddinggemma.vectors import EmbeddingProvider
+from services.derived.memory_indexer.embeddings import gemini
 
-
-@dataclass(frozen=True)
-class EmbeddingDescriptor:
-    """The provider's vector space, available without a runtime catalog."""
-
-    name: str
-    dim: int
-    fingerprint: str
-
-
-_ProviderEntry = tuple[
-    Callable[
-        [
-            ModelCatalog,
-            float,
-            str | None,
-            httpx.AsyncBaseTransport | None,
-            embeddinggemma.EmbeddingGemmaConfig | None,
-            Callable[[], datetime],
-        ],
-        EmbeddingProvider,
+type _ProviderEntry = Callable[
+    [
+        ModelCatalog,
+        float,
+        str | None,
+        httpx.AsyncBaseTransport | None,
+        embeddinggemma.EmbeddingGemmaConfig | None,
+        Callable[[], datetime],
     ],
-    Callable[[str | None], EmbeddingDescriptor],
+    EmbeddingProvider,
 ]
 
 
@@ -65,29 +51,15 @@ def _require_gemma(
 PROVIDERS: dict[str, _ProviderEntry] = {
     gemini.GeminiEmbeddingProvider.name: (
         lambda catalog, timeout_s, api_key, transport, _config, now: gemini.GeminiEmbeddingProvider(
-            catalog,
-            timeout_s=timeout_s,
-            api_key=api_key,
-            transport=transport,
-            now=now,
-        ),
-        lambda _revision: EmbeddingDescriptor(
-            gemini.GeminiEmbeddingProvider.name,
-            gemini.GeminiEmbeddingProvider.dim,
-            gemini.GeminiEmbeddingProvider.fingerprint,
-        ),
+            catalog, timeout_s=timeout_s, api_key=api_key, transport=transport, now=now
+        )
     ),
     embeddinggemma.NAME: (
         lambda _catalog, timeout_s, _api_key, transport, config, _now: (
             embeddinggemma.EmbeddingGemmaProvider(
                 _require_gemma(config), timeout_s=timeout_s, transport=transport
             )
-        ),
-        lambda revision: EmbeddingDescriptor(
-            embeddinggemma.NAME,
-            embeddinggemma.DIM,
-            embeddinggemma.fingerprint_for_revision(revision),
-        ),
+        )
     ),
 }
 
@@ -113,7 +85,7 @@ def get_provider(
     embeddinggemma_config: embeddinggemma.EmbeddingGemmaConfig | None = None,
     now: Callable[[], datetime],
 ) -> EmbeddingProvider:
-    ctor, _ = _provider_entry(name)
+    ctor = _provider_entry(name)
     return ctor(
         catalog,
         timeout_s,
@@ -122,12 +94,6 @@ def get_provider(
         embeddinggemma_config,
         now,
     )
-
-
-def get_descriptor(name: str, *, revision: str | None = None) -> EmbeddingDescriptor:
-    """Read the configured provider's metadata without constructing a provider."""
-    _, descriptor = _provider_entry(name)
-    return descriptor(revision)
 
 
 def embeddinggemma_config(

@@ -11,7 +11,8 @@ if TYPE_CHECKING:
     from langchain_core.language_models.chat_models import BaseChatModel
 from loguru import logger
 
-from base.lm.effort import validate_effort
+from base.api_contracts.harness.model.model_catalog import ModelSpec, ModelTuning
+from base.api_contracts.harness.model.reasoning_effort import validate_effort
 from base.lm.provider_api import (
     BuildContext,
     PricePeriod,
@@ -20,7 +21,6 @@ from base.lm.provider_api import (
     ProviderBinding,
     ProviderContribution,
 )
-from base.lm.registry import ModelSpec, ModelTuning
 
 _GLM_EFFORT_LEVELS = ("low", "high", "max")
 

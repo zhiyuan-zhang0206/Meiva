@@ -439,3 +439,10 @@ class RuntimeEventV2(BaseModel):
         } and (self.body is None or self.body.type != self.kind.value):
             raise ValueError("This event kind requires a structured body")
         return self
+
+
+class BodyIdentity(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    seq: ConfirmedSeq
+    source_key: SourceKey

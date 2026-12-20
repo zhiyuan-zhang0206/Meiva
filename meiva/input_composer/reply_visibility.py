@@ -7,12 +7,13 @@ from datetime import datetime
 
 from langchain_core.messages import AIMessage, HumanMessage
 
-from base.agents.messages.kwargs import NoteTag, read_meiva_kwargs
+from base.agents.messages.kwargs import read_meiva_kwargs
 from base.agents.messages.reply_intent import (
     REPLY_VISIBILITY_CORRECTION,
-    parse_reply_visibility,
+    invalid_reply_text,
 )
 from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.api_contracts.harness.values import NoteTag
 from base.host.boundary.json_values import is_object_dict
 from base.lm.content import message_content
 from base.lm.reasoning import to_canonical_reasoning
@@ -36,10 +37,6 @@ def has_invalid_reply_visibility(message: AIMessage) -> bool:
         and invalid_reply_text(text)
         for block in content
     )
-
-
-def invalid_reply_text(text: str) -> bool:
-    return bool(text.strip()) and parse_reply_visibility(text) is None
 
 
 def reply_visibility_note(now: datetime, *, inputs: TimestampPolicy) -> HumanMessage:

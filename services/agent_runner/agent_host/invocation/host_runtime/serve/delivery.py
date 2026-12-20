@@ -11,11 +11,11 @@ from sqlite3 import Connection
 from uuid import UUID
 
 from base.agents.context import HostedContext
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import InboundRequest
 from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_facts
 from base.agents.to_user.delivery.sqlite_store import append_inline_publication
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.harness.values import TimelineItem
 from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.live_chat import ConversationDraft
 from base.clock import Clock

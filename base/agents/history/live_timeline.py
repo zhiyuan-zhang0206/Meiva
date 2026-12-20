@@ -16,12 +16,11 @@ from base.agents.history.live_cursor import (
     MAX_TIMELINE_CURSOR_LENGTH,
     LiveCursor,
 )
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.messages.quote import HostChatQuote
-from base.agents.upload_delivery.host_attachments import AttachmentInfo
+from base.api_contracts.harness.values import AttachedRunStatus, AttachmentInfo, TimelineItem
 from base.api_contracts.idempotency import BROWSER_SEND_ID_PATTERN
 from base.api_contracts.inbox_delivery import StrictInboxDelivery
-from base.api_contracts.live_chat import AttachedRunStatus, LiveTurnID
+from base.api_contracts.live_chat import LiveTurnID
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
 
 UtcInstant = Annotated[

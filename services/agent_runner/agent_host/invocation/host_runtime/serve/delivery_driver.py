@@ -36,6 +36,7 @@ from services.agent_runner.agent_host.invocation.projected_turn import (
     ProjectionGap,
     RecordScan,
     TurnObservation,
+    observe_meiva_turn,
     projection_gap,
 )
 from services.agent_runner.agent_host.invocation.settlement.delivery_store import (
@@ -230,6 +231,11 @@ class HostDrivers:
     async def _scan_and_commit(
         self, agent: UUID, session: HarnessSession, *, writer_alive: bool, terminal: Terminal | None
     ) -> tuple[str | None, RecordScan, ObservationCommit]:
+        event = None if terminal is None else terminal.event
+        if isinstance(event, TurnCompleted) and event.committed is not None:
+            observation = observe_meiva_turn(event.committed)
+            scan = RecordScan((observation,))
+            return event.committed.ref.session_id, scan, await self._commit(agent, scan)
         session_id, scan = await self._scan(agent, session, writer_alive=writer_alive)
         scan = _live_origin(scan, terminal)
         return session_id, scan, await self._commit(agent, scan)

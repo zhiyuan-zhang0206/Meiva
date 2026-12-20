@@ -19,8 +19,9 @@ from agent.state import AgentState
 from agent.tests.claim.claim_status_support import compact_tail
 from agent.tests.scripted_model import ScriptedChatModel
 from base.agents.messages.inbound import ClaimedInbound
-from base.agents.messages.kwargs import NoteTag, read_meiva_kwargs
+from base.agents.messages.kwargs import read_meiva_kwargs
 from base.agents.tests.langgraph_views import command_update, update_messages
+from base.api_contracts.harness.values import NoteTag
 
 _TID = 7
 

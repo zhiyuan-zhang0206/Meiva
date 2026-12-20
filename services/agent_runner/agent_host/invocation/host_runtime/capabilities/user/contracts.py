@@ -25,13 +25,13 @@ from base.agents.upload_delivery.host_attachments import (
 )
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import AnswerQuestions
+from base.api_contracts.harness.model.reasoning_effort import EFFORT_VOCAB
 from base.api_contracts.inbox_delivery import StrictInboxDelivery
 from base.api_contracts.live_chat import LiveTurnID
 from base.api_contracts.runtime_event import Seq
 from base.api_contracts.web.receipts import Receipt, SendReceipt
 from base.api_contracts.web.statistics import StatsWindowHours
 from base.api_contracts.web.submissions import LabelText
-from base.lm.effort import EFFORT_VOCAB
 
 from ...config import InboxID, StrictJSON
 from ...peer.user_attachments import AttachmentSend

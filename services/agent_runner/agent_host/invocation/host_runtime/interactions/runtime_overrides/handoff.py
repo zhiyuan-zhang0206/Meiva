@@ -9,7 +9,6 @@ from sqlite3 import Connection
 from typing import TypedDict
 from uuid import UUID
 
-from langchain_core.messages import HumanMessage
 from pydantic import TypeAdapter
 
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
@@ -18,6 +17,7 @@ from base.agents.messages.envelope import sender_class
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.to_user.steps.host_store import read_agent_steps
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.harness.jsonl import OpeningNote
 from base.host.boundary.untyped import object_of
 from base.lm.system_note import wrap_system_note
 from meiva.input_composer.handoff import (
@@ -49,7 +49,7 @@ _SCAN_ROWS = 32
 
 
 class _HandoffPayload(TypedDict):
-    notes: tuple[HumanMessage, ...]
+    notes: tuple[OpeningNote, ...]
 
 
 _PAYLOAD = TypeAdapter(_HandoffPayload)
@@ -163,7 +163,7 @@ async def prepare_handoff(
     )
 
 
-def compose_handoff(request: HarnessTurn) -> tuple[HumanMessage, ...]:
+def compose_handoff(request: HarnessTurn) -> tuple[OpeningNote, ...]:
     fact = request.handoff
     if fact is None or fact.payload_json is None:
         return ()

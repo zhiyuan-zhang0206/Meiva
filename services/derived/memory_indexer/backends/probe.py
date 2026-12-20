@@ -27,7 +27,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from services.derived.memory_indexer.backends.base import EMBEDDING_SPACE_HEADER, INDEX_API_PREFIX
+from base.api_contracts.memory_search import EMBEDDING_SPACE_HEADER, INDEX_API_PREFIX
 
 _PROBE_TIMEOUT_S = 3.0
 

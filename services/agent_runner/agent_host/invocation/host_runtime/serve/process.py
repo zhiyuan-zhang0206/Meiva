@@ -201,8 +201,12 @@ async def _provision_harnesses(
         clock=process.clock.now,
         on_persist_balance=balances.persist_balance,
         prepare_home=skills.prepare,
-        input_settings=await asyncio.to_thread(
-            InputSettings.load, process.homes.meiva_home, process.credentials
+        input_settings=InputSettings(
+            process.schedules.interpreter,
+            process.schedules.environ,
+            home,
+            None if config.credentials_file is None else home / config.credentials_file,
+            None if config.credentials_file is None else process.euid,
         ),
     )
     harness_configs: dict[UUID, HostHarnessConfig] = {}
@@ -312,7 +316,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
     )
     attached_status = _attached_run_status(process, writes)
     attached_inbox = AttachedInbox(writes, attached, mcp_hub, attached_status)
-    runtime = RuntimeStore(writes, config, meiva_database=process.meiva_database)
+    runtime = RuntimeStore(writes, config)
     resume_config = await asyncio.to_thread(runtime.load)
     balances = await asyncio.to_thread(
         prepare_host_balances,

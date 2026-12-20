@@ -19,10 +19,10 @@ from base.agents.to_user.models import (
 )
 from base.agents.upload_delivery.host_attachments import (
     AttachmentDiscarded,
-    AttachmentInfo,
     AttachmentStaged,
     AttachmentWindow,
 )
+from base.api_contracts.harness.values import AttachmentInfo, QuestionType, TextQuestion
 from base.api_contracts.live_chat import (
     AgentRoster,
     ChatViewState,
@@ -32,7 +32,6 @@ from base.api_contracts.live_chat import (
     LiveOperations,
     LiveRosterAgent,
 )
-from base.api_contracts.question import QuestionType, TextQuestion
 from base.api_contracts.status import LiveHostUsage, LiveSubscriptionBalances, NodeStatusSnapshot
 from base.api_contracts.web.commands import CommandItem, CommandsResponse
 from base.api_contracts.web.receipts import (

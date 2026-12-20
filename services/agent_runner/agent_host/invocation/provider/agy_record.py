@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from base.agents.history.timeline_item import TimelineItem
+from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness import TurnOrigin
 from base.lm.harness.antigravity import sealed_command_completions
 from base.lm.harness.antigravity.transcript import AgyLedgerTurn, agy_ledger

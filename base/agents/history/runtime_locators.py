@@ -13,9 +13,8 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_valida
 from base.api_contracts.runtime_event import (
     MAX_SEQ,
     AgentId,
-    ConfirmedSeq,
+    BodyIdentity,
     Epoch,
-    SourceKey,
     require_integer_version,
 )
 
@@ -41,13 +40,6 @@ def source_key(agent_id: int, source: str, entity: str, variant: str) -> str:
 
 def anchor_digest(row: Mapping[str, object]) -> str:
     return sha256(b"meiva.runtime-event.anchor.v1\0" + _canonical(dict(row))).hexdigest()
-
-
-class BodyIdentity(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    seq: ConfirmedSeq
-    source_key: SourceKey
 
 
 class RecordBodyLocator(BodyIdentity):

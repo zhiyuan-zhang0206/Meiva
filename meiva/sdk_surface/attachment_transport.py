@@ -13,10 +13,10 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from base.agents.incarnation.host_sdk import HostSDKClient, HostSDKError, host_sdk_client
+from base.api_contracts.harness.jsonl import ModelFacts
 from base.api_contracts.inbox_delivery import InboxDelivery
 from base.host.boundary.json_values import is_object_dict
 from base.host.env.agent_env import host_schedule_sdk_socket_from
-from base.lm.catalog import ModelCatalog
 from base.paths.expand import expand_home
 from meiva.sdk_surface import process_context
 from meiva.sdk_surface.pure.media.attach.attach_model import running_model
@@ -59,7 +59,7 @@ def plan_media(
     label: str | None,
     base: Path,
     user_home: Path,
-    catalog: ModelCatalog,
+    catalog: ModelFacts,
     model: str,
     in_turn: bool,
 ) -> tuple[str, str | None]:

@@ -18,10 +18,10 @@ from agent.graph.llm_stream.deadlines import (
 )
 from agent.llm import execute_code
 from agent.llm.errors import LLMStreamStallTimeoutError
+from base.api_contracts.harness.model.model_catalog import resolve_setting
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.errors import normalize_provider_transport_error
-from base.lm.registry import resolve_setting
 
 __all__ = [
     "consume_stream_with_stall_timeout",

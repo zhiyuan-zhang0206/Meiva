@@ -9,6 +9,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, UsageMetadata
 from langchain_openai import ChatOpenAI
 
+from base.api_contracts.harness.model.model_catalog import ModelSpec, validate_models
 from base.host.env.tests.configuration import model_overrides
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
@@ -16,7 +17,6 @@ from base.lm.compat.anthropic_thinking import ThinkingTokensChatAnthropic
 from base.lm.factory import build_chat_model
 from base.lm.pricing import Rates, rates_at, tally_tokens
 from base.lm.reasoning import extract_reasoning_tokens
-from base.lm.registry import ModelSpec, validate_models
 from base.lm.usage import log_usage_from_message, usage_model
 
 

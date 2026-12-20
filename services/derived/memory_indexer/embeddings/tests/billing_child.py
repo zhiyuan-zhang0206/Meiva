@@ -18,7 +18,7 @@ from base.lm.pricing import PriceBook, quote
 from base.lm.providers.registry import build_model_catalog
 from base.log import logger
 from base.paths import meiva_home
-from services.derived.memory_indexer.embeddings.base import EmbeddingAPIError
+from services.derived.embeddinggemma.vectors import EmbeddingAPIError
 from services.derived.memory_indexer.embeddings.gemini import (
     DIM,
     MODEL_ID,

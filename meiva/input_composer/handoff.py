@@ -2,17 +2,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from langchain_core.messages import HumanMessage
-
-from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.agents.questions.model import OpenQuestion
 from base.agents.questions.render import reinjection_text
 from base.agents.to_user.steps.model import AgentSteps
 from base.agents.to_user.steps.render import steps_context_text
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.harness.jsonl import OpeningNote
+from base.api_contracts.harness.values import NoteTag, OpenQuestion
 
-from .message import system_note_message
+from .note import render_note
 
 RECENT_EXCHANGES = 3
 _EXCERPT_CHARS = 600
@@ -54,11 +52,11 @@ def _exchange_text(exchange: HumanExchange) -> str:
 
 def handoff_notes(
     facts: HandoffFacts, *, now: datetime, inputs: TimestampPolicy
-) -> tuple[HumanMessage, ...]:
-    notes: list[HumanMessage] = []
+) -> tuple[OpeningNote, ...]:
+    notes: list[OpeningNote] = []
     if facts.letter is not None:
         notes.append(
-            system_note_message(
+            render_note(
                 content=facts.letter,
                 heading="Predecessor letter delivered by MMH",
                 tag=NoteTag.HARNESS_SWITCH,
@@ -76,7 +74,7 @@ def handoff_notes(
         _exchange_text(exchange) for exchange in facts.exchanges[-RECENT_EXCHANGES:]
     )
     notes.append(
-        system_note_message(
+        render_note(
             content=(
                 f"Previous harness: {facts.before.value}. Current harness: {facts.after.value}.\n"
                 f"Why the previous stretch ended: {facts.reason}\n\n"

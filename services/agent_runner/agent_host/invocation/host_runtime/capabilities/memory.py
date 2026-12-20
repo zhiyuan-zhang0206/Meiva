@@ -17,17 +17,20 @@ from pathlib import Path, PurePosixPath
 import httpx
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
-from base.api_contracts.memory_search import clean_memory_path
+from base.api_contracts.memory_search import (
+    EMBEDDING_SPACE_HEADER,
+    INDEX_API_PREFIX,
+    clean_memory_path,
+)
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.env.port_table import DEFAULT_MEMORY_SEARCH_URI
 from base.packages.docs.notes import parse_note
-from services.derived.memory_indexer.backends.base import EMBEDDING_SPACE_HEADER, INDEX_API_PREFIX
-from services.derived.memory_indexer.chunking import chunk_text
-from services.derived.memory_indexer.embeddings.base import EmbeddingAPIError
-from services.derived.memory_indexer.embeddings.embeddinggemma import (
+from services.derived.embeddinggemma.client import (
     EmbeddingGemmaConfig,
     EmbeddingGemmaProvider,
 )
+from services.derived.embeddinggemma.vectors import EmbeddingAPIError
+from services.derived.memory_chunking import chunk_text
 
 _log = logging.getLogger(__name__)
 _RAW_JSON = TypeAdapter(object)

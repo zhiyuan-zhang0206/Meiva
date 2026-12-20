@@ -5,8 +5,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from services.derived.embeddinggemma.client import EmbeddingGemmaConfig
 from services.derived.memory_indexer.backends.base import BATCH_COMMIT_TIMEOUT_S
-from services.derived.memory_indexer.embeddings.embeddinggemma import EmbeddingGemmaConfig
 from services.derived.memory_indexer.patrol_plan import liveness_ceiling_s
 
 
