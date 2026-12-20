@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from base.lm.harness.codex import CodexConfig, CodexWorkspacePolicy
+from base.lm.harness.codex import CodexConfig
 from base.lm.harness.codex.requests import (
     CLIENT_NAME,
     CLIENT_VERSION,
@@ -51,109 +51,35 @@ def test_a_recorded_thread_resumes_with_the_selected_model() -> None:
     )
 
 
-def test_managed_workspace_uses_the_named_profile_for_fresh_and_cold_threads() -> None:
-    for previous, expected in ((None, "thread/start"), ("old-thread", "thread/resume")):
-        method, parameters = open_thread_request(
-            previous,
-            CodexConfig(
-                cwd=Path("/workspace"),
-                model="gpt-5.4",
-                sandbox="workspace-write",
-                approval_decision="decline",
-                workspace_policy=CodexWorkspacePolicy(Path("/workspace")),
-                developer_instructions="Public reply marker fixture",
-            ),
-        )
-        assert method == expected
-        assert parameters["permissions"] == "meiva-managed-workspace"
-        assert parameters["runtimeWorkspaceRoots"] == ["/workspace"]
-        assert parameters["developerInstructions"] == "Public reply marker fixture"
-        assert parameters.get("threadId") == previous
-        assert "sandbox" not in parameters and "config" not in parameters
-
-
-@pytest.mark.parametrize("resume", [None, "0190a000-0000-7ae5-874e-57999af9eaa6"])
-def test_managed_full_access_pins_a_separate_profile(resume: str | None) -> None:
-    workspace = Path("/workspace")
-    policy = CodexWorkspacePolicy(workspace, full_access=True)
-    config = CodexConfig(cwd=workspace, workspace_policy=policy)
-    options = config.command()
-    assert 'default_permissions="meiva-managed-full-access"' in options
-    assert 'web_search="live"' in options
-    assert 'shell_environment_policy.inherit="none"' in options
-    assert (
-        'permissions.meiva-managed-full-access={filesystem={":root"="write"},network={enabled=true}}'
-        in options
+@pytest.mark.parametrize("resume", [None, "old-thread"])
+def test_full_access_threads_use_standard_execution_settings(resume: str | None) -> None:
+    config = CodexConfig(
+        cwd=Path("/workspace"),
+        developer_instructions="Public reply marker fixture",
     )
     method, params = open_thread_request(resume, config)
     assert method == ("thread/start" if resume is None else "thread/resume")
-    assert params["permissions"] == policy.profile
-    assert params["approvalPolicy"] == "never"
-    assert "sandbox" not in params
-    assert params.get("threadId") == resume
-
-
-def test_managed_full_access_requires_the_matching_launch_policy() -> None:
-    workspace = Path("/workspace")
-    policy = CodexWorkspacePolicy(workspace, full_access=True)
-    with pytest.raises(ValueError, match="explicit managed launch policy"):
-        _ = CodexConfig(
-            cwd=workspace,
-            sandbox="workspace-write",
-            approval_decision="decline",
-            workspace_policy=policy,
-        )
-
-
-def test_managed_full_access_rejects_restricted_or_unmanaged_effective_settings() -> None:
-    policy = CodexWorkspacePolicy(Path("/workspace"), full_access=True)
-    config = {
-        "default_permissions": policy.profile,
-        "approval_policy": "never",
-        "web_search": "live",
-        "permissions": {
-            policy.profile: {"filesystem": {":root": "write"}, "network": {"enabled": True}},
-        },
-        "shell_environment_policy": {"inherit": "none"},
-        "features": {"plugins": False},
-        "mcp_servers": {"unmanaged": {"enabled": False}},
-        "projects": {"/workspace": {"trust_level": "untrusted"}},
-    }
-    for shell_set in (
-        {},
-        {
-            "CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING": "1",
-            "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1",
-            "MAX_THINKING_TOKENS": "1024",
-        },
-    ):
-        shell = {"inherit": "none", "set": shell_set}
-        policy.verify_configuration({"config": config | {"shell_environment_policy": shell}})
-    for changed in (
-        {"features": {"plugins": True}},
-        {"web_search": "disabled"},
-        {
-            "permissions": {
-                policy.profile: {"filesystem": {":root": "write"}, "network": {"enabled": False}},
-            }
-        },
-        {"mcp_servers": {"unmanaged": {"enabled": True}}},
-    ):
-        with pytest.raises(ValueError):
-            policy.verify_configuration({"config": config | changed})
-    opened = {
-        "activePermissionProfile": {"id": policy.profile, "extends": None},
-        "thread": {"id": "0190a000-0000-7ae5-874e-57999af9eaa6", "cwd": "/workspace"},
+    expected = {
         "cwd": "/workspace",
-        "runtimeWorkspaceRoots": ["/workspace"],
-        "sandbox": {"type": "dangerFullAccess"},
         "approvalPolicy": "never",
+        "sandbox": "danger-full-access",
+        "config": {"shell_environment_policy": {"inherit": "all"}},
+        "developerInstructions": "Public reply marker fixture",
     }
-    policy.verify_thread(opened, resume=None, model=None)
-    with pytest.raises(ValueError):
-        policy.verify_thread(
-            opened | {"sandbox": {"type": "workspaceWrite"}}, resume=None, model=None
-        )
+    if resume is not None:
+        expected["threadId"] = resume
+    assert params == expected
+
+
+@pytest.mark.parametrize(
+    ("sandbox", "approval_policy"),
+    [("workspace-write", "never"), ("danger-full-access", "on-request")],
+)
+def test_bypass_requires_both_full_access_and_no_approvals(
+    sandbox: str, approval_policy: str
+) -> None:
+    config = CodexConfig(cwd=Path("/workspace"), sandbox=sandbox, approval_policy=approval_policy)
+    assert config.command() == ("codex", "app-server", "--listen", "stdio://")
 
 
 def test_a_fresh_thread_carries_the_callers_policy_and_inherits_the_environment() -> None:

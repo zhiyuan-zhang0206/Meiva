@@ -160,7 +160,6 @@ def _managed_entry(
         reasoning_effort=(
             profile.reasoning_effort if reasoning_effort is None else reasoning_effort
         ),
-        codex_workspace_tools=profile.codex_workspace_tools,
         host_node=node,
         managed_birth=facts,
     )
@@ -226,11 +225,7 @@ def _managed_child_can_start(
     profile = profiles.get(entry.harness)
     if profile is None:
         raise PeerContractError("Managed child harness is not configured on this node")
-    if (
-        not entry.activate
-        or entry.host_node != config.node
-        or entry.codex_workspace_tools != profile.codex_workspace_tools
-    ):
+    if not entry.activate or entry.host_node != config.node:
         raise PeerContractError("Managed birth differs from its configured profile")
     try:
         _ = _canonical_workspace(entry.workspace, root=profile.workspace_root)

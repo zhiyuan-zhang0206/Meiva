@@ -1,10 +1,10 @@
 exports = ["session.py", "tests", "transcript"]
 
 [uses]
-"__init__.py" = ["config.py", "frames.py", "workspace_policy.py"]
+"__init__.py" = ["config.py", "frames.py"]
 "admission.py" = ["frames.py"]
 "commands.py" = ["frames.py"]
-"config.py" = ["workspace_policy.py"]
+"config.py" = []
 "frames.py" = []
 "mapping.py" = []
 "operations.py" = ["frames.py", "mapping.py"]
@@ -15,7 +15,6 @@ exports = ["session.py", "tests", "transcript"]
 "tests" = ["__init__.py", "frames.py", "mapping.py", "requests.py", "session.py", "transport.py", "turns.py"]
 "transport.py" = ["config.py", "frames.py"]
 "turns.py" = ["frames.py", "mapping.py"]
-"workspace_policy.py" = []
 
 [purity]
 "." = "strict"
@@ -32,4 +31,3 @@ exports = ["session.py", "tests", "transcript"]
 "session.py" = { mode = "off", why = "the shell that runs one turn against the app-server: it starts the transport, awaits the requests it sends, keeps the one event stream and reaps the process tree on close; what to send and what an approval is answered with are decided in requests.py, what an inbound notification is and what a settled turn is in turns.py, and the per-turn state it applies is turns.TurnRecord" }
 "transport.py" = { mode = "off", why = "the shell that owns the app-server child: it spawns the process, writes lines to its stdin, reads its stdout and correlates replies with the requests that are waiting; the JSON-RPC frames, the classification of one stdin line and the reply-to-result rule are decided in frames.py" }
 "turns.py" = "strict"
-"workspace_policy.py" = "strict"

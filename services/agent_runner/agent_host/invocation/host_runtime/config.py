@@ -106,16 +106,12 @@ class ChatBirthConfig(StrictJSON):
     model: Annotated[str, Field(min_length=1)] | None = None
     reasoning_effort: str | None = None
 
-    codex_workspace_tools: bool = False
-
     @model_validator(mode="after")
-    def validate_workspace_tools(self) -> Self:
+    def validate_reasoning_effort(self) -> Self:
         if self.reasoning_effort is not None and self.reasoning_effort not in EFFORT_VOCAB:
             raise ValueError("Unknown child harness reasoning effort")
         if self.reasoning_effort == "ultra" and self.harness is not Harness.CODEX:
             raise ValueError("Ultra reasoning effort requires Codex")
-        if self.codex_workspace_tools and self.harness is not Harness.CODEX:
-            raise ValueError("Managed Codex workspace tools require a Codex birth profile")
         return self
 
 
@@ -134,7 +130,6 @@ class AgentConfig(_ConfiguredRoute):
     model: Annotated[str, Field(min_length=1)] | None = None
     reasoning_effort: str | None = None
     external_handoff: ExternalHarnessHandoff | None = None
-    codex_workspace_tools: bool = False
     directory_facts: DirectoryFacts | None = None
     managed_birth: ManagedBirthFacts | None = None
 
@@ -178,12 +173,6 @@ class AgentConfig(_ConfiguredRoute):
             raise ValueError(
                 "An external handoff requires two different harnesses on the active placement"
             )
-        return self
-
-    @model_validator(mode="after")
-    def validate_managed_tools(self) -> Self:
-        if self.codex_workspace_tools and (not self.activate or self.harness is not Harness.CODEX):
-            raise ValueError("Managed workspace tools require an active Codex agent")
         return self
 
     @model_validator(mode="after")
@@ -384,8 +373,6 @@ class HostConfig(NodeConfig):
                 and self.executable_for(agent.harness) is None
             ):
                 raise ValueError(f"{agent.harness.value} requires an executable")
-        if not self.enable_sdk and any(agent.codex_workspace_tools for agent in self.agents):
-            raise ValueError("Managed Codex workspace tools require the host SDK")
         return self
 
     def _validate_claude_balance_source(self) -> None:

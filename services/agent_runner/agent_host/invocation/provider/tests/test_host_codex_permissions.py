@@ -1,7 +1,6 @@
 import asyncio
 import json
 import sys
-import tomllib
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Protocol, cast
@@ -36,9 +35,7 @@ def executable(tmp_path: Path) -> Path:
 
 
 @pytest.mark.parametrize("full_access", [False, True])
-def test_ordinary_codex_keeps_the_legacy_thread_profile(
-    executable: Path, full_access: bool
-) -> None:
+def test_host_codex_bypass_requires_full_access_opt_in(executable: Path, full_access: bool) -> None:
     root = executable.parent
     config = open_host_codex_session(
         HostHarnessConfig(
@@ -53,20 +50,36 @@ def test_ordinary_codex_keeps_the_legacy_thread_profile(
         live_reply=False,
     ).config
 
-    assert config.workspace_policy is None
-    assert (config.sandbox, config.approval_policy, config.approval_decision) == (
-        "danger-full-access",
-        "never",
-        "accept",
+    assert config.approval_policy == "never"
+    assert (config.sandbox, config.approval_decision) == (
+        ("danger-full-access", "accept") if full_access else ("workspace-write", "decline")
     )
-    search_override = ("-c", 'web_search="live"') if full_access else ()
+    bypass = ("--dangerously-bypass-approvals-and-sandbox",) if full_access else ()
+    overrides = (
+        (
+            "-c",
+            'approval_policy="never"',
+            "-c",
+            'sandbox_mode="danger-full-access"',
+            "-c",
+            'web_search="live"',
+        )
+        if full_access
+        else ()
+    )
     assert config.command() == (
         str(executable),
+        *bypass,
         "app-server",
         "--listen",
         "stdio://",
-        *search_override,
+        *overrides,
     )
+    for arg in config.session_command():
+        assert all(
+            marker not in arg
+            for marker in ("default_permissions", "permissions.", "meiva-managed-")
+        )
 
 
 def test_codex_session_runs_on_the_default_home_and_no_credential(
@@ -111,14 +124,12 @@ def test_codex_session_runs_on_the_default_home_and_no_credential(
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in child
 
 
-@pytest.mark.parametrize("full_access", [False, True])
-def test_managed_codex_keeps_the_turn_bound_sdk(executable: Path, full_access: bool) -> None:
+def test_codex_inherits_the_turn_bound_sdk_environment(executable: Path) -> None:
     root = executable.parent
-    _ = (root / "config.toml").write_text('[mcp_servers.external]\ncommand="external"\n')
     tools = HostToolLaunch(
         root / "sdk.sock", Path(sys.executable), lambda _: nullcontext(), may_send=False
     )
-    config = open_host_codex_session(
+    session = open_host_codex_session(
         HostHarnessConfig(
             Harness.CODEX,
             root,
@@ -127,36 +138,19 @@ def test_managed_codex_keeps_the_turn_bound_sdk(executable: Path, full_access: b
             root,
             tools=tools,
             meiva_home=root / "meiva-home",
-            codex_workspace_tools=True,
-            harness_skip_permissions=full_access,
+            harness_skip_permissions=True,
         ),
         system_clock(),
         live_reply=False,
-    ).config
+    )
 
-    policy = config.workspace_policy
-    assert policy is not None and policy.full_access is full_access
-    assert policy.disabled_mcp == ("external",)
-    assert policy.codeact is not None
-    env = policy.codeact.environment
+    env = cast(_TransportWithEnviron, session._transport)._environ
     assert Path(env["MEIVA_PYTHON"]).is_file()
     assert env["MEIVA_PYTHON_EXECUTABLE"] == sys.executable
     assert env["MEIVA_HOST_SDK_SOCKET"] == str(tools.socket_path)
-    command = config.command()
-    assert 'mcp_servers={"external"={enabled=false}}' in command
-    assert f'shell_environment_policy.set.MEIVA_HOST_SDK_SOCKET="{tools.socket_path}"' in command
-    settings: dict[str, object] = tomllib.loads("\n".join(policy.overrides()[1::2]))
-    policy.verify_configuration({"config": settings})
-    active_servers: dict[str, dict[str, object]] = {"meiva_host": {}}
-    with pytest.raises(ValueError, match="unexpected active MCP server"):
-        policy.verify_configuration({"config": settings | {"mcp_servers": active_servers}})
-    assert config.developer_instructions is not None
-    assert "meiva.self.AGENT_ID" in config.developer_instructions
-    assert "meiva.agents.send_message" not in config.developer_instructions
-    assert config.approval_policy == "never"
-    assert (config.sandbox, config.approval_decision) == (
-        ("danger-full-access", "accept") if full_access else ("workspace-write", "decline")
-    )
+    assert session.config.developer_instructions is not None
+    assert "meiva.self.AGENT_ID" in session.config.developer_instructions
+    assert "meiva.agents.send_message" not in session.config.developer_instructions
 
 
 _NODE_CODEACT = """

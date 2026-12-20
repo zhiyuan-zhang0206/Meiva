@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import tomllib
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -10,8 +9,6 @@ from uuid import UUID
 
 from base.agents.to_user.steps.render import USER_MESSAGE_STEPS_REMINDER
 from base.api_contracts.agent_contract import Harness
-from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.untyped import object_of
 from base.host.credentials import CREDENTIAL_NAMES
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.host.env.process_lifecycle import ProcessKind
@@ -32,7 +29,7 @@ from base.lm.harness.antigravity import AgySession, AntigravityConfig, resolve_a
 from base.lm.harness.base_session import SessionBinding, SessionClock
 from base.lm.harness.claude import BridgeConfig
 from base.lm.harness.claude.session import ClaudeSession
-from base.lm.harness.codex import CodexCodeAct, CodexConfig, CodexWorkspacePolicy
+from base.lm.harness.codex import CodexConfig
 from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.delivery import InputPreparation
 from base.lm.harness.session import BackgroundItem, ResumeIdentityMismatchError
@@ -78,7 +75,6 @@ class HostHarnessConfig:
     model: str | None = None
     reasoning_effort: str | None = None
     tools: HostToolLaunch | None = None
-    codex_workspace_tools: bool = False
     observe_claude_rate_limit: ClaudeRateLimitObserver | None = None
     harness_skip_permissions: bool = False
     external_handoff: ExternalHarnessHandoff | None = None
@@ -104,8 +100,6 @@ class HostHarnessConfig:
     def __post_init__(self) -> None:
         if not isinstance(self.harness, Harness) or self.harness is Harness.MEIVA:
             raise ValueError("A host harness must be an external harness")
-        if self.codex_workspace_tools and self.harness is not Harness.CODEX:
-            raise ValueError("Managed Codex workspace tools require Codex")
         if self.observe_claude_rate_limit is not None and self.harness is not Harness.CLAUDE_CODE:
             raise ValueError("Claude rate limit observation requires Claude Code")
         for path in (self.workspace, self.executable, self.provider_home):
@@ -250,73 +244,14 @@ def open_host_codex_session(
         binary=str(config.executable),
         model=config.model,
         reasoning_effort=config.reasoning_effort,
+        sandbox="danger-full-access" if full_access else "workspace-write",
+        approval_policy="never",
+        approval_decision="accept" if full_access else "decline",
+        extra_args=("-c", 'web_search="live"') if full_access else (),
     )
-    if config.codex_workspace_tools:
-        policy = CodexWorkspacePolicy(
-            config.workspace,
-            _codex_mcp_servers(config.provider_home),
-            codeact=_codex_codeact(config.tools),
-            full_access=full_access,
-        )
-        settings = replace(
-            settings,
-            sandbox=policy.sandbox,
-            approval_policy="never",
-            approval_decision="accept" if full_access else "decline",
-            workspace_policy=policy,
-        )
-    elif full_access:
-        settings = replace(
-            settings,
-            sandbox="danger-full-access",
-            approval_policy="never",
-            approval_decision="accept",
-            extra_args=("-c", 'web_search="live"'),
-        )
     return CodexSession(
         settings, environ=_closed_environment(config), binding=SessionBinding(), clock=clock
     )
-
-
-def _codex_codeact(tools: HostToolLaunch | None) -> CodexCodeAct | None:
-    if tools is None or not tools.enabled:
-        return None
-    runtime = tools.python.parent.parent
-    roots = {runtime.resolve(), tools.python.resolve().parent.parent}
-    venv_config = runtime / "pyvenv.cfg"
-    try:
-        lines = venv_config.read_text(encoding="utf-8").splitlines()
-    except FileNotFoundError:
-        lines = []
-    for line in lines:
-        key, _, value = line.partition("=")
-        if key.strip() == "home":
-            home = Path(value.strip())
-            if home.is_absolute():
-                base = home.parent
-                roots.add(base.resolve())
-                if base.is_symlink():
-                    roots.add(base.parent.resolve())
-            break
-    environment = tools.environment()
-    checkout = Path(environment["MEIVA_PYTHON"]).parents[4]
-    return CodexCodeAct(environment, (checkout, *sorted(roots)), tools.socket_path)
-
-
-def _codex_mcp_servers(home: Path) -> tuple[str, ...]:
-    path = home / "config.toml"
-    try:
-        with path.open("rb") as source:
-            raw = source.read(65537)
-    except FileNotFoundError:
-        return ()
-    if len(raw) > 65536:
-        raise ValueError("Codex configuration exceeds the managed profile boundary")
-    settings = object_of(tomllib.loads, raw.decode())
-    servers = settings.get("mcp_servers", {}) if is_object_dict(settings) else None
-    if not is_object_dict(servers) or len(servers) > 64:
-        raise ValueError("Codex configuration has an unbounded MCP registry")
-    return tuple(sorted(servers))
 
 
 def _agy(config: HostHarnessConfig, clock: SessionClock) -> AgySession:

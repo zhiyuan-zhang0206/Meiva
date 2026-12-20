@@ -3,8 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from base.lm.harness.codex.workspace_policy import CodexWorkspacePolicy
-
 DEFAULT_BINARY = "codex"
 SANDBOX_MODES = ("read-only", "workspace-write", "danger-full-access")
 APPROVAL_POLICIES = ("never", "untrusted", "on-request")
@@ -47,7 +45,6 @@ class CodexConfig:
     cancel_settle_seconds: float = 5.0
     max_buffered_events: int = 256
     oom_score_adj: int | None = None
-    workspace_policy: CodexWorkspacePolicy | None = None
     developer_instructions: str | None = None
 
     def __post_init__(self) -> None:
@@ -70,27 +67,23 @@ class CodexConfig:
             )
         if self.max_buffered_events < 1:
             raise ValueError("max_buffered_events must be at least 1")
-        if self.workspace_policy is not None:
-            self._require_workspace_policy()
-
-    def _require_workspace_policy(self) -> None:
-        policy = self.workspace_policy
-        if policy is None:
-            raise ValueError("Codex workspace tools require a managed launch policy")
-        decision = "accept" if policy.full_access else "decline"
-        if (
-            policy.workspace != self.cwd
-            or (self.sandbox, self.approval_policy, self.approval_decision)
-            != (policy.sandbox, "never", decision)
-            or self.extra_args
-        ):
-            raise ValueError("Codex workspace tools require their explicit managed launch policy")
 
     def command(self, binary: str | None = None) -> tuple[str, ...]:
-        overrides = (
-            self.extra_args if self.workspace_policy is None else self.workspace_policy.overrides()
-        )
-        return (binary or self.binary, "app-server", "--listen", "stdio://", *overrides)
+        executable = binary or self.binary
+        if self.sandbox == "danger-full-access" and self.approval_policy == "never":
+            return (
+                executable,
+                "--dangerously-bypass-approvals-and-sandbox",
+                "app-server",
+                "--listen",
+                "stdio://",
+                "-c",
+                'approval_policy="never"',
+                "-c",
+                'sandbox_mode="danger-full-access"',
+                *self.extra_args,
+            )
+        return (executable, "app-server", "--listen", "stdio://", *self.extra_args)
 
     def session_command(self, binary: str | None = None) -> tuple[str, ...]:
         return (

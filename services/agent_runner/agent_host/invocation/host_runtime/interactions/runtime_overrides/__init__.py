@@ -105,7 +105,6 @@ def _entry(config: HostConfig, base: AgentConfig, harness: Harness) -> AgentConf
         {
             **base.model_dump(),
             "harness": harness,
-            "codex_workspace_tools": False,
             "meiva_harness": None,
             "external_handoff": None,
             "reasoning_effort": None,
@@ -204,7 +203,6 @@ class RuntimeStore:
                     "meiva_harness": base.meiva_harness or base.meiva_harness_fallback,
                     "meiva_harness_fallback": None,
                     "external_handoff": None,
-                    "codex_workspace_tools": False,
                 }
             )
         entry = _entry(self.config, base, harness)

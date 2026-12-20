@@ -30,12 +30,12 @@ _APPROVAL_METHODS = frozenset(
 )
 
 
-def initialize_request(*, experimental_api: bool = False) -> tuple[str, JsonObject]:
+def initialize_request() -> tuple[str, JsonObject]:
     return (
         "initialize",
         {
             "clientInfo": {"name": CLIENT_NAME, "version": CLIENT_VERSION},
-            "capabilities": {"experimentalApi": True} if experimental_api else {},
+            "capabilities": {},
         },
     )
 
@@ -47,14 +47,12 @@ def initialize_request(*, experimental_api: bool = False) -> tuple[str, JsonObje
 # network and strips inherited environment variables. `model` is omitted rather than sent empty: an unset model means the account's default, not a request for
 # no model.
 def open_thread_request(resume: str | None, config: CodexConfig) -> tuple[str, JsonObject]:
-    cwd = str(config.cwd)
-    params: JsonObject = {"cwd": cwd, "approvalPolicy": config.approval_policy}
-    if config.workspace_policy is None:
-        params["sandbox"] = config.sandbox
-        params["config"] = {"shell_environment_policy": {"inherit": "all"}}
-    else:
-        params["permissions"] = config.workspace_policy.profile
-        params["runtimeWorkspaceRoots"] = [cwd]
+    params: JsonObject = {
+        "cwd": str(config.cwd),
+        "approvalPolicy": config.approval_policy,
+        "sandbox": config.sandbox,
+        "config": {"shell_environment_policy": {"inherit": "all"}},
+    }
     if config.model:
         params["model"] = config.model
     if config.developer_instructions is not None:

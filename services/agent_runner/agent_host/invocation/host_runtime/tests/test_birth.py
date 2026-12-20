@@ -116,32 +116,6 @@ def test_external_provider_permissions_follow_the_node_setting(
     assert options.harness_skip_permissions is node_opt_in
 
 
-def test_managed_codex_workspace_is_an_explicit_active_profile(tmp_path: Path) -> None:
-    request, agent = birth_fixture(tmp_path)
-    node = read_config(request.config, home=request.home)
-    assert agent.codex_workspace_tools is False
-    codex = {
-        **agent.model_dump(mode="python"),
-        "harness": Harness.CODEX,
-        "codex_workspace_tools": True,
-    }
-    node_fields = {
-        **node.model_dump(mode="python"),
-        "codex": Path("/usr/bin/false"),
-        "agents": [codex],
-    }
-    with pytest.raises(ValueError, match="require the host SDK"):
-        _ = HostConfig.model_validate(node_fields)
-    managed = HostConfig.model_validate({**node_fields, "enable_sdk": True})
-    assert managed.agents[0].codex_workspace_tools is True
-    for changes in (
-        {"activate": False},
-        {"harness": Harness.CLAUDE_CODE},
-    ):
-        with pytest.raises(ValueError, match="active Codex"):
-            _ = AgentConfig.model_validate({**codex, **changes})
-
-
 def test_claude_balance_source_requires_the_configured_local_agent(tmp_path: Path) -> None:
     request, agent = birth_fixture(tmp_path)
     node = read_config(request.config, home=request.home)
@@ -321,7 +295,9 @@ def test_birth_requires_daemon_instance_lock(tmp_path: Path) -> None:
         lock.close()
 
 
-@pytest.mark.parametrize("field", ["initial_session_id", "forward_resume_registry"])
+@pytest.mark.parametrize(
+    "field", ["initial_session_id", "forward_resume_registry", "codex_workspace_tools"]
+)
 def test_birth_configuration_rejects_legacy_external_session_hint(
     tmp_path: Path, field: str
 ) -> None:

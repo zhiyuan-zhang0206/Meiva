@@ -94,7 +94,6 @@ def harness_config(
         reasoning_effort=entry.reasoning_effort,
         harness_skip_permissions=config.harness_skip_permissions,
         external_handoff=resolved_external_handoff(config, home, entry, user_home=user_home),
-        codex_workspace_tools=entry.codex_workspace_tools,
         observe_claude_rate_limit=_claude_observer(
             config, home, entry, clock, on_persist=on_persist_balance
         ),
@@ -211,7 +210,6 @@ def build_local_birth_profiles(
                 workspace_root=verified_root,
                 model=None,
                 reasoning_effort=None,
-                codex_workspace_tools=(harness is Harness.CODEX),
             )
         )
     return tuple(profiles)
