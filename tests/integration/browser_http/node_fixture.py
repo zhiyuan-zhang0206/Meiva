@@ -22,7 +22,7 @@ from base.host.env.port_lease import lease_ports
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     RouteConfig,
-    read_config,
+    load_registry_config,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_json import HOST_BOOTSTRAP_FIELDS
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
@@ -47,6 +47,7 @@ from meiva_meta_harness.domain.to_user.delivery.timeline_row import (
     latest_publication_seq,
     record_publication_timeline_row,
 )
+from meiva_meta_harness.fleet.config import read_fleet_bootstrap
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 HOST_TOKEN = "fixture-host-token-host-fixture-token"  # noqa: S105
@@ -194,8 +195,13 @@ def _sync_node_registry(registry: HostRegistry, document: Mapping[str, object]) 
 
 def read_node_document(home: Path, config_path: Path) -> dict[str, object]:
     """The bootstrap plus registry fields as one mutable fixture document."""
-    config = read_config(config_path, home=home.resolve())
-    return config.model_dump(mode="json", exclude_unset=True)
+    home = home.resolve()
+    bootstrap = read_fleet_bootstrap(config_path, home=home)
+    config = load_registry_config(bootstrap.local(), home=home)
+    return {
+        **config.model_dump(mode="json", exclude_unset=True),
+        **bootstrap.model_dump(mode="json", include={"peer"}, exclude_unset=True),
+    }
 
 
 def _object_list(value: object) -> list[object]:

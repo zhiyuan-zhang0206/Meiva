@@ -7,5 +7,5 @@ exports = ["bundle_download.py", "cli.py", "config.py", "deploy.py", "peer_clien
 "peer_routes.py" = ["bundle_download.py"]
 
 [roots]
-"cli.py" = { kinds = ["argv", "clock", "cwd", "environ", "home", "pid"], why = "fleet command reads its arguments and checkout, resolves the controller home, and runs the detached rollout" }
+"cli.py" = { kinds = ["argv", "clock", "cwd", "home", "pid"], why = "fleet command reads its arguments and checkout, resolves the controller home, and runs the detached rollout" }
 "deploy.py" = { kinds = ["clock"], why = "fleet deployer supplies the clock and monotonic timers for release metadata and activation polling" }

@@ -86,7 +86,7 @@ def test_meiva_harness_original_identity_requires_its_alias(tmp_path: Path, stat
     assert result.local_agents == ({agent} if state != "wrong_alias" else set())
     if state == "cold":
         with AGENT_DB.read(home / str(agent) / "agent.db", timeout_s=0) as conn:
-            assert conn.execute("PRAGMA user_version").fetchone() == (1,)
+            assert conn.execute("PRAGMA user_version").fetchone() == (AGENT_DB.version,)
 
 
 def test_second_provision_writes_nothing(tmp_path: Path) -> None:
