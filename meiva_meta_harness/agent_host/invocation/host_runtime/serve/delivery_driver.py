@@ -38,8 +38,13 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     observe_meiva_turn,
     projection_gap,
 )
+from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
+    RecordAnalysisBatch,
+    load_record_analysis,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import read_delivery_batches
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    read_projected_sessions,
     read_projected_turn_for_inbox,
 )
 from meiva_meta_harness.domain.birth.harness_cli_login import cli_login
@@ -122,7 +127,12 @@ class HostDrivers:
             await self.harness.sessions[session].close_session(agent, session, reason=reason)
 
     async def _scan(
-        self, agent: UUID, session: HarnessSession, *, writer_alive: bool
+        self,
+        agent: UUID,
+        session: HarnessSession,
+        *,
+        writer_alive: bool,
+        analyses: RecordAnalysisBatch,
     ) -> tuple[str | None, RecordScan]:
         if session.harness == "meiva":
             keys = await asyncio.to_thread(startup_keys, self.writes, agent)
@@ -135,7 +145,7 @@ class HostDrivers:
             return (None if profile is None else profile.meiva_thread_id), scan
         adapter = self.harness.sessions[session]
         identity = adapter.session_identity(session)
-        scan = await adapter.scan(agent, identity, writer_alive=writer_alive)
+        scan = await adapter.scan(agent, identity, writer_alive=writer_alive, analyses=analyses)
         return identity, scan
 
     def _consumed(self, agent: UUID, members: set[int]) -> tuple[frozenset[int], frozenset[int]]:
@@ -153,9 +163,10 @@ class HostDrivers:
             if status is ProjectedTurnStatus.INTERRUPTED
         )
 
-    async def _commit(self, agent: UUID, scan: RecordScan) -> ObservationCommit:
-        return await asyncio.to_thread(
-            record_observations,
+    async def _commit(
+        self, agent: UUID, scan: RecordScan, analyses: RecordAnalysisBatch | None = None
+    ) -> ObservationCommit:
+        return await record_observations(
             self.writes,
             self.harness.clock,
             self.profile_for,
@@ -163,6 +174,7 @@ class HostDrivers:
             agent,
             scan.turns,
             scan.gaps,
+            analyses=analyses,
         )
 
     async def project(
@@ -218,11 +230,16 @@ class HostDrivers:
             observation = observe_meiva_turn(event.committed)
             scan = RecordScan((observation,))
             return event.committed.ref.session_id, scan, await self._commit(agent, scan)
-        session_id, scan = await self._scan(agent, session, writer_alive=writer_alive)
+        analyses = RecordAnalysisBatch(load_record_analysis)
+        session_id, scan = await self._scan(
+            agent, session, writer_alive=writer_alive, analyses=analyses
+        )
         scan = _live_origin(scan, terminal)
-        return session_id, scan, await self._commit(agent, scan)
+        return session_id, scan, await self._commit(agent, scan, analyses)
 
-    def _startup_scan(self, agent: UUID, keys: tuple[str, ...]) -> RecordScan:
+    def _startup_scan(
+        self, agent: UUID, keys: tuple[str, ...], analyses: RecordAnalysisBatch
+    ) -> RecordScan:
         if is_built_in(self.harness.active_harness(agent)):
             return self.meiva.scan_record(agent, keys, writer_alive=False)
         profile = self.harness.settings.get(agent)
@@ -250,26 +267,32 @@ class HostDrivers:
         turns: list[TurnObservation] = []
         gaps: list[ProjectionGap] = []
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
-            for source in sources:
-                scan = startup_external_scan(
-                    conn,
-                    source,
-                    now=self.harness.clock.now(),
-                    bound_sessions=self.harness.initial.bound_sessions(agent, source),
-                )
-                turns.extend(scan.turns)
-                gaps.extend(scan.gaps)
+            known = {source: read_projected_sessions(conn, source.harness) for source in sources}
+        for source in sources:
+            scan = startup_external_scan(
+                source,
+                keys,
+                (*self.harness.initial.bound_sessions(agent, source), *known[source]),
+                now=self.harness.clock.now(),
+                analyses=analyses,
+            )
+            turns.extend(scan.turns)
+            gaps.extend(scan.gaps)
         return RecordScan(tuple(turns), tuple(gaps))
 
     async def startup(self, agent: UUID) -> tuple[int, ...]:
         keys = await asyncio.to_thread(startup_keys, self.writes, agent)
         if keys is None:
             return ()
-        scan = await asyncio.to_thread(self._startup_scan, agent, keys)
-        committed = await self._commit(agent, scan)
+        analyses = RecordAnalysisBatch(load_record_analysis)
+        scan = await asyncio.to_thread(self._startup_scan, agent, keys, analyses)
+        committed = await self._commit(agent, scan, analyses)
         self.writes.waker.wake(agent)
         if not committed.gaps:
             return ()
+        return await asyncio.to_thread(self._unprojected_batches, agent)
+
+    def _unprojected_batches(self, agent: UUID) -> tuple[int, ...]:
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
             return tuple(
                 inbox_id

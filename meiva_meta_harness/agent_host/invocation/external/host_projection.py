@@ -19,6 +19,8 @@ from threading import Lock
 from typing import Literal
 from uuid import UUID
 
+import zstandard
+
 from base.api_contracts.harness.values import TimelineItem
 from base.api_contracts.runtime_locators import RecordHarness
 from base.host.boundary.json_values import is_object_dict
@@ -46,6 +48,7 @@ from meiva_meta_harness.agent_host.invocation.provider.agy_record import (
     read_agy_turn_input_timestamp,
     read_agy_turn_reply_blocks,
     read_agy_turn_reply_with_work,
+    scan_agy_context,
     scan_agy_record,
 )
 from meiva_meta_harness.agent_host.invocation.provider.claude_record import (
@@ -56,6 +59,7 @@ from meiva_meta_harness.agent_host.invocation.provider.claude_record import (
     read_claude_turn_input_timestamp,
     read_claude_turn_reply,
     read_claude_turn_reply_with_work,
+    scan_claude_context,
     scan_claude_record,
 )
 from meiva_meta_harness.agent_host.invocation.provider.codex_record import (
@@ -65,13 +69,14 @@ from meiva_meta_harness.agent_host.invocation.provider.codex_record import (
     read_codex_turn_input_timestamp,
     read_codex_turn_reply,
     read_codex_turn_reply_with_work,
+    scan_codex_context,
     scan_codex_record,
 )
+from meiva_meta_harness.agent_host.invocation.provider.record_analysis import RecordAnalysisBatch
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import read_delivery_batches
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     persist_record_scan,
     read_inbox_operation_ids,
-    read_projected_sessions,
     record_input_keys,
 )
 
@@ -163,8 +168,11 @@ def scan_external_record(
     now: datetime,
     writer_alive: bool = False,
     live_stop_reasons: Mapping[str, AgyTerminalReason] | None = None,
+    analyses: RecordAnalysisBatch | None = None,
 ) -> RecordScan:
     """Read one session's record into closed input-bearing turns and record gaps."""
+    if analyses is not None and live_stop_reasons is None:
+        return _scan_batch(source, session_id, input_keys, now, analyses, writer_alive=writer_alive)
     return _scan_source(
         source,
         session_id,
@@ -173,6 +181,41 @@ def scan_external_record(
         writer_alive=writer_alive,
         live_stop_reasons=live_stop_reasons,
     )[1]
+
+
+def _scan_batch(
+    source: ExternalRecordSource,
+    session_id: str,
+    input_keys: Sequence[str],
+    now: datetime,
+    analyses: RecordAnalysisBatch,
+    *,
+    writer_alive: bool,
+) -> RecordScan:
+    try:
+        context = analyses.get(
+            (source.harness, source.provider_home, source.workspace, session_id),
+            lambda: tuple(dict.fromkeys(input_keys)),
+        )
+    except (OSError, RuntimeError, TypeError, ValueError, zstandard.ZstdError) as error:
+        record = {
+            "antigravity": f"agy:record:{session_id}",
+            "claude_code": "claude:record",
+            "codex": f"codex:record:{session_id}",
+        }[source.harness]
+        gap = projection_gap(
+            source.harness, session_id, record, f"{type(error).__name__}: {error}", now
+        )
+        return RecordScan(gaps=(gap,))
+    match context:
+        case ClaudeRecordContext():
+            return scan_claude_context(context, now=now, writer_alive=writer_alive)
+        case CodexRecordAnalysis():
+            return scan_codex_context(context, now=now, writer_alive=writer_alive)
+        case AgyRecordAnalysis():
+            return scan_agy_context(context, now=now, writer_alive=writer_alive)
+        case None:
+            return RecordScan()
 
 
 def _read_work(
@@ -368,21 +411,21 @@ def discover_external_sessions(
 
 
 def startup_external_scan(
-    conn: Connection,
     source: ExternalRecordSource,
+    keys: tuple[str, ...],
+    known_sessions: Sequence[str],
     *,
     now: datetime,
-    bound_sessions: Sequence[str] = (),
+    analyses: RecordAnalysisBatch,
 ) -> RecordScan:
     """Scan the Agent's known sessions and discover first sends in existing provider records."""
-    keys = record_input_keys(conn)
-    known = dict.fromkeys((*bound_sessions, *read_projected_sessions(conn, source.harness)))
+    known = dict.fromkeys(known_sessions)
     sessions = dict.fromkeys((*known, *discover_external_sessions(source, keys=keys)))
     wanted = set(keys)
     turns: list[TurnObservation] = []
     gaps: list[ProjectionGap] = []
     for session_id in sessions:
-        scan = scan_external_record(source, session_id, keys, now=now, writer_alive=False)
+        scan = scan_external_record(source, session_id, keys, now=now, analyses=analyses)
         linked = session_id in known or any(
             wanted.intersection(item.input_keys) for item in scan.turns
         )

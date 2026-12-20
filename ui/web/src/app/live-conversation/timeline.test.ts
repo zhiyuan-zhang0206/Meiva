@@ -442,3 +442,102 @@ it("keeps mixed attached sources in page order and native replies in Working", (
   expect(items[2]).toMatchObject({ user_facing: false, runtimeQuoteEligible: false });
   expect(items[3]).toMatchObject({ inbound_id: null, user_facing: true, runtimeQuoteEligible: true });
 });
+
+it("keeps all inputs, one copy of root work_items, and the final reply across split desc pages", () => {
+  const root: LiveTurn = {
+    ...inboxFields(22),
+    input_source: "user",
+    input: "Batch root",
+    input_created_at: "2026-12-15T01:00:00Z",
+    started_at: "2026-12-15T01:00:00Z",
+    ended_at: "2026-12-15T01:02:00Z",
+    status: "completed",
+    reply: "Final batch reply",
+    reply_created_at: "2026-12-15T01:02:00Z",
+    work_items: [
+      { item_id: "w-1", kind: "agent_code", payload: "First step", started_at: "2026-12-15T01:00:10Z" },
+      { item_id: "w-2", kind: "code_output", payload: "Second step", started_at: "2026-12-15T01:01:10Z" },
+    ],
+  };
+  const steerOne: LiveTurn = {
+    ...inboxFields(23),
+    foreground_inbox_id: 22,
+    input_source: "user",
+    input: "Batch steer one",
+    input_created_at: "2026-12-15T01:00:30Z",
+    started_at: "2026-12-15T01:00:30Z",
+    ended_at: "2026-12-15T01:02:00Z",
+    status: "completed",
+    reply: "Final batch reply",
+    reply_created_at: "2026-12-15T01:02:00Z",
+  };
+  const steerTwo: LiveTurn = {
+    ...inboxFields(24),
+    foreground_inbox_id: 22,
+    input_source: "other",
+    input: "Batch steer two",
+    input_created_at: "2026-12-15T01:01:30Z",
+    started_at: "2026-12-15T01:01:30Z",
+    ended_at: "2026-12-15T01:02:00Z",
+    status: "completed",
+    reply: "Final batch reply",
+    reply_created_at: "2026-12-15T01:02:00Z",
+  };
+  const pages: LiveTimelinePage[] = [
+    { entries: [steerTwo, steerOne], next_cursor: "seq1:23" },
+    { entries: [root], next_cursor: null },
+  ];
+  const items = currentTimelineItems(pages, liveEntries(pages), "Unavailable", agent);
+  expect(items.map(({ kind, payload }) => [kind, payload])).toEqual([
+    ["inbound_chat", "Batch root"],
+    ["agent_code", "First step"],
+    ["inbound_chat", "Batch steer one"],
+    ["code_output", "Second step"],
+    ["inbound_chat", "Batch steer two"],
+    ["agent_chat", "Final batch reply"],
+  ]);
+  expect(items.filter(({ kind }) => kind === "agent_code" || kind === "code_output").map(({ item_id }) => item_id))
+    .toEqual([`host-live:${agent}:0:22:work:w-1`, `host-live:${agent}:0:22:work:w-2`]);
+});
+
+it("renders a live batched turn with work_items only on the primary entry", () => {
+  const root: LiveTurn = {
+    ...inboxFields(320),
+    input_source: "user",
+    input: "Live batch root",
+    input_created_at: "2026-12-15T02:00:00Z",
+    started_at: "2026-12-15T02:00:00Z",
+    status: "running",
+    reply: null,
+    work_items: [
+      { item_id: "live-1", kind: "agent_code", payload: "Active step", started_at: "2026-12-15T02:00:05Z" },
+    ],
+  };
+  const steerOne: LiveTurn = {
+    ...inboxFields(321),
+    foreground_inbox_id: 320,
+    input_source: "user",
+    input: "Live steer 1",
+    input_created_at: "2026-12-15T02:00:10Z",
+    started_at: "2026-12-15T02:00:10Z",
+    status: "running",
+    reply: null,
+  };
+  const steerTwo: LiveTurn = {
+    ...inboxFields(322),
+    foreground_inbox_id: 320,
+    input_source: "user",
+    input: "Live steer 2",
+    input_created_at: "2026-12-15T02:00:20Z",
+    started_at: "2026-12-15T02:00:20Z",
+    status: "running",
+    reply: null,
+  };
+  const items = currentTimelineItems(undefined, [root, steerOne, steerTwo], "Unavailable", agent);
+  expect(items.map(({ kind, payload }) => [kind, payload])).toEqual([
+    ["inbound_chat", "Live batch root"],
+    ["agent_code", "Active step"],
+    ["inbound_chat", "Live steer 1"],
+    ["inbound_chat", "Live steer 2"],
+  ]);
+});

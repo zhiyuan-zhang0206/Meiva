@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from sqlite3 import Connection
 from uuid import UUID
 
@@ -23,17 +24,22 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnStatus,
     ProjectionGap,
+    RecordScan,
     TurnObservation,
     projection_gap,
+)
+from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
+    RecordAnalysisBatch,
+    load_record_analysis,
 )
 from meiva_meta_harness.agent_host.invocation.provider.usage_record import HostUsageRow
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
     RecordProfile,
     TurnEvidencePlan,
     plan_turn_evidence,
-    resolve_members,
     write_projection,
 )
+from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import resolve_members
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn,
     read_projected_turn_inputs,
@@ -49,10 +55,12 @@ from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
 
 from ..interactions.usage_ledger import default_price_book, price_meiva_call
 
+_REPLAY_CHUNK_SIZE = 32
+
 type ProfileFor = Callable[[UUID, str], RecordProfile | None]
 type StartupObservations = Callable[
-    [UUID, tuple[str, ...]],
-    tuple[tuple[TurnObservation, ...], tuple[ProjectionGap, ...]],
+    [UUID, tuple[str, ...], RecordAnalysisBatch],
+    RecordScan,
 ]
 
 
@@ -82,9 +90,10 @@ async def recover_startup(
     keys = await asyncio.to_thread(startup_keys, writes, agent)
     if keys is None:
         return ObservationCommit()
-    observations, gaps = await asyncio.to_thread(startup_observations, agent, keys)
-    committed = await asyncio.to_thread(
-        record_observations, writes, clock, profile_for, prices, agent, observations, gaps
+    analyses = RecordAnalysisBatch(load_record_analysis)
+    scan = await asyncio.to_thread(startup_observations, agent, keys, analyses)
+    committed = await record_observations(
+        writes, clock, profile_for, prices, agent, scan.turns, scan.gaps, analyses=analyses
     )
     writes.waker.wake(agent)
     return committed
@@ -108,31 +117,34 @@ def _prior_usage_inbox(conn: Connection) -> int:
 
 
 def _evidence_plan(
-    conn: Connection,
     profile: RecordProfile,
     observation: TurnObservation,
     inbox_ids: tuple[int, ...],
+    primary: int,
     now: datetime,
     prices: PriceBook | None,
+    analyses: RecordAnalysisBatch,
+    input_keys: Callable[[], tuple[str, ...]],
 ) -> TurnEvidencePlan:
     if observation.status is not ProjectedTurnStatus.COMPLETED:
         return TurnEvidencePlan(work_steps=(), has_reply=False, reply_mode="prefix", usage_rows=())
     if profile.harness == "meiva":
-        return _meiva_evidence_plan(conn, observation, inbox_ids, prices, profile.fallback_model)
+        return _meiva_evidence_plan(observation, inbox_ids, primary, prices, profile.fallback_model)
     return plan_turn_evidence(
-        conn,
         profile,
         observation,
-        primary_inbox_id=inbox_ids[0] if inbox_ids else _prior_usage_inbox(conn),
+        analyses=analyses,
+        input_keys=input_keys,
+        primary_inbox_id=primary,
         now=now,
         prices=prices,
     )
 
 
 def _meiva_evidence_plan(
-    conn: Connection,
     observation: TurnObservation,
     inbox_ids: tuple[int, ...],
+    primary: int,
     prices: PriceBook | None,
     fallback_model: str | None,
 ) -> TurnEvidencePlan:
@@ -144,7 +156,6 @@ def _meiva_evidence_plan(
     ):
         raise ValueError("Meiva Harness committed inbox differs from the host delivery")
     book = default_price_book() if prices is None else prices
-    primary = inbox_ids[0] if inbox_ids else _prior_usage_inbox(conn)
     usage = tuple(
         price_meiva_call(
             call,
@@ -215,12 +226,23 @@ def _commit_projection(
     profile: RecordProfile,
     now: datetime,
     prices: PriceBook | None,
+    analyses: RecordAnalysisBatch,
 ) -> ProjectedCommit | None:
-    with writes.local_turn_transaction(agent, write=False) as (conn, _):
+    with writes.local_turn_transaction(agent, write=False) as (conn, authority):
         members = resolve_members(conn, observation)
-        if _already_projected(conn, observation, members):
+        if not authority.writable or _already_projected(conn, observation, members):
             return None
-        plan = _evidence_plan(conn, profile, observation, members, now, prices)
+        primary = members[0] if members else _prior_usage_inbox(conn)
+    plan = _evidence_plan(
+        profile,
+        observation,
+        members,
+        primary,
+        now,
+        prices,
+        analyses,
+        partial(_input_keys, writes, agent),
+    )
     if plan.evidence_error is not None:
         raise ValueError(plan.evidence_error)
     with writes.local_turn_transaction(agent, write=True) as (conn, authority):
@@ -242,7 +264,45 @@ def _commit_projection(
     return ProjectedCommit(observation, members, plan.usage_rows, plan.invalid_visibility)
 
 
-def record_observations(
+def _input_keys(writes: HostLocalWrites, agent: UUID) -> tuple[str, ...]:
+    with writes.local_turn_transaction(agent, write=False) as (conn, _):
+        return record_input_keys(conn)
+
+
+def _record_chunk(
+    writes: HostLocalWrites,
+    now: datetime,
+    profile_for: ProfileFor,
+    prices: PriceBook | None,
+    agent: UUID,
+    observations: Sequence[TurnObservation],
+    analyses: RecordAnalysisBatch,
+) -> ObservationCommit:
+    committed: list[ProjectedCommit] = []
+    all_gaps: list[ProjectionGap] = []
+    for observed in observations:
+        profile = profile_for(agent, observed.result.harness)
+        if profile is None:
+            raise ValueError(f"No delivery record profile for harness {observed.result.harness!r}")
+        try:
+            projected = _commit_projection(writes, agent, observed, profile, now, prices, analyses)
+        except (OSError, RuntimeError, ValueError) as error:
+            all_gaps.append(_observation_gap(observed, str(error), now))
+        else:
+            if projected is not None:
+                committed.append(projected)
+    return ObservationCommit(tuple(committed), tuple(all_gaps))
+
+
+def _record_gaps(writes: HostLocalWrites, agent: UUID, gaps: Sequence[ProjectionGap]) -> None:
+    with writes.local_turn_transaction(agent, write=True) as (conn, authority):
+        if authority.writable:
+            require_managed(conn)
+            for gap in gaps:
+                record_projection_gap(conn, gap)
+
+
+async def record_observations(
     writes: HostLocalWrites,
     clock: Clock,
     profile_for: ProfileFor,
@@ -250,26 +310,32 @@ def record_observations(
     agent: UUID,
     observations: Sequence[TurnObservation],
     gaps: Sequence[ProjectionGap],
+    *,
+    analyses: RecordAnalysisBatch | None = None,
 ) -> ObservationCommit:
-    """Commit newly observed turn spans in record order, with a shared path for live and replay."""
+    """Commit in record order, yielding between bounded groups of turn transactions."""
+    cache = RecordAnalysisBatch(load_record_analysis) if analyses is None else analyses
     now = clock.now()
     committed: list[ProjectedCommit] = []
     all_gaps = list(gaps)
-    for observed in observations:
-        profile = profile_for(agent, observed.result.harness)
-        if profile is None:
-            raise ValueError(f"No delivery record profile for harness {observed.result.harness!r}")
-        try:
-            projected = _commit_projection(writes, agent, observed, profile, now, prices)
-        except (OSError, RuntimeError, ValueError) as error:
-            all_gaps.append(_observation_gap(observed, str(error), now))
-        else:
-            if projected is not None:
-                committed.append(projected)
-    if all_gaps:
-        with writes.local_turn_transaction(agent, write=True) as (conn, authority):
-            if authority.writable:
-                require_managed(conn)
-                for gap in all_gaps:
-                    record_projection_gap(conn, gap)
+    for start in range(0, len(observations), _REPLAY_CHUNK_SIZE):
+        result = await asyncio.to_thread(
+            _record_chunk,
+            writes,
+            now,
+            profile_for,
+            prices,
+            agent,
+            observations[start : start + _REPLAY_CHUNK_SIZE],
+            cache,
+        )
+        committed.extend(result.turns)
+        all_gaps.extend(result.gaps)
+        await asyncio.sleep(0)
+    await asyncio.to_thread(cache.clear)
+    for start in range(0, len(all_gaps), _REPLAY_CHUNK_SIZE):
+        await asyncio.to_thread(
+            _record_gaps, writes, agent, all_gaps[start : start + _REPLAY_CHUNK_SIZE]
+        )
+        await asyncio.sleep(0)
     return ObservationCommit(tuple(committed), tuple(all_gaps))

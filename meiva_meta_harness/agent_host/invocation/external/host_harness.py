@@ -34,6 +34,7 @@ from meiva_meta_harness.agent_host.invocation.provider.context_window import (
     ContextWindow,
     WindowRequest,
 )
+from meiva_meta_harness.agent_host.invocation.provider.record_analysis import RecordAnalysisBatch
 from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import (
     HostToolLaunch,
     ProcessSDKRegistration,
@@ -363,7 +364,14 @@ class HostHarnessAdapter:
         ):
             await context.config.observe_claude_rate_limit(event)
 
-    async def scan(self, agent: UUID, session_id: str, *, writer_alive: bool) -> RecordScan:
+    async def scan(
+        self,
+        agent: UUID,
+        session_id: str,
+        *,
+        writer_alive: bool,
+        analyses: RecordAnalysisBatch | None = None,
+    ) -> RecordScan:
         config = self._configs[agent]
         harness = config.harness.value
         if harness not in ("claude_code", "codex", "antigravity"):
@@ -377,6 +385,7 @@ class HostHarnessAdapter:
             keys,
             now=self._clock.now(),
             writer_alive=writer_alive,
+            analyses=analyses,
         )
 
     @property

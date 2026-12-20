@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-SNAPSHOT_TIMEOUT_S = 1.5
+SNAPSHOT_TIMEOUT_S = 4.0
 
 
 @dataclass(frozen=True, slots=True)

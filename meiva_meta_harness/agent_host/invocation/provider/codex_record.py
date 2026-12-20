@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Collection, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -131,6 +132,9 @@ class CodexRecordAnalysis:
     rows: tuple[RecordRow, ...]
     header_rows: tuple[RecordRow, ...]
     ledger: TurnLedger
+    row_offsets: tuple[int, ...]
+    turns_by_id: Mapping[str, LedgerTurn]
+    input_rows: Mapping[str, tuple[RecordRow, ...]]
     starts: Mapping[str, RecordRow]
     stops: Mapping[str, tuple[RecordRow, ...]]
     timestamps: Mapping[str, tuple[object, object]]
@@ -219,6 +223,15 @@ def _user_item_event(
     ):
         return event, item
     return None
+
+
+def _index_input_rows(rows: Sequence[RecordRow]) -> dict[str, tuple[RecordRow, ...]]:
+    indexed: dict[str, list[RecordRow]] = {}
+    for row in rows:
+        observed = _user_item_event(row)
+        if observed is not None and isinstance(key := observed[1].get("client_id"), str):
+            indexed.setdefault(key, []).append(row)
+    return {key: tuple(binds) for key, binds in indexed.items()}
 
 
 def _input_row(rows: Sequence[RecordRow], key: str, turn_id: str) -> RecordRow | None:
@@ -345,7 +358,17 @@ def analyze_codex_record(
     }
     starts, stops, timestamps = _turn_index(rows)
     return CodexRecordAnalysis(
-        session_id, rows, header_rows, ledger, starts, stops, timestamps, failures
+        session_id,
+        rows,
+        header_rows,
+        ledger,
+        tuple(row.offset for row in rows),
+        {turn.turn: turn for turn in reversed(ledger.turns)},
+        _index_input_rows(rows),
+        starts,
+        stops,
+        timestamps,
+        failures,
     )
 
 
@@ -371,7 +394,7 @@ def _validate_span_row(
 def _codex_completed_turn(
     analysis: CodexRecordAnalysis, provider_turn_id: str
 ) -> tuple[LedgerTurn, tuple[RecordRow, ...], RecordRow]:
-    turn = next((turn for turn in analysis.ledger.turns if turn.turn == provider_turn_id), None)
+    turn = analysis.turns_by_id.get(provider_turn_id)
     if turn is None:
         raise CodexHostRecordError("Codex record has no such turn")
     stops = analysis.stops.get(provider_turn_id, ())
@@ -385,7 +408,9 @@ def _codex_completed_turn(
         or start.offset < analysis.header_rows[0].end
     ):
         raise CodexHostRecordError("Codex turn record span is outside its read budget")
-    rows = tuple(row for row in analysis.rows if start.offset <= row.offset <= stop.offset)
+    lo = bisect_left(analysis.row_offsets, start.offset)
+    hi = bisect_right(analysis.row_offsets, stop.offset, lo=lo)
+    rows = analysis.rows[lo:hi]
     if not rows:
         raise CodexHostRecordError("Codex record does not describe this completed input turn")
     for row in rows:
@@ -427,7 +452,7 @@ def _validate_input_items(
 ) -> None:
     prior = start.offset
     for key in turn.inputs:
-        binding = _input_row(analysis.rows, key, turn.turn)
+        binding = _input_row(analysis.input_rows.get(key, ()), key, turn.turn)
         if binding is None or not prior < binding.offset < stop.offset:
             raise CodexHostRecordError("Codex record input order does not match the turn")
         prior = binding.offset
@@ -459,10 +484,10 @@ def read_codex_turn_reply(analysis: CodexRecordAnalysis, provider_turn_id: str) 
 def read_codex_turn_input_timestamp(
     analysis: CodexRecordAnalysis, provider_turn_id: str, input_key: str
 ) -> str | None:
-    turn = next((turn for turn in analysis.ledger.turns if turn.turn == provider_turn_id), None)
+    turn = analysis.turns_by_id.get(provider_turn_id)
     if turn is None or input_key not in turn.inputs:
         return None
-    row = _input_row(analysis.rows, input_key, provider_turn_id)
+    row = _input_row(analysis.input_rows.get(input_key, ()), input_key, provider_turn_id)
     raw = None if row is None else row.fields.get("timestamp")
     return raw if isinstance(raw, str) else None
 
@@ -474,7 +499,7 @@ def read_codex_turn_reply_with_work(
     *,
     public_text: Callable[[str], str | None],
 ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
-    turn = next((turn for turn in analysis.ledger.turns if turn.turn == provider_turn_id), None)
+    turn = analysis.turns_by_id.get(provider_turn_id)
     if turn is None or (input_key is not None and input_key not in turn.inputs):
         return None
     _, rows, stop = _codex_completed_turn(analysis, provider_turn_id)

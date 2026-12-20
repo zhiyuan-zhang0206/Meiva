@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -13,14 +14,15 @@ from base.lm.harness.antigravity import sealed_command_completions
 from base.lm.harness.antigravity.transcript import AgyLedgerTurn, agy_ledger
 from base.lm.harness.antigravity.transcript.input_store import (
     ROW_KEY,
+    BoundInput,
     Ledger,
     SentInput,
     answers,
-    bind_inputs,
     input_ledger_signature,
     input_row_digest,
     inputs_path,
     load_ledger,
+    resolve_inputs,
 )
 from base.lm.harness.antigravity.transcript.snapshot import transcript_path
 from base.lm.harness.session.evidence.record import RecordRow
@@ -74,12 +76,13 @@ def agy_provider_status(stop_reason: AgyTerminalReason | None) -> HostProviderSt
 
 def agy_input_ledger(path: Path) -> Ledger:
     ledger_path = inputs_path(path)
-    if (
-        ledger_path.resolve(strict=True) != ledger_path
-        or ledger_path.stat().st_size > MAX_BLOCK_BYTES
-    ):
-        raise AgyHostRecordError("Antigravity input journal is not locally verifiable")
+    _require_local_journal(ledger_path)
     return load_ledger(ledger_path, max_bytes=MAX_BLOCK_BYTES)
+
+
+def _require_local_journal(path: Path) -> None:
+    if path.resolve(strict=True) != path or path.stat().st_size > MAX_BLOCK_BYTES:
+        raise AgyHostRecordError("Antigravity input journal is not locally verifiable")
 
 
 def agy_sent_input(ledger: Ledger, input_key: str) -> SentInput:
@@ -209,10 +212,13 @@ def has_agy_current_bound_input(path: Path, start: int, prompt: RecordRow, key: 
 class AgyRecordAnalysis:
     path: Path
     rows: tuple[FileRow, ...]
+    row_offsets: tuple[int, ...]
     rows_by_offset: Mapping[int, FileRow]
     session_id: str
     ledger: TurnLedger
     turns: tuple[AgyLedgerTurn, ...]
+    turns_by_id: Mapping[str, AgyLedgerTurn]
+    journal: _InputJournal
     live_stop_reasons: Mapping[str, AgyTerminalReason]
 
     def provider_status(self, turn: AgyLedgerTurn) -> HostProviderStatus | None:
@@ -241,6 +247,33 @@ def _provider_turn_id(turn: AgyLedgerTurn) -> str:
     return f"{prefix}{turn.start}"
 
 
+@dataclass(frozen=True, slots=True)
+class _InputJournal:
+    sent_by_key: Mapping[str, SentInput]
+    refs_by_key: Mapping[str, list[BoundInput]]
+    error: OSError | AgyHostRecordError | None
+
+
+def _read_input_journal(path: Path) -> tuple[Ledger, _InputJournal]:
+    journal_error: OSError | AgyHostRecordError | None = None
+    try:
+        _require_local_journal(path)
+    except (OSError, AgyHostRecordError) as error:
+        journal_error = error
+    # Binding retains the scan's historical attribution. Only a locally verified
+    # journal can prove a completed foreground turn.
+    ledger = load_ledger(path, max_bytes=MAX_BLOCK_BYTES if journal_error is None else None)
+    counts = Counter(item.key for item in ledger.sent)
+    dropped = frozenset(ledger.dropped)
+    sent = {
+        item.key: item for item in ledger.sent if counts[item.key] == 1 and item.key not in dropped
+    }
+    refs: dict[str, list[BoundInput]] = {}
+    for item in ledger.bound_entries():
+        refs.setdefault(item.key, []).append(item)
+    return ledger, _InputJournal(sent, refs, journal_error)
+
+
 def analyze_agy_record(
     home: Path,
     session_id: str,
@@ -254,19 +287,30 @@ def analyze_agy_record(
     if path.resolve(strict=True) != path:
         raise AgyHostRecordError("Antigravity record is not at its canonical provider path")
     raw_rows = RecordFile(path).rows_after(0).rows
-    bound, _fresh = bind_inputs(path, raw_rows)
+    input_ledger, journal = _read_input_journal(inputs_path(path))
+    bound = resolve_inputs(((row.offset, row.row) for row in raw_rows), input_ledger)
     rows = tuple(
-        FileRow(row.offset, row.end, fields) for row, fields in zip(raw_rows, bound, strict=True)
+        FileRow(
+            row.offset,
+            row.end,
+            {**row.row, ROW_KEY: bound[row.offset]}
+            if row.offset in bound
+            else {key: value for key, value in row.row.items() if key != ROW_KEY},
+        )
+        for row in raw_rows
     )
     ledger_turns = agy_ledger(rows, input_keys)
     ledger = TurnLedger(tuple(item.turn for item in ledger_turns))
     return AgyRecordAnalysis(
         path,
         rows,
+        tuple(row.offset for row in rows),
         {row.offset: row for row in rows},
         session_id,
         ledger,
         ledger_turns,
+        {_provider_turn_id(turn): turn for turn in reversed(ledger_turns)},
+        journal,
         {} if live_stop_reasons is None else dict(live_stop_reasons),
     )
 
@@ -284,20 +328,22 @@ def agy_record_signature(home: Path, session_id: str) -> tuple[int, ...] | None:
 
 
 def agy_turn_for_identity(analysis: AgyRecordAnalysis, turn_id: str) -> AgyLedgerTurn:
-    found = next((turn for turn in analysis.turns if _provider_turn_id(turn) == turn_id), None)
+    found = analysis.turns_by_id.get(turn_id)
     if found is not None:
         return found
     raise AgyHostRecordError("Antigravity record has no such turn")
 
 
+def _span_rows(analysis: AgyRecordAnalysis, turn: AgyLedgerTurn) -> tuple[RecordRow, ...]:
+    start = bisect_left(analysis.row_offsets, turn.start)
+    end = bisect_left(analysis.row_offsets, turn.end, lo=start)
+    return tuple(RecordRow(row.offset, row.end, row.row) for row in analysis.rows[start:end])
+
+
 def _agy_span(
     analysis: AgyRecordAnalysis, turn: AgyLedgerTurn
 ) -> tuple[tuple[RecordRow, ...], tuple[RecordRow, ...], tuple[RecordRow, ...]]:
-    rows = tuple(
-        RecordRow(row.offset, row.end, row.row)
-        for row in analysis.rows
-        if turn.start <= row.offset < turn.end
-    )
+    rows = _span_rows(analysis, turn)
     if not rows or not all(
         (
             rows[-1].offset == turn.planner_offsets[-1],
@@ -310,13 +356,8 @@ def _agy_span(
     relative = tuple(
         RecordRow(row.offset - turn.start, row.end - turn.start, row.fields) for row in rows
     )
-    planners = tuple(
-        next(row for row in relative if row.offset == offset - turn.start)
-        for offset in turn.planner_offsets
-    )
-    seen = tuple(
-        row.offset + turn.start for row in relative if row.fields.get("type") == "PLANNER_RESPONSE"
-    )
+    planners = tuple(row for row in relative if row.fields.get("type") == "PLANNER_RESPONSE")
+    seen = tuple(row.offset + turn.start for row in planners)
     if not all(
         (
             seen == turn.planner_offsets,
@@ -330,13 +371,17 @@ def _agy_span(
 def _agy_journal_valid(
     analysis: AgyRecordAnalysis, turn: AgyLedgerTurn, rows: Sequence[RecordRow]
 ) -> None:
-    ledger = agy_input_ledger(analysis.path)
+    journal = analysis.journal
+    if journal.error is not None:
+        raise journal.error
     absolute = {row.offset: row for row in rows}
     bindings = tuple(zip(turn.turn.inputs, (turn.start, *turn.steered_offsets), strict=True))
     for key, offset in bindings:
-        sent = agy_sent_input(ledger, key)
+        sent = journal.sent_by_key.get(key)
+        if sent is None:
+            raise AgyHostRecordError("Antigravity has no unique current input journal entry")
         row = absolute[offset]
-        refs = [link for link in ledger.bound_entries() if link.key == key]
+        refs = journal.refs_by_key.get(key, ())
         if (
             row.fields.get(ROW_KEY) != key
             or offset < sent.min_offset
@@ -359,11 +404,7 @@ def _agy_turn_view(
     if not turn.planner_offsets or turn.end <= turn.start:
         raise AgyHostRecordError("Antigravity projected turn has no provider planner evidence")
     if turn.turn.origin is TurnOrigin.HARNESS:
-        rows = tuple(
-            RecordRow(row.offset, row.end, row.row)
-            for row in analysis.rows
-            if turn.start <= row.offset < turn.end
-        )
+        rows = _span_rows(analysis, turn)
         planners = background_planners(rows, turn.planner_offsets)
         if not planners:
             raise AgyHostRecordError("Antigravity background reply has no complete planner span")

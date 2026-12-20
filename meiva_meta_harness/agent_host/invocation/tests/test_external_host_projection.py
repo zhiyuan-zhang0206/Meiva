@@ -38,6 +38,10 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnStatus,
 )
 from meiva_meta_harness.agent_host.invocation.provider.claude_record import cli_turn_id
+from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
+    RecordAnalysisBatch,
+    load_record_analysis,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
     record_delivery_batch,
@@ -444,7 +448,9 @@ def test_startup_projects_autonomous_turns_from_the_session_linked_by_an_input(
     )
 
     source = ExternalRecordSource("claude_code", home, workspace)
-    scan = startup_external_scan(conn, source, now=_NOW)
+    scan = startup_external_scan(
+        source, (key,), (), now=_NOW, analyses=RecordAnalysisBatch(load_record_analysis)
+    )
     assert not scan.gaps
     autonomous, opening = scan.turns
     assert autonomous.origin == "harness" and autonomous.input_keys == ()

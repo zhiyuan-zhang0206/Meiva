@@ -456,11 +456,11 @@ async def test_preview_resolves_autonomous_and_replacing_inline_replies(tmp_path
             ),
         ]
 
-    def project(rows: list[dict[str, object]]) -> int:
+    async def project(rows: list[dict[str, object]]) -> int:
         _ = path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
         scan = scan_external_record(source, _CLAUDE_SESSION, (), now=_NOW)
         assert not scan.gaps
-        result = record_observations(
+        result = await record_observations(
             writes,
             clock,
             lambda _agent, _: profile,
@@ -473,15 +473,15 @@ async def test_preview_resolves_autonomous_and_replacing_inline_replies(tmp_path
         return len(result.turns)
 
     rows = native_turn("quiet", "")
-    assert project(rows) == 1
+    assert await project(rows) == 1
     assert await _snapshot(writes, projection) == NotificationSnapshot(
         unavailable_hosts=(), notifications=()
     )
     rows.extend(native_turn("public", "MEIVA_DISPLAY_TO_USER\nCLI **preview**"))
-    assert project(rows) == 1
+    assert await project(rows) == 1
     (unread,) = (await _snapshot(writes, projection)).notifications
     assert unread.body == "CLI preview"
-    assert project(rows) == 0
+    assert await project(rows) == 0
     assert (await _snapshot(writes, projection)).notifications == (unread,)
 
     with writes.local_turn_transaction(_AGENT, write=True) as (conn, _):

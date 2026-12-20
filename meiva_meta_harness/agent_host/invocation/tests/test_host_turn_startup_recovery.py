@@ -21,7 +21,8 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.startup import recover_startup
-from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
+from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus, RecordScan
+from meiva_meta_harness.agent_host.invocation.provider.record_analysis import RecordAnalysisBatch
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import RecordProfile
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
@@ -29,6 +30,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     record_delivery_batch,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    read_projected_sessions,
     read_projected_turn_for_inbox,
 )
 from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
@@ -166,13 +168,14 @@ def _profiles(config: HostHarnessConfig) -> Callable[[UUID, str], RecordProfile]
 async def _recover(writes: HostLocalWrites, config: HostHarnessConfig) -> None:
     source = ExternalRecordSource("claude_code", config.provider_home, config.workspace)
 
-    def startup_observations(agent: UUID, keys: tuple[str, ...]):
-        del agent, keys
-        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            scan = startup_external_scan(conn, source, now=_now())
-        return scan.turns, scan.gaps
+    def startup_observations(
+        agent: UUID, keys: tuple[str, ...], analyses: RecordAnalysisBatch
+    ) -> RecordScan:
+        with writes.local_turn_transaction(agent, write=False) as (conn, _):
+            known = read_projected_sessions(conn, source.harness)
+        return startup_external_scan(source, keys, known, now=_now(), analyses=analyses)
 
-    await recover_startup(
+    _ = await recover_startup(
         writes,
         system_clock(),
         _profiles(config),

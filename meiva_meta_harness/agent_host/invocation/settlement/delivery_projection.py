@@ -7,7 +7,7 @@ work steps and usage) and writes the projected turn in the caller's transaction.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -28,22 +28,24 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     TurnObservation,
 )
 from meiva_meta_harness.agent_host.invocation.provider.agy_record import (
-    analyze_agy_record,
     read_agy_turn_call_rows,
     read_agy_turn_reply_blocks,
     read_agy_turn_reply_with_work,
 )
 from meiva_meta_harness.agent_host.invocation.provider.claude_record import (
-    load_claude_context,
+    ClaudeRecordContext,
     read_claude_turn_call_rows,
     read_claude_turn_reply,
     read_claude_turn_reply_with_work,
 )
 from meiva_meta_harness.agent_host.invocation.provider.codex_record import (
-    analyze_codex_record,
+    CodexRecordAnalysis,
     read_codex_turn_call_rows,
     read_codex_turn_reply,
     read_codex_turn_reply_with_work,
+)
+from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
+    RecordAnalysisBatch,
 )
 from meiva_meta_harness.agent_host.invocation.provider.usage_record import (
     HostUsageRow,
@@ -53,12 +55,10 @@ from meiva_meta_harness.agent_host.invocation.provider.usage_record import (
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     expand_members,
-    read_delivery_batches,
+    resolve_members,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     attach_projected_reply_publication,
-    read_inbox_operation_ids,
-    record_input_keys,
     write_projected_turn,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import upsert_usage_rows
@@ -91,10 +91,6 @@ def _default_prices() -> PriceBook:
     return PriceBook(load_archive(), {})
 
 
-def resolve_members(conn: Connection, observation: TurnObservation) -> tuple[int, ...]:
-    return expand_members(observation, read_delivery_batches(conn), read_inbox_operation_ids(conn))
-
-
 class _UsageContext(TypedDict):
     session_id: str
     inbox_id: int
@@ -106,8 +102,9 @@ class _UsageContext(TypedDict):
 def _external_plan(
     profile: RecordProfile,
     observation: TurnObservation,
-    keys: Sequence[str],
     *,
+    analyses: RecordAnalysisBatch,
+    input_keys: Callable[[], tuple[str, ...]],
     primary_inbox_id: int,
     now: datetime,
     prices: PriceBook,
@@ -128,12 +125,21 @@ def _external_plan(
     def project(text: str) -> str | None:
         return public_reply(text, "prefix")
 
-    if profile.harness == "claude_code":
-        if profile.workspace is None:
-            raise ValueError("Claude workspace is missing")
-        context = load_claude_context(home, profile.workspace, result.session_id, keys)
-        if context is None:
-            raise ValueError("Claude session record is missing")
+    analysis = analyses.get(
+        (profile.harness, home, profile.workspace, result.session_id), input_keys
+    )
+    if analysis is None:
+        raise ValueError(
+            "Codex rollout is missing"
+            if profile.harness == "codex"
+            else (
+                "Claude session record is missing"
+                if profile.harness == "claude_code"
+                else "Antigravity record is missing"
+            )
+        )
+    if isinstance(analysis, ClaudeRecordContext):
+        context = analysis
         raw = (read_claude_turn_reply(context, result.provider_turn_id),)
         replay = read_claude_turn_reply_with_work(
             context, result.provider_turn_id, primary_key, public_text=project
@@ -143,10 +149,7 @@ def _external_plan(
             start=0,
             **usage_args,
         )
-    elif profile.harness == "codex":
-        analysis = analyze_codex_record(home, result.session_id, keys)
-        if analysis is None:
-            raise ValueError("Codex rollout is missing")
+    elif isinstance(analysis, CodexRecordAnalysis):
         raw = (read_codex_turn_reply(analysis, result.provider_turn_id),)
         replay = read_codex_turn_reply_with_work(
             analysis, result.provider_turn_id, primary_key, public_text=project
@@ -156,10 +159,8 @@ def _external_plan(
             turn_id=result.provider_turn_id,
             **usage_args,
         )
-    elif profile.harness == "antigravity":
-        agy = analyze_agy_record(home, result.session_id, keys)
-        if agy is None:
-            raise ValueError("Antigravity record is missing")
+    else:
+        agy = analysis
         raw = read_agy_turn_reply_blocks(agy, result.provider_turn_id)
         replay = read_agy_turn_reply_with_work(
             agy,
@@ -172,8 +173,6 @@ def _external_plan(
             start=0,
             **usage_args,
         )
-    else:
-        raise ValueError(f"Unsupported external projection profile {profile.harness!r}")
     if replay is None:
         raise ValueError("Projected turn no longer contains the observed input")
     reply, work = replay
@@ -188,21 +187,27 @@ def _external_plan(
 
 
 def plan_turn_evidence(
-    conn: Connection,
     profile: RecordProfile,
     observation: TurnObservation,
     *,
+    analyses: RecordAnalysisBatch,
+    input_keys: Callable[[], tuple[str, ...]],
     primary_inbox_id: int,
     now: datetime,
     prices: PriceBook | None = None,
 ) -> TurnEvidencePlan:
     if observation.status is not ProjectedTurnStatus.COMPLETED:
         return TurnEvidencePlan(work_steps=(), has_reply=False, reply_mode="prefix", usage_rows=())
-    keys = record_input_keys(conn)
     book = _default_prices() if prices is None else prices
     try:
         return _external_plan(
-            profile, observation, keys, primary_inbox_id=primary_inbox_id, now=now, prices=book
+            profile,
+            observation,
+            analyses=analyses,
+            input_keys=input_keys,
+            primary_inbox_id=primary_inbox_id,
+            now=now,
+            prices=book,
         )
     except (OSError, RuntimeError, TypeError, ValueError) as error:
         logger.opt(exception=error).warning(
@@ -259,6 +264,5 @@ __all__ = [
     "TurnEvidencePlan",
     "expand_members",
     "plan_turn_evidence",
-    "resolve_members",
     "write_projection",
 ]

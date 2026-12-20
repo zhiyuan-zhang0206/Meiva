@@ -169,6 +169,69 @@ class RenderedTimeline:
     next_cursor: str | None
 
 
+def _work_cohort_key(item: ProjectedTimelineEntry) -> tuple[str, str | int] | None:
+    if item.projected is not None:
+        return ("turn", item.projected.turn_key)
+    if item.live:
+        root = item.foreground_inbox_id
+        return ("live", item.fact.receipt.inbox_id if root is None else root)
+    return None
+
+
+async def _render_page_batch(
+    reader: ProjectionReader,
+    agent: UUID,
+    candidates: Sequence[ProjectedTimelineEntry | ProjectedReplyEntry],
+    user: OriginPrincipal,
+    authorize: HostScopeCheck | None,
+    *,
+    limit: int,
+    assembly: PageAssembly[dict[str, object], int],
+    work_cohorts: set[tuple[str, str | int]],
+    sender_lookup: SenderLookup | None = None,
+) -> tuple[str | None, bool]:
+    """Append rendered candidates into `assembly`; return `(cursor, budget_stopped)`."""
+    cached_lookup = None if sender_lookup is None else cache(sender_lookup)
+    accepted = 0
+    budget_stopped = False
+    for item in candidates:
+        if accepted >= limit:
+            break
+        cohort_key: tuple[str, str | int] | None = None
+        include_work = False
+        if isinstance(item, ProjectedReplyEntry):
+            rendered = await render_projected_reply(reader, agent, item)
+            check_live_row(LiveCliTurn, rendered)
+        else:
+            cohort_key = _work_cohort_key(item)
+            include_work = item.foreground_inbox_id is None and (
+                cohort_key is None or cohort_key not in work_cohorts
+            )
+            rendered = await render_timeline_entry(
+                reader,
+                agent,
+                item,
+                user,
+                authorize,
+                sender_lookup=cached_lookup,
+                include_work=include_work,
+            )
+            check_live_row(LiveTimelineEntry, rendered)
+        size = len(json.dumps(rendered).encode()) + 2 if assembly.byte_limit is not None else 0
+        if not assembly.append((rendered,), before=item.timeline_seq, size=size):
+            budget_stopped = True
+            break
+        if include_work and cohort_key is not None:
+            work_cohorts.add(cohort_key)
+        accepted += 1
+        if assembly.full:
+            budget_stopped = True
+            break
+    position = assembly.continuation(more=accepted < len(candidates))
+    cursor = None if position is None else TimelineCursor(position).encode()
+    return cursor, budget_stopped
+
+
 async def render_timeline_entries(
     reader: ProjectionReader,
     agent: UUID,
@@ -181,29 +244,19 @@ async def render_timeline_entries(
     sender_lookup: SenderLookup | None = None,
 ) -> RenderedTimeline:
     """Render one sequence-ordered page; a bounded page stops past its byte budget."""
-    page = PageAssembly[dict[str, object], int](_LIVE_PAGE_ENTRY_BYTES if bounded else None)
-    cached_lookup = None if sender_lookup is None else cache(sender_lookup)
-    accepted = 0
-    for item in candidates:
-        if accepted >= limit:
-            break
-        if isinstance(item, ProjectedReplyEntry):
-            rendered = await render_projected_reply(reader, agent, item)
-            check_live_row(LiveCliTurn, rendered)
-        else:
-            rendered = await render_timeline_entry(
-                reader, agent, item, user, authorize, sender_lookup=cached_lookup
-            )
-            check_live_row(LiveTimelineEntry, rendered)
-        size = len(json.dumps(rendered).encode()) + 2 if bounded else 0
-        if not page.append((rendered,), before=item.timeline_seq, size=size):
-            break
-        accepted += 1
-        if page.full:
-            break
-    position = page.continuation(more=accepted < len(candidates))
-    cursor = None if position is None else TimelineCursor(position).encode()
-    return RenderedTimeline(page.entries, cursor)
+    assembly = PageAssembly[dict[str, object], int](_LIVE_PAGE_ENTRY_BYTES if bounded else None)
+    cursor, _ = await _render_page_batch(
+        reader,
+        agent,
+        candidates,
+        user,
+        authorize,
+        limit=limit,
+        assembly=assembly,
+        work_cohorts=set(),
+        sender_lookup=sender_lookup,
+    )
+    return RenderedTimeline(assembly.entries, cursor)
 
 
 def _head_needs_context(entries: Sequence[dict[str, object]]) -> bool:
@@ -228,7 +281,10 @@ async def read_timeline_page(
     cursor = query.before if descending else query.after
     browser_page = authorize is not None and descending and query.before_prior_id == "latest"
     page_count = _MAX_HEAD_PAGES if browser_page and cursor is None else 1
-    entries: list[dict[str, object]] = []
+    assembly = PageAssembly[dict[str, object], int](
+        _LIVE_PAGE_ENTRY_BYTES if browser_page else None
+    )
+    work_cohorts: set[tuple[str, str | int]] = set()
     for _ in range(page_count):
         candidates = await asyncio.to_thread(
             reader.read_candidates,
@@ -240,21 +296,20 @@ async def read_timeline_page(
             replay_work=authorize is not None,
             lookahead=True,
         )
-        rendered = await render_timeline_entries(
+        cursor, budget_stopped = await _render_page_batch(
             reader,
             agent,
             candidates,
             user,
             authorize,
             limit=query.limit,
-            bounded=browser_page,
+            assembly=assembly,
+            work_cohorts=work_cohorts,
             sender_lookup=sender_lookup,
         )
-        entries.extend(rendered.entries)
-        cursor = rendered.next_cursor
-        if cursor is None or not _head_needs_context(entries):
+        if cursor is None or budget_stopped or not _head_needs_context(assembly.entries):
             break
-    return RenderedTimeline(entries, cursor)
+    return RenderedTimeline(assembly.entries, cursor)
 
 
 def _entry_needs_timestamp(
@@ -326,8 +381,14 @@ def _entry_work_reply(
     *,
     replay_scope: HostScopeCheck | None,
     filter_private_work: bool,
+    include_work: bool = True,
 ) -> tuple[tuple[TimelineItem, ...], str | None, bool]:
-    work_steps = _filter_private_work(item.work_steps) if filter_private_work else item.work_steps
+    if not include_work:
+        work_steps: tuple[TimelineItem, ...] = ()
+    elif filter_private_work:
+        work_steps = _filter_private_work(item.work_steps)
+    else:
+        work_steps = item.work_steps
     if resolved is None:
         return work_steps, None, False
     reply: str | None
@@ -392,6 +453,7 @@ async def render_projected_turn(
     replay_scope: HostScopeCheck | None,
     user_chat: bool,
     filter_private_work: bool,
+    include_work: bool = True,
 ) -> tuple[dict[str, object], str | None]:
     fact, projected, live = item.fact, item.projected, item.live
     if projected is None and not live:
@@ -409,12 +471,13 @@ async def render_projected_turn(
         )
     status_value = entry_status_value(projected, live=live)
     derive = projected is not None and item.timing is None and status_value != "running"
+    effective_replay = replay_scope if include_work else None
     resolved = await _entry_evidence(
         reader,
         agent,
         item,
         authorize=authorize,
-        replay_scope=replay_scope,
+        replay_scope=effective_replay,
         user_chat=user_chat,
         derive=derive,
     )
@@ -422,8 +485,9 @@ async def render_projected_turn(
     work_steps, reply, unavailable = _entry_work_reply(
         item,
         resolved,
-        replay_scope=replay_scope,
+        replay_scope=effective_replay,
         filter_private_work=filter_private_work,
+        include_work=include_work,
     )
     response = _turn_response(
         item,
@@ -444,6 +508,7 @@ async def render_timeline_entry(
     authorize: HostScopeCheck | None,
     *,
     sender_lookup: SenderLookup | None = None,
+    include_work: bool = True,
 ) -> dict[str, object]:
     fact = item.fact
     input_source = "user" if fact.receipt.principal == user else "other"
@@ -456,6 +521,7 @@ async def render_timeline_entry(
         replay_scope=authorize if item.may_replay_work else None,
         user_chat=user_chat,
         filter_private_work=authorize is None,
+        include_work=include_work,
     )
     details.update(_timeline_times(item, replayed_input if user_chat else None))
     details.update(_work_timing_fields(item))

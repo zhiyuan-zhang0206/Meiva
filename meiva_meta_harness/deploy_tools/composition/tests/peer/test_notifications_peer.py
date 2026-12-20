@@ -75,6 +75,7 @@ from meiva_meta_harness.fleet.user.user_wire import (
     PeerNotificationsRequest,
 )
 from meiva_meta_harness.host.net.peer_exchange import PeerErrorReply
+from meiva_meta_harness.host.net.read_snapshot import SNAPSHOT_TIMEOUT_S
 
 _USER = OriginPrincipal("user:fixture")
 _ORIGIN = "http://127.0.0.1:8280"
@@ -544,16 +545,18 @@ async def test_unreachable_peer_drops_last_snapshot_and_stalls_only_to_its_deadl
 
             gate = asyncio.Event()
             mini.peer_gate = gate
-            started = time.monotonic()
-            stalled = await _browser_snapshot(client)
-            elapsed = time.monotonic() - started
-            assert elapsed < 2.0  # timing-guard: only catches a hang
-            assert stalled.notifications == ()
-            assert stalled.unavailable_hosts == ("mini",)
+            try:
+                started = time.monotonic()
+                stalled = await _browser_snapshot(client)
+                elapsed = time.monotonic() - started
+                assert elapsed < SNAPSHOT_TIMEOUT_S + 1.0  # timing-guard: only catches a hang
+                assert stalled.notifications == ()
+                assert stalled.unavailable_hosts == ("mini",)
 
-            _advance_seen(mini, OTHER_AGENT)
-            gate.set()
-            mini.peer_gate = None
+                _advance_seen(mini, OTHER_AGENT)
+            finally:
+                gate.set()
+                mini.peer_gate = None
             cleared = await _browser_snapshot(client)
             assert cleared == NotificationSnapshot(unavailable_hosts=(), notifications=())
 

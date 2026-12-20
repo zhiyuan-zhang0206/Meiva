@@ -47,7 +47,7 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.fleet.host_status import HostStatusPeer
 from meiva_meta_harness.host.net.peer_exchange import PeerErrorReply
-from meiva_meta_harness.host.net.read_snapshot import PeerRead
+from meiva_meta_harness.host.net.read_snapshot import SNAPSHOT_TIMEOUT_S, PeerRead
 
 
 def _local_balances(
@@ -383,7 +383,7 @@ async def test_read_balances_has_one_deadline_and_drops_unreachable_peer_data() 
             HostStatusPeer("mini", nodes, exchange, lambda: now),
             lambda: (local_codex,),
         )
-        async with asyncio.timeout(2.0):
+        async with asyncio.timeout(SNAPSHOT_TIMEOUT_S + 1.0):
             code, body, _ = await status.read_balances()
         assert code == 200
         first = LiveSubscriptionBalances.model_validate_json(body)

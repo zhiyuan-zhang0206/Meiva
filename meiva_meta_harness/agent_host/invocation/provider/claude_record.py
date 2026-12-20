@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -53,53 +54,6 @@ class ClaudeHostRecordError(RuntimeError): ...
 def cli_turn_id(session: str, prompt: str) -> str:
     """The provider turn identity of a turn the CLI ran by itself: its opening row's prompt id."""
     return key_uuid(f"meiva.claude-cli-turn.v1:{session}:{prompt}")
-
-
-def _closing_row(
-    rows: Sequence[RecordRow],
-    closed_at: int | None,
-    session: str,
-    last_blocks: Mapping[str, FileRow] | None = None,
-    by_offset: Mapping[int, RecordRow] | None = None,
-) -> tuple[RecordRow, str]:
-    stop = (
-        by_offset.get(closed_at)
-        if by_offset is not None and closed_at is not None
-        else next((row for row in rows if row.offset == closed_at), None)
-    )
-    stop = None if stop is None else _last_block(rows, stop, last_blocks)
-    uuid = None if stop is None else stop.fields.get("uuid")
-    if stop is None or not isinstance(uuid, str) or not uuid or not _ends_turn(stop, session):
-        raise ClaudeHostRecordError("Claude closing row has no identity")
-    return stop, uuid
-
-
-# meiva:note
-# The CLI writes one model message as a row per content block (a thinking block, then the text), and
-# each row carries the message's stop reason. A turn closes with the message's last row, so the
-# closing message's text is inside the proved span.
-def _last_block(
-    rows: Sequence[RecordRow],
-    stop: RecordRow,
-    last_blocks: Mapping[str, FileRow] | None = None,
-) -> RecordRow:
-    message = _assistant_message(stop.fields)
-    if message is None:
-        return stop
-    if last_blocks is not None and message in last_blocks:
-        found = last_blocks[message]
-        if found.offset >= stop.offset:
-            return RecordRow(found.offset, found.end, found.row)
-    return next(
-        (
-            row
-            for row in reversed(rows)
-            if row.offset >= stop.offset
-            and _assistant_message(row.fields) == message
-            and row.fields.get("isSidechain") is False
-        ),
-        stop,
-    )
 
 
 def _assistant_message(fields: Mapping[str, object]) -> str | None:
@@ -169,10 +123,12 @@ def _reply_row(fields: Mapping[str, object], session_id: str, message_id: str) -
 @dataclass(frozen=True, slots=True)
 class ClaudeRecordContext:
     session_id: str
-    rows: tuple[FileRow, ...]
     record_rows: tuple[RecordRow, ...]
+    row_offsets: tuple[int, ...]
     record_rows_by_offset: Mapping[int, RecordRow]
     ledger: TurnLedger
+    turns_by_id: Mapping[str, LedgerTurn]
+    last_blocks: Mapping[str, RecordRow]
     openings: Mapping[str, FileRow]
     failures: Mapping[str, str]
 
@@ -205,13 +161,34 @@ def load_claude_context(
             elif isinstance(entry, Failure) and current is not None:
                 failures[current] = entry.message
     ledger = TurnLedger().fold(projector.feed(entries, release_held=True))
+    return _indexed_context(session_id, rows, ledger, openings, failures)
+
+
+def _indexed_context(
+    session_id: str,
+    rows: Sequence[FileRow],
+    ledger: TurnLedger,
+    openings: Mapping[str, FileRow],
+    failures: Mapping[str, str],
+) -> ClaudeRecordContext:
     record_rows = tuple(RecordRow(row.offset, row.end, row.row) for row in rows)
     return ClaudeRecordContext(
         session_id,
-        rows,
         record_rows,
+        tuple(row.offset for row in record_rows),
         {row.offset: row for row in record_rows},
         ledger,
+        {
+            claude_turn_identity(session_id, turn): turn
+            for turn in reversed(ledger.turns)
+            if turn.origin is TurnOrigin.HARNESS or turn.inputs
+        },
+        {
+            message: row
+            for row in record_rows
+            if row.fields.get("isSidechain") is False
+            and (message := _assistant_message(row.fields)) is not None
+        },
         openings,
         failures,
     )
@@ -226,12 +203,9 @@ def claude_turn_identity(session: str, turn: LedgerTurn) -> str:
 
 
 def claude_turn_for_identity(context: ClaudeRecordContext, turn_id: str) -> LedgerTurn:
-    for turn in context.ledger.turns:
-        try:
-            if claude_turn_identity(context.session_id, turn) == turn_id:
-                return turn
-        except ClaudeHostRecordError:
-            continue
+    turn = context.turns_by_id.get(turn_id)
+    if turn is not None:
+        return turn
     raise ClaudeHostRecordError("Claude record has no such turn")
 
 
@@ -242,26 +216,34 @@ class _ClaudeTurnView:
     message_id: str
 
 
+def _closing_row(context: ClaudeRecordContext, closed_at: int | None) -> tuple[RecordRow, str]:
+    stop = None if closed_at is None else context.record_rows_by_offset.get(closed_at)
+    if stop is None:
+        raise ClaudeHostRecordError("Claude closing row has no identity")
+    # The CLI writes one row per model message block, each with the stop reason.
+    # Include the last block so the closing message's text is inside the proved span.
+    message = _assistant_message(stop.fields)
+    last = None if message is None else context.last_blocks.get(message)
+    if last is not None and last.offset >= stop.offset:
+        stop = last
+    uuid = stop.fields.get("uuid")
+    if not isinstance(uuid, str) or not uuid or not _ends_turn(stop, context.session_id):
+        raise ClaudeHostRecordError("Claude closing row has no identity")
+    return stop, uuid
+
+
 def _claude_turn_view(context: ClaudeRecordContext, turn: LedgerTurn) -> _ClaudeTurnView:
     opening = context.openings.get(turn.turn)
     if opening is None:
         raise ClaudeHostRecordError("Claude record turn has no opening row")
-    stop, stop_id = _closing_row(
-        context.record_rows,
-        turn.closed_at,
-        context.session_id,
-        None,
-        context.record_rows_by_offset,
-    )
+    stop, stop_id = _closing_row(context, turn.closed_at)
     if turn.origin is not TurnOrigin.HARNESS and (
         not turn.inputs or opening.row.get("uuid") != key_uuid(turn.inputs[0])
     ):
         raise ClaudeHostRecordError("Claude record does not prove this turn's input")
-    rows = tuple(
-        RecordRow(row.offset, row.end, row.row)
-        for row in context.rows
-        if opening.offset <= row.offset <= stop.offset
-    )
+    start_index = bisect_left(context.row_offsets, opening.offset)
+    end_index = bisect_right(context.row_offsets, stop.offset, lo=start_index)
+    rows = context.record_rows[start_index:end_index]
     if not rows:
         raise ClaudeHostRecordError("Claude turn record span is empty")
     return _ClaudeTurnView(opening, rows, _stop_message(stop, context.session_id, stop_id))

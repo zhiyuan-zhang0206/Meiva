@@ -57,6 +57,39 @@ def expand_members(
     return tuple(members)
 
 
+def resolve_members(conn: Connection, observation: TurnObservation) -> tuple[int, ...]:
+    """Resolve only the delivery batches and inbox rows named by this turn."""
+    keys = json.dumps(observation.input_keys)
+    batches = _decode_batches(
+        object_sequence(
+            conn.execute(
+                "SELECT input_key, inbox_ids FROM host_delivery_batch "
+                "WHERE input_key IN (SELECT value FROM json_each(?))",
+                (keys,),
+            ).fetchall()
+        )
+    )
+    member_ids = json.dumps(tuple(inbox_id for batch in batches.values() for inbox_id in batch))
+    rows = object_sequence(
+        conn.execute(
+            """
+            SELECT inbox_operation_id, id FROM host_inbox
+            WHERE inbox_operation_id IN (SELECT value FROM json_each(?))
+               OR id IN (SELECT value FROM json_each(?))
+            """,
+            (keys, member_ids),
+        ).fetchall()
+    )
+    operations: dict[str, int] = {}
+    for row in rows:
+        match row:
+            case (str() as operation, int() as inbox_id):
+                operations[operation] = inbox_id
+            case _:
+                raise ValueError("Malformed inbox operation row")
+    return expand_members(observation, batches, operations)
+
+
 def record_delivery_interrupt(
     conn: Connection,
     reason_inbox_id: int,
@@ -116,9 +149,14 @@ def record_delivery_batch(
 
 
 def read_delivery_batches(conn: Connection) -> dict[str, tuple[int, ...]]:
-    rows = object_sequence(
-        conn.execute("SELECT input_key, inbox_ids FROM host_delivery_batch").fetchall()
+    return _decode_batches(
+        object_sequence(
+            conn.execute("SELECT input_key, inbox_ids FROM host_delivery_batch").fetchall()
+        )
     )
+
+
+def _decode_batches(rows: Sequence[object]) -> dict[str, tuple[int, ...]]:
     batches: dict[str, tuple[int, ...]] = {}
     for row in rows:
         match row:

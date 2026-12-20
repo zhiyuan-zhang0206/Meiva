@@ -34,6 +34,7 @@ from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_lo
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
 from meiva_meta_harness.fleet.user.user_wire import USER_ROSTER_PATH
+from meiva_meta_harness.host.net.read_snapshot import SNAPSHOT_TIMEOUT_S
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
@@ -176,7 +177,7 @@ async def test_live_roster_isolates_an_unavailable_host(
         return _worker_observations(healthy[0])
 
     async with (
-        asyncio.timeout(2),
+        asyncio.timeout(SNAPSHOT_TIMEOUT_S + 1.0),
         httpx.AsyncClient(transport=httpx.MockTransport(transport), trust_env=False) as client,
     ):
         exchange = AgentMessagePeerExchange(client, lambda node: httpx.URL(f"http://{node}"))

@@ -843,3 +843,37 @@ def test_agy_live_stop_witness_overrides_invalid_record_stop_reason(tmp_path: Pa
     stored = read_projected_turn_for_inbox(conn, inbox_id)
     assert stored is not None and stored.status is ProjectedTurnStatus.COMPLETED
     assert stored.result.provider_status == "refused"
+
+
+def test_agy_legacy_input_with_missing_journal_fails_closed(tmp_path: Path) -> None:
+    path = transcript_paths(_AGY_SESSION, home=tmp_path)[0]
+    path.parent.mkdir(parents=True)
+    key = "legacy"
+    _ = _write_agy(
+        path,
+        [
+            _agy_input_row(key, f"<!-- meiva-input:{text_sha256(key)} -->\nhello", step=0),
+            _agy_planner_row("MEIVA_DISPLAY_TO_USER\nreply"),
+        ],
+    )
+    source = ExternalRecordSource("antigravity", tmp_path)
+    scan = scan_external_record(source, _AGY_SESSION, (key,), now=_NOW)
+    assert scan.turns == ()
+    (gap,) = scan.gaps
+    assert gap.source_ref == "agy:turn:agy:0"
+    assert gap.detail.startswith("FileNotFoundError:")
+
+
+def test_agy_tampered_sent_proof_records_only_the_affected_turn_gap(tmp_path: Path) -> None:
+    conn, source, first, second = _agy_two_turn_fixture(tmp_path)
+    conn.close()
+    path = transcript_paths(_AGY_SESSION, home=source.provider_home)[0]
+    journal = inputs_path(path)
+    original = journal.read_text()
+    _ = journal.write_text(original.replace(text_sha256("first"), text_sha256("tampered")))
+    scan = scan_external_record(source, _AGY_SESSION, (first[1], second[1]), now=_NOW)
+    (good,) = scan.turns
+    assert good.input_keys == (second[1],)
+    (gap,) = scan.gaps
+    assert gap.source_ref == "agy:turn:agy:0"
+    assert gap.detail == "AgyHostRecordError: Antigravity input row does not match its journal"

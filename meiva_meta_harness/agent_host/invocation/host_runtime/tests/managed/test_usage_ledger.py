@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
-from contextlib import closing
+from collections.abc import Sequence
+from contextlib import closing, suppress
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
-from threading import Lock
+from threading import Lock, get_ident
+from typing import Literal
 from uuid import UUID, uuid4
+
+import pytest
 
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND
 from base.clock.tests.fakes import clock_at
@@ -47,6 +53,12 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.usage_le
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.startup import (
     ProjectedCommit,
     record_observations,
+)
+from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
+    RecordAnalysis,
+    RecordAnalysisBatch,
+    RecordAnalysisKey,
+    load_record_analysis,
 )
 from meiva_meta_harness.agent_host.invocation.provider.usage_record import (
     HostUsageRow,
@@ -98,7 +110,7 @@ def _inbox_key(writes: HostLocalWrites, text: str) -> str:
     return writes.accept(inbound).receipt.inbox_operation_id
 
 
-def _project(
+async def _project(
     writes: HostLocalWrites,
     source: ExternalRecordSource,
     key: str,
@@ -107,7 +119,7 @@ def _project(
     scanned = scan_external_record(source, _SESSION, (key,), now=_NOW)
     assert len(scanned.turns) == 1 and not scanned.gaps
     profile = RecordProfile(source.harness, source.provider_home, source.workspace, model)
-    committed = record_observations(
+    committed = await record_observations(
         writes,
         clock_at(_NOW),
         lambda _agent, _: profile,
@@ -318,13 +330,17 @@ def _write_claude_fixture(tmp_path: Path, workspace: Path, input_key: str) -> tu
     return claude_home, claude_file
 
 
-def _write_codex_fixture(tmp_path: Path, codex_input_key: str) -> tuple[Path, Path]:
+def _write_codex_fixture(
+    tmp_path: Path,
+    codex_input_key: str,
+    *,
+    codex_turn_id: str = "0190a000-0000-7000-8000-000000000077",
+) -> tuple[Path, Path]:
     codex_home = (tmp_path / "codex").resolve()
     codex_file = (
         codex_home / "sessions" / "2026" / "12" / "15" / f"rollout-2026-12-15-{_SESSION}.jsonl"
     )
     codex_file.parent.mkdir(parents=True, exist_ok=True)
-    codex_turn_id = "0190a000-0000-7000-8000-000000000077"
     codex_lines = [
         {
             "type": "session_meta",
@@ -379,7 +395,7 @@ def _write_codex_fixture(tmp_path: Path, codex_input_key: str) -> tuple[Path, Pa
             "ordinal": 4,
             "payload": {
                 "turn_id": codex_turn_id,
-                "response_id": "resp_codex_1",
+                "response_id": f"resp_{codex_turn_id}",
                 "usage": {
                     "input_tokens": 4_000,
                     "cached_input_tokens": 2_000,
@@ -473,7 +489,7 @@ def _write_agy_fixture(tmp_path: Path, key: str) -> tuple[Path, Path]:
     return agy_home, agy_file
 
 
-def test_projections_commit_claude_codex_and_antigravity_call_usage(tmp_path: Path) -> None:
+async def test_projections_commit_claude_codex_and_antigravity_call_usage(tmp_path: Path) -> None:
     writes = _build_node(tmp_path / "home")
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -494,8 +510,8 @@ def test_projections_commit_claude_codex_and_antigravity_call_usage(tmp_path: Pa
         (ExternalRecordSource("codex", codex_home), codex_key, "gpt-6-sol"),
         (ExternalRecordSource("antigravity", agy_home), agy_key, "gemini-3.1-pro-preview"),
     ):
-        assert _project(writes, source, key, model)
-        assert not _project(writes, source, key, model)
+        assert await _project(writes, source, key, model)
+        assert not await _project(writes, source, key, model)
 
     with writes.local_turn_transaction(_AGENT, write=False) as (conn, _):
         assert conn.execute(
@@ -527,13 +543,15 @@ def test_projections_commit_claude_codex_and_antigravity_call_usage(tmp_path: Pa
     assert service.query_activity(_AGENT, hours=1) == payload
 
 
-def test_activity_reads_exact_window_from_canonical_ledger_and_projection(tmp_path: Path) -> None:
+async def test_activity_reads_exact_window_from_canonical_ledger_and_projection(
+    tmp_path: Path,
+) -> None:
     writes = _build_node(tmp_path / "home")
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     key = _inbox_key(writes, "claude")
     claude_home, _ = _write_claude_fixture(tmp_path, workspace, key)
-    _ = _project(
+    _ = await _project(
         writes,
         ExternalRecordSource("claude_code", claude_home, workspace),
         key,
@@ -625,3 +643,199 @@ async def test_local_host_activity_tracks_and_summarizes_attention(tmp_path: Pat
         default_timezone="America/Los_Angeles",
     )
     assert tz_snap.quiet_seconds == 140.0
+
+
+def _write_agy_replay(path: Path, keys: tuple[str, ...]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("wb") as record, inputs_path(path).open("w", encoding="utf-8") as journal:
+        for index, key in enumerate(keys):
+            offset = record.tell()
+            prompt = {
+                "type": "USER_INPUT",
+                "source": "USER_EXPLICIT",
+                "status": "DONE",
+                "step_index": 2 * index,
+                "content": "<USER_REQUEST>\nhello\n</USER_REQUEST>",
+            }
+            reply = {
+                "type": "PLANNER_RESPONSE",
+                "source": "MODEL",
+                "status": "DONE",
+                "step_index": 2 * index + 1,
+                "content": "MEIVA_DISPLAY_TO_USER\n" + "reply " * 512,
+            }
+            _ = record.write((json.dumps(prompt) + "\n" + json.dumps(reply) + "\n").encode())
+            sent = {
+                "kind": "sent",
+                "key": key,
+                "min_offset": offset,
+                "text_sha256": text_sha256("hello"),
+                "image_count": 0,
+            }
+            bound = {
+                "kind": "bound",
+                "key": key,
+                "offset": offset,
+                "row_digest": input_row_digest(prompt),
+            }
+            _ = journal.write(json.dumps(sent) + "\n" + json.dumps(bound) + "\n")
+
+
+@pytest.mark.parametrize("reuse_scan", [False, True])
+async def test_large_antigravity_replay_uses_one_analysis(
+    tmp_path: Path, *, reuse_scan: bool
+) -> None:
+    writes = _build_node(tmp_path / "host")
+    keys = tuple(_inbox_key(writes, "hello") for _ in range(240))
+    provider_home = tmp_path / "agy"
+    path = transcript_paths(_SESSION, home=provider_home)[0]
+    _write_agy_replay(path, keys)
+    profile = RecordProfile("antigravity", provider_home)
+    source = ExternalRecordSource("antigravity", provider_home)
+    loaded: list[RecordAnalysisKey] = []
+    main_thread = get_ident()
+
+    def load(key: RecordAnalysisKey, inputs: Sequence[str]) -> RecordAnalysis | None:
+        assert get_ident() != main_thread
+        loaded.append(key)
+        return load_record_analysis(key, inputs)
+
+    analyses = RecordAnalysisBatch(load)
+    scan = await asyncio.to_thread(
+        scan_external_record,
+        source,
+        _SESSION,
+        keys,
+        now=_NOW,
+        analyses=analyses if reuse_scan else None,
+    )
+    assert len(scan.turns) == len(keys) and not scan.gaps
+    loop = asyncio.get_running_loop()
+    ticks: list[float] = []
+
+    async def heartbeat() -> None:
+        while True:
+            ticks.append(loop.time())
+            await asyncio.sleep(0.01)
+
+    prices = PriceBook(load_archive(), {})
+    worker = asyncio.create_task(heartbeat())
+    try:
+        committed = await record_observations(
+            writes,
+            clock_at(_NOW),
+            lambda _agent, _: profile,
+            prices,
+            _AGENT,
+            scan.turns,
+            (),
+            analyses=analyses,
+        )
+    finally:
+        _ = worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await worker
+    assert not committed.gaps
+    assert tuple(item.observation for item in committed.turns) == scan.turns
+    assert loaded == [("antigravity", provider_home, None, _SESSION)]
+    assert len(ticks) >= 2
+    assert max(end - start for start, end in pairwise(ticks)) < 0.5
+    path.unlink()
+    inputs_path(path).unlink()
+    skipped = await record_observations(
+        writes,
+        clock_at(_NOW),
+        lambda _agent, _: profile,
+        prices,
+        _AGENT,
+        scan.turns,
+        (),
+        analyses=RecordAnalysisBatch(load),
+    )
+    assert skipped.turns == skipped.gaps == ()
+    assert len(loaded) == 1
+
+
+@pytest.mark.parametrize("harness", ["claude_code", "codex"])
+async def test_external_turns_share_batch_analysis(
+    tmp_path: Path, harness: Literal["claude_code", "codex"]
+) -> None:
+    writes = _build_node(tmp_path / "host")
+    first, second = (_inbox_key(writes, "go") for _ in range(2))
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    if harness == "claude_code":
+        home, path = _write_claude_fixture(tmp_path, workspace, first)
+        _, other = _write_claude_fixture(tmp_path / "second", workspace, second)
+        tail = other.read_bytes().replace(b"msg_claude_1", b"msg_claude_2")
+        tail = tail.replace(
+            b"00000000-0000-4000-8000-000000000001", b"00000000-0000-4000-8000-000000000003"
+        )
+        tail = tail.replace(
+            b"00000000-0000-4000-8000-000000000002", b"00000000-0000-4000-8000-000000000004"
+        )
+    else:
+        home, path = _write_codex_fixture(tmp_path, first)
+        _, other = _write_codex_fixture(
+            tmp_path / "second", second, codex_turn_id="0190a000-0000-7000-8000-000000000078"
+        )
+        tail = other.read_bytes().split(b"\n", 1)[1].replace(b'"id": "u1"', b'"id": "u2"')
+        tail = tail.replace(b'"id": "a1"', b'"id": "a2"')
+    with path.open("ab") as stream:
+        _ = stream.write(tail)
+    source = ExternalRecordSource(harness, home, workspace)
+    profile = RecordProfile(harness, home, workspace)
+    scan = scan_external_record(source, _SESSION, (first, second), now=_NOW)
+    assert len(scan.turns) == 2 and not scan.gaps
+    loaded: list[RecordAnalysisKey] = []
+
+    def load(key: RecordAnalysisKey, inputs: Sequence[str]) -> RecordAnalysis | None:
+        loaded.append(key)
+        return load_record_analysis(key, inputs)
+
+    result = await record_observations(
+        writes,
+        clock_at(_NOW),
+        lambda _agent, _: profile,
+        None,
+        _AGENT,
+        scan.turns,
+        (),
+        analyses=RecordAnalysisBatch(load),
+    )
+    assert not result.gaps
+    assert tuple(item.observation for item in result.turns) == scan.turns
+    assert loaded == [(harness, home, workspace, _SESSION)]
+
+
+@pytest.mark.parametrize("change", ["transcript", "journal"])
+async def test_projection_drops_changed_analysis_from_scan(tmp_path: Path, change: str) -> None:
+    writes = _build_node(tmp_path / "host")
+    key = _inbox_key(writes, "hello")
+    provider_home = tmp_path / "agy"
+    path = transcript_paths(_SESSION, home=provider_home)[0]
+    _write_agy_replay(path, (key,))
+    profile = RecordProfile("antigravity", provider_home)
+    source = ExternalRecordSource("antigravity", provider_home)
+    analyses = RecordAnalysisBatch(load_record_analysis)
+    scan = scan_external_record(source, _SESSION, (key,), now=_NOW, analyses=analyses)
+    assert len(scan.turns) == 1 and not scan.gaps
+
+    if change == "journal":
+        inputs_path(path).unlink()
+    else:
+        with path.open("ab") as stream:
+            _ = stream.write(b"\n")
+    result = await record_observations(
+        writes,
+        clock_at(_NOW),
+        lambda _agent, _: profile,
+        None,
+        _AGENT,
+        scan.turns,
+        (),
+        analyses=analyses,
+    )
+    assert not result.turns
+    (gap,) = result.gaps
+    assert gap.detail == "ValueError: Provider record changed during projection"

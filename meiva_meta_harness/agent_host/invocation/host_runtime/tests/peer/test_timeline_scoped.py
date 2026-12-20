@@ -299,3 +299,197 @@ async def test_timeline_wire_resolves_queued_agent_sender(
     assert rendered["input_origin"] == sender.value
     assert rendered["input_sender_alias"] == "9934"
     assert rendered.get("input_sender_label") == label
+
+
+def _record_batched_work(
+    writes: HostLocalWrites, inbox_ids: tuple[int, ...], items: tuple[TimelineItem, ...]
+) -> None:
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        facts = [read_inbound_fact(conn, AGENT, inbox_id) for inbox_id in inbox_ids]
+        assert all(fact is not None for fact in facts)
+        keys = tuple(fact.receipt.inbox_operation_id for fact in facts if fact is not None)
+        observation = TurnObservation(
+            ProjectedTurnResult(
+                harness="antigravity",
+                session_id="batch-session",
+                provider_turn_id="batch-turn",
+            ),
+            ProjectedTurnStatus.COMPLETED,
+            keys,
+        )
+        _ = write_projection(
+            conn,
+            observation,
+            profile=RecordProfile("antigravity"),
+            now=fixed_now(),
+            work_steps=items,
+            has_reply=True,
+        )
+
+
+@pytest.mark.parametrize("order", ["asc", "desc"])
+async def test_batched_projected_turn_attaches_work_items_once_in_both_orders(
+    tmp_path: Path, order: str
+) -> None:
+    writes = fixture_host(tmp_path)
+    primary = submit_chat(writes, "primary")
+    steer_one = submit_chat(writes, "steer one")
+    steer_two = submit_chat(writes, "steer two")
+    work = tuple(
+        TimelineItem(item_id=f"step-{index}", kind="code_output", payload="x" * 2048)
+        for index in range(10)
+    )
+    _record_batched_work(writes, (primary, steer_one, steer_two), work)
+    replay_calls: list[int | None] = []
+
+    class _CountingEvidence:
+        def read_reply(self, query: ProjectedTurnQuery) -> str | None:
+            del query
+            return "batched reply"
+
+        def read_work(
+            self, query: ProjectedTurnQuery
+        ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
+            replay_calls.append(query.inbox_id)
+            return "batched reply", work
+
+        def read_input_timestamp(self, query: ProjectedTurnQuery) -> str | None:
+            del query
+            return None
+
+    routes = LocalRoutes(
+        writes,
+        _ReadOnlyDelivery(),
+        {AGENT: Harness.ANTIGRAVITY},
+        OriginPrincipal("user:fixture"),
+        projection=ProjectionReader(
+            writes, evidence=lambda _agent, _conn: _CountingEvidence(), now=fixed_now
+        ),
+    )
+    request: dict[str, object] = {"agent": str(AGENT), "order": order, "limit": 32}
+    if order == "desc":
+        request["before_prior_id"] = "latest"
+    status, raw, _ = await routes.apply_user(
+        "timeline", AGENT, json.dumps(request).encode(), lambda _state: None
+    )
+    assert status == 200
+    rows = TypeAdapter(list[dict[str, JsonValue]])
+    entries = rows.validate_python(TypeAdapter(dict[str, JsonValue]).validate_json(raw)["entries"])
+    expected_ids = (
+        [primary, steer_one, steer_two] if order == "asc" else [steer_two, steer_one, primary]
+    )
+    assert [entry["inbox_id"] for entry in entries] == expected_ids
+    with_work = [entry for entry in entries if "work_items" in entry]
+    assert [entry["inbox_id"] for entry in with_work] == [primary]
+    assert len(rows.validate_python(with_work[0]["work_items"])) == len(work)
+    assert replay_calls == [primary]
+    assert all(entry["reply"] == "batched reply" for entry in entries)
+    assert len(raw) < 40_000
+
+
+async def test_live_batched_turn_attaches_work_items_once_on_primary(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    primary, steer_one, steer_two = (
+        submit_chat(writes, text) for text in ("live root", "live steer 1", "live steer 2")
+    )
+    work = tuple(
+        TimelineItem(item_id=f"live-{index}", kind="code_output", payload="y" * 2048)
+        for index in range(8)
+    )
+    routes = LocalRoutes(
+        writes,
+        _ReadOnlyDelivery(),
+        {AGENT: Harness.ANTIGRAVITY},
+        OriginPrincipal("user:fixture"),
+        projection=ProjectionReader(
+            writes,
+            now=fixed_now,
+            running_inputs=lambda _agent: (primary, steer_one, steer_two),
+            running_work=lambda _agent: {
+                primary: work,
+                steer_one: work,
+                steer_two: work,
+            },
+        ),
+    )
+    objects = TypeAdapter(dict[str, JsonValue])
+    rows = TypeAdapter(list[dict[str, JsonValue]])
+    for order in ("asc", "desc"):
+        request: dict[str, object] = {"agent": str(AGENT), "order": order, "limit": 32}
+        if order == "desc":
+            request["before_prior_id"] = "latest"
+        status, raw, _ = await routes.apply_user(
+            "timeline", AGENT, json.dumps(request).encode(), lambda _state: None
+        )
+        assert status == 200
+        entries = rows.validate_python(objects.validate_json(raw)["entries"])
+        with_work = [entry for entry in entries if "work_items" in entry]
+        assert [entry["inbox_id"] for entry in with_work] == [primary]
+        assert len(rows.validate_python(with_work[0]["work_items"])) == len(work)
+        for entry in entries:
+            if entry["inbox_id"] != primary:
+                assert entry["foreground_inbox_id"] == primary
+                assert "work_items" not in entry
+
+
+async def test_head_context_iterations_share_one_byte_budget(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    primary = submit_chat(writes, "root")
+    _record_work(
+        writes,
+        primary,
+        (TimelineItem(item_id="big", kind="code_output", payload="z" * (420 << 10)),),
+    )
+    steer = submit_chat(writes, "s" * (140 << 10))
+    routes = LocalRoutes(
+        writes,
+        _ReadOnlyDelivery(),
+        {AGENT: Harness.CLAUDE_CODE},
+        OriginPrincipal("user:fixture"),
+        projection=ProjectionReader(
+            writes,
+            now=fixed_now,
+            running_inputs=lambda _agent: (primary, steer),
+        ),
+    )
+    objects = TypeAdapter(dict[str, JsonValue])
+    rows = TypeAdapter(list[dict[str, JsonValue]])
+
+    status, raw, _ = await routes.apply_user(
+        "timeline",
+        AGENT,
+        json.dumps(
+            {
+                "agent": str(AGENT),
+                "order": "desc",
+                "limit": 1,
+                "before_prior_id": "latest",
+            }
+        ).encode(),
+        lambda _state: None,
+    )
+    assert status == 200
+    head = objects.validate_json(raw)
+    head_entries = rows.validate_python(head["entries"])
+    assert [entry["inbox_id"] for entry in head_entries] == [steer]
+    assert head_entries[0]["foreground_inbox_id"] == primary
+    assert isinstance(head["next_cursor"], str)
+
+    status, older_raw, _ = await routes.apply_user(
+        "timeline",
+        AGENT,
+        json.dumps(
+            {
+                "agent": str(AGENT),
+                "order": "desc",
+                "limit": 1,
+                "before": head["next_cursor"],
+                "before_prior_id": "latest",
+            }
+        ).encode(),
+        lambda _state: None,
+    )
+    assert status == 200
+    older_entries = rows.validate_python(objects.validate_json(older_raw)["entries"])
+    assert [entry["inbox_id"] for entry in older_entries] == [primary]
+    assert len(rows.validate_python(older_entries[0]["work_items"])) == 1

@@ -29,6 +29,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.timeline
     render_timeline_entry,
 )
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
+from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
+    RecordAnalysisBatch,
+    load_record_analysis,
+)
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
     RecordProfile,
@@ -115,9 +119,10 @@ def _publish_claude_record(
     profile = RecordProfile("claude_code", provider_home=claude_home, workspace=workspace)
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         plan = plan_turn_evidence(
-            conn,
             profile,
             observation,
+            analyses=RecordAnalysisBatch(load_record_analysis),
+            input_keys=lambda: (fact.receipt.inbox_operation_id,),
             primary_inbox_id=inbox_id,
             now=fixed_now(),
         )
