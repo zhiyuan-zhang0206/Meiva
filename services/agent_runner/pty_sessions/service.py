@@ -34,7 +34,13 @@ from typing import TypeGuard
 import psutil
 
 from base.clock import Timers
-from base.host.env.registry import session_credential_keys
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import (
+    NETWORK_PROXY_KEYS,
+    PROCESS_RECIPES,
+    ProcessHomes,
+    process_environment,
+)
 from base.log import logger
 from base.native_process.kernel_identity import pid_starttime_ticks
 from base.native_process.os_platform import is_macos
@@ -111,37 +117,30 @@ def _is_object_dict(value: object) -> TypeGuard[dict[object, object]]:
     return isinstance(value, dict)
 
 
-# meiva:note
-# `base_environ` is the environment this service was started with: its daemon reads it once and hands
-# it in, so a shell child gets that base plus the caller's overlay and never a fresh read of the
-# process's own environment (the service writes no variable after start).
-#
-# The shell's environment is this service's, minus its own markers and minus every credential
-# `session_credential_keys()` names, then the caller's overlay. The service environment is the base
-# (the creator's own variables, an `SSH_AUTH_SOCK`, are not carried; the caller forwards what a
-# shell needs); a service-profile marker must never leak into a shell child (`import meiva` under a
-# runner profile fails fast), nor an activated virtualenv the caller did not ask for. An explicit
-# overlay entry for either of those two wins.
-#
-# A credential is dropped even when the overlay names it: the rule is that a credential is read
-# from the file that holds it, never carried in a child's environment.
-def child_env(overlay: object, *, base_environ: Mapping[str, str]) -> dict[str, str]:
+def child_env(
+    overlay: object, *, base_environ: Mapping[str, str], homes: ProcessHomes
+) -> dict[str, str]:
+    """Validate a shell request against the recipe before allocating a PTY."""
     if not _is_object_dict(overlay):
         raise RequestError(protocol.BAD_REQUEST, "env must be an object of strings")
-    env = dict(base_environ)
-    env.pop("MEIVA_PROCESS_PROFILE", None)
-    env.pop("VIRTUAL_ENV", None)
+    os_keys = PROCESS_RECIPES[ProcessKind.AGENT_SHELL].os_keys - NETWORK_PROXY_KEYS
+    environ = dict(base_environ)
+    launch_facts: dict[str, str] = {}
     for key, value in overlay.items():
         if not isinstance(key, str) or not isinstance(value, str):
             raise RequestError(protocol.BAD_REQUEST, "env must be an object of strings")
         if not key or "=" in key or "\0" in key or "\0" in value:
             raise RequestError(protocol.BAD_REQUEST, f"env entry {key!r} cannot be forwarded")
-        env[key] = value
-    for key in session_credential_keys():
-        env.pop(key, None)
-    env.setdefault("TERM", "xterm-256color")
-    env.setdefault("LANG", "en_US.UTF-8")
-    return env
+        if key in os_keys:
+            environ[key] = value
+        else:
+            launch_facts[key] = value
+    try:
+        return process_environment(
+            ProcessKind.AGENT_SHELL, environ=environ, homes=homes, launch_facts=launch_facts
+        )
+    except ValueError as exc:
+        raise RequestError(protocol.BAD_REQUEST, str(exc)) from exc
 
 
 class PtyService:
@@ -152,12 +151,14 @@ class PtyService:
         *,
         home: Path,
         base_environ: Mapping[str, str],
+        homes: ProcessHomes,
         process_control: ProcessControl,
         timers: Timers,
         now: Callable[[], float],
         pid: int,
     ) -> None:
         self._home = home
+        self._homes = homes
         self._base_environ = base_environ
         self._process_control = process_control
         self._timers = timers
@@ -263,7 +264,7 @@ class PtyService:
         cmd = req.get("cmd")
         if cmd is not None and not isinstance(cmd, str):
             raise RequestError(protocol.BAD_REQUEST, "cmd must be a string")
-        env = child_env(req.get("env", {}), base_environ=self._base_environ)
+        env = child_env(req.get("env", {}), base_environ=self._base_environ, homes=self._homes)
         with self._allocation_lock:
             existing = self._live(name)
             if existing is not None:

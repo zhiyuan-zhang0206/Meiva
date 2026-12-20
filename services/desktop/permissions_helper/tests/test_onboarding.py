@@ -328,7 +328,15 @@ def test_a_host_is_described_from_the_facts_the_root_hands_in(tmp_path: Path) ->
         python=sys.executable,
         home=home,
         user_home=user_home,
-        environ={"PATH": "/marker/bin"},
+        environ={
+            "PATH": "/marker/bin",
+            "HOME": "/wrong",
+            "VIRTUAL_ENV": "/foreign",
+            "OPENAI_API_KEY": "secret",
+            "MEIVA_NODE_HOME": str(home),
+            "MEIVA_HOME": str(tmp_path / "data"),
+            "ALL_PROXY": "socks5://proxy.example",
+        },
         helper=serve(cast("PermissionsHelperClient", helper)),
         timers=ManualTimers(),
     )
@@ -337,7 +345,13 @@ def test_a_host_is_described_from_the_facts_the_root_hands_in(tmp_path: Path) ->
     assert seat.home == user_home
     assert seat.workdir == home / "permissions-onboarding"
     assert seat.record_path == gate.record_path(home)
-    assert "/marker/bin" in seat.env["PATH"]
+    assert seat.env == {
+        "PATH": "/marker/bin",
+        "HOME": str(user_home),
+        "MEIVA_NODE_HOME": str(home),
+        "MEIVA_HOME": str(tmp_path / "data"),
+        "ALL_PROXY": "socks5://proxy.example",
+    }
 
 
 def test_a_platform_without_a_helper_is_a_host_with_no_client_and_nothing_to_check(

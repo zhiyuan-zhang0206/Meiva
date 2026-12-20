@@ -25,10 +25,13 @@ import psutil
 
 from base.clock import Timers
 from base.host.env.port_table import FIXED_PORTS
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import ProcessHomes, process_environment
 from base.host.permissions_helper.client import (
     HelperFactory,
     PermissionsHelperClient,
 )
+from base.host.system.hostport import process_account
 from base.log import logger
 from base.native_process.kernel_identity import pid_starttime_ticks
 from base.native_process.os_platform import Platform, is_macos
@@ -288,12 +291,18 @@ class HelperProcSessionBackend(SessionBackend):
         stdout_path = session_log_path(name, home=self._home)
         stderr_path = stderr_append if stderr_append is not None else stdout_path
         logs_path(self._home).mkdir(parents=True, exist_ok=True)
+        _, _, user_home = process_account()
+        child_environ = process_environment(
+            ProcessKind.HELPER_CHILD,
+            environ=env,
+            homes=ProcessHomes.from_environment(env, user_home=user_home),
+        )
         spawned = spawn_via_helper(
             self._client_factory(),
             name,
             argv,
             cwd,
-            env=env,
+            env=child_environ,
             stdout=stdout_path,
             stderr=stderr_path,
         )

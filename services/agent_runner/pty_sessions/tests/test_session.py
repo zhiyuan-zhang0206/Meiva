@@ -26,6 +26,7 @@ import psutil
 import pytest
 
 from base.clock import SYSTEM_TIMERS
+from base.host.env.processes import ProcessHomes
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.native_process.ownership import OwnedProcess
@@ -336,6 +337,7 @@ def test_closure_error_clears_the_closing_state(live_session: MakeSession) -> No
     refusing = PtyService(
         home=meiva_home(),
         base_environ=dict(os.environ),
+        homes=ProcessHomes(meiva_home(), meiva_home(), meiva_home()),
         process_control=control,
         now=float,
         timers=SYSTEM_TIMERS,
@@ -396,6 +398,7 @@ def test_a_session_transcript_is_opened_in_the_logs_of_the_service_home(tmp_path
     service = PtyService(
         home=served_home,
         base_environ=dict(os.environ),
+        homes=ProcessHomes(meiva_home(), meiva_home(), meiva_home()),
         process_control=SYSTEM_PROCESS_CONTROL,
         now=time.time,
         timers=SYSTEM_TIMERS,

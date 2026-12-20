@@ -29,9 +29,9 @@ class SessionBackend(abc.ABC):
     ) -> bool:
         """Launch ``cmd`` as a detached, named background session.
 
-        ``env`` is the **complete** child environment dict — the caller is
-        responsible for building it (``base.sessions.env_forwarding.forward_env_dict`` is the
-        shared builder every current caller uses).
+        ``env`` supplies validated launch facts and allowed OS fields to the
+        PTY service. Direct process backends build a HELPER_CHILD environment
+        from the supplied mapping.
 
         ``login_shell`` wraps the command in ``bash -lc`` so user-local PATH
         additions are visible.

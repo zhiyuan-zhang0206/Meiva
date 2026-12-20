@@ -111,8 +111,6 @@ usage-ledger-writer-owners = "names"
 [ambient-readers.environ]
 "base.host.env.registry.process_environment()" = "returns the live os.environ"
 "base.host.git.gitenv.git_env()" = { why = "copies the live os.environ when no mapping is passed", unless = "environ" }
-"base.native_process.child_env.daemon_process_env()" = "filters the live os.environ"
-"base.native_process.child_env.inherited_process_env()" = "copies the live os.environ"
 "meiva.boot.is_launched_process()" = "judges the launch facts from the live os.environ"
 "meiva.boot.process_disable_entries()" = "reads the SDK disable entries from the live os.environ"
 
@@ -259,7 +257,6 @@ skill-script-patterns = [
 "base/toolchain/editable_install.py::hidden-cache:_read_editable_install" = "caches the parsed allowlist violation state of an editable install to avoid repeating disk file-stats on every execute_code"
 "base/host/env/registry.py::hidden-singleton:derived_env_keys" = "a static view of the env registry"
 "base/host/env/registry.py::hidden-singleton:health_port_env_aliases" = "a static view of the env registry"
-"base/host/env/registry.py::hidden-singleton:session_forward_keys" = "a static view of the env registry"
 "base/native_process/pidfd.py::hidden-singleton:pidfd_libc" = "a ctypes loader of the pidfd syscalls: code, not state"
 
 # clock-lattice (scripts.rules.owners.clock_lattice): where lattice vocabulary may be defined, and the

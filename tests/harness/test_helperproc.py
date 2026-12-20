@@ -18,6 +18,7 @@ import pytest
 
 from base.clock import SYSTEM_TIMERS
 from base.host.permissions_helper.client import PermissionsHelperClient
+from base.host.system.hostport import process_account
 from base.native_process.kernel_identity import pid_starttime_ticks
 from base.sessions import helperproc
 from base.sessions.record import SessionRecord
@@ -123,7 +124,7 @@ def test_new_session_preserves_login_shell_env_stderr_and_record(
             "meiva-service",
             "python -m services.example.daemon",
             unit_home,
-            env={"MEIVA_TEST": "forwarded"},
+            env={"LANG": "C", "MEIVA_TEST": "dropped", "MEIVA_HOME": str(unit_home)},
             stderr_append=stderr,
         )
         assert calls == [
@@ -134,7 +135,12 @@ def test_new_session_preserves_login_shell_env_stderr_and_record(
                     "-lc",
                     f"cd {unit_home.as_posix()} && {prefix}exec python -m services.example.daemon",
                 ],
-                "env": {"MEIVA_TEST": "forwarded"},
+                "env": {
+                    "HOME": str(process_account()[2]),
+                    "LANG": "C",
+                    "MEIVA_HOME": str(unit_home),
+                    "MEIVA_NODE_HOME": str(process_account()[2] / ".meiva" / "host"),
+                },
                 "cwd": str(unit_home),
                 "stdout": str(unit_home / "logs" / "meiva-service.out.log"),
                 "stderr": str(stderr),
@@ -150,7 +156,7 @@ def test_new_session_preserves_login_shell_env_stderr_and_record(
             "meiva-service",
             "python -m services.example.daemon",
             unit_home,
-            env={"MEIVA_TEST": "forwarded"},
+            env={"LANG": "C", "MEIVA_TEST": "dropped", "MEIVA_HOME": str(unit_home)},
         )
         assert len(calls) == 1
 
@@ -547,14 +553,12 @@ def test_backend_route_matrix(
 
 
 def test_permissions_helper_spawn_defaults_off() -> None:
-    from base.host.env.agent_env import HOST_SCOPE_ENV_KEYS
     from base.sessions.helperproc import HelperSettings
 
     defaults = HelperSettings()
     assert defaults.permissions_helper_spawn is False
     assert defaults.permissions_helper_enabled is True
     assert defaults.permissions_helper_port == 9223
-    assert "MEIVA_PERMISSIONS_HELPER_SPAWN" in HOST_SCOPE_ENV_KEYS
 
 
 def _child_main() -> None:

@@ -16,13 +16,11 @@ __all__ = [
     "HOMEBREW_PREFIXES",
     "HOST_NAME_ENV",
     "HOST_SCHEDULE_SDK_SOCKET_ENV",
-    "HOST_SCOPE_ENV_KEYS",
     "HOST_SDK_SOCKET_ENV",
     "MACOS_GNU_BIN_DIRS",
     "MEIVA_HOME_ENV",
     "MEIVA_PYTHON_ENV",
     "MEIVA_PYTHON_EXECUTABLE_ENV",
-    "SESSION_CREDENTIAL_KEYS",
     "ModelOverrides",
     "built_from_values",
     "host_schedule_sdk_socket_from",
@@ -73,95 +71,6 @@ def host_sdk_socket_from(environ: Mapping[str, str]) -> str | None:
 
 def host_schedule_sdk_socket_from(environ: Mapping[str, str]) -> str | None:
     return environ.get(HOST_SCHEDULE_SDK_SOCKET_ENV)
-
-
-# meiva:note
-# Credentials a session child never inherits, whatever its parent happens to carry (an earlier task,
-# 405 ruling 2026-10-30).
-#
-# A pty session's environment is the pty-sessions service's own environment plus the caller's
-# overlay, so every secret the service inherits reaches every shell child - a schedule script, an
-# agent shell, a watcher. Measured on the gateway home: a schedule script saw 107
-# MEIVA_* keys including the cluster secret, the Cloudflare token, retired channel secrets and the
-# redis passwords, none of which any schedule job reads.
-#
-# Rule: a credential this list names is read from the file that holds it, never carried in a
-# child's environment. (The host delivers only the names a child needs in its launch spec, such as
-# the web-search keys to harness/SDK children; the generic session child set stays credential-free.)
-#
-# `MEIVA_DB_URL` and `MEIVA_REDIS_URL` are deliberately NOT here: they also carry a password, but
-# they are the user's psql/redis-cli channel for a live session, and stripping them would
-# break diagnosis on every host. They are the first candidates of the second step.
-SESSION_CREDENTIAL_KEYS = frozenset(
-    {
-        "MEIVA_ALERTS_WEBHOOK_TOKEN",
-        "MEIVA_CF_API_TOKEN",
-        "MEIVA_CLUSTER_SECRET",
-        "MEIVA_FEISHU_APP_SECRET",
-        "MEIVA_REDIS_ADMIN_PASSWORD",
-        "MEIVA_REDIS_PASSWORD",
-        "MEIVA_TELEGRAM_BOT_TOKEN",
-    }
-)
-
-
-# meiva:note
-# The host-scoped environment keys a daemon/session child may inherit. These are the launch
-# environment's per-host facts: the machine identity and capability flags, per-unit health ports,
-# and the daemon/tool locations a session child needs. Cluster-scoped and agent-scoped values
-# never ride a session child; the launcher delivers them instead.
-HOST_SCOPE_ENV_KEYS = frozenset(
-    {
-        "MEIVA_AGENT_HOST_HEALTH_PORT",
-        "MEIVA_AGENT_HOST_MEMORY_MAX_MB",
-        "MEIVA_AGENT_HOST_MEMORY_SWAP_MAX_MB",
-        "MEIVA_BROWSER_ORIGINS",
-        "MEIVA_BROWSER_REACH_PROBE_INTERVAL_S",
-        "MEIVA_BROWSER_REACH_TIMEOUT_S",
-        "MEIVA_CHROME_BINARY",
-        "MEIVA_CROSS_MACHINE_TRANSFER_BACKEND",
-        "MEIVA_DATA_PLANE_HOST",
-        "MEIVA_EMBEDDINGGEMMA_BIND_HOST",
-        "MEIVA_EMBEDDINGGEMMA_CACHE_DIR",
-        "MEIVA_EMBEDDINGGEMMA_DEVICE",
-        "MEIVA_EMBEDDINGGEMMA_LITERT_PATH",
-        "MEIVA_EMBEDDINGGEMMA_MAX_INPUT_LENGTH",
-        "MEIVA_EMBEDDINGGEMMA_MODEL_PATH",
-        "MEIVA_EMBEDDINGGEMMA_PYTHON",
-        "MEIVA_EXEC_OOM_SCORE_ADJ",
-        "MEIVA_FRONTEND_HEALTHCHECK_URL",
-        "MEIVA_GATEWAY_HEALTH_URL",
-        "MEIVA_GATEWAY_PIDFILE",
-        "MEIVA_GATEWAY_PORT",
-        "MEIVA_GATEWAY_URL",
-        "MEIVA_HARNESS_HIDDEN_OOM_SCORE_ADJ",
-        "MEIVA_HARNESS_OOM_SCORE_ADJ",
-        "MEIVA_MACHINE_DESCRIPTION",
-        "MEIVA_MACHINE_HOST",
-        HOST_NAME_ENV,
-        "MEIVA_MACHINE_SERVE_AGENT_RUNNER",
-        "MEIVA_MACHINE_SERVE_GATEWAY",
-        "MEIVA_MEMORY_INDEXER_HEALTH_PORT",
-        "MEIVA_MEMORY_RERANK_CANDIDATES",
-        "MEIVA_MEMORY_RERANK_MODEL",
-        "MEIVA_MEMORY_SEARCH_ACQUIRE_TIMEOUT_SECONDS",
-        "MEIVA_MEMORY_SEARCH_BACKEND_DEADLINE_GRACE_SECONDS",
-        "MEIVA_MEMORY_SEARCH_DATA_DIR",
-        "MEIVA_MEMORY_SEARCH_DEADLINE_SECONDS",
-        "MEIVA_MEMORY_SEARCH_MAX_BATCH_ROWS",
-        "MEIVA_MEMORY_SEARCH_MAX_CONCURRENCY",
-        "MEIVA_MEMORY_SEARCH_PIDFILE",
-        "MEIVA_OPS_CONCURRENCY",
-        "MEIVA_PERMISSIONS_HELPER_ARTIFACT_DIR",
-        "MEIVA_PERMISSIONS_HELPER_ENABLED",
-        "MEIVA_PERMISSIONS_HELPER_SPAWN",
-        "MEIVA_PROJECT_ROOT",
-        "MEIVA_REQUIRE_GITHUB_PR",
-        "MEIVA_RESTORE_DRILL_IO_MIB_PER_S",
-        "MEIVA_REWRITE_RETIRE_AFTER_FAILURES",
-        "MEIVA_SERVICE_PATH",
-    }
-)
 
 
 # meiva:note

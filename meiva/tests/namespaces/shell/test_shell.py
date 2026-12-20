@@ -6,8 +6,11 @@ Persistent sessions are the agent host's; their end-to-end tests run with the ho
 
 import os
 import subprocess
+from contextlib import suppress
+from dataclasses import replace
 from pathlib import Path
 
+import psutil
 import pytest
 
 import meiva
@@ -42,10 +45,28 @@ def test_run_shell_features_work() -> None:
     assert stdout.strip() == "4"  # "abc\n" = 4 characters
 
 
-def test_run_timeout_raises() -> None:
-    """Timeout raises subprocess.TimeoutExpired."""
-    with pytest.raises(subprocess.TimeoutExpired):
-        meiva.shell.run("sleep 10", timeout=1.0)
+def test_run_timeout_stops_the_background_child() -> None:
+    with pytest.raises(subprocess.TimeoutExpired) as caught:
+        meiva.shell.run("sleep 30 & echo $!; wait", timeout=1.0)
+    child_pid = int(caught.value.output)
+    with suppress(psutil.NoSuchProcess):
+        child = psutil.Process(child_pid)
+        if child.status() != psutil.STATUS_ZOMBIE:
+            child.wait(timeout=2)
+
+
+def test_run_projects_the_bound_environment(tmp_path: Path) -> None:
+    bound = process_context.require_bound_context()
+    process_context.bind_context(
+        replace(bound, environ={"DEEPSEEK_API_KEY": "secret", "MEIVA_AGENT_ID": "81"})
+    )
+    try:
+        output, _, status = meiva.shell.run(
+            'printf "%s:%s" "$MEIVA_AGENT_ID" "${DEEPSEEK_API_KEY-unset}"', cwd=tmp_path
+        )
+    finally:
+        process_context.bind_context(bound)
+    assert (output, status) == ("81:unset", 0)
 
 
 def test_run_explicit_cwd_overrides_default(tmp_path: Path) -> None:

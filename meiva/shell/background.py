@@ -128,7 +128,6 @@ def start_host(
             host,
             activate_venv=cwd_is_inside_checkout(cwd, host.checkout),
             agent_id=identity.alias or 0,
-            overrides=None,
         )
         _ensure_pty_started(backend, allocated.pty_name, cwd, env)
         pty_started = True

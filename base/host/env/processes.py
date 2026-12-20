@@ -67,7 +67,8 @@ from base.host.env.process_lifecycle import (
     stop_plan,
     unit_lifecycle,
 )
-from base.paths.host_home import HOST_HOME_ENV
+from base.paths.home import home_from_env
+from base.paths.host_home import HOST_HOME_ENV, host_home
 
 __all__ = [
     "BASE_OS_KEYS",
@@ -172,6 +173,14 @@ class ProcessHomes:
     user_home: Path
     host_home: Path
     meiva_home: Path
+
+    @classmethod
+    def from_environment(cls, environ: Mapping[str, str], *, user_home: Path) -> ProcessHomes:
+        return cls(
+            user_home=user_home,
+            host_home=host_home(environ, user_home=user_home),
+            meiva_home=home_from_env(environ, user_home=user_home),
+        )
 
 
 class PathMode(StrEnum):
@@ -307,6 +316,12 @@ class ProcessRecipe:
     agent_auth_env: Mapping[str, AgentAuthEnv] = field(default=_EMPTY_AUTH_ENV)
     fixed_env: tuple[tuple[str, str], ...] = ()
 
+    def facts_from_environment(self, environ: Mapping[str, str]) -> dict[str, str]:
+        """Select the declared facts from an existing launch environment."""
+        return {
+            fact.name: environ[fact.name] for fact in self.launch_facts if environ.get(fact.name)
+        }
+
 
 _BASE = BASE_OS_KEYS
 _EXTERNAL = EXTERNAL_OS_KEYS
@@ -431,18 +446,14 @@ PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] =
             os_keys=_BASE,
             path_mode=PathMode.HARNESS_CHILD,
             launch_facts=(
-                LaunchFact("MEIVA_AGENT_ID", _INTEGER_FACT),
-                LaunchFact(HOST_SDK_SOCKET_ENV, _PATH_FACT, required=False),
-                LaunchFact(CHROME_MCP_SOCKET_ENV, _PATH_FACT, required=False),
-                LaunchFact(COMPUTER_MCP_SOCKET_ENV, _PATH_FACT, required=False),
-                LaunchFact(MEIVA_PYTHON_ENV, _PATH_FACT, required=False),
-                LaunchFact(MEIVA_PYTHON_EXECUTABLE_ENV, _PATH_FACT, required=False),
+                *_TOOL_FACTS,
                 LaunchFact("TERM", required=False),
                 LaunchFact("VIRTUAL_ENV", _PATH_FACT, required=False),
             ),
             host_home_env=HOST_HOME_ENV,
             meiva_home_env=MEIVA_HOME_ENV,
             credential_source=CredentialSourceKind.HOST_FILE,
+            fixed_env=(("TERM", "xterm-256color"),),
         ),
         _process_lifecycle.ProcessKind.WEB: ProcessRecipe(
             os_keys=_BASE,
@@ -494,7 +505,14 @@ PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] =
             meiva_home_env=MEIVA_HOME_ENV,
             fixed_env=(("PYTHONUNBUFFERED", "1"),),
         ),
-        _process_lifecycle.ProcessKind.TOOL: _BASE_RECIPE,
+        _process_lifecycle.ProcessKind.TOOL: ProcessRecipe(
+            os_keys=_BASE | frozenset({"VIRTUAL_ENV"}),
+            path_mode=PathMode.UNCHANGED,
+            launch_facts=_TOOL_FACTS,
+            host_home_env=HOST_HOME_ENV,
+            meiva_home_env=MEIVA_HOME_ENV,
+            credential_source=CredentialSourceKind.HOST_FILE,
+        ),
         _process_lifecycle.ProcessKind.CHROME: _BASE_RECIPE,
         _process_lifecycle.ProcessKind.BROWSER_COMPANION: _BASE_RECIPE,
         _process_lifecycle.ProcessKind.SSH_TUNNEL: _BASE_RECIPE,
@@ -706,8 +724,16 @@ def _assemble(
     homes: ProcessHomes,
     launch_facts: Mapping[str, str] | None,
 ) -> dict[str, str]:
+    facts = _validated_launch_facts(kind, recipe, launch_facts)
+    if kind is _process_lifecycle.ProcessKind.AGENT_SHELL:
+        environ = {"LANG": "en_US.UTF-8", **environ}
+        executable = facts.get(MEIVA_PYTHON_EXECUTABLE_ENV)
+        if executable is not None:
+            environ["PATH"] = os.pathsep.join(
+                (str(Path(executable).parent), environ.get("PATH", ""))
+            )
     environment = _environment_base(kind, recipe, environ, homes)
-    environment.update(_validated_launch_facts(kind, recipe, launch_facts))
+    environment.update(facts)
     forbidden = set(environment) & FORBIDDEN_ENV_NAMES
     if forbidden:
         raise ValueError(f"process environment for {kind.value} cannot carry {sorted(forbidden)}")

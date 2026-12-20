@@ -8,7 +8,7 @@
 # checkout is at right now) and the ordered code version derived from it
 # (`code_version`), native admission and resource ownership scopes
 # (`turn_identity`, `runtime_incarnation`), one bounded POSIX command's process
-# group (`posix_command`), one exec child's process group (`exec_domain`), child-process environment primitives (`child_env`), strict
+# group (`posix_command`), one exec child's process group (`exec_domain`), strict
 # process-observation value types (`evidence`), the local Unix peer identity
 # helper (`unix_peer`) and the stop-clock family (`stop_timing`). Moving the commit,
 # platform and identity primitives here — rather than leaving them beside the sessions that use

@@ -9,6 +9,8 @@ from typing import TextIO
 
 from base.clock import Clock, Timers
 from base.clock.ids import new_uuid
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import ProcessHomes, process_environment
 from base.host.permissions_helper.client import HelperFactory
 from base.host.permissions_helper.grants import gate, probe, triggers
 from base.host.permissions_helper.grants.catalog import PermissionItem
@@ -48,11 +50,13 @@ def gate_host(
     timers: Timers,
     python: str,
 ) -> GateHost:
-    from base.sessions import env_forwarding
-
     return GateHost(
         client=None if helper is None else helper(),
-        env=env_forwarding.forward_env_dict(environ, activate_venv=False),
+        env=process_environment(
+            ProcessKind.HELPER_CHILD,
+            environ=environ,
+            homes=ProcessHomes.from_environment(environ, user_home=user_home),
+        ),
         workdir=home / "permissions-onboarding",
         home=user_home,
         record_path=gate.record_path(home),

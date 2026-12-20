@@ -46,7 +46,6 @@ def test_launch_path_activates_venv(unit_home: Path) -> None:
     from base.host.env.registry import process_environment
     from base.native_process.os_platform import raise_fd_limit
     from base.sessions.backend import get_backend
-    from base.sessions.env_forwarding import forward_env_dict
 
     raise_fd_limit(65536)
     backend = get_backend(timers=SYSTEM_TIMERS, home=unit_home, services=HelperSettings())
@@ -55,7 +54,7 @@ def test_launch_path_activates_venv(unit_home: Path) -> None:
         "venvcheck-launch",
         _probe_cmd(out),
         repo_root(),
-        env=forward_env_dict(process_environment()),
+        env=dict(process_environment()),
     )
     try:
         env = _read(out)

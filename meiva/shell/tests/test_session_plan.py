@@ -75,40 +75,29 @@ def test_the_table_maps_ids_to_display_names() -> None:
     assert session_table(names, PREFIX) == {0: None, 5: "dev-server"}
 
 
-def _host(*, with_venv: bool = True) -> SessionHost:
-    forwarded = {"PATH": "/venv/bin:/usr/bin", "MEIVA_HOME": "/home/x"}
-    if with_venv:
-        forwarded["VIRTUAL_ENV"] = "/venv"
-    return SessionHost(checkout=Path("/checkout"), forwarded=forwarded)
+def _host() -> SessionHost:
+    return SessionHost(
+        checkout=Path("/checkout"),
+        launch_facts={
+            "MEIVA_PYTHON_EXECUTABLE": "/checkout/.venv/bin/python",
+            "VIRTUAL_ENV": "/checkout/.venv",
+        },
+    )
 
 
 def test_a_session_inside_the_checkout_activates_its_venv() -> None:
-    env = session_environment(_host(), activate_venv=True, agent_id=41, overrides=None)
-    assert env["VIRTUAL_ENV"] == "/venv"
-    assert env["PATH"] == "/venv/bin:/usr/bin"
+    env = session_environment(_host(), activate_venv=True, agent_id=41)
+    assert env["VIRTUAL_ENV"] == "/checkout/.venv"
 
 
-def test_a_session_outside_the_checkout_keeps_the_path_but_not_the_venv() -> None:
-    env = session_environment(_host(), activate_venv=False, agent_id=41, overrides=None)
+def test_a_session_outside_the_checkout_keeps_its_interpreter_but_not_activation() -> None:
+    host = _host()
+    env = session_environment(host, activate_venv=False, agent_id=41)
     assert "VIRTUAL_ENV" not in env
-    assert env["PATH"] == "/venv/bin:/usr/bin"
+    assert env["MEIVA_PYTHON_EXECUTABLE"] == "/checkout/.venv/bin/python"
+    assert host.launch_facts["VIRTUAL_ENV"] == "/checkout/.venv"
 
 
 def test_every_session_names_its_owner() -> None:
-    env = session_environment(_host(), activate_venv=True, agent_id=41, overrides=None)
+    env = session_environment(_host(), activate_venv=True, agent_id=41)
     assert env["MEIVA_AGENT_ID"] == "41"
-    assert env["MEIVA_HOME"] == "/home/x"
-
-
-def test_overrides_win_and_the_forwarded_mapping_is_untouched() -> None:
-    host = _host()
-    env = session_environment(
-        host, activate_venv=False, agent_id=41, overrides={"MEIVA_DB_URL": "u", "PATH": "/p"}
-    )
-    assert env["MEIVA_DB_URL"] == "u"
-    assert env["PATH"] == "/p"
-    assert dict(host.forwarded) == {
-        "PATH": "/venv/bin:/usr/bin",
-        "MEIVA_HOME": "/home/x",
-        "VIRTUAL_ENV": "/venv",
-    }

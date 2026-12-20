@@ -25,10 +25,8 @@ import pytest
 
 import base.sessions.backend as sb
 from base.clock import SYSTEM_TIMERS
-from base.host.env.registry import process_environment
 from base.paths.tests.homes import short_unit_home as short_unit_home
 from base.sessions.backend import PosixProcSessionBackend, PtySessionBackend
-from base.sessions.env_forwarding import forward_env_dict
 from base.sessions.helperproc import HelperSettings
 from base.sessions.protocol import SessionBackend
 from base.sessions.pty import client
@@ -135,10 +133,7 @@ def test_new_session_is_idempotent_for_a_live_session(unit_home: Path) -> None:
 @pytest.mark.usefixtures("pty_service")
 def test_new_session_with_the_standard_projection_gets_a_working_shell(unit_home: Path) -> None:
     assert (
-        _backend(unit_home).new_session(
-            _NAME, "", unit_home, env=forward_env_dict(process_environment())
-        )
-        is True
+        _backend(unit_home).new_session(_NAME, "", unit_home, env={"MEIVA_AGENT_ID": "42"}) is True
     )
     type_line(_NAME, "echo projection-ready")
     output_until(_NAME, "projection-ready")
@@ -148,8 +143,8 @@ def test_the_creator_env_reaches_the_shell_in_the_request_not_on_an_argv(
     pty_service: PtyServiceProcess, unit_home: Path
 ) -> None:
     canary = "argv-canary-0042"  # a sentinel to search argv for
-    _new(_NAME, unit_home, env={"MEIVA_TEST_CANARY": canary}, home=unit_home)
-    type_line(_NAME, "echo value=$MEIVA_TEST_CANARY")
+    _new(_NAME, unit_home, env={"TERM": canary}, home=unit_home)
+    type_line(_NAME, "echo value=$TERM")
     output_until(_NAME, f"value={canary}")
     service = psutil.Process(pty_service.pid)
     for process in [service, *service.children(recursive=True)]:

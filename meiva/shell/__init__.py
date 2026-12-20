@@ -4,10 +4,13 @@ and persistent sessions."""
 __all_for_meiva__ = ["run", "run_background", "sessions"]
 
 import os
-import subprocess
 from pathlib import Path
 
 from base.agents.incarnation.host_sdk import ShellNotifyPolicy
+from base.host.env.lifecycle import run_bounded
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import PROCESS_RECIPES, ProcessHomes, process_environment
+from base.host.system.hostport import process_account
 from base.paths.home import user_home
 from meiva.files import agent_workspace
 from meiva.sdk_surface import agent_identity, attachment_transport, process_context
@@ -53,14 +56,22 @@ def run(
             aid = agent_identity.agent_id()
             # agent_id() is None until a bootstrap establishes it.
             cwd = str(user_home() if aid is None else agent_workspace(aid))
-    completed = subprocess.run(  # noqa: S602
-        cmd,
-        shell=True,
+    environ = attachment_transport.host_process_environ()
+    _, _, account_home = process_account()
+    child_environ = process_environment(
+        ProcessKind.TOOL,
+        environ=environ,
+        homes=ProcessHomes.from_environment(environ, user_home=account_home),
+        launch_facts=PROCESS_RECIPES[ProcessKind.TOOL].facts_from_environment(environ),
+    )
+    completed = run_bounded(
+        ProcessKind.TOOL,
+        ["/bin/sh", "-c", cmd],
+        timeout,
+        env=child_environ,
         cwd=cwd,
         capture_output=True,
         text=True,
-        timeout=timeout,
-        check=False,
     )
     return (completed.stdout, completed.stderr, completed.returncode)
 

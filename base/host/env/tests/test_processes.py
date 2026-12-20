@@ -244,18 +244,20 @@ def test_builder_refuses_missing_blank_and_relative_launch_facts(
 ) -> None:
     root = Path("/tmp/meiva-fixture")  # noqa: S108
     facts = _facts_for(kind, sidecar=sidecar, root=root)
-    for name in list(facts):
-        missing = dict(facts)
-        del missing[name]
-        with pytest.raises(ValueError, match="missing required launch fact"):
-            _ = process_environment(
-                kind,
-                environ={},
-                homes=_HOMES,
-                launch_facts=missing,
-                harness=harness,
-                sidecar=sidecar,
-            )
+    for fact in PROCESS_RECIPES[kind].launch_facts:
+        name = fact.name
+        if fact.required:
+            missing = dict(facts)
+            del missing[name]
+            with pytest.raises(ValueError, match="missing required launch fact"):
+                _ = process_environment(
+                    kind,
+                    environ={},
+                    homes=_HOMES,
+                    launch_facts=missing,
+                    harness=harness,
+                    sidecar=sidecar,
+                )
         blank = {**facts, name: "   "}
         with pytest.raises(ValueError, match="must not be blank"):
             _ = process_environment(

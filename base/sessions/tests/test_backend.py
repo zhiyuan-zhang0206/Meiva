@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from base.clock import SYSTEM_TIMERS
-from base.host.env.registry import process_environment
 from base.paths.tests.homes import short_unit_home as short_unit_home
 from base.sessions.backend import (
     PosixProcSessionBackend,
@@ -17,7 +16,7 @@ from base.sessions.backend import (
     get_backend,
     get_shell_backend,
 )
-from base.sessions.env_forwarding import cwd_is_inside_checkout, forward_env_dict
+from base.sessions.env_forwarding import cwd_is_inside_checkout
 from base.sessions.helperproc import HelperSettings
 from base.sessions.protocol import SessionBackend
 from base.sessions.pty.client import PtyClientConfig
@@ -95,16 +94,16 @@ def test_pty_child_virtual_env_projection(
         f"report = Path({str(report)!r}); pending = report.with_suffix('.tmp'); "
         "pending.write_text(json.dumps("
         "{key: os.environ.get(key) for key in "
-        "('VIRTUAL_ENV', 'PTY_AMBIENT_SENTINEL', 'MEIVA_DB_URL')})); pending.replace(report)"
+        "('VIRTUAL_ENV', 'PTY_AMBIENT_SENTINEL')})); pending.replace(report)"
     )
     command = f"{shlex.quote(sys.executable)} -c {shlex.quote(code)}"
-    env = {"VIRTUAL_ENV": "/explicit/venv", "MEIVA_DB_URL": "runner-override"}
+    env = {"VIRTUAL_ENV": "/explicit/venv"}
     try:
         if projection == "default":
-            projected = forward_env_dict(
-                process_environment(),
-                activate_venv=cwd_is_inside_checkout(cwd, checkout),
-                venv=checkout / ".venv",
+            projected = (
+                {"VIRTUAL_ENV": str(checkout / ".venv")}
+                if cwd_is_inside_checkout(cwd, checkout)
+                else {}
             )
             assert backend.new_session(name, "", cwd, env=projected)
         else:
@@ -118,9 +117,7 @@ def test_pty_child_virtual_env_projection(
         child_env = json.loads(report.read_text())
         expected = {"checkout": str(checkout / ".venv"), "explicit": "/explicit/venv", None: None}
         assert child_env["VIRTUAL_ENV"] == expected[expected_venv]
-        assert child_env["PTY_AMBIENT_SENTINEL"] == "preserved"
-        if projection == "explicit":
-            assert child_env["MEIVA_DB_URL"] == "runner-override"
+        assert child_env["PTY_AMBIENT_SENTINEL"] is None
     finally:
         backend.kill_session(name)
         service.stop()

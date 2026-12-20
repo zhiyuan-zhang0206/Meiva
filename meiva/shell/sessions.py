@@ -12,9 +12,12 @@ from pathlib import Path
 
 from base.agents.incarnation.host_sdk import HostSDKClient
 from base.host.env.harness_binaries import meiva_python_env
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import PROCESS_RECIPES
+from base.host.runtime_interpreter import runtime_venv
 from base.paths import repo_root
 from base.sessions.backend import PtySessionBackend
-from base.sessions.env_forwarding import cwd_is_inside_checkout, forward_env_dict
+from base.sessions.env_forwarding import cwd_is_inside_checkout
 from base.sessions.pty.client import PtyClientConfig
 from meiva.sdk_surface import attachment_transport
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
@@ -58,19 +61,17 @@ class HostShellSessions:
         cwd: Path,
         ttl: float,
         system: bool = False,
-        env_overrides: dict[str, str] | None = None,
         host: SessionHost,
     ) -> tuple[int, str]:
         session_plan.validate_name(name)
         ttl = validate_ttl(ttl, system=system)
         identity = self._host_client.identity()
-        allocated = self._host_client.allocate_shell(label=name, cwd=str(cwd), ttl_seconds=ttl)
         env = session_env.session_environment(
             host,
             activate_venv=cwd_is_inside_checkout(cwd, host.checkout),
             agent_id=identity.alias or 0,
-            overrides=env_overrides,
         )
+        allocated = self._host_client.allocate_shell(label=name, cwd=str(cwd), ttl_seconds=ttl)
         backend = self._backend(allocated.pty_socket)
         try:
             started = backend.new_session(allocated.pty_name, "", cwd, env=env)
@@ -140,16 +141,13 @@ def host_python_executable() -> str:
 
 
 # meiva:note
-# The machine facts a new session starts from, read once per creation: this checkout and the environment the session forwards, handed in by the caller.
+# The checkout and the recipe's launch facts are the caller's contribution to a new shell.
 def session_host(environ: Mapping[str, str]) -> SessionHost:
-    forwarded = forward_env_dict(environ, activate_venv=True)
-    return SessionHost(
-        checkout=repo_root(),
-        forwarded={
-            **forwarded,
-            **meiva_python_env(sys.executable),
-        },
-    )
+    checkout = repo_root()
+    facts = PROCESS_RECIPES[ProcessKind.AGENT_SHELL].facts_from_environment(environ)
+    facts.update(meiva_python_env(sys.executable))
+    facts["VIRTUAL_ENV"] = str(runtime_venv(checkout=checkout))
+    return SessionHost(checkout=checkout, launch_facts=facts)
 
 
 # meiva:note
@@ -173,7 +171,6 @@ def create_session(
     cwd: str | Path | None = None,
     ttl: float,
     system: bool = False,
-    env_overrides: dict[str, str] | None = None,
 ) -> tuple[int, str]:
     session_plan.validate_name(name)
     ttl = validate_ttl(ttl, system=system)
@@ -183,7 +180,6 @@ def create_session(
         cwd=shell.workspace() if cwd is None else Path(cwd),
         ttl=ttl,
         system=system,
-        env_overrides=env_overrides,
         host=session_host(attachment_transport.host_process_environ()),
     )
 

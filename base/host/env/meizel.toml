@@ -9,14 +9,13 @@ exports = ["agent_env.py", "agent_slices.py", "boot_actions.py", "credential_con
 "lifecycle.py" = ["process_lifecycle.py"]
 "process_lifecycle.py" = []
 "processes.py" = ["agent_env.py", "credential_contract.py", "harness_paths.py", "process_lifecycle.py"]
-"registry.py" = ["agent_env.py", "processes.py"]
 "tests" = ["agent_env.py", "agent_slices.py", "credential_contract.py", "harness", "harness_binaries.py", "lifecycle.py", "port_lease.py", "port_table.py", "process_lifecycle.py", "processes.py"]
 
 [roots]
 "boot_actions.py" = { kinds = ["environ", "random"], why = "The program-level operation that points this process at a scratch MEIVA_HOME before the first application import, and that names the scratch home it creates at random under the temporary directory; nothing else in base.host.env writes the process environment" }
 "lifecycle.py" = { kinds = ["pid"], why = "the host-death watch checks whether this process leads its own process group (os.getpid/os.getpgrp) so EOF kills its group only when it owns one, never its parent's group; this is this process's own identity statement and cannot come from a caller" }
 "port_lease.py" = { kinds = ["pid"], why = "the holder of a lease is the process holding the flock (`os.getpid()`) and each user owns one lease namespace (`os.getuid()`); caller-supplied ids would let one process answer for another's lease or write into somebody else's namespace" }
-"registry.py" = { kinds = ["environ"], why = "child_env builds the parent->child forwarding dict from the LIVE env (the registry's allowlist keys + passthrough rows); the dict must reflect the parent env, not a snapshot — same child-env handoff as base.sessions.env_forwarding" }
+"registry.py" = { kinds = ["environ"], why = "process_environment exposes the live process environment to composition roots" }
 
 [purity]
 "__init__.py" = "strict"

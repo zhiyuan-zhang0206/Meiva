@@ -195,10 +195,18 @@ def helper_client() -> PermissionsHelperClient:
 
 
 def child_env() -> dict[str, str]:
-    from base.host.env.registry import process_environment
-    from base.sessions import env_forwarding
+    from base.host.env.process_lifecycle import ProcessKind
+    from base.host.env.processes import ProcessHomes, process_environment
+    from base.host.env.registry import process_environment as launch_environment
+    from base.host.system.hostport import process_account
 
-    return env_forwarding.forward_env_dict(process_environment(), activate_venv=False)
+    environ = launch_environment()
+    _, _, user_home = process_account()
+    return process_environment(
+        ProcessKind.HELPER_CHILD,
+        environ=environ,
+        homes=ProcessHomes.from_environment(environ, user_home=user_home),
+    )
 
 
 def spawn_child(

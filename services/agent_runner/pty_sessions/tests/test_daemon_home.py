@@ -54,7 +54,7 @@ def test_pty_daemon_home_cli_binds_under_explicit_node_home(
         assert lock_path(run).exists(), f"expected pty lock at {lock_path(run)}"
         backend = PtySessionBackend(PtyClientConfig(socket_path=sock), node_home)
         assert backend.service_available()
-        assert backend.new_session("cli-home-check", "", tmp_path, env=env)
+        assert backend.new_session("cli-home-check", "", tmp_path, env={"TERM": "dumb"})
         assert ledger_path(run).exists()
         ok, _ = backend.kill_session("cli-home-check", graceful=False)
         assert ok

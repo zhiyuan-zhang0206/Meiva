@@ -43,6 +43,9 @@ from pathlib import Path
 import psutil
 
 from base.clock import Timers
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import ProcessHomes, process_environment
+from base.host.system.hostport import process_account
 from base.log import logger
 from base.native_process.kernel_identity import pid_starttime_ticks
 from base.native_process.os_platform import is_macos
@@ -215,7 +218,7 @@ def new_session(
     already-split argv (`list[str]`) execed directly with no shell — the agent
     launcher passes argv so nothing it composes (an interpreter path with a
     space, the agent id) is ever re-parsed by a shell.
-    `env` is the full child environment (the caller builds it). stdout+stderr go
+    The HELPER_CHILD recipe selects the process environment from `env`. stdout+stderr go
     to the session log; `stderr_append`, when given, splits stderr to that file
     (the agent stderr log).
 
@@ -249,10 +252,16 @@ def new_session(
         str(stderr_path),
         *argv,
     ]
+    _, _, user_home = process_account()
+    child_environ = process_environment(
+        ProcessKind.HELPER_CHILD,
+        environ=env,
+        homes=ProcessHomes.from_environment(env, user_home=user_home),
+    )
     result = subprocess.run(  # noqa: S603 — argv composed from repo-internal literals + int agent_id
         helper,
         cwd=str(cwd),
-        env=env,
+        env=child_environ,
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,

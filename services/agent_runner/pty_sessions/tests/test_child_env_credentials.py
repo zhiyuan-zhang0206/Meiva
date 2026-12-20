@@ -1,63 +1,46 @@
-# meiva:note
-# A pty session child must never inherit a credential (an earlier task, 405 ruling 2026-10-30): the
-# session environment is the pty-sessions service's own plus the caller's overlay, so a secret the
-# service carries would reach every shell on the machine.
-from __future__ import annotations
+from pathlib import Path
 
-from base.host.env.registry import session_credential_keys
-from services.agent_runner.pty_sessions.service import child_env
+import pytest
 
+from base.host.env.credential_contract import CREDENTIAL_NAMES
+from base.host.env.processes import ProcessHomes
+from base.sessions.pty import protocol
+from services.agent_runner.pty_sessions.service import RequestError, child_env
 
-# meiva:note
-# The reverse assertion the ruling asks for: name every credential, not a sample - a set that
-# grows later fails here until the new key is dropped too.
-def test_child_env_drops_every_credential() -> None:
-    base = dict.fromkeys(session_credential_keys(), "secret")
-    base["MEIVA_HOME"] = "/home/u/.meiva"
-    env = child_env({}, base_environ=base)
-    assert [key for key in session_credential_keys() if key in env] == []
+_HOMES = ProcessHomes(Path("/account"), Path("/host"), Path("/meiva"))
 
 
-# meiva:note
-# The positive control: a drop that also emptied the shell would pass the reverse assertion and
-# break every session, so the floor a shell needs is asserted in the same breath.
-def test_child_env_keeps_what_a_shell_needs() -> None:
-    base = {"PATH": "/venv/bin:/usr/bin", "HOME": "/home/u", "MEIVA_HOME": "/home/u/.meiva"}
-    env = child_env({}, base_environ=base)
-    assert env["PATH"] == "/venv/bin:/usr/bin"
-    assert env["HOME"] == "/home/u"
-    assert env["MEIVA_HOME"] == "/home/u/.meiva"
+def test_shell_environment_uses_the_service_base_and_validated_launch_facts() -> None:
+    base = dict.fromkeys(CREDENTIAL_NAMES, "secret")
+    base.update(
+        HOME="/wrong",
+        PATH="/unit/bin:/usr/bin",
+        HTTPS_PROXY="http://proxy.example",
+        VIRTUAL_ENV="/foreign",
+        MEIVA_PROCESS_PROFILE="runner",
+        UNRELATED="unrelated",
+    )
+    env = child_env(
+        {"LANG": "C", "MEIVA_AGENT_ID": "31", "MEIVA_PYTHON_EXECUTABLE": "/venv/bin/python"},
+        base_environ=base,
+        homes=_HOMES,
+    )
+    assert CREDENTIAL_NAMES.isdisjoint(env)
+    assert {"VIRTUAL_ENV", "MEIVA_PROCESS_PROFILE", "UNRELATED"}.isdisjoint(env)
+    assert env["PATH"].startswith("/venv/bin:/unit/bin:/usr/bin:")
+    assert env["HTTPS_PROXY"] == "http://proxy.example"
+    assert env["HOME"] == "/account"
+    assert env["MEIVA_NODE_HOME"] == "/host"
+    assert env["MEIVA_HOME"] == "/meiva"
     assert env["TERM"] == "xterm-256color"
-    assert env["LANG"] == "en_US.UTF-8"
+    assert env["LANG"] == "C"
+    assert env["MEIVA_AGENT_ID"] == "31"
 
 
-# meiva:note
-# A credential is dropped even when the overlay names it: the rule is that a credential is read
-# from the file that holds it, never carried in a child's environment. Silently forwarding it
-# because a caller asked would make the rule a default rather than a boundary.
-def test_child_env_drops_a_credential_the_overlay_names() -> None:
-    env = child_env({"MEIVA_CLUSTER_SECRET": "asked-for"}, base_environ={})
-    assert "MEIVA_CLUSTER_SECRET" not in env
-
-
-# meiva:note
-# Everything else in the overlay still wins over the base - the drop is a named set, not a
-# narrowing of the overlay mechanism.
-def test_child_env_applies_an_ordinary_overlay_entry() -> None:
-    env = child_env({"MEIVA_SCHEDULE_ID": "49"}, base_environ={"MEIVA_SCHEDULE_ID": "1"})
-    assert env["MEIVA_SCHEDULE_ID"] == "49"
-
-
-# meiva:note
-# The machine token is the one credential that must stay: a watcher's overlay carries the
-# launcher's runner projection only when the launcher has one, and a seat rebuilt from the launchd
-# side has none. The carrier is this service's own environment, so an empty projection must leave
-# the token in place.
-def test_an_empty_watcher_projection_leaves_the_machine_token_in_place() -> None:
-    base = {"MEIVA_API_TOKEN": "t" * 40, "MEIVA_HOME": "/home/u/.meiva"}
-    env = child_env({}, base_environ=base)
-    assert env["MEIVA_API_TOKEN"] == "t" * 40
-    # meiva:note
-    # The regression this guards: naming the key in the drop set takes the bearer away from every
-    # session with no error at all, which is how the alarm channel went silent on 2026-11-01.
-    assert "MEIVA_API_TOKEN" not in session_credential_keys()
+@pytest.mark.parametrize(
+    "name", sorted(CREDENTIAL_NAMES | {"MEIVA_API_TOKEN", "MEIVA_DB_URL", "HOME", "HTTPS_PROXY"})
+)
+def test_shell_request_rejects_undeclared_overlays(name: str) -> None:
+    with pytest.raises(RequestError, match=name) as caught:
+        child_env({name: "asked-for"}, base_environ={}, homes=_HOMES)
+    assert caught.value.code == protocol.BAD_REQUEST

@@ -17,9 +17,11 @@ from pathlib import Path
 
 from base.clock import SYSTEM_TIMERS
 from base.host.boundary.untyped import object_of
+from base.host.env.process_lifecycle import ProcessKind, SidecarKind
+from base.host.env.processes import ProcessHomes, process_environment
+from base.host.system.hostport import process_account
 from base.log import logger
 from base.log.sinks import add_sink
-from base.native_process import child_env
 from base.native_process.os_platform import (
     DAEMON_FD_LIMIT,
     LockTimeoutError,
@@ -86,9 +88,18 @@ def main(argv: Sequence[str] | None = None) -> int:
 # meiva:note
 # Run the pty-sessions service over the home directory.
 def _run(run: Path, home: Path) -> int:
+    _, _, user_home = process_account()
+    launch_environ = os.environ
+    homes = ProcessHomes.from_environment(launch_environ, user_home=user_home)
     service = PtyService(
         home=home,
-        base_environ=child_env.inherited_process_env(),
+        homes=homes,
+        base_environ=process_environment(
+            ProcessKind.SIDECAR,
+            sidecar=SidecarKind.PTY_SESSIONS,
+            environ=launch_environ,
+            homes=homes,
+        ),
         process_control=SYSTEM_PROCESS_CONTROL,
         timers=SYSTEM_TIMERS,
         pid=os.getpid(),

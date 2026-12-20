@@ -45,7 +45,6 @@ from base.sessions.tests.poll_until import poll_until
 def test_session_backend_new_session(unit_home: Path) -> None:
     """`meiva start` / `meiva restart` bring every daemon up through here."""
     from base.sessions.backend import PosixProcSessionBackend
-    from base.sessions.env_forwarding import forward_env_dict
     from base.sessions.record import SessionRecord
 
     backend = PosixProcSessionBackend(SYSTEM_TIMERS, unit_home)
@@ -53,13 +52,14 @@ def test_session_backend_new_session(unit_home: Path) -> None:
         "meiva-gateway",
         "sleep 60",
         unit_home,
-        env=forward_env_dict(SECRET_ENV),
+        env=dict(SECRET_ENV),
     )
     try:
         record = SessionRecord.read(unit_home / "run" / "sessions" / "meiva-gateway.json")
         assert record is not None
         cmdline = psutil.Process(record.pid).cmdline()
         assert_clean([record.cmd, *cmdline], label="PosixProcSessionBackend.new_session")
+        assert SECRET_ENV.keys().isdisjoint(psutil.Process(record.pid).environ())
     finally:
         backend.kill_session("meiva-gateway")
 
@@ -67,14 +67,13 @@ def test_session_backend_new_session(unit_home: Path) -> None:
 def test_launch_record_cannot_reach_a_live_process(unit_home: Path) -> None:
     from base.sessions import posixproc
     from base.sessions.backend import PosixProcSessionBackend
-    from base.sessions.env_forwarding import forward_env_dict
 
     backend = PosixProcSessionBackend(SYSTEM_TIMERS, unit_home)
     backend.new_session(
         "meiva-gateway",
         "true",
         unit_home,
-        env=forward_env_dict(SECRET_ENV),
+        env=dict(SECRET_ENV),
     )
     try:
         poll_until(
@@ -98,11 +97,8 @@ def _shell_env_report(name: str) -> str:
 
 def test_agent_shell_session(pty_service: PtyServiceProcess, unit_home: Path) -> None:
     """An agent's own persistent shell. The create is a `new` request to the
-    pty-sessions service carrying the host-scope session forward view in its body
-    (the allowlist deliberately drops the cluster-scope secrets: the shell's
-    children re-source them at their own boot), so the secret values appear
-    NOWHERE in this launch path: not on an argv of the service or the shell, not in
-    the shell's environment."""
+    pty-sessions service carrying only declared launch facts. The recipe keeps
+    the secrets out of the service's and shell's argv and the shell environment."""
     from base.paths import workspace_dir
     from base.sessions.backend import PtySessionBackend, get_shell_backend
     from base.sessions.pty.client import PtyClientConfig
@@ -118,7 +114,7 @@ def test_agent_shell_session(pty_service: PtyServiceProcess, unit_home: Path) ->
         name,
         "",
         cwd,
-        env=session_environment(host, activate_venv=False, agent_id=1, overrides=None),
+        env=session_environment(host, activate_venv=False, agent_id=1),
     )
     assert get_shell_backend(home=unit_home).has_session(name)
 
