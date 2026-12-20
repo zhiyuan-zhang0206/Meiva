@@ -5,11 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.clock.tests.manual_timers import ManualTimers
-from meiva_meta_harness.harness.antigravity.tests.support import Harness, release_timer, start
-from meiva_meta_harness.harness.delivery import HarnessInput
-from meiva_meta_harness.harness.events import (
+from base.api_contracts.harness.arp.events import (
     AssistantText,
     InputInContext,
     SessionClosed,
@@ -23,6 +19,10 @@ from meiva_meta_harness.harness.events import (
     UnsolicitedOutput,
     Usage,
 )
+from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
+from base.clock.tests.manual_timers import ManualTimers
+from meiva_meta_harness.harness.antigravity.tests.support import Harness, release_timer, start
+from meiva_meta_harness.harness.delivery import HarnessInput
 from meiva_meta_harness.harness.process import PsutilChildProbe
 from meiva_meta_harness.harness.registry import FileSessionRegistry
 

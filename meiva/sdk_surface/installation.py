@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TypedDict
 
-from base.api_contracts.harness.jsonl import ModelEndpoint, ModelFacts
+from base.api_contracts.harness.arp.jsonl import ModelEndpoint, ModelFacts
 from base.api_contracts.host.caller_identity import CallerIdentity
 from base.clock import Clock
 from base.host.env.credential_contract import CredentialSource

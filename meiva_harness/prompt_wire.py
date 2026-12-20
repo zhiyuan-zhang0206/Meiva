@@ -4,7 +4,7 @@ from collections.abc import Mapping
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.note_text import RuntimeSelection
-from base.api_contracts.harness.jsonl import PromptRequest, PromptResult, RecallPrompt
+from base.api_contracts.harness.arp.jsonl import PromptRequest, PromptResult, RecallPrompt
 from base.api_contracts.machine_identity import MachineFacts
 from base.clock import Clock
 from base.lm.provider_keys import ProviderKeys

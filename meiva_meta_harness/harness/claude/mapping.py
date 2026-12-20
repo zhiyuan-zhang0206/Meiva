@@ -3,12 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from base.host.boundary.json_values import is_object_dict, is_object_list
-from meiva_meta_harness.harness.claude.fields import float_or_none, int_or_none, text
-from meiva_meta_harness.harness.claude.usage import usage_from
-from meiva_meta_harness.harness.events import (
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
     AssistantText,
-    BridgeEvent,
     ContextCompacted,
     RateLimitObserved,
     ReasoningDelta,
@@ -21,6 +18,9 @@ from meiva_meta_harness.harness.events import (
     UnsolicitedOutput,
     Usage,
 )
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from meiva_meta_harness.harness.claude.fields import float_or_none, int_or_none, text
+from meiva_meta_harness.harness.claude.usage import usage_from
 from meiva_meta_harness.harness.faults import sanitize_error_text
 
 SYNTHETIC_MODEL = "<synthetic>"
@@ -91,7 +91,7 @@ class StreamedMessage:
         elif kind == "text":
             self.kinds[block] = "reply"
 
-    def deltas(self, delta: dict[str, object], turn: str, block: str | None) -> list[BridgeEvent]:
+    def deltas(self, delta: dict[str, object], turn: str, block: str | None) -> list[ArpEvent]:
         events = _delta(delta, turn, block)
         if block is not None:
             for event in events:
@@ -101,7 +101,7 @@ class StreamedMessage:
 
 def map_message(
     message: object, *, turn_id: str | None, streamed: StreamedMessage | None = None
-) -> list[BridgeEvent]:
+) -> list[ArpEvent]:
     kind = type(message).__name__
     if kind != "TaskNotificationMessage" and is_subagent_message(message):
         return []
@@ -203,7 +203,7 @@ def _api_error_sentence(api_error_status: int | None, result_text: str | None) -
     return (sanitized,) if sanitized else ()
 
 
-def _system(message: object, turn_id: str | None) -> list[BridgeEvent]:
+def _system(message: object, turn_id: str | None) -> list[ArpEvent]:
     subtype = getattr(message, "subtype", None)
     if subtype == "compact_boundary":
         return [ContextCompacted(turn_id=turn_id)]
@@ -223,7 +223,7 @@ def _system(message: object, turn_id: str | None) -> list[BridgeEvent]:
 
 def _stream(
     message: object, turn_id: str | None, streamed: StreamedMessage | None
-) -> list[BridgeEvent]:
+) -> list[ArpEvent]:
     event = _as_dict(getattr(message, "event", None))
     if event.get("type") == "message_start":
         if streamed is not None:
@@ -248,7 +248,7 @@ def _stream(
     return []
 
 
-def _delta(delta: dict[str, object], turn_id: str, block: str | None) -> list[BridgeEvent]:
+def _delta(delta: dict[str, object], turn_id: str, block: str | None) -> list[ArpEvent]:
     if delta.get("type") == "thinking_delta":
         thinking = delta.get("thinking")
         if isinstance(thinking, str) and thinking:
@@ -266,14 +266,14 @@ def _assistant_block_id(message_id: str | None, index: int) -> str | None:
 
 def _assistant(
     message: object, turn_id: str | None, streamed: StreamedMessage | None
-) -> list[BridgeEvent]:
+) -> list[ArpEvent]:
     if turn_id is None:
         return []
     if parse_assistant_error(message) is not None:
         return []
     if text(getattr(message, "model", None)) == SYNTHETIC_MODEL:
         return []
-    events: list[BridgeEvent] = []
+    events: list[ArpEvent] = []
     blocks = _as_list(getattr(message, "content", None))
     message_id = text(getattr(message, "message_id", None))
     covered = streamed.seen if streamed is not None and streamed.message_id == message_id else ()
@@ -316,10 +316,10 @@ def is_subagent_message(message: object) -> bool:
     return isinstance(value, str) and bool(value)
 
 
-def _user(message: object, turn_id: str | None) -> list[BridgeEvent]:
+def _user(message: object, turn_id: str | None) -> list[ArpEvent]:
     if turn_id is None:
         return []
-    events: list[BridgeEvent] = []
+    events: list[ArpEvent] = []
     for block in _as_list(getattr(message, "content", None)):
         if type(block).__name__ != "ToolResultBlock":
             continue
@@ -334,7 +334,7 @@ def _user(message: object, turn_id: str | None) -> list[BridgeEvent]:
     return events
 
 
-def _rate_limit(message: object, turn_id: str | None) -> list[BridgeEvent]:
+def _rate_limit(message: object, turn_id: str | None) -> list[ArpEvent]:
     info: object = getattr(message, "rate_limit_info", None)
     if info is None:
         return []
@@ -353,12 +353,12 @@ def _rate_limit(message: object, turn_id: str | None) -> list[BridgeEvent]:
     return events
 
 
-def _unified_rate_limit_windows(info: object, *, top: RateLimitObserved) -> list[BridgeEvent]:
+def _unified_rate_limit_windows(info: object, *, top: RateLimitObserved) -> list[ArpEvent]:
     raw: object = getattr(info, "raw", None)
     unified = raw.get("unifiedWindows") if is_object_dict(raw) else None
     if not is_object_dict(unified):
         return []
-    events: list[BridgeEvent] = []
+    events: list[ArpEvent] = []
     for window_type, window in unified.items():
         if not is_object_dict(window):
             continue
@@ -392,7 +392,7 @@ def _unified_rate_limit_windows(info: object, *, top: RateLimitObserved) -> list
 # The CLI tells the agent itself, so it maps to `UnsolicitedOutput` to be recorded in the event
 # stream only; no sink receives it.
 # meiva:link meiva_meta_harness/harness/claude/docs/claude.md
-def _task_notification(message: object, turn_id: str | None) -> list[BridgeEvent]:
+def _task_notification(message: object, turn_id: str | None) -> list[ArpEvent]:
     del turn_id
     task_id = text(getattr(message, "task_id", None)) or "unknown"
     status = text(getattr(message, "status", None)) or "unknown"

@@ -5,12 +5,13 @@ from typing import Literal
 
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 
-from base.api_contracts.harness.jsonl import (
-    HarnessFrame,
-    MessageBlockEndedFrame,
-    MessageDeltaFrame,
-    ToolEndedFrame,
-    ToolStartedFrame,
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
+    ReasoningDelta,
+    TextBlockCompleted,
+    TextDelta,
+    ToolResult,
+    ToolUse,
 )
 from base.host.boundary.json_values import is_object_dict
 from meiva_harness.lm.reasoning import to_canonical_reasoning
@@ -19,7 +20,7 @@ type BlockKind = Literal["reply", "reasoning"]
 
 
 class MessageEvents:
-    def __init__(self, turn_id: str, send: Callable[[HarnessFrame], None]) -> None:
+    def __init__(self, turn_id: str, send: Callable[[ArpEvent], None]) -> None:
         self._turn_id = turn_id
         self._send = send
         self._blocks: dict[str, dict[str, BlockKind]] = {}
@@ -32,12 +33,11 @@ class MessageEvents:
                 self._finish(message_id, message)
             case ToolMessage():
                 self._send(
-                    ToolEndedFrame(
-                        version=2,
+                    ToolResult(
                         turn_id=self._turn_id,
-                        tool_call_id=message.tool_call_id,
-                        failed=message.status == "error",
-                        text=message.text,
+                        tool_use_id=message.tool_call_id,
+                        is_error=message.status == "error",
+                        content=message.text,
                     )
                 )
 
@@ -68,23 +68,19 @@ class MessageEvents:
             return
         block = f"{message_id}:{kind}:{index}"
         self._blocks.setdefault(message_id, {})[block] = kind
-        self._send(
-            MessageDeltaFrame(version=2, turn_id=self._turn_id, block=block, kind=kind, text=text)
-        )
+        delta = TextDelta if kind == "reply" else ReasoningDelta
+        self._send(delta(self._turn_id, text, block=block))
 
     def _finish(self, message_id: str, message: AIMessage) -> None:
         for block, kind in self._blocks.pop(message_id, {}).items():
-            self._send(
-                MessageBlockEndedFrame(version=2, turn_id=self._turn_id, block=block, kind=kind)
-            )
+            self._send(TextBlockCompleted(self._turn_id, block, kind))
         for call in message.tool_calls:
             if call["id"] is not None:
                 self._send(
-                    ToolStartedFrame(
-                        version=2,
+                    ToolUse(
                         turn_id=self._turn_id,
-                        tool_call_id=call["id"],
+                        tool_use_id=call["id"],
                         name=call["name"],
-                        arguments=call["args"],
+                        tool_input=call["args"],
                     )
                 )

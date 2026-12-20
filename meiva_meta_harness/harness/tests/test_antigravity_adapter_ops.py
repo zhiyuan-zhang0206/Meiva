@@ -6,19 +6,19 @@ from pathlib import Path
 
 import pytest
 
-from meiva_meta_harness.harness.antigravity.session import AgySession
-from meiva_meta_harness.harness.antigravity.session_ops import CompactionWatcher
-from meiva_meta_harness.harness.antigravity.tests.support import start, streaming_session
-from meiva_meta_harness.harness.antigravity.transcript.snapshot import TranscriptSnapshot
-from meiva_meta_harness.harness.delivery import HarnessInput
-from meiva_meta_harness.harness.events import (
-    BridgeEvent,
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
     ContextCompacted,
     ContextUsage,
     SessionFailed,
     TurnCompleted,
     TurnStarted,
 )
+from meiva_meta_harness.harness.antigravity.session import AgySession
+from meiva_meta_harness.harness.antigravity.session_ops import CompactionWatcher
+from meiva_meta_harness.harness.antigravity.tests.support import start, streaming_session
+from meiva_meta_harness.harness.antigravity.transcript.snapshot import TranscriptSnapshot
+from meiva_meta_harness.harness.delivery import HarnessInput
 from meiva_meta_harness.harness.session.failure import (
     CompactWhileRunningError,
     HarnessCompactError,
@@ -29,9 +29,9 @@ def _usage_update(used: int) -> dict[str, object]:
     return {"sessionUpdate": "usage_update", "used": used, "size": 1048576}
 
 
-def _drain_events(session: AgySession, collected: list[BridgeEvent]) -> list[BridgeEvent]:
+def _drain_events(session: AgySession, collected: list[ArpEvent]) -> list[ArpEvent]:
     while not session._events.empty():
-        if isinstance(item := session._events.get_nowait(), BridgeEvent):
+        if isinstance(item := session._events.get_nowait(), ArpEvent):
             collected.append(item)
     return collected
 

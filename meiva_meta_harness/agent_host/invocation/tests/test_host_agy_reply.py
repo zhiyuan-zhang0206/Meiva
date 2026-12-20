@@ -12,6 +12,7 @@ from uuid import UUID
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.harness.arp.events import ArpEvent, TurnCompleted
 from base.clock.tests.fakes import system_clock
 from base.paths import harness_sessions_dir
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
@@ -42,7 +43,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
 from meiva_meta_harness.harness import FileSessionRegistry, HarnessSession, SessionRecord
-from meiva_meta_harness.harness.events import BridgeEvent, TurnCompleted
 
 
 class _Wake:
@@ -98,7 +98,7 @@ def _enqueue(writes: HostLocalWrites, name: str, text: str) -> HarnessTurn:
 async def _next_terminal(
     adapter: HostHarnessAdapter,
     session: HarnessSession,
-    events: AsyncIterator[BridgeEvent],
+    events: AsyncIterator[ArpEvent],
 ) -> TurnCompleted:
     async with asyncio.timeout(8):
         async for event in events:

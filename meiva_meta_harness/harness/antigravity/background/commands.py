@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 
+from base.api_contracts.harness.arp.events import ToolResult, ToolUse
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_sequence
 from meiva_meta_harness.harness.antigravity.acp import (
@@ -13,7 +14,6 @@ from meiva_meta_harness.harness.antigravity.acp import (
     UnrecognisedError,
     classify_system_message,
 )
-from meiva_meta_harness.harness.events import ToolResult, ToolUse
 from meiva_meta_harness.harness.session import BackgroundItem, BackgroundKind, describe
 
 # meiva:link meiva_meta_harness/harness/antigravity/docs/antigravity.md

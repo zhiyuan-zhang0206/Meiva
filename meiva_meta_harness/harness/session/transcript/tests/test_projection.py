@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from meiva_meta_harness.harness.events import HarnessCause, TurnOrigin, Usage
+from base.api_contracts.harness.arp.events import HarnessCause, TurnOrigin, Usage
 from meiva_meta_harness.harness.session.transcript.drafts import (
     DraftKind,
     InboundPart,

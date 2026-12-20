@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from base.api_contracts.harness.arp.events import InputLost, InputRejected
 from meiva_meta_harness.harness.antigravity.acp import prompt_blocks
 from meiva_meta_harness.harness.antigravity.transcript.file import AntigravityRecordFile
 from meiva_meta_harness.harness.antigravity.transcript.input_store import (
@@ -31,7 +32,6 @@ from meiva_meta_harness.harness.antigravity.transcript.input_store import (
     unbound_inputs,
 )
 from meiva_meta_harness.harness.delivery import ImageBlock, TextBlock
-from meiva_meta_harness.harness.events import InputLost, InputRejected
 from meiva_meta_harness.harness.session.transcript.record_file import RecordFile
 
 

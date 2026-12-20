@@ -21,8 +21,8 @@ from __future__ import annotations
 
 import re
 
+from base.api_contracts.harness.arp.events import TurnCompleted
 from meiva_meta_harness.harness.engine import HarnessTurn
-from meiva_meta_harness.harness.events import TurnCompleted
 
 __all__ = [
     "ERROR_SUMMARY_LIMIT",

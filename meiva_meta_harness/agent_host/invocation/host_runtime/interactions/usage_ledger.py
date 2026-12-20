@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.api_contracts.harness.jsonl import CallUsage
+from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.api_contracts.web.statistics import (
     AgentCost,
     AgentInspectStatistics,

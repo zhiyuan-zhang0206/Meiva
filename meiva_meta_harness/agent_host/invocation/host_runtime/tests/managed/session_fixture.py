@@ -4,6 +4,14 @@ import asyncio
 from collections.abc import AsyncGenerator, Sequence
 from uuid import UUID
 
+from base.api_contracts.harness.arp.commands import SteerCommand
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
+    ContextUsage,
+    TurnFaulted,
+    TurnOrigin,
+    TurnStarted,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_session import (
     RecordDrain,
@@ -11,13 +19,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_sessio
 )
 from meiva_meta_harness.harness.cancel import CancelReport, unobserved_cancel
 from meiva_meta_harness.harness.delivery import HarnessInput
-from meiva_meta_harness.harness.events import (
-    BridgeEvent,
-    ContextUsage,
-    TurnFaulted,
-    TurnOrigin,
-    TurnStarted,
-)
 from meiva_meta_harness.harness.protocol import HarnessSession
 from meiva_meta_harness.harness.session import BackgroundWork
 
@@ -27,14 +28,14 @@ class FixtureSession:
     generation = 1
 
     def __init__(self) -> None:
-        self.output: asyncio.Queue[BridgeEvent | None] = asyncio.Queue()
+        self.output: asyncio.Queue[ArpEvent | None] = asyncio.Queue()
         self.started: asyncio.Queue[str] = asyncio.Queue()
         self.interrupted: list[str | None] = []
 
     async def start(self, *, resume: str | None = None) -> None:
         del resume
 
-    async def events(self) -> AsyncGenerator[BridgeEvent, None]:
+    async def events(self) -> AsyncGenerator[ArpEvent, None]:
         while (event := await self.output.get()) is not None:
             yield event
 
@@ -52,8 +53,8 @@ class FixtureSession:
         del inputs
         raise AssertionError("Reason input must stay pending during this test")
 
-    async def steer(self, entry: HarnessInput, turn_id: str, generation: int) -> bool:
-        del entry, turn_id, generation
+    async def steer(self, command: SteerCommand) -> bool:
+        del command
         return False
 
     async def interrupt(self, *, turn_id: str | None = None) -> CancelReport:
@@ -85,7 +86,7 @@ class FixtureSessionDriver:
         del agent, session
         return HarnessInput.of(batch.key, "reason")
 
-    async def observe_event(self, agent: UUID, session: HarnessSession, event: BridgeEvent) -> bool:
+    async def observe_event(self, agent: UUID, session: HarnessSession, event: ArpEvent) -> bool:
         del agent, session
         if isinstance(event, TurnStarted):
             self.session.started.put_nowait(event.turn_id)

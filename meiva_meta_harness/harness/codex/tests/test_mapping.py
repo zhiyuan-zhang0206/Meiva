@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from base.api_contracts.harness.arp.events import ContextCompacted, TextDelta, ToolResult, ToolUse
 from meiva_meta_harness.harness.codex.mapping import (
     TurnFields,
     approval_denial,
@@ -8,7 +9,6 @@ from meiva_meta_harness.harness.codex.mapping import (
     text_delta,
     token_usage_from,
 )
-from meiva_meta_harness.harness.events import ContextCompacted, TextDelta, ToolResult, ToolUse
 
 
 def test_delta_maps_to_text_delta_named_by_its_item() -> None:

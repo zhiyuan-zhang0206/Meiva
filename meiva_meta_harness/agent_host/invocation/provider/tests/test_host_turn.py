@@ -14,6 +14,7 @@ import psutil
 import pytest
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.harness.arp.events import ArpEvent, TurnCompleted
 from base.clock.tests.fakes import system_clock
 from base.host.env.processes import ProcessHomes, external_cli_base_environment
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
@@ -29,7 +30,6 @@ from meiva_meta_harness.agent_host.invocation.provider.session_open import (
 )
 from meiva_meta_harness.harness.claude.delivery import key_uuid
 from meiva_meta_harness.harness.delivery import HarnessInput
-from meiva_meta_harness.harness.events import BridgeEvent, TurnCompleted
 
 
 @pytest.fixture
@@ -61,7 +61,7 @@ def config(tmp_path: Path) -> HostHarnessConfig:
     )
 
 
-async def _terminal(events: AsyncIterator[BridgeEvent]) -> TurnCompleted:
+async def _terminal(events: AsyncIterator[ArpEvent]) -> TurnCompleted:
     async with asyncio.timeout(6):
         async for event in events:
             if isinstance(event, TurnCompleted):

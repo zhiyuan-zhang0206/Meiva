@@ -46,12 +46,12 @@ def _read_request(limit: int) -> bytes:
 
 def _dispatch(command: str, raw: bytes) -> BaseModel:
     if command == "records":
-        from base.api_contracts.harness.jsonl import RecordRequest
+        from base.api_contracts.harness.arp.jsonl import RecordRequest
         from meiva_harness.record_wire import read_records
 
         return read_records(RecordRequest.model_validate_json(raw))
     if command == "prompt":
-        from base.api_contracts.harness.jsonl import PromptRequest
+        from base.api_contracts.harness.arp.jsonl import PromptRequest
         from meiva_harness.prompt_wire import serve_prompt
 
         prompt_adapter: TypeAdapter[PromptRequest] = TypeAdapter(PromptRequest)
@@ -62,7 +62,7 @@ def _dispatch(command: str, raw: bytes) -> BaseModel:
             now=lambda: request.facts.now,
         )
         return asyncio.run(serve_prompt(request, dict(os.environ), clock))
-    from base.api_contracts.harness.jsonl import ModelsRequest, SDKModelRequest
+    from base.api_contracts.harness.arp.jsonl import ModelsRequest, SDKModelRequest
     from meiva_harness.sdk.model import describe_models, run_model
 
     if command == "models":
@@ -74,7 +74,7 @@ def _dispatch(command: str, raw: bytes) -> BaseModel:
 
 
 def _encode(command: str, raw: bytes, limit: int) -> bytes:
-    from base.api_contracts.harness.jsonl import dump_frame
+    from base.api_contracts.harness.arp.jsonl import dump_frame
 
     result = dump_frame(_dispatch(command, raw))
     if len(result) > limit:
@@ -83,7 +83,7 @@ def _encode(command: str, raw: bytes, limit: int) -> bytes:
 
 
 def _one_shot(command: str) -> int:
-    from base.api_contracts.harness.jsonl import MAX_HARNESS_FRAME_BYTES
+    from base.api_contracts.harness.arp.jsonl import MAX_HARNESS_FRAME_BYTES
 
     try:
         result = _encode(command, _read_request(MAX_HARNESS_FRAME_BYTES), MAX_HARNESS_FRAME_BYTES)

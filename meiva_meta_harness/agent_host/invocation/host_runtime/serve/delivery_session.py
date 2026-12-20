@@ -7,13 +7,13 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
+from base.api_contracts.harness.arp.events import ArpEvent, TurnCompleted, TurnFaulted, TurnStarted
 from base.api_contracts.harness.values import TimelineItem
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn
 from meiva_meta_harness.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
 from meiva_meta_harness.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact
 from meiva_meta_harness.harness.delivery import HarnessInput
-from meiva_meta_harness.harness.events import BridgeEvent, TurnCompleted, TurnFaulted, TurnStarted
 from meiva_meta_harness.harness.protocol import HarnessSession
 
 
@@ -39,7 +39,7 @@ class SessionDriver(Protocol):
     ) -> HarnessInput: ...
 
     async def observe_event(
-        self, agent: UUID, session: HarnessSession, event: BridgeEvent
+        self, agent: UUID, session: HarnessSession, event: ArpEvent
     ) -> bool: ...
 
     async def project(

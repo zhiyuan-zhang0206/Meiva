@@ -78,7 +78,7 @@ def fetch(
         One answer per pair, in input order.
     """
     plan = plans.plan_fetch(targets, max_chars, effort, max_concurrent)
-    from base.api_contracts.harness.jsonl import WebReadRequest
+    from base.api_contracts.harness.arp.jsonl import WebReadRequest
     from meiva.sdk_surface import settings
     from meiva.sdk_surface.installation import require_model_endpoint
 

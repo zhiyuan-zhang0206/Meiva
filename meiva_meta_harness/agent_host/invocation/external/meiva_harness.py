@@ -11,15 +11,15 @@ from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.quote import host_chat_quote, quoted_context
-from base.api_contracts.harness.jsonl import (
+from base.api_contracts.harness.arp.commands import HarnessInput
+from base.api_contracts.harness.arp.jsonl import (
     RECORD_BATCH_LIMIT,
     AncestorFrame,
     HostedContextFrame,
     InboundPeerFrame,
-    InputFrame,
     InputMember,
+    MeivaPrompt,
     RecordRequest,
-    input_uuid,
 )
 from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
 from base.api_contracts.harness.values import OpenQuestion
@@ -51,7 +51,6 @@ from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     attachment_notice,
     inbound_attachments,
 )
-from meiva_meta_harness.harness.delivery import HarnessInput
 from meiva_meta_harness.harness.protocol import HarnessSession
 from meiva_meta_harness.harness.session import SessionClosedError
 
@@ -176,11 +175,7 @@ class MeivaHarnessSessions:
             raise ValueError("Meiva Harness input is bound to a different agent session")
         if self._before_offer is not None:
             await self._before_offer(turn)
-        frame = self._input_frame(turn, session)
-        session.prepare(frame)
-        # The ARP payload carries the original envelopes. The non-empty source is used as the
-        # common delivery value for attachment-only members.
-        return HarnessInput.of(turn.key, frame.text or frame.attachment_notice or frame.source)
+        return HarnessInput(turn.key, (), prompt=self._prompt(turn, session))
 
     def _materialize(self, config: MeivaHarnessConfig) -> tuple[Path, HarnessLaunchSpec]:
         spec_path = config.host_home / "run" / "meiva_harness" / f"{config.agent}.json"
@@ -193,7 +188,7 @@ class MeivaHarnessSessions:
             raise
         return spec_path, spec
 
-    def _input_frame(self, request: HarnessTurn, session: MeivaHarnessSession) -> InputFrame:
+    def _prompt(self, request: HarnessTurn, session: MeivaHarnessSession) -> MeivaPrompt:
         first = request.members[0]
         with self._writes.local_turn_transaction(request.agent, write=False) as (conn, _):
             members: list[InputMember] = []
@@ -216,10 +211,7 @@ class MeivaHarnessSessions:
                     )
                 )
         lead, *followers = members
-        return InputFrame(
-            version=2,
-            input_key=request.key,
-            input_uuid=input_uuid(request.key),
+        return MeivaPrompt(
             inbox_id=first.receipt.inbox_id,
             text=lead.text,
             source=lead.source,

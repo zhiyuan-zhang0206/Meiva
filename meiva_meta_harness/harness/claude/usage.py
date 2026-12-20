@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+from base.api_contracts.harness.arp.events import Usage
 from base.host.boundary.json_values import is_object_dict
 from meiva_meta_harness.harness.claude.fields import int_or_zero
-from meiva_meta_harness.harness.events import Usage
 
 # meiva:note
 # Anthropic reports `input_tokens` as what was billed at the full rate: the uncached remainder.

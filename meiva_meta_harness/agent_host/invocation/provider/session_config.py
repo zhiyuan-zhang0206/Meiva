@@ -6,10 +6,10 @@ from pathlib import Path
 from types import MappingProxyType
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.harness.arp.events import RateLimitObserved
 from meiva.support.credentials import CREDENTIAL_NAMES
 from meiva_meta_harness.agent_host.invocation.host_local import ExternalHarnessHandoff
 from meiva_meta_harness.agent_host.invocation.provider.prompt_settings import PromptSettings
-from meiva_meta_harness.harness.events import RateLimitObserved
 
 from .sdk_tools import HostToolLaunch
 

@@ -10,6 +10,15 @@ from typing import Any, cast
 
 import pytest
 
+from base.api_contracts.harness.arp.events import (
+    AssistantText,
+    ToolResult,
+    ToolUse,
+    TurnCompleted,
+    TurnOrigin,
+    TurnStarted,
+    Usage,
+)
 from base.clock.tests.fakes import clock_over
 from base.clock.tests.manual_timers import ManualTimers
 from meiva_meta_harness.harness.antigravity.background import BackgroundSubagents
@@ -27,15 +36,6 @@ from meiva_meta_harness.harness.antigravity.tests.support import (
 )
 from meiva_meta_harness.harness.antigravity.trajectory import direct_child_descendants
 from meiva_meta_harness.harness.delivery import HarnessInput
-from meiva_meta_harness.harness.events import (
-    AssistantText,
-    ToolResult,
-    ToolUse,
-    TurnCompleted,
-    TurnOrigin,
-    TurnStarted,
-    Usage,
-)
 from meiva_meta_harness.harness.session import BackgroundItem, BackgroundKind
 
 FIXTURE = Path(__file__).with_name("fixtures") / "subagent_conversation.json"

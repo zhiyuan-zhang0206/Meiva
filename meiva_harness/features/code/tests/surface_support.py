@@ -5,7 +5,7 @@ from typing import Any
 
 from langchain_core.language_models.chat_models import BaseChatModel
 
-from base.api_contracts.harness.jsonl import SDKModelRequest, UnderstandRequest
+from base.api_contracts.harness.arp.jsonl import SDKModelRequest, UnderstandRequest
 from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.host.env.tests.configuration import SettingValues

@@ -1,16 +1,15 @@
 import asyncio
 
 from base.api_contracts.agent_contract import Harness
-from meiva_meta_harness.harness.engine import HarnessTurn, completed_turn
-from meiva_meta_harness.harness.events import (
-    BridgeEvent,
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
     SessionClosed,
     SessionFailed,
-    SessionFaulted,
     StreamEnd,
     TurnCompleted,
     TurnFaulted,
 )
+from meiva_meta_harness.harness.engine import HarnessTurn, completed_turn
 from meiva_meta_harness.harness.faults import fault_message, session_recycle_reason
 
 
@@ -125,7 +124,7 @@ class CompactCompletion:
             raise self._error
 
 
-def fault_of_event(harness: Harness, event: BridgeEvent) -> Exception | None:
+def fault_of_event(harness: Harness, event: ArpEvent) -> Exception | None:
     if isinstance(event, TurnCompleted):
         if event.is_error and not event.interrupted:
             outcome = completed_turn(event, "")
@@ -145,8 +144,4 @@ def fault_of_event(harness: Harness, event: BridgeEvent) -> Exception | None:
         )
     if isinstance(event, SessionClosed):
         return HarnessClosedError(f"harness session closed: {event.reason}")
-    if isinstance(event, SessionFaulted):
-        if event.turn_id is None:
-            return HarnessClosedError(f"harness session failed: {event.error}")
-        return HarnessTurnFaultedError(event.error)
     return None

@@ -5,7 +5,7 @@ from base.agents.messages.envelope import inbound_head, inbound_tail
 from base.agents.messages.inbound import InboundPeer
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.api_contracts.harness.jsonl import OpeningNote
+from base.api_contracts.harness.arp.jsonl import OpeningNote
 from base.api_contracts.harness.values import NoteTag
 
 from .note import render_note

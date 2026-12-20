@@ -7,7 +7,7 @@ from base.agents.prompt.question_render import reinjection_text
 from base.agents.to_user.steps.model import AgentSteps
 from base.agents.to_user.steps.render import steps_context_text
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.harness.jsonl import OpeningNote
+from base.api_contracts.harness.arp.jsonl import OpeningNote
 from base.api_contracts.harness.values import NoteTag, OpenQuestion
 
 from .note import render_note

@@ -5,6 +5,7 @@ import json
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass, field
 
+from base.api_contracts.harness.arp.events import ArpEvent, ContextCompacted, ToolResult, ToolUse
 from base.host.boundary.json_values import is_object_dict
 from base.log import logger
 from meiva_meta_harness.harness.antigravity.background.tracker import BackgroundTracker
@@ -17,7 +18,6 @@ from meiva_meta_harness.harness.antigravity.transcript.input_store import observ
 from meiva_meta_harness.harness.antigravity.transcript.snapshot import TranscriptSnapshot
 from meiva_meta_harness.harness.antigravity.transport import AgyTransport, TransportClosedError
 from meiva_meta_harness.harness.base_session import BaseHarnessSession, wait_compact_completion
-from meiva_meta_harness.harness.events import BridgeEvent, ContextCompacted, ToolResult, ToolUse
 from meiva_meta_harness.harness.session import SessionClock, SessionClosedError
 from meiva_meta_harness.harness.session.failure import (
     CompactCompletion,
@@ -223,7 +223,7 @@ class SessionOperations(BaseHarnessSession[AntigravityConfig]):
             self._background.on_wakeup(turn.ticket.turn_id)
             self._background.observe_notice(notice.sender, notice.prompt, row_index=row_index)
 
-    def _emit_parent_tool(self, event: BridgeEvent) -> None:
+    def _emit_parent_tool(self, event: ArpEvent) -> None:
         self._emit(event)
         if isinstance(event, ToolUse | ToolResult):
             self._background.observe_tool(event, include_schedules=False)

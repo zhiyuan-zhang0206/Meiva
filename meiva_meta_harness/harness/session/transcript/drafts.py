@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
-from meiva_meta_harness.harness.events import HarnessCause, TurnOrigin, Usage
+from base.api_contracts.harness.arp.events import HarnessCause, TurnOrigin, Usage
 from meiva_meta_harness.harness.session.transcript.entries import AnomalyKind, Order, ToolStatus
 
 # meiva:note

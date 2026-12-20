@@ -8,6 +8,14 @@ from pathlib import Path
 
 import pytest
 
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
+    AssistantText,
+    SessionStarted,
+    TurnCompleted,
+    TurnStarted,
+    Usage,
+)
 from base.clock.tests.fakes import system_clock
 from base.host.env.process_lifecycle import ProcessKind, stop_plan
 from base.host.env.processes import ProcessHomes, process_environment
@@ -24,14 +32,6 @@ from meiva_meta_harness.harness.codex.frames import (
 from meiva_meta_harness.harness.codex.session import CodexSession
 from meiva_meta_harness.harness.codex.tests.support import ScriptedProbe
 from meiva_meta_harness.harness.codex.transport import MAX_FRAME_BYTES, StdioAppServer
-from meiva_meta_harness.harness.events import (
-    AssistantText,
-    BridgeEvent,
-    SessionStarted,
-    TurnCompleted,
-    TurnStarted,
-    Usage,
-)
 
 SERVER = Path(__file__).with_name("fake_stdio_server.py")
 
@@ -362,7 +362,7 @@ async def test_thread_handshake_keeps_parent_frames_from_one_stdio_write(
     _assert_parent_turn(events)
 
 
-def _assert_parent_turn(events: list[BridgeEvent]) -> None:
+def _assert_parent_turn(events: list[ArpEvent]) -> None:
     assert isinstance(events[0], SessionStarted) and events[0].session_id == "parent"
     (started,) = [event for event in events if isinstance(event, TurnStarted)]
     (reply,) = [event for event in events if isinstance(event, AssistantText)]

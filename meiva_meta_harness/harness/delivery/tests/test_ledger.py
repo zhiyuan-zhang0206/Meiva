@@ -2,6 +2,13 @@ from __future__ import annotations
 
 import pytest
 
+from base.api_contracts.harness.arp.events import (
+    AckSignal,
+    InputInContext,
+    InputLost,
+    InputReceived,
+    InputRejected,
+)
 from meiva_meta_harness.harness.delivery import (
     DeliveryLedger,
     HarnessInput,
@@ -9,13 +16,6 @@ from meiva_meta_harness.harness.delivery import (
     InputPhase,
     TextBlock,
     validated_batch,
-)
-from meiva_meta_harness.harness.events import (
-    AckSignal,
-    InputInContext,
-    InputLost,
-    InputReceived,
-    InputRejected,
 )
 
 

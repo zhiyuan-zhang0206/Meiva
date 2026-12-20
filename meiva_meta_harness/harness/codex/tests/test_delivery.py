@@ -7,11 +7,8 @@ from typing import Any
 
 import pytest
 
-from meiva_meta_harness.harness.codex.frames import INTERNAL_ERROR, INVALID_REQUEST, JsonRpcError
-from meiva_meta_harness.harness.codex.tests.support import Harness, replay, start
-from meiva_meta_harness.harness.delivery import HarnessInput, ImageBlock, TextBlock
-from meiva_meta_harness.harness.delivery.tests.sent import send
-from meiva_meta_harness.harness.events import (
+from base.api_contracts.harness.arp.commands import SteerCommand
+from base.api_contracts.harness.arp.events import (
     AckSignal,
     AssistantText,
     HarnessCause,
@@ -25,6 +22,10 @@ from meiva_meta_harness.harness.events import (
     TurnOrigin,
     TurnStarted,
 )
+from meiva_meta_harness.harness.codex.frames import INTERNAL_ERROR, INVALID_REQUEST, JsonRpcError
+from meiva_meta_harness.harness.codex.tests.support import Harness, replay, start
+from meiva_meta_harness.harness.delivery import HarnessInput, ImageBlock, TextBlock
+from meiva_meta_harness.harness.delivery.tests.sent import send
 
 
 async def seen(harness: Harness, kind: type) -> list[Any]:
@@ -61,8 +62,10 @@ async def test_a_steered_input_is_received_then_enters_the_context_of_the_runnin
     try:
         turn_id = await running_turn(harness)
         entry = HarnessInput.of("cid-b", "also do this")
-        assert not await harness.session.steer(entry, turn_id, harness.session.generation - 1)
-        assert await harness.session.steer(entry, turn_id, harness.session.generation)
+        assert not await harness.session.steer(
+            SteerCommand(entry, turn_id, harness.session.generation - 1)
+        )
+        assert await harness.session.steer(SteerCommand(entry, turn_id, harness.session.generation))
         sent = harness.server.params_for("turn/steer")[0]
         assert sent["clientUserMessageId"] == "cid-b"
         assert [type(e) for e in (await seen(harness, InputReceived))] == [InputReceived]
@@ -74,7 +77,7 @@ async def test_a_steered_input_is_received_then_enters_the_context_of_the_runnin
         assert [(e.key, e.turn_id) for e in context] == [("cid-b", turn_id)]
         assert len(await seen(harness, TurnCompleted)) == 1
         assert not await harness.session.steer(
-            HarnessInput.of("late", "next"), turn_id, harness.session.generation
+            SteerCommand(HarnessInput.of("late", "next"), turn_id, harness.session.generation)
         )
         assert (await seen(harness, TurnCompleted))[0].generation == harness.session.generation
     finally:
@@ -268,14 +271,14 @@ async def test_steer_addresses_a_provider_owned_turn_and_reports_native_refusal_
         opened = await harness.wait_for(lambda event: isinstance(event, TurnStarted))
         assert isinstance(opened, TurnStarted) and opened.origin is TurnOrigin.HARNESS
         native = HarnessInput.of("native-steer", "also do this")
-        assert await harness.session.steer(native, opened.turn_id, opened.generation)
+        assert await harness.session.steer(SteerCommand(native, opened.turn_id, opened.generation))
         sent = harness.server.params_for("turn/steer")
         assert sent[-1]["expectedTurnId"] == "native-turn"
         assert sent[-1]["clientUserMessageId"] == "native-steer"
 
         harness.server.steer_error = JsonRpcError(INVALID_REQUEST, "no active turn to steer")
         refused = HarnessInput.of("refused-steer", "send after it ends")
-        assert await harness.session.steer(refused, opened.turn_id, opened.generation)
+        assert await harness.session.steer(SteerCommand(refused, opened.turn_id, opened.generation))
         assert [event.key for event in await seen(harness, InputRejected)] == ["refused-steer"]
     finally:
         await harness.stop()

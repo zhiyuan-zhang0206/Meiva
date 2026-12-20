@@ -14,7 +14,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
-from base.api_contracts.harness.jsonl import ModelFacts
+from base.api_contracts.harness.arp.jsonl import ModelFacts
 from meiva.sdk_surface.pure.media.attach.attach_model import modalities_for
 from meiva.sdk_surface.pure.media.attach.attach_plan import AttachFacts, refusal, unavailable_reason
 from meiva.sdk_surface.validation import coerce_str

@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 from langchain_core.messages import AIMessage, BaseMessage
 
-from base.api_contracts.harness.jsonl import CallUsage
+from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.host.boundary.json_values import is_object_dict
 from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
 from meiva_harness.lm.content import message_addl_kwargs

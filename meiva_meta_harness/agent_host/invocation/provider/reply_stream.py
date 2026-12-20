@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER
 from base.api_contracts.agent_contract import Harness
-from meiva_meta_harness.harness import AssistantText, BridgeEvent, TextBlockCompleted, TextDelta
+from meiva_meta_harness.harness import ArpEvent, AssistantText, TextBlockCompleted, TextDelta
 
 REPLY_DRAFT_INSTRUCTION = (
     f"For a final answer meant for the user, write {DISPLAY_TO_USER} on the first line "
@@ -53,13 +53,13 @@ class ProviderReplyDrafts:
         self._blocks: dict[tuple[str, str], _Block] = {}
         self._publish = publish
 
-    def proves_reply(self, event: BridgeEvent) -> bool:
+    def proves_reply(self, event: ArpEvent) -> bool:
         if not isinstance(event, (AssistantText, TextBlockCompleted)) or event.block is None:
             return False
         state = self._blocks.get((event.turn_id, event.block))
         return state is not None and state.proven and state.visible
 
-    def observe(self, event: BridgeEvent, turn_id: str, *, admitted: bool) -> None:
+    def observe(self, event: ArpEvent, turn_id: str, *, admitted: bool) -> None:
         if not isinstance(event, (TextDelta, TextBlockCompleted)):
             return
         if event.turn_id != turn_id or not event.block or len(event.block) > 256:

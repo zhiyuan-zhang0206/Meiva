@@ -11,19 +11,30 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from base.api_contracts.harness.jsonl import (
-    AcceptedFrame,
+from base.api_contracts.harness.arp.commands import HarnessInput
+from base.api_contracts.harness.arp.events import (
+    AckSignal,
+    ContextUsage,
+    InputReceived,
+    QuotaFault,
+    SessionFailed,
+    StreamEnd,
+    StreamEndReason,
+    TurnCompleted,
+    TurnFaulted,
+    Usage,
+)
+from base.api_contracts.harness.arp.jsonl import (
     CommittedInput,
     CommittedTurn,
-    ErrorFrame,
-    InputFrame,
+    MeivaPrompt,
     OpeningNote,
-    ResultFrame,
     TurnRef,
-    dump_frame,
+    dump_command,
+    dump_event,
     input_uuid,
-    parse_harness_frame,
-    parse_host_frame,
+    parse_command,
+    parse_event,
 )
 from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
 from base.api_contracts.harness.values import NoteTag
@@ -39,87 +50,74 @@ def test_input_uuid_is_deterministic_per_key() -> None:
         input_uuid("   ")
 
 
-def test_input_frame_round_trip_is_strict() -> None:
-    key = "c" * 64
-    frame = InputFrame(
-        version=2,
-        input_key=key,
-        input_uuid=input_uuid(key),
+def test_input_command_round_trip_is_strict() -> None:
+    prompt = MeivaPrompt(
         inbox_id=9,
         text="hello",
         source="user",
         created_at=datetime(2026, 1, 1, tzinfo=UTC),
         claimed_at=datetime(2026, 1, 1, 0, 1, tzinfo=UTC),
     )
-    parsed = parse_host_frame(dump_frame(frame))
-    assert parsed == frame
+    command = HarnessInput("c" * 64, (), prompt=prompt)
+    line = dump_command(command)
+    assert parse_command(line) == command
+    native = HarnessInput.of("cli-input", "hello")
+    assert parse_command(dump_command(native)) == native
     with pytest.raises(ValidationError):
-        parse_host_frame(b'{"type":"unknown"}')
+        parse_command(b'{"version":2,"command":{"type":"unknown"}}')
     with pytest.raises(ValidationError):
-        parse_host_frame(dump_frame(frame).replace(b'"inbox_id":9', b'"inbox_id":9,"extra":1'))
+        parse_command(line.replace(b'"inbox_id":9', b'"inbox_id":9,"extra":1'))
     with pytest.raises(ValidationError):
-        InputFrame(
-            version=2,
-            input_key=key,
-            input_uuid="not-a-uuid",
-            inbox_id=9,
-            text="hello",
-            source="user",
-            claimed_at=datetime(2026, 1, 1, tzinfo=UTC),
-        )
-    with pytest.raises(ValidationError, match="deterministic input_key uuid"):
-        InputFrame(
-            version=2,
-            input_key=key,
-            input_uuid=input_uuid("b" * 64),
-            inbox_id=9,
-            text="hello",
-            source="user",
-            claimed_at=datetime(2026, 1, 1, tzinfo=UTC),
-        )
+        parse_command(line.replace(b'"version":2', b'"version":2.0'))
 
 
-def test_output_frames_validate_strictly() -> None:
-    accepted = parse_harness_frame(dump_frame(AcceptedFrame(version=2, input_keys=("key",))))
-    assert isinstance(accepted, AcceptedFrame)
-    result = parse_harness_frame(
-        dump_frame(
-            ResultFrame(
-                version=2,
-                turn_id="key",
-                committed=CommittedTurn(
-                    ref=TurnRef(session_id="42", turn_id="1", checkpoint_id="cp"),
-                    status="completed",
-                    started_at=None,
-                    ended_at=datetime(2026, 1, 1, tzinfo=UTC),
-                    inputs=(
-                        CommittedInput(
-                            input_key="key", input_uuid=UUID(input_uuid("key")), inbox_id=1
-                        ),
-                    ),
-                    reply=None,
-                    items=(),
-                    usage=(),
-                    context=None,
-                ),
-            )
-        )
+def test_arp_events_round_trip_and_validate_strictly() -> None:
+    committed = CommittedTurn(
+        ref=TurnRef(session_id="42", turn_id="1", checkpoint_id="cp"),
+        status="completed",
+        started_at=None,
+        ended_at=datetime(2026, 1, 1, tzinfo=UTC),
+        inputs=(CommittedInput(input_key="key", input_uuid=UUID(input_uuid("key")), inbox_id=1),),
+        reply=None,
+        items=(),
+        usage=(),
+        context=None,
     )
-    assert isinstance(result, ResultFrame)
-    error = parse_harness_frame(
-        dump_frame(ErrorFrame(version=2, phase="before_accept", detail="missing credential"))
+    terminal = TurnCompleted(
+        "key",
+        "42",
+        "",
+        "completed",
+        False,
+        False,
+        None,
+        1,
+        0,
+        Usage(),
+        None,
+        None,
+        (),
+        committed=committed,
     )
-    assert isinstance(error, ErrorFrame)
+    for event in (
+        InputReceived("key", AckSignal.STRONG, 1),
+        ContextUsage(10, 100),
+        terminal,
+        TurnFaulted("key", "Quota exhausted", QuotaFault("Quota exhausted", None, True)),
+        SessionFailed("Missing credential", StreamEnd(StreamEndReason.CONFIGURATION_ERROR, 1)),
+    ):
+        assert parse_event(dump_event(event)) == event
     with pytest.raises(ValidationError):
-        parse_harness_frame(b'{"type":"result"}')
+        parse_event(b'{"version":2,"event":{"type":"turn_completed"}}')
+    line = dump_event(InputReceived("key", AckSignal.STRONG, 1))
+    with pytest.raises(ValidationError):
+        parse_event(line.replace(b'"strong"', b'"unknown"'))
+    with pytest.raises(ValidationError):
+        parse_event(line.replace(b'"key":"key"', b'"key":"key","extra":1'))
 
 
 def test_opening_notes_are_closed_human_message_models() -> None:
-    key = "c" * 64
-    frame = InputFrame(
-        version=2,
-        input_key=key,
-        input_uuid=input_uuid(key),
+    prompt = MeivaPrompt(
         inbox_id=9,
         text="hello",
         source="user",
@@ -133,11 +131,12 @@ def test_opening_notes_are_closed_human_message_models() -> None:
             ),
         ),
     )
-    assert parse_host_frame(dump_frame(frame)) == frame
-    raw = json.loads(dump_frame(frame))
-    raw["opening_notes"][0]["extra"] = True
+    frame = HarnessInput("c" * 64, (), prompt=prompt)
+    assert parse_command(dump_command(frame)) == frame
+    raw = json.loads(dump_command(frame))
+    raw["command"]["prompt"]["opening_notes"][0]["extra"] = True
     with pytest.raises(ValidationError):
-        parse_host_frame(json.dumps(raw).encode())
+        parse_command(json.dumps(raw).encode())
     with pytest.raises(ValidationError):
         OpeningNote.model_validate({"text": 1})
 

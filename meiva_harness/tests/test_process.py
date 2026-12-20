@@ -14,28 +14,37 @@ from sqlite3 import Error as SQLiteError
 import psutil
 import pytest
 
-from base.api_contracts.harness.jsonl import (
-    AcceptedFrame,
-    ClaimedFrame,
-    CompactedFrame,
+from base.api_contracts.harness.arp.commands import HarnessInput, SteerCommand
+from base.api_contracts.harness.arp.events import (
+    AckSignal,
+    ArpEvent,
+    ContextCompacted,
+    ContextUsage,
+    InputInContext,
+    InputReceived,
+    InputRejected,
+    ReasoningDelta,
+    SessionFailed,
+    SessionStarted,
+    StreamEndReason,
+    TextBlockCompleted,
+    TextDelta,
+    ToolResult,
+    ToolUse,
+    TurnCompleted,
+    TurnOrigin,
+    TurnStarted,
+)
+from base.api_contracts.harness.arp.jsonl import (
+    ArpCommand,
     CompactFrame,
-    ErrorFrame,
-    InputFrame,
     InterruptFrame,
-    MessageBlockEndedFrame,
-    MessageDeltaFrame,
-    ReadyFrame,
+    MeivaPrompt,
     RecordBatch,
     RecordRequest,
-    RejectedFrame,
-    ResultFrame,
-    StartedFrame,
-    SteerFrame,
-    ToolEndedFrame,
-    ToolStartedFrame,
+    dump_command,
     dump_frame,
-    input_uuid,
-    parse_harness_frame,
+    parse_event,
 )
 from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
 from base.api_contracts.host.host_capability_wire import MemoryHit, MemorySearchRead, SearchMemory
@@ -72,17 +81,22 @@ def _clock() -> Clock:
     return Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS)
 
 
-def _input_frame(key: str, *, inbox_id: int = 1) -> InputFrame:
-    return InputFrame(
-        version=2,
-        input_key=key,
-        input_uuid=input_uuid(key),
-        inbox_id=inbox_id,
-        text="hello harness",
-        source="user",
-        created_at=datetime(2026, 1, 1, tzinfo=UTC),
-        claimed_at=datetime(2026, 1, 1, tzinfo=UTC),
+def _input_frame(key: str, *, inbox_id: int = 1) -> HarnessInput:
+    return HarnessInput(
+        key,
+        (),
+        prompt=MeivaPrompt(
+            inbox_id=inbox_id,
+            text="hello harness",
+            source="user",
+            created_at=datetime(2026, 1, 1, tzinfo=UTC),
+            claimed_at=datetime(2026, 1, 1, tzinfo=UTC),
+        ),
     )
+
+
+def _started(spec: HarnessLaunchSpec) -> SessionStarted:
+    return SessionStarted(str(THREAD), spec.model, str(spec.workspace), resumed=False)
 
 
 def _reader(raw: bytes, *, eof: bool = True) -> asyncio.StreamReader:
@@ -105,7 +119,7 @@ class _SessionOutput(io.BytesIO):
         self._reader = reader
 
     def write(self, buffer: object) -> int:
-        if isinstance(buffer, bytes) and isinstance(parse_harness_frame(buffer), ResultFrame):
+        if isinstance(buffer, bytes) and isinstance(parse_event(buffer), TurnCompleted):
             self._reader.feed_eof()
         return super().write(buffer)  # pyright: ignore[reportArgumentType]
 
@@ -113,7 +127,7 @@ class _SessionOutput(io.BytesIO):
 async def test_process_completes_a_turn_and_records_consumed_inputs(tmp_path: Path) -> None:
     spec = make_launch_spec(tmp_path)
     key = "d" * 64
-    reader = _reader(dump_frame(_input_frame(key)), eof=False)
+    reader = _reader(dump_command(_input_frame(key)), eof=False)
     output = _SessionOutput(reader)
     code = await run_harness(
         spec,
@@ -125,12 +139,18 @@ async def test_process_completes_a_turn_and_records_consumed_inputs(tmp_path: Pa
         bind_model=_binder,
     )
     assert code == 0
-    frames = [parse_harness_frame(line) for line in output.getvalue().splitlines()]
-    assert [frame.type for frame in frames[:4]] == ["ready", "accepted", "started", "claimed"]
-    assert any(isinstance(frame, MessageDeltaFrame) and frame.turn_id == key for frame in frames)
-    assert isinstance(frames[1], AcceptedFrame) and frames[1].input_keys == (key,)
+    frames = [parse_event(line) for line in output.getvalue().splitlines()]
+    assert [frame.type for frame in frames[:4]] == [
+        "session_started",
+        "input_received",
+        "turn_started",
+        "input_in_context",
+    ]
+    assert any(isinstance(frame, TextDelta) and frame.turn_id == key for frame in frames)
+    assert isinstance(frames[1], InputReceived) and frames[1].key == key
     result = frames[-1]
-    assert isinstance(result, ResultFrame)
+    assert isinstance(result, TurnCompleted)
+    assert result.committed is not None
     assert result.committed.status == "completed"
     assert result.committed.ref.turn_id == "1"
     assert result.committed.inputs[0].inbox_id == 1
@@ -201,12 +221,14 @@ async def test_process_rejects_wrong_harness_schema_before_accepting(tmp_path: P
             executable=Path(sys.executable),
             clock=_clock(),
             rng=seeded_rng(),
-            reader=_reader(dump_frame(_input_frame("d" * 64))),
+            reader=_reader(dump_command(_input_frame("d" * 64))),
             output=output,
             bind_model=_binder,
         )
 
-    assert [parse_harness_frame(line).type for line in output.getvalue().splitlines()] == ["ready"]
+    assert [parse_event(line).type for line in output.getvalue().splitlines()] == [
+        "session_started"
+    ]
     assert database_path(spec.meiva_home, spec.agent).read_bytes() == before
 
 
@@ -219,29 +241,31 @@ async def test_process_reports_unavailable_model_before_accepting(tmp_path: Path
         executable=Path(sys.executable),
         clock=_clock(),
         rng=seeded_rng(),
-        reader=_reader(dump_frame(_input_frame("e" * 64))),
+        reader=_reader(dump_command(_input_frame("e" * 64))),
         output=output,
     )
     assert code == 1
-    frames = [parse_harness_frame(line) for line in output.getvalue().splitlines()]
+    frames = [parse_event(line) for line in output.getvalue().splitlines()]
     assert len(frames) == 2
-    assert isinstance(frames[0], ReadyFrame)
+    assert isinstance(frames[0], SessionStarted)
     error = frames[1]
-    assert isinstance(error, ErrorFrame)
-    assert (error.phase, error.detail) == ("before_accept", reason)
+    assert isinstance(error, SessionFailed)
+    assert error.stream_end is not None
+    assert error.stream_end.reason is StreamEndReason.CONFIGURATION_ERROR
+    assert error.error == reason
 
 
 async def test_process_interrupts_a_running_turn_and_exits_after_drain(tmp_path: Path) -> None:
     spec = make_launch_spec(tmp_path)
     key = "f" * 64
-    reader = _reader(dump_frame(_input_frame(key)), eof=False)
+    reader = _reader(dump_command(_input_frame(key)), eof=False)
 
     def slow_binder(_spec: object, _slices: object, _catalog: object) -> BoundModel:
         return BoundModel(make_slow_model("claude-haiku-4-5-20251001"), ProviderKeys({}))
 
     async def interrupt() -> None:
         await asyncio.sleep(0.2)
-        reader.feed_data(dump_frame(InterruptFrame(version=2, turn_id=key)))
+        reader.feed_data(dump_command(InterruptFrame(turn_id=key)))
 
     output = _SessionOutput(reader)
     running = asyncio.create_task(
@@ -258,10 +282,11 @@ async def test_process_interrupts_a_running_turn_and_exits_after_drain(tmp_path:
     await interrupt()
     code = await asyncio.wait_for(running, timeout=10)
     assert code == 0
-    frames = [parse_harness_frame(line) for line in output.getvalue().splitlines()]
-    assert frames[1].type == "accepted"
+    frames = [parse_event(line) for line in output.getvalue().splitlines()]
+    assert frames[1].type == "input_received"
     result = frames[-1]
-    assert isinstance(result, ResultFrame)
+    assert isinstance(result, TurnCompleted)
+    assert result.committed is not None
     assert result.committed.status == "interrupted"
     assert result.committed.inputs[0].inbox_id == 1
 
@@ -278,9 +303,7 @@ async def test_process_exits_without_work_on_empty_stdin(tmp_path: Path) -> None
         output=output,
     )
     assert code == 0
-    assert parse_harness_frame(output.getvalue()) == ReadyFrame(
-        version=2, thread_id=THREAD, resumed=False
-    )
+    assert parse_event(output.getvalue()) == _started(spec)
 
 
 def _real_spec(
@@ -325,22 +348,24 @@ async def _spawn_real(spec: HarnessLaunchSpec, spec_path: Path) -> asyncio.subpr
 
 async def _read_real_frame(
     process: asyncio.subprocess.Process, *, timeout: float = 15.0, all_events: bool = False
-):
+) -> ArpEvent:
     assert process.stdout is not None
     while True:
         line = await asyncio.wait_for(process.stdout.readline(), timeout=timeout)
         assert line, await _stderr(process)
-        frame = parse_harness_frame(line)
+        frame = parse_event(line)
         if all_events or not isinstance(
             frame,
             (
-                ReadyFrame,
-                StartedFrame,
-                ClaimedFrame,
-                MessageBlockEndedFrame,
-                MessageDeltaFrame,
-                ToolStartedFrame,
-                ToolEndedFrame,
+                SessionStarted,
+                TurnStarted,
+                InputInContext,
+                TextBlockCompleted,
+                TextDelta,
+                ReasoningDelta,
+                ContextUsage,
+                ToolUse,
+                ToolResult,
             ),
         ):
             return frame
@@ -369,9 +394,9 @@ async def _stop_real(process: asyncio.subprocess.Process) -> None:
         _ = await process.wait()
 
 
-async def _write_frame(process: asyncio.subprocess.Process, frame: object) -> None:
+async def _write_frame(process: asyncio.subprocess.Process, frame: ArpCommand) -> None:
     assert process.stdin is not None
-    process.stdin.write(dump_frame(frame))  # pyright: ignore[reportArgumentType]
+    process.stdin.write(dump_command(frame))
     await process.stdin.drain()
 
 
@@ -388,11 +413,12 @@ async def test_real_process_rejects_unknown_frame_before_accept(tmp_path: Path) 
     process = await _spawn_real(spec, tmp_path.resolve() / "before.json")
     try:
         assert process.stdin is not None
-        process.stdin.write(b'{"type":"unknown"}\n')
+        process.stdin.write(b'{"version":2,"command":{"type":"unknown"}}\n')
         await process.stdin.drain()
         frame = await _read_real_frame(process)
-        assert isinstance(frame, ErrorFrame)
-        assert frame.phase == "before_accept"
+        assert isinstance(frame, SessionFailed)
+        assert frame.stream_end is not None
+        assert frame.stream_end.reason is StreamEndReason.PROTOCOL_ERROR
         assert await _wait_real_exit(process) != 0
     finally:
         await _stop_real(process)
@@ -405,13 +431,14 @@ async def test_real_process_rejects_unknown_frame_after_accept(tmp_path: Path) -
     try:
         await _write_frame(process, _input_frame("a" * 64))
         accepted = await _read_real_frame(process)
-        assert isinstance(accepted, AcceptedFrame)
+        assert isinstance(accepted, InputReceived)
         assert process.stdin is not None
-        process.stdin.write(b'{"type":"unknown"}\n')
+        process.stdin.write(b'{"version":2,"command":{"type":"unknown"}}\n')
         await process.stdin.drain()
         failure = await _read_real_frame(process)
-        assert isinstance(failure, ErrorFrame)
-        assert failure.phase == "after_accept"
+        assert isinstance(failure, SessionFailed)
+        assert failure.stream_end is not None
+        assert failure.stream_end.reason is StreamEndReason.PROTOCOL_ERROR
         assert await _wait_real_exit(process) != 0
     finally:
         await _stop_real(process)
@@ -427,12 +454,13 @@ async def test_real_process_stdin_eof_mid_turn_writes_a_clean_interrupted_checkp
     try:
         await _write_frame(process, _input_frame(key))
         accepted = await _read_real_frame(process)
-        assert isinstance(accepted, AcceptedFrame)
+        assert isinstance(accepted, InputReceived)
         assert process.stdin is not None
         process.stdin.close()
         await process.stdin.wait_closed()
         frame = await _read_real_frame(process)
-        assert isinstance(frame, ResultFrame)
+        assert isinstance(frame, TurnCompleted)
+        assert frame.committed is not None
         assert frame.committed.status == "interrupted"
         assert await _wait_real_exit(process) == 0
         seal = _seal(spec)
@@ -468,9 +496,10 @@ async def test_real_process_self_stops_on_a_stall_with_a_stall_receipt(tmp_path:
     try:
         await _write_frame(process, _input_frame("c" * 64))
         accepted = await _read_real_frame(process)
-        assert isinstance(accepted, AcceptedFrame)
+        assert isinstance(accepted, InputReceived)
         frame = await _read_real_frame(process, timeout=20.0)
-        assert isinstance(frame, ResultFrame)
+        assert isinstance(frame, TurnCompleted)
+        assert frame.committed is not None
         assert frame.committed.status == "interrupted"
         assert await _wait_real_exit(process) == 0
         seal = _seal(spec)
@@ -493,9 +522,7 @@ async def test_real_harness_reads_its_credentials_file_only_when_a_turn_arrives(
     try:
         assert idle.stdin is not None and idle.stdout is not None
         idle.stdin.close()
-        assert parse_harness_frame(
-            await asyncio.wait_for(idle.stdout.read(), timeout=15)
-        ) == ReadyFrame(version=2, thread_id=THREAD, resumed=False)
+        assert parse_event(await asyncio.wait_for(idle.stdout.read(), timeout=15)) == _started(spec)
         assert await _wait_real_exit(idle) == 0
     finally:
         await _stop_real(idle)
@@ -504,9 +531,10 @@ async def test_real_harness_reads_its_credentials_file_only_when_a_turn_arrives(
     try:
         await _write_frame(active, _input_frame("d" * 64))
         error = await _read_real_frame(active)
-        assert isinstance(error, ErrorFrame)
-        assert error.phase == "before_accept"
-        assert error.detail == "Meiva Harness could not read host credentials"
+        assert isinstance(error, SessionFailed)
+        assert error.stream_end is not None
+        assert error.stream_end.reason is StreamEndReason.CONFIGURATION_ERROR
+        assert error.error == "Meiva Harness could not read host credentials"
     finally:
         await _stop_real(active)
 
@@ -543,9 +571,10 @@ async def test_real_process_discovers_host_sdk_and_direct_desktop_mcp_sockets(
         process = await _spawn_real(spec, tmp_path.resolve() / "sdk.json")
         try:
             await _write_frame(process, _input_frame("d" * 64))
-            assert isinstance(await _read_real_frame(process), AcceptedFrame)
+            assert isinstance(await _read_real_frame(process), InputReceived)
             result = await _read_real_frame(process)
-            assert isinstance(result, ResultFrame), result
+            assert isinstance(result, TurnCompleted), result
+            assert result.committed is not None
             assert result.committed.status == "completed"
             assert await _wait_real_exit(process) == 0
         finally:
@@ -590,7 +619,7 @@ async def test_real_process_consumed_inputs_are_written_before_the_final_checkpo
     try:
         await _write_frame(process, _input_frame(key))
         accepted = await _read_real_frame(process)
-        assert isinstance(accepted, AcceptedFrame)
+        assert isinstance(accepted, InputReceived)
         seen = False
         for _ in range(200):
             if database_path(spec.meiva_home, spec.agent).is_file():
@@ -610,7 +639,8 @@ async def test_real_process_consumed_inputs_are_written_before_the_final_checkpo
         process.stdin.close()
         await process.stdin.wait_closed()
         frame = await _read_real_frame(process)
-        assert isinstance(frame, ResultFrame)
+        assert isinstance(frame, TurnCompleted)
+        assert frame.committed is not None
         assert frame.committed.status == "interrupted"
         assert await _wait_real_exit(process) == 0
     finally:
@@ -666,7 +696,7 @@ async def test_real_process_records_consumed_inputs_for_a_steered_mid_turn_check
             _input_frame(first, inbox_id=1),
         )
         accepted = await _read_real_frame(process)
-        assert isinstance(accepted, AcceptedFrame)
+        assert isinstance(accepted, InputReceived)
         first_seen = False
         for _ in range(200):
             if database_path(spec.meiva_home, spec.agent).is_file():
@@ -682,10 +712,11 @@ async def test_real_process_records_consumed_inputs_for_a_steered_mid_turn_check
             await asyncio.sleep(0.02)
         assert first_seen, "the first input was not recorded as consumed"
         await _write_frame(
-            process, SteerFrame(version=2, turn_id=first, input=_input_frame(second, inbox_id=2))
+            process,
+            SteerCommand(generation=1, turn_id=first, input=_input_frame(second, inbox_id=2)),
         )
         accepted = await _read_real_frame(process)
-        assert isinstance(accepted, AcceptedFrame) and accepted.input_keys == (second,)
+        assert isinstance(accepted, InputReceived) and accepted.key == second
         Path(f"{gate}.0").touch()
         seen_both = False
         for _ in range(300):
@@ -714,21 +745,20 @@ async def _assert_real_turn_started(
     process: asyncio.subprocess.Process, key: str, *, inbox_id: int
 ) -> None:
     await _write_frame(process, _input_frame(key, inbox_id=inbox_id))
-    assert await _read_real_frame(process) == AcceptedFrame(version=2, input_keys=(key,))
-    assert await _read_real_frame(process, all_events=True) == StartedFrame(
-        version=2, turn_id=key, opening_key=key
+    assert await _read_real_frame(process) == InputReceived(key, AckSignal.STRONG, 1)
+    assert await _read_real_frame(process, all_events=True) == TurnStarted(
+        key, TurnOrigin.INPUT, (key,), 1
     )
-    assert await _read_real_frame(process, all_events=True) == ClaimedFrame(
-        version=2, turn_id=key, input_keys=(key,)
-    )
+    assert await _read_real_frame(process, all_events=True) == InputInContext(key, key, 1)
 
 
 async def _run_real_turn(
     process: asyncio.subprocess.Process, key: str, *, inbox_id: int
-) -> ResultFrame:
+) -> TurnCompleted:
     await _assert_real_turn_started(process, key, inbox_id=inbox_id)
     result = await _read_real_frame(process)
-    assert isinstance(result, ResultFrame)
+    assert isinstance(result, TurnCompleted)
+    assert result.committed is not None
     assert (result.turn_id, result.committed.status, result.committed.input_keys) == (
         key,
         "completed",
@@ -744,22 +774,22 @@ async def test_real_session_keeps_one_child_across_turns_and_compact(tmp_path: P
     first, second, stale = "1" * 64, "2" * 64, "3" * 64
     started_at = datetime(2026, 1, 1, tzinfo=UTC)
     try:
-        assert await _read_real_frame(process, all_events=True) == ReadyFrame(
-            version=2, thread_id=THREAD, resumed=False
-        )
+        assert await _read_real_frame(process, all_events=True) == _started(spec)
         result = await _run_real_turn(process, first, inbox_id=1)
 
-        await _write_frame(process, InterruptFrame(version=2, turn_id=first))
+        await _write_frame(process, InterruptFrame(turn_id=first))
         await _write_frame(
-            process, SteerFrame(version=2, turn_id=first, input=_input_frame(stale, inbox_id=3))
+            process,
+            SteerCommand(generation=1, turn_id=first, input=_input_frame(stale, inbox_id=3)),
         )
-        assert isinstance(await _read_real_frame(process), RejectedFrame)
-        await _write_frame(process, CompactFrame(version=2, command_id=1, claimed_at=started_at))
+        assert isinstance(await _read_real_frame(process), InputRejected)
+        await _write_frame(process, CompactFrame(command_id=1, claimed_at=started_at))
         compacted = await _read_real_frame(process)
-        assert isinstance(compacted, CompactedFrame) and compacted.error is None
+        assert isinstance(compacted, ContextCompacted) and compacted.command_id == 1
         assert process.returncode is None
 
         later = await _run_real_turn(process, second, inbox_id=2)
+        assert later.committed is not None and result.committed is not None
         assert later.committed.ref.checkpoint_id != result.committed.ref.checkpoint_id
         assert await _wait_real_exit(process) == 0
         with MEIVA_HARNESS_DB.read(database_path(spec.meiva_home, spec.agent), timeout_s=2) as conn:
@@ -772,7 +802,8 @@ async def _host_child_identity(host: asyncio.subprocess.Process) -> psutil.Proce
     assert host.stdout is not None
     line = await asyncio.wait_for(host.stdout.readline(), 10)
     if line.startswith(b"{"):
-        assert parse_harness_frame(line) == ReadyFrame(version=2, thread_id=THREAD, resumed=False)
+        event = parse_event(line)
+        assert isinstance(event, SessionStarted) and event.session_id == str(THREAD)
         line = await asyncio.wait_for(host.stdout.readline(), 10)
     pid, group, host_group = map(int, line.split())
     assert group == host_group == host.pid

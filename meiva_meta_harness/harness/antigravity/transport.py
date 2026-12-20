@@ -10,6 +10,12 @@ from pathlib import Path
 
 import httpx
 
+from base.api_contracts.harness.arp.events import (
+    ContextUsage,
+    SessionFailed,
+    StreamEnd,
+    StreamEndReason,
+)
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.host.env.process_lifecycle import ProcessKind
@@ -33,14 +39,8 @@ from meiva_meta_harness.harness.antigravity.transcript import cli_record_root
 from meiva_meta_harness.harness.antigravity.transcript.window import session_file
 from meiva_meta_harness.harness.cancel import CancelReport, Sweep, observed_cancel
 from meiva_meta_harness.harness.delivery import HarnessInput, InputBlock, TextBlock
-from meiva_meta_harness.harness.events import (
-    ContextUsage,
-    HarnessQuotaExhaustedError,
-    SessionFailed,
-    StreamEnd,
-    StreamEndReason,
-)
 from meiva_meta_harness.harness.process import ChildProbe, WaitClock, wait_gone
+from meiva_meta_harness.harness.quota_error import HarnessQuotaExhaustedError
 from meiva_meta_harness.harness.session.acp.transport import (
     MAX_FRAME_BYTES,
     AcpTransport,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 
+from base.api_contracts.harness.arp.events import HarnessCause, TurnOrigin, Usage
 from meiva_meta_harness.harness.codex.transcript.parse import (
     parse_items_page,
     parse_rollout,
@@ -24,7 +25,6 @@ from meiva_meta_harness.harness.codex.transcript.tests.support import (
     thread_turns,
     turn_items,
 )
-from meiva_meta_harness.harness.events import HarnessCause, TurnOrigin, Usage
 from meiva_meta_harness.harness.session.transcript.drafts import (
     AnomalyKind,
     InboundPart,

@@ -3,9 +3,9 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+from base.api_contracts.harness.arp.events import TurnCompleted
 from meiva_meta_harness.harness.codex.tests.support import start
 from meiva_meta_harness.harness.delivery.tests.sent import send
-from meiva_meta_harness.harness.events import TurnCompleted
 
 COMMAND = "rm -rf /tmp/definitely-not-needed"
 

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
+from base.api_contracts.harness.arp.events import HarnessCause
 from meiva_meta_harness.harness.antigravity.acp import UnrecognisedError, classify_system_message
-from meiva_meta_harness.harness.events import HarnessCause
 
 
 @pytest.mark.parametrize(

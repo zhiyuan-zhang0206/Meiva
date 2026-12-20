@@ -10,8 +10,8 @@
 
 from __future__ import annotations
 
+from base.api_contracts.harness.arp.events import Usage
 from meiva_meta_harness.harness.engine import HarnessTurn
-from meiva_meta_harness.harness.events import Usage
 from meiva_meta_harness.harness.faults import (
     fault_is_quota_exhaustion,
     fault_is_request_blocked,

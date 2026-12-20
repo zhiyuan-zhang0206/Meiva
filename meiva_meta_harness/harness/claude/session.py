@@ -13,6 +13,23 @@ import claude_agent_sdk
 from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
 from croniter import croniter
 
+from base.api_contracts.harness.arp.commands import SteerCommand
+from base.api_contracts.harness.arp.events import (
+    AckSignal,
+    ContextCompacted,
+    HarnessCause,
+    InterruptConfirmed,
+    SessionFailed,
+    SessionStarted,
+    StreamEnd,
+    StreamEndReason,
+    ToolResult,
+    ToolUse,
+    TurnOrigin,
+    TurnStarted,
+    UnsolicitedOutput,
+    eof_reason,
+)
 from base.host.boundary.json_values import is_object_dict
 from base.host.env.lifecycle import StopOutcome, observe_process_tree, stop_process
 from base.host.env.process_lifecycle import ProcessKind, StopRequest, stop_plan
@@ -66,22 +83,6 @@ from meiva_meta_harness.harness.claude.options import option_values
 from meiva_meta_harness.harness.claude.settle import PendingCompact, RunningTurn, settle_result
 from meiva_meta_harness.harness.claude.transcript.window import OpeningInputRecord
 from meiva_meta_harness.harness.delivery import HarnessInput, InputPhase, validated_batch
-from meiva_meta_harness.harness.events import (
-    AckSignal,
-    ContextCompacted,
-    HarnessCause,
-    InterruptConfirmed,
-    SessionFailed,
-    SessionStarted,
-    StreamEnd,
-    StreamEndReason,
-    ToolResult,
-    ToolUse,
-    TurnOrigin,
-    TurnStarted,
-    UnsolicitedOutput,
-    eof_reason,
-)
 from meiva_meta_harness.harness.faults import session_recycle_reason
 from meiva_meta_harness.harness.process import (
     ChildProbe,
@@ -266,9 +267,9 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         for entry in validated_batch(inputs):
             await self._send(entry)
 
-    async def steer(self, entry: HarnessInput, turn_id: str, generation: int) -> bool:
-        if accepted := (self._open_id(), self.generation) == (turn_id, generation):
-            await self._send(entry)
+    async def steer(self, command: SteerCommand) -> bool:
+        if accepted := (self._open_id(), self.generation) == (command.turn_id, command.generation):
+            await self._send(command.input)
         return accepted
 
     # meiva:note

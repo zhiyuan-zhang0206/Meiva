@@ -6,7 +6,7 @@ import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 
-from meiva_meta_harness.harness.events import ToolResult, ToolUse
+from base.api_contracts.harness.arp.events import ToolResult, ToolUse
 from meiva_meta_harness.harness.session import BackgroundItem, BackgroundKind, describe
 
 # meiva:link meiva_meta_harness/harness/antigravity/docs/antigravity.md

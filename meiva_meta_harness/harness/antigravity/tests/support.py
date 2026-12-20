@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from base.api_contracts.harness.arp.events import ArpEvent, ToolResult, UnsolicitedSink
 from base.clock.tests.fakes import system_clock
 from meiva_meta_harness.harness.antigravity.config import AntigravityConfig
 from meiva_meta_harness.harness.antigravity.foreground import PromptTurn
@@ -27,7 +28,6 @@ from meiva_meta_harness.harness.antigravity.transcript.snapshot import (
 )
 from meiva_meta_harness.harness.antigravity.transport import AgyTransport
 from meiva_meta_harness.harness.base_session import ActiveTurn, SessionAuthority, SessionBinding
-from meiva_meta_harness.harness.events import BridgeEvent, ToolResult, UnsolicitedSink
 from meiva_meta_harness.harness.registry import SessionRegistry
 from meiva_meta_harness.harness.session import SessionClock
 from meiva_meta_harness.harness.session.transcript.record_file import RecordFile
@@ -97,7 +97,7 @@ class Harness:
         self.session = session
         self.cwd = cwd
         self.home = cwd / "home"
-        self.events: list[BridgeEvent] = []
+        self.events: list[ArpEvent] = []
         self._drain = asyncio.create_task(self._collect())
 
     async def _collect(self) -> None:
@@ -208,9 +208,9 @@ def make_session(
 
 def streaming_session(
     tmp_path: Path, *, session_id: str = "conv-stream", key: str = "k1"
-) -> tuple[AgySession, PromptTurn, list[BridgeEvent], Path]:
+) -> tuple[AgySession, PromptTurn, list[ArpEvent], Path]:
     session = make_session(tmp_path)
-    emitted: list[BridgeEvent] = []
+    emitted: list[ArpEvent] = []
     session._session_id = session_id
     ticket = ActiveTurn(turn_id="turn-1", key=key, blocks=())
     ticket.started_at = 0.0

@@ -2,7 +2,7 @@
 
 import random
 
-from base.api_contracts.harness.jsonl import (
+from base.api_contracts.harness.arp.jsonl import (
     ModelCatalogView,
     ModelsRequest,
     SDKModelRequest,

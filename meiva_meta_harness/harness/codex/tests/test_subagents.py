@@ -3,20 +3,20 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
+    AssistantText,
+    ToolResult,
+    ToolUse,
+    TurnCompleted,
+    Usage,
+)
 from base.clock import Clock
 from base.clock.tests.fakes import clock_over
 from base.clock.tests.manual_timers import ManualTimers
 from meiva_meta_harness.harness.codex import CHILD_SILENCE_SECONDS
 from meiva_meta_harness.harness.codex.tests.support import Harness, replay, start
 from meiva_meta_harness.harness.delivery.tests.sent import send
-from meiva_meta_harness.harness.events import (
-    AssistantText,
-    BridgeEvent,
-    ToolResult,
-    ToolUse,
-    TurnCompleted,
-    Usage,
-)
 from meiva_meta_harness.harness.session import BackgroundKind
 
 
@@ -41,7 +41,7 @@ async def test_only_parent_activity_reaches_the_bridge_stream(tmp_path: Path) ->
         harness.server.complete()
         outcome = await asyncio.wait_for(turn.outcome(), 2)
         assert outcome.text == "DONE"
-        events: list[BridgeEvent] = harness.events
+        events: list[ArpEvent] = harness.events
         assert [event.text for event in events if isinstance(event, AssistantText)] == ["DONE"]
         assert [
             (event.tool_use_id, event.parent_tool_use_id, event.turn_id)

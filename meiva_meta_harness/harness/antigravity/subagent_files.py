@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from base.api_contracts.harness.arp.events import ArpEvent
 from base.host.boundary.untyped import object_of
 from base.host.env.harness_binaries import resolve_user_home
 from base.log import logger
@@ -27,7 +28,6 @@ from meiva_meta_harness.harness.antigravity.transcript.snapshot import (
     TranscriptSnapshot,
     transcript_path,
 )
-from meiva_meta_harness.harness.events import BridgeEvent
 from meiva_meta_harness.harness.session.transcript.record_file import RecordFile, RecordPrefix
 
 
@@ -164,7 +164,7 @@ class SubagentReader:
         turn: PromptTurn,
         rows: Sequence[dict[str, object]] | None,
         session_id: str | None,
-        emit: Callable[[BridgeEvent], None],
+        emit: Callable[[ArpEvent], None],
         *,
         limit: int,
         on_command: Callable[[str, Mapping[str, object], str], None] | None = None,
@@ -199,7 +199,7 @@ class SubagentReader:
         self,
         turn: PromptTurn,
         parent_rows: Sequence[dict[str, object]],
-        emit: Callable[[BridgeEvent], None],
+        emit: Callable[[ArpEvent], None],
         on_command: Callable[[str, Mapping[str, object], str], None] | None = None,
         on_command_done: Callable[[str], None] | None = None,
     ) -> None:

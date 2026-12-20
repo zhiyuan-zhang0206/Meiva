@@ -5,10 +5,10 @@ import re
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 
+from base.api_contracts.harness.arp.events import ToolResult, ToolUse
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_sequence
 from meiva_meta_harness.harness.antigravity.subagents import INVOKE_SUBAGENT, Child, parse_child
-from meiva_meta_harness.harness.events import ToolResult, ToolUse
 from meiva_meta_harness.harness.session import BackgroundItem, BackgroundKind, describe
 
 MANAGE_SUBAGENTS = "manage_subagents"

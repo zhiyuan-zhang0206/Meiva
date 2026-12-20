@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from base.api_contracts.harness.arp.events import TurnCompleted
 from meiva_meta_harness.harness.claude.mapping import (
     AssistantError,
     ResultFields,
     parse_result,
     sanitize_error_text,
 )
-from meiva_meta_harness.harness.events import TurnCompleted
 from meiva_meta_harness.harness.session import SessionTotals
 from meiva_meta_harness.harness.session.failure import CompactCompletion
 

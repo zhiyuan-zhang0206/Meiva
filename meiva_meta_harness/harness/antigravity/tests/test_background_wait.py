@@ -6,6 +6,15 @@ from pathlib import Path
 
 import pytest
 
+from base.api_contracts.harness.arp.events import (
+    AssistantText,
+    InputInContext,
+    SessionFailed,
+    ToolResult,
+    ToolUse,
+    TurnCompleted,
+    Usage,
+)
 from base.clock.tests.fakes import clock_over
 from base.clock.tests.manual_timers import ManualTimers
 from meiva_meta_harness.harness.antigravity.config import AntigravityConfig
@@ -15,15 +24,6 @@ from meiva_meta_harness.harness.antigravity.tests.support import (
     trajectory_http_stub,
 )
 from meiva_meta_harness.harness.delivery import HarnessInput, ImageBlock
-from meiva_meta_harness.harness.events import (
-    AssistantText,
-    InputInContext,
-    SessionFailed,
-    ToolResult,
-    ToolUse,
-    TurnCompleted,
-    Usage,
-)
 
 
 class _ProbeTimers(ManualTimers):

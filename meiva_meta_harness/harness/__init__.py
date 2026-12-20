@@ -1,14 +1,11 @@
 from __future__ import annotations
 
-from meiva_meta_harness.harness.delivery import HarnessInput, ImageBlock, InputBlock, TextBlock
-from meiva_meta_harness.harness.engine import HarnessTurn, completed_turn
-from meiva_meta_harness.harness.events import (
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
     AssistantText,
-    BridgeEvent,
     ContextCompacted,
     ContextUsage,
     HarnessCause,
-    HarnessQuotaExhaustedError,
     InputInContext,
     InputLost,
     InputReceived,
@@ -20,7 +17,6 @@ from meiva_meta_harness.harness.events import (
     SessionBound,
     SessionClosed,
     SessionFailed,
-    SessionFaulted,
     SessionStarted,
     StreamEnd,
     StreamEndReason,
@@ -37,6 +33,8 @@ from meiva_meta_harness.harness.events import (
     Usage,
     is_droppable,
 )
+from meiva_meta_harness.harness.delivery import HarnessInput, ImageBlock, InputBlock, TextBlock
+from meiva_meta_harness.harness.engine import HarnessTurn, completed_turn
 from meiva_meta_harness.harness.faults import (
     fault_is_quota_exhaustion,
     fault_is_request_blocked,
@@ -44,6 +42,7 @@ from meiva_meta_harness.harness.faults import (
     sanitize_error_text,
 )
 from meiva_meta_harness.harness.protocol import HarnessSession
+from meiva_meta_harness.harness.quota_error import HarnessQuotaExhaustedError
 from meiva_meta_harness.harness.registry import FileSessionRegistry, SessionRecord, SessionRegistry
 from meiva_meta_harness.harness.session import BackgroundItem, BackgroundKind, BackgroundWork
 from meiva_meta_harness.harness.session.failure import (
@@ -58,11 +57,11 @@ from meiva_meta_harness.harness.session.failure import (
 )
 
 __all__ = [
+    "ArpEvent",
     "AssistantText",
     "BackgroundItem",
     "BackgroundKind",
     "BackgroundWork",
-    "BridgeEvent",
     "CompactWhileRunningError",
     "ContextCompacted",
     "ContextUsage",
@@ -91,7 +90,6 @@ __all__ = [
     "SessionBound",
     "SessionClosed",
     "SessionFailed",
-    "SessionFaulted",
     "SessionRecord",
     "SessionRegistry",
     "SessionStarted",

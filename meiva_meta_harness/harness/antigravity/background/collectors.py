@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 
+from base.api_contracts.harness.arp.events import ToolResult, ToolUse
 from meiva_meta_harness.harness.antigravity.background.commands import (
     BACKGROUND_COMMAND_TTL_SECONDS,
     DAEMON_COMMAND_TTL_SECONDS,
@@ -17,7 +18,6 @@ from meiva_meta_harness.harness.antigravity.background.subagents import (
     SUBAGENT_SILENCE_SECONDS,
     BackgroundSubagents,
 )
-from meiva_meta_harness.harness.events import ToolResult, ToolUse
 from meiva_meta_harness.harness.session import BackgroundItem
 
 _SEEN_NOTICES_LIMIT = 256

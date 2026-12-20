@@ -6,10 +6,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TypedDict
 
+from base.api_contracts.harness.arp.events import Usage
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.system_note import window_note_key
 from meiva_meta_harness.harness.claude.delivery import harness_cause, key_uuid
-from meiva_meta_harness.harness.events import Usage
 from meiva_meta_harness.harness.session.transcript.entries import (
     MAIN_RECORD,
     AgentText,

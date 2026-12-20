@@ -6,18 +6,11 @@ from dataclasses import dataclass, replace
 from types import TracebackType
 from typing import ClassVar, Self, TypeVar
 
-from meiva_meta_harness.harness.delivery import (
-    DeliveryLedger,
-    HarnessInput,
-    InputBlock,
-    InputPreparation,
-    LedgerStep,
-    TextBlock,
-)
-from meiva_meta_harness.harness.events import (
-    BridgeEvent,
+from base.api_contracts.harness.arp.commands import SteerCommand
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
     ContextUsage,
-    HarnessQuotaExhaustedError,
+    QuotaFault,
     SessionBound,
     SessionClosed,
     SessionFailed,
@@ -26,7 +19,16 @@ from meiva_meta_harness.harness.events import (
     UnsolicitedSink,
     is_droppable,
 )
+from meiva_meta_harness.harness.delivery import (
+    DeliveryLedger,
+    HarnessInput,
+    InputBlock,
+    InputPreparation,
+    LedgerStep,
+    TextBlock,
+)
 from meiva_meta_harness.harness.process import ChildProbe, ExitStatus, PsutilChildProbe
+from meiva_meta_harness.harness.quota_error import HarnessQuotaExhaustedError
 from meiva_meta_harness.harness.registry import SessionRecord, SessionRegistry
 from meiva_meta_harness.harness.session import (
     EVENT_STREAM_END,
@@ -166,7 +168,7 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         self._authority = binding.authority
         self._resume_refused = False
         self._clock: SessionClock = clock
-        self._events: asyncio.Queue[BridgeEvent | object] = asyncio.Queue()
+        self._events: asyncio.Queue[ArpEvent | object] = asyncio.Queue()
         self._active: ActiveTurn | None = None
         self._reader: asyncio.Task[None] | None = None
         self._tasks = asyncio.TaskGroup()
@@ -217,9 +219,12 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
     async def deliver(self, inputs: Sequence[HarnessInput]) -> None:
         raise NotImplementedError
 
-    async def steer(self, entry: HarnessInput, turn_id: str, generation: int) -> bool:
-        if accepted := self.active_turn_id == turn_id and self.generation == generation:
-            await self.deliver((entry,))
+    async def steer(self, command: SteerCommand) -> bool:
+        if accepted := (self.active_turn_id, self.generation) == (
+            command.turn_id,
+            command.generation,
+        ):
+            await self.deliver((command.input,))
         return accepted
 
     @property
@@ -362,10 +367,10 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
     def dropped_events(self) -> int:
         return self._dropped_deltas
 
-    async def events(self) -> AsyncGenerator[BridgeEvent, None]:
+    async def events(self) -> AsyncGenerator[ArpEvent, None]:
         while True:
             event = await self._events.get()
-            if event is EVENT_STREAM_END or not isinstance(event, BridgeEvent):
+            if event is EVENT_STREAM_END or not isinstance(event, ArpEvent):
                 return
             yield event
 
@@ -489,7 +494,11 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
 
     def _fail_turn(self, turn: ActiveTurn, exc: BaseException) -> None:
         turn.interrupt_ready.set()
-        quota = exc if isinstance(exc, HarnessQuotaExhaustedError) else None
+        quota = (
+            QuotaFault(str(exc), exc.resets_at, exc.replayable)
+            if isinstance(exc, HarnessQuotaExhaustedError)
+            else None
+        )
         self._emit(TurnFaulted(turn_id=turn.turn_id, error=f"turn failed: {exc}", quota=quota))
         if self._active is turn:
             self._active = None
@@ -499,7 +508,7 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         if turn is not None:
             self._fail_turn(turn, exc)
 
-    def _emit(self, event: BridgeEvent) -> None:
+    def _emit(self, event: ArpEvent) -> None:
         if isinstance(event, ContextUsage):
             self._context_usage = event
         if is_droppable(event) and self._events.qsize() >= self.config.max_buffered_events:

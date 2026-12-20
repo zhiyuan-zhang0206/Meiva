@@ -4,6 +4,7 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import TypedDict
 
+from base.api_contracts.harness.arp.events import command_output_text
 from base.host.boundary.json_values import is_object_dict
 from meiva_meta_harness.harness.codex.transcript.clock import iso_at
 from meiva_meta_harness.harness.codex.transcript.errors import MissingFieldError, UnknownValueError
@@ -15,7 +16,6 @@ from meiva_meta_harness.harness.codex.transcript.shapes import (
     opt_strings,
     strings,
 )
-from meiva_meta_harness.harness.events import command_output_text
 from meiva_meta_harness.harness.session.transcript.entries import (
     AgentText,
     Anomaly,

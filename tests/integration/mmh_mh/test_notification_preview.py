@@ -15,13 +15,9 @@ from langchain_core.language_models.fake_chat_models import FakeMessagesListChat
 from langchain_core.messages import AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatResult
 
-from base.api_contracts.harness.jsonl import (
-    InputFrame,
-    ResultFrame,
-    dump_frame,
-    input_uuid,
-    parse_harness_frame,
-)
+from base.api_contracts.harness.arp.commands import HarnessInput
+from base.api_contracts.harness.arp.events import TurnCompleted
+from base.api_contracts.harness.arp.jsonl import MeivaPrompt, dump_command, parse_event
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.fakes import clock_at
 from base.clock.tests.seeded_rng import seeded_rng
@@ -367,22 +363,23 @@ async def test_preview_resolves_a_meiva_harness_checkpoint_reply(tmp_path: Path)
     (spec.host_home / "state" / "agents" / str(_AGENT)).mkdir(parents=True)
     writes = _writes(root)
     receipt = _receipt(writes, "meiva-input")
-    frame = InputFrame(
-        version=2,
-        input_key=receipt.inbox_operation_id,
-        input_uuid=input_uuid(receipt.inbox_operation_id),
-        inbox_id=receipt.inbox_id,
-        text="question",
-        source="user",
-        created_at=_NOW,
-        claimed_at=_NOW,
+    frame = HarnessInput(
+        receipt.inbox_operation_id,
+        (),
+        prompt=MeivaPrompt(
+            inbox_id=receipt.inbox_id,
+            text="question",
+            source="user",
+            created_at=_NOW,
+            claimed_at=_NOW,
+        ),
     )
     reader = asyncio.StreamReader()
-    reader.feed_data(dump_frame(frame))
+    reader.feed_data(dump_command(frame))
 
     class _SessionOutput(io.BytesIO):
         def write(self, data: Buffer, /) -> int:
-            if isinstance(parse_harness_frame(bytes(memoryview(data))), ResultFrame):
+            if isinstance(parse_event(bytes(memoryview(data))), TurnCompleted):
                 reader.feed_eof()
             return super().write(data)
 
@@ -401,9 +398,10 @@ async def test_preview_resolves_a_meiva_harness_checkpoint_reply(tmp_path: Path)
         bind_model=binder,
     )
     assert code == 0
-    parsed = [parse_harness_frame(line) for line in output.getvalue().splitlines()]
-    assert isinstance(parsed[-1], ResultFrame) and parsed[-1].committed.status == "completed"
+    parsed = [parse_event(line) for line in output.getvalue().splitlines()]
     result = parsed[-1]
+    assert isinstance(result, TurnCompleted) and result.committed is not None
+    assert result.committed.status == "completed"
     observation = observe_meiva_turn(result.committed)
     with writes.local_turn_transaction(_AGENT, write=True) as (conn, _):
         _ = write_projection(

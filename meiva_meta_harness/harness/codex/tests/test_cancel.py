@@ -5,12 +5,12 @@ from pathlib import Path
 
 import pytest
 
+from base.api_contracts.harness.arp.events import TurnCompleted
 from base.clock.tests.fakes import clock_over
 from base.clock.tests.manual_timers import ManualTimers
 from meiva_meta_harness.harness.codex.tests.fake_app_server import CODEX_PID
 from meiva_meta_harness.harness.codex.tests.support import start
 from meiva_meta_harness.harness.delivery.tests.sent import send
-from meiva_meta_harness.harness.events import TurnCompleted
 from meiva_meta_harness.harness.process import SIGKILL, SIGTERM
 
 TOOL_MARKER = "sleep 40"

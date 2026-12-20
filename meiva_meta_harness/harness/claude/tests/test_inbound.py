@@ -4,6 +4,14 @@ from dataclasses import dataclass
 
 from claude_agent_sdk.types import RateLimitEvent, RateLimitInfo
 
+from base.api_contracts.harness.arp.events import (
+    AssistantText,
+    RateLimitObserved,
+    ReasoningText,
+    SessionStarted,
+    TextDelta,
+    ToolUse,
+)
 from meiva_meta_harness.harness.claude.inbound import (
     BackgroundTasks,
     MessageKind,
@@ -15,14 +23,6 @@ from meiva_meta_harness.harness.claude.inbound import (
     started_identity,
 )
 from meiva_meta_harness.harness.claude.mapping import map_message
-from meiva_meta_harness.harness.events import (
-    AssistantText,
-    RateLimitObserved,
-    ReasoningText,
-    SessionStarted,
-    TextDelta,
-    ToolUse,
-)
 
 
 def test_the_class_name_decides_which_kind_a_message_is() -> None:

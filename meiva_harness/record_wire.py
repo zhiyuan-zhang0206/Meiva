@@ -12,7 +12,7 @@ from uuid import UUID
 from langchain_core.messages import BaseMessage
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.api_contracts.harness.jsonl import (
+from base.api_contracts.harness.arp.jsonl import (
     CommittedInput,
     CommittedTurn,
     ContextReading,

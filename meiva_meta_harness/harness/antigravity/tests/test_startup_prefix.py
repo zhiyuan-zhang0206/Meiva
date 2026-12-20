@@ -7,6 +7,7 @@ from threading import Event
 
 import pytest
 
+from base.api_contracts.harness.arp.events import TurnCompleted
 from meiva_meta_harness.harness.antigravity.subagent_files import IdleReplies, SubagentReader
 from meiva_meta_harness.harness.antigravity.tests.support import (
     Harness,
@@ -18,7 +19,6 @@ from meiva_meta_harness.harness.antigravity.transcript.snapshot import (
     transcript_path,
 )
 from meiva_meta_harness.harness.delivery import HarnessInput
-from meiva_meta_harness.harness.events import TurnCompleted
 from meiva_meta_harness.harness.session import SessionClosedError
 from meiva_meta_harness.harness.session.transcript.record_file import RecordPrefix
 

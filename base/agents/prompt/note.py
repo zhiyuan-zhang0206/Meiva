@@ -3,7 +3,7 @@
 from datetime import datetime
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.api_contracts.harness.jsonl import OpeningNote
+from base.api_contracts.harness.arp.jsonl import OpeningNote
 from base.api_contracts.harness.values import NoteTag
 from base.lm.system_note import wrap_system_note
 

@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-from meiva_meta_harness.harness.events import StreamEndReason
+from base.api_contracts.harness.arp.events import StreamEndReason
 from meiva_meta_harness.harness.session.acp.frames import session_update
 from meiva_meta_harness.harness.session.acp.transport import AcpTransport
 

@@ -3,10 +3,10 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+from base.api_contracts.harness.arp.events import UnsolicitedOutput
 from meiva_meta_harness.harness.codex.tests.fake_app_server import FakeAppServer
 from meiva_meta_harness.harness.codex.tests.support import Harness, start
 from meiva_meta_harness.harness.delivery.tests.sent import send
-from meiva_meta_harness.harness.events import UnsolicitedOutput
 from meiva_meta_harness.harness.session import BackgroundKind
 
 

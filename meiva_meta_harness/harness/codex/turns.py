@@ -3,10 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
+from base.api_contracts.harness.arp.events import TurnCompleted, Usage
 from base.host.boundary.json_values import is_object_list
 from meiva_meta_harness.harness.codex.frames import JsonObject, RequestParams, as_object, as_text
 from meiva_meta_harness.harness.codex.mapping import TurnFields, assistant_text, codex_error_code
-from meiva_meta_harness.harness.events import TurnCompleted, Usage
 from meiva_meta_harness.harness.session import SessionTotals
 
 

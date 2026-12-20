@@ -10,7 +10,12 @@ from base.agents.messages.envelope import sender_class
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.compose import note, turn_guidance
 from base.agents.prompt.note_text import RuntimeSelection, Workspace, agent_id_text, timezone_text
-from base.api_contracts.harness.jsonl import PromptFacts, PromptResult, RecallPrompt, RenderPrompt
+from base.api_contracts.harness.arp.jsonl import (
+    PromptFacts,
+    PromptResult,
+    RecallPrompt,
+    RenderPrompt,
+)
 from base.api_contracts.harness.values import NoteTag
 from base.clock import Clock
 from base.lm.system_note import context_window_note, unwrap_system_note

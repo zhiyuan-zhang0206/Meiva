@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from base.api_contracts.harness.arp.events import TextDelta, Usage
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 from meiva_meta_harness.harness.antigravity.foreground import PromptTurn, PromptUsage, turn_usage
@@ -13,7 +14,6 @@ from meiva_meta_harness.harness.antigravity.session import ActiveTurn
 from meiva_meta_harness.harness.antigravity.tests.support import streaming_session
 from meiva_meta_harness.harness.antigravity.transcript.snapshot import TranscriptSnapshot
 from meiva_meta_harness.harness.antigravity.transcript.window import EntryParser
-from meiva_meta_harness.harness.events import TextDelta, Usage
 from meiva_meta_harness.harness.session.transcript.entries import AgentText, ToolCall, ToolResult
 from meiva_meta_harness.harness.session.transcript.record_file import FileRow, UnreadRows
 

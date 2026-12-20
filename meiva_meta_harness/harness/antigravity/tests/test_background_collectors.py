@@ -10,6 +10,14 @@ from typing import cast
 
 import pytest
 
+from base.api_contracts.harness.arp.events import (
+    HarnessCause,
+    ToolResult,
+    ToolUse,
+    TurnCompleted,
+    TurnOrigin,
+    TurnStarted,
+)
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
 from meiva_meta_harness.harness.antigravity.background import (
@@ -30,14 +38,6 @@ from meiva_meta_harness.harness.antigravity.mapping import (
 )
 from meiva_meta_harness.harness.antigravity.tests.support import start
 from meiva_meta_harness.harness.delivery import HarnessInput
-from meiva_meta_harness.harness.events import (
-    HarnessCause,
-    ToolResult,
-    ToolUse,
-    TurnCompleted,
-    TurnOrigin,
-    TurnStarted,
-)
 from meiva_meta_harness.harness.registry import FileSessionRegistry
 from meiva_meta_harness.harness.session import BackgroundKind
 

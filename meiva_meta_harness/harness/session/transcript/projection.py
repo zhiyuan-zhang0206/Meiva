@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 
-from meiva_meta_harness.harness.events import HarnessCause, TurnOrigin, Usage
+from base.api_contracts.harness.arp.events import HarnessCause, TurnOrigin, Usage
 from meiva_meta_harness.harness.session.transcript.drafts import (
     AnomalyReport,
     Delivery,

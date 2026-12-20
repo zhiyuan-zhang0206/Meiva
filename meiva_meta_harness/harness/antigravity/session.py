@@ -6,6 +6,18 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
+from base.api_contracts.harness.arp.commands import SteerCommand
+from base.api_contracts.harness.arp.events import (
+    AckSignal,
+    ArpEvent,
+    AssistantText,
+    InterruptConfirmed,
+    SessionFailed,
+    SessionStarted,
+    ToolUse,
+    TurnOrigin,
+    TurnStarted,
+)
 from base.host.boundary.json_values import is_object_dict
 from meiva_meta_harness.harness.antigravity.acp import prompt_blocks
 from meiva_meta_harness.harness.antigravity.background import BackgroundState
@@ -51,17 +63,6 @@ from meiva_meta_harness.harness.delivery import (
     InputPhase,
     InputPreparation,
     validated_batch,
-)
-from meiva_meta_harness.harness.events import (
-    AckSignal,
-    AssistantText,
-    BridgeEvent,
-    InterruptConfirmed,
-    SessionFailed,
-    SessionStarted,
-    ToolUse,
-    TurnOrigin,
-    TurnStarted,
 )
 from meiva_meta_harness.harness.process import ChildProbe
 from meiva_meta_harness.harness.session import (
@@ -136,7 +137,7 @@ class AgySession(SessionOperations):
         self._compactions = CompactionWatcher()
         self._compact = None
 
-    def _emit(self, event: BridgeEvent) -> None:
+    def _emit(self, event: ArpEvent) -> None:
         if isinstance(event, AssistantText):
             event = replace(event, generation=self.generation)
             if self._prompt_turn is not None and event.turn_id == self._prompt_turn.ticket.turn_id:
@@ -242,19 +243,19 @@ class AgySession(SessionOperations):
     async def deliver(self, inputs: Sequence[HarnessInput]) -> None:
         await self.deliver_with_opening(inputs)
 
-    async def steer(self, entry: HarnessInput, turn_id: str, generation: int) -> bool:
+    async def steer(self, command: SteerCommand) -> bool:
         turn, transport = self._prompt_turn, self._live_transport()
         if (
             turn is None
             or transport is None
-            or self.generation != generation
-            or turn.ticket.turn_id != turn_id
+            or self.generation != command.generation
+            or turn.ticket.turn_id != command.turn_id
             or turn.ticket.interrupt_requested
         ):
             return False
-        self._ledger = self._ledger.sent(entry.key)
+        self._ledger = self._ledger.sent(command.input.key)
         try:
-            self._send_prompt(transport, turn, entry)
+            self._send_prompt(transport, turn, command.input)
         except (TransportClosedError, OSError) as exc:
             self._retire_transport(transport, exc)
         else:

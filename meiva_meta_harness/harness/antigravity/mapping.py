@@ -5,6 +5,16 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Protocol, TypeGuard
 
+from base.api_contracts.harness.arp.events import (
+    AssistantText,
+    HarnessCause,
+    ToolResult,
+    ToolUse,
+    TurnCompleted,
+    TurnOrigin,
+    TurnStarted,
+    Usage,
+)
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from meiva_meta_harness.harness.antigravity.acp import (
     Evidence,
@@ -18,16 +28,6 @@ from meiva_meta_harness.harness.antigravity.acp import (
 from meiva_meta_harness.harness.antigravity.subagents import INVOKE_SUBAGENT, addressed_child
 from meiva_meta_harness.harness.antigravity.transcript import snapshot as transcript_snapshot
 from meiva_meta_harness.harness.antigravity.transcript.input_store import ROW_KEY, row_input_key
-from meiva_meta_harness.harness.events import (
-    AssistantText,
-    HarnessCause,
-    ToolResult,
-    ToolUse,
-    TurnCompleted,
-    TurnOrigin,
-    TurnStarted,
-    Usage,
-)
 
 Frame = dict[str, object]
 _MISSING_STEP = object()

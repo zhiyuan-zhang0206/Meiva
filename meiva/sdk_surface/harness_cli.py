@@ -5,7 +5,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from base.api_contracts.harness.jsonl import MAX_HARNESS_FRAME_BYTES, dump_frame
+from base.api_contracts.harness.arp.jsonl import MAX_HARNESS_FRAME_BYTES, dump_frame
 from base.host.env.lifecycle import run_bounded
 from base.host.env.process_lifecycle import ProcessKind
 

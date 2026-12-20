@@ -4,9 +4,8 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from base.host.boundary.json_values import is_object_dict, is_object_list
-from meiva_meta_harness.harness.events import (
-    BridgeEvent,
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
     ContextCompacted,
     ContextUsage,
     ReasoningText,
@@ -16,6 +15,7 @@ from meiva_meta_harness.harness.events import (
     Usage,
     command_output_text,
 )
+from base.host.boundary.json_values import is_object_dict, is_object_list
 
 type JsonObject = dict[str, object]
 type RequestParams = Mapping[str, object]
@@ -57,7 +57,7 @@ def text_delta(
     ]
 
 
-def item_event(params: RequestParams, *, phase: str, turn_id: str) -> list[BridgeEvent]:
+def item_event(params: RequestParams, *, phase: str, turn_id: str) -> list[ArpEvent]:
     item = _as_object(params.get("item"))
     if not item:
         return []
@@ -81,7 +81,7 @@ def item_event(params: RequestParams, *, phase: str, turn_id: str) -> list[Bridg
     return []
 
 
-def _reasoning(item: RequestParams, phase: str, turn_id: str) -> list[BridgeEvent]:
+def _reasoning(item: RequestParams, phase: str, turn_id: str) -> list[ArpEvent]:
     if phase != "completed":
         return []
     block = _as_text(item.get("id")) or None
@@ -109,7 +109,7 @@ def assistant_text(item: RequestParams, *, final_only: bool = False) -> str | No
 # `inputTokens` already totals the prompt: `cachedInputTokens` is a subset of it,
 # as the CLI's own `total_tokens` (input + output) shows, so nothing is added here.
 # The other two adapters translate into the same shape; see `Usage` in
-# `meiva_meta_harness/harness/events.py`.
+# `base/api_contracts/harness/arp/events.py`.
 # meiva:link meiva_meta_harness/harness/docs/harness.md
 @dataclass(frozen=True, slots=True)
 class TokenUsage:
@@ -180,7 +180,7 @@ def approval_denial(method: str, params: RequestParams) -> str:
     return method
 
 
-def _command(item: RequestParams, phase: str, turn_id: str) -> list[BridgeEvent]:
+def _command(item: RequestParams, phase: str, turn_id: str) -> list[ArpEvent]:
     identifier = _as_text(item.get("id")) or ""
     if phase == "started":
         return [
@@ -207,7 +207,7 @@ def _command(item: RequestParams, phase: str, turn_id: str) -> list[BridgeEvent]
     ]
 
 
-def _file_change(item: RequestParams, phase: str, turn_id: str) -> list[BridgeEvent]:
+def _file_change(item: RequestParams, phase: str, turn_id: str) -> list[ArpEvent]:
     identifier = _as_text(item.get("id")) or ""
     raw_changes = item.get("changes")
     paths = _paths(raw_changes)
@@ -235,7 +235,7 @@ def _file_change(item: RequestParams, phase: str, turn_id: str) -> list[BridgeEv
     ]
 
 
-def _mcp_call(item: RequestParams, phase: str, turn_id: str) -> list[BridgeEvent]:
+def _mcp_call(item: RequestParams, phase: str, turn_id: str) -> list[ArpEvent]:
     identifier = _as_text(item.get("id")) or ""
     name = f"mcp:{_as_text(item.get('server'))}/{_as_text(item.get('tool'))}"
     if phase == "started":
@@ -261,7 +261,7 @@ def _mcp_call(item: RequestParams, phase: str, turn_id: str) -> list[BridgeEvent
     ]
 
 
-def _dynamic_tool(item: RequestParams, phase: str, turn_id: str) -> list[BridgeEvent]:
+def _dynamic_tool(item: RequestParams, phase: str, turn_id: str) -> list[ArpEvent]:
     identifier = _as_text(item.get("id")) or ""
     if phase == "started":
         return [
@@ -282,7 +282,7 @@ def _dynamic_tool(item: RequestParams, phase: str, turn_id: str) -> list[BridgeE
     ]
 
 
-def _collab_call(item: RequestParams, phase: str, turn_id: str) -> list[BridgeEvent]:
+def _collab_call(item: RequestParams, phase: str, turn_id: str) -> list[ArpEvent]:
     identifier = _as_text(item.get("id"))
     name = _as_text(item.get("tool"))
     if not identifier or not name:
@@ -310,7 +310,7 @@ def _collab_call(item: RequestParams, phase: str, turn_id: str) -> list[BridgeEv
     ]
 
 
-def _web_search(item: RequestParams, phase: str, turn_id: str) -> list[BridgeEvent]:
+def _web_search(item: RequestParams, phase: str, turn_id: str) -> list[ArpEvent]:
     identifier = _as_text(item.get("id")) or ""
     if phase == "started":
         return [

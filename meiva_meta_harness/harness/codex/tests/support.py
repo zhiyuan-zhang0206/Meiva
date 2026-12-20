@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from base.api_contracts.harness.arp.events import UnsolicitedSink
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_list
 from meiva_meta_harness.harness.base_session import SessionAuthority, SessionBinding, SessionClock
@@ -13,7 +14,6 @@ from meiva_meta_harness.harness.codex import CodexConfig
 from meiva_meta_harness.harness.codex.frames import as_object, as_text
 from meiva_meta_harness.harness.codex.session import CodexSession
 from meiva_meta_harness.harness.codex.tests.fake_app_server import CODEX_PID, FakeAppServer
-from meiva_meta_harness.harness.events import UnsolicitedSink
 from meiva_meta_harness.harness.process import SIGKILL
 from meiva_meta_harness.harness.registry import FileSessionRegistry
 

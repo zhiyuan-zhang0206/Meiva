@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from base.api_contracts.harness.arp.commands import SteerCommand
 from base.lm.system_note import context_window_note, wrap_system_note
 from meiva_meta_harness.agent_host.invocation.provider.context_window import (
     ContextWindow,
@@ -87,9 +88,9 @@ async def test_accepted_window_is_remembered_until_the_record_catches_up(
         assert sent == first
         steered: list[HarnessInput] = []
 
-        async def steer(note: HarnessInput, turn: str, generation: int) -> bool:
-            assert turn == "turn" and generation == 1
-            steered.append(note)
+        async def steer(command: SteerCommand) -> bool:
+            assert command.turn_id == "turn" and command.generation == 1
+            steered.append(command.input)
             return True
 
         await resident.observe(ContextCompacted("turn"), steer)

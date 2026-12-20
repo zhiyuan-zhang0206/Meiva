@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from meiva_meta_harness.harness.events import Usage
+from base.api_contracts.harness.arp.events import Usage
 
 # meiva:note
 # What a finished turn is and what a session has spent so far: the two values every harness

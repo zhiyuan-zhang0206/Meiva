@@ -14,26 +14,36 @@ from typing import BinaryIO
 from base.agents.messages.envelope import wrap_inbound
 from base.agents.messages.inbound import ClaimedInbound, InboundKind, InboundPeer, InterruptReason
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.api_contracts.harness.jsonl import (
-    AcceptedFrame,
-    ClaimedFrame,
-    CompactedFrame,
+from base.api_contracts.harness.arp.commands import HarnessInput, SteerCommand
+from base.api_contracts.harness.arp.events import (
+    AckSignal,
+    ArpEvent,
+    CompactionFailed,
+    ContextCompacted,
+    ContextUsage,
+    InputInContext,
+    InputLost,
+    InputReceived,
+    InputRejected,
+    SessionFailed,
+    SessionStarted,
+    StreamEnd,
+    StreamEndReason,
+    TurnCompleted,
+    TurnOrigin,
+    TurnStarted,
+    Usage,
+)
+from base.api_contracts.harness.arp.jsonl import (
+    MAX_HARNESS_FRAME_BYTES,
+    ArpCommand,
     CompactFrame,
-    ContextReading,
-    ErrorFrame,
-    HarnessFrame,
     InboundPeerFrame,
-    InputFrame,
     InputMember,
     InterruptFrame,
-    LaunchableFrame,
-    ReadyFrame,
-    RejectedFrame,
-    ResultFrame,
-    StartedFrame,
-    SteerFrame,
-    dump_frame,
-    parse_host_frame,
+    MeivaPrompt,
+    dump_event,
+    parse_command,
 )
 from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
 from base.api_contracts.harness.values import OpenQuestion
@@ -57,33 +67,31 @@ from meiva_harness.runtime import (
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
 
 _SQLITE_TIMEOUT_S = 5.0
+_GENERATION = 1
 
 
 class _FrameOutput:
     def __init__(self, output: BinaryIO) -> None:
         self._output = output
 
-    def send(self, frame: HarnessFrame) -> None:
-        _ = self._output.write(dump_frame(frame))
+    def send(self, event: ArpEvent) -> None:
+        _ = self._output.write(dump_event(event))
         self._output.flush()
 
 
 @dataclass(slots=True)
 class _Command:
-    first: InputFrame | CompactFrame
+    first: MeivaPrompt | CompactFrame
     stop: LocalStopAuthority
-    frames: deque[InputFrame] = field(default_factory=deque)
+    turn_id: str | None
+    frames: deque[tuple[str, MeivaPrompt]] = field(default_factory=deque)
     offered: list[str] = field(default_factory=list)
     questions: tuple[OpenQuestion, ...] = ()
 
-    @property
-    def turn_id(self) -> str | None:
-        return self.first.input_key if isinstance(self.first, InputFrame) else None
-
-    def add(self, frame: InputFrame) -> None:
-        self.questions = frame.open_questions
-        self.frames.append(frame)
-        self.offered.append(frame.input_key)
+    def add(self, key: str, prompt: MeivaPrompt) -> None:
+        self.questions = prompt.open_questions
+        self.frames.append((key, prompt))
+        self.offered.append(key)
 
 
 class _Connection:
@@ -96,45 +104,47 @@ class _Connection:
         self.eof = False
         self.error: asyncio.Future[Exception] = asyncio.get_running_loop().create_future()
 
-    def consume(self, frame: LaunchableFrame) -> None:
-        match frame:
-            case InputFrame() | CompactFrame():
-                self._open(frame)
-            case SteerFrame():
-                command = self.active
-                if command is None or command.turn_id != frame.turn_id:
-                    self._reject(frame.input, "The selected turn is no longer active")
+    def consume(self, command: ArpCommand) -> None:
+        match command:
+            case HarnessInput(key=key, prompt=MeivaPrompt() as prompt):
+                if self.active is None:
+                    self._open(prompt, turn_id=key).add(key, prompt)
                 else:
-                    command.add(frame.input)
-                    self._output.send(AcceptedFrame(version=2, input_keys=(frame.input.input_key,)))
-            case InterruptFrame():
-                command = self.active
-                if command is not None and command.turn_id == frame.turn_id:
-                    command.stop.request_interrupt()
-
-    def _open(self, frame: InputFrame | CompactFrame) -> None:
-        if self.active is not None:
-            if isinstance(frame, InputFrame):
-                self._reject(frame, "Meiva Harness is busy")
-            else:
-                self._output.send(
-                    CompactedFrame(
-                        version=2, command_id=frame.command_id, error="Meiva Harness is busy"
+                    self._output.send(InputRejected(key, "Meiva Harness is busy", _GENERATION))
+            case CompactFrame():
+                if self.active is None:
+                    _ = self._open(command, turn_id=None)
+                else:
+                    self._output.send(CompactionFailed(command.command_id, "Meiva Harness is busy"))
+            case SteerCommand(input=HarnessInput(key=key, prompt=MeivaPrompt() as prompt)):
+                active = self.active
+                if (
+                    active is None
+                    or active.turn_id != command.turn_id
+                    or command.generation != _GENERATION
+                ):
+                    self._output.send(
+                        InputRejected(key, "The selected turn is no longer active", _GENERATION)
                     )
-                )
-            return
+                else:
+                    active.add(key, prompt)
+                    self._output.send(InputReceived(key, AckSignal.STRONG, _GENERATION))
+            case InterruptFrame():
+                if self.active is not None and self.active.turn_id == command.turn_id:
+                    self.active.stop.request_interrupt()
+            case _:
+                raise ValueError("Meiva Harness requires a Meiva prompt for delivery")
+
+    def _open(self, prompt: MeivaPrompt | CompactFrame, *, turn_id: str | None) -> _Command:
         command = _Command(
-            frame,
-            LocalStopAuthority(self._thread, frame.claimed_at, self._clock),
-            questions=frame.open_questions,
+            prompt,
+            LocalStopAuthority(self._thread, prompt.claimed_at, self._clock),
+            turn_id,
+            questions=prompt.open_questions,
         )
         self.active = command
-        if isinstance(frame, InputFrame):
-            command.add(frame)
         self.wake.set()
-
-    def _reject(self, frame: InputFrame, detail: str) -> None:
-        self._output.send(RejectedFrame(version=2, input_key=frame.input_key, detail=detail))
+        return command
 
     def stdin_eof(self) -> None:
         self.eof = True
@@ -149,7 +159,7 @@ async def _read_loop(reader: asyncio.StreamReader, connection: _Connection) -> N
     try:
         while line := await reader.readline():
             if line.strip():
-                connection.consume(parse_host_frame(line))
+                connection.consume(parse_command(line))
         connection.stdin_eof()
     except Exception as error:
         connection.error.set_result(error)
@@ -158,7 +168,7 @@ async def _read_loop(reader: asyncio.StreamReader, connection: _Connection) -> N
 
 async def open_stdin(stream: BinaryIO) -> tuple[asyncio.StreamReader, asyncio.BaseTransport]:
     loop = asyncio.get_running_loop()
-    reader = asyncio.StreamReader(limit=16 * 1024 * 1024)
+    reader = asyncio.StreamReader(limit=MAX_HARNESS_FRAME_BYTES)
     protocol = asyncio.StreamReaderProtocol(reader)
     transport, _ = await loop.connect_read_pipe(lambda: protocol, stream)
     return reader, transport
@@ -181,16 +191,11 @@ class _Resources:
         def claim() -> list[DeliveredInput]:
             batch: list[DeliveredInput] = []
             while command.frames:
-                item = command.frames.popleft()
-                batch.append(DeliveredInput(item, _claimed(item, self.spec, timestamps)))
-            if batch and command.turn_id is not None:
-                output.send(
-                    ClaimedFrame(
-                        version=2,
-                        turn_id=command.turn_id,
-                        input_keys=tuple(item.frame.input_key for item in batch),
-                    )
-                )
+                key, prompt = command.frames.popleft()
+                batch.append(DeliveredInput(key, _claimed(prompt, self.spec, timestamps)))
+            if command.turn_id is not None:
+                for delivered in batch:
+                    output.send(InputInContext(delivered.key, command.turn_id, _GENERATION))
             return batch
 
         timestamps = TimestampPolicy.from_clock(
@@ -245,7 +250,7 @@ async def _run_command(
     connection: _Connection, resources: _Resources, command: _Command, output: _FrameOutput
 ) -> HarnessOutcome:
     if command.turn_id is not None:
-        output.send(StartedFrame(version=2, turn_id=command.turn_id, opening_key=command.turn_id))
+        output.send(TurnStarted(command.turn_id, TurnOrigin.INPUT, (command.turn_id,), _GENERATION))
     async with asyncio.TaskGroup() as tasks:
         graph = tasks.create_task(
             _graph_result(resources.runtime(command, output)), name="meiva-harness-graph"
@@ -272,8 +277,9 @@ async def _serve_commands(
         command = connection.active
         if connection.error.done():
             output.send(
-                ErrorFrame(
-                    version=2, phase="before_accept", detail=_detail(connection.error.result())
+                SessionFailed(
+                    _detail(connection.error.result()),
+                    StreamEnd(StreamEndReason.PROTOCOL_ERROR, _GENERATION),
                 )
             )
             return 2
@@ -284,19 +290,25 @@ async def _serve_commands(
                 resources = prepare()
             except Exception as error:
                 output.send(
-                    ErrorFrame(
-                        version=2, phase="before_accept", detail=str(error) or _detail(error)
+                    SessionFailed(
+                        str(error) or _detail(error),
+                        StreamEnd(StreamEndReason.CONFIGURATION_ERROR, _GENERATION),
                     )
                 )
                 return 1
-        if isinstance(command.first, InputFrame):
-            output.send(AcceptedFrame(version=2, input_keys=(command.first.input_key,)))
+        if command.turn_id is not None:
+            output.send(InputReceived(command.turn_id, AckSignal.STRONG, _GENERATION))
         try:
             result = await _run_command(connection, resources, command, output)
             _send_outcome(output, command, result, resources)
         except Exception as error:
             logger.opt(exception=True).error("Meiva Harness session failed")
-            output.send(ErrorFrame(version=2, phase="after_accept", detail=_detail(error)))
+            reason = (
+                StreamEndReason.PROTOCOL_ERROR
+                if connection.error.done()
+                else StreamEndReason.PROCESS_ERROR
+            )
+            output.send(SessionFailed(_detail(error), StreamEnd(reason, _GENERATION)))
             return 2 if connection.error.done() else 1
         connection.active = None
         if connection.eof:
@@ -320,9 +332,10 @@ async def run_harness(
         return _prepare(spec, executable, clock, rng, bind_model or bind_harness_model)
 
     frames.send(
-        ReadyFrame(
-            version=2,
-            thread_id=spec.thread_id,
+        SessionStarted(
+            str(spec.thread_id),
+            spec.model,
+            str(spec.workspace),
             resumed=database_path(spec.meiva_home, spec.agent).is_file(),
         )
     )
@@ -352,7 +365,7 @@ def _wrapped(member: InputMember, timestamps: TimestampPolicy) -> str:
 
 
 def _claimed(
-    frame: InputFrame, spec: HarnessLaunchSpec, timestamps: TimestampPolicy
+    frame: MeivaPrompt, spec: HarnessLaunchSpec, timestamps: TimestampPolicy
 ) -> ClaimedInbound:
     text = "\n\n".join((frame.text, *(_wrapped(item, timestamps) for item in frame.followers)))
     return ClaimedInbound(
@@ -378,33 +391,55 @@ def _send_outcome(
     first = command.first
     spec = resources.spec
     if isinstance(first, CompactFrame):
-        context = (
-            None
-            if outcome.used_tokens is None
-            else ContextReading(
-                used_tokens=outcome.used_tokens,
-                window_tokens=resources.catalog.context_windows.get(spec.model),
+        if outcome.used_tokens is not None:
+            output.send(
+                ContextUsage(
+                    outcome.used_tokens,
+                    resources.catalog.context_windows.get(spec.model),
+                    generation=_GENERATION,
+                )
             )
-        )
-        output.send(
-            CompactedFrame(
-                version=2, command_id=first.command_id, error=outcome.detail, context=context
-            )
-        )
+        if outcome.detail is None:
+            output.send(ContextCompacted(command_id=first.command_id))
+        else:
+            output.send(CompactionFailed(first.command_id, outcome.detail))
         return
     with MEIVA_HARNESS_DB.read(
         database_path(spec.meiva_home, spec.agent), timeout_s=_SQLITE_TIMEOUT_S
     ) as conn:
         committed = read_committed_turn(conn, str(spec.thread_id), outcome.checkpoint_id)
-    if committed is None or committed.input_keys != outcome.input_keys:
+    turn_id = command.turn_id
+    if turn_id is None or committed is None or committed.input_keys != outcome.input_keys:
         raise ValueError("Final checkpoint does not confirm the settled inputs")
+    if committed.context is not None:
+        output.send(
+            ContextUsage(
+                committed.context.used_tokens,
+                committed.context.window_tokens,
+                turn_id,
+                _GENERATION,
+            )
+        )
+    for key in command.offered:
+        if key not in committed.input_keys:
+            output.send(InputLost(key, _GENERATION))
     output.send(
-        ResultFrame(
-            version=2,
-            turn_id=first.input_key,
+        TurnCompleted(
+            turn_id=turn_id,
+            session_id=committed.ref.session_id,
+            text=committed.reply or "",
+            subtype=committed.status,
+            is_error=committed.status == "failed",
+            interrupted=committed.status == "interrupted",
+            stop_reason=outcome.detail,
+            num_turns=1,
+            duration_ms=0,
+            usage=Usage(),
+            cost_usd=None,
+            cumulative_cost_usd=None,
+            permission_denials=(),
+            generation=_GENERATION,
             committed=committed,
-            lost_keys=tuple(key for key in command.offered if key not in committed.input_keys),
-            detail=outcome.detail,
         )
     )
 

@@ -2,9 +2,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from uuid import UUID
 
+from base.api_contracts.harness.arp.commands import SteerCommand
 from base.lm.system_note import context_window_key
 from meiva_meta_harness.harness import (
-    BridgeEvent,
+    ArpEvent,
     ContextCompacted,
     ContextUsage,
     HarnessInput,
@@ -17,7 +18,7 @@ from meiva_meta_harness.harness import (
 
 type WindowRenderer = Callable[[int], Awaitable[str]]
 type ReadCompaction = Callable[[], Awaitable[int | None]]
-type Steer = Callable[[HarnessInput, str, int], Awaitable[bool]]
+type Steer = Callable[[SteerCommand], Awaitable[bool]]
 
 
 class ContextUsageStore:
@@ -94,7 +95,7 @@ class ContextWindow:
     def compacted(self) -> None:
         self.revision += 1
 
-    async def observe(self, event: BridgeEvent, steer: Steer | None = None) -> None:
+    async def observe(self, event: ArpEvent, steer: Steer | None = None) -> None:
         if isinstance(event, ContextCompacted):
             self.compacted()
             if steer is not None and self._target is not None and self._target[0] == event.turn_id:
@@ -121,7 +122,7 @@ class ContextWindow:
         if boundary is not None:
             self._delivered_boundary = boundary
 
-    def _observe_target(self, event: BridgeEvent) -> None:
+    def _observe_target(self, event: ArpEvent) -> None:
         if self._active is None:
             return
         key = self._active[0]
@@ -144,5 +145,9 @@ class ContextWindow:
         revision = self.revision
         key = context_window_key(root_key, revision)
         entry = HarnessInput.of(key, await render(revision))
-        if self._active is active and self._target == target and await steer(entry, *target):
+        if (
+            self._active is active
+            and self._target == target
+            and await steer(SteerCommand(entry, *target))
+        ):
             self._offered[key] = (revision, None)

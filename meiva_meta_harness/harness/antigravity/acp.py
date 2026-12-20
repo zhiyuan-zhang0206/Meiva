@@ -6,9 +6,9 @@ from collections import deque
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 
+from base.api_contracts.harness.arp.events import HarnessCause, ToolResult, ToolUse, Usage
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from meiva_meta_harness.harness.delivery import InputBlock, TextBlock
-from meiva_meta_harness.harness.events import HarnessCause, ToolResult, ToolUse, Usage
 
 Evidence = tuple[int, str, int]
 

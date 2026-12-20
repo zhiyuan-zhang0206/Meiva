@@ -15,7 +15,7 @@ from base.agents.messages.envelope import sender_class
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.handoff import RECENT_EXCHANGES, HandoffFacts, HumanExchange, handoff_notes
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.harness.jsonl import OpeningNote
+from base.api_contracts.harness.arp.jsonl import OpeningNote
 from base.host.boundary.untyped import object_of
 from base.lm.system_note import wrap_system_note
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import (

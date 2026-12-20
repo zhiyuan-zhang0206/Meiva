@@ -6,7 +6,7 @@ from langchain_core.messages import HumanMessage
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.note import render_note
-from base.api_contracts.harness.jsonl import OpeningNote
+from base.api_contracts.harness.arp.jsonl import OpeningNote
 from base.api_contracts.harness.values import NoteTag
 from meiva_harness.messages.kwargs import MeivaMsgType
 

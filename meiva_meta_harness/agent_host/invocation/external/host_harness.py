@@ -42,7 +42,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     record_input_keys,
 )
 from meiva_meta_harness.harness import (
-    BridgeEvent,
+    ArpEvent,
     ContextCompacted,
     ContextUsage,
     FileSessionRegistry,
@@ -353,7 +353,7 @@ class HostHarnessAdapter:
         self,
         agent: UUID,
         session: HarnessSession,
-        event: BridgeEvent,
+        event: ArpEvent,
     ) -> HarnessQuotaExhaustedError | None:
         context = self._contexts[session]
         if isinstance(event, SessionStarted) and event.session_id != context.identity:
@@ -370,7 +370,12 @@ class HostHarnessAdapter:
             context.tooling.add(event.turn_id)
         if isinstance(event, TurnFaulted):
             context.tooling.discard(event.turn_id)
-            return event.quota
+            quota = event.quota
+            if quota is None:
+                return None
+            return HarnessQuotaExhaustedError(
+                quota.detail, resets_at=quota.resets_at, replayable=quota.replayable
+            )
         if isinstance(event, TurnCompleted):
             return self._terminal(context, event)
         return None

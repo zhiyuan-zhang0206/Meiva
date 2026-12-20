@@ -11,6 +11,7 @@ from pathlib import Path
 
 import psutil
 
+from base.api_contracts.harness.arp.events import StreamEnd, StreamEndReason
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.env.lifecycle import StopOutcome, stop_process
@@ -22,7 +23,6 @@ from base.host.env.process_lifecycle import (
     stop_plan,
 )
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
-from meiva_meta_harness.harness.events import StreamEnd, StreamEndReason
 from meiva_meta_harness.harness.process import (
     READ_CHUNK_BYTES,
     ProcessFamily,

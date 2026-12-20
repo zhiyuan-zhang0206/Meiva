@@ -2,14 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from meiva_meta_harness.harness.antigravity.tests.support import sent_request, start
-from meiva_meta_harness.harness.antigravity.transcript.input_store import (
-    load_ledger,
-    text_sha256,
-    unbound_inputs,
-)
-from meiva_meta_harness.harness.delivery import HarnessInput, ImageBlock, TextBlock
-from meiva_meta_harness.harness.events import (
+from base.api_contracts.harness.arp.events import (
     AssistantText,
     InputInContext,
     InputLost,
@@ -18,6 +11,13 @@ from meiva_meta_harness.harness.events import (
     TurnCompleted,
     TurnFaulted,
 )
+from meiva_meta_harness.harness.antigravity.tests.support import sent_request, start
+from meiva_meta_harness.harness.antigravity.transcript.input_store import (
+    load_ledger,
+    text_sha256,
+    unbound_inputs,
+)
+from meiva_meta_harness.harness.delivery import HarnessInput, ImageBlock, TextBlock
 
 LOGS = ".gemini/antigravity-cli/brain/conv-acp/.system_generated/logs"
 

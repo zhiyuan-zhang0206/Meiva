@@ -6,6 +6,14 @@ from typing import Any
 
 import pytest
 
+from base.api_contracts.harness.arp.events import (
+    ContextCompacted,
+    ContextUsage,
+    TurnCompleted,
+    TurnStarted,
+    UnsolicitedOutput,
+)
+from base.api_contracts.harness.arp.jsonl import dump_event, parse_event
 from base.clock.tests.fakes import system_clock
 from meiva_meta_harness.harness.base_session import SessionBinding
 from meiva_meta_harness.harness.claude.config import BridgeConfig
@@ -25,13 +33,6 @@ from meiva_meta_harness.harness.claude.tests.fake_sdk import (
     UserMessage,
 )
 from meiva_meta_harness.harness.delivery import HarnessInput
-from meiva_meta_harness.harness.events import (
-    ContextCompacted,
-    ContextUsage,
-    TurnCompleted,
-    TurnStarted,
-    UnsolicitedOutput,
-)
 from meiva_meta_harness.harness.session.failure import (
     CompactWhileRunningError,
     HarnessCompactError,
@@ -253,6 +254,7 @@ async def test_compact_fails_and_clears_when_an_input_turn_opens(tmp_path: Path)
         client.push(ResultMessage(subtype="success", result="done"))
         completed = await _wait_for(events, TurnCompleted)
         assert completed.text == "done"
+        assert parse_event(dump_event(completed)) == completed
     finally:
         await _close(session, drain)
 

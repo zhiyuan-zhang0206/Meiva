@@ -9,9 +9,9 @@
 
 from __future__ import annotations
 
+from base.api_contracts.harness.arp.events import HarnessCause
 from meiva_meta_harness.harness.claude.transcript.parse import ParseState, parse_row
 from meiva_meta_harness.harness.claude.transcript.tests.support import entries_of
-from meiva_meta_harness.harness.events import HarnessCause
 from meiva_meta_harness.harness.session.transcript.entries import (
     Anomaly,
     AnomalyKind,

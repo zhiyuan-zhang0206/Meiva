@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
+from base.api_contracts.harness.arp.events import HarnessCause, TurnOrigin
 from meiva_meta_harness.harness.claude.transcript.tests.support import entries_of, project, sent
-from meiva_meta_harness.harness.events import HarnessCause, TurnOrigin
 from meiva_meta_harness.harness.session.transcript.drafts import (
     Delivery,
     MatchBasis,

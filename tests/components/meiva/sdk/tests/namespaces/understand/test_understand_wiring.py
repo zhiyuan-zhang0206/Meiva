@@ -4,7 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import meiva
-from base.api_contracts.harness.jsonl import SDKModelRequest, UnderstandRequest
+from base.api_contracts.harness.arp.jsonl import SDKModelRequest, UnderstandRequest
 from meiva.sdk_surface import process_context
 from meiva.sdk_surface.installation import Installation
 from meiva.sdk_surface.tests.installation_holder import held_installation

@@ -1,23 +1,20 @@
-exports = ["antigravity", "base_session.py", "cancel.py", "claude", "codex", "delivery", "events.py", "faults.py", "process.py", "protocol.py", "registry.py", "session", "tests", "wiring.py"]
+exports = ["antigravity", "base_session.py", "cancel.py", "claude", "codex", "delivery", "faults.py", "process.py", "protocol.py", "registry.py", "session", "tests", "wiring.py"]
 
 [uses]
-"__init__.py" = ["delivery", "engine.py", "events.py", "faults.py", "protocol.py", "registry.py", "session"]
-"antigravity" = ["base_session.py", "cancel.py", "delivery", "events.py", "process.py", "registry.py", "session"]
-"base_session.py" = ["delivery", "events.py", "process.py", "registry.py", "session"]
-"claude" = ["base_session.py", "cancel.py", "delivery", "events.py", "faults.py", "process.py", "session"]
-"codex" = ["base_session.py", "cancel.py", "delivery", "events.py", "process.py", "registry.py", "session"]
-"delivery" = ["events.py"]
-"engine.py" = ["events.py"]
-"faults.py" = ["engine.py", "events.py"]
-"protocol.py" = ["cancel.py", "delivery", "events.py", "session"]
-"session" = ["engine.py", "events.py", "faults.py", "process.py"]
-"tests" = ["__init__.py", "antigravity", "base_session.py", "cancel.py", "claude", "codex", "delivery", "engine.py", "events.py", "faults.py", "process.py", "registry.py", "session"]
+"__init__.py" = ["delivery", "engine.py", "faults.py", "protocol.py", "quota_error.py", "registry.py", "session"]
+"antigravity" = ["base_session.py", "cancel.py", "delivery", "process.py", "quota_error.py", "registry.py", "session"]
+"base_session.py" = ["delivery", "process.py", "quota_error.py", "registry.py", "session"]
+"claude" = ["base_session.py", "cancel.py", "delivery", "faults.py", "process.py", "session"]
+"codex" = ["base_session.py", "cancel.py", "delivery", "process.py", "registry.py", "session"]
+"faults.py" = ["engine.py"]
+"protocol.py" = ["cancel.py", "delivery", "session"]
+"session" = ["engine.py", "faults.py", "process.py"]
+"tests" = ["__init__.py", "antigravity", "base_session.py", "cancel.py", "claude", "codex", "delivery", "engine.py", "faults.py", "process.py", "registry.py", "session"]
 "wiring.py" = ["antigravity", "base_session.py", "session"]
 
 [purity]
 "cancel.py" = "strict"
 "engine.py" = "strict"
-"events.py" = "strict"
 "faults.py" = "strict"
 "protocol.py" = { mode = "off", why = "the session protocol declares the async operations every adapter implements; it holds no implementation or state" }
 

@@ -12,9 +12,9 @@ from collections.abc import Callable
 
 import pytest
 
+from base.api_contracts.harness.arp.events import HarnessCause
 from meiva_meta_harness.harness.claude.transcript.parse import ParseState, parse_row
 from meiva_meta_harness.harness.claude.transcript.window import EntryParser, input_wire_ids
-from meiva_meta_harness.harness.events import HarnessCause
 from meiva_meta_harness.harness.session.transcript.drafts import (
     DraftKind,
     InboundPart,

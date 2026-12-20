@@ -7,6 +7,23 @@ from pathlib import Path
 
 import pytest
 
+from base.api_contracts.harness.arp.commands import SteerCommand
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
+    AssistantText,
+    InputInContext,
+    InputLost,
+    InputReceived,
+    InputRejected,
+    InterruptConfirmed,
+    SessionFailed,
+    ToolResult,
+    ToolUse,
+    TurnCompleted,
+    TurnFaulted,
+    UnsolicitedOutput,
+    Usage,
+)
 from meiva_meta_harness.harness.antigravity.foreground import (
     PromptTurn,
     PromptUsage,
@@ -21,22 +38,6 @@ from meiva_meta_harness.harness.antigravity.tests.support import input_row, rele
 from meiva_meta_harness.harness.antigravity.timing_store import timing_path
 from meiva_meta_harness.harness.antigravity.transcript.snapshot import TranscriptSnapshot
 from meiva_meta_harness.harness.delivery import HarnessInput, ImageBlock, TextBlock
-from meiva_meta_harness.harness.events import (
-    AssistantText,
-    BridgeEvent,
-    InputInContext,
-    InputLost,
-    InputReceived,
-    InputRejected,
-    InterruptConfirmed,
-    SessionFailed,
-    ToolResult,
-    ToolUse,
-    TurnCompleted,
-    TurnFaulted,
-    UnsolicitedOutput,
-    Usage,
-)
 from meiva_meta_harness.harness.process import PsutilChildProbe
 from meiva_meta_harness.harness.session import InputsNotWrittenError, SessionClosedError
 
@@ -62,7 +63,7 @@ async def test_one_prompt_preserves_ordered_text_and_images(
         await harness.stop()
 
 
-def _assert_tool_result(events: list[BridgeEvent], turn_id: str, tool_id: str, text: str) -> None:
+def _assert_tool_result(events: list[ArpEvent], turn_id: str, tool_id: str, text: str) -> None:
     call = next(e for e in events if isinstance(e, ToolUse) and e.tool_use_id == tool_id)
     assert ToolResult(turn_id, tool_id, False, text, block=call.block) in events
 
@@ -168,7 +169,9 @@ async def test_detached_timer_reply_stays_out_of_an_already_active_turn(tmp_path
             lambda e: isinstance(e, ToolUse) and e.tool_use_id == "tool-1"
         )
         assert await harness.session.steer(
-            HarnessInput.of("steer", "steer"), tool.turn_id, harness.session.generation
+            SteerCommand(
+                HarnessInput.of("steer", "steer"), tool.turn_id, harness.session.generation
+            )
         )
         await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "steer")
         harness.release("release-tool")

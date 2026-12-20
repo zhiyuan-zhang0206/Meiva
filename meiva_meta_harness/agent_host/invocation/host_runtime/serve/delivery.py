@@ -13,6 +13,20 @@ from uuid import UUID
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.live_chat import ConversationDraft
+from base.api_contracts.harness.arp.commands import SteerCommand
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
+    ContextCompacted,
+    InputInContext,
+    InputLost,
+    InputRejected,
+    SessionClosed,
+    SessionFailed,
+    SessionStarted,
+    TurnCompleted,
+    TurnFaulted,
+    TurnStarted,
+)
 from base.api_contracts.harness.values import TimelineItem
 from base.clock import Clock
 from base.host.boundary.untyped import object_of
@@ -49,19 +63,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.stop_note import stage_
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact, read_inbound_facts
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
-from meiva_meta_harness.harness.events import (
-    BridgeEvent,
-    ContextCompacted,
-    InputInContext,
-    InputLost,
-    InputRejected,
-    SessionClosed,
-    SessionFailed,
-    SessionStarted,
-    TurnCompleted,
-    TurnFaulted,
-    TurnStarted,
-)
 from meiva_meta_harness.harness.protocol import HarnessSession
 from meiva_meta_harness.harness.session import BackgroundItem, InputsNotWrittenError
 
@@ -273,7 +274,9 @@ class DeliveryService:
             if target is None:
                 state.opening = batch.key
                 await session.deliver((entry,))
-            elif not await session.steer(entry, target.turn.turn_id, target.turn.generation):
+            elif not await session.steer(
+                SteerCommand(entry, target.turn.turn_id, target.turn.generation)
+            ):
                 state.release(batch.key)
         except InputsNotWrittenError as error:
             if batch.key in error.keys:
@@ -316,9 +319,7 @@ class DeliveryService:
             self._on_turn_finished()
         self.notify_timeline(agent)
 
-    def _observe_identity(
-        self, agent: UUID, state: AgentLane, event: BridgeEvent
-    ) -> LiveTurn | None:
+    def _observe_identity(self, agent: UUID, state: AgentLane, event: ArpEvent) -> LiveTurn | None:
         if isinstance(event, TurnStarted):
             if state.active is not None:
                 self._finished(agent, state)
@@ -332,7 +333,7 @@ class DeliveryService:
         return active
 
     def _observe_boundary(
-        self, agent: UUID, state: AgentLane, event: BridgeEvent, active: LiveTurn | None
+        self, agent: UUID, state: AgentLane, event: ArpEvent, active: LiveTurn | None
     ) -> None:
         match event:
             case InputRejected(key=key):
@@ -363,7 +364,7 @@ class DeliveryService:
                 pass
 
     async def _observe(
-        self, agent: UUID, state: AgentLane, session: HarnessSession, event: BridgeEvent
+        self, agent: UUID, state: AgentLane, session: HarnessSession, event: ArpEvent
     ) -> None:
         active = self._observe_identity(agent, state, event)
         if await self._driver.observe_event(agent, session, event):

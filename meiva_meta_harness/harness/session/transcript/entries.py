@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
-from meiva_meta_harness.harness.events import HarnessCause, Usage
+from base.api_contracts.harness.arp.events import HarnessCause, Usage
 
 # meiva:note
 # The one vocabulary a harness CLI's own conversation record is read into, whatever the CLI is

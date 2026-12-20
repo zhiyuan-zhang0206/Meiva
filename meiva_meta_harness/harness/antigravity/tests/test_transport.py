@@ -10,6 +10,18 @@ from uuid import uuid4
 
 import pytest
 
+from base.api_contracts.harness.arp.events import (
+    AssistantText,
+    HarnessCause,
+    SessionFailed,
+    ToolResult,
+    ToolUse,
+    TurnCompleted,
+    TurnOrigin,
+    TurnStarted,
+    UnsolicitedOutput,
+    Usage,
+)
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import clock_over, system_clock
 from base.clock.tests.manual_timers import ManualTimers
@@ -27,18 +39,6 @@ from meiva_meta_harness.harness.antigravity.tests.support import (
 from meiva_meta_harness.harness.antigravity.transcript.snapshot import transcript_path
 from meiva_meta_harness.harness.antigravity.transport import AgyTransport, prompt_quota_error
 from meiva_meta_harness.harness.delivery import HarnessInput
-from meiva_meta_harness.harness.events import (
-    AssistantText,
-    HarnessCause,
-    SessionFailed,
-    ToolResult,
-    ToolUse,
-    TurnCompleted,
-    TurnOrigin,
-    TurnStarted,
-    UnsolicitedOutput,
-    Usage,
-)
 from meiva_meta_harness.harness.process import PsutilChildProbe
 from meiva_meta_harness.harness.session.acp.transport import MAX_FRAME_BYTES
 

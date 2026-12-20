@@ -5,6 +5,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from urllib.parse import unquote, urlparse
 
+from base.api_contracts.harness.arp.events import HarnessCause, Usage
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from meiva_meta_harness.harness.codex.transcript.clock import iso_at, parse_iso_ms
 from meiva_meta_harness.harness.codex.transcript.errors import MissingFieldError, UnknownValueError
@@ -27,7 +28,6 @@ from meiva_meta_harness.harness.codex.transcript.shapes import (
     opt_strings,
     strings,
 )
-from meiva_meta_harness.harness.events import HarnessCause, Usage
 from meiva_meta_harness.harness.session.transcript.entries import (
     AnyEntry,
     Notice,

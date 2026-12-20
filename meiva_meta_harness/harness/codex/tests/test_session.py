@@ -7,11 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from meiva_meta_harness.harness.codex.frames import JsonRpcError
-from meiva_meta_harness.harness.codex.tests.fake_app_server import FakeAppServer
-from meiva_meta_harness.harness.codex.tests.support import start
-from meiva_meta_harness.harness.delivery.tests.sent import send
-from meiva_meta_harness.harness.events import (
+from base.api_contracts.harness.arp.events import (
     AssistantText,
     ContextCompacted,
     ContextUsage,
@@ -24,6 +20,10 @@ from meiva_meta_harness.harness.events import (
     TurnCompleted,
     TurnStarted,
 )
+from meiva_meta_harness.harness.codex.frames import JsonRpcError
+from meiva_meta_harness.harness.codex.tests.fake_app_server import FakeAppServer
+from meiva_meta_harness.harness.codex.tests.support import start
+from meiva_meta_harness.harness.delivery.tests.sent import send
 from meiva_meta_harness.harness.registry import FileSessionRegistry, SessionRecord
 from meiva_meta_harness.harness.session.failure import (
     CompactWhileRunningError,

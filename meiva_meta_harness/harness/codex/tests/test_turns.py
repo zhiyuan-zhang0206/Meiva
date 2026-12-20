@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from base.api_contracts.harness.arp.events import TurnCompleted, Usage
 from meiva_meta_harness.harness.codex.frames import JsonObject
 from meiva_meta_harness.harness.codex.turns import (
     Bind,
@@ -17,7 +18,6 @@ from meiva_meta_harness.harness.codex.turns import (
     settle,
     unclaimed_text,
 )
-from meiva_meta_harness.harness.events import TurnCompleted, Usage
 from meiva_meta_harness.harness.session import SessionTotals
 
 

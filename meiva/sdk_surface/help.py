@@ -27,7 +27,7 @@ from base.api_contracts.agent_contract import (
     DEFAULT_HARNESS,
     Harness,
 )
-from base.api_contracts.harness.jsonl import ModelFacts
+from base.api_contracts.harness.arp.jsonl import ModelFacts
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.paths.home import user_home

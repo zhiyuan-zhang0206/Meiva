@@ -40,7 +40,7 @@ def understand(
         One answer per target, in input order.
     """
     plan = plans.normalize(targets, effort, max_concurrent)
-    from base.api_contracts.harness.jsonl import UnderstandRequest, UnderstandTarget
+    from base.api_contracts.harness.arp.jsonl import UnderstandRequest, UnderstandTarget
     from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort
     from meiva import files
     from meiva.sdk_surface import agent_identity, process_context, settings

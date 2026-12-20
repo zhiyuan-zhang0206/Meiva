@@ -5,6 +5,15 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
+    AssistantText,
+    ReasoningDelta,
+    ReasoningText,
+    TextDelta,
+    TurnCompleted,
+    Usage,
+)
 from base.host.boundary.json_values import is_object_dict
 from base.log import logger
 from meiva_meta_harness.harness.antigravity.acp import PlannerRowCodec, content_text
@@ -30,16 +39,7 @@ from meiva_meta_harness.harness.antigravity.transcript.snapshot import (
 from meiva_meta_harness.harness.antigravity.transport import prompt_quota_error
 from meiva_meta_harness.harness.base_session import ActiveTurn
 from meiva_meta_harness.harness.delivery import DeliveryLedger, InputPhase
-from meiva_meta_harness.harness.events import (
-    AssistantText,
-    BridgeEvent,
-    HarnessQuotaExhaustedError,
-    ReasoningDelta,
-    ReasoningText,
-    TextDelta,
-    TurnCompleted,
-    Usage,
-)
+from meiva_meta_harness.harness.quota_error import HarnessQuotaExhaustedError
 
 _STOP_REASONS = frozenset({"end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"})
 
@@ -189,7 +189,7 @@ class PromptTurn:
         finished: bool = False,
         block: str | None = None,
         foreground_record: bool = False,
-    ) -> Iterator[BridgeEvent]:
+    ) -> Iterator[ArpEvent]:
         if update.get("sessionUpdate") in ("tool_call", "tool_call_update"):
             update_tool(update, block)
         else:
@@ -204,7 +204,7 @@ class PromptTurn:
         finished: bool,
         block: str | None,
         foreground_record: bool = False,
-    ) -> Iterator[BridgeEvent]:
+    ) -> Iterator[ArpEvent]:
         kind = update.get("sessionUpdate")
         text = content_text(update.get("content"))
         if not text:
@@ -494,7 +494,7 @@ class PromptTurn:
             degraded=self._projection_degraded,
         )
 
-    def _finish_streamed(self, remainder: str, *, record_only: bool) -> Iterator[BridgeEvent]:
+    def _finish_streamed(self, remainder: str, *, record_only: bool) -> Iterator[ArpEvent]:
         if remainder:
             self.text.append(remainder)
             yield TextDelta(self.ticket.turn_id, remainder, None)
@@ -527,7 +527,7 @@ class PromptTurn:
 
     def settle_streamed_text(
         self, projection: OutputProjection, transcript: TranscriptSnapshot
-    ) -> Iterator[BridgeEvent]:
+    ) -> Iterator[ArpEvent]:
         if not self.text:
             return
         candidates = self._reconcile_unkeyed(projection, transcript.rows, confirmed_only=False)
@@ -543,7 +543,7 @@ class PromptTurn:
 
     def restore_verified_text(
         self, projection: OutputProjection, transcript: TranscriptSnapshot
-    ) -> Iterator[BridgeEvent]:
+    ) -> Iterator[ArpEvent]:
         if self.verified_steps is None:
             return
         for evidence, text in self._reconcile_unkeyed(

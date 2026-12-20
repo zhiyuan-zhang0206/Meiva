@@ -3,9 +3,9 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, replace
 
+from base.api_contracts.harness.arp.events import HarnessCause
 from meiva_meta_harness.harness.claude.mapping import AssistantError
 from meiva_meta_harness.harness.delivery import HarnessInput, TextBlock
-from meiva_meta_harness.harness.events import HarnessCause
 
 # meiva:note
 # Claude Code's side of the delivery contract, as pure decisions. An input is sent as a user

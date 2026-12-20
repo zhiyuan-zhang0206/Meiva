@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from meiva_meta_harness.harness.events import TurnCompleted, Usage
+from base.api_contracts.harness.arp.events import TurnCompleted, Usage
 
 
 # meiva:note

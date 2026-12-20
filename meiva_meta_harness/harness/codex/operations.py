@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
+from base.api_contracts.harness.arp.events import ContextCompacted
 from meiva_meta_harness.harness.cancel import spawned_since
 from meiva_meta_harness.harness.codex.frames import (
     JsonObject,
@@ -13,7 +14,6 @@ from meiva_meta_harness.harness.codex.frames import (
     as_text,
 )
 from meiva_meta_harness.harness.codex.mapping import TurnFields
-from meiva_meta_harness.harness.events import ContextCompacted
 from meiva_meta_harness.harness.process import ChildProbe, snapshot
 from meiva_meta_harness.harness.session import BackgroundItem
 from meiva_meta_harness.harness.session.failure import CompactCompletion, HarnessCompactError

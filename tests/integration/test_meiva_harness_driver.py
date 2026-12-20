@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shlex
 import sys
 from collections.abc import AsyncIterator
 from contextlib import aclosing, contextmanager
@@ -17,6 +18,20 @@ import pytest
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.compose import note
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.harness.arp.commands import SteerCommand
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
+    ContextCompacted,
+    ContextUsage,
+    InputInContext,
+    InputReceived,
+    SessionFailed,
+    SessionStarted,
+    TextDelta,
+    TurnCompleted,
+    TurnStarted,
+)
+from base.api_contracts.harness.arp.jsonl import dump_event
 from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
 from base.api_contracts.harness.values import NoteTag
 from base.api_contracts.host.host_capability_wire import BornAncestor
@@ -59,19 +74,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
-from meiva_meta_harness.harness.events import (
-    BridgeEvent,
-    ContextCompacted,
-    ContextUsage,
-    InputInContext,
-    InputReceived,
-    SessionBound,
-    SessionFailed,
-    SessionStarted,
-    TextDelta,
-    TurnCompleted,
-    TurnStarted,
-)
 from meiva_meta_harness.harness.protocol import HarnessSession
 
 _MODEL = "claude-haiku-4-5-20251001"
@@ -216,7 +218,7 @@ def _offer(
     )
 
 
-async def _wait_for[T](events: AsyncIterator[BridgeEvent], kind: type[T]) -> T:
+async def _wait_for[T](events: AsyncIterator[ArpEvent], kind: type[T]) -> T:
     async with asyncio.timeout(12):
         async for event in events:
             if isinstance(event, kind):
@@ -231,16 +233,15 @@ async def _deliver(
     await session.deliver((await factory.prepare_input(AGENT, session, offer),))
 
 
-async def _assert_identity(events: AsyncIterator[BridgeEvent]) -> None:
+async def _assert_identity(events: AsyncIterator[ArpEvent]) -> None:
     assert (await _wait_for(events, SessionStarted)).session_id == "42"
-    assert (await _wait_for(events, SessionBound)).session_id == "42"
 
 
 async def _assert_live_batch(
     factory: MeivaHarnessSessions,
     session: HarnessSession,
     batch: HarnessTurn,
-    events: AsyncIterator[BridgeEvent],
+    events: AsyncIterator[ArpEvent],
 ) -> None:
     await _deliver(factory, session, batch)
     assert (await _wait_for(events, InputReceived)).key == batch.key
@@ -326,7 +327,7 @@ async def test_targeted_interrupt_and_stale_steer_leave_next_turn_eligible(tmp_p
             await _deliver(factory, session, first)
             start = await _wait_for(events, TurnStarted)
             ready = await factory.prepare_input(AGENT, session, queued)
-            assert not await session.steer(ready, "stale", start.generation)
+            assert not await session.steer(SteerCommand(ready, "stale", start.generation))
             await session.interrupt(turn_id=start.turn_id)
             done = await _wait_for(events, TurnCompleted)
             assert done.interrupted and done.turn_id == start.turn_id
@@ -401,10 +402,9 @@ async def test_missing_model_key_reports_session_failure_before_acceptance(tmp_p
 async def test_malformed_harness_frame_fails_the_session(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     script = home / "bad-harness"
+    readiness = dump_event(SessionStarted("42", _MODEL, str(home), resumed=False)).decode()
     _ = script.write_text(
-        """#!/bin/sh
-printf '%s\\n' '{"version":2,"type":"ready","thread_id":42,"resumed":false}' 'not-json'
-""",
+        f"#!/bin/sh\nprintf %s {shlex.quote(readiness)}\nprintf 'not-json\\n'\n",
         encoding="utf-8",
     )
     script.chmod(0o755)
@@ -518,18 +518,12 @@ def test_runtime_cleanup_removes_stale_spec_and_key_files(tmp_path: Path) -> Non
 
 
 async def test_autonomous_commit_crosses_the_real_session_parser(tmp_path: Path) -> None:
-    import shlex
-
-    from base.api_contracts.harness.jsonl import (
+    from base.api_contracts.harness.arp.events import TurnOrigin, Usage
+    from base.api_contracts.harness.arp.jsonl import (
         CommittedTurn,
-        ReadyFrame,
-        ResultFrame,
-        StartedFrame,
         TurnRef,
-        dump_frame,
     )
     from meiva_meta_harness.agent_host.invocation.projected_turn import observe_meiva_turn
-    from meiva_meta_harness.harness.events import TurnOrigin
 
     home = tmp_path.resolve()
     executable = home / "mh-autonomous-fixture"
@@ -546,11 +540,27 @@ async def test_autonomous_commit_crosses_the_real_session_parser(tmp_path: Path)
         context=None,
     )
     frames = (
-        ReadyFrame(version=2, thread_id=42, resumed=False),
-        StartedFrame(version=2, turn_id="native-turn", opening_key=None),
-        ResultFrame(version=2, turn_id="native-turn", committed=committed),
+        SessionStarted("42", None, str(home), resumed=False),
+        TurnStarted("native-turn", TurnOrigin.HARNESS, (), 1),
+        TurnCompleted(
+            "native-turn",
+            "42",
+            "Autonomous reply",
+            "completed",
+            False,
+            False,
+            None,
+            1,
+            0,
+            Usage(),
+            None,
+            None,
+            (),
+            generation=1,
+            committed=committed,
+        ),
     )
-    output = b"".join(map(dump_frame, frames)).decode()
+    output = b"".join(map(dump_event, frames)).decode()
     _ = executable.write_text(f"#!/bin/sh\nprintf %s {shlex.quote(output)}\n", encoding="utf-8")
     executable.chmod(0o700)
     writes = _host(home)
@@ -563,7 +573,7 @@ async def test_autonomous_commit_crosses_the_real_session_parser(tmp_path: Path)
             started = await _wait_for(events, TurnStarted)
             ended = await _wait_for(events, TurnCompleted)
         assert started.origin is TurnOrigin.HARNESS and started.keys == ()
-        assert ended.committed == committed
+        assert ended == frames[-1]
         observation = observe_meiva_turn(committed)
         assert observation.origin == "harness" and observation.input_keys == ()
     finally:

@@ -23,11 +23,11 @@ from langchain_core.messages import (
 from langchain_core.runnables import RunnableConfig
 
 from base.agents.messages.inbound import ClaimedInbound, InboundKind
-from base.api_contracts.harness.jsonl import (
+from base.api_contracts.harness.arp.jsonl import (
     AncestorFrame,
     CompactFrame,
     HostedContextFrame,
-    InputFrame,
+    MeivaPrompt,
 )
 from base.api_contracts.harness.launch import HarnessLaunchSpec
 from base.api_contracts.harness.values import NoteTag, OpenQuestion
@@ -97,7 +97,7 @@ _COMPACT_CLAIM_ID = -1
 
 @dataclass(frozen=True, slots=True)
 class DeliveredInput:
-    frame: InputFrame
+    key: str
     claimed: ClaimedInbound
 
 
@@ -173,7 +173,7 @@ def hosted_context(hosted: HostedContextFrame) -> HostedContext:
     )
 
 
-def _opening_notes(frame: InputFrame) -> tuple[HumanMessage, ...]:
+def _opening_notes(frame: MeivaPrompt) -> tuple[HumanMessage, ...]:
     return tuple(opening_note_message(note) for note in frame.opening_notes)
 
 
@@ -189,7 +189,7 @@ class HarnessRuntime:
         llm: BaseChatModel,
         provider_keys: ProviderKeys,
         rng: random.Random,
-        first: InputFrame | CompactFrame,
+        first: MeivaPrompt | CompactFrame,
         claim_provider: Callable[[], list[DeliveredInput]],
         questions_provider: Callable[[], Sequence[OpenQuestion]],
         stop_authority: LocalStopAuthority,
@@ -250,8 +250,8 @@ class HarnessRuntime:
                 raise ValueError("Meiva harness checkpoint seals an unknown input verdict")
             records.append(
                 ConsumedInput(
-                    item.frame.inbox_id,
-                    item.frame.input_key,
+                    item.claimed.id,
+                    item.key,
                     verdict.attempt.claimed_at,
                     checkpoint_id,
                     self._clock.now(),
@@ -260,9 +260,7 @@ class HarnessRuntime:
             consumed_ids.add(verdict.attempt.row_id)
         record_consumed_inputs(conn, records)
         if seal.final:
-            keys = tuple(
-                item.frame.input_key for item in self._order if item.claimed.id in consumed_ids
-            )
+            keys = tuple(item.key for item in self._order if item.claimed.id in consumed_ids)
             self._final = (checkpoint_id, seal, keys)
 
     async def _claim(self) -> list[ClaimedInbound]:
@@ -331,7 +329,7 @@ class HarnessRuntime:
                 self._first.label,
                 self._open_questions,
                 inbound_notes=(
-                    _opening_notes(self._first) if isinstance(self._first, InputFrame) else ()
+                    _opening_notes(self._first) if isinstance(self._first, MeivaPrompt) else ()
                 ),
                 agent_uuid=spec.agent,
             ),

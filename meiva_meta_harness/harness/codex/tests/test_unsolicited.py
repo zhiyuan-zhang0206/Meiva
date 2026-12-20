@@ -3,10 +3,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from meiva_meta_harness.harness.codex.frames import INVALID_REQUEST, JsonRpcError
-from meiva_meta_harness.harness.codex.tests.support import start
-from meiva_meta_harness.harness.delivery.tests.sent import Sent, send, send_nowait
-from meiva_meta_harness.harness.events import (
+from base.api_contracts.harness.arp.events import (
     AssistantText,
     InputRejected,
     SessionFailed,
@@ -16,6 +13,9 @@ from meiva_meta_harness.harness.events import (
     TurnFaulted,
     UnsolicitedOutput,
 )
+from meiva_meta_harness.harness.codex.frames import INVALID_REQUEST, JsonRpcError
+from meiva_meta_harness.harness.codex.tests.support import start
+from meiva_meta_harness.harness.delivery.tests.sent import Sent, send, send_nowait
 
 
 # meiva:note

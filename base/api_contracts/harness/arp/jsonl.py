@@ -2,29 +2,16 @@
 
 from typing import Annotated
 
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import BaseModel, Field
 
-from base.api_contracts.harness.frames.drafts import (
-    MessageBlockEndedFrame,
-    MessageDeltaFrame,
-    ToolEndedFrame,
-    ToolStartedFrame,
-)
-from base.api_contracts.harness.frames.session import (
-    AcceptedFrame,
-    ClaimedFrame,
-    ReadyFrame,
-    RejectedFrame,
-    StartedFrame,
-)
-from base.api_contracts.harness.frames.terminal import CompactedFrame, ErrorFrame, ResultFrame
+from base.api_contracts.harness.arp.commands import HarnessInput, SteerCommand
+from base.api_contracts.harness.arp.events import ArpEvent, TaggedArpEvent
 from base.api_contracts.harness.inputs import (
     CompactFrame,
     InboundPeerFrame,
-    InputFrame,
     InputMember,
     InterruptFrame,
-    SteerFrame,
+    MeivaPrompt,
 )
 from base.api_contracts.harness.model.operations import ModelCatalogView as ModelCatalogView
 from base.api_contracts.harness.model.operations import ModelEndpoint as ModelEndpoint
@@ -51,37 +38,37 @@ from base.api_contracts.harness.results import ContextReading as ContextReading
 from base.api_contracts.harness.results import TurnRef as TurnRef
 from base.api_contracts.harness.results import input_uuid
 from base.api_contracts.harness.version import MAX_HARNESS_FRAME_BYTES as MAX_HARNESS_FRAME_BYTES
+from base.api_contracts.harness.version import HarnessVersion, HarnessWire
 
-type LaunchableFrame = Annotated[
-    InputFrame | SteerFrame | InterruptFrame | CompactFrame, Field(discriminator="type")
+type ArpCommand = Annotated[
+    HarnessInput | SteerCommand | InterruptFrame | CompactFrame, Field(discriminator="type")
 ]
-_LAUNCHABLE: TypeAdapter[LaunchableFrame] = TypeAdapter(LaunchableFrame)
 
 
-def parse_host_frame(raw: bytes) -> LaunchableFrame:
-    return _LAUNCHABLE.validate_json(checked_frame(raw))
+class _CommandLine(HarnessWire):
+    version: HarnessVersion
+    command: ArpCommand
 
 
-type HarnessFrame = Annotated[
-    ReadyFrame
-    | AcceptedFrame
-    | StartedFrame
-    | ClaimedFrame
-    | RejectedFrame
-    | MessageDeltaFrame
-    | MessageBlockEndedFrame
-    | ToolStartedFrame
-    | ToolEndedFrame
-    | ResultFrame
-    | CompactedFrame
-    | ErrorFrame,
-    Field(discriminator="type"),
-]
-_HARNESS: TypeAdapter[HarnessFrame] = TypeAdapter(HarnessFrame)
+def parse_command(raw: bytes) -> ArpCommand:
+    return _CommandLine.model_validate_json(checked_frame(raw)).command
 
 
-def parse_harness_frame(raw: bytes) -> HarnessFrame:
-    return _HARNESS.validate_json(checked_frame(raw))
+def dump_command(command: ArpCommand) -> bytes:
+    return dump_frame(_CommandLine(version=2, command=command))
+
+
+class _EventLine(HarnessWire):
+    version: HarnessVersion
+    event: TaggedArpEvent
+
+
+def parse_event(raw: bytes) -> ArpEvent:
+    return _EventLine.model_validate_json(checked_frame(raw)).event
+
+
+def dump_event(event: ArpEvent) -> bytes:
+    return dump_frame(_EventLine(version=2, event=event))
 
 
 def dump_frame(frame: BaseModel) -> bytes:
@@ -91,25 +78,18 @@ def dump_frame(frame: BaseModel) -> bytes:
 __all__ = [
     "MAX_HARNESS_FRAME_BYTES",
     "RECORD_BATCH_LIMIT",
-    "AcceptedFrame",
     "AncestorFrame",
+    "ArpCommand",
     "CallUsage",
-    "ClaimedFrame",
     "CommittedInput",
     "CommittedTurn",
     "CompactFrame",
-    "CompactedFrame",
     "ContextReading",
-    "ErrorFrame",
-    "HarnessFrame",
     "HostedContextFrame",
     "InboundPeerFrame",
-    "InputFrame",
     "InputMember",
     "InterruptFrame",
-    "LaunchableFrame",
-    "MessageBlockEndedFrame",
-    "MessageDeltaFrame",
+    "MeivaPrompt",
     "ModelCatalogView",
     "ModelEndpoint",
     "ModelFacts",
@@ -118,31 +98,26 @@ __all__ = [
     "PromptFacts",
     "PromptRequest",
     "PromptResult",
-    "ReadyFrame",
     "RecallPrompt",
     "RecordBatch",
     "RecordRequest",
-    "RejectedFrame",
     "RenderPrompt",
-    "ResultFrame",
     "SDKModelRequest",
     "SDKModelResult",
-    "StartedFrame",
-    "SteerFrame",
-    "ToolEndedFrame",
-    "ToolStartedFrame",
     "TurnRef",
     "UnderstandRequest",
     "UnderstandTarget",
     "WebReadRequest",
+    "dump_command",
+    "dump_event",
     "dump_frame",
     "input_uuid",
-    "parse_harness_frame",
-    "parse_host_frame",
+    "parse_command",
+    "parse_event",
 ]
 
 
 def checked_frame(raw: bytes) -> bytes:
     if len(raw) > MAX_HARNESS_FRAME_BYTES:
-        raise ValueError("Meiva Harness JSONL frame exceeds its size limit")
+        raise ValueError("ARP JSONL frame exceeds its size limit")
     return raw

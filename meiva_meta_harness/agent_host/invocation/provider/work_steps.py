@@ -7,8 +7,8 @@ from base.agents.messages.reply_intent import DISPLAY_TO_USER, parse_reply_visib
 from base.api_contracts.harness.values import TimelineItem
 from base.clock import utc_now
 from meiva_meta_harness.harness import (
+    ArpEvent,
     AssistantText,
-    BridgeEvent,
     ReasoningDelta,
     ReasoningText,
     TextBlockCompleted,
@@ -81,7 +81,7 @@ class ProviderWorkSteps:
         self._thinking_since = None
         self._turn_seen = False
 
-    def _note_turn_start(self, event: BridgeEvent) -> None:
+    def _note_turn_start(self, event: ArpEvent) -> None:
         if isinstance(event, TurnStarted) or not self._turn_seen:
             self._turn_seen = True
             if self._thinking_since is None:
@@ -89,7 +89,7 @@ class ProviderWorkSteps:
 
     async def _dispatch_event(
         self,
-        event: BridgeEvent,
+        event: ArpEvent,
         *,
         admitted: bool,
         input_key: str | None,
@@ -109,7 +109,7 @@ class ProviderWorkSteps:
 
     async def observe(
         self,
-        event: BridgeEvent,
+        event: ArpEvent,
         origin: tuple[str, int],
         *,
         admitted: bool,
@@ -157,7 +157,7 @@ class ProviderWorkSteps:
         return True
 
     def _matches_origin(
-        self, event: BridgeEvent, origin: tuple[str, int], *, current: bool, admitted: bool
+        self, event: ArpEvent, origin: tuple[str, int], *, current: bool, admitted: bool
     ) -> bool:
         return (
             not self._superseded

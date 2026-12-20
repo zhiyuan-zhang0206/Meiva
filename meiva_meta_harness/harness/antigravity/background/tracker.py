@@ -3,10 +3,10 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Collection, Coroutine, Mapping
 
+from base.api_contracts.harness.arp.events import ToolResult, ToolUse
 from base.log import logger
 from meiva_meta_harness.harness.antigravity.background.collectors import BackgroundState
 from meiva_meta_harness.harness.base_session import SessionClock
-from meiva_meta_harness.harness.events import ToolResult, ToolUse
 from meiva_meta_harness.harness.session import BackgroundItem
 
 type DescendantFetcher = Callable[

@@ -6,6 +6,17 @@ from pathlib import Path
 
 import pytest
 
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
+    AssistantText,
+    ReasoningDelta,
+    ReasoningText,
+    TextDelta,
+    ToolResult,
+    ToolUse,
+    TurnCompleted,
+)
+from base.api_contracts.harness.arp.jsonl import dump_event, parse_event
 from meiva_meta_harness.harness.antigravity.acp import PlannerRowCodec
 from meiva_meta_harness.harness.antigravity.foreground import PromptTurn
 from meiva_meta_harness.harness.antigravity.mapping import OutputProjection
@@ -22,16 +33,6 @@ from meiva_meta_harness.harness.antigravity.transcript.snapshot import (
     projected_block_key,
 )
 from meiva_meta_harness.harness.delivery import HarnessInput, TextBlock
-from meiva_meta_harness.harness.events import (
-    AssistantText,
-    BridgeEvent,
-    ReasoningDelta,
-    ReasoningText,
-    TextDelta,
-    ToolResult,
-    ToolUse,
-    TurnCompleted,
-)
 
 
 def _recorded_replies(scenario: str) -> list[str]:
@@ -52,6 +53,7 @@ async def test_streamed_chunks_make_up_the_recorded_reply(tmp_path: Path, scenar
     try:
         await harness.session.deliver([HarnessInput("one", (TextBlock(f"replay-{scenario}"),))])
         await harness.wait_for(lambda event: isinstance(event, TurnCompleted))
+        assert [parse_event(dump_event(event)) for event in harness.events] == harness.events
         deltas = [event for event in harness.events if isinstance(event, TextDelta)]
         assert deltas
         replies = [event for event in harness.events if isinstance(event, AssistantText)]
@@ -586,9 +588,9 @@ def _usage_update(used: int) -> dict[str, object]:
     return {"sessionUpdate": "usage_update", "used": used, "size": 1048576}
 
 
-def _drain_events(session: AgySession, collected: list[BridgeEvent]) -> list[BridgeEvent]:
+def _drain_events(session: AgySession, collected: list[ArpEvent]) -> list[ArpEvent]:
     while not session._events.empty():
-        if isinstance(item := session._events.get_nowait(), BridgeEvent):
+        if isinstance(item := session._events.get_nowait(), ArpEvent):
             collected.append(item)
     return collected
 
@@ -603,15 +605,15 @@ def _feed(session: AgySession, *frames: dict[str, object]) -> None:
         session._handle_update(frame)
 
 
-def _of_type[T: BridgeEvent](events: list[BridgeEvent], kind: type[T]) -> list[T]:
+def _of_type[T: ArpEvent](events: list[ArpEvent], kind: type[T]) -> list[T]:
     return [event for event in events if isinstance(event, kind)]
 
 
-def _texts(events: list[BridgeEvent], kind: type[ReasoningText | AssistantText]) -> list[str]:
+def _texts(events: list[ArpEvent], kind: type[ReasoningText | AssistantText]) -> list[str]:
     return [event.text for event in events if isinstance(event, kind)]
 
 
-def _joined_deltas(events: list[BridgeEvent], kind: type[ReasoningDelta | TextDelta]) -> str:
+def _joined_deltas(events: list[ArpEvent], kind: type[ReasoningDelta | TextDelta]) -> str:
     return "".join(event.text for event in events if isinstance(event, kind))
 
 
@@ -626,7 +628,7 @@ def _finish_streaming_turn(
     session: AgySession,
     turn: PromptTurn,
     record: Path,
-    emitted: list[BridgeEvent],
+    emitted: list[ArpEvent],
     *,
     final_reply: str,
     end_mode: str,
@@ -645,7 +647,7 @@ def _finish_streaming_turn(
 
 
 def _stream_thinking_and_tool_phase(
-    session: AgySession, emitted: list[BridgeEvent], tmp_path: Path
+    session: AgySession, emitted: list[ArpEvent], tmp_path: Path
 ) -> None:
     _feed(session, _thought_chunk("Step 1 "), _usage_update(10), _thought_chunk("check files "))
     session._watch_output()

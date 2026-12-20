@@ -6,17 +6,18 @@ from pathlib import Path
 
 import pytest
 
-from base.host.boundary.json_values import is_object_dict, is_object_list
-from meiva_meta_harness.harness.codex.frames import as_object
-from meiva_meta_harness.harness.codex.tests.support import Harness, start
-from meiva_meta_harness.harness.delivery.tests.sent import send
-from meiva_meta_harness.harness.events import (
+from base.api_contracts.harness.arp.events import (
     AssistantText,
     ReasoningDelta,
     ReasoningText,
     TextDelta,
     TurnCompleted,
 )
+from base.api_contracts.harness.arp.jsonl import dump_event, parse_event
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from meiva_meta_harness.harness.codex.frames import as_object
+from meiva_meta_harness.harness.codex.tests.support import Harness, start
+from meiva_meta_harness.harness.delivery.tests.sent import send
 
 STREAMING = Path(__file__).parent / "fixtures" / "streaming"
 _SKIPPED = {"turn/started", "thread/status/changed"}
@@ -75,6 +76,7 @@ async def test_streamed_text_equals_the_record_of_the_same_item(
 ) -> None:
     harness = await _replayed(tmp_path, scenario)
     try:
+        assert [parse_event(dump_event(event)) for event in harness.events] == harness.events
         streamed, recorded = _streamed(harness), _record_replies(scenario)
         assert streamed
         assert streamed == recorded

@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from base.api_contracts.harness.arp.events import ContextUsage
 from base.host.boundary.json_values import is_object_dict
 from meiva_meta_harness.harness.claude.fields import int_or_none
 from meiva_meta_harness.harness.claude.mapping import SYNTHETIC_MODEL, parse_assistant_error
 from meiva_meta_harness.harness.claude.usage import usage_from
-from meiva_meta_harness.harness.events import ContextUsage
 
 # meiva:note
 # What a Claude SDK message reports about context occupancy: assistant messages carry the

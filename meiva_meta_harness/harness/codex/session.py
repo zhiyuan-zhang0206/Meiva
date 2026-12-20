@@ -4,6 +4,21 @@ import asyncio
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
+from base.api_contracts.harness.arp.commands import SteerCommand
+from base.api_contracts.harness.arp.events import (
+    AckSignal,
+    AssistantText,
+    HarnessCause,
+    InterruptConfirmed,
+    SessionFailed,
+    SessionStarted,
+    StreamEnd,
+    StreamEndReason,
+    TurnFaulted,
+    TurnOrigin,
+    TurnStarted,
+    UnsolicitedOutput,
+)
 from meiva_meta_harness.harness.base_session import ActiveTurn, BaseHarnessSession, SessionBinding
 from meiva_meta_harness.harness.cancel import (
     CancelReport,
@@ -66,20 +81,6 @@ from meiva_meta_harness.harness.codex.turns import (
     unclaimed_text,
 )
 from meiva_meta_harness.harness.delivery import HarnessInput, InputPhase, validated_batch
-from meiva_meta_harness.harness.events import (
-    AckSignal,
-    AssistantText,
-    HarnessCause,
-    InterruptConfirmed,
-    SessionFailed,
-    SessionStarted,
-    StreamEnd,
-    StreamEndReason,
-    TurnFaulted,
-    TurnOrigin,
-    TurnStarted,
-    UnsolicitedOutput,
-)
 from meiva_meta_harness.harness.process import (
     ChildProbe,
     snapshot,
@@ -365,12 +366,15 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
                         )
                     return
 
-    async def steer(self, entry: HarnessInput, turn_id: str, generation: int) -> bool:
+    async def steer(self, command: SteerCommand) -> bool:
         async with self._delivery_lock:
-            if self.generation != generation or (target := self._steer_target(turn_id)) is None:
+            if (
+                self.generation != command.generation
+                or (target := self._steer_target(command.turn_id)) is None
+            ):
                 return False
-            self._ledger = self._ledger.sent(entry.key)
-            _ = await self._steer_input(entry, *target)
+            self._ledger = self._ledger.sent(command.input.key)
+            _ = await self._steer_input(command.input, *target)
             return True
 
     async def _deliver_one(self, item: HarnessInput) -> bool:

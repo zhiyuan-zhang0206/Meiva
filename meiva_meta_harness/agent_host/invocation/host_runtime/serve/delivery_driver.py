@@ -7,6 +7,14 @@ from dataclasses import dataclass, field, replace
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness, is_built_in
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
+    ContextUsage,
+    SessionFailed,
+    StreamEndReason,
+    TurnCompleted,
+    TurnOrigin,
+)
 from base.api_contracts.runtime_locators import RecordHarness
 from base.lm.pricing import PriceBook
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
@@ -34,14 +42,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
 from meiva_meta_harness.agent_host.invocation.settlement.quota_retry import stage_quota_retry
 from meiva_meta_harness.domain.birth.harness_cli_login import cli_login
 from meiva_meta_harness.harness.delivery import HarnessInput
-from meiva_meta_harness.harness.events import (
-    BridgeEvent,
-    ContextUsage,
-    SessionFailed,
-    StreamEndReason,
-    TurnCompleted,
-    TurnOrigin,
-)
 from meiva_meta_harness.harness.faults import session_recycle_reason
 from meiva_meta_harness.harness.protocol import HarnessSession
 
@@ -105,7 +105,7 @@ class HostDrivers:
             batch = replace(batch, quota_warnings=warnings)
         return await self.harness.sessions[session].prepare_input(agent, session, batch)
 
-    async def observe_event(self, agent: UUID, session: HarnessSession, event: BridgeEvent) -> bool:
+    async def observe_event(self, agent: UUID, session: HarnessSession, event: ArpEvent) -> bool:
         if session.harness == "meiva":
             if isinstance(event, ContextUsage):
                 self.harness.initial.context_usage_store.record(agent, event)

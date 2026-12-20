@@ -6,6 +6,14 @@ from pathlib import Path
 from uuid import UUID
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.harness.arp.commands import SteerCommand
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
+    ContextUsage,
+    TurnFaulted,
+    TurnOrigin,
+    TurnStarted,
+)
 from base.clock.tests.fakes import system_clock
 from meiva_meta_harness.agent_host.invocation.host_local import QUOTA_RETRY_KIND, HarnessTurn
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
@@ -24,13 +32,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact, read_inbound_facts
 from meiva_meta_harness.harness.cancel import CancelReport, unobserved_cancel
 from meiva_meta_harness.harness.delivery import HarnessInput
-from meiva_meta_harness.harness.events import (
-    BridgeEvent,
-    ContextUsage,
-    TurnFaulted,
-    TurnOrigin,
-    TurnStarted,
-)
 from meiva_meta_harness.harness.protocol import HarnessSession
 from meiva_meta_harness.harness.session import BackgroundWork
 
@@ -42,7 +43,7 @@ class _Session:
     generation = 1
 
     def __init__(self) -> None:
-        self.stream: asyncio.Queue[BridgeEvent | None] = asyncio.Queue()
+        self.stream: asyncio.Queue[ArpEvent | None] = asyncio.Queue()
         self.writing = asyncio.Event()
         self.release_write = asyncio.Event()
         self.interrupted: asyncio.Queue[str | None] = asyncio.Queue()
@@ -54,7 +55,7 @@ class _Session:
     async def close(self, *, reason: str = "closed") -> None:
         self.stream.put_nowait(None)
 
-    async def events(self) -> AsyncGenerator[BridgeEvent, None]:
+    async def events(self) -> AsyncGenerator[ArpEvent, None]:
         while (event := await self.stream.get()) is not None:
             yield event
 
@@ -62,7 +63,7 @@ class _Session:
         self.inputs.extend(entry.key for entry in inputs)
         await self.stream.put(TurnStarted("input", TurnOrigin.INPUT, tuple(self.inputs), 1))
 
-    async def steer(self, entry: HarnessInput, turn_id: str, generation: int) -> bool:
+    async def steer(self, command: SteerCommand) -> bool:
         self.writing.set()
         await self.release_write.wait()
         return False
@@ -97,7 +98,7 @@ class _Driver:
     ) -> HarnessInput:
         return HarnessInput.of(batch.key, batch.inbound.content)
 
-    async def observe_event(self, agent: UUID, session: HarnessSession, event: BridgeEvent) -> bool:
+    async def observe_event(self, agent: UUID, session: HarnessSession, event: ArpEvent) -> bool:
         return False
 
     async def close_session(self, agent: UUID, session: HarnessSession, *, reason: str) -> None:

@@ -6,9 +6,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
+from base.api_contracts.harness.arp.events import Usage
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from meiva_meta_harness.harness.claude.transcript.parse import ParseState, parse_row
-from meiva_meta_harness.harness.events import Usage
 from meiva_meta_harness.harness.session.transcript.drafts import (
     InboundPart,
     Projection,

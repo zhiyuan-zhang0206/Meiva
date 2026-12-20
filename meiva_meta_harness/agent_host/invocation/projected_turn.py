@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from base.api_contracts.harness.jsonl import CommittedTurn
+from base.api_contracts.harness.arp.jsonl import CommittedTurn
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.api_contracts.runtime_locators import RecordHarness
 from meiva_meta_harness.harness.session.transcript.projection import LedgerStatus

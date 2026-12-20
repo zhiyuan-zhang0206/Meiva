@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from pathlib import Path
 
-from base.api_contracts.harness.jsonl import RecordBatch, RecordRequest
+from base.api_contracts.harness.arp.jsonl import RecordBatch, RecordRequest
 from meiva.sdk_surface.harness_cli import request_harness
 
 

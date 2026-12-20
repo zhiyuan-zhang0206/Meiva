@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from base.api_contracts.harness.arp.events import Usage
 from meiva_meta_harness.harness.claude.mapping import AssistantError, ResultFields
 from meiva_meta_harness.harness.claude.settle import RunningTurn, settle_result
-from meiva_meta_harness.harness.events import Usage
 from meiva_meta_harness.harness.session import SessionTotals
 
 USAGE = Usage(

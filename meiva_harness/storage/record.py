@@ -13,7 +13,7 @@ from sqlite3 import Connection
 
 from langgraph.checkpoint.base import CheckpointTuple
 
-from base.api_contracts.harness.jsonl import input_uuid
+from base.api_contracts.harness.arp.jsonl import input_uuid
 from base.host.boundary.untyped import object_mapping, object_of, object_sequence
 from base.native_process.runtime_incarnation import (
     MEIVA_HARNESS_CHECKPOINT_METADATA,

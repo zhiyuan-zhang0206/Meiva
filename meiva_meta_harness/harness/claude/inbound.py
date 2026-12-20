@@ -5,8 +5,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
+from base.api_contracts.harness.arp.events import ArpEvent, AssistantText, SessionStarted, ToolUse
 from base.host.boundary.json_values import is_object_dict, is_object_list
-from meiva_meta_harness.harness.events import AssistantText, BridgeEvent, SessionStarted, ToolUse
 from meiva_meta_harness.harness.session import BackgroundItem, BackgroundKind, describe
 
 
@@ -64,7 +64,7 @@ def is_tool_result(message: object) -> bool:
 # assistant message per model step, and a turn's step count floors the `num_turns` its result
 # reports, so a turn that ran tools is never read as a single step.
 # meiva:link meiva_meta_harness/harness/claude/docs/claude.md
-def counts_as_step(class_name: str, events: Sequence[BridgeEvent]) -> bool:
+def counts_as_step(class_name: str, events: Sequence[ArpEvent]) -> bool:
     return class_name == "AssistantMessage" and any(
         isinstance(event, (AssistantText, ToolUse)) for event in events
     )
@@ -74,7 +74,7 @@ def counts_as_step(class_name: str, events: Sequence[BridgeEvent]) -> bool:
 # What a turn's own text is: the assistant's text blocks, in the order they streamed. A
 # reasoning block is not the reply, and a tool result the CLI echoes back is not either.
 # meiva:link meiva_meta_harness/harness/claude/docs/claude.md
-def assistant_texts(events: Sequence[BridgeEvent]) -> tuple[str, ...]:
+def assistant_texts(events: Sequence[ArpEvent]) -> tuple[str, ...]:
     return tuple(event.text for event in events if isinstance(event, AssistantText))
 
 

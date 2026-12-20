@@ -11,13 +11,13 @@ import itertools
 from collections.abc import Callable
 from typing import Any
 
-from meiva_meta_harness.harness.delivery import HarnessInput, ImageBlock
-from meiva_meta_harness.harness.events import (
-    BridgeEvent,
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
     InputInContext,
     TurnCompleted,
     TurnStarted,
 )
+from meiva_meta_harness.harness.delivery import HarnessInput, ImageBlock
 
 _keys = itertools.count(1)
 
@@ -54,7 +54,7 @@ class Sent:
     async def started(self, timeout: float = 2.0) -> None:
         await self._until(lambda e: isinstance(e, TurnStarted) and self.key in e.keys, timeout)
 
-    async def _until(self, found: Callable[[BridgeEvent], bool], timeout: float) -> BridgeEvent:
+    async def _until(self, found: Callable[[ArpEvent], bool], timeout: float) -> ArpEvent:
         async with asyncio.timeout(timeout):
             while True:
                 for event in list(self.harness.events):

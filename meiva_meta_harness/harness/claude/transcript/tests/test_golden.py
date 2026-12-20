@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from base.api_contracts.harness.arp.events import HarnessCause, TurnOrigin
 from meiva_meta_harness.harness.claude.transcript.parse import ParseState, parse_row, row_version
 from meiva_meta_harness.harness.claude.transcript.tests.support import (
     entries_of,
@@ -14,7 +15,6 @@ from meiva_meta_harness.harness.claude.transcript.tests.support import (
     source,
     total,
 )
-from meiva_meta_harness.harness.events import HarnessCause, TurnOrigin
 from meiva_meta_harness.harness.session.transcript.drafts import (
     InboundPart,
     MatchBasis,

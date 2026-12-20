@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from base.api_contracts.harness.arp.events import InputLost, InputRejected
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.env.harness_binaries import resolve_user_home
@@ -17,7 +18,6 @@ from meiva_meta_harness.harness.antigravity.transcript.text import (
     legacy_marker_digest,
     request_body,
 )
-from meiva_meta_harness.harness.events import InputLost, InputRejected
 from meiva_meta_harness.harness.session.transcript.record_file import (
     FileRow,
     RecordFile,

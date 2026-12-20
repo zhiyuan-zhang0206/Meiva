@@ -6,7 +6,7 @@ from functools import cached_property
 from pathlib import Path
 from subprocess import SubprocessError
 
-from base.api_contracts.harness.jsonl import (
+from base.api_contracts.harness.arp.jsonl import (
     ModelCatalogView,
     ModelsRequest,
     SDKModelRequest,

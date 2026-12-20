@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator, Awaitable, Coroutine, Mapping, Sequen
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from base.api_contracts.harness.arp.events import StreamEndReason, eof_reason
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.host.env.lifecycle import StopOutcome, stop_process
 from base.host.env.process_lifecycle import (
@@ -36,7 +37,6 @@ from meiva_meta_harness.harness.codex.frames import (
     notification_frame,
     request_frame,
 )
-from meiva_meta_harness.harness.events import StreamEndReason, eof_reason
 from meiva_meta_harness.harness.process import (
     PsutilChildProbe,
     apply_process_oom_score_adj,

@@ -9,7 +9,7 @@ from base.agents.prompt.compose import note
 from base.agents.prompt.profile import INPUT_PROFILES
 from base.agents.prompt.recall.skill_questions import index_entry
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.harness.jsonl import OpeningNote
+from base.api_contracts.harness.arp.jsonl import OpeningNote
 from base.api_contracts.harness.values import NoteTag
 from base.packages.skills.tree import identifier, target
 from meiva.support.packages.skills import project_skill_roots, skills_in

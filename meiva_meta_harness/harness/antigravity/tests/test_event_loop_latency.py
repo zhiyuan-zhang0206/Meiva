@@ -15,6 +15,7 @@ import httpx
 import psutil
 import pytest
 
+from base.api_contracts.harness.arp.events import ToolResult, ToolUse
 from base.clock import Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
 from meiva_meta_harness.harness.antigravity.background import BackgroundState
@@ -38,7 +39,6 @@ from meiva_meta_harness.harness.antigravity.transcript.snapshot import (
     TranscriptSnapshot,
 )
 from meiva_meta_harness.harness.antigravity.transport import AgyTransport, TransportClosedError
-from meiva_meta_harness.harness.events import ToolResult, ToolUse
 
 FAKE_CLI = Path(__file__).with_name("fake_agy.py")
 

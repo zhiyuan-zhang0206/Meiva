@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from base.api_contracts.harness.jsonl import ModelFacts
+from base.api_contracts.harness.arp.jsonl import ModelFacts
 from base.api_contracts.harness.model.model_catalog import (
     attach_modalities_for_model,
     resolve_available_model,

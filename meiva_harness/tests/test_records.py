@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from base.api_contracts.harness.jsonl import input_uuid
+from base.api_contracts.harness.arp.jsonl import input_uuid
 from meiva_harness.storage.record import ConsumedInput, consumed_input_keys, record_consumed_inputs
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
 
@@ -61,7 +61,7 @@ def test_a_consumed_input_requires_a_write_transaction(tmp_path: Path) -> None:
 
 
 def test_record_reader_distinguishes_unsealed_consumption_from_absence(tmp_path: Path) -> None:
-    from base.api_contracts.harness.jsonl import RecordRequest
+    from base.api_contracts.harness.arp.jsonl import RecordRequest
     from meiva_harness.record_wire import database_path, read_records
     from meiva_harness.tests.spec_fixture import AGENT, THREAD
 

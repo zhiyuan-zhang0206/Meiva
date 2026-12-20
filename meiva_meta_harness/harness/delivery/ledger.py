@@ -4,9 +4,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
-from meiva_meta_harness.harness.events import (
+from base.api_contracts.harness.arp.events import (
     AckSignal,
-    BridgeEvent,
+    ArpEvent,
     InputInContext,
     InputLost,
     InputReceived,
@@ -51,7 +51,7 @@ class _Entry:
 @dataclass(frozen=True, slots=True)
 class LedgerStep:
     ledger: DeliveryLedger
-    events: tuple[BridgeEvent, ...] = ()
+    events: tuple[ArpEvent, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
