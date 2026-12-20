@@ -4,7 +4,7 @@
       "command": ".venv/bin/python",
       "args": [
         "-m",
-        "services.desktop.browser.mcp_wrapper"
+        "meiva_meta_harness.desktop.browser.mcp_wrapper"
       ],
       "requires": {
         "display": true

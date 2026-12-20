@@ -30,7 +30,7 @@ _DEEPSEEK_TABLE = """
 </main></html>
 """
 
-_PLUGIN_SOURCE = """from base.lm.provider_api import (
+_PLUGIN_SOURCE = """from meiva_harness.lm.provider_api import (
     PricePeriod,
     PriceRates,
     PriceTier,
@@ -65,7 +65,7 @@ def _sync_fixture(
     plugin_checked_at: str = "2026-09-01",
 ) -> tuple[Path, Path, Path]:
     repo_root = tmp_path / "repo"
-    provider_path = repo_root / "base/lm/providers/fixture/provider.py"
+    provider_path = repo_root / "meiva_harness/lm/providers/fixture/provider.py"
     provider_path.parent.mkdir(parents=True)
     provider_path.write_text(
         _PLUGIN_SOURCE.replace("2026-09-01", plugin_checked_at),

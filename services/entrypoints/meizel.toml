@@ -1,4 +1,0 @@
-exports = []
-
-[roots]
-"mcp_daemon.py" = { kinds = ["clock", "environ", "home", "platform"], why = "MCP daemon process entry composes Chrome routing with its launch environment, home and clock." }

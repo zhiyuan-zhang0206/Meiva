@@ -1,0 +1,14 @@
+exports = ["context_notes.py", "conversation.py", "history_dump_hint.py", "live.py", "system_prompt.py"]
+
+[uses]
+"_codeact.py" = ["live.py"]
+"context_notes.py" = ["live.py"]
+"conversation.py" = ["live.py"]
+"system_prompt.py" = ["_base_prompt.py", "_codeact.py", "conversation.py", "history_dump_hint.py", "live.py"]
+
+[dynamic-attrs]
+"live.py" = "walks the user-configured expand paths (meiva.<namespace>.<member>) and the namespaces plugins registered on the live SDK tree; both name sets come from configuration and plugin loading"
+
+[purity]
+"__init__.py" = "strict"
+"history_dump_hint.py" = "strict"

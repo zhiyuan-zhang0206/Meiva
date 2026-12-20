@@ -90,8 +90,8 @@ _CONTRACT_BOUNDARIES: tuple[tuple[str, str], ...] = (
     ("gateway/inspect/schemas.py", "ui/web/"),
     # The exec child's request/result wire: `exec/protocol.py` owns it; the
     # child process (`exec_child`) and the parent's exec node package
-    # (`agent/graph/exec/`) are its two ends.
-    ("agent/execution/child.py", "agent/graph/exec/"),
+    # (`meiva_harness/agent/graph/exec/`) are its two ends.
+    ("meiva_harness/agent/execution/child.py", "meiva_harness/agent/graph/exec/"),
 )
 _COMMIT_TYPES = ("fix", "feat", "refactor")
 _TAG_PREFIX_RE = re.compile(r"^\[[^\]]*\]\s*")

@@ -98,7 +98,7 @@ function computeThumbnailBox(dims: ImageDimensions): ImageDimensions {
 // leading notice line renders dimmed, and every thumbnail opens a lightbox on
 // click instead of navigating away. Multimodal inbound_chat shares the same
 // lightbox thumbnails.
-// meiva:link agent/messages/docs/message-format.md
+// meiva:link meiva_harness/agent/messages/docs/message-format.md
 function Thumbnail({
   src,
   alt,
@@ -288,7 +288,7 @@ function Thumbnail({
 // caption line of each image (1:1 with `images`), so a line matches at most one image and
 // skipped entries (no image, "not delivered" reason) fall through as plain rows. The
 // leading notice line renders dimmed and small.
-// meiva:link agent/messages/docs/message-format.md
+// meiva:link meiva_harness/agent/messages/docs/message-format.md
 function AttachContent({
   payload,
   images,
@@ -310,7 +310,7 @@ function AttachContent({
     // meiva:note
     // The backend always opens the payload with its notice line, and the envelope framing
     // is stripped before it reaches the timeline.
-    // meiva:link agent/messages/docs/message-format.md
+    // meiva:link meiva_harness/agent/messages/docs/message-format.md
     const isNotice = i === 0;
     return (
       <Fragment key={i}>

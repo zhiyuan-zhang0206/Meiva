@@ -1,6 +1,6 @@
 """The TimelineItem model — one element of the rendered timeline view.
 
-The projection logic stays in `base/agents/history/timeline.py`.
+The projection logic stays in `meiva_harness/history/timeline.py`.
 """
 
 from __future__ import annotations
@@ -93,7 +93,7 @@ class TimelineItem(BaseModel):
     # stream and reply suggestions. False demotes unprefixed closing/narration text
     # from non-human background wakes into the collapsible `Details` work block while keeping it
     # inspectable and copyable.
-    # meiva:link base/agents/history/docs/timeline/timeline.md
+    # meiva:link meiva_meta_harness/history/docs/timeline/timeline.md
     user_facing: bool = True
     # Image urls on a multimodal `inbound_chat` / `attach` item (None
     # elsewhere): inbound_chat = gateway-relative urls from meiva_image_urls

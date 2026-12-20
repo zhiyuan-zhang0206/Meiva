@@ -29,9 +29,7 @@ from meizel.api import (  # noqa: E402
 )
 
 from base.host.boundary.options import options  # noqa: E402
-from base.toolchain.git.repo_change import (  # noqa: E402
-    is_doc_path,
-)
+from meiva_meta_harness.toolchain.git.repo_change import is_doc_path  # noqa: E402
 from scripts.ci.shard_counts import (  # noqa: E402
     estimate_seconds,
     load_durations,

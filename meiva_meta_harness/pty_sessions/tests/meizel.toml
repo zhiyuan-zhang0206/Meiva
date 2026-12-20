@@ -1,0 +1,9 @@
+exports = ["client", "pty_service.py"]
+
+[uses]
+"child_pty_clients.py" = ["pty_service.py"]
+"client" = ["pty_service.py"]
+"test_concurrency.py" = ["client", "pty_service.py"]
+"test_protocol.py" = ["client", "pty_service.py"]
+"test_session.py" = ["child_shell_with_job.py", "child_tty_leader.py", "client", "pty_service.py"]
+"test_sessions.py" = ["child_shell_with_job.py", "client", "pty_service.py"]

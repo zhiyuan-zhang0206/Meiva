@@ -1,25 +1,17 @@
-exports = ["envelope.py", "external_caller.py", "guard.py", "identity.py", "image_dimensions.py", "inbound.py", "inbound_images.py", "kwargs.py", "lifecycle_text.py", "quote.py", "reply_intent.py", "timestamp_policy.py", "token_estimate.py"]
+exports = ["envelope.py", "external_caller.py", "image_dimensions.py", "inbound.py", "inbound_images.py", "lifecycle_text.py", "reply_intent.py", "timestamp_policy.py"]
 
 [uses]
 "envelope.py" = ["inbound.py", "timestamp_policy.py"]
-"guard.py" = ["identity.py"]
-"identity.py" = ["kwargs.py"]
 "inbound_images.py" = ["image_dimensions.py"]
-"tests" = ["envelope.py", "external_caller.py", "kwargs.py", "lifecycle_text.py", "quote.py", "reply_intent.py", "timestamp_policy.py", "token_estimate.py"]
+"tests" = ["envelope.py", "external_caller.py", "lifecycle_text.py", "reply_intent.py", "timestamp_policy.py"]
 
 [purity]
 "__init__.py" = "strict"
 "envelope.py" = "strict"
 "external_caller.py" = "strict"
-"guard.py" = "strict"
-"identity.py" = "strict"
 "image_dimensions.py" = "strict"
 "inbound.py" = "strict"
 "inbound_images.py" = "strict"
-"kwargs.py" = "strict"
 "lifecycle_text.py" = "strict"
 "reply_intent.py" = "strict"
 "timestamp_policy.py" = "strict"
-"token_estimate.py" = "strict"
-
-"quote.py" = "strict"

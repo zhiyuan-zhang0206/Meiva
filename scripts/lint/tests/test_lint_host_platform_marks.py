@@ -244,7 +244,7 @@ def test_choosing_a_platform_at_the_call_is_not_a_finding() -> None:
 def test_an_exempt_constant_says_why_it_is_another_platform() -> None:
     src = (
         'DARWIN = Platform("darwin", "arm64", "/usr/bin/python3")  '
-        "# host-ok: a canned platform a test chooses (`base/host/system/tests/fake_commands.py`)\n"
+        "# host-ok: a canned platform a test chooses (`meiva_meta_harness/host/system/tests/fake_commands.py`)\n"
     )
     assert _findings(src) == []
 

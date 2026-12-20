@@ -1,4 +1,0 @@
-exports = ["poll_until.py", "refuse_helper.py", "scripted_helper.py"]
-
-[uses]
-"test_poll_until.py" = ["poll_until.py"]

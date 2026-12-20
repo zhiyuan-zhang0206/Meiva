@@ -1,6 +1,0 @@
-exports = ["test_embeddings.py"]
-
-[uses]
-"test_embeddings.py" = ["billing_child.py"]
-"embeddings" = ["test_embeddings.py"]
-"test_explicit_inputs.py" = ["test_embeddings.py"]

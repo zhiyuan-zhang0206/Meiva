@@ -408,7 +408,15 @@ def test_new_test_host_joins_selection_and_collection(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "testpaths", ["[]", '"tests"', "[1]", '["../**/tests"]', '["base/tests"]', '["tests/**/tests"]']
+    "testpaths",
+    [
+        "[]",
+        '"tests"',
+        "[1]",
+        '["../**/tests"]',
+        '["meiva_meta_harness/tests/base"]',
+        '["tests/**/tests"]',
+    ],
 )
 def test_test_scope_consumers_reject_invalid_patterns(tmp_path: Path, testpaths: str) -> None:
     config = _scratch_scope_config(testpaths)

@@ -1,19 +1,16 @@
 [uses]
-"agent" = ["meiva", "base"]
-"meiva" = ["base"]
-"meiva_builtins" = ["agent", "meiva", "base"]
-"cli" = ["agent", "meiva", "meiva_builtins", "base", "services"]
 "conftest.py" = ["tests"]
-"ops" = ["base"]
-"schedules" = ["base", "meiva"]
-"scripts" = ["meiva", "base", "cli", "services"]
-"scripts/codegen/openapi_schema.py" = ["ops"]
-"services" = ["meiva", "base"]
-"services/meiva_harness" = ["agent", "meiva", "meiva_builtins", "base"]
-"tests" = ["agent", "meiva", "meiva_builtins", "base", "cli", "scripts", "services", "ui"]
+"meiva" = ["base"]
+"meiva_builtins" = ["base", "meiva"]
+"meiva_harness" = ["base", "meiva", "meiva_builtins"]
+"meiva_meta_harness" = ["base", "meiva"]
+"schedules" = ["base", "meiva", "meiva_harness", "meiva_meta_harness"]
+"scripts" = ["base", "meiva", "meiva_harness", "meiva_meta_harness"]
+"tests" = ["base", "meiva", "meiva_builtins", "meiva_harness", "meiva_meta_harness", "scripts", "ui"]
+
 [roles]
 # The shipped packages: the wheel, the framework scans.
-application = ["agent", "meiva", "meiva_builtins", "base", "cli", "ops", "services"]
+application = ["meiva_meta_harness", "meiva_harness", "meiva", "meiva_builtins", "base"]
 # Version-controlled runnable templates: Python that ships as files, not as packages.
 templates = ["schedules"]
 # Illustrative sources that are tracked but not shipped and not governed like the application.
@@ -23,17 +20,3 @@ tooling = ["scripts"]
 tests = ["tests"]
 # The user interface; its Python is a build helper.
 frontend = ["ui"]
-
-# meiva:note
-# `base/sessions/pty/tests/pty_service.py` starts the pty daemon as a subprocess
-# (`python -m services.agent_runner.pty_sessions.daemon`), so the edge is invisible to the import
-# graph. Declaring it is not available: the only `[uses]` key that can name another package's file is
-# this root table, and `base -> services` closes `base <-> services` (services already uses base) as
-# `manifest-cycle`; a directory manifest may only name its own children, and the pty package's
-# (base/sessions/pty) attempt is `manifest-unknown-child` for the same reason. The fixture's consumers
-# are base's own pty tests, which must run the real service the `services` package owns, so repaying
-# this needs a package move (the client's integration tests above both packages, or the daemon below
-# base), not a declaration. Kept as recorded debt.
-
-[debt.undeclared-edge]
-"base/sessions/pty/tests/pty_service.py -> services/agent_runner/pty_sessions/daemon.py" = { count = 1, owner = "#6018", until = "waits for a package move — the pty client's integration tests above both packages, or the daemon below base: the only [uses] key that may name another package's file is this root table, and base -> services closes a cycle services already opens, so no declaration is legal while both sides sit where they do; tried [loads] on 2026-11-02 and the checker still reports the subprocess launch" }

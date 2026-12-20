@@ -7,8 +7,8 @@ from meizel.api import Fact, FactKind, GitRepo, Universe, allowances, analyze, t
 from base.host.proc import run_bounded
 from scripts.rules.owners import decisions, runtime_boundaries
 
-_CLAIM = "agent/graph/claim/"
-_EXTERNAL = "agent/runtime/external/"
+_CLAIM = "meiva_harness/agent/graph/claim/"
+_EXTERNAL = "meiva_harness/agent/runtime/external/"
 _ADMISSION = "gateway/message_admission/"
 _HISTORY = "base/agents/history/"
 _USAGE = "base/lm/usage/"
@@ -23,7 +23,7 @@ usage-ledger-writer-owners = "names"
 [single-owner]
 usage-ledger-insert-owners = ["base/db/usage_ledger.py"]
 usage-ledger-reprice-owners = ["services/upkeep/events_maintenance/ledger_repricing.py"]
-usage-ledger-writer-owners = ["base/lm/usage/__init__.py"]
+usage-ledger-writer-owners = ["meiva_harness/lm/usage/__init__.py"]
 """
 _TABLE = decisions.decision_table(allowances.parse(_POLICY)[0])
 
@@ -33,26 +33,26 @@ _TABLE = decisions.decision_table(allowances.parse(_POLICY)[0])
     [
         (_EXTERNAL + "harness_run.py", _HISTORY + "timeline.py", (), "ReadTimelineSink"),
         (
-            "agent/graph/claim/node.py",
+            "meiva_harness/agent/graph/claim/node.py",
             _EXTERNAL + "session.py",
             ("run_external_turn",),
             "independent of external harness execution",
         ),
         (
             _EXTERNAL + "session.py",
-            "agent/graph/__init__.py",
+            "meiva_harness/agent/graph/__init__.py",
             ("build_graph",),
             "independent of the Meiva Harness graph",
         ),
         (
-            "agent/runtime/control/_watch.py",
-            "agent/graph/__init__.py",
+            "meiva_harness/agent/runtime/control/_watch.py",
+            "meiva_harness/agent/graph/__init__.py",
             ("build_graph",),
             "independent of the Meiva Harness graph",
         ),
         (
-            "agent/preparation/external/__init__.py",
-            "agent/checkpoint.py",
+            "meiva_harness/agent/preparation/external/__init__.py",
+            "meiva_harness/agent/checkpoint.py",
             ("AgentGraph",),
             "independent of the Meiva Harness graph",
         ),
@@ -82,7 +82,7 @@ _TABLE = decisions.decision_table(allowances.parse(_POLICY)[0])
             "keep ledger inserts",
         ),
         (
-            "services/derived/labeler/daemon.py",
+            "meiva_meta_harness/derived/labeler/daemon.py",
             "base/db/usage_ledger.py",
             ("usage_writer",),
             "base/db/usage_ledger.py",
@@ -180,7 +180,7 @@ def test_external_state_bypasses_fail(path: str, source: str, decision: str) -> 
             "gateway/cluster/status.py",
             'conn.execute("INSERT INTO llm_usage_ledger_archive VALUES (1)")',
         ),
-        ("agent/graph/claim/harness_activity.py", "receipt.write(entry)"),
+        ("meiva_harness/agent/graph/claim/harness_activity.py", "receipt.write(entry)"),
     ],
 )
 def test_owners_and_readers_pass(path: str, source: str) -> None:
@@ -208,7 +208,7 @@ def test_derived_service_uses_are_enforced_by_meizel(
     _ = (tmp_path / "meizel.toml").write_text(
         '[roles]\napplication = ["services"]\n', encoding="utf-8"
     )
-    prefix = "services/derived/"
+    prefix = "meiva_meta_harness/derived/"
     checkout = pytestconfig.rootpath
     paths = [path for path in tracked_files(checkout) if path.startswith(prefix)]
     for rel in paths:
@@ -217,7 +217,7 @@ def test_derived_service_uses_are_enforced_by_meizel(
             file.parent.mkdir(parents=True, exist_ok=True)
             _ = file.write_bytes((checkout / rel).read_bytes())
     mutant = tmp_path / (prefix + src)
-    _ = mutant.write_text(f"import services.derived.{target}\n", encoding="utf-8")
+    _ = mutant.write_text(f"import meiva_meta_harness.derived.{target}\n", encoding="utf-8")
     result = analyze(
         Universe(GitRepo(tmp_path), ["meizel.toml", *paths]), changed={prefix + src}, jobs=1
     )
@@ -263,7 +263,7 @@ def test_inert_text_and_readonly_ledger_access_pass(source: str) -> None:
     "source",
     [
         "sink = ReadTimelineSink()\nif isinstance(sink, ReadTimelineSink):\n    sink._overlay.retire_all()",
-        "from agent.runtime.external.harness_read_sink import ReadTimelineSink as Sink\n"
+        "from meiva_harness.agent.runtime.external.harness_read_sink import ReadTimelineSink as Sink\n"
         "alias = sink = Sink()\nalias._overlay.retire_all()",
         "projector.sink._projector.reset()",
         "sink = ReadTimelineSink(); sink._overlay.retire_all()",

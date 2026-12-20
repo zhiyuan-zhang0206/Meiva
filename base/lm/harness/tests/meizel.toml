@@ -1,5 +1,0 @@
-[uses]
-"test_process.py" = ["sleeper.py"]
-"test_process_oom.py" = ["sleeper.py"]
-"test_registry.py" = []
-"test_antigravity_adapter_ops.py" = []

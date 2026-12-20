@@ -22,7 +22,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 sys.path.insert(0, str(_REPO_ROOT))
 
-from base.host.env.boot_actions import enter_scratch_home  # noqa: E402
+from meiva_meta_harness.host.env.boot_actions import enter_scratch_home  # noqa: E402
 
 if __name__ == "__main__":
     enter_scratch_home()
@@ -192,7 +192,7 @@ def _host_platform_argument(node: ast.AST) -> str | None:
 # meiva:note
 # The attribute names of an expression, outermost first, whatever the chain is rooted in: `_dotted`
 # stops at a name, and the host a test reads the platform from is as often built inline
-# (`fake_host(uid=os.geteuid()).platform.system`, which is how `cli/commands/tests/test_single_box.py`
+# (`fake_host(uid=os.geteuid()).platform.system`, which is how `meiva_meta_harness/cli/commands/tests/test_single_box.py`
 # wrote a Linux receipt nobody could read back on macOS). Reading the tail rather than the root is
 # what makes both spellings one finding.
 def _attribute_names(node: ast.expr) -> list[str]:
@@ -217,7 +217,7 @@ def _message(kind: str, what: str) -> str:
     if kind == "platform":
         return (
             f"`{what}` reads the platform of whatever process runs this test. Build the "
-            "host the test wants instead (`base/host/system/tests/fake_commands.py:fake_host`), "
+            "host the test wants instead (`meiva_meta_harness/host/system/tests/fake_commands.py:fake_host`), "
             "so it asserts the same result on every host; when the SUBJECT is the platform "
             '(launchd, TCC, codesign, swiftc), declare it with @pytest.mark.requires_host("darwin") '
             "and make a CI lane run it there. `# host-ok: <reason>` exempts what this rule cannot judge."
@@ -311,7 +311,7 @@ def _written_platforms(statement: ast.stmt) -> list[tuple[int, int, str]]:
 # A default every caller that omits the argument inherits, and a name the body binds from a host's
 # platform before handing it on — `system = fake_host(uid=os.geteuid()).platform.system`, which is
 # how one fixture wrote a Linux receipt that macOS refused at setup
-# (`cli/commands/tests/test_single_box.py`). `sys.platform` and `os.name` are the process's own
+# (`meiva_meta_harness/cli/commands/tests/test_single_box.py`). `sys.platform` and `os.name` are the process's own
 # platform, so they are read 1's finding rather than a host's.
 def _function_platforms(
     definition: ast.FunctionDef | ast.AsyncFunctionDef,

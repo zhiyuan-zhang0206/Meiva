@@ -23,10 +23,10 @@ if "_LOADED_IMAGE" not in globals():
 # Runtime connections — `meiva.DB`, `meiva.REDIS` — are the bound context's clients
 # (`meiva.context.sql` / `.redis`), served by the module class below. The agent's own identity
 # (AGENT_ID) lives under meiva.self alongside meiva.self.MACHINE_SPEC, not here.
-from base.agents.context import MeivaContext
-from base.cluster.machine import MachineIdentityReader as _MachineIdentityReader
+from base.api_contracts.machine_identity import MachineIdentityReader as _MachineIdentityReader
 from base.host.boundary.untyped import object_mapping
 from base.log import guard_default_logging as _guard_default_logging
+from meiva.support.context import MeivaContext
 
 from .sdk_surface import process_context
 from .sdk_surface.discovery import agent_visible_names as agent_visible_names
@@ -200,7 +200,7 @@ def __getattr__(name: str) -> Any:
 # from merging / reordering the two import blocks.
 # `meiva.sdk_surface.wraps` is a public name (agent visibility is the `__all_for_meiva__` whitelist
 # below, not the underscore) reached across the `meiva` package boundary by the agent kernel
-# (`agent/state.py`, `agent/process_boot.py`).
+# (`meiva_harness/agent/state.py`, `meiva_harness/agent/process_boot.py`).
 # `wraps`' curated plugin-author surface is assembled as `meiva.extend` further
 # down.
 # ruff: noqa: E402 — submodule imports must come after DB/REDIS slot injection
@@ -336,7 +336,7 @@ _init_complete = True
 # launched script cannot select this posture; the interpreter entry owns it.
 if (
     getattr(getattr(_sys.modules.get("__main__"), "__spec__", None), "name", None)
-    != "agent.execution.child"
+    != "meiva_harness.agent.execution.child"
     and boot.is_launched_process()
 ):
     ensure_sdk_surface_installed()

@@ -1,0 +1,303 @@
+"""Graph-edge hooks — base class + runner factory for the hook container Nodes.
+
+A hook is a subclass of `Hook` (PyTorch `nn.Module` style): override the typed
+`__call__`, and — because the base pins the signature every hook point shares —
+pyright (strict) flags an incompatible override. A plugin declares *instances* in its
+`contribute()` (`FeatureContributions.before_llm` / `before_exec` / `after_exec` /
+`after_init`); the framework's own are `meiva_harness.agent.graph.hooks.framework.framework_hooks()`.
+`make_hook_runner(name, default_next, hooks)` closes over the list the graph build hands it.
+An instance is callable, so the runner invokes each with `hook(state, runtime, config)`.
+
+Hook signature (aligned with the business node three-arg signature):
+
+    class MyHook(Hook):
+        async def __call__(
+            self,
+            state: _state.AgentState,
+            runtime: Runtime[MeivaContext],
+            config: RunnableConfig,
+            /,
+        ) -> dict | None: ...
+
+Return dict → state update (same as LangGraph standard reducer format);
+return None → no-op. If the returned dict has 'goto': str → override default
+routing (the hook container Node looks at update["goto"] after running all
+hooks to decide next; if not set, passes through the business Node's default).
+All three hook points share this one shape (no per-point generic): the return
+contract is identical, only which list an instance registers into differs.
+
+An instance may carry per-hook state/config in `__init__` — the registry holds
+instances, so a hook that needs a threshold, a counter, or a handle keeps it on
+`self` rather than in a module global.
+
+`config` is used to get agent_id via
+`meiva.support.context.agent_id_from_config(config)` — hooks that need agent
+identity for things like INSERT inbound / marking agent-scoped events use
+this. Hooks that don't need agent_id (such as pure state-watching
+auto_compact) also take config but don't read; signature unified to keep
+the protocol simple.
+
+No priority, no timeout, no try-except isolation — hooks that raise blow up (fail-fast).
+
+State type hint (`state: _state.AgentState`): static only; see `meiva_harness/agent/graph/exec/node.py` — the
+`run` returned by `make_hook_runner` is a registered node, and the graph build gives it the plugin-aware
+state class.
+"""
+
+from __future__ import annotations
+
+import inspect
+import time
+from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+
+from langchain_core.runnables import RunnableConfig
+from langgraph.runtime import Runtime
+from langgraph.types import Command
+from pydantic.fields import FieldInfo
+
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_sequence
+from base.log import logger
+from meiva.support.context import MeivaContext
+from meiva.support.context.extensions import GraphHook, HookPoint, activation
+from meiva_harness.agent import state as _state
+from meiva_harness.agent.nodes import NodeName, node_name
+
+HookName = HookPoint
+
+
+class Hook(ABC):
+    """Base class for a graph-edge hook — subclass and override `__call__`.
+
+    The base pins the typed call signature every hook point shares, so a subclass
+    with an incompatible `__call__` (wrong param type, wrong arity, wider return)
+    is a pyright `reportIncompatibleMethodOverride` error under strict mode — the
+    signature contract is enforced statically, not by convention. A subclass that
+    forgets to override `__call__` cannot be instantiated (ABC abstract-method
+    enforcement).
+
+    Arguments are positional-only (`/`): pyright checks parameter *types* by
+    position, not names, so an override may name them freely (`_runtime` to
+    signal "unused", etc.).
+
+    An instance is the unit of registration and is directly callable, so the
+    runner invokes it with `hook(state, runtime, config)` — the same call the
+    earlier function-valued design used.
+    """
+
+    @abstractmethod
+    async def __call__(
+        self,
+        state: _state.AgentState,
+        runtime: Runtime[MeivaContext],
+        config: RunnableConfig,
+        /,
+    ) -> dict[str, object] | None: ...
+
+    @property
+    def name(self) -> str:
+        """Identity used in diagnostics (e.g. the co-write clash message).
+        Defaults to the class name; override for a more specific label."""
+        return type(self).__name__
+
+
+# meiva:note
+# The non-trivial reducer the state schema declares for `key`, if any. `FieldInfo.metadata` is
+# `list[Any]` in pydantic's own annotations, so the entries are read through `object_sequence`: the
+# `Any` is never bound to a name, and `callable` / `is_messages_reducer_form` narrow each entry. The
+# answer is a callable of whatever arity the schema's channel reducer takes (`add_messages` and the
+# delta form differ), so its parameters stay unconstrained; both call sites pass `(left, right)`.
+def _field_reducer(model_fields: Mapping[str, FieldInfo], key: str) -> Callable[..., object] | None:
+    field_info = model_fields.get(key)
+    if field_info is None:
+        return None
+    for m in object_sequence(field_info.metadata):
+        if callable(m) and not isinstance(m, type):
+            return m
+        if _state.is_messages_reducer_form(m):
+            # The messages channel's delta form (write
+            # switch): co-writes merge
+            # through the guarded single-merge, same
+            # as the working-copy / plugin path.
+            return _state.guarded_add_messages
+    return None
+
+
+def merge_result(
+    update: dict[str, object],
+    key_writer: dict[str, str],
+    result: dict[str, object],
+    hook_label: str,
+    hook_name: HookName,
+    model_fields: Mapping[str, FieldInfo],
+) -> None:
+    """Fold one hook's update into the pass's update, reducer-aware on same-key co-writes."""
+    for key, value in result.items():
+        if key not in update:
+            key_writer[key] = hook_label
+            update[key] = value
+            continue
+        prior = key_writer[key]
+        # Check state schema for a non-trivial reducer on this key.
+        reducer = _field_reducer(model_fields, key)
+        if reducer is None:
+            raise RuntimeError(
+                f"{hook_name} hooks {prior!r} and {hook_label!r} both wrote "
+                f"key {key!r} in one pass — a later write would silently "
+                f"clobber the earlier one. Hooks sharing a node must not "
+                f"co-write a key; sequence the collision (the sibling "
+                f"defers when the other will write)."
+            )
+        # Non-trivial reducer: merge values (e.g. add_messages for
+        # 'messages' appends messages from both hooks).
+        update[key] = reducer(update[key], value)
+
+
+def _log_hook_timings(hook_name: HookName, timings: list[tuple[str, float]]) -> None:
+    if not timings:
+        # Skipped on an empty pass (no hooks registered) — an event
+        # with nothing to attribute is noise.
+        return
+    logger.info(
+        "[hook {node}] {durations}",
+        node=hook_name,
+        durations=", ".join(f"{name} {ms * 1000:.1f}ms" for name, ms in timings),
+        event="hook_timing",
+        hook_ms={name: round(ms * 1000, 1) for name, ms in timings},
+    )
+
+
+def _erased(function: Callable[..., object]) -> Callable[..., object]:
+    return function
+
+
+async def _awaited(pending: Awaitable[object]) -> object:
+    return await pending
+
+
+# meiva:note
+# `await hook(state, runtime, config)` with the kernel's values, answered as the raw `object` the hook
+# returned (a state update, or None). `GraphHook`'s parameters are `Never` (a plugin's hook is written
+# against the kernel's types, which live above `base/packages`), so a call with real values is checked
+# against nothing here: this is the one place that makes it, and the kernel is the one caller. A hook
+# that does not answer an awaitable is a plugin bug.
+async def call_graph_hook(
+    hook: GraphHook, state: object, runtime: object, config: object
+) -> object:
+    pending = _erased(hook)(state, runtime, config)
+    if not inspect.isawaitable(pending):
+        raise TypeError(
+            f"graph hook {hook.name!r} returned {type(pending).__name__}, not an awaitable"
+        )
+    return await _awaited(pending)
+
+
+def make_hook_runner(
+    hook_name: HookName,
+    default_next: NodeName | Callable[[_state.AgentState], NodeName],
+    hooks: Sequence[tuple[str | None, GraphHook]],
+) -> Callable[
+    [_state.AgentState, Runtime[MeivaContext], RunnableConfig], Awaitable[Command[NodeName]]
+]:
+    """Generate a LangGraph Node function that runs the given hooks at one graph edge.
+
+    `hooks` is `(plugin, hook)` in run order — `plugin` is None for a framework hook, which the
+    activation telemetry then leaves unrecorded. The list is read once, here: the runner is a
+    function of the hooks it was built with.
+
+    Routing model: the graph topology only has the START → claim edge;
+    everything else relies on each Node returning Command(goto=...) for
+    dynamic routing. The hook container Node's default next step is passed
+    in via the `default_next` parameter at build_graph time; hooks that
+    want to override routing set "goto" in the update dict → runner
+    prioritizes the hook's goto, falls back to default.
+
+    `default_next` can be:
+    - **NodeName**: fixed next step (before_llm → "llm" / before_exec → "exec" both use this)
+    - **Callable[[AgentState], NodeName]**: dynamically decide based on state
+      (after_exec uses this: `lambda s: "claim" if s.halted else "before_llm"`).
+      The state callable sees is the pre-hook state — LangGraph's reducer
+      only applies after Node return.
+
+    Runner behavior:
+    - for-loop runs all `hooks`; each hook receives
+      (state, runtime, config) three args — `config` is automatically passed
+      in by LangGraph when calling the Node
+    - Each hook returning dict → merged into update. Two hooks writing the
+      **same key** in one pass are reducer-aware: a key carrying a non-trivial
+      reducer (e.g. `messages` → add_messages) merges both hooks' values via
+      that reducer; a key WITHOUT a reducer raises RuntimeError (fail-loud),
+      since a silent last-wins merge would let one hook's update clobber
+      another's (e.g. meiva_compact's full-history replacement swallowing a
+      sibling's appended note). Reducerless same-key co-writes are a
+      coordination bug to surface, not a merge to resolve — hooks that share a
+      node sequence the collision themselves (the sibling defers when the
+      other will write).
+    - Each hook returning None → skip
+    - A **plugin** hook returning a non-empty dict also emits one
+      `plugin_activation` event naming the keys it wrote
+      (`meiva.support.context.extensions.activation`) — a pure side channel, and silent for
+      framework hooks and for `None` returns.
+    - Final return Command(update=update_minus_goto, goto=next_node)
+    """
+    hooks = tuple(hooks)
+
+    async def run(
+        state: _state.AgentState,
+        runtime: Runtime[MeivaContext],
+        config: RunnableConfig,
+    ) -> Command[NodeName]:
+        update: dict[str, object] = {}
+        key_writer: dict[str, str] = {}  # key -> name of the hook that set it
+        # Snapshot state schema's model_fields once for reducer lookup during
+        # co-write detection.  Keys with a non-trivial reducer (e.g. messages →
+        # add_messages) allow multiple hooks to co-write without clobbering —
+        # the reducer merges the values rather than overwriting.
+        model_fields = type(state).model_fields  # pyright: ignore[reportUnknownMemberType]
+        # Per-hook timings — one event per hook-runner pass, so a slow
+        # before_llm / before_exec node can be attributed to the hook that
+        # ate the time without a live debugger (the node span alone is a
+        # black box: no sub-spans, no events).
+        timings: list[tuple[str, float]] = []
+        for plugin, hook in hooks:
+            started = time.monotonic()
+            returned = await call_graph_hook(hook, state, runtime, config)
+            timings.append((hook.name, time.monotonic() - started))
+            # meiva:note
+            # The hook protocol answers an open value (base/packages/plugins), so the update is narrowed
+            # here rather than trusted: a hook that returns a non-dict is a plugin bug, and this is
+            # the boundary that turns it into one named failure instead of a downstream attribute
+            # error inside the merge.
+            if returned is None:
+                continue
+            if not is_object_dict(returned):
+                raise RuntimeError(
+                    f"{hook.name} returned {type(returned).__name__}, not a state update dict"
+                )
+            result = returned
+            if not result:
+                continue
+            # Activation telemetry (philosophy §6): a plugin hook that
+            # returned a state update did something to this turn — record
+            # which keys it touched. A None / {} return is pure observation
+            # and stays free. Plugin state-field writes travel through this
+            # dict, so the `state` surface needs no separate probe.
+            activation.record(
+                plugin,
+                "hooks",
+                hook_name,
+                detail=f"{hook.name} wrote {','.join(sorted(result))}",
+                model=runtime.context.require_agent().brain.llm_model,
+            )
+            merge_result(update, key_writer, result, hook.name, hook_name, model_fields)
+        _log_hook_timings(hook_name, timings)
+        if "goto" in update:
+            next_node = node_name(update.pop("goto"))
+        elif callable(default_next):
+            next_node = default_next(state)
+        else:
+            next_node = default_next
+        return Command[NodeName](update=update, goto=next_node)
+
+    return run

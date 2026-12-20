@@ -12,12 +12,16 @@ from scripts.structure import imports, placement
 from scripts.structure.imports import cache
 from scripts.structure.tests.patch_repo import make_repo, write
 
-RUN = "cli/commands/run.py"
-ARGS = "cli/parsers/args.py"
-TEST = "from cli.commands import run\nfrom cli.parsers import args\n\nrun.main()\nargs.parse()\n"
+RUN = "meiva_meta_harness/cli/commands/run.py"
+ARGS = "meiva_meta_harness/cli/parsers/args.py"
+TEST = "from meiva_meta_harness.cli.commands import run\nfrom meiva_meta_harness.cli.parsers import args\n\nrun.main()\nargs.parse()\n"
 _PLAIN_RUN = "def main():\n    return 0\n"
-_IMPORTS_ARGS = "from cli.parsers import args\n\n\ndef main():\n    return args.parse()\n"
-_IMPORTS_RUN = "from cli.commands import run\n\n\ndef parse():\n    return run.main()\n"
+_IMPORTS_ARGS = (
+    "from meiva_meta_harness.cli.parsers import args\n\n\ndef main():\n    return args.parse()\n"
+)
+_IMPORTS_RUN = (
+    "from meiva_meta_harness.cli.commands import run\n\n\ndef parse():\n    return run.main()\n"
+)
 _versions = itertools.count(1)
 
 
@@ -32,7 +36,7 @@ def root(tmp_path: pathlib.Path) -> pathlib.Path:
     return make_repo(
         tmp_path,
         {
-            "cli/parsers/__init__.py": "",
+            "meiva_meta_harness/cli/parsers/__init__.py": "",
             ARGS: "def parse():\n    return None\n",
         },
     )
@@ -61,14 +65,14 @@ def cache_root(tmp_path: pathlib.Path) -> pathlib.Path:
     return make_repo(
         tmp_path,
         {
-            "cli/commands/run.py": (
-                "import os\nfrom cli.commands import _util\n\n\n"
+            "meiva_meta_harness/cli/commands/run.py": (
+                "import os\nfrom meiva_meta_harness.cli.commands import _util\n\n\n"
                 "def main():\n    from base.net import retry\n\n    return retry\n"
             ),
-            "cli/commands/tests/test_run.py": "from cli.commands import run\n",
-            "cli/commands/docs/example.py": "from cli.commands import run\n",
-            "cli/commands/sub/__init__.py": "from . import worker\nfrom .. import run\n",
-            "cli/commands/sub/worker.py": "",
+            "meiva_meta_harness/cli/commands/tests/test_run.py": "from meiva_meta_harness.cli.commands import run\n",
+            "meiva_meta_harness/cli/commands/docs/example.py": "from meiva_meta_harness.cli.commands import run\n",
+            "meiva_meta_harness/cli/commands/sub/__init__.py": "from . import worker\nfrom .. import run\n",
+            "meiva_meta_harness/cli/commands/sub/worker.py": "",
         },
     )
 
@@ -81,20 +85,20 @@ def _statements(cache_root: pathlib.Path) -> dict[str, str]:
 
 def test_it_keeps_the_absolute_first_party_import_statements(cache_root: pathlib.Path) -> None:
     found = _statements(cache_root)
-    assert found["cli/commands/run.py"].splitlines() == [
-        "from cli.commands import _util",
+    assert found["meiva_meta_harness/cli/commands/run.py"].splitlines() == [
+        "from meiva_meta_harness.cli.commands import _util",
         "from base.net import retry",
     ]
-    assert set(found["cli/commands/sub/__init__.py"].splitlines()) == {
-        "from cli.commands.sub import worker",
-        "from cli.commands import run",
+    assert set(found["meiva_meta_harness/cli/commands/sub/__init__.py"].splitlines()) == {
+        "from meiva_meta_harness.cli.commands.sub import worker",
+        "from meiva_meta_harness.cli.commands import run",
     }
-    assert found["cli/commands/sub/worker.py"] == ""
+    assert found["meiva_meta_harness/cli/commands/sub/worker.py"] == ""
 
 
 def test_test_and_docs_directories_are_not_production_source(cache_root: pathlib.Path) -> None:
     files = set(_statements(cache_root))
-    assert "cli/commands/run.py" in files
+    assert "meiva_meta_harness/cli/commands/run.py" in files
     assert not {rel for rel in files if "/tests/" in rel or "/docs/" in rel}
 
 
@@ -107,7 +111,7 @@ def test_a_damaged_or_foreign_cache_is_rebuilt(cache_root: pathlib.Path, damage:
 
 
 def test_previous_relative_import_semantics_cache_is_rebuilt(cache_root: pathlib.Path) -> None:
-    rel = "cli/commands/run.py"
+    rel = "meiva_meta_harness/cli/commands/run.py"
     _edit(cache_root, rel, "from ..parsers import args\n")
     _statements(cache_root)
     cache_file = cache_root / cache.CACHE_PATH
@@ -115,20 +119,26 @@ def test_previous_relative_import_semantics_cache_is_rebuilt(cache_root: pathlib
     payload["version"] = 2
     payload["files"][rel][2] = "from base.net import retry"
     cache_file.write_text(json.dumps(payload))
-    assert _statements(cache_root)[rel] == "from cli.parsers import args"
+    assert _statements(cache_root)[rel] == "from meiva_meta_harness.cli.parsers import args"
     assert json.loads(cache_file.read_text())["version"] == 3
 
 
 def test_a_cache_hit_still_resolves_against_the_current_tree(cache_root: pathlib.Path) -> None:
-    _edit(cache_root, "cli/commands/run.py", "from cli.commands import helper\n")
-    before = _edges(cache_root)["cli/commands/run.py"]
-    assert before == {"cli.commands"}
+    _edit(
+        cache_root,
+        "meiva_meta_harness/cli/commands/run.py",
+        "from meiva_meta_harness.cli.commands import helper\n",
+    )
+    before = _edges(cache_root)["meiva_meta_harness/cli/commands/run.py"]
+    assert before == {"meiva_meta_harness.cli.commands"}
 
-    _edit(cache_root, "cli/commands/helper.py", "VALUE = 1\n")
+    _edit(cache_root, "meiva_meta_harness/cli/commands/helper.py", "VALUE = 1\n")
     warm = _edges(cache_root)
     (cache_root / cache.CACHE_PATH).unlink()
     assert warm == _edges(cache_root)
-    assert warm["cli/commands/run.py"] == {"cli.commands.helper"}
+    assert warm["meiva_meta_harness/cli/commands/run.py"] == {
+        "meiva_meta_harness.cli.commands.helper"
+    }
 
 
 def test_a_cached_graph_is_the_graph_of_a_fresh_read_file_by_file(
@@ -158,7 +168,7 @@ def test_a_cached_graph_is_the_graph_of_a_fresh_read_file_by_file(
 
 
 def test_old_cache_cannot_hide_an_invalid_relative_import(cache_root: pathlib.Path) -> None:
-    rel = "cli/commands/run.py"
+    rel = "meiva_meta_harness/cli/commands/run.py"
     _edit(cache_root, rel, "from ...base.net import retry\n")
     path = cache_root / rel
     cache_file = cache_root / cache.CACHE_PATH

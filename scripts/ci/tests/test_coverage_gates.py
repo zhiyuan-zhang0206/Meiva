@@ -27,7 +27,7 @@ def _files(classes: dict[str, tuple[int, int]]) -> dict[str, object]:
     }
 
 
-_CORE = ("agent", "meiva", "cli", "base", "ui")
+_CORE = gates.CORE_DOMAINS
 
 
 def _core_classes(covered: int = 9, valid: int = 10) -> dict[str, tuple[int, int]]:
@@ -41,7 +41,7 @@ def test_core_gate_passes_and_prints_table(capsys: pytest.CaptureFixture[str]) -
     )
     assert gates.check(files, threshold=85.0, floors=floors) == 0
     out = capsys.readouterr().out
-    assert "core domains agent+meiva+cli+base+ui: 90.0%" in out
+    assert f"core domains {'+'.join(_CORE)}: 90.0%" in out
     assert "ops" in out and "services" in out and "meiva_builtins" in out
 
 
@@ -82,7 +82,7 @@ def test_zero_line_floored_domain_fails(capsys: pytest.CaptureFixture[str]) -> N
     """A floored domain absent from the report must fail loudly (renamed
     package / broken source glob), never pass vacuously."""
     floors = {"ops": 10.0}
-    files = _files({"agent": (9, 10)})
+    files = _files({"meiva_harness/agent": (9, 10)})
     assert gates.check(files, threshold=85.0, floors=floors) == 1
     out = capsys.readouterr().out
     assert "ops has no measured lines" in out
@@ -169,8 +169,8 @@ def test_bare_cli_composes_real_workflow_threshold_and_canonical_floors(
     report = tmp_path / "coverage.json"
     classes = {
         **_core_classes(covered=8),
-        "ops": (ops_covered, 10),
-        "services": (10, 10),
+        "meiva_meta_harness/ops/status.py": (ops_covered, 10),
+        "meiva_meta_harness/agent_host/daemon.py": (10, 10),
         "meiva_builtins": (10, 10),
     }
     report.write_text(json.dumps({"files": _files(classes)}))
@@ -187,4 +187,6 @@ def test_bare_cli_composes_real_workflow_threshold_and_canonical_floors(
     )
     assert result.returncode == expected, result.stderr
     assert "threshold 80.0%" in result.stdout
-    assert ("ops coverage 0.0% below floor 90.0%" in result.stdout) is bool(expected)
+    assert ("meiva_meta_harness/ops coverage 0.0% below floor 90.0%" in result.stdout) is bool(
+        expected
+    )

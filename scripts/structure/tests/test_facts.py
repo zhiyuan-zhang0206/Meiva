@@ -10,7 +10,9 @@ from scripts.structure.imports import executed, facts
 from scripts.structure.tests.patch_repo import make_repo
 
 
-def evidence(root: Path, text: str, path: str = "cli/tests/test_probe.py") -> facts.Evidence:
+def evidence(
+    root: Path, text: str, path: str = "meiva_meta_harness/cli/tests/test_probe.py"
+) -> facts.Evidence:
     return facts.collect(
         ast.parse(text), path, placement.ModuleIndex(root), tops=("base", "meiva", "cli")
     )
@@ -210,7 +212,7 @@ def test_unproven_file_read_receiver_retains_resource_unknown(
     assert found.records == ()
     assert found.unknown == (
         facts.Unknown(
-            "cli/tests/test_probe.py",
+            "meiva_meta_harness/cli/tests/test_probe.py",
             line,
             f"{receiver}.{method}()",
             "Resource read has no proven repository or external path anchor",
@@ -272,7 +274,7 @@ def test_file_relative_resource_has_a_proven_checkout_anchor(tmp_path: Path) -> 
         make_repo(tmp_path),
         "from pathlib import Path\n(Path(__file__).parent / 'data.txt').read_text()\n",
     )
-    assert [fact.target for fact in found.records] == ["cli/tests/data.txt"]
+    assert [fact.target for fact in found.records] == ["meiva_meta_harness/cli/tests/data.txt"]
     assert found.unknown == ()
 
 
@@ -358,8 +360,8 @@ def test_literal_sibling_of_the_source_file_is_a_repository_resource(tmp_path: P
     )
     assert found.unknown == ()
     assert {fact.target for fact in found.records} == {
-        "cli/tests/data.txt",
-        "cli/tests/test_probe.json",
+        "meiva_meta_harness/cli/tests/data.txt",
+        "meiva_meta_harness/cli/tests/test_probe.json",
     }
 
 
@@ -378,7 +380,7 @@ def test_no_launcher_avoids_repeating_execution_analysis() -> None:
 
     analyzed = executed.launched_inputs(
         ast.parse("import importlib\nimportlib.import_module('base.net.retry')\n"),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         has_launches=False,
         resolve=refuse_execution_analysis,
     )
@@ -576,7 +578,10 @@ def test_completed_query_releases_its_source_tree(tmp_path: Path) -> None:
     gc.disable()
     try:
         found = facts.collect(
-            tree, "cli/tests/test_probe.py", placement.ModuleIndex(root), tops=("base",)
+            tree,
+            "meiva_meta_harness/cli/tests/test_probe.py",
+            placement.ModuleIndex(root),
+            tops=("base",),
         )
         del tree
         assert source() is None
@@ -690,13 +695,13 @@ def test_file_loader_gap_blocks_otherwise_complete_python_subject_lca(tmp_path: 
     index = placement.ModuleIndex(root)
     assert (
         placement_evidence.subject_lca(
-            ast.parse(source), "cli/tests/test_probe.py", index
+            ast.parse(source), "meiva_meta_harness/cli/tests/test_probe.py", index
         ).directory
         == ""
     )
     loaded = placement_evidence.subject_lca(
         ast.parse(source + "spec_from_file_location('probe', resource)"),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         index,
     )
     assert loaded.directory is None

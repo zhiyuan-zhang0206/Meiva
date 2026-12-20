@@ -65,7 +65,7 @@ def test_import_bindings_match_python_module_and_member_aliases(root: pathlib.Pa
         "from base.net.retry import backoff as call\n"
     )
     clauses = [
-        imports.normalize(node, "cli/commands/run.py")
+        imports.normalize(node, "meiva_meta_harness/cli/commands/run.py")
         for node in ast.parse(text).body
         if isinstance(node, ast.Import | ast.ImportFrom)
     ]
@@ -82,7 +82,9 @@ def test_import_bindings_match_python_module_and_member_aliases(root: pathlib.Pa
 def test_reexported_member_keeps_its_import_door_as_dependency(root: pathlib.Path) -> None:
     write(root, "base/net/__init__.py", "from .retry import backoff\n")
     tree = ast.parse("from base.net import backoff as call\n")
-    refs = placement.collect_references(tree, placement.ModuleIndex(root), "cli/commands/run.py")
+    refs = placement.collect_references(
+        tree, placement.ModuleIndex(root), "meiva_meta_harness/cli/commands/run.py"
+    )
     assert [(ref.module, ref.names) for ref in refs] == [("base.net", ("call",))]
 
 

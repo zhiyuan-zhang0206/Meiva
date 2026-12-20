@@ -116,7 +116,7 @@ import sys
 from pathlib import Path
 
 from base.paths import meiva_home
-from base.host.permissions_helper.client import helper_client
+from meiva_meta_harness.host.permissions_helper.client import helper_client
 
 workdir = Path(sys.argv[1])
 probe = Path(sys.argv[2])

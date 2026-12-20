@@ -1,0 +1,3 @@
+[uses]
+"test_lifecycle.py" = ["_lifecycle_child.py"]
+"test_owned_session.py" = ["_lifecycle_child.py"]

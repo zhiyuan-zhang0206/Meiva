@@ -35,9 +35,9 @@ RESTART_INTERRUPT_GRACE_S = 10.0
 # Poll cadence of the interrupt watcher: how soon an in-flight model call or code run
 # notices a durable cancel. The watcher polls the running turn's stop state in the
 # agent's `agent.db` (`host_turns` and `host_turn_cancel_requests`, read by the
-# turn's `_poll_interrupt` in `services/agent_runner/agent_host/invocation`) instead of
+# turn's `_poll_interrupt` in `meiva_meta_harness/agent_host/invocation`) instead of
 # sharing a wake listener with the claim node's idle wait; see
-# `agent/runtime/control/_watch.py`.
+# `meiva_harness/agent/runtime/control/_watch.py`.
 INTERRUPT_POLL_S = 2.0
 
 # meiva:note

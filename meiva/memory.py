@@ -12,11 +12,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 import base.paths
-from base.agents.incarnation.host_capability_wire import SearchMemory
-from base.agents.incarnation.host_sdk import host_sdk_client
+from base.api_contracts.host_capability_wire import SearchMemory
 from meiva.sdk_surface import process_context
 from meiva.sdk_surface.pure.render.const import const
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
+from meiva.support.host_sdk import host_sdk_client
 
 __all_for_meiva__ = ["SHARED_PATH", "PERSONAL_PATH", "MemoryMatch", "search"]
 
@@ -44,7 +44,7 @@ def __getattr__(name: str) -> Path:
     the agent identity at import.
 
     An assignment (`memory.SHARED_PATH = ...`, the isolated-evaluation boot in
-    `agent/process_boot.py`) creates a real attribute that shadows this hook.
+    `meiva_harness/agent/process_boot.py`) creates a real attribute that shadows this hook.
     """
     if name not in ("SHARED_PATH", "PERSONAL_PATH"):
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 from base.host.boundary.options import options
-from services.desktop.permissions_helper.lifecycle import BuildEnv
+from meiva_meta_harness.desktop.permissions_helper.lifecycle import BuildEnv
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 _CERT_ROOT = re.compile(r'certificate root = H"([0-9a-f]{40})"')
@@ -88,7 +88,7 @@ def _codesign(*args: str, app: Path) -> str:
 # Report the identity, the installed helper and the requirement it carries; reads
 # `security find-identity` for this home's keychain only.
 def status(env: BuildEnv) -> int:
-    from services.desktop.permissions_helper import signing_identity
+    from meiva_meta_harness.desktop.permissions_helper import signing_identity
 
     keychain = signing_identity.keychain_path(env.app_dir)
     print(f"identity keychain: {keychain} ({'present' if keychain.exists() else 'MISSING'})")
@@ -118,7 +118,7 @@ def status(env: BuildEnv) -> int:
 
 
 def provision(env: BuildEnv) -> int:
-    from services.desktop.permissions_helper import lifecycle, signing_identity
+    from meiva_meta_harness.desktop.permissions_helper import lifecycle, signing_identity
 
     run_tool = partial(lifecycle.run_tool, run=env.run)
     signing_identity.ensure(run_tool, create=True, app_dir=env.app_dir, rng=env.rng)
@@ -128,7 +128,7 @@ def provision(env: BuildEnv) -> int:
 
 
 def export(path: str, env: BuildEnv) -> int:
-    from services.desktop.permissions_helper import lifecycle, signing_identity
+    from meiva_meta_harness.desktop.permissions_helper import lifecycle, signing_identity
 
     run_tool = partial(lifecycle.run_tool, run=env.run)
     signing_identity.ensure(run_tool, create=False, app_dir=env.app_dir, rng=env.rng)
@@ -159,7 +159,7 @@ def export(path: str, env: BuildEnv) -> int:
 
 
 def import_identity(path: str, *, password_file: str | None, env: BuildEnv) -> int:
-    from services.desktop.permissions_helper import lifecycle, signing_identity
+    from meiva_meta_harness.desktop.permissions_helper import lifecycle, signing_identity
 
     run_tool = partial(lifecycle.run_tool, run=env.run)
     archive = Path(path).expanduser().resolve()
@@ -212,7 +212,7 @@ def import_identity(path: str, *, password_file: str | None, env: BuildEnv) -> i
 
 
 def switch(*, env: BuildEnv, start: bool) -> int:
-    from services.desktop.permissions_helper import lifecycle, signing_identity
+    from meiva_meta_harness.desktop.permissions_helper import lifecycle, signing_identity
 
     home = env.app_dir
     app = home / "MeivaPermissionsHelper.app"
@@ -303,9 +303,9 @@ def _restore(backup: Path, home: Path, app: Path, before_dr: str) -> None:
 # without importing this package: a wave gate reads them as opaque strings, and only this
 # module decides what "stale", "loaded" and the certificate root mean.
 def facts(env: BuildEnv) -> int:
-    from services.desktop.permissions_helper import lifecycle
-    from services.desktop.permissions_helper.launchd_job import helper_job_loaded
-    from services.desktop.permissions_helper.lifecycle import PermissionsHelperBuildError
+    from meiva_meta_harness.desktop.permissions_helper import lifecycle
+    from meiva_meta_harness.desktop.permissions_helper.launchd_job import helper_job_loaded
+    from meiva_meta_harness.desktop.permissions_helper.lifecycle import PermissionsHelperBuildError
 
     app = env.app_dir / "MeivaPermissionsHelper.app"
     try:
@@ -394,7 +394,7 @@ def _build_env(cluster_home: Path) -> BuildEnv:
     from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
     from base.host.system.hostport import Host
     from base.paths.host_home import host_home
-    from services.desktop.permissions_helper.launchd_job import LaunchdFacts
+    from meiva_meta_harness.desktop.permissions_helper.launchd_job import LaunchdFacts
 
     host = Host.system(environ=os.environ)
     account_home = Path.home()

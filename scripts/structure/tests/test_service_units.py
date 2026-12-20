@@ -5,34 +5,33 @@ from pathlib import Path
 from scripts.structure import placement, service_units
 
 
-def test_module_in_a_group_belongs_to_its_service_package() -> None:
-    assert service_units.unit_of(["services", "wake", "heartbeat", "daemon"]) == (
-        "services.wake.heartbeat"
+def test_modules_resolve_to_their_service_or_application() -> None:
+    assert placement.unit_of("meiva_meta_harness.desktop.browser.routing.boot") == (
+        "meiva_meta_harness.desktop.browser"
     )
-    assert placement.unit_of("services.wake.dump") == "services.wake.dump"
+    assert placement.unit_of("meiva_meta_harness.external_bridge.cli") == (
+        "meiva_meta_harness.external_bridge"
+    )
+    assert placement.unit_of("meiva_harness.derived.memory_indexer.daemon") == (
+        "meiva_harness.derived.memory_indexer"
+    )
+    assert placement.unit_of("meiva_harness.agent.execution.child") == "meiva_harness"
+    assert placement.unit_of("base.daemon.pidfile") == "base"
 
 
-def test_module_beside_the_groups_belongs_to_its_package() -> None:
-    assert placement.unit_of("services.external_bridge.cli") == "services.external_bridge"
-    assert placement.unit_of("services.pidfile") == "services.pidfile"
-
-
-def test_units_are_service_packages_not_groups(tmp_path: Path) -> None:
-    services = tmp_path / "services"
+def test_service_discovery_uses_both_applications(tmp_path: Path) -> None:
     for path in (
-        "wake/heartbeat/daemon.py",
-        "wake/tests/test_x.py",
-        "wake/docs/wake.md",
-        "wake/dump.py",
-        "external_bridge/cli.py",
-        "docs/services.md",
-        "pidfile.py",
+        "meiva_meta_harness/desktop/browser/daemon.py",
+        "meiva_meta_harness/desktop/docs/browser.md",
+        "meiva_meta_harness/desktop/tests/test_x.py",
+        "meiva_meta_harness/external_bridge/cli.py",
+        "meiva_harness/derived/memory_indexer/daemon.py",
+        "meiva_harness/agent/execution/child.py",
     ):
-        (services / path).parent.mkdir(parents=True, exist_ok=True)
-        (services / path).write_text("")
-    assert service_units.build(services) == {
-        "services.wake.heartbeat",
-        "services.wake.dump",
-        "services.external_bridge",
-        "services.pidfile",
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("")
+    assert service_units.build(tmp_path) == {
+        "meiva_meta_harness.desktop.browser",
+        "meiva_meta_harness.external_bridge",
+        "meiva_harness.derived.memory_indexer",
     }

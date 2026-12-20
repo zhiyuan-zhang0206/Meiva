@@ -1,0 +1,4 @@
+exports = ["hosting.py", "peer_contract", "tests"]
+
+[uses]
+"tests" = ["hosting.py"]

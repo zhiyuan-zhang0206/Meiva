@@ -1,0 +1,7 @@
+exports = ["deps.py", "runner.py", "wiring.py"]
+
+
+[uses]
+"reader.py" = ["deps.py"]
+"runner.py" = ["deps.py", "reader.py"]
+"wiring.py" = ["deps.py"]

@@ -1,8 +1,5 @@
-exports = ["schedule_identity.py", "harness"]
+exports = ["harness", "schedule_identity.py"]
 
 [purity]
 "__init__.py" = "strict"
 "schedule_identity.py" = "strict"
-
-[uses]
-"harness" = []

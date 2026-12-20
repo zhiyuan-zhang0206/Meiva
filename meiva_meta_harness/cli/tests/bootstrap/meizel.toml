@@ -1,0 +1,4 @@
+exports = ["child_main_dispatch.py"]
+
+[uses]
+"test_python_install.py" = ["_python_install_fixture.py"]

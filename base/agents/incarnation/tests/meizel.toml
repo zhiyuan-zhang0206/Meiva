@@ -1,3 +1,0 @@
-exports = ["host_sdk_stub.py"]
-
-[uses]

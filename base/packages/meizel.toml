@@ -1,12 +1,7 @@
-exports = ["composer_commands.py", "docs", "mcp_config.py", "mcp_enabled.py", "memory_config.py", "note_files.py", "skills", "tests", "text_budget.py"]
+exports = ["composer_commands.py", "docs", "skills", "text_budget.py"]
+
+[purity]
+"text_budget.py" = "strict"
 
 [uses]
 "composer_commands.py" = ["docs", "skills"]
-"mcp_config.py" = ["mcp_enabled.py"]
-"note_files.py" = ["docs"]
-"skills" = ["docs"]
-"tests" = ["composer_commands.py", "mcp_enabled.py", "note_files.py", "skills", "text_budget.py"]
-
-[purity]
-"__init__.py" = "strict"
-"text_budget.py" = "strict"

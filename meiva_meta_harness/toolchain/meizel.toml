@@ -1,0 +1,4 @@
+exports = ["git"]
+
+[purity]
+"__init__.py" = "strict"

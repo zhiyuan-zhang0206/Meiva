@@ -1,5 +1,5 @@
 """POSIX OS abstraction — unifies macOS and Linux platform
-differences behind a common interface, following the ``base/sessions/backend.py``
+differences behind a common interface, following the ``meiva/support/sessions/backend.py``
 provider pattern.
 
 Module-level ``get_backend()`` returns the platform-appropriate backend
@@ -60,7 +60,7 @@ class PlatformBackend(abc.ABC):
         """Resolve a PostgreSQL binary name to a full path, or ``None`` when
         the host has no known installation.
 
-        The vendored relocatable Postgres (``base.cluster.dataplane.runtime_binaries``) is
+        The vendored relocatable Postgres (``meiva_meta_harness.cluster.dataplane.runtime_binaries``) is
         checked first; only when absent does the platform default apply.
         """
         ...

@@ -1,3 +1,0 @@
-[uses]
-"load_stdio.py" = []
-"test_transport.py" = ["load_stdio.py"]

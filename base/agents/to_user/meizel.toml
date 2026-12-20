@@ -1,17 +1,10 @@
-exports = ["delivery", "document.py", "errors.py", "host_links.py", "host_workspace.py", "limits.py", "models.py", "resources.py", "steps"]
-
-[uses]
-"__init__.py" = ["document.py", "errors.py", "limits.py", "models.py", "resources.py", "validators.py"]
-"document.py" = ["limits.py", "models.py", "resources.py"]
-"limits.py" = []
-"host_links.py" = ["resources.py"]
-"host_workspace.py" = ["host_links.py", "models.py", "resources.py"]
-"resources.py" = ["errors.py", "limits.py", "models.py"]
-"validators.py" = []
+exports = ["errors.py", "limits.py", "models.py", "resources.py", "steps"]
 
 [purity]
 "models.py" = "strict"
-"validators.py" = "strict"
 
 [debt.ambient-read]
 "resources.py#home pathlib.Path.expanduser" = { count = 1, owner = "base/agents/to_user", until = "waits for `local_target` to take the user home from its caller: the agent rendering path resolves ~ against require_user_home(), but `local_target` still expands ~ against the process home itself" }
+
+[uses]
+"resources.py" = ["errors.py", "limits.py", "models.py"]

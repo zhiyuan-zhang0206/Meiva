@@ -1,0 +1,15 @@
+exports = ["client.py", "closure.py", "keys.py", "paths.py", "process_groups.py", "protocol.py", "screen.py", "socket_dir.py", "survivor_role.py", "tests"]
+
+[uses]
+"client.py" = ["closure.py", "paths.py", "protocol.py"]
+"closure.py" = ["process_groups.py", "survivor_role.py"]
+"paths.py" = ["socket_dir.py"]
+"screen.py" = ["paths.py"]
+
+[purity]
+"__init__.py" = "strict"
+"keys.py" = "strict"
+"survivor_role.py" = "strict"
+
+[roots]
+"paths.py" = { kinds = ["pid"], why = "the fallback directory is `/tmp/meiva-pty-<uid>` (`os.getuid()`) and every process of the user must compute the same path; a caller-supplied uid would let two processes of one user disagree" }

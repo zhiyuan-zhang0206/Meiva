@@ -1,8 +1,0 @@
-exports = ["support.py"]
-
-[uses]
-"support.py" = []
-"test_golden.py" = ["support.py"]
-"test_real_session.py" = ["support.py"]
-"test_turn_ledger.py" = ["support.py"]
-"test_parallel_tool_results.py" = []

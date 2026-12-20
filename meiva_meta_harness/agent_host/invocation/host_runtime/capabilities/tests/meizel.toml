@@ -1,0 +1,10 @@
+exports = ["service_fixture.py"]
+
+[uses]
+"test_bindings.py" = ["service_fixture.py"]
+"test_lifecycle_bindings.py" = ["service_fixture.py"]
+"test_peer.py" = ["service_fixture.py"]
+"test_sdk_socket.py" = ["child_schedules.py", "service_fixture.py"]
+"test_self_bindings.py" = ["service_fixture.py"]
+"test_service.py" = ["service_fixture.py"]
+"test_user_bindings.py" = ["service_fixture.py"]

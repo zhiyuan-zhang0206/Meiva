@@ -6,10 +6,10 @@ from pathlib import Path
 from base.host.env.lifecycle import child_environment, run_bounded
 from base.host.env.process_lifecycle import ProcessKind
 
-# meiva:link base/host/docs/tool-pins.md
+# meiva:link meiva_meta_harness/host/docs/tool-pins.md
 UV_VERSION = "0.13.1"
 
-# meiva:link base/host/docs/tool-pins.md
+# meiva:link meiva_meta_harness/host/docs/tool-pins.md
 PNPM_VERSION = "11.9.0"
 
 UV_ASSET_SHA256: dict[str, str] = {

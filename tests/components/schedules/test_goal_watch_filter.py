@@ -9,9 +9,11 @@ from uuid import UUID
 
 import pytest
 
-from base.agents.context import MeivaContext
-from base.agents.context.identity import AgentIdentity
-from base.agents.incarnation.host_sdk import (
+from base.api_contracts.agent_roster import AgentDirectoryRow
+from meiva.sdk_surface import process_context
+from meiva.support.context import MeivaContext
+from meiva.support.context.identity import AgentIdentity
+from meiva.support.host_sdk import (
     AgentStatusRead,
     CallerIdentity,
     HostSDKRefusal,
@@ -22,9 +24,7 @@ from base.agents.incarnation.host_sdk import (
     SendAccepted,
     SendToAgent,
 )
-from base.agents.incarnation.tests.host_sdk_stub import HostSDKStub, host_sdk_stub
-from base.api_contracts.agent_roster import AgentDirectoryRow
-from meiva.sdk_surface import process_context
+from meiva.support.tests.host_sdk.host_sdk_stub import HostSDKStub, host_sdk_stub
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _SNIPPET_PATH = "meiva_builtins/skills/coordination/meiva-goal/scripts/watch_idle.py"

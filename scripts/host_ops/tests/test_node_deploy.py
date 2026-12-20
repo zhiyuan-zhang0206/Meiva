@@ -10,12 +10,19 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.host.env.process_lifecycle import DeployOperation
-from base.host.system.process_supervisor import ProcessStatus, ServiceRef, ServiceState
-from base.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
-from scripts.host_ops.host_deploy.node_deploy import NodeDeployer, activate_prepared_release
-from scripts.host_ops.host_deploy.node_entry import build_entry_env, resolve_entry_target
-from services.agent_runner.host_deploy import ActivateSpec, DeployResult
+from meiva_meta_harness.deploy_tools.node_deploy import (
+    NodeDeployer,
+    activate_prepared_release,
+)
+from meiva_meta_harness.entrypoints.node_entry import build_entry_env, resolve_entry_target
+from meiva_meta_harness.host.system.process_supervisor import (
+    ProcessStatus,
+    ServiceRef,
+    ServiceState,
+)
+from meiva_meta_harness.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
+from meiva_meta_harness.host_deploy import ActivateSpec, DeployResult
 
 _NODE_JSON = '{"node":"mini"}'
 
@@ -44,9 +51,7 @@ _OBJ = TypeAdapter(dict[str, object])
 
 def _make_source(root: Path, name: str) -> Path:
     src = root / name
-    (src / "services" / "agent_runner" / "agent_host" / "invocation" / "host_runtime").mkdir(
-        parents=True
-    )
+    (src / "meiva_meta_harness" / "agent_host" / "invocation" / "host_runtime").mkdir(parents=True)
     py = src / ".venv" / "bin" / "python"
     py.parent.mkdir(parents=True)
     _ = py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
@@ -72,7 +77,7 @@ def test_node_entry_dynamic_symlink(tmp_path: Path) -> None:
     )
     assert py_bin.resolve() == (src / ".venv" / "bin" / "python").resolve()
     assert resolved_src == src.resolve()
-    assert cmd[1:4] == ["-m", "services.agent_runner.agent_host.invocation.host_runtime", "--home"]
+    assert cmd[1:4] == ["-m", "meiva_meta_harness.agent_host.invocation.host_runtime", "--home"]
     assert cmd[-2:] == ["--browser-port", "8280"]
     env = build_entry_env(
         {"PATH": "/usr/bin", "MEIVA_HOME": str(tmp_path / "meiva")},
@@ -290,7 +295,7 @@ def test_activate_detached_spawns_one_process(tmp_path: Path) -> None:
     assert "--detached" not in spawned[0][0]
     assert spawned[0][0][1:5] == [
         "-m",
-        "scripts.host_ops.host_deploy.cli",
+        "meiva_meta_harness.deploy_tools.cli",
         "host",
         "activate",
     ]

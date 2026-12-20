@@ -1,0 +1,44 @@
+from meiva_harness.context.external_attachment.nodes import (
+    BEFORE_TURN,
+    CLAIM,
+    END,
+    EXEC,
+    INIT_CONTEXT,
+    LLM,
+    NodeName,
+)
+
+__all__ = [
+    "BEFORE_TURN",
+    "CLAIM",
+    "END",
+    "EXEC",
+    "INIT_CONTEXT",
+    "LLM",
+    "NodeName",
+    "node_name",
+]
+
+# meiva:note
+# Every routing target spelled once more, this time as a lookup: a hook answers `dict[str, object]`
+# (its update values are untyped by nature), so the `goto` it routes to comes back as `object` and
+# has to become a `Command(goto=...)` target. Looking the name up in this table does that without a
+# cast, and a name outside the graph's vocabulary fails here instead of routing a turn to a node
+# that does not exist. `meiva_harness/agent/tests/test_node_names.py` holds the table to `NodeName`.
+_NODE_BY_NAME: dict[str, NodeName] = {
+    CLAIM: CLAIM,
+    BEFORE_TURN: BEFORE_TURN,
+    LLM: LLM,
+    EXEC: EXEC,
+    INIT_CONTEXT: INIT_CONTEXT,
+    END: END,
+}
+
+
+# meiva:note
+# The graph node `value` names; `RuntimeError` when it names none.
+def node_name(value: object) -> NodeName:
+    found = _NODE_BY_NAME.get(value) if isinstance(value, str) else None
+    if found is None:
+        raise RuntimeError(f"hook routed to {value!r}, which is not a graph node")
+    return found

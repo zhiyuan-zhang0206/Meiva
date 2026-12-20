@@ -1,0 +1,18 @@
+"""Value contract for the resources an in-process schedule script runs with."""
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from base.native_process.loaded_commit import LoadedCommit
+from meiva_meta_harness.cluster.machine import MachineIdentityReader
+
+__all__ = ["ScheduleInputs"]
+
+
+# meiva:note
+# Use the executing entry's machine identity, the home it resolved and its loaded-code fact.
+@dataclass(frozen=True)
+class ScheduleInputs:
+    image: LoadedCommit
+    machine: MachineIdentityReader = field(kw_only=True)
+    home: Path = field(kw_only=True)

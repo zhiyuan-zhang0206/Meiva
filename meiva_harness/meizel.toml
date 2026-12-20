@@ -1,0 +1,31 @@
+exports = ["__init__.py", "agent", "cli.py", "derived", "features", "history", "input_composer", "lm", "message_events.py", "messages", "model.py", "observation", "process.py", "record.py", "record_wire.py", "runtime.py", "sdk", "stop.py", "storage", "tests"]
+
+[uses]
+"__main__.py" = ["cli.py"]
+"agent" = ["context", "history", "input_composer", "lm", "messages", "storage"]
+"cli.py" = ["process.py", "prompt_wire.py", "record_wire.py", "sdk_model.py"]
+"context" = ["history", "messages"]
+"derived" = ["lm"]
+"features" = ["agent", "input_composer", "lm", "messages", "sdk"]
+"history" = ["lm", "messages"]
+"input_composer" = ["history", "lm", "messages"]
+"message_events.py" = ["lm"]
+"messages" = ["lm"]
+"model.py" = ["lm"]
+"observation" = ["lm"]
+"process.py" = ["lm", "message_events.py", "model.py", "record_wire.py", "runtime.py", "stop.py", "storage"]
+"prompt_wire.py" = ["input_composer", "lm", "runtime.py"]
+"record_usage.py" = ["lm"]
+"record_wire.py" = ["agent", "history", "lm", "record.py", "record_usage.py", "storage"]
+"runtime.py" = ["agent", "features", "input_composer", "lm", "messages", "record.py", "record_wire.py", "stop.py", "storage"]
+"sdk" = ["lm"]
+"sdk_model.py" = ["lm", "sdk"]
+"stop.py" = ["agent"]
+"tests" = ["agent", "cli.py", "lm", "model.py", "process.py", "record.py", "record_wire.py", "runtime.py", "stop.py", "storage"]
+
+[purity]
+"__init__.py" = "strict"
+
+[roots]
+"cli.py" = { kinds = ["argv", "clock", "environ", "pid", "random"], why = "the standalone Meiva Harness process entry captures its launch flags, builds the system clock and draws a process-random generator" }
+"process.py" = { kinds = ["environ"], why = "the standalone stdio endpoint applies the validated launch environment before serving turns" }

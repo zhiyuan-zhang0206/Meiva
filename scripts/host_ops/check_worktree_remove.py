@@ -10,7 +10,7 @@ Run it with the checkout's interpreter (`.venv/bin/python scripts/host_ops/check
 Exits 0 when nothing live is anchored under the path, 1 when there is (the
 caller should abort the removal), 2 on usage errors, 3 when a dependency cannot
 be imported (the wrong interpreter: no verdict was reached, so neither "clean"
-nor "refused"). See base/toolchain/git/worktree_guard.py for the scan.
+nor "refused"). See meiva_meta_harness/toolchain/git/worktree_guard.py for the scan.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ EXIT_MISSING_DEPENDENCY = 3
 try:
     from base.paths import run_dir
     from base.paths.home import resolve_meiva_home
-    from base.toolchain.git.worktree_guard import Invoker, find_live_anchors
+    from meiva_meta_harness.toolchain.git.worktree_guard import Invoker, find_live_anchors
 except ModuleNotFoundError as error:
     print(
         f"MISSING DEPENDENCY {error.name}: {sys.executable} cannot run the live-anchor scan, "

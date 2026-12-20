@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import NotRequired, TypedDict, assert_never
 
 from base.host.system.hostport import Host
-from base.host.system.tests.fake_commands import Reply, fake_host
+from meiva_meta_harness.host.system.tests.fake_commands import Reply, fake_host
 from scripts.ci.pull_requests.status import CIStatus, LimboRun
 
 HEAD = "deadbeef"

@@ -64,14 +64,14 @@ _DRAIN_TIMEOUT_S = 5.0
 # meiva:note
 # The entry module an agent exec-domain session leader runs. The exec spawn
 # makes its root the session leader (`start_new_session`) and runs
-# `agent.execution.child` directly (`agent/graph/exec/_subprocess.py::spawn_exec_child`).
+# `meiva_harness.agent.execution.child` directly (`meiva_harness/agent/graph/exec/_subprocess.py::spawn_exec_child`).
 # Compared as whole argv elements: the token is one exact argument, never a substring.
-EXEC_DOMAIN_SESSION_ENTRIES = frozenset({"agent.execution.child"})
+EXEC_DOMAIN_SESSION_ENTRIES = frozenset({"meiva_harness.agent.execution.child"})
 
 
 # meiva:note
 # The agent exec domain this process runs inside — the entry module of this
-# process's session leader (`agent.execution.child`), or
+# process's session leader (`meiva_harness.agent.execution.child`), or
 # None when this process is not in an exec-domain session.
 #
 # Membership, not ancestry: the exec root calls setsid (its spawn passes
@@ -84,7 +84,7 @@ EXEC_DOMAIN_SESSION_ENTRIES = frozenset({"agent.execution.child"})
 # member that re-arranged its process group (interactive job control) is
 # refused too — deliberately, because the leg is still tied to an ephemeral
 # call, not only to the kill that call performs. The env marker is not usable
-# for this: `cli.main` clears `MEIVA_PROCESS_PROFILE` before any dispatch
+# for this: `meiva_meta_harness.cli.main` clears `MEIVA_PROCESS_PROFILE` before any dispatch
 # (`docs/decisions/runtime/config/2026-08-24-cli-full-settings-profile.md`) and session shells
 # carry the exec request/result files and agent id as well, so only the
 # session's identity discriminates.
@@ -320,7 +320,7 @@ def terminate_owned_tree(
 # that outlives `timeout` raises `subprocess.TimeoutExpired`, and a program that cannot start raises
 # `OSError`. A component that must be testable takes one of these (inside a `Host`) and a test passes a
 # fake; a fake that answers in one shape wraps itself with
-# `base.host.system.tests.fake_commands.runner_from`. `input` mirrors `subprocess.run`'s own name.
+# `meiva_meta_harness.host.system.tests.fake_commands.runner_from`. `input` mirrors `subprocess.run`'s own name.
 class PopenOptions(TypedDict, total=False):
     cwd: str | os.PathLike[str] | None
     env: Mapping[str, str] | None

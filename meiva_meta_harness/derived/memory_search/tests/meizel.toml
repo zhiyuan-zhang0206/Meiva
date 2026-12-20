@@ -1,0 +1,4 @@
+exports = ["search_service.py", "store_backend.py"]
+
+[uses]
+"test_memory_search_explicit_launch.py" = ["explicit_launch_child.py"]

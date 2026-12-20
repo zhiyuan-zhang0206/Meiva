@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from base.agents.context.identity import AgentIdentity
 from base.api_contracts.agent_contract import DEFAULT_HARNESS, is_built_in
+from meiva.support.context.identity import AgentIdentity
 
 
 @dataclass(frozen=True, slots=True)

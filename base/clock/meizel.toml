@@ -1,16 +1,13 @@
 exports = ["ids.py", "recurring.py", "system_zone.py", "tests"]
 
+[uses]
+"system_zone.py" = ["__init__.py"]
+"tests" = ["__init__.py", "ids.py", "system_zone.py"]
+
 [purity]
 "__init__.py" = "strict"
 "ids.py" = "strict"
 "system_zone.py" = { mode = "off", why = "the shell that reads the operating system's timezone (`TZ`, the `/etc/localtime` link) and the local offset its caller's clock reports, and builds the system wall clock (`system_clock`) for the roots that need one; choosing among those readings is its only decision, covered by tests/test_system_zone.py" }
-
-[uses]
-"__init__.py" = []
-"ids.py" = []
-"recurring.py" = []
-"system_zone.py" = ["__init__.py"]
-"tests" = ["__init__.py", "ids.py", "system_zone.py"]
 
 [roots]
 "__init__.py" = { kinds = ["clock", "sleep"], why = "the wall clock's and timer's owner: every component that needs the time or waits asks this module (Clock, Timers, SYSTEM_TIMERS), so the one read of the host clock and the one call to time.sleep happen here and nowhere below it. A caller can still hand in its own `Clock` or `Timers`, but the defaults that other modules must not re-derive live at this door" }

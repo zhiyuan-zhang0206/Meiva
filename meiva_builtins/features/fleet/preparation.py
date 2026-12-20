@@ -1,10 +1,10 @@
 from __future__ import annotations
 
+from base.api_contracts.harness.model.operations import ModelFacts
 from base.host.env.agent_slices import AgentSlices
-from base.lm.catalog import ModelCatalog
 
 
-def fleet_self_section(_slices: AgentSlices, *, catalog: ModelCatalog) -> str:
+def fleet_self_section(_slices: AgentSlices, *, catalog: ModelFacts) -> str:
     del catalog
     return (
         "## Fleet\n\n"
@@ -20,7 +20,7 @@ def fleet_self_section(_slices: AgentSlices, *, catalog: ModelCatalog) -> str:
     )
 
 
-def fleet_compact_reminder(_slices: AgentSlices, *, catalog: ModelCatalog) -> str:
+def fleet_compact_reminder(_slices: AgentSlices, *, catalog: ModelFacts) -> str:
     del catalog
     return (
         "If you are coordinating work, reconcile changed work status and record "

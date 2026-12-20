@@ -9,12 +9,12 @@ reloading ``meiva`` neither resets nor duplicates them. This module owns no thre
 clients; the clients a context carries are built lazily by `process_clients`.
 
 Framework-internal. Plugin authors do not touch the slots: exec-side state read/write goes through
-`agent.state.PluginStateHandle`, and host-side logic (graph hooks) never touches them at all - it
+`meiva_harness.agent.state.PluginStateHandle`, and host-side logic (graph hooks) never touches them at all - it
 reads the graph `state` argument and returns an update dict.
 
 Lifecycle of the exec-turn state slot (framework side): before agent code runs, the exec child
 (after loading plugins) sets `set_state(<snapshot validated from the request envelope>)` and
-`set_state_update({})` (`agent/execution/child.py:build_state_slot`). `PluginStateHandle.read`
+`set_state_update({})` (`meiva_harness/agent/execution/child.py:build_state_slot`). `PluginStateHandle.read`
 reads the state; `.update` synchronously mutates its working copy and accumulates the raw delta
 into the update dict. When the child exits it writes the update dict into its result envelope;
 exec_node reads it from there and merges it into `Command(update=...)`, going through the
@@ -26,9 +26,9 @@ if parallel branches (fan-out) are introduced, this one-slot model must be re-ev
 
 from __future__ import annotations
 
-from base.agents.context import MeivaContext as MeivaContext
 from base.host.boundary.untyped import object_of
 from base.native_process.loaded_commit import LoadedCommit
+from meiva.support.context import MeivaContext as MeivaContext
 
 from . import (
     CONTEXT_KEY,

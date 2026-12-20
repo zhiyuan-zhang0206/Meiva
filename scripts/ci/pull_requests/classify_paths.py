@@ -6,7 +6,7 @@ import ast
 import sys
 from pathlib import Path
 
-from base.toolchain.git.repo_change import classify_change
+from meiva_meta_harness.toolchain.git.repo_change import classify_change
 
 # A trailing slash includes a directory and all its descendants. All other paths are exact.
 _HIGH_RISK_PATHS = {
@@ -21,21 +21,21 @@ _HIGH_RISK_PATHS = {
         "conftest.py",
     ),
     "gateway and history ownership": (
-        "services/agent_runner/browser_http/",
-        "services/agent_runner/agent_host/invocation/host_runtime/history/",
+        "meiva_meta_harness/browser_http/",
+        "meiva_meta_harness/agent_host/invocation/host_runtime/history/",
         "tests/integration/browser_http/",
         "ui/web/src/lib/transport/host/",
     ),
     "host lifecycle": (
         "base/host/",
-        "services/agent_runner/agent_host/lifecycle/",
-        "services/agent_runner/agent_host/invocation/host_runtime/host_db/",
-        "services/agent_runner/agent_host/invocation/host_runtime/serve/",
-        "services/agent_runner/agent_host/invocation/host_runtime/registry/",
-        "services/agent_runner/host_deploy/",
-        "services/desktop/permissions_helper/",
+        "meiva_meta_harness/agent_host/lifecycle/",
+        "meiva_meta_harness/agent_host/invocation/host_runtime/host_db/",
+        "meiva_meta_harness/agent_host/invocation/host_runtime/serve/",
+        "meiva_meta_harness/agent_host/invocation/host_runtime/registry/",
+        "meiva_meta_harness/host_deploy/",
+        "meiva_meta_harness/desktop/permissions_helper/",
         "scripts/ci/helper_smoke/",
-        "scripts/host_ops/host_deploy/",
+        "meiva_meta_harness/deploy_tools/",
         "scripts/structure/platform_lane_coverage.py",
     ),
     "release and CI wiring": (

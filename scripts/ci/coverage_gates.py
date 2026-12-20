@@ -4,9 +4,8 @@
 Reads coverage.json (written by `uv run coverage json -o coverage.json` from
 the combined shard data in the backend CI job) and enforces two tiers:
 
-- the combined line-rate gate over the six core domains
-  (agent/meiva/cli/gateway/base/ui) — the legacy 85% gate, unchanged;
-- per-risk-domain minimum line floors for ops/services/meiva_builtins — the
+- the combined line-rate gate over the core domains (Meiva Harness agent loop, SDK, user CLI, base, and UI);
+- per-risk-domain minimum line floors for cluster operations, Host services, and built-in plugins — the
   high-incident operational domains (deploy/backup/watchdog/ops) the
   combined gate never scored.
 
@@ -43,7 +42,7 @@ from base.host.boundary.untyped import object_of  # noqa: E402
 # The 85% gate denominator — must match [tool.coverage.run].source's core
 # set and the comment in ci.yml's gate step. ops/services/meiva_builtins are
 # measured into the same data but gated by FLOORS, not by this number.
-CORE_DOMAINS = ("agent", "meiva", "cli", "base", "ui")
+CORE_DOMAINS = ("meiva_harness/agent", "meiva", "meiva_meta_harness/cli", "base", "ui")
 CORE_THRESHOLD_DEFAULT = 85.0
 
 # Per-risk-domain minimum line floors (percent). Each key is a domain
@@ -62,8 +61,8 @@ CORE_THRESHOLD_DEFAULT = 85.0
 # tightest buffer; services carries the data-durability daemons
 # (backup/watchdog) and meiva_builtins the plugins.
 FLOORS: dict[str, float] = {
-    "ops": 90.0,
-    "services": 70.0,
+    "meiva_meta_harness/ops": 90.0,
+    "meiva_meta_harness": 70.0,
     "meiva_builtins": 78.0,
 }
 
@@ -142,9 +141,12 @@ def _prefix_rate(
     return _rate(covered, valid), covered, valid
 
 
-def _core_rate(per_domain: dict[str, list[int]]) -> tuple[float, int, int]:
-    covered = sum(per_domain[d][0] for d in CORE_DOMAINS)
-    valid = sum(per_domain[d][1] for d in CORE_DOMAINS)
+def _core_rate(
+    per_domain: dict[str, list[int]], per_subdomain: dict[str, list[int]]
+) -> tuple[float, int, int]:
+    counts = [_prefix_rate(per_domain, per_subdomain, domain) for domain in CORE_DOMAINS]
+    covered = sum(count[1] for count in counts)
+    valid = sum(count[2] for count in counts)
     return _rate(covered, valid), covered, valid
 
 
@@ -185,7 +187,7 @@ def check(files: Mapping[str, object], threshold: float, *, floors: Mapping[str,
     per_domain, per_subdomain = _aggregate(files)
     failures: list[str] = []
 
-    core_rate, core_covered, core_valid = _core_rate(per_domain)
+    core_rate, core_covered, core_valid = _core_rate(per_domain, per_subdomain)
     print(
         f"core domains {'+'.join(CORE_DOMAINS)}: {core_rate}% "
         f"({core_covered}/{core_valid} lines) — threshold {threshold}%"

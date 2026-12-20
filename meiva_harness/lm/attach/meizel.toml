@@ -1,0 +1,9 @@
+exports = ["context_budget.py", "files.py", "packing.py"]
+
+[uses]
+"files.py" = ["packing.py"]
+
+[purity]
+"__init__.py" = "strict"
+"files.py" = { mode = "off", why = "the shell that runs the attachment plan against the filesystem: it resolves, stats, reads and measures what the pure plan in packing.py asks for and hands the answer back" }
+"packing.py" = "strict"

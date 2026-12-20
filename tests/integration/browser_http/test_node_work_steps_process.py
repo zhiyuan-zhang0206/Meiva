@@ -10,7 +10,7 @@ import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
+from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     get_when,
@@ -129,7 +129,7 @@ def _agy_fixture(config: dict[str, object], target: Path, *, record_delayed: boo
     home = target / "agy-home"
     home.mkdir()
     executable = home / "agy"
-    fixture = files("services.agent_runner.agent_host.invocation.provider.tests").joinpath(
+    fixture = files("meiva_meta_harness.agent_host.invocation.provider.tests").joinpath(
         "host_agy_cli.py"
     )
     _ = executable.write_text(f"#!{sys.executable}\n{fixture.read_text(encoding='utf-8')}")

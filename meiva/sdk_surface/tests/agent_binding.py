@@ -12,12 +12,12 @@ from typing import Protocol
 
 import pytest
 
-from base.agents.context import MeivaContext
-from base.agents.context.clients import ClientSet
-from base.agents.context.identity import AgentIdentity
 from base.clock import Clock
 from base.paths.home import resolve_meiva_home
 from meiva.sdk_surface import process_context
+from meiva.support.context import MeivaContext
+from meiva.support.context.clients import ClientSet
+from meiva.support.context.identity import AgentIdentity
 
 __all__ = ["BindAgent", "agent_binder", "bound_agent", "no_agent"]
 

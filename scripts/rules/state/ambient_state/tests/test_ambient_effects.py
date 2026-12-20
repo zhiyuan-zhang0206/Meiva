@@ -227,7 +227,7 @@ def test_a_thread_is_reported_by_function(tmp_path: pathlib.Path, call: str) -> 
         ("base/mod.py", True),
         ("schedules/daily.py", True),
         ("meiva_builtins/features/fleet/runtime.py", True),
-        ("base/tests/test_mod.py", False),
+        ("meiva_meta_harness/tests/base/test_mod.py", False),
         ("tests/components/base/test_mod.py", False),
         ("base/__main__.py", False),
         ("meiva_builtins/skills/web/scripts/fetch.py", False),
@@ -245,7 +245,7 @@ def test_the_rule_governs_the_packages_and_schedules_not_tests_or_skill_scripts(
 def test_an_out_of_scope_module_measures_nothing(tmp_path: pathlib.Path) -> None:
     source = "_REGISTRY = {}\n_CLIENT = make()\n"
 
-    assert _sites(tmp_path, source, rel="base/tests/test_mod.py") == {}
+    assert _sites(tmp_path, source, rel="meiva_meta_harness/tests/base/test_mod.py") == {}
     assert _sites(tmp_path, source, rel="meiva_builtins/skills/web/scripts/run.py") == {}
     assert _sites(tmp_path, source, rel="schedules/daily.py") == {
         "ambient-container:_REGISTRY": 1,

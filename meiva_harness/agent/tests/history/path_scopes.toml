@@ -1,0 +1,3 @@
+"meiva_harness.agent.tests.agent_tests" = [
+    "test_history_dump.py",
+]

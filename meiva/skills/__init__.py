@@ -28,7 +28,7 @@ from meiva.skills.skill_proxies import Namespace, SkillProxy, node_to_obj
 # Skills load as a **namespace tree mirroring folder structure**: every SKILL.md
 # is a leaf node, and the folders above it (under its mount point) are its
 # namespace path. Mount points, in order:
-#   - built-in skills, read straight from the code tree (`base.packages.skills.builtin_skill_dirs`:
+#   - built-in skills, read straight from the code tree (`meiva.support.packages.skills.builtin_skill_dirs`:
 #     `<repo>/meiva_builtins/skills/<group>/<name>/` and `<repo>/meiva_builtins/features/<f>/skills/`).
 #     Each built-in folder mounts at the tree root under its SKILL.md name; nothing is copied.
 #   - `$MEIVA_HOME/skills/` → tree root: user-added skills only. Every top-level directory loads;
@@ -67,7 +67,7 @@ from meiva.skills.skill_proxies import Namespace, SkillProxy, node_to_obj
 # why two directories that fold together are refused (`SkillNameCollision`).
 #
 # A dot-prefixed (hidden) top-level directory of `~/.meiva/skills/` never loads.
-# The scan is the shared, mtime-cached SkillIndex (doorplate ⑤) — see base/packages/skills/index.py.
+# The scan is the shared, mtime-cached SkillIndex (doorplate ⑤) — see meiva/support/packages/skills/index.py.
 # Frontmatter requires name + description; other files in a skill dir are read
 # by the agent via meiva.files.read.
 

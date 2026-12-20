@@ -69,7 +69,7 @@ if str(_REPO_ROOT) not in sys.path:
 # A pre-commit hook runs this file, so it enters a scratch home before its first application import
 # (`scripts/tests/test_hooks_scratch_home.py`); the imports that follow stand on the checkout root put
 # on `sys.path` above.
-from base.host.env.boot_actions import enter_scratch_home  # noqa: E402
+from meiva_meta_harness.host.env.boot_actions import enter_scratch_home  # noqa: E402
 
 if __name__ == "__main__":
     enter_scratch_home()

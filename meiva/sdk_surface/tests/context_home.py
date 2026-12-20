@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from base.agents.context import MeivaContext
 from meiva.sdk_surface import process_context
+from meiva.support.context import MeivaContext
 
 __all__ = ["context_over_unit_home"]
 

@@ -1,2 +1,0 @@
-[uses]
-"test_service_entries_httpx_import.py" = ["child_httpx_probe.py"]

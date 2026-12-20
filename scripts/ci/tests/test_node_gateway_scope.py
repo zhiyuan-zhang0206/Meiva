@@ -11,8 +11,8 @@ from scripts.ci import node_gateway_scope
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _WORKFLOW = yaml.safe_load((_REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text())
 _NODE_TEST = "tests/integration/browser_http/test_node_gateway_process.py"
-_PACKAGE_NODE_TEST = "services/agent_runner/browser_http/tests/test_node_session.py"
-_OTHER_TEST = "base/lm/tests/test_catalog.py"
+_PACKAGE_NODE_TEST = "meiva_meta_harness/browser_http/tests/test_node_session.py"
+_OTHER_TEST = "meiva_harness/lm/tests/test_catalog.py"
 
 
 def _runs(**overrides: Any) -> bool:
@@ -36,7 +36,7 @@ def test_the_tests_the_job_runs_are_recognized(path: str) -> None:
         _OTHER_TEST,
         "tests/integration/browser_http/node_fixture.py",
         "tests/integration/browser_http/test_consolidated_agent_host_process.py",
-        "services/agent_runner/browser_http/tests/test_web_proxy.py",
+        "meiva_meta_harness/browser_http/tests/test_web_proxy.py",
     ],
 )
 def test_other_tests_are_not_the_jobs(path: str) -> None:

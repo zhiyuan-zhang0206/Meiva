@@ -84,9 +84,7 @@ def unit_of(module: str) -> str | None:
     parts = module.split(".")
     if parts[0] not in CODE_TOPS:
         return None
-    if parts[0] == "services" and len(parts) > 1:
-        return service_units.unit_of(parts)
-    return parts[0]
+    return service_units.unit_of(parts)
 
 
 # --------------------------------------------------------------------------- module index

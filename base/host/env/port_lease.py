@@ -11,14 +11,14 @@
 #
 # - The band (`BAND_FIRST`..`BAND_LAST`) sits above every `FIXED_PORTS` entry and
 #   below every platform's ephemeral range, so `bind(("127.0.0.1", 0))` — the idiom
-#   the rest of the repository uses, `base.cluster.dataplane.pg_tools.free_port`
+#   the rest of the repository uses, `meiva_meta_harness.cluster.dataplane.pg_tools.free_port`
 #   included — can never be handed a leased number. The two populations are
 #   disjoint, so the throwaway data-plane allocator needs no knowledge of this
 #   module, and neither does a test helper this module did not replace.
 # - Allocation — probe, registry read, publish — happens under one host-wide
 #   `flock`, so two workers cannot pick the same number out of the same gap.
 # - Liveness is a `flock` the holder keeps open for its whole life, the oracle
-#   `base.cluster.dataplane.pg_tools` uses for throwaway instances: the kernel drops
+#   `meiva_meta_harness.cluster.dataplane.pg_tools` uses for throwaway instances: the kernel drops
 #   it however the holder dies, so a dead holder's numbers are reusable with no pid
 #   bookkeeping — and no pid recycled onto an unrelated process can keep an
 #   abandoned lease alive.
@@ -29,7 +29,7 @@
 # The boundary of the promise, stated once so nobody expects more:
 #
 # - **One OS user.** The registry directory carries the uid (a user's own directory,
-#   the same choice `base.cluster.dataplane.pg_tools` makes for throwaway data): two
+#   the same choice `meiva_meta_harness.cluster.dataplane.pg_tools` makes for throwaway data): two
 #   users on one host have two registries, and could not stop each other's servers
 #   anyway.
 # - **One container.** `/dev/shm` is per container, so two containers have two
@@ -43,8 +43,8 @@
 # which is the class a test session can control.
 #
 # No product path calls this module. It lives in `base` because `base` is the lowest
-# layer every test tree (`tests/`, `cli/*/tests`, `gateway/tests`, `base/*/tests`)
-# may import, and `base.host.env` already owns the host's port vocabulary
+# layer every test tree (`tests/`, `meiva_meta_harness/cli/*/tests`, `gateway/tests`, `base/*/tests`)
+# may import, and `meiva_meta_harness.host.env` already owns the host's port vocabulary
 # (`port_table`).
 
 from __future__ import annotations
@@ -69,7 +69,7 @@ def _is_object_dict(value: object) -> TypeGuard[dict[str, object]]:
 
 # meiva:note
 # The band. 21000 is the documented start of the private range (`port_table` and
-# `base/cluster/tests/test_fixed_ports.py::_PRIVATE_TEST_PORTS_START`), above every
+# `meiva_meta_harness/cluster/tests/test_fixed_ports.py::_PRIVATE_TEST_PORTS_START`), above every
 # `FIXED_PORTS` entry (max 19531). 32767 is one below the lowest ephemeral range of
 # any supported platform: Linux starts at 32768 by default
 # (`net.ipv4.ip_local_port_range`) and macOS at 49152.
@@ -130,7 +130,7 @@ def live_holders() -> dict[int, list[int]]:
 # compute the same path, and TMPDIR is per process (an agent shell, a daemon started by root and a test runner
 # each carry their own): a registry that followed it would let two processes keep two
 # registries and each believe it owns the band, which is the failure this module exists to
-# end. `base/sessions/pty/paths.py` picks the fixed `/tmp` for its socket fallback for the
+# end. `meiva/support/sessions/pty/paths.py` picks the fixed `/tmp` for its socket fallback for the
 # same reason, and `base/host/env/agent_env.py` records the same three keys as per-child
 # values rather than this process's answer.
 HOST_TEMP_ROOT = Path("/tmp")  # noqa: S108

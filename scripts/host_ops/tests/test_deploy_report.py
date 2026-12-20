@@ -6,14 +6,14 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter
 
-from scripts.host_ops.host_deploy import cli
-from scripts.host_ops.host_deploy.deploy_report import (
+from meiva_meta_harness.deploy_tools import cli
+from meiva_meta_harness.deploy_tools.deploy_report import (
     inspect_release,
     render_fleet_timings,
     render_stage_table,
 )
-from scripts.host_ops.host_deploy.fleet_config import FleetRolloutResult, HostRolloutResult
-from services.agent_runner.host_deploy import HostLayout, merge_into_status
+from meiva_meta_harness.deploy_tools.fleet_config import FleetRolloutResult, HostRolloutResult
+from meiva_meta_harness.host_deploy import HostLayout, merge_into_status
 
 _STAGES: list[dict[str, object]] = [
     {

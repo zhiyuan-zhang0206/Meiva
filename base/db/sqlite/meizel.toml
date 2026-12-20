@@ -1,6 +1,5 @@
-exports = ["schema.py", "schemas", "write.py"]
+exports = ["schema.py", "write.py"]
 
 [uses]
 "schema.py" = ["write.py"]
-"schemas" = ["schema.py"]
-"tests" = ["schema.py", "schemas", "write.py"]
+"tests" = ["schema.py", "write.py"]

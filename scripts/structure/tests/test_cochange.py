@@ -97,7 +97,7 @@ def _run_capture(root: pathlib.Path | None, *extra: str) -> tuple[int, str]:
         ("scripts/structure/baseline/agent/graph.json", False),
         ("ui/web/openapi.json", False),  # generated
         ("ui/web/src/lib/api-generated.ts", False),  # generated glob
-        ("base/db/sqlite/schemas/agent.py", True),
+        ("meiva_meta_harness/storage/schemas/agent.py", True),
         ("ui/web/src/lib/transport/api.ts", True),
         ("migrations/20260101T000000_x.sql", True),
         ("scripts/provision/install-cli-tools.sh", True),

@@ -10,9 +10,13 @@ import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
-from base.cluster.authority.peer_contract.trust import canonical_json
-from base.db.sqlite.schemas.agent import AGENT_DB
+from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
+    AGENT,
+    CLUSTER,
+    OTHER_AGENT,
+)
+from meiva_meta_harness.cluster.authority.peer_contract.trust import canonical_json
+from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     CLUSTER_TOKEN,
     GATEWAY_TOKEN,

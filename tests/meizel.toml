@@ -1,4 +1,4 @@
-exports = ["asyncio_stall_probe.py", "components", "fixtures", "path_scoped", "scripts"]
+exports = ["asyncio_stall_probe.py", "components", "fixtures", "integration", "path_scoped", "scripts"]
 
 [uses]
 "ci" = ["fixtures", "path_scoped"]

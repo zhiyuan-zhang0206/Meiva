@@ -145,7 +145,7 @@ def applied_entries() -> frozenset[str]:
     """The disable entries applied to the installed SDK surface (empty when none is installed).
 
     The runtime answer beside the agent's configured list
-    (`agent/graph/prompt/capabilities.py`): entries recorded on the installation,
+    (`meiva_harness/agent/graph/prompt/capabilities.py`): entries recorded on the installation,
     including removals applied at runtime without touching settings."""
     current = installed()
     return frozenset() if current is None else current.disabled

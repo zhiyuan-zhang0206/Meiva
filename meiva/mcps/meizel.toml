@@ -1,34 +1,32 @@
-exports = ["config.py", "daemon_entry.py", "tests"]
+exports = ["browser.py", "browser_port.py", "clients.py", "computer.py", "config.py", "guards.py", "oauth.py", "plan.py", "policy.py", "startup.py", "tests", "wire.py"]
 
 [uses]
-"__init__.py" = ["_browser.py", "_clients.py", "_computer.py", "_tools.py", "config.py"]
-"_browser.py" = ["_browser_port.py", "config.py"]
-"_clients.py" = ["_remote.py", "config.py"]
-"_computer.py" = ["config.py"]
-"_daemon.py" = ["_browser.py", "_browser_port.py", "_computer.py", "_guards.py", "_oauth.py", "_plan.py", "_policy.py", "_startup.py", "_wire.py", "config.py"]
-"_guards.py" = ["_startup.py"]
+"__init__.py" = ["clients.py", "_tools.py", "browser.py", "computer.py", "config.py"]
+"clients.py" = ["_remote.py", "config.py"]
 "_remote.py" = ["config.py"]
 "_tools.py" = ["config.py"]
-"daemon_entry.py" = ["_browser_port.py", "_daemon.py"]
-"tests" = ["__init__.py", "_browser.py", "_clients.py", "_computer.py", "_daemon.py", "_guards.py", "_oauth.py", "_plan.py", "_policy.py", "_remote.py", "_startup.py", "_tools.py", "_wire.py", "config.py", "daemon_entry.py"]
+"browser.py" = ["browser_port.py", "config.py"]
+"computer.py" = ["config.py"]
+"guards.py" = ["startup.py"]
+"tests" = ["__init__.py", "_remote.py", "_tools.py", "browser.py", "clients.py", "computer.py", "config.py", "oauth.py"]
 
 [dynamic-attrs]
 "__init__.py" = "meiva.mcps.<server> returns a proxy for a configured MCP server; the server names come from the user's MCP configuration"
 "_tools.py" = "ServerProxy exposes <server>.<tool> for the tools the MCP server itself lists; the tool names are the server's"
 
 [purity]
-"_plan.py" = "strict"
-"_policy.py" = "strict"
-"_startup.py" = "strict"
-"_wire.py" = "strict"
+"plan.py" = "strict"
+"policy.py" = "strict"
+"startup.py" = "strict"
+"wire.py" = "strict"
 
 [roots]
 "__init__.py" = { kinds = ["clock", "environ"], why = "CodeAct turns without a bound PG process context resolve MEIVA_CHROME_MCP_SOCKET / MEIVA_COMPUTER_MCP_SOCKET / MEIVA_HOST_SDK_SOCKET directly from the process environment and stamp DiskCache TTL with wall-clock time" }
-"_daemon.py" = { kinds = ["environ", "home", "pid", "platform", "argv"], why = "daemon_config_from_process() is the MCP daemon process entry point composition root, reading the booted environment (boot_process_environment), the Meiva home and process PID once at startup; builds the host of this process with Host.system(), handing it the process environment; it also reads its command line (argv) once, as the process entry" }
-[debt.third-party-patch]
-"_oauth.py#assignment mcp.client.auth.oauth2.OAuthContext.prepare_token_auth" = { count = 1, owner = "#6018", until = "waits for mcp's OAuthContext.prepare_token_auth to drop the form body's client_id under client_secret_basic (RFC 6749 section 2.3.1): the method strips only client_secret, OAuthClientProvider builds its own OAuthContext and takes no context factory, so no parameter reaches it - Notion's token endpoint rejects the duplicate body field with HTTP 400. Falsified the day that method stops sending it, or the provider accepts a context." }
-"_oauth.py#assignment mcp.client.auth.oauth2.validate_metadata_issuer" = { count = 1, owner = "#6018", until = "waits for mcp's issuer comparison to tolerate a root issuer's trailing slash on the protected-resource path: the flow calls the module-level validate_metadata_issuer it binds at import, and the SDK's own issuers_match tolerance runs only when context.auth_server_url is None, which Google's advertised authorization_servers makes false - Google advertises https://accounts.google.com and its metadata declares https://accounts.google.com/. Falsified the day the strict compare is reached with tolerance on that path, or the provider accepts a validator." }
-"_oauth.py#assignment mcp.client.auth.utils.validate_metadata_issuer" = { count = 1, owner = "#6018", until = "waits for mcp to compare issuers through a seam a caller can replace: the same seam as the oauth2 entry -- mcp.client.auth.oauth2 binds this function by name at import, so replacing it in the defining module alone leaves the flow's copy strict, and both assignments go together the day either seam disappears" }
 
 [debt.ambient-read]
-"_oauth.py#environ webbrowser.open" = { count = 1, owner = "#5816", until = "waits for `_open_browser` to take the function that opens a page from its caller: it lets `webbrowser` choose the browser from the process environment" }
+"oauth.py#environ webbrowser.open" = { count = 1, owner = "meiva/mcps", until = "waits for `_open_browser` to take the function that opens a page from its caller: it lets `webbrowser` choose the browser from the process environment" }
+
+[debt.third-party-patch]
+"oauth.py#assignment mcp.client.auth.oauth2.OAuthContext.prepare_token_auth" = { count = 1, owner = "meiva/mcps", until = "waits for mcp's OAuthContext.prepare_token_auth to drop the form body's client_id under client_secret_basic (RFC 6749 section 2.3.1): the method strips only client_secret, OAuthClientProvider builds its own OAuthContext and takes no context factory, so no parameter reaches it - Notion's token endpoint rejects the duplicate body field with HTTP 400. Falsified the day that method stops sending it, or the provider accepts a context." }
+"oauth.py#assignment mcp.client.auth.oauth2.validate_metadata_issuer" = { count = 1, owner = "meiva/mcps", until = "waits for mcp's issuer comparison to tolerate a root issuer's trailing slash on the protected-resource path: the flow calls the module-level validate_metadata_issuer it binds at import, and the SDK's own issuers_match tolerance runs only when context.auth_server_url is None, which Google's advertised authorization_servers makes false - Google advertises https://accounts.google.com and its metadata declares https://accounts.google.com/. Falsified the day the strict compare is reached with tolerance on that path, or the provider accepts a validator." }
+"oauth.py#assignment mcp.client.auth.utils.validate_metadata_issuer" = { count = 1, owner = "meiva/mcps", until = "waits for mcp to compare issuers through a seam a caller can replace: the same seam as the oauth2 entry -- mcp.client.auth.oauth2 binds this function by name at import, so replacing it in the defining module alone leaves the flow's copy strict, and both assignments go together the day either seam disappears" }

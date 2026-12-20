@@ -7,7 +7,9 @@ from scripts.structure.tests.patch_repo import make_repo, write
 
 
 def test_an_unchanged_file_is_not_read_again_and_a_changed_one_is(tmp_path: Path) -> None:
-    root = make_repo(tmp_path, {"cli/commands/run.py": "from base.net import retry\n"})
+    root = make_repo(
+        tmp_path, {"meiva_meta_harness/cli/commands/run.py": "from base.net import retry\n"}
+    )
     tops = ("base", "meiva", "cli")
     reads: list[str] = []
 
@@ -22,14 +24,18 @@ def test_an_unchanged_file_is_not_read_again_and_a_changed_one_is(tmp_path: Path
     assert cache.production_imports(root, tops, read_source=counting) == cold
     assert reads == []
 
-    write(root, "cli/commands/run.py", "from base.db import pool\n")
+    write(root, "meiva_meta_harness/cli/commands/run.py", "from base.db import pool\n")
     assert (
-        cache.production_imports(root, tops, read_source=counting)["cli/commands/run.py"]
+        cache.production_imports(root, tops, read_source=counting)[
+            "meiva_meta_harness/cli/commands/run.py"
+        ]
         == "from base.db import pool"
     )
-    assert reads == ["cli/commands/run.py"]
+    assert reads == ["meiva_meta_harness/cli/commands/run.py"]
 
     reads.clear()
-    (root / "cli/commands/_util.py").unlink()
-    assert "cli/commands/_util.py" not in cache.production_imports(root, tops, read_source=counting)
+    (root / "meiva_meta_harness/cli/commands/_util.py").unlink()
+    assert "meiva_meta_harness/cli/commands/_util.py" not in cache.production_imports(
+        root, tops, read_source=counting
+    )
     assert reads == []

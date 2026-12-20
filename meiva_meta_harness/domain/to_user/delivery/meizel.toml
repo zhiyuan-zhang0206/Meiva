@@ -1,0 +1,10 @@
+exports = ["inline.py", "preview.py", "read_state.py", "sqlite_store.py", "timeline_row.py"]
+
+[uses]
+"sqlite_store.py" = ["timeline_row.py"]
+"tests" = ["sqlite_store.py", "timeline_row.py"]
+
+[purity]
+"__init__.py" = "strict"
+"inline.py" = "strict"
+"preview.py" = "strict"

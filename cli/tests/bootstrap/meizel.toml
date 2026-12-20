@@ -1,8 +1,0 @@
-exports = [
-    "child_main_dispatch.py",
-]
-
-
-[uses]
-"test_logging_entry.py" = ["_logging_entry_child.py"]
-"test_python_install.py" = ["_python_install_fixture.py"]

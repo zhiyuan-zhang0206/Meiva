@@ -25,7 +25,7 @@ from base.host.resource.reading import ResourceSample
 
 # meiva:note
 # Why a host's status snapshot reads `paused` — the first true clause of the
-# paused verdict, in the verdict's own order (ops/cluster_status/__init__.py::_paused_reason):
+# paused verdict, in the verdict's own order (meiva_meta_harness/ops/cluster_status/__init__.py::_paused_reason):
 #   no_state — the database snapshot read failed
 #   startup  — the serving gate has not reached `serving` (a start is in flight, a stop
 #              has begun, or a failed start parked it)
@@ -106,7 +106,7 @@ class MachineStatus(BaseModel):
     paused: bool | None  # None = unknown (probe failed)
     # meiva:note
     # Which clause of the host's paused verdict fired, when known (no_state /
-    # startup — see ops/cluster_status/__init__.py::_paused_reason). None = not paused, or the row
+    # startup — see meiva_meta_harness/ops/cluster_status/__init__.py::_paused_reason). None = not paused, or the row
     # carries no verdict to decompose (probe failed / abnormal-state row).
     paused_reason: PausedReason | None = None
     description: str | None = None  # free-text machine metadata; NULL when unset
@@ -151,7 +151,7 @@ class MachineStatus(BaseModel):
     # Sessions grouped by agent for hierarchical display.
     agent_groups: list[dict[str, object]] = []
     # meiva:note
-    # This machine's LIVE CPU / memory / disk reading (base.host.resource.sample) — one sample, not
+    # This machine's LIVE CPU / memory / disk reading (meiva_meta_harness.host.resource.sample) — one sample, not
     # a series: the history lives in Prometheus (an earlier issue) and this is the degraded answer for a
     # deployment without the LGTM backend. None when psutil could not read the machine.
     resource: ResourceSample | None = None

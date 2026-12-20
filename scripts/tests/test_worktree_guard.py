@@ -1,4 +1,4 @@
-"""Tests for base/toolchain/git/worktree_guard.py — the `git worktree remove` guard."""
+"""Tests for meiva_meta_harness/toolchain/git/worktree_guard.py — the `git worktree remove` guard."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ import sys
 import time
 from pathlib import Path
 
-from base.host.tests.short_tmp import short_tmp as short_tmp
-from base.sessions.pty.paths import service_socket_path
-from base.sessions.pty.tests.pty_service import FakePtyService
+from meiva.support.sessions.pty.paths import service_socket_path
+from meiva_meta_harness.host.tests.short_tmp import short_tmp as short_tmp
+from meiva_meta_harness.pty_sessions.tests.pty_service import FakePtyService
 
 
 def _run_guard(target: Path) -> subprocess.CompletedProcess[str]:

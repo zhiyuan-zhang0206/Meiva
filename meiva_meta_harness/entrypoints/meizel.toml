@@ -1,0 +1,12 @@
+exports = ["mcp_server.py", "mcp_server_entry.py", "node_entry.py", "web_entry.py"]
+
+[roots]
+"node_entry.py" = { kinds = ["argv", "environ"], why = "launchd entry resolves the selected release and passes its environment and argv to the Host process" }
+"web_entry.py" = { kinds = ["argv", "environ"], why = "launchd web entrypoint parses its CLI arguments (including the required --home), resolves web/current symlink inside the host home, passes the plist recipe environment with the release marker launch fact, and execs node cleanly" }
+"mcp_daemon.py" = { kinds = ["clock", "environ", "home", "platform"], why = "MCP daemon process entry composes Chrome routing with its launch environment, home and clock." }
+"mcp_server.py" = { kinds = ["environ", "home", "pid", "platform", "argv"], why = "daemon_config_from_process() is the MCP daemon process entry point composition root, reading the booted environment (boot_process_environment), the Meiva home and process PID once at startup; builds the host of this process with Host.system(), handing it the process environment; it also reads its command line (argv) once, as the process entry" }
+
+[uses]
+"mcp_daemon.py" = ["mcp_server_entry.py"]
+"mcp_server_entry.py" = ["mcp_server.py"]
+"tests" = ["mcp_server.py", "mcp_server_entry.py"]

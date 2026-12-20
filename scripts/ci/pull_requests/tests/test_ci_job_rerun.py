@@ -21,7 +21,7 @@ from collections.abc import Sequence
 import pytest
 
 from base.host.system.hostport import Host
-from base.host.system.tests.fake_commands import fake_host
+from meiva_meta_harness.host.system.tests.fake_commands import fake_host
 from scripts.ci.pull_requests import job_rerun as rerun
 
 

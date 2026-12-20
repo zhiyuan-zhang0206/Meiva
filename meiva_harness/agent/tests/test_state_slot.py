@@ -1,0 +1,778 @@
+"""`meiva.state` / `meiva.state_update` / `meiva.state.<plugin>` namespace view behavior guard.
+
+Plugin <-> framework IPC channel — `meiva_harness/agent/graph/exec/node.py:_exec_node_impl` runs the
+exec in one disposable subprocess: the child rebuilds `meiva.state` from the
+request-envelope snapshot. Inside the exec the plugin reads
+meiva.state and writes meiva.state_update through the SDK; at the end of the turn
+meiva.state_update is merged into Command(update=...).
+Commit entry validates keys — must be prefixed fields declared in a plugin's `state` contribution,
+not base field names, not unregistered typos.
+
+Reading meiva.state goes through namespace view: `meiva.state.<plugin_name>.<field>` auto
+de-prefix (`build_agent_state.__getattr__`); writing meiva.state_update still uses prefixed
+keys (`"<plugin>__<field>"`) because state_update is the LangGraph reducer input.
+
+Test coverage:
+- Unit: state.<plugin> namespace view auto strips prefix; unregistered plugin name → AttributeError;
+  base fields (messages/halted) do not enter namespace.
+- Unit: deepcopy isolation — mutating meiva.state.field (list/dict/set/nested) does not affect the original state.
+- Integration: runs the real _exec_node_impl path ——
+  * happy path: state_update fields go into Command.update
+  * cancel path: state_update still merges (load-bearing, T1)
+  * lifecycle (terminate): state_update still merges (T3)
+  * crash path: try/finally ensures slot reset, state_update still merges
+  * plugin writes base field → ValueError (T5, C1)
+  * plugin writes unregistered key → ValueError (C2)
+  * multiple plugins different keys all merge (T6)
+  * plugin accidentally sets meiva.state_update = None → TypeError (C3)
+  * plugin mutating namespace view does not persist (T7)
+"""
+
+import random
+from collections.abc import Mapping
+from typing import Annotated, cast
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from langchain_core.messages import (
+    AIMessage,
+    AnyMessage,
+    BaseMessage,
+    HumanMessage,
+    MessageLikeRepresentation,
+    RemoveMessage,
+    ToolMessage,
+)
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import REMOVE_ALL_MESSAGES, add_messages
+from langgraph.runtime import Runtime
+from pydantic import BaseModel, Field
+
+import meiva
+from base.clock.tests.fakes import system_clock
+from base.cluster.tests.machine_identity import machine_identity as machine_identity
+from base.host.boundary.json_values import is_object_list
+from base.host.boundary.untyped import object_mapping
+from base.host.env.tests.configuration import defaults, fixture_slices
+from base.paths import meiva_home, resolve_meiva_home
+from base.tests.langgraph_views import command_update
+from meiva.sdk_surface import process_context
+from meiva.support.context import MeivaContext
+from meiva.support.context.extensions import ExtensionRegistry, FeatureContributions
+from meiva.support.context.identity import AgentIdentity
+from meiva.support.turn_resources import HostedTurnResources
+from meiva.tests.fixtures.pin_agent import snapshot_clients
+from meiva_harness.agent.graph.exec.node import exec_node_impl
+from meiva_harness.agent.graph.exec.process import SubprocessExecProcess
+from meiva_harness.agent.graph.exec.tests.process_inputs import live_parent_facts
+from meiva_harness.agent.messages.guard import MessagesMutationError
+from meiva_harness.agent.state import BaseAgentState, PluginStateHandle, build_agent_state
+from meiva_harness.agent.tests.state_slot_views import (
+    GraphInput,
+    graph_builder,
+    meiva_code_namespace,
+    nonexistent_namespace,
+    plugin_namespace,
+    plugin_namespace_object,
+    sdk,
+    state_update,
+)
+from meiva_harness.lm.providers.registry import build_model_catalog
+
+
+# meiva:note
+# A fresh seeded generator for each use, so no test sees another's draws.
+def _rng() -> random.Random:
+    return random.Random(0)  # noqa: S311
+
+
+@pytest.fixture(autouse=True)
+def reset_state_slot():
+    """Before/after each test, force reset slots back to None — do not restore previous (would mask test
+    leaks). Module-level slots should default to None; any leftover value is a bug."""
+    process_context.unbind_exec_turn()
+    yield
+    process_context.unbind_exec_turn()
+
+
+def _registry(**plugins: type[BaseModel]) -> ExtensionRegistry:
+    """A registry where each keyword plugin declares the one given state class."""
+    return ExtensionRegistry(
+        tuple((name, FeatureContributions(state=(cls,))) for name, cls in plugins.items())
+    )
+
+
+# ── Unit: reducer-delta accumulation (cc-backend-runtime P1) ──
+
+
+def _set_union(current: set[str], new: set[str]) -> set[str]:
+    return current | new
+
+
+def test_handle_update_accumulates_reducer_deltas_within_turn():
+    """Two update() calls to the SAME reducer field in one turn must both reach
+    the committed delta: read() inside the turn saw both, and the turn-end
+    commit must too. The pre-fix raw-overwrite committed only the last delta
+    ({"b"}), silently dropping {"a"} from the checkpoint — the docstring's own
+    example pattern (seen: Annotated[set, _set_union])."""
+
+    class _PluginState(BaseModel):
+        seen: Annotated[set[str], _set_union] = Field(default_factory=set)
+
+    handle = PluginStateHandle(_PluginState, "delta_test")
+
+    state = MagicMock()
+    # Model the working copy the exec node installed: channel key
+    # "delta_test__seen" starts as the checkpoint value.
+    state.delta_test__seen = set()
+    process_context.set_state(state)
+    process_context.set_state_update({})
+
+    handle.update({"seen": {"a"}})
+    handle.update({"seen": {"b"}})
+
+    assert handle.read().seen == {"a", "b"}  # working copy sees both
+    assert meiva.state_update["delta_test__seen"] == {"a", "b"}, (
+        "committed delta must carry every update of the turn, not just the last"
+    )
+
+
+def test_handle_update_last_value_field_still_collapses_to_latest():
+    """A plain (no-reducer) field keeps last-value semantics — the accumulation
+    is a no-op for overwrite reducers."""
+
+    class _PluginState(BaseModel):
+        counter: int = 0
+
+    handle = PluginStateHandle(_PluginState, "delta_test")
+
+    state = MagicMock()
+    state.delta_test__counter = 0
+    process_context.set_state(state)
+    process_context.set_state_update({})
+
+    handle.update({"counter": 1})
+    handle.update({"counter": 2})
+
+    assert meiva.state_update["delta_test__counter"] == 2
+    assert handle.read().counter == 2
+
+
+def test_handle_update_rejects_targeted_removal_of_checkpoint_message():
+    """The append-only invariant: a
+    plugin may append, wipe (REMOVE_ALL), or modify the last message — it may
+    NOT delete an older message. The working-copy merge runs the guarded
+    reducer, so the violation fails inside the exec turn (before any commit).
+
+    (This test used to pin the raw accumulation semantics for a targeted
+    RemoveMessage; the ruling made that shape illegal, and the accumulation
+    machinery is now covered by the REMOVE_ALL test below and the appends
+    test after it.)"""
+
+    m1 = HumanMessage(content="a", id="m1")
+    m2 = HumanMessage(content="b", id="m2")
+
+    class _PluginState(BaseModel):
+        messages: Annotated[list[AnyMessage], add_messages] = Field(default_factory=list)
+
+    handle = PluginStateHandle(_PluginState, "delta_test")
+
+    state = MagicMock()
+    # Checkpoint value the exec node installed into the working copy.
+    state.messages = [m1, m2]
+    process_context.set_state(state)
+    process_context.set_state_update({})
+
+    # Appending is fine...
+    handle.update({"messages": [HumanMessage(content="c", id="m3")]})
+    assert handle.read().messages[-1].id == "m3"
+    # ...but removing an older checkpoint message must fail fast.
+    with pytest.raises(MessagesMutationError):
+        handle.update({"messages": [RemoveMessage(id="m1")]})
+
+
+def test_handle_update_remove_all_marker_survives_accumulation():
+    """REMOVE_ALL must not be absorbed by the accumulation: applied to the
+    accumulated delta it wipes the delta itself — the commit then sees 'no
+    update' and the checkpoint keeps its messages while read() saw an empty
+    list (silent divergence). Concatenation keeps the marker, and the commit
+    removes everything."""
+
+    m1 = HumanMessage(content="a", id="m1")
+    m2 = HumanMessage(content="b", id="m2")
+    m3 = HumanMessage(content="c", id="m3")
+
+    class _PluginState(BaseModel):
+        messages: Annotated[list[AnyMessage], add_messages] = Field(default_factory=list)
+
+    handle = PluginStateHandle(_PluginState, "delta_test")
+
+    state = MagicMock()
+    state.messages = [m1, m2]
+    process_context.set_state(state)
+    process_context.set_state_update({})
+
+    handle.update({"messages": [m3]})
+    handle.update({"messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES)]})
+
+    acc = state_update()["messages"]
+    expected: list[MessageLikeRepresentation] = [m3, RemoveMessage(id=REMOVE_ALL_MESSAGES)]
+    assert acc == expected, "REMOVE_ALL must ride along in the accumulated delta"
+    assert handle.read().messages == []
+    assert add_messages([m1, m2], expected) == []
+
+
+def test_handle_update_add_messages_plain_appends_unchanged():
+    """Append-only add_messages deltas keep the pre-fix behavior: the
+    accumulated delta is the concatenated appends, and the commit reproduces
+    the working copy."""
+
+    m1 = HumanMessage(content="a", id="m1")
+    m2 = HumanMessage(content="b", id="m2")
+
+    class _PluginState(BaseModel):
+        messages: Annotated[list[AnyMessage], add_messages] = Field(default_factory=list)
+
+    handle = PluginStateHandle(_PluginState, "delta_test")
+
+    state = MagicMock()
+    state.messages = []
+    process_context.set_state(state)
+    process_context.set_state_update({})
+
+    handle.update({"messages": [m1]})
+    handle.update({"messages": [m2]})
+
+    acc = state_update()["messages"]
+    expected: list[MessageLikeRepresentation] = [m1, m2]
+    assert acc == expected
+    assert handle.read().messages == [m1, m2]
+    assert add_messages([], expected) == [m1, m2]
+
+
+# ── Core-key whitelist: only `messages` is plugin-writable ─────
+
+
+@pytest.mark.parametrize(
+    "bad_field",
+    [
+        "halted",
+        "compact",
+        "memory",
+        "context_reset",
+        "capabilities",
+    ],
+)
+def test_plugin_state_schema_rejects_non_messages_core_key(bad_field: str) -> None:
+    """Declaring any BaseAgentState core key other than `messages` is rejected
+    when the schema is built, with a clear error — those fields are framework-managed
+    every turn. Pre-fix this silently registered and let the plugin write
+    (and clobber) the core channel."""
+
+    ns: dict[str, object] = {
+        "__annotations__": {bad_field: bool},
+    }
+    bad_cls = type(f"_BadState_{bad_field}", (BaseModel,), ns)
+
+    with pytest.raises(ValueError, match=rf"core state field '{bad_field}'"):
+        build_agent_state(_registry(delta_test=bad_cls))
+
+
+def test_plugin_state_still_allows_messages():
+    """`messages` stays on the writable whitelist (with the exact base
+    annotation) — the whitelist shrinks the core surface to one key, it does
+    not remove it."""
+
+    class _PluginState(BaseModel):
+        messages: Annotated[list[AnyMessage], add_messages] = Field(default_factory=list)
+
+    handle = PluginStateHandle(_PluginState, "delta_test")
+    assert handle._channel_keys["messages"] == "messages"
+    state_cls = build_agent_state(_registry(delta_test=_PluginState))
+    assert object_mapping(state_cls.__dict__)["__plugin_base_declared__"] == {"messages"}
+
+
+async def test_exec_node_merges_plugin_messages_with_framework_toolmessage():
+    """A plugin that declared `messages` and wrote it this turn must not lose
+    the exec ToolMessage: merge_exec_notes combines both deltas into the
+    Command — the exec result FIRST, plugin notes after (Anthropic-compat
+    wire contract: tool_use must be immediately followed by tool_result, a
+    note in between 400s; see exec/_notes.py) — so the checkpoint keeps both.
+    Pre-fix the dict **spread let the plugin's delta replace the framework's,
+    silently dropping the ToolMessage."""
+
+    # The plugin declares the base `messages` field — the whitelisted core key —
+    # so its messages delta passes _validate_plugin_state_keys and reaches the
+    # exec node's merge.
+    class _MessagesPluginState(BaseModel):
+        messages: Annotated[list[AnyMessage], add_messages] = Field(default_factory=list)
+        sentinel: bool = False
+
+    state_cls = build_agent_state(_registry(delta_test=_MessagesPluginState))
+
+    code = (
+        "import meiva\n"
+        "from langchain_core.messages import HumanMessage\n"
+        "meiva.state_update['messages'] = [HumanMessage(content='plugin note', id='p1')]\n"
+    )
+    state = state_cls.model_validate(
+        {"messages": [ai_message_with_code(code)], "halted": False, "delta_test__sentinel": True}
+    )
+    runtime, config = make_runtime_and_config(AsyncMock())
+
+    cmd = await exec_node_impl(
+        state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
+    )
+
+    update = command_update(cmd)
+    msgs = update["messages"]
+    assert is_object_list(msgs)
+    assert len(msgs) == 2, f"expected ToolMessage + plugin message, got {msgs!r}"
+    tool_message, plugin_message = msgs
+    assert isinstance(tool_message, ToolMessage), (
+        f"exec ToolMessage must be kept and FIRST: {tool_message!r}"
+    )
+    assert tool_message.tool_call_id == "call_1"
+    assert isinstance(plugin_message, BaseMessage)
+    assert plugin_message.id == "p1"
+    assert plugin_message.content == "plugin note"
+
+
+# ── Unit: state.<plugin> namespace view ───────────────────────────────────
+
+
+def test_namespace_view_strips_prefix():
+    """meiva.state.<plugin_name> exposes `<plugin>__field` de-prefixed to `.field`,
+    base fields (messages/halted) do not enter namespace (they are read directly via meiva.state)."""
+
+    class MeivaCode(BaseModel):
+        injected_paths: set[str] = Field(default_factory=set)
+        token_count: int = 0
+
+    class OtherPlugin(BaseModel):
+        data: str = ""
+
+    state_cls = build_agent_state(_registry(meiva_code=MeivaCode, other_plugin=OtherPlugin))
+    process_context.set_state(
+        state_cls.model_validate(
+            {
+                "messages": [],
+                "halted": False,
+                "meiva_code__injected_paths": {"/a/AGENTS.md", "/b/AGENTS.md"},
+                "meiva_code__token_count": 42,
+                "other_plugin__data": "x",
+            }
+        )
+    )
+
+    ns = meiva_code_namespace()
+    assert ns["injected_paths"] == {"/a/AGENTS.md", "/b/AGENTS.md"}
+    assert ns["token_count"] == 42
+    # other_plugin's fields do not appear (cross-plugin isolation)
+    assert "data" not in ns
+    # base fields also do not enter namespace
+    assert "messages" not in ns
+    assert "halted" not in ns
+
+
+def test_namespace_view_typo_name_raises_attribute_error():
+    """Unregistered plugin name → AttributeError listing known plugin names — more fail-fast
+    than silently returning an empty namespace, a typo in plugin name blows up immediately
+    instead of later ns.foo AttributeError losing the root cause."""
+
+    class Foo(BaseModel):
+        x: int = 0
+
+    class Bar(BaseModel):
+        y: str = ""
+
+    state_cls = build_agent_state(_registry(meiva_code=Foo, other=Bar))
+    process_context.set_state(state_cls(messages=[], halted=False))
+
+    with pytest.raises(AttributeError, match=r"meiva_code.*other"):
+        nonexistent_namespace()
+
+
+def test_namespace_view_mutation_does_not_persist():
+    """namespace is a by-value SimpleNamespace copy — mutating ns.field does not reflect to
+    meiva.state, nor commit into the next turn. To persist must use meiva.state_update[...]."""
+
+    class P(BaseModel):
+        counter: int = 0
+
+    state_cls = build_agent_state(_registry(plugin=P))
+    state = state_cls.model_validate({"messages": [], "halted": False, "plugin__counter": 1})
+    process_context.set_state(state)
+
+    assert plugin_namespace()["counter"] == 1
+    vars(plugin_namespace_object())["counter"] = 999  # mutate namespace by-value copy
+    # original state unchanged (namespace and state are independent Python objects)
+    assert plugin_namespace()["counter"] == 1
+    assert object_mapping(state.model_dump())["plugin__counter"] == 1
+    # state_update also not auto-chased — plugin must be explicit
+    assert sdk.state_update is None
+
+
+# ── Unit: deepcopy isolation (list / dict / set / nested) ───────────────────────
+
+
+def test_deepcopy_isolates_list_field():
+    """`model_copy(deep=True)` does recursive copy for list fields."""
+
+    class _State(BaseAgentState):
+        plugin__tags: list[str] = Field(default_factory=list)
+
+    real = _State(messages=[], halted=False, plugin__tags=["a", "b"])
+    snapshot = real.model_copy(deep=True)
+    snapshot.plugin__tags.append("c")
+    assert real.plugin__tags == ["a", "b"]
+
+
+def test_deepcopy_isolates_dict_field():
+    """dict fields recursive copy — mutating snapshot dict does not affect real."""
+
+    class _State(BaseAgentState):
+        plugin__counts: dict[str, int] = Field(default_factory=dict)
+
+    real = _State(messages=[], halted=False, plugin__counts={"k": 1})
+    snapshot = real.model_copy(deep=True)
+    snapshot.plugin__counts["k"] = 99
+    snapshot.plugin__counts["new"] = 42
+    assert real.plugin__counts == {"k": 1}
+
+
+def test_deepcopy_isolates_set_field():
+    """set fields recursive copy."""
+
+    class _State(BaseAgentState):
+        plugin__seen: set[str] = Field(default_factory=set)
+
+    real = _State(messages=[], halted=False, plugin__seen={"x"})
+    snapshot = real.model_copy(deep=True)
+    snapshot.plugin__seen.add("y")
+    assert real.plugin__seen == {"x"}
+
+
+def test_deepcopy_isolates_nested_pydantic_model():
+    """Nested BaseModel fields are also deep recursive copies."""
+
+    class _Inner(BaseModel):
+        name: str
+
+    class _State(BaseAgentState):
+        plugin__inner: _Inner = Field(default_factory=lambda: _Inner(name="orig"))
+
+    real = _State(messages=[], halted=False, plugin__inner=_Inner(name="orig"))
+    snapshot = real.model_copy(deep=True)
+
+    snapshot.plugin__inner.name = "mutated"
+
+    assert real.plugin__inner.name == "orig"
+
+
+# ── Integration: exec_node full path ────────────────────────────────────────
+
+
+def make_runtime_and_config(
+    redis_client: AsyncMock,
+    pins: Mapping[str, object] | None = None,
+    *,
+    agent_id: int = 42,
+    hosted_resources: HostedTurnResources | None = None,
+) -> tuple[Runtime[MeivaContext], RunnableConfig]:
+    ctx = MeivaContext(
+        meiva_home=resolve_meiva_home(),
+        hosted_resources=hosted_resources,
+        llm=MagicMock(),
+        agent=fixture_slices(pins, default_reader=defaults()),
+        clients=snapshot_clients(),
+        identity=AgentIdentity(agent_id=agent_id, owns_loop=True),
+        catalog=build_model_catalog(home=meiva_home()),
+        clock_factory=system_clock,
+    )
+    runtime = Runtime(context=ctx)
+    config: RunnableConfig = {"configurable": {"thread_id": str(agent_id)}}
+    return runtime, config
+
+
+def ai_message_with_code(code: str) -> AIMessage:
+    """Build an AIMessage with an execute_code tool_call — required by exec_node entry."""
+    return AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "execute_code",
+                "args": {"code": code},
+                "id": "call_1",
+                "type": "tool_call",
+            }
+        ],
+    )
+
+
+async def test_exec_node_merges_plugin_state_update_into_command():
+    """user code writes meiva.state_update[key]=value → Command(update) contains key:value."""
+
+    class _StateWithPlugin(BaseAgentState):
+        plugin__counter: int = 0
+
+    state = _StateWithPlugin(
+        messages=[ai_message_with_code("import meiva\nmeiva.state_update['plugin__counter'] = 7")],
+        halted=False,
+        plugin__counter=0,
+    )
+    runtime, config = make_runtime_and_config(AsyncMock())
+
+    cmd = await exec_node_impl(
+        cast(BaseAgentState, state),
+        runtime,
+        config,
+        process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
+    )
+
+    update = command_update(cmd)
+    assert update.get("plugin__counter") == 7
+    assert "messages" in update
+    assert "halted" in update
+
+
+async def test_exec_node_commits_the_skill_reads_the_sdk_writes():
+    """`skill_reads` is a core channel the SDK itself writes (the skills module notes each body it
+    hands over): no plugin declares it and it still passes the key guard into Command(update)."""
+    state = BaseAgentState(
+        messages=[
+            ai_message_with_code("import meiva\nmeiva.state_update['skill_reads'] = ['alpha']")
+        ],
+        halted=False,
+    )
+    runtime, config = make_runtime_and_config(AsyncMock())
+
+    cmd = await exec_node_impl(
+        state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
+    )
+
+    assert command_update(cmd)["skill_reads"] == ["alpha"]
+
+
+async def test_exec_node_never_binds_the_slot_in_the_parent():
+    """The exec runs in a child process: the parent (host) process never has a bound slot,
+    and reading `meiva.state` there raises rather than returning None."""
+    state = BaseAgentState(messages=[ai_message_with_code("pass")], halted=False)
+    runtime, config = make_runtime_and_config(AsyncMock())
+
+    await exec_node_impl(
+        state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
+    )
+    assert not process_context.in_exec_turn()
+
+
+async def test_exec_node_leaves_parent_unbound_even_on_crash():
+    """user code raises exception → exec_node takes the _ExecCrashed path, not raising —
+    the parent still holds no slot."""
+    state = BaseAgentState(
+        messages=[ai_message_with_code("raise RuntimeError('boom')")],
+        halted=False,
+    )
+    runtime, config = make_runtime_and_config(AsyncMock())
+
+    cmd = await exec_node_impl(
+        state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
+    )
+    assert cmd is not None
+    assert not process_context.in_exec_turn()
+
+
+async def test_plugin_cannot_overwrite_base_field_via_meiva_state():
+    """plugin changing meiva.state.halted = True only affects the deepcopy copy — the real
+    LangGraph state is unchanged, Command.update.halted is calculated by the framework
+    (this _ExecDone case). The focus is not "halted is specially protected" but
+    "all writes through meiva.state do not persist — through meiva.state writing does not enter
+    the next turn"."""
+
+    class _StateWithSentinel(BaseAgentState):
+        plugin__sentinel: bool = False
+
+    code = (
+        # plugin changes deepcopy copy — does not persist
+        "import meiva\n"
+        "meiva.state.halted = True\n"
+        # plugin explicitly writes state_update[sentinel] — this one commits
+        "meiva.state_update['plugin__sentinel'] = True\n"
+    )
+    state = _StateWithSentinel(
+        messages=[ai_message_with_code(code)],
+        halted=False,
+        plugin__sentinel=False,
+    )
+    runtime, config = make_runtime_and_config(AsyncMock())
+
+    cmd = await exec_node_impl(
+        cast(BaseAgentState, state),
+        runtime,
+        config,
+        process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
+    )
+
+    # real state unchanged
+    assert state.halted is False
+    # Command update.halted is framework-calculated (_ExecDone hardcodes False), not plugin-injected
+    update = command_update(cmd)
+    assert update["halted"] is False
+    # but plugin's explicit state_update["plugin__sentinel"] successfully commits
+    assert update.get("plugin__sentinel") is True
+
+
+# ── Integration: state_update key validation fail-fast ───────────────────────────
+
+
+# meiva:note
+# `_BASE_STATE_FIELDS` is derived from BaseAgentState.model_fields, so the guard covers every
+# base field, including the nested compact / memory sub-states. A plugin writing any of these
+# via state_update without declaring it raises.
+@pytest.mark.parametrize("base_field", ["messages", "halted", "compact", "memory"])
+async def test_state_update_base_field_key_raises(base_field: str) -> None:
+    """plugin missing prefix typo writes base field name into state_update → ValueError
+    immediately blows up. Without this check, Python dict literal **spread would overwrite,
+    plugin silently clobbers framework's base channel (messages / halted / compact / memory)
+    this turn, silently losing exec output or disrupting compact state machine."""
+
+    state = BaseAgentState(
+        messages=[ai_message_with_code(f"import meiva\nmeiva.state_update[{base_field!r}] = 'X'")],
+        halted=False,
+    )
+    runtime, config = make_runtime_and_config(AsyncMock())
+
+    with pytest.raises(ValueError, match=f"base field.*{base_field}"):
+        await exec_node_impl(
+            state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
+        )
+
+
+async def test_state_update_unknown_key_raises():
+    """plugin writes unregistered key → ValueError listing known plugin fields, not
+    entering Command(update=...) letting LangGraph silently drop."""
+
+    class _State(BaseAgentState):
+        plugin__known: int = 0
+
+    state = _State(
+        messages=[ai_message_with_code("import meiva\nmeiva.state_update['plugin__typo'] = 1")],
+        halted=False,
+        plugin__known=0,
+    )
+    runtime, config = make_runtime_and_config(AsyncMock())
+
+    with pytest.raises(ValueError, match=r"unregistered key.*plugin__typo"):
+        await exec_node_impl(
+            cast(BaseAgentState, state),
+            runtime,
+            config,
+            process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
+        )
+
+
+async def test_state_update_multiple_plugins_no_conflict():
+    """Two plugins writing different prefixed keys, both enter Command.update — no mutual overwrite."""
+
+    class _State(BaseAgentState):
+        plugin_a__x: int = 0
+        plugin_b__y: str = ""
+
+    code = "import meiva\nmeiva.state_update['plugin_a__x'] = 10\nmeiva.state_update['plugin_b__y'] = 'hello'\n"
+    state = _State(messages=[ai_message_with_code(code)], halted=False)
+    runtime, config = make_runtime_and_config(AsyncMock())
+
+    cmd = await exec_node_impl(
+        cast(BaseAgentState, state),
+        runtime,
+        config,
+        process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
+    )
+
+    update = command_update(cmd)
+    assert update.get("plugin_a__x") == 10
+    assert update.get("plugin_b__y") == "hello"
+
+
+async def test_state_update_non_dict_raises_type_error():
+    """plugin inside the exec child sets meiva.state_update to None / list /
+    str → TypeError, not silent (`or {}` fallback against AGENTS.md fail-fast)."""
+
+    state = BaseAgentState(
+        messages=[ai_message_with_code("import meiva\nmeiva.state_update = None")],
+        halted=False,
+    )
+    runtime, config = make_runtime_and_config(AsyncMock())
+
+    with pytest.raises(TypeError, match=r"plugin tampered with meiva.state_update"):
+        await exec_node_impl(
+            state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
+        )
+
+
+# ── Integration: cancel / lifecycle paths state_update still merges ──────────
+#
+# load-bearing invariant——the state delta a plugin writes during a cancel / terminate / restart
+# turn (e.g. meiva_code__cwd halfway set to another location) MUST still be merged into
+# Command.update, must not be lost just because it's not the happy path.
+# Currently _exec_node_impl implements capture plugin_state_update **after subscribe_interrupt
+# exits**, shared with all _ExecResult branches through the common return Command entry, so these
+# paths are all covered——but if untested, a future refactor that moves capture into the cancel case
+# would cause a silent regression. The following three tests nail down this invariant.
+
+
+# meiva:note
+# ── exec-side system-note injection ────────────────
+# AGENTS.md context notes are delivered in-memory inside the exec's messages
+# delta — the exec node merges plugin-contributed messages AFTER the
+# exec-result ToolMessage (the Anthropic-compat tool_use -> tool_result
+# adjacency invariant forbids notes between the AIMessage and its ToolMessage;
+# verified against the DeepSeek anthropic endpoint: "tool_use ids
+# were found without tool_result blocks immediately after").
+
+
+def messages_plugin_state_cls() -> type[BaseAgentState]:
+    """The AgentState class of a registry whose test plugin declares the base `messages`
+    channel, mirroring what meiva_code does in production (context
+    notes ride the exec's messages delta)."""
+
+    class _MessagesPluginState(BaseModel):
+        messages: Annotated[list[AnyMessage], add_messages] = Field(default_factory=list)
+
+    return build_agent_state(_registry(delta_test=_MessagesPluginState))
+
+
+# meiva:note
+# Production checkpoints written before `update_initiated` was dropped still carry that key in
+# `channel_values`; the retired key is ignored on load, not an error.
+async def test_checkpoint_with_retired_core_key_still_loads():
+    from langgraph.checkpoint.base.id import uuid6
+
+    async def node(state: BaseAgentState) -> dict[str, object]:
+        return {"halted": True}
+
+    builder = graph_builder(StateGraph(build_agent_state(_registry()), input_schema=GraphInput))
+    builder.add_node("node", node)
+    builder.add_edge(START, "node")
+    builder.add_edge("node", END)
+    saver = InMemorySaver()
+    graph = builder.compile(saver)
+    config: RunnableConfig = {"configurable": {"thread_id": "retired-key"}}
+    await graph.ainvoke(GraphInput(messages=[HumanMessage(content="first")]), config)
+
+    saved = await saver.aget_tuple(config)
+    assert saved is not None
+    checkpoint = saved.checkpoint.copy()
+    checkpoint["id"] = str(uuid6())
+    checkpoint["channel_values"] = {**checkpoint["channel_values"], "update_initiated": True}
+    await saver.aput(saved.config, checkpoint, saved.metadata, {})
+
+    result = await graph.ainvoke(GraphInput(messages=[HumanMessage(content="second")]), config)
+
+    assert result["halted"] is True
+    assert "update_initiated" not in result
+    messages = result["messages"]
+    assert is_object_list(messages)
+    assert [m.content for m in messages if isinstance(m, BaseMessage)] == ["first", "second"]

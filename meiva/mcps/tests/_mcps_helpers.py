@@ -8,12 +8,12 @@ from typing import Any
 
 import pytest
 
-from base.agents.context.identity import AgentIdentity
 from base.clock import SYSTEM_TIMERS, Timers
-from meiva.mcps._clients import McpClients
 from meiva.mcps._tools import DiskCache, ToolSource
+from meiva.mcps.clients import McpClients
 from meiva.mcps.config import ToolInfo
 from meiva.mcps.tests.stub_daemon import Respond, StubDaemon, ok_line
+from meiva.support.context.identity import AgentIdentity
 
 
 # meiva:note

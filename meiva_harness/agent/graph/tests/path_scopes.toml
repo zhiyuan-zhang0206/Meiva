@@ -1,0 +1,20 @@
+# Fixture modules (tests/path_scoped/) that govern this directory's tests: "." is the
+# directory itself, otherwise the test files named here (tests/fixtures/path_scopes.py).
+"base.paths.tests.homes" = ["."]
+"base.cluster.tests.machine_identity" = ["."]
+"meiva_harness.lm.tests.packages.model_catalog" = [
+    "test_claim_attach_drain.py",
+    "test_compact_interrupt.py",
+    "test_graph_stream.py",
+]
+"base.host.env.tests.configuration" = [
+    "test_claim_attach_drain.py",
+    "test_compact_interrupt.py",
+    "test_graph_stream.py",
+]
+"base.log.tests.log_records" = [
+    "test_llm_helpers.py",
+]
+"meiva.tests.fixtures.sdk" = [
+    "."
+]

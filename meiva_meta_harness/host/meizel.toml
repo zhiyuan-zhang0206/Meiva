@@ -1,0 +1,9 @@
+exports = ["env", "git", "host_bootstrap.py", "net", "permissions_helper", "system", "tests"]
+
+[purity]
+"__init__.py" = "strict"
+"host_bootstrap.py" = "strict"
+
+[uses]
+"converge" = ["system"]
+"tests" = ["resource"]

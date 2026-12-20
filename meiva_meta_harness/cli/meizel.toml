@@ -1,0 +1,17 @@
+exports = ["__main__.py", "commands", "database", "main.py", "parsers", "tests"]
+
+[uses]
+"__main__.py" = ["main.py"]
+"commands" = ["boundary", "database"]
+"conftest.py" = ["commands"]
+"main.py" = ["database", "parsers", "startup"]
+"parsers" = ["commands", "database"]
+"python_install.py" = ["_python_index.py"]
+"tests" = ["__init__.py", "_python_index.py", "commands", "database", "main.py", "parsers", "python_install.py", "startup"]
+
+[purity]
+"__init__.py" = "strict"
+
+[roots]
+"main.py" = { kinds = ["environ", "home", "random", "argv"], why = "CLI bootstrap sets config/profile/log routing before importing Settings or command modules, resolves the home once for the runtime, reads the user's own home for the agents node connection, and mints the fresh operation id an agents node call asks for; `entry()` reads its command line (argv[1:]) once, as the process entry, and hands it to the required `argv` of `main`" }
+"python_install.py" = { kinds = ["cwd", "environ", "home", "platform", "argv", "random"], why = "Pre-venv stdlib bootstrap inspects working directory, environment, user home and platform before launching uv; it also reads its command line (argv) once, as the process entry, and names the scratch directory that holds its lock at random under the temporary directory" }

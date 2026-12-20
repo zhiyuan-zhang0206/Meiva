@@ -1,0 +1,4 @@
+
+[uses]
+"test_agent_identity.py" = ["bootstrap"]
+"test_metering_meiva.py" = ["bootstrap"]

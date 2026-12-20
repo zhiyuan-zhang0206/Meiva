@@ -2,7 +2,7 @@
 
 `database()` and `agent_setting()` build what an `meiva.*`
 function needs from this process's settings; the connections a process holds live on its bound
-`MeivaContext` (`base.agents.context.clients`). The SDK boot hands that context no database or
+`MeivaContext` (`meiva.support.context.clients`). The SDK boot hands that context no database or
 Redis client of its own: `database()` answers only the factory a root handed its clients.
 
 """

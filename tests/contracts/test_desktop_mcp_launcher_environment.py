@@ -7,18 +7,18 @@ import pytest
 
 _REPO = Path(__file__).resolve().parents[2]
 _SITES = (
-    ("services/desktop/browser/daemon.py", "spawn_logged", "env"),
-    ("services/desktop/browser/mcp_companion.py", "spawn", "env"),
-    ("services/desktop/browser/mcp_upstream.py", "StdioServerParameters", "env"),
-    ("services/desktop/browser/routing/ssh_upload.py", "open_stdio_child", "env"),
-    ("services/desktop/remote/ssh_tunnel.py", "spawn", "env"),
-    ("meiva/mcps/_daemon.py", "StdioServerParameters", "env"),
+    ("meiva_meta_harness/desktop/browser/daemon.py", "spawn_logged", "env"),
+    ("meiva_meta_harness/desktop/browser/mcp_companion.py", "spawn", "env"),
+    ("meiva_meta_harness/desktop/browser/mcp_upstream.py", "StdioServerParameters", "env"),
+    ("meiva_meta_harness/desktop/browser/routing/ssh_upload.py", "open_stdio_child", "env"),
+    ("meiva_meta_harness/desktop/remote/ssh_tunnel.py", "spawn", "env"),
+    ("meiva_meta_harness/entrypoints/mcp_server.py", "StdioServerParameters", "env"),
     (
-        "services/agent_runner/agent_host/invocation/provider/desktop_mcps.py",
+        "meiva_meta_harness/agent_host/invocation/provider/desktop_mcps.py",
         "StdioMcpServer",
         "env",
     ),
-    ("services/agent_runner/host_deploy/plist.py", "UnitLaunch", "environment"),
+    ("meiva_meta_harness/host_deploy/plist.py", "UnitLaunch", "environment"),
 )
 
 

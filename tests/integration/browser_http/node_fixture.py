@@ -17,38 +17,37 @@ from uuid import UUID
 import httpx
 from pydantic import JsonValue, TypeAdapter
 
-from base.agents.to_user.delivery.read_state import (
-    AdvanceSeen,
-    apply_read_state,
-)
-from base.agents.to_user.delivery.timeline_row import (
-    latest_publication_seq,
-    record_publication_timeline_row,
-)
 from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
-from base.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
-from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
-from base.db.sqlite.schemas.agent import AGENT_DB
 from base.host.env.port_lease import lease_ports
-from services.agent_runner.agent_host.invocation.host_runtime.config import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     RouteConfig,
     read_config,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.host_json import (
-    HOST_BOOTSTRAP_FIELDS,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.registry.host_registry import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_json import HOST_BOOTSTRAP_FIELDS
+from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
     agent_row,
     route_row,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.registry_store import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import (
     REGISTRY_DOCUMENTS,
     RegistryRow,
     replace_documents,
     upsert_rows,
 )
+from meiva_meta_harness.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
+from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
+    AGENT,
+    CLUSTER,
+    OTHER_AGENT,
+)
+from meiva_meta_harness.domain.to_user.delivery.read_state import AdvanceSeen, apply_read_state
+from meiva_meta_harness.domain.to_user.delivery.timeline_row import (
+    latest_publication_seq,
+    record_publication_timeline_row,
+)
+from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 HOST_TOKEN = "fixture-host-token-host-fixture-token"  # noqa: S105
 GATEWAY_TOKEN = "fixture-gateway-token-gateway-fixture-token"  # noqa: S105
@@ -66,7 +65,7 @@ def user_key(label: str) -> str:
 
 def _claude_executable(home: Path) -> Path:
     fixture = home / "claude_fixture.py"
-    source = files("services.agent_runner.agent_host.invocation.provider.tests").joinpath(
+    source = files("meiva_meta_harness.agent_host.invocation.provider.tests").joinpath(
         "host_claude_cli.py"
     )
     _ = fixture.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
@@ -266,7 +265,7 @@ async def start_host(
     return await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
-        "services.agent_runner.agent_host.invocation.host_runtime",
+        "meiva_meta_harness.agent_host.invocation.host_runtime",
         "--home",
         str(home),
         "--config",

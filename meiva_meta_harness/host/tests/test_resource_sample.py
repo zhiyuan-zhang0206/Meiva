@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import psutil
+import pytest
+
+from base.host.resource.reading import CPU_INTERVAL_S, ResourceSample, parse_battery
+from meiva_meta_harness.host.resource.sample import battery_sample, resource_sample
+
+# meiva:note
+# The instant the test says the reading was taken; the sample carries it back unchanged.
+_INSTANT = 1_760_000_000.0
+
+
+class TestResourceSample:
+    def test_returns_a_self_consistent_reading(self) -> None:
+        s = resource_sample(now=_INSTANT, battery={})
+        assert s.ts == _INSTANT
+        assert isinstance(s, ResourceSample)
+        assert s.cpu_pct >= 0.0
+        assert 0.0 <= s.mem_pct <= 100.0
+        assert 0.0 <= s.disk_pct <= 100.0
+        assert s.mem_used_gb <= s.mem_total_gb
+        assert s.disk_used_gb <= s.disk_total_gb
+        assert s.mem_total_gb > 0
+
+    def test_cpu_is_measured_not_inherited(self) -> None:
+        intervals: list[float | None] = []
+
+        def spy(interval: float | None = None) -> float:
+            intervals.append(interval)
+            return psutil.cpu_percent(interval=interval)
+
+        first = resource_sample(now=_INSTANT, battery={}, cpu_percent=spy)
+        second = resource_sample(now=_INSTANT + 1.0, battery={}, cpu_percent=spy)
+        assert intervals == [CPU_INTERVAL_S, CPU_INTERVAL_S]
+        assert (first.ts, second.ts) == (_INSTANT, _INSTANT + 1.0)
+
+    def test_is_frozen(self) -> None:
+        s = resource_sample(now=_INSTANT, battery={})
+        with pytest.raises(Exception, match="frozen"):
+            s.cpu_pct = 1.0
+
+    def test_propagates_psutil_failure(self) -> None:
+        def _fail(_interval: float) -> float:
+            raise RuntimeError("no psutil")
+
+        with pytest.raises(RuntimeError, match="no psutil"):
+            resource_sample(now=_INSTANT, battery={}, cpu_percent=_fail)
+
+
+class TestBatterySample:
+    PMSET_CHARGING = (
+        "Now drawing from 'AC Power'\n"
+        " -InternalBattery-0 (id=26607715)\t80%; charging; 1:03 remaining present: true\n"
+    )
+    PMSET_DISCHARGING = (
+        "Now drawing from 'Battery Power'\n"
+        " -InternalBattery-0 (id=1)\t23%; discharging; 3:47 remaining present: true\n"
+    )
+    PMSET_NO_ESTIMATE = (
+        "Now drawing from 'Battery Power'\n"
+        " -InternalBattery-0 (id=1)\t42%; discharging; (no estimate) present: true\n"
+    )
+    PMSET_CHARGED = (
+        "Now drawing from 'AC Power'\n"
+        " -InternalBattery-0 (id=1)\t100%; charged; 0:00 remaining present: true\n"
+    )
+    PMSET_DESKTOP = "Now drawing from 'AC Power'\n"
+
+    def test_parse_charging_on_ac(self) -> None:
+        assert parse_battery(self.PMSET_CHARGING) == {
+            "battery_percent": 80,
+            "battery_power": "ac",
+            "battery_charging": True,
+            "battery_remaining_min": 63,
+        }
+
+    def test_parse_discharging(self) -> None:
+        assert parse_battery(self.PMSET_DISCHARGING) == {
+            "battery_percent": 23,
+            "battery_power": "battery",
+            "battery_charging": False,
+            "battery_remaining_min": 227,
+        }
+
+    def test_no_estimate_omits_remaining_only(self) -> None:
+        assert parse_battery(self.PMSET_NO_ESTIMATE) == {
+            "battery_percent": 42,
+            "battery_power": "battery",
+            "battery_charging": False,
+        }
+
+    def test_charged_is_not_charging(self) -> None:
+        assert parse_battery(self.PMSET_CHARGED) == {
+            "battery_percent": 100,
+            "battery_power": "ac",
+            "battery_charging": False,
+            "battery_remaining_min": 0,
+        }
+
+    def test_desktop_reports_nothing(self) -> None:
+        assert parse_battery(self.PMSET_DESKTOP) == {}
+
+    def test_off_macos_reports_nothing(self) -> None:
+        assert battery_sample(platform="linux") == {}
+
+    def test_read_failure_degrades_to_no_fields(self) -> None:
+        import subprocess
+
+        def _raise_timeout(*_a: object, **_k: object) -> subprocess.CompletedProcess[str]:
+            raise subprocess.TimeoutExpired("pmset", 2)
+
+        assert battery_sample(platform="darwin", run=_raise_timeout) == {}
+
+    def test_sample_carries_battery_fields(self) -> None:
+        s = resource_sample(now=_INSTANT, battery=parse_battery(self.PMSET_CHARGING))
+        assert s.battery_percent == 80
+        assert s.battery_power == "ac"
+        assert s.battery_charging is True
+        assert s.battery_remaining_min == 63

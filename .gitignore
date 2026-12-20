@@ -85,7 +85,7 @@ outputs/*
 
 # Stray per-agent memory files: some agents run with the repo checkout itself
 # as cwd (task work on this repo) and their memory-writing path lands at cwd
-# instead of the proper $MEIVA_HOME/workspaces/<id>/memory/ (agent/graph/_memory_inject.py).
+# instead of the proper $MEIVA_HOME/workspaces/<id>/memory/ (meiva_harness/agent/graph/_memory_inject.py).
 # These are debris, not the documented per-agent memory location — see
 # PR disposition notes from an earlier root-strays cleanup.
 /MEMORY.md

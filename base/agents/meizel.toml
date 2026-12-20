@@ -1,16 +1,7 @@
-exports = ["birth", "context", "history", "inbox", "incarnation", "lifecycle.py", "messages", "model", "observation", "questions", "sdk", "tests", "to_user", "upload_delivery"]
+exports = ["history", "messages", "model", "prompt", "to_user"]
 
 [uses]
-"birth" = ["model"]
-"context" = ["history", "incarnation", "messages", "observation", "sdk"]
-"history" = ["messages", "sdk"]
-"incarnation" = ["history"]
-"inbox" = ["incarnation", "to_user"]
-"lifecycle.py" = ["incarnation"]
-"sdk" = ["messages"]
-"tests" = ["birth", "context", "history", "lifecycle.py", "messages", "model", "questions", "to_user", "upload_delivery"]
-"to_user/delivery/inline.py" = ["messages/reply_intent.py"]
-"upload_delivery" = ["messages", "to_user"]
+"prompt" = ["messages", "to_user"]
 
 [purity]
 "__init__.py" = "strict"

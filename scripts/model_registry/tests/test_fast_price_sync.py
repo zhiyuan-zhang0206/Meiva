@@ -7,7 +7,7 @@ from scripts.model_registry import plugin_price_sync as sync
 from scripts.model_registry.plugin_price_source import provider_manifest
 
 _SOURCE = """
-from base.lm.provider_api import (
+from meiva_harness.lm.provider_api import (
     PricePeriod,
     PriceRates,
     PriceTier,

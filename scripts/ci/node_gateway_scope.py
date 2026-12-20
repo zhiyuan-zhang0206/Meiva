@@ -4,7 +4,7 @@
 # pull request's selected test subset contains one of the tests that job runs, and whenever the
 # selection could not bound the change.
 #
-# Those tests start the real host runtime and `python -m cli` as child processes, so the code they
+# Those tests start the real host runtime and `python -m meiva_meta_harness.cli` as child processes, so the code they
 # exercise is not visible in their own imports. The selector already follows that edge (a literal
 # `-m package` launch runs `package/__main__.py`, see `scripts/ci/test_impact.py`), which makes
 # "selected" the derived answer: no path list is kept here. A frontend-only pull request touches
@@ -31,7 +31,7 @@ from base.host.boundary.options import options  # noqa: E402
 
 PATTERNS = (
     "tests/integration/browser_http/test_node*.py",
-    "services/agent_runner/browser_http/tests/test_node*.py",
+    "meiva_meta_harness/browser_http/tests/test_node*.py",
 )
 
 

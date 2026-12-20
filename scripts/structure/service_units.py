@@ -1,43 +1,55 @@
-"""The placement units under `services/`: a service package, or a module beside the groups.
-
-`services/<group>/<service>/` directories hold service packages and carry no `__init__.py`: the
-unit of a module in a group is its service package, not the group. A package or module directly
-under `services/` (`services/external_bridge/`, `services/pidfile.py`) is a unit of its own.
-"""
+"""Placement of Host services and the Meiva Harness memory indexer."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-__all__ = [
-    "SERVICE_GROUPS",
-    "build",
-    "unit_of",
-]
+__all__ = ["build", "unit_of"]
 
-SERVICE_GROUPS = frozenset({"agent_runner", "derived", "desktop", "entrypoints", "wake"})
+_MMH = "meiva_meta_harness"
+_MH = "meiva_harness"
+_MMH_SERVICES = frozenset(
+    {
+        "agent_host",
+        "browser_http",
+        "derived",
+        "desktop",
+        "entrypoints",
+        "external_bridge",
+        "external_mcp",
+        "host_deploy",
+        "pty_sessions",
+    }
+)
+_GROUPS = frozenset({"derived", "desktop", "entrypoints"})
+_INDEXER = f"{_MH}.derived.memory_indexer"
 
 
 def unit_of(parts: list[str]) -> str:
-    """The unit of dotted module `parts` (starting `services`, at least two long)."""
-    depth = 3 if parts[1] in SERVICE_GROUPS and len(parts) > 2 else 2
-    return ".".join(parts[:depth])
+    """Return the service containing a module, or its application package."""
+    if parts[:3] == [_MH, "derived", "memory_indexer"]:
+        return _INDEXER
+    if parts[0] == _MMH and len(parts) > 1 and parts[1] in _MMH_SERVICES:
+        depth = 3 if parts[1] in _GROUPS and len(parts) > 2 else 2
+        return ".".join(parts[:depth])
+    return parts[0]
 
 
-def build(services: Path) -> set[str]:
-    """Every unit below an existing `services/` directory (docs layers and dunder names excluded)."""
+def build(repo: Path) -> set[str]:
+    """Enumerate the physically present service units in the two packages."""
     units: set[str] = set()
-    for child in services.iterdir() if services.is_dir() else ():
-        if child.name == "docs" or child.name.startswith("__"):
+    for service in _MMH_SERVICES:
+        directory = repo / _MMH / service
+        if not directory.is_dir():
             continue
-        if child.name in SERVICE_GROUPS:
-            units.update(
-                f"services.{child.name}.{member.stem}"
-                for member in child.iterdir()
-                if member.name not in {"docs", "tests"}
-                and (member.is_dir() or member.suffix == ".py")
-                and not member.name.startswith("__")
-            )
-        elif child.is_dir() or child.suffix == ".py":
-            units.add(f"services.{child.stem}")
+        if service not in _GROUPS:
+            units.add(f"{_MMH}.{service}")
+            continue
+        for path in directory.iterdir():
+            if path.name in {"docs", "tests"} or path.name.startswith("_"):
+                continue
+            if path.is_dir() or path.suffix == ".py":
+                units.add(f"{_MMH}.{service}.{path.stem}")
+    if (repo / _MH / "derived" / "memory_indexer").is_dir():
+        units.add(_INDEXER)
     return units

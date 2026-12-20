@@ -4,14 +4,14 @@ from dataclasses import replace
 
 import pytest
 
-from scripts.codegen import dump_capability_reference as reference
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindings import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.bindings import (
     OPERATIONS,
     AgentSdkBinding,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.table import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.table import (
     OperationBinding,
 )
+from scripts.codegen import dump_capability_reference as reference
 
 
 def test_checked_in_reference_matches_the_operation_table() -> None:

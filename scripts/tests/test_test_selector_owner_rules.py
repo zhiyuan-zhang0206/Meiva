@@ -24,12 +24,12 @@ def _repo(tmp_path: Path) -> Path:
         tmp_path,
         "pyproject.toml",
         "[tool.pytest.ini_options]\n"
-        'testpaths = ["tests", "base/**/tests", "cli/**/tests", "scripts/**/tests"]\n',
+        'testpaths = ["tests", "base/**/tests", "meiva_meta_harness/cli/**/tests", "scripts/**/tests"]\n',
     )
     files = {
         "conftest.py": 'pytest_plugins = ["tests.fixtures.env", "cli.plugins.guard", "pytester"]\n',
         "tests/fixtures/env.py": "",
-        "cli/__init__.py": "",
+        "meiva_meta_harness/cli/__init__.py": "",
         "cli/plugins/__init__.py": "",
         "cli/plugins/guard.py": "",
         "cli/plugins/other.py": "",
@@ -46,7 +46,7 @@ def _repo(tmp_path: Path) -> Path:
         "base/lm/engine.py": "",
         "base/lm/schema.json": "{}\n",
         "base/lm/deep/inner.py": "",
-        "base/lm/tests/test_lm.py": "from base.lm import engine\n\ndef test_lm(): pass\n",
+        "meiva_harness/lm/tests/test_lm.py": "from base.lm import engine\n\ndef test_lm(): pass\n",
         "base/empty/mod.py": "",
         "base/agents/runner.py": "",
         "base/empty/tests/helper.py": "",
@@ -84,19 +84,25 @@ def test_a_source_runs_its_direct_importers_and_its_package_tests(tmp_path: Path
     result = _select(_repo(tmp_path), "base/lm/engine.py")
 
     assert (result.decision, result.reason) == ("SELECTED", "owner-tests")
-    assert result.tests == ("base/lm/tests/test_lm.py", _LINT, "tests/unit/test_a.py")
+    assert result.tests == ("meiva_harness/lm/tests/test_lm.py", _LINT, "tests/unit/test_a.py")
 
 
 def test_a_package_source_without_importers_still_runs_its_package_tests(tmp_path: Path) -> None:
     result = _select(_repo(tmp_path), "base/lm/deep/inner.py")
 
-    assert (result.decision, result.tests) == ("SELECTED", ("base/lm/tests/test_lm.py", _LINT))
+    assert (result.decision, result.tests) == (
+        "SELECTED",
+        ("meiva_harness/lm/tests/test_lm.py", _LINT),
+    )
 
 
 def test_a_non_python_file_in_a_package_runs_the_package_tests(tmp_path: Path) -> None:
     result = _select(_repo(tmp_path), "base/lm/schema.json")
 
-    assert (result.decision, result.tests) == ("SELECTED", ("base/lm/tests/test_lm.py", _LINT))
+    assert (result.decision, result.tests) == (
+        "SELECTED",
+        ("meiva_harness/lm/tests/test_lm.py", _LINT),
+    )
 
 
 @pytest.mark.parametrize("path", ["base/empty/mod.py", "ops/worker.py", "ui/web/src/bridge.py"])
@@ -131,7 +137,7 @@ def test_a_deleted_conftest_still_selects_its_subtree(tmp_path: Path) -> None:
         "tests/fixtures/env.py",
         "cli/plugins/guard.py",
         "cli/plugins/__init__.py",
-        "cli/__init__.py",
+        "meiva_meta_harness/cli/__init__.py",
     ],
 )
 def test_global_paths_keep_the_full_suite(tmp_path: Path, path: str) -> None:
@@ -248,7 +254,7 @@ def _manifest_repo(tmp_path: Path) -> Path:
         repo_root,
         "pyproject.toml",
         "[tool.pytest.ini_options]\n"
-        'testpaths = ["tests", "base/**/tests", "cli/**/tests", "scripts/**/tests"]\n',
+        'testpaths = ["tests", "base/**/tests", "meiva_meta_harness/cli/**/tests", "scripts/**/tests"]\n',
     )
     files = {
         "meizel.toml": "[roles]\n",
@@ -272,7 +278,7 @@ def test_a_root_meizel_manifest_runs_its_readers_not_the_full_suite(
     assert _LINT in result.tests
     if manifest == "meizel.policy.toml":
         assert "scripts/lint/tests/test_reader.py" in result.tests
-    assert "base/lm/tests/test_lm.py" not in result.tests
+    assert "meiva_harness/lm/tests/test_lm.py" not in result.tests
     assert "tests/unit/test_b.py" not in result.tests
 
 
@@ -304,7 +310,10 @@ def test_timings_only_report_the_estimates_and_never_change_the_subset(tmp_path:
         repo_root,
         ".test_durations",
         json.dumps(
-            {"base/lm/tests/test_lm.py::test_lm": 5.0, "tests/unit/test_b.py::test_b": 95.0}
+            {
+                "meiva_harness/lm/tests/test_lm.py::test_lm": 5.0,
+                "tests/unit/test_b.py::test_b": 95.0,
+            }
         ),
     )
 
@@ -361,6 +370,8 @@ def test_the_real_root_conftest_plugins_are_global(
     ):
         assert test_selector.classify_path(path, real_checkout) is PathClass.GLOBAL, path
     assert (
-        test_selector.classify_path("cli/commands/tests/health_port_guard.py", real_checkout)
+        test_selector.classify_path(
+            "meiva_meta_harness/cli/commands/tests/health_port_guard.py", real_checkout
+        )
         is PathClass.PACKAGE
     )

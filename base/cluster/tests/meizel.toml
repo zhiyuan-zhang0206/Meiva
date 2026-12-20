@@ -1,1 +1,1 @@
-[uses]
+exports = ["machine_identity.py"]

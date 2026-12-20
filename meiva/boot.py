@@ -21,23 +21,17 @@ from datetime import datetime
 from pathlib import Path
 from typing import assert_never
 
-from base.agents.context import MeivaContext
-from base.agents.context.clients import ClientSet
-from base.agents.context.identity import launched_identity
 from base.agents.messages.external_caller import external_caller
-from base.agents.sdk import call_policy
-from base.agents.sdk.call_policy import SamplingPolicyOwner
 from base.api_contracts.agent_contract import (
     DEFAULT_HARNESS,
     HarnessAdapterKind,
     harness_adapter_facts,
 )
 from base.api_contracts.caller_identity import CallerIdentity
+from base.api_contracts.machine_identity import MachineFacts, MachineIdentityReader
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.system_zone import system_clock
-from base.cluster.machine import MachineFacts, MachineIdentityReader
 from base.host.boundary.untyped import object_mapping
-from base.host.credentials import CredentialSource, HostCredentials
 from base.host.env.agent_env import AGENT_ID_ENV, SCHEDULE_ID_ENV
 from base.host.env.agent_slices import CHILD_SETTING_NAMES, LaunchedFields, setting_default
 from base.host.env.credential_contract import FORBIDDEN_ENV_NAMES
@@ -61,6 +55,12 @@ from meiva.sdk_surface.pure.plans.load_plan import (
     plan_missing_name,
 )
 from meiva.sdk_surface.settings import FieldReader
+from meiva.support.context import MeivaContext
+from meiva.support.context.clients import ClientSet
+from meiva.support.context.identity import launched_identity
+from meiva.support.credentials import CredentialSource, HostCredentials
+from meiva.support.sdk import call_policy
+from meiva.support.sdk.call_policy import SamplingPolicyOwner
 
 
 # meiva:note

@@ -57,9 +57,9 @@ def _fchmod(fd: int, mode: int) -> None:
 # the shared os module or Path, so they also reach an atomic write. The recorded debt that
 # does:
 #   - os.replace, os.fchmod and Path.replace in the tests of modules that do their own
-#     replace or chmod: base/host (private_storage), base/tests/config (dotenv),
-#     cli/commands/data_plane, cli/commands/agents, cli/commands/extensions,
-#     agent/graph/exec, meiva/tests, scripts/ci and scripts/tests. Each goes with its
+#     replace or chmod: base/host (private_storage), meiva_meta_harness/tests/base/config (dotenv),
+#     meiva_meta_harness/cli/commands/data_plane, meiva_meta_harness/cli/commands/agents, meiva_meta_harness/cli/commands/extensions,
+#     meiva_harness/agent/graph/exec, meiva/tests, scripts/ci and scripts/tests. Each goes with its
 #     component's batch.
 # When the last is gone, SYSTEM_FS binds the os functions directly and the wrappers are
 # deleted.

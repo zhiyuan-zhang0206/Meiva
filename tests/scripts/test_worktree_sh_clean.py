@@ -12,9 +12,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from base.host.tests.short_tmp import short_tmp as short_tmp
-from base.sessions.pty.paths import service_socket_path
-from base.sessions.pty.tests.pty_service import FakePtyService
+from meiva.support.sessions.pty.paths import service_socket_path
+from meiva_meta_harness.host.tests.short_tmp import short_tmp as short_tmp
+from meiva_meta_harness.pty_sessions.tests.pty_service import FakePtyService
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 

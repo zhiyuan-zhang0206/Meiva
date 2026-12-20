@@ -21,7 +21,7 @@ def request_harness[T: BaseModel](
 ) -> T:
     child = run_bounded(
         ProcessKind.MEIVA_HARNESS,
-        (str(executable), "-I", "-B", "-X", "utf8", "-m", "services.meiva_harness", command),
+        (str(executable), "-I", "-B", "-X", "utf8", "-m", "meiva_harness.cli", command),
         timeout,
         input=dump_frame(request),
         capture_output=True,

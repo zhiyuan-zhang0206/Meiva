@@ -22,7 +22,7 @@ def test_unexecuted_or_changed_file_loader_remains_unknown(tmp_path: Path, opera
         text += "spec.loader.exec_module(module)\n"
     found = facts.collect(
         ast.parse(text),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base", "meiva", "cli"),
     )
@@ -42,7 +42,7 @@ def test_loaded_source_unknown_is_not_masked_by_known_execution(tmp_path: Path) 
     )
     found = facts.collect(
         ast.parse(text),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base", "meiva", "cli"),
     )
@@ -63,7 +63,7 @@ def test_parameter_loader_execution_retains_unknown(tmp_path: Path) -> None:
     root = make_repo(tmp_path)
     found = facts.collect(
         ast.parse("def execute(spec, module):\n spec.loader.exec_module(module)\n"),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base",),
     )
@@ -90,7 +90,7 @@ def test_changed_escaped_or_conditional_chains_remain_unknown(
     root = make_repo(tmp_path, {"base/net/probe.py": "import base.db.pool\n"})
     found = facts.collect(
         ast.parse(_PREFIX + operation),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base",),
     )
@@ -109,7 +109,10 @@ def test_file_source_uses_the_proven_runtime_namespace(tmp_path: Path) -> None:
     )
     text = _PREFIX.replace("'probe'", "'base.runtime'") + "spec.loader.exec_module(module)\n"
     found = facts.collect(
-        ast.parse(text), "cli/tests/test_probe.py", placement.ModuleIndex(root), tops=("base",)
+        ast.parse(text),
+        "meiva_meta_harness/cli/tests/test_probe.py",
+        placement.ModuleIndex(root),
+        tops=("base",),
     )
     assert found.unknown == ()
     assert [(item.target, item.name) for item in found.file_executions] == [
@@ -132,7 +135,7 @@ def test_relative_or_nested_loaded_source_stays_unknown(tmp_path: Path, body: st
     root = make_repo(tmp_path, {"base/net/probe.py": body})
     found = facts.collect(
         ast.parse(_PREFIX + "spec.loader.exec_module(module)\n"),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base",),
     )
@@ -145,7 +148,7 @@ def test_changed_path_builder_cannot_prove_the_executed_source(tmp_path: Path) -
     text = _PREFIX.replace("ROOT =", "Path.resolve = replacement\nROOT =")
     found = facts.collect(
         ast.parse(text + "spec.loader.exec_module(module)\n"),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base",),
     )
@@ -170,7 +173,7 @@ def test_exported_or_unsupported_object_bindings_stay_unknown(
     root = make_repo(tmp_path, {"base/net/probe.py": ""})
     found = facts.collect(
         ast.parse(_PREFIX + operation),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base",),
     )
@@ -186,7 +189,7 @@ def test_global_object_export_stays_unknown(tmp_path: Path) -> None:
     )
     found = facts.collect(
         ast.parse(text),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base",),
     )
@@ -201,7 +204,7 @@ def test_missing_or_invalid_loaded_source_stays_unknown(tmp_path: Path, body: by
         (root / "base/net/probe.py").write_bytes(body)
     found = facts.collect(
         ast.parse(_PREFIX + "spec.loader.exec_module(module)\n"),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base",),
     )
@@ -219,7 +222,7 @@ def test_non_python_or_symlink_source_stays_unknown(tmp_path: Path, linked: bool
         text = text.replace("probe.py", "data.txt")
     found = facts.collect(
         ast.parse(text + "spec.loader.exec_module(module)\n"),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base",),
     )
@@ -241,7 +244,7 @@ def test_opaque_or_mismatched_chain_inputs_stay_unknown(tmp_path: Path, source: 
     root = make_repo(tmp_path, {"base/net/probe.py": ""})
     found = facts.collect(
         ast.parse(source + "spec.loader.exec_module(module)\n"),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base",),
     )
@@ -256,7 +259,7 @@ def test_plain_aliases_prove_execution_before_a_later_escape(tmp_path: Path) -> 
     )
     found = facts.collect(
         ast.parse(text),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base",),
     )
@@ -281,7 +284,7 @@ def test_finite_names_and_paths_keep_conservative_pairs_and_unrelated_gaps(tmp_p
     )
     found = facts.collect(
         ast.parse(text),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base",),
     )
@@ -300,7 +303,7 @@ def test_loaded_resources_do_not_grant_python_subject_or_root_ownership(tmp_path
     root = make_repo(tmp_path, {"base/net/probe.py": "import base.db.pool\n"})
     proof = placement_evidence.subject_lca(
         ast.parse(_PREFIX + "spec.loader.exec_module(module)\n"),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
     )
     assert proof.unknown == ()
@@ -333,7 +336,7 @@ def test_prior_known_or_unknown_source_writes_block_execution_proof(
     ) + "spec.loader.exec_module(module)\n"
     found = facts.collect(
         ast.parse(text),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base",),
     )
@@ -356,7 +359,7 @@ def test_writes_after_execution_do_not_erase_an_earlier_source_proof(
     root = make_repo(tmp_path, {"base/net/probe.py": "import base.db.pool\n"})
     found = facts.collect(
         ast.parse(_PREFIX + "spec.loader.exec_module(module)\n" + operation + "\n"),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base",),
     )
@@ -377,7 +380,7 @@ def test_distinct_known_output_or_read_only_open_keeps_source_proof(
     root = make_repo(tmp_path, {"base/net/probe.py": "import base.db.pool\n"})
     found = facts.collect(
         ast.parse(_PREFIX + operation + "\nspec.loader.exec_module(module)\n"),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base",),
     )
@@ -399,7 +402,7 @@ def test_ancestor_write_has_no_proven_later_order_than_nested_execution(
     text = prefix + (definition + write if after_definition else write + definition)
     found = facts.collect(
         ast.parse(text),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base",),
     )
@@ -415,7 +418,7 @@ def test_write_through_an_existing_symlink_cannot_prove_source_unchanged(tmp_pat
             _PREFIX + "(ROOT / 'base/net/output.py').write_text('replacement')\n"
             "spec.loader.exec_module(module)\n"
         ),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base",),
     )
@@ -428,7 +431,7 @@ def test_a_proven_external_literal_output_keeps_source_proof(tmp_path: Path) -> 
     write = f"Path({str(tmp_path / 'external.py')!r}).write_text('replacement')\n"
     found = facts.collect(
         ast.parse(_PREFIX + write + "spec.loader.exec_module(module)\n"),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base",),
     )
@@ -447,7 +450,7 @@ def test_replaced_read_only_open_cannot_certify_source_unchanged(
     )
     found = facts.collect(
         ast.parse(_PREFIX + operation + "spec.loader.exec_module(module)\n"),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base",),
     )
@@ -477,7 +480,7 @@ def test_source_path_passed_to_opaque_operations_retains_unknown(
     ).replace("'probe', ROOT / 'base/net/probe.py'", "'probe', source")
     found = facts.collect(
         ast.parse(prefix + "spec.loader.exec_module(module)\n"),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base",),
     )
@@ -500,7 +503,7 @@ def test_independent_argument_or_proven_read_only_path_operation_keeps_proof(
     root = make_repo(tmp_path, {"base/net/probe.py": "import base.db.pool\n"})
     found = facts.collect(
         ast.parse(_PREFIX + operation + "\nspec.loader.exec_module(module)\n"),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base",),
     )
@@ -518,7 +521,7 @@ def test_opaque_source_call_after_execution_keeps_earlier_proof(
     prefix = _PREFIX.replace("spec =", "source = ROOT / 'base/net/probe.py'\nspec =")
     found = facts.collect(
         ast.parse(prefix + "spec.loader.exec_module(module)\n" + operation + "\n"),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base",),
     )

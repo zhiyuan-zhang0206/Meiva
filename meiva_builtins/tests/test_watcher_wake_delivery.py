@@ -19,7 +19,8 @@ from uuid import UUID
 import pytest
 
 import meiva
-from base.agents.incarnation.host_sdk import (
+from base.paths import workspace_dir
+from meiva.support.host_sdk import (
     CallerIdentity,
     HostSDKRefusal,
     HostSDKRequest,
@@ -28,8 +29,7 @@ from base.agents.incarnation.host_sdk import (
     SendAccepted,
     SendToAgent,
 )
-from base.agents.incarnation.tests.host_sdk_stub import HostSDKStub
-from base.paths import workspace_dir
+from meiva.support.tests.host_sdk.host_sdk_stub import HostSDKStub
 from meiva.tests.fixtures.host_sdk import bound_host
 from meiva.tests.fixtures.pin_agent import pin_agent
 

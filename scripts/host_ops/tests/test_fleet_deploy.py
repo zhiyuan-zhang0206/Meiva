@@ -9,22 +9,22 @@ from pathlib import Path
 import httpx
 import pytest
 
-from scripts.host_ops.host_deploy import (
+from meiva_meta_harness.deploy_tools import cli
+from meiva_meta_harness.deploy_tools.deploy_report import render_fleet_timings
+from meiva_meta_harness.deploy_tools.fleet import (
     FleetConfig,
     FleetHostTarget,
     FleetRolloutResult,
-    cli,
     deploy_fleet,
     load_fleet_config,
 )
-from scripts.host_ops.host_deploy.deploy_report import render_fleet_timings
-from services.agent_runner.host_deploy import (
+from meiva_meta_harness.host_deploy import (
     DeployActionRequest,
     DeployPrepareReply,
     DeployStatusReply,
     PeerControllerConfig,
 )
-from services.agent_runner.host_deploy.git_store import BundleInfo, StagedBundles
+from meiva_meta_harness.host_deploy.git_store import BundleInfo, StagedBundles
 
 _SAMPLE_SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
 

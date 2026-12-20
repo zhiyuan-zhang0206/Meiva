@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from base.host.env.harness.catalog import ConvergenceReport
+from meiva_meta_harness.host.env.harness.catalog import ConvergenceReport
 
 
 @dataclass(frozen=True)

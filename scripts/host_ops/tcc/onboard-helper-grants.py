@@ -56,11 +56,14 @@ if str(REPO_ROOT) not in sys.path:
 
 from base.clock import SYSTEM_TIMERS
 from base.host.boundary.options import options
-from base.host.permissions_helper.client import PermissionsHelperClient, PermissionsHelperError
-from base.host.permissions_helper.grants import probe as permissions_probe
-from base.host.permissions_helper.grants import triggers
-from base.host.permissions_helper.grants.catalog import Grant
-from base.host.permissions_helper.grants.probe import (
+from meiva_meta_harness.host.permissions_helper.client import (
+    PermissionsHelperClient,
+    PermissionsHelperError,
+)
+from meiva_meta_harness.host.permissions_helper.grants import probe as permissions_probe
+from meiva_meta_harness.host.permissions_helper.grants import triggers
+from meiva_meta_harness.host.permissions_helper.grants.catalog import Grant
+from meiva_meta_harness.host.permissions_helper.grants.probe import (
     PermissionsProbeError,
     read_result,
     stop_child_on_timeout,
@@ -184,8 +187,10 @@ def fill_request_error(
 def helper_client() -> PermissionsHelperClient:
     try:
         from base.host.env.port_table import FIXED_PORTS
-        from base.host.permissions_helper.client import helper_client as cluster_helper_client
         from base.paths import meiva_home
+        from meiva_meta_harness.host.permissions_helper.client import (
+            helper_client as cluster_helper_client,
+        )
     except ImportError as exc:
         raise OnboardError(
             "run this script with the repository venv "
@@ -197,8 +202,8 @@ def helper_client() -> PermissionsHelperClient:
 def child_env() -> dict[str, str]:
     from base.host.env.process_lifecycle import ProcessKind
     from base.host.env.processes import ProcessHomes, process_environment
-    from base.host.env.registry import process_environment as launch_environment
     from base.host.system.hostport import process_account
+    from meiva_meta_harness.host.env.registry import process_environment as launch_environment
 
     environ = launch_environment()
     _, _, user_home = process_account()

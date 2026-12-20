@@ -1,0 +1,195 @@
+"""`meiva` CLI entry — argparse dispatch to the `cmd_*` implementations in `meiva_meta_harness.cli.commands`.
+
+Registered in `pyproject.toml [project.scripts] meiva = "meiva_meta_harness.cli.main:entry"`; after
+`uv sync`, `.venv/bin/meiva` is callable. Ops layer only, decoupled from the
+`meiva.*` SDK — agent should not see cron / infra plumbing.
+
+The argparse tree is composed by `meiva_meta_harness.cli.parsers.build_parser`. Settings-free
+parser modules own both builders and `_h_*` adapters: agents/notices live
+beside their implementations in `meiva_meta_harness.cli.commands.agents.parsers`, while the
+other domains remain under `meiva_meta_harness.cli.parsers`. Each builder binds its own handler
+with `set_defaults(func=_h_x)`; dispatch is one `args.func(args)` call. Tests
+patch the owning parser module before building the tree, so its binding reads
+the patched module global. No command registry or re-export is involved.
+Runtime command modules are imported only inside handler bodies. Their
+Settings construction can fail on an unconfigured home; main() reports that
+failure with an environment template instead of a raw traceback.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from pydantic import ValidationError
+
+from base.host.boundary.options import options
+from base.native_process.os_platform import ensure_line_buffered_stdio
+from base.paths.home import user_home
+
+# Only the settings-free parser composition entry is imported here. Domain
+# adapters lazy-import runtime commands when their bound handler is dispatched.
+from meiva_meta_harness.cli import parsers
+from meiva_meta_harness.cli.startup.entry_plan import normalize_profile_env
+from meiva_meta_harness.cli.startup.settings_failure import settings_failure_text
+
+if TYPE_CHECKING:
+    from meiva_meta_harness.cli.database.runtime import CommandRuntime
+
+__all__ = [
+    "dispatch_command",
+    "dispatch_parsed",
+    "entry",
+    "main",
+    "normalize_process_profile",
+    "parse_command_args",
+    "print_settings_load_failure",
+]
+
+
+# meiva:note
+# Print the env template an unconfigured home's Settings failure needs; the exit status.
+def print_settings_load_failure(e: ValidationError) -> int:
+    print(settings_failure_text(e), file=sys.stderr)
+    return 1
+
+
+def normalize_process_profile() -> None:
+    """Pop the launcher's process profile, recording it for the boot pass.
+
+    The CLI is a settings-free user process and must never inherit a launcher-set
+    process profile. First start resolves and persists unit identity before importing
+    meiva_meta_harness.cli.commands; parser construction remains settings-free.
+
+    The popped value is recorded, not discarded: a process reached through the CLI still
+    knows the launcher context from `MEIVA_LAUNCHER_PROFILE`. The record is never cleared: a
+    nested CLI overwrites it only when it carries a fresh live marker of its own.
+    """
+    normalize_profile_env(os.environ)
+
+
+# meiva:note
+# Parse `args_in` into an `argparse.Namespace`.
+def parse_command_args(args_in: list[str]) -> argparse.Namespace:
+    return parsers.parse_args(args_in)
+
+
+def _node_command_args(argv: list[str]) -> argparse.Namespace | None:
+    if not argv or argv[0] not in {"agents", "schedules"}:
+        return None
+    try:
+        connection = parsers.node_connection(argv, os.environ, user_home=user_home())
+    except (OSError, ValueError) as exc:
+        print(f"meiva {argv[0]}: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
+    if connection is None:
+        return None
+    from uuid import uuid4
+
+    node_argv, local_connection = connection
+    args = parsers.parse_args(node_argv, node_connection=local_connection)
+    # meiva:note
+    # A new send (`--new-operation`) or an answer without `--operation-key` is a new operation;
+    # its id is minted here, at the entry, and printed by the command as its retry key.
+    new_answer = (
+        getattr(args, "agents_cmd", None) == "answer"
+        and getattr(args, "operation_key", None) is None
+    )
+    new = getattr(args, "new_operation", False) is True or new_answer
+    args.node_operation_id = uuid4() if new else None
+    return args
+
+
+@dataclass(frozen=True)
+class _Dispatch:
+    func: Callable[[argparse.Namespace], int]
+
+
+# meiva:note
+# Run the handler the parser bound to `args`. A handler whose declared options the namespace does
+# not carry (`base.host.boundary.options`) is a parser/handler mismatch, a programming error that raises.
+def _invoke(args: argparse.Namespace) -> int:
+    return options(args, _Dispatch).func(args)
+
+
+# meiva:note
+# Build the invocation's runtime and bind the clock it just built for this command, so the usage
+# the command meters is stamped on the same time source as the rest of what it stamps.
+def _invocation_runtime(home: Path) -> CommandRuntime:
+    from base import telemetry
+    from meiva_meta_harness.cli.database.runtime import CommandRuntime
+
+    command = CommandRuntime.create(home)
+    telemetry.bind_process_clock(command.clock.now)
+    return command
+
+
+# meiva:note
+# Execute an already-parsed CLI namespace against an explicit `declared` home.
+def dispatch_parsed(
+    args: argparse.Namespace,
+    *,
+    declared: Path,
+) -> int:
+    home = declared.resolve()
+    from base.paths.private_dir import ensure_private_dir
+
+    # meiva:note
+    # The one place the user's home is created (owner-only, a symlinked home refused); the
+    # runtime built next only holds the path.
+    ensure_private_dir(declared)
+    command = _invocation_runtime(home)
+    args.runtime = command
+    try:
+        return _invoke(args)
+    except ValidationError as exc:
+        return print_settings_load_failure(exc)
+
+
+def main(argv: list[str]) -> int:
+    """Run one command; embedded callers keep their own log sinks."""
+    node_args = _node_command_args(argv)
+    if node_args is not None:
+        return _invoke(node_args)
+
+    return dispatch_command(argv)
+
+
+# meiva:note
+# Run one command from its argument list.
+def dispatch_command(argv: list[str]) -> int:
+    # meiva:note
+    # Line-buffer stdout so a long command piped into `tee` (every detached rollout / updater
+    # session) streams its own progress in real time instead of block-buffering it to the end of
+    # the log, out of order against its children's unbuffered output.
+    ensure_line_buffered_stdio()
+    node_args = _node_command_args(argv)
+    if node_args is not None:
+        return _invoke(node_args)
+    normalize_process_profile()
+    # meiva:note
+    # The home this command acts on is read here, once, before anything else. `declared` is the
+    # path as the environment spells it (a symlinked home is refused when it is created); `home`
+    # is the resolved path every later owner (the command runtime) is handed.
+    from base.paths.home import resolve_meiva_home
+
+    declared = resolve_meiva_home()
+    args = parse_command_args(argv)
+    return dispatch_parsed(args, declared=declared)
+
+
+def entry() -> int:
+    """Prepare a fresh executable process; embedded callers use main directly."""
+    from base.log import prepare_process_logging
+
+    prepare_process_logging()
+    return main(sys.argv[1:])
+
+
+if __name__ == "__main__":
+    sys.exit(entry())

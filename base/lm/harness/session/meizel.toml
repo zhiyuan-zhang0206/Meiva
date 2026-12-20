@@ -1,18 +1,2 @@
-exports = ["acp", "evidence", "failure.py", "transcript"]
-
-[uses]
-"acp" = ["__init__.py"]
-"evidence" = ["transcript"]
-"__init__.py" = ["background.py", "turn.py", "vocabulary.py"]
-"background.py" = []
-"failure.py" = []
-"turn.py" = []
-"vocabulary.py" = []
-
 [purity]
 "." = "strict"
-"__init__.py" = "strict"
-"background.py" = "strict"
-"failure.py" = "strict"
-"turn.py" = "strict"
-"vocabulary.py" = "strict"

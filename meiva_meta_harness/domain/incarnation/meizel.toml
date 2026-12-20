@@ -1,0 +1,4 @@
+exports = ["prior_messages.py"]
+
+[purity]
+"__init__.py" = "strict"

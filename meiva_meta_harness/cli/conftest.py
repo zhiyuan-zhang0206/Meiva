@@ -1,0 +1,15 @@
+"""CLI orchestration guards apply beside their actual consumers."""
+
+import pytest
+
+from meiva_meta_harness.cli.commands.tests.health_port_guard import (
+    guard_health_port_gate as guard_health_port_gate,
+)
+
+
+@pytest.fixture(autouse=True)
+def _cli_orchestration_guards(
+    guard_health_port_gate: None,
+    homes_get_their_own_ports: None,
+) -> None:
+    """Admit CLI logic while keeping probes off the host."""

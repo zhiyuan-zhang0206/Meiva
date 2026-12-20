@@ -19,9 +19,9 @@ from pathlib import Path
 from typing import Protocol
 
 from base import telemetry
-from base.daemon.schedules.inputs import ScheduleInputs
+from meiva_meta_harness.daemon.schedules.inputs import ScheduleInputs
 
-from base.host.env.harness.convergence import CommandResult
+from meiva_meta_harness.host.env.harness.convergence import CommandResult
 from base.host.env.harness_binaries import locate_harness_binary
 from base.host.env.lifecycle import run_bounded
 from base.host.env.process_lifecycle import ProcessKind

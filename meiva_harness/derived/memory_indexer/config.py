@@ -1,0 +1,49 @@
+# meiva:note
+# The memory-indexer daemon's tuning and the configuration values its root reads once.
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from meiva_harness.derived.memory_indexer.backends.base import BATCH_COMMIT_TIMEOUT_S
+from meiva_harness.derived.memory_indexer.patrol_plan import liveness_ceiling_s
+
+
+@dataclass(frozen=True)
+class MemoryIndexerConfig:
+    loop_interval_s: float = 1.0
+
+    patrol_interval_s: float = 900.0
+
+    retry_backoff_s: float = 60.0
+
+    retry_limit: int = 3
+
+    excluded_basenames: tuple[str, ...] = ("MEMORY.md", "index.md")
+
+    reconcile_chunk_paths: int = 64
+
+    batch_size: int = 32
+    """Texts per embedding call: `embed_content` accepts several inputs, so batching amortizes round-trips."""
+
+    def __post_init__(self) -> None:
+        if self.loop_interval_s <= 0:
+            raise ValueError("loop_interval_s must be positive")
+        if self.patrol_interval_s <= 0:
+            raise ValueError("patrol_interval_s must be positive")
+        if self.retry_backoff_s <= 0:
+            raise ValueError("retry_backoff_s must be positive")
+        if self.retry_limit < 0:
+            raise ValueError("retry_limit must not be negative")
+        if self.reconcile_chunk_paths < 1:
+            raise ValueError("reconcile_chunk_paths must be at least 1")
+        if self.batch_size < 1:
+            raise ValueError("batch_size must be at least 1")
+        for name in self.excluded_basenames:
+            if not name or "/" in name or "\\" in name:
+                raise ValueError(f"excluded_basenames entries must be plain file names: {name!r}")
+
+
+def liveness_timeout_seconds(timeout_seconds: float) -> float:
+    """Cover one provider request plus local scheduling and commit slack."""
+    return liveness_ceiling_s(max(timeout_seconds, BATCH_COMMIT_TIMEOUT_S))

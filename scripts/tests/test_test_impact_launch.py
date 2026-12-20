@@ -14,13 +14,13 @@ def _write(root: Path, relative: str, content: str) -> None:
 # meiva:note
 # A test that starts `python -m package` runs `package/__main__.py`: the launch must carry the edge
 # to the entry module, or a change to what the process imports selects none of the tests that run it
-# (the node gateway tests start `-m cli` and the host runtime, and went unselected for that reason).
+# (the node gateway tests start `-m meiva_meta_harness.cli` and the host runtime, and went unselected for that reason).
 def test_a_test_that_launches_a_package_depends_on_what_its_entry_module_imports(
     tmp_path: Path,
 ) -> None:
     _write(tmp_path, "pyproject.toml", '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n')
-    _write(tmp_path, "cli/__init__.py", "")
-    _write(tmp_path, "cli/__main__.py", "from cli import commands\n")
+    _write(tmp_path, "meiva_meta_harness/cli/__init__.py", "")
+    _write(tmp_path, "meiva_meta_harness/cli/__main__.py", "from cli import commands\n")
     _write(tmp_path, "cli/commands.py", "")
     _write(
         tmp_path,
@@ -33,5 +33,7 @@ def test_a_test_that_launches_a_package_depends_on_what_its_entry_module_imports
 
     impact = test_impact.build_impact(tmp_path, frozenset({"tests/unit/test_process.py"}))
 
-    assert impact.runtime_tests("cli/__main__.py") == {"tests/unit/test_process.py"}
+    assert impact.runtime_tests("meiva_meta_harness/cli/__main__.py") == {
+        "tests/unit/test_process.py"
+    }
     assert impact.runtime_tests("cli/commands.py") == {"tests/unit/test_process.py"}

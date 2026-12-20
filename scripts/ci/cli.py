@@ -14,14 +14,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from base.host.env.boot_actions import enter_scratch_home
+from meiva_meta_harness.host.env.boot_actions import enter_scratch_home
 
 if __name__ == "__main__":
     enter_scratch_home()
 
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.host.net.ports import SYSTEM_URL_OPENER
 from base.host.system.hostport import Host
+from meiva_meta_harness.host.net.ports import SYSTEM_URL_OPENER
 from scripts.ci.pull_requests.commands import main as main
 from scripts.ci.pull_requests.status import CIResult as CIResult
 from scripts.ci.pull_requests.status import CIStatus as CIStatus

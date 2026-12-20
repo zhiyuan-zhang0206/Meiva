@@ -114,7 +114,7 @@ _GLOBAL_PATTERNS: tuple[re.Pattern[str], ...] = (
 _WIRE_UI_PREFIXES = (
     "ui/web/src/",
     "base/api_contracts/",
-    "services/agent_runner/agent_host/invocation/",
+    "meiva_meta_harness/agent_host/invocation/",
 )
 _WIRE_UI_PATTERN = re.compile(
     rf"(?<![a-zA-Z0-9_])(?:{_W}_agent_id|{_W}_plugin|runtime_{_W})(?![a-zA-Z0-9_])"
@@ -134,15 +134,15 @@ _FROZEN_PATH_PREFIXES = (
 # persisted formats whose bytes already spell the old word. A marker anywhere else exempts nothing.
 _MARKER_PATHS = frozenset(
     {
-        "services/agent_runner/agent_host/invocation/host_runtime/host_db/tests/test_migration.py",
+        "meiva_meta_harness/agent_host/invocation/host_runtime/host_db/tests/test_migration.py",
         # A dormant agent.db may still hold the legacy forward-resume table as session evidence.
-        "services/agent_runner/agent_host/invocation/host_runtime/resume.py",
+        "meiva_meta_harness/agent_host/invocation/host_runtime/resume.py",
         # The public meiva.schedules field names the host capability service mirrors.
-        "services/agent_runner/agent_host/invocation/host_runtime/capabilities/decisions.py",
-        "services/agent_runner/agent_host/invocation/host_runtime/capabilities/tests/child_schedules.py",
-        "services/agent_runner/agent_host/invocation/host_runtime/capabilities/tests/test_decisions.py",
+        "meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/decisions.py",
+        "meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/tests/child_schedules.py",
+        "meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/tests/test_decisions.py",
         # The cutover step that renames the pre-rename host-local token file on disk.
-        "services/agent_runner/host_deploy/node_deploy.py",
+        "meiva_meta_harness/host_deploy/node_deploy.py",
     }
 )
 

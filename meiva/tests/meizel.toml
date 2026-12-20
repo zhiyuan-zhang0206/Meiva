@@ -1,13 +1,1 @@
 exports = ["fixtures"]
-
-[uses]
-"bootstrap" = ["fixtures"]
-"namespaces" = ["fixtures"]
-"path_scopes.toml" = ["fixtures"]
-"skills" = ["fixtures"]
-"test_schedule_capability.py" = ["fixtures"]
-"test_attachment_transport.py" = ["fixtures"]
-"test_agent_identity.py" = ["bootstrap", "fixtures"]
-"test_files.py" = ["fixtures"]
-"test_metering_meiva.py" = ["bootstrap"]
-"test_turn_identity_meiva.py" = ["fixtures"]

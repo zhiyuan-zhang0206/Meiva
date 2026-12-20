@@ -39,15 +39,23 @@ def test_transitive_relative_helpers_and_imported_tests_are_runtime_edges(tmp_pa
     _write(root, "base/leaf.py")
     _write(root, "tests/support/inner.py", "from base import leaf\n")
     _write(root, "tests/support/outer.py", "from . import inner\n")
-    _write(root, "base/tests/test_shared.py", "from tests.support import outer\n")
-    _write(root, "tests/consumer/test_scenario.py", "from base.tests import test_shared\n")
+    _write(
+        root, "meiva_meta_harness/tests/base/test_shared.py", "from tests.support import outer\n"
+    )
+    _write(
+        root,
+        "tests/consumer/test_scenario.py",
+        "from meiva_meta_harness.tests.base import test_shared\n",
+    )
     reverse = test_selector.build_import_reverse_map(root)
     assert reverse["base/leaf.py"] == {
-        "base/tests/test_shared.py",
+        "meiva_meta_harness/tests/base/test_shared.py",
         "tests/consumer/test_scenario.py",
     }
     _assert_selected(root, "tests/support/inner.py", "tests/consumer/test_scenario.py")
-    _assert_selected(root, "base/tests/test_shared.py", "tests/consumer/test_scenario.py")
+    _assert_selected(
+        root, "meiva_meta_harness/tests/base/test_shared.py", "tests/consumer/test_scenario.py"
+    )
 
 
 def test_shared_dependency_cycle_propagates_every_consumer(tmp_path: Path) -> None:
@@ -83,10 +91,16 @@ def test_empty_consumer_universe_has_no_reachable_unknowns(tmp_path: Path) -> No
 def test_path_scoped_fixture_closure_reaches_tests_outside_its_owner(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     _write(root, "base/leaf.py")
-    _write(root, "agent/tests/agent_tests.py", "from base import leaf\n")
+    _write(root, "meiva_harness/agent/tests/agent_tests.py", "from base import leaf\n")
     _write(root, "base/consumer/tests/test_scope.py", "def test_scope(): pass\n")
-    _write(root, "base/consumer/tests/path_scopes.toml", '"agent.tests.agent_tests" = ["."]\n')
-    _assert_selected(root, "agent/tests/agent_tests.py", "base/consumer/tests/test_scope.py")
+    _write(
+        root,
+        "base/consumer/tests/path_scopes.toml",
+        '"meiva_harness.agent.tests.agent_tests" = ["."]\n',
+    )
+    _assert_selected(
+        root, "meiva_harness/agent/tests/agent_tests.py", "base/consumer/tests/test_scope.py"
+    )
     _assert_selected(root, "base/leaf.py", "base/consumer/tests/test_scope.py")
 
 
@@ -146,8 +160,8 @@ def test_a_nested_conftest_is_still_a_runtime_dependency_of_its_tests(tmp_path: 
     ("source", "changed"),
     [
         (
-            'import subprocess\nsubprocess.run(["python", "-m", "services.agent_runner.pty_sessions.daemon"])\n',
-            "services/agent_runner/pty_sessions/daemon.py",
+            'import subprocess\nsubprocess.run(["python", "-m", "meiva_meta_harness.pty_sessions.daemon"])\n',
+            "meiva_meta_harness/pty_sessions/daemon.py",
         ),
         (
             'import subprocess\nsubprocess.run(["python", "-c", "from base import leaf"])\n',
@@ -296,7 +310,7 @@ def test_an_internal_edit_still_runs_the_test_that_asserts_the_module(tmp_path: 
     )
     _write(
         root,
-        "base/lm/tests/test_lm.py",
+        "meiva_harness/lm/tests/test_lm.py",
         "from base.lm.retry import compute_backoff\n\ndef test_lm():\n    assert compute_backoff(2) == 200\n",
     )
     _write(root, "base/lm/__init__.py", "from base.lm.retry import compute_backoff\n")
@@ -320,7 +334,7 @@ def test_an_internal_edit_still_runs_the_test_that_asserts_the_module(tmp_path: 
     )
     internal = test_selector.select_tests(["base/lm/retry.py"], repo_root=root, base_ref=base)
     assert internal.decision == "SELECTED"
-    assert internal.tests == ("base/lm/tests/test_lm.py", "tests/consumer/test_cli.py")
+    assert internal.tests == ("meiva_harness/lm/tests/test_lm.py", "tests/consumer/test_cli.py")
 
     _write(
         root,
@@ -332,7 +346,10 @@ def test_an_internal_edit_still_runs_the_test_that_asserts_the_module(tmp_path: 
         ["base/lm/retry.py"], repo_root=root, base_ref=base
     )
     assert signature_changed.decision == "SELECTED"
-    assert signature_changed.tests == ("base/lm/tests/test_lm.py", "tests/consumer/test_cli.py")
+    assert signature_changed.tests == (
+        "meiva_harness/lm/tests/test_lm.py",
+        "tests/consumer/test_cli.py",
+    )
 
 
 _BATCH_BODY = """This pull request is based on the [main branch](https://github.com/o/r/tree/main) at [SHA 02af8a4dc690](https://github.com/o/r/commit/02af8a4dc690).

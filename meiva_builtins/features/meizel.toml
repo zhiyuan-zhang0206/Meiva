@@ -1,9 +1,5 @@
-exports = ["code", "exec_surface.py", "fleet", "memory", "registry.py", "self_evolution", "to_user"]
+exports = ["code", "fleet", "memory", "self_evolution", "to_user"]
 
-[uses]
-"exec_surface.py" = ["code", "to_user"]
-"registry.py" = ["code", "fleet", "memory", "self_evolution", "to_user"]
-"tests" = ["code"]
 
 [purity]
 "__init__.py" = "strict"

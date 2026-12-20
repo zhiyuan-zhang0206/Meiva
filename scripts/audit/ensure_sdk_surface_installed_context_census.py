@@ -18,7 +18,7 @@
 #             `MeivaContext(...)` that names no `environ=`. This count must be 0.
 #
 # Baselines (main `5a63c8014`): the parser sees 30 call expressions; the runtime
-# denominator is 31, because `agent/tests/execution/test_context_binding.py` keeps one child
+# denominator is 31, because `meiva_harness/agent/tests/execution/test_context_binding.py` keeps one child
 # script in a string and that script calls `meiva.ensure_sdk_surface_installed()` when it
 # runs. A text search sees 38 lines on the same tree — 7 of them are comments or assertions on
 # generated script text — so a grep count is never the number of call sites, which is why this
@@ -47,11 +47,11 @@ SKIP = frozenset({".venv", "node_modules", "__pycache__", ".git", ".worktrees", 
 # a bare child that binds nothing is deliberate, because with no bound context the SDK answers an
 # empty name list instead of inventing a home, and those children need plugin namespaces only.
 BOUND_REASONS = {
-    "agent/execution/child.py": (
+    "meiva_harness/agent/execution/child.py": (
         "the exec child binds MeivaContext(environ=os.environ) at entry, before the state slot "
         "materializes and loads the surface"
     ),
-    "agent/tests/execution/child_lazy_imports.py": (
+    "meiva_harness/agent/tests/execution/child_lazy_imports.py": (
         "a no-context child: the SDK lists no skill names, and it needs the plugin namespaces only"
     ),
     "meiva/__init__.py": (
@@ -61,13 +61,13 @@ BOUND_REASONS = {
     "meiva/boot.py": (
         "the missing-name load for a launched child runs after boot prepared that context"
     ),
-    "meiva/tests/bootstrap/child_sdk_disable.py": (
+    "tests/components/meiva/sdk/tests/bootstrap/child_sdk_disable.py": (
         "a no-context child: it reads the disable matrix, not the name index"
     ),
-    "meiva/tests/bootstrap/child_sdk_probes.py": (
+    "tests/components/meiva/sdk/tests/bootstrap/child_sdk_probes.py": (
         "a no-context child: it probes the process posture, not the name index"
     ),
-    "meiva/tests/namespaces/sdk_surface/base_config/_service_read_lite_child.py": (
+    "tests/components/meiva/sdk/tests/namespaces/sdk_surface/base_config/_service_read_lite_child.py": (
         "a no-context child: it probes the config authority, not the name index"
     ),
 }

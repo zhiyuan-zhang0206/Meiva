@@ -1,5 +1,5 @@
 # meiva:note
-# Unit tests for meiva.mcps._browser, the in-daemon client for the browser-mcp service. No real browser daemon: the line protocol runs over a real socket pair or a real unix socket under a short temp home. Mirrors the wrapper's protocol expectations: the service answers `list_tools` with a bare tool-dict list and `call_tool` with a CallToolResult dump, both as one JSON line.
+# Unit tests for meiva.mcps.browser, the in-daemon client for the browser-mcp service. No real browser daemon: the line protocol runs over a real socket pair or a real unix socket under a short temp home. Mirrors the wrapper's protocol expectations: the service answers `list_tools` with a bare tool-dict list and `call_tool` with a CallToolResult dump, both as one JSON line.
 from __future__ import annotations
 
 import asyncio
@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-import meiva.mcps._browser as browser_mod
+import meiva.mcps.browser as browser_mod
 from base.clock.tests.manual_timers import ManualTimers
 from base.paths import chrome_mcp_socket
 from meiva.mcps.tests.line_streams import LinePeer, leftover_socket, line_pair

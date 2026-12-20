@@ -1,0 +1,6 @@
+exports = ["decision.py", "provider.py", "tests"]
+
+[uses]
+"decision.py" = ["decision_protocol.py"]
+"provider.py" = ["decision.py"]
+"tests" = ["provider.py"]

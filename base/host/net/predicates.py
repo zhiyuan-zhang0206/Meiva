@@ -24,7 +24,7 @@ def is_loopback_host(host: str) -> bool:
     A loopback address is only reachable from the same box, so a *remote* node
     that advertises one is misconfigured: the dialer would hit itself instead of
     the peer. `cli/start_intent.py` and the machine-registration path
-    (`base.cluster.machines.register_self`) use this to refuse a loopback reachable
+    (`meiva_meta_harness.cluster.machines.register_self`) use this to refuse a loopback reachable
     address for a host the gateway must reach over the network.
     """
     h = host.strip().lower().removeprefix("[").removesuffix("]")
@@ -41,7 +41,7 @@ def is_ipv4_literal(host: str) -> bool:
     IPv4 literal, routing the connection through the carrier's own NAT64
     gateway; when the literal is CGNAT/private space (this cluster's
     VPN-overlay 100.64.0.0/10 addresses), that gateway has no route back and
-    the dial hangs or times out. `base/host/net/http_dial.py` (httpx) uses this
+    the dial hangs or times out. `meiva_meta_harness/host/net/http_dial.py` (httpx) uses this
     predicate to bypass resolution for exactly the hosts where it can never be
     anything other than itself.
 

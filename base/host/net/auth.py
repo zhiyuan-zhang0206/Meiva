@@ -8,7 +8,7 @@ keep only SHA-256 digests and verify against those (`verify_bearer_digest`).
 
 Pure stdlib so this foundational module stays importable without host configuration.
 The browser HTTP transport owns its session records and revocation
-(`services.agent_runner.browser_http.session`).
+(`meiva_meta_harness.browser_http.session`).
 """
 
 from __future__ import annotations

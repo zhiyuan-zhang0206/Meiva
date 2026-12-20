@@ -5,7 +5,7 @@ Health daemons without a supplied override use the defaults derived in
 8122 belong to retired slots and are reserved.
 
 Tests never use these numbers: every port a test binds or dials comes from the
-kernel or from a private range above 21000, and `base/cluster/tests/test_fixed_ports.py`
+kernel or from a private range above 21000, and `meiva_meta_harness/cluster/tests/test_fixed_ports.py`
 keeps the whole table below it.
 """
 

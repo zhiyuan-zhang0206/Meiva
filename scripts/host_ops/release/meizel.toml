@@ -1,15 +1,15 @@
 exports = ["base.py", "bisect_train.py", "certify.py", "client_release_baseline.py", "evidence.py", "git_tags.py", "nightly.py", "promote.py", "publish_client_release.py", "release_target.py", "stage_client_release.py", "tag.py"]
 
 [uses]
-"client_release_baseline.py" = ["github_releases.py"]
-"publish_client_release.py" = ["client_release_baseline.py", "github_releases.py"]
-"stage_client_release.py" = ["client_release_baseline.py", "github_releases.py"]
 "base.py" = ["git_tags.py", "release_target.py"]
 "bisect_train.py" = ["git_tags.py", "release_target.py"]
-"certify.py" = ["git_tags.py", "tag.py", "release_target.py"]
+"certify.py" = ["git_tags.py", "release_target.py", "tag.py"]
+"client_release_baseline.py" = ["github_releases.py"]
 "evidence.py" = ["git_tags.py"]
-"promote.py" = ["git_tags.py", "release_target.py"]
 "git_tags.py" = ["release_target.py"]
+"promote.py" = ["git_tags.py", "release_target.py"]
+"publish_client_release.py" = ["client_release_baseline.py", "github_releases.py"]
+"stage_client_release.py" = ["client_release_baseline.py", "github_releases.py"]
 "tag.py" = ["git_tags.py", "release_target.py"]
 "tests" = ["base.py", "bisect_train.py", "certify.py", "client_release_baseline.py", "evidence.py", "git_tags.py", "github_releases.py", "nightly.py", "promote.py", "publish_client_release.py", "release_target.py", "stage_client_release.py", "tag.py"]
 
@@ -17,10 +17,10 @@ exports = ["base.py", "bisect_train.py", "certify.py", "client_release_baseline.
 "base.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
 "bisect_train.py" = { kinds = ["argv", "pid", "environ", "random"], why = "the __main__ guard reads argv[1:] once and hands it to main, and names the interpreter it runs on (sys.executable) for the `git bisect run` child it starts and for the pytest-python fallback when the repository has no virtualenv; each bisect probe runs in a throwaway home and a throwaway worktree it creates and removes (`tempfile.TemporaryDirectory()`), so it reads the environment's temporary directory and the OS's random name for those paths" }
 "certify.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
+"client_release_baseline.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
 "evidence.py" = { kinds = ["argv", "pid"], why = "the process entry passes the target and evidence timestamp from argv and the Actions API response from stdin" }
 "nightly.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
 "promote.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
-"tag.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
-"client_release_baseline.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
 "publish_client_release.py" = { kinds = ["argv"], why = "the CLI reads the staged release and Latest snapshot from argv" }
 "stage_client_release.py" = { kinds = ["argv"], why = "the CLI reads build metadata and explicit workspace paths from argv" }
+"tag.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }

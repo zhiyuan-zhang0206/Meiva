@@ -1,0 +1,4 @@
+exports = ["host_store.py"]
+
+[purity]
+"__init__.py" = "strict"

@@ -69,7 +69,7 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     ),
     "tests/components/base/test_uvicorn_stdlib_intercept.py": (
         "integration",
-        "stdlib logging of a real uvicorn server reaches the base handler through the gateway and the memory-search service: spans base, gateway, services.derived.memory_search, no one of which may import all the others",
+        "stdlib logging of a real uvicorn server reaches the base handler through the gateway and the memory-search service: spans base, gateway, meiva_meta_harness.derived.memory_search, no one of which may import all the others",
     ),
     "tests/ci/test_backend_test_gate.py": (
         "contract",
@@ -261,7 +261,7 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     ),
     "tests/contracts/test_desktop_mcp_launcher_environment.py": (
         "contract",
-        "audits launcher source in both meiva/ and services/ for explicit process environments",
+        "audits launcher source in both meiva/ and meiva_meta_harness/ for explicit process environments",
     ),
     "tests/contracts/test_meizel_data.py": (
         "contract",
@@ -277,7 +277,7 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     ),
     "tests/contracts/test_lint_marker_contract.py": (
         "contract",
-        "scans every system-note writer in agent/, meiva_builtins/ and demos/ for a NoteTag value",
+        "scans every system-note writer in meiva_harness/agent/, meiva_builtins/ and demos/ for a NoteTag value",
     ),
     "tests/contracts/test_workflow_trigger_contract.py": (
         "contract",

@@ -26,7 +26,7 @@ def payload_browser_send_id(payload: Mapping[str, object] | None) -> str | None:
 # meiva:note
 # ALL sees interrupts and aged restarts. FOREGROUND sees interrupts only.
 # LIFECYCLE sees aged restarts only.
-# meiva:link agent/graph/docs/turn-interrupts.md
+# meiva:link meiva_harness/agent/graph/docs/turn-interrupts.md
 class InterruptScope(StrEnum):
     ALL = "all"
     FOREGROUND = "foreground"

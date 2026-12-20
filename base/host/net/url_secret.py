@@ -1,10 +1,10 @@
 """Rewrite the identity parts of a data-plane URL's netloc — stdlib only, so it
-is safe to import in a pure core module and from base.cluster.
+is safe to import in a pure core module and from meiva_meta_harness.cluster.
 
 Names-as-data (path-only identity): the username / database a URL carries ARE
 the cluster's data-plane identifiers — they are never derived from a name.
 `url_with_userinfo` sets the full identity and is used at birth, when the
-identifier is chosen (`base.cluster.DATA_PLANE_IDENTITY`); `url_with_password`
+identifier is chosen (`meiva_meta_harness.cluster.DATA_PLANE_IDENTITY`); `url_with_password`
 rotates only the password; `url_with_host` moves a URL to another host while
 carrying its userinfo verbatim.
 """
@@ -96,7 +96,7 @@ def url_with_host(url: str, host: str) -> str:
     double-encode it and change the credential bytes before the dial). An IPv6
     replacement host is bracketed.
 
-    Used by the hosted-endpoint placement (`services.derived.embeddinggemma.placement`)
+    Used by the hosted-endpoint placement (`base.embeddings.placement`)
     when it points a hosted endpoint at another host while identity/port/path stay
     exactly as derived."""
     parts = urlsplit(url)

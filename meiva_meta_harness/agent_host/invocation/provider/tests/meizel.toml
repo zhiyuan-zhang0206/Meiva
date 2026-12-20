@@ -1,0 +1,2 @@
+[uses]
+"host_claude_cli.py" = ["claude_input.py"]

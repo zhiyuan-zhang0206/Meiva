@@ -1,0 +1,6 @@
+exports = ["agent_runtime.py", "notes.py"]
+
+
+[uses]
+"agent_runtime.py" = ["inheritance", "notes.py"]
+"tests" = ["agent_runtime.py", "inheritance"]

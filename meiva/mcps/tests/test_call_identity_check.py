@@ -3,11 +3,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from base.agents.context.identity import AgentIdentity
 from meiva.mcps._tools import call_raw, list_tools, resolve_agent_id
 from meiva.mcps.tests._mcps_helpers import local_mcp_clients, tool_source
 from meiva.mcps.tests.stub_daemon import Respond, StubDaemon, ok_line
 from meiva.mcps.tests.stub_daemon import stub_daemon as stub_daemon
+from meiva.support.context.identity import AgentIdentity
 
 Start = Callable[[Respond], StubDaemon]
 

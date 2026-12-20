@@ -1,0 +1,3 @@
+[uses]
+"test_process.py" = ["sleeper.py"]
+"test_process_oom.py" = ["sleeper.py"]

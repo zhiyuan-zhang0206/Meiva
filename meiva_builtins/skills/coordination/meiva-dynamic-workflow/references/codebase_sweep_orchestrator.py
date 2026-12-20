@@ -130,7 +130,7 @@ def show_progress(wave: int, done: int, total: int, stage: str) -> None:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 W1_TARGETS = [
-    ("scout-agent", REPO_ROOT / "agent", "agent/"),
+    ("scout-agent", REPO_ROOT / "agent", "meiva_harness/agent/"),
     ("scout-meiva", REPO_ROOT / "meiva", "meiva/"),
     ("scout-base", REPO_ROOT / "base", "base/"),
     ("scout-builtins", REPO_ROOT / "meiva_builtins", "meiva_builtins/"),

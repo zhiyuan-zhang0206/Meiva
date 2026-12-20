@@ -18,7 +18,7 @@ from scripts.model_registry.plugin_price_source import provider_manifest, unit_m
 
 _URL = "https://example.com/decisions"
 
-_DECISION_PLUGIN = """from base.lm.provider_api import (
+_DECISION_PLUGIN = """from meiva_harness.lm.provider_api import (
     DecisionModelSpec,
     DecisionProviderContribution,
     PriceRates,
@@ -50,7 +50,7 @@ PROVIDER = DecisionProviderContribution(
 )
 """
 
-_CHAT_AND_DECISION_PLUGIN = """from base.lm.provider_api import (
+_CHAT_AND_DECISION_PLUGIN = """from meiva_harness.lm.provider_api import (
     DecisionModelSpec,
     DecisionProviderContribution,
     PriceRates,
@@ -97,9 +97,9 @@ DECISION_PROVIDER = DecisionProviderContribution(
 """
 
 
-_SPLIT_FACE = """from base.lm.provider_api import ProviderContribution, with_fast_variants
-from base.lm.providers.split.models import MODELS
-from base.lm.providers.split.prices import FAST_PRICES, PRICES
+_SPLIT_FACE = """from meiva_harness.lm.provider_api import ProviderContribution, with_fast_variants
+from meiva_harness.lm.providers.split.models import MODELS
+from meiva_harness.lm.providers.split.prices import FAST_PRICES, PRICES
 
 
 def build(ctx):
@@ -116,7 +116,7 @@ def contribute():
 _SPLIT_MODELS = """MODELS = {"split-chat": None, "split-fast-base": None}
 """
 
-_SPLIT_PRICES = """from base.lm.provider_api import PriceRates
+_SPLIT_PRICES = """from meiva_harness.lm.provider_api import PriceRates
 
 PRICES = {
     "split-chat": PriceRates(
@@ -141,7 +141,7 @@ FAST_PRICES = {
 """
 
 
-_OTHER_PLUGIN = """from base.lm.provider_api import PriceRates, ProviderContribution
+_OTHER_PLUGIN = """from meiva_harness.lm.provider_api import PriceRates, ProviderContribution
 
 
 PROVIDER = ProviderContribution(
@@ -214,7 +214,10 @@ def _repo(
 ) -> tuple[Path, Path]:
     return _write_repo(
         tmp_path,
-        {f"base/lm/providers/{plugin}/provider.py": source for plugin, source in sources.items()},
+        {
+            f"meiva_harness/lm/providers/{plugin}/provider.py": source
+            for plugin, source in sources.items()
+        },
         models,
     )
 
@@ -227,7 +230,7 @@ def test_a_decision_provider_contribution_is_synchronized(
         {"fixture": _DECISION_PLUGIN},
         {"jev-9.9.9": _entry(("0.05", "0.05", "0"), checked_at="2026-10-20")},
     )
-    provider = root / "base/lm/providers/fixture/provider.py"
+    provider = root / "meiva_harness/lm/providers/fixture/provider.py"
 
     result = pricing_updater.sync_plugin_rates(archive, root)
 
@@ -238,7 +241,7 @@ def test_a_decision_provider_contribution_is_synchronized(
     )
     assert "periods=(" not in rewritten
     assert (
-        "base/lm/providers/fixture/provider.py: PROVIDER — 1 priced model(s), 1 drifted\n"
+        "meiva_harness/lm/providers/fixture/provider.py: PROVIDER — 1 priced model(s), 1 drifted\n"
         in capsys.readouterr().out
     )
 
@@ -254,7 +257,7 @@ def test_every_declaration_in_one_provider_file_is_synchronized(
             "decision-model": _entry(("0.07", "0.07", "0"), checked_at="2026-10-20"),
         },
     )
-    provider = root / "base/lm/providers/fixture/provider.py"
+    provider = root / "meiva_harness/lm/providers/fixture/provider.py"
 
     result = pricing_updater.sync_plugin_rates(archive, root)
 
@@ -272,7 +275,7 @@ def test_every_declaration_in_one_provider_file_is_synchronized(
 
 def test_a_declaration_type_must_come_from_the_provider_contract(tmp_path: Path) -> None:
     source = _DECISION_PLUGIN.replace(
-        "from base.lm.provider_api import", "from base.lm.other import"
+        "from meiva_harness.lm.provider_api import", "from base.lm.other import"
     )
 
     with pytest.raises(RuntimeError, match="expected a top-level"):
@@ -291,7 +294,7 @@ def test_a_malformed_declaration_fails_loudly_and_writes_nothing(tmp_path: Path)
             "jev-9.9.9": _entry(("0.05", "0.05", "0"), checked_at="2026-10-20"),
         },
     )
-    healthy = root / "base/lm/providers/fixture/provider.py"
+    healthy = root / "meiva_harness/lm/providers/fixture/provider.py"
     before = healthy.read_text(encoding="utf-8")
 
     with pytest.raises(RuntimeError, match="must have one literal models= mapping"):
@@ -331,9 +334,9 @@ def test_a_declaration_split_across_sibling_modules_is_synchronized(tmp_path: Pa
     root, archive = _write_repo(
         tmp_path,
         {
-            "base/lm/providers/split/provider.py": _SPLIT_FACE,
-            "base/lm/providers/split/models.py": _SPLIT_MODELS,
-            "base/lm/providers/split/prices.py": _SPLIT_PRICES,
+            "meiva_harness/lm/providers/split/provider.py": _SPLIT_FACE,
+            "meiva_harness/lm/providers/split/models.py": _SPLIT_MODELS,
+            "meiva_harness/lm/providers/split/prices.py": _SPLIT_PRICES,
         },
         {
             "split-chat": _entry(("2.0", "0.2", "6.0"), checked_at="2026-10-20"),
@@ -341,7 +344,7 @@ def test_a_declaration_split_across_sibling_modules_is_synchronized(tmp_path: Pa
             "split-fast-base-fast": _entry(("5.0", "0.5", "15.0"), checked_at="2026-10-20"),
         },
     )
-    package = root / "base/lm/providers/split"
+    package = root / "meiva_harness/lm/providers/split"
     face = (package / "provider.py").read_text(encoding="utf-8")
 
     result = pricing_updater.sync_plugin_rates(archive, root)
@@ -364,16 +367,16 @@ def test_a_declaration_split_across_sibling_modules_is_synchronized(tmp_path: Pa
 # That boundary is what makes reading a whole package safe, so it is asserted as a refusal.
 def test_a_declaration_named_from_another_package_is_refused(tmp_path: Path) -> None:
     face = _SPLIT_FACE.replace(
-        "from base.lm.providers.split.prices import FAST_PRICES, PRICES",
-        "from base.lm.providers.other.prices import FAST_PRICES, PRICES",
+        "from meiva_harness.lm.providers.split.prices import FAST_PRICES, PRICES",
+        "from meiva_harness.lm.providers.other.prices import FAST_PRICES, PRICES",
     )
     root, archive = _write_repo(
         tmp_path,
         {
-            "base/lm/providers/split/provider.py": face,
-            "base/lm/providers/split/models.py": _SPLIT_MODELS,
-            "base/lm/providers/other/provider.py": _OTHER_PLUGIN,
-            "base/lm/providers/other/prices.py": _SPLIT_PRICES,
+            "meiva_harness/lm/providers/split/provider.py": face,
+            "meiva_harness/lm/providers/split/models.py": _SPLIT_MODELS,
+            "meiva_harness/lm/providers/other/provider.py": _OTHER_PLUGIN,
+            "meiva_harness/lm/providers/other/prices.py": _SPLIT_PRICES,
         },
         {
             "split-chat": _entry(("2.0", "0.2", "6.0"), checked_at="2026-10-20"),
@@ -384,7 +387,7 @@ def test_a_declaration_named_from_another_package_is_refused(tmp_path: Path) -> 
             "other-chat": _entry(("7.0", "0.7", "21.0"), checked_at="2026-10-20"),
         },
     )
-    package = root / "base/lm/providers"
+    package = root / "meiva_harness/lm/providers"
     before = {path: path.read_text(encoding="utf-8") for path in sorted(package.glob("*/**/*.py"))}
 
     with pytest.raises(RuntimeError, match="must have one literal pricing= mapping"):

@@ -8,8 +8,8 @@ import pytest
 
 from base.clock import Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
-from base.host.net.tests.fake_url_opener import FakeUrlOpener
-from base.host.system.tests.fake_commands import FakeCommands, Reply, fake_host
+from meiva_meta_harness.host.net.tests.fake_url_opener import FakeUrlOpener
+from meiva_meta_harness.host.system.tests.fake_commands import FakeCommands, Reply, fake_host
 from scripts.ci.pull_requests import (
     commands,
     job_rerun,

@@ -1,9 +1,0 @@
-exports = ["model.py", "render.py"]
-
-[uses]
-"tests" = ["render.py"]
-
-[purity]
-"__init__.py" = "strict"
-"model.py" = "strict"
-"render.py" = "strict"

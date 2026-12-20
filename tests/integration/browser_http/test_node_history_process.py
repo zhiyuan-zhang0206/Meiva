@@ -7,10 +7,14 @@ from typing import TypedDict
 import httpx
 from pydantic import TypeAdapter
 
-from base.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
-from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
-from base.db.sqlite.schemas.agent import AGENT_DB
-from base.db.sqlite.schemas.host import HOST_DB
+from meiva_meta_harness.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
+from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
+    AGENT,
+    CLUSTER,
+    OTHER_AGENT,
+)
+from meiva_meta_harness.storage.schemas.agent import AGENT_DB
+from meiva_meta_harness.storage.schemas.host import HOST_DB
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     HOST_TOKEN,

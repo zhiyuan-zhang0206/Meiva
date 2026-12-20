@@ -22,9 +22,9 @@ import pytest
 
 from base.clock import Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
-from base.host.net.ports import UrlOpener
 from base.host.system.hostport import Host
-from base.host.system.tests.fake_commands import Reply, fake_host
+from meiva_meta_harness.host.net.ports import UrlOpener
+from meiva_meta_harness.host.system.tests.fake_commands import Reply, fake_host
 from scripts.ci.pull_requests import status
 from scripts.ci.pull_requests.tests.ci_evidence import monitor_host, probe, rollup
 

@@ -96,7 +96,7 @@ def browser_incapability(
     at launch -- so each reason names the fix, not just the missing prong.
 
     ``browser_capable()`` (the bool gate) and
-    ``services.desktop.browser.daemon.assert_browser_capable()`` (the raising preflight)
+    ``meiva_meta_harness.desktop.browser.daemon.assert_browser_capable()`` (the raising preflight)
     both derive from this, so the capability logic lives in exactly one place.
     """
     effective_display = display_available(host=host) if has_display is None else has_display

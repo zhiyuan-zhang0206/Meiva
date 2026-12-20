@@ -5,7 +5,7 @@ exports = ["accounting.py", "classify_paths.py", "commands.py", "status.py"]
 "diagnose.py" = ["job_rerun.py"]
 "monitor.py" = ["status.py"]
 "owner_operations.py" = ["job_rerun.py"]
-"tests" = ["accounting.py", "commands.py", "diagnose.py", "gate/merge_gate.py", "gate/merge_ready.py", "job_rerun.py", "monitor.py", "pyright_scope.py", "status.py", "test_cache.py"]
+"tests" = ["accounting.py", "commands.py", "diagnose.py", "gate", "gate/merge_gate.py", "gate/merge_ready.py", "job_rerun.py", "monitor.py", "pyright_scope.py", "status.py", "test_cache.py"]
 "watch_pr.py" = ["status.py"]
 
 [roots]

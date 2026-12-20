@@ -5,7 +5,7 @@ import json
 import pytest
 
 from base.host.system.hostport import Host
-from base.host.system.tests.fake_commands import FakeCommands, Reply, fake_host
+from meiva_meta_harness.host.system.tests.fake_commands import FakeCommands, Reply, fake_host
 from scripts.ci.pull_requests.diagnose import classify_check, diagnose_pr, print_diagnosis
 
 # meiva:note

@@ -36,7 +36,7 @@ def _redact_mapping(mapping: Mapping[str, object]) -> dict[str, object]:
 
 # meiva:note
 # The narrowing `base.host.boundary.json_values` owns for decoded JSON, in the one place `base.log`
-# can have it: the root manifest declares `"log" = ["paths"]` and `base.host` declares `base.log`,
+# can have it: the root manifest declares `"log" = ["paths"]` and `meiva_meta_harness.host` declares `base.log`,
 # so importing the shared pair would close a cycle. A key that is not a string cannot be a secret
 # name, so it keeps its value untouched.
 def _is_mapping(value: object) -> TypeGuard[Mapping[object, object]]:

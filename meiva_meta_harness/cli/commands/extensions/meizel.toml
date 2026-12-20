@@ -1,0 +1,10 @@
+exports = ["memory.py", "memory_setup.py", "parsers", "skill.py", "tests"]
+
+[uses]
+"mcp.py" = ["plans"]
+"memory.py" = ["memory_setup.py"]
+"parsers" = ["mcp.py", "memory.py", "memory_setup.py", "skill.py"]
+"tests" = ["mcp.py", "skill.py"]
+
+[purity]
+"__init__.py" = "strict"

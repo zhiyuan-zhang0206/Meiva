@@ -1,0 +1,4 @@
+exports = ["fake_sdk.py"]
+
+[uses]
+"test_session.py" = ["fake_sdk.py"]

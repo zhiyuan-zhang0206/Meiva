@@ -486,22 +486,35 @@ def test_retired_role_reader_has_no_former_file_allowance(
     path = _source(
         tmp_path,
         "import typing\nif typing.TYPE_CHECKING:\n    import example\n",
-        "agent/graph/__init__.py",
+        "meiva_harness/agent/graph/__init__.py",
     )
     manifest = _write(tmp_path, "meizel.toml", 0)
     manifest.write_text('[roles]\napplication = ["agent", "cli"]\n', encoding="utf-8")
     policy = _write(tmp_path, "meizel.policy.toml", 0)
     policy.write_text(
-        '[type-checking.files]\n"agent/graph/__init__.py" = "Local lazy door"\n', encoding="utf-8"
+        '[type-checking.files]\n"meiva_harness/agent/graph/__init__.py" = "Local lazy door"\n',
+        encoding="utf-8",
     )
-    _write(tmp_path, "agent/__init__.py", 0)
-    _write(tmp_path, "cli/__init__.py", 0)
+    _write(tmp_path, "meiva_harness/agent/__init__.py", 0)
+    _write(tmp_path, "meiva_meta_harness/cli/__init__.py", 0)
     _git(
-        tmp_path, "add", "meizel.toml", "meizel.policy.toml", "agent/__init__.py", "cli/__init__.py"
+        tmp_path,
+        "add",
+        "meizel.toml",
+        "meizel.policy.toml",
+        "meiva_harness/agent/__init__.py",
+        "meiva_meta_harness/cli/__init__.py",
     )
-    role = _source(tmp_path, "def ask():\n    machine_role()\n", "cli/commands/lifecycle/start.py")
+    role = _source(
+        tmp_path,
+        "def ask():\n    machine_role()\n",
+        "meiva_meta_harness/cli/commands/lifecycle/start.py",
+    )
     assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
-    assert "cli/commands/lifecycle/start.py:2: machine_role() is retired" in capsys.readouterr().out
+    assert (
+        "meiva_meta_harness/cli/commands/lifecycle/start.py:2: machine_role() is retired"
+        in capsys.readouterr().out
+    )
     role.write_text("def ask(machine):\n    return machine.role()\n", encoding="utf-8")
     assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 0
     assert capsys.readouterr().out == ""

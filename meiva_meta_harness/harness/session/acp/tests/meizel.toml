@@ -1,0 +1,2 @@
+[uses]
+"test_transport.py" = ["load_stdio.py"]

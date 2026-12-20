@@ -7,9 +7,9 @@ from collections.abc import Generator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 
-from base.agents.context import MeivaContext
-from base.agents.context.identity import launched_identity
-from base.daemon.schedules.inputs import ScheduleInputs
+from meiva.support.context import MeivaContext
+from meiva.support.context.identity import launched_identity
+from meiva_meta_harness.daemon.schedules.inputs import ScheduleInputs
 from base.log import prepare_process_logging
 from base.native_process.loaded_commit import LoadedCommit
 from base.paths.home import user_home

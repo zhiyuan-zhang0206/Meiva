@@ -1,6 +1,0 @@
-exports = ["errors.py", "usage.py"]
-
-
-
-[purity]
-"__init__.py" = "strict"

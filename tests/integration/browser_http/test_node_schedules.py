@@ -11,16 +11,16 @@ import httpx
 import psutil
 from pydantic import JsonValue, TypeAdapter
 
-from base.api_contracts.web.schedules import ScheduleLogsView, ScheduleRunView
-from base.daemon.schedules.builtin_schedules import load_manifest
-from base.db.sqlite.schemas.host import HOST_DB
 from base.native_process.ownership import OwnedProcess
-from services.agent_runner.agent_host.invocation.host_runtime.host_db import ensure_host_db
-from services.agent_runner.agent_host.invocation.host_schedules.plan import ScheduleTrigger
-from services.agent_runner.agent_host.invocation.host_schedules.store import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import ensure_host_db
+from meiva_meta_harness.agent_host.invocation.host_schedules.plan import ScheduleTrigger
+from meiva_meta_harness.agent_host.invocation.host_schedules.store import (
     NewSchedule,
     insert_schedule,
 )
+from meiva_meta_harness.browser_http.contracts.schedules import ScheduleLogsView, ScheduleRunView
+from meiva_meta_harness.daemon.schedules.builtin_schedules import load_manifest
+from meiva_meta_harness.storage.schemas.host import HOST_DB
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     configure_node,

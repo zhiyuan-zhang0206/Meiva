@@ -1,0 +1,17 @@
+exports = ["capabilities.py", "compose.py", "handoff.py", "memory_chunking.py", "note.py", "note_text.py", "profile.py", "question_render.py", "recall", "sdk_scope.py", "skill_selection.py"]
+
+[purity]
+"capabilities.py" = "strict"
+"compose.py" = "strict"
+"note.py" = "strict"
+"note_text.py" = "strict"
+"profile.py" = "strict"
+"question_render.py" = "strict"
+"sdk_scope.py" = "strict"
+"skill_selection.py" = "strict"
+
+[uses]
+"capabilities.py" = ["recall", "sdk_scope.py", "skill_selection.py"]
+"compose.py" = ["note.py"]
+"handoff.py" = ["note.py", "question_render.py"]
+"skill_selection.py" = ["sdk_scope.py"]

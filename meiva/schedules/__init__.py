@@ -5,7 +5,7 @@ from __future__ import annotations
 import builtins
 from datetime import datetime
 
-from base.agents.incarnation.host_capability_wire import CreateSchedule
+from base.api_contracts.host_capability_wire import CreateSchedule
 from base.api_contracts.schedule_capability import Schedule, ScheduleOperation, ScheduleTriggerKind
 from meiva.sdk_surface import attachment_transport
 

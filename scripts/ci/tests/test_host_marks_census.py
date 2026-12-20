@@ -16,7 +16,7 @@ from scripts.ci import host_marks_census as census
 
 _COLLECT_OUTPUT = """base/native_process/tests/test_proc_tree.py::test_a[1.0]
 base/native_process/tests/test_proc_tree.py::test_a[60.0]
-services/desktop/permissions_helper/tests/test_grant_prompt_once.py::test_b
+meiva_meta_harness/desktop/permissions_helper/tests/test_grant_prompt_once.py::test_b
 19/26139 tests collected (26120 deselected) in 15.38s
 """
 
@@ -25,7 +25,7 @@ def test_only_node_ids_are_kept() -> None:
     assert census.node_ids(_COLLECT_OUTPUT) == [
         "base/native_process/tests/test_proc_tree.py::test_a[1.0]",
         "base/native_process/tests/test_proc_tree.py::test_a[60.0]",
-        "services/desktop/permissions_helper/tests/test_grant_prompt_once.py::test_b",
+        "meiva_meta_harness/desktop/permissions_helper/tests/test_grant_prompt_once.py::test_b",
     ]
 
 

@@ -25,7 +25,7 @@ def _write(root: Path, rel: str, body: str) -> Path:
     ("rel", "expected"),
     [
         ("tests/components/agent/test_x.py", True),
-        ("base/packages/tests/test_x.py", True),
+        ("meiva/support/packages/tests/test_x.py", True),
         ("meiva_builtins/skills/integrations/gmail/scripts/tests/test_gmail.py", True),
         ("base/db/test_db_guard.py", False),
         ("scripts/ci/test_selector.py", False),
@@ -104,7 +104,7 @@ def test_fixture_scope_lint_default_scan_reaches_a_package_tests_directory(
     _write(
         tmp_path,
         "pyproject.toml",
-        '[tool.pytest.ini_options]\ntestpaths = ["tests", "base/**/tests", "services/**/tests"]\n',
+        '[tool.pytest.ini_options]\ntestpaths = ["tests", "base/**/tests", "meiva_meta_harness/**/tests"]\n',
     )
     fixture = """
         import os
@@ -121,10 +121,10 @@ def test_fixture_scope_lint_default_scan_reaches_a_package_tests_directory(
     top_level = capsys.readouterr().out
 
     (tmp_path / "tests/e2e/conftest.py").unlink()
-    _write(tmp_path, "base/packages/tests/conftest.py", fixture)
+    _write(tmp_path, "meiva_harness/lm/tests/packages/conftest.py", fixture)
     assert lint.main([], repo_root=tmp_path) == 1
     in_package = capsys.readouterr().out
-    assert in_package == top_level.replace("tests/e2e/", "base/packages/tests/")
+    assert in_package == top_level.replace("tests/e2e/", "meiva/support/packages/tests/")
 
 
 def test_fixture_scope_lint_package_scope_needs_an_init_in_a_package_tests_directory(
@@ -135,7 +135,7 @@ def test_fixture_scope_lint_package_scope_needs_an_init_in_a_package_tests_direc
     _write(
         tmp_path,
         "pyproject.toml",
-        '[tool.pytest.ini_options]\ntestpaths = ["tests", "base/**/tests", "services/**/tests"]\n',
+        '[tool.pytest.ini_options]\ntestpaths = ["tests", "base/**/tests", "meiva_meta_harness/**/tests"]\n',
     )
     _write(
         tmp_path,
@@ -161,7 +161,7 @@ def test_fixture_scope_lint_ignores_a_module_that_is_not_a_test(
     _write(
         tmp_path,
         "pyproject.toml",
-        '[tool.pytest.ini_options]\ntestpaths = ["tests", "base/**/tests", "services/**/tests"]\n',
+        '[tool.pytest.ini_options]\ntestpaths = ["tests", "base/**/tests", "meiva_meta_harness/**/tests"]\n',
     )
     _write(
         tmp_path,
@@ -196,9 +196,9 @@ def test_time_bomb_lint_default_scan_reaches_a_package_tests_directory(
     assert "time-bomb fixture date" in capsys.readouterr().err
 
     (tmp_path / "tests/test_window.py").unlink()
-    _write(tmp_path, "base/packages/tests/test_window.py", 'since = "2026-09-06"\n')
+    _write(tmp_path, "meiva/support/packages/tests/test_window.py", 'since = "2026-09-06"\n')
     assert lint.main([], repo_root=tmp_path) == 1
-    assert "base/packages/tests/test_window.py" in capsys.readouterr().err
+    assert "meiva/support/packages/tests/test_window.py" in capsys.readouterr().err
 
 
 def test_time_bomb_lint_rule_3_does_not_govern_production_modules(tmp_path: Path) -> None:
@@ -218,7 +218,7 @@ def _hook_selects(hook_id: str, path: str) -> bool:
     [
         ("lint-fixture-scope", "tests/e2e/conftest.py", True),
         ("lint-fixture-scope", "pyproject.toml", True),
-        ("lint-fixture-scope", "base/packages/tests/conftest.py", True),
+        ("lint-fixture-scope", "meiva_harness/lm/tests/packages/conftest.py", True),
         (
             "lint-fixture-scope",
             "meiva_builtins/skills/integrations/gmail/scripts/tests/conftest.py",
@@ -229,12 +229,12 @@ def _hook_selects(hook_id: str, path: str) -> bool:
         ("lint-async-no-sync-blocking", "gateway/agents/tests/test_x.py", False),
         ("lint-async-no-sync-blocking", "ops/tests/test_x.py", False),
         ("types-codegen-fresh", "gateway/routers/agents.py", False),
-        ("types-codegen-fresh", "base/api_contracts/web/schedules.py", True),
+        ("types-codegen-fresh", "meiva_meta_harness/browser_http/contracts/schedules.py", True),
         ("types-codegen-fresh", "gateway/agents/tests/test_x.py", False),
-        ("types-codegen-fresh", "base/api_contracts/web/config.py", True),
+        ("types-codegen-fresh", "meiva_meta_harness/browser_http/contracts/config.py", True),
         ("types-codegen-fresh", "base/api_contracts/tests/test_contracts.py", False),
-        ("types-codegen-fresh", "ops/cluster_status/tests/test_x.py", False),
-        ("lint-pyright-test-environments", "base/packages/tests/test_x.py", True),
+        ("types-codegen-fresh", "meiva_meta_harness/ops/cluster_status/tests/test_x.py", False),
+        ("lint-pyright-test-environments", "meiva/support/packages/tests/test_x.py", True),
         (
             "lint-pyright-test-environments",
             "meiva_builtins/skills/integrations/gmail/scripts/tests/x.py",

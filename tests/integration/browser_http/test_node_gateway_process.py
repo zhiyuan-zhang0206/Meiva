@@ -11,18 +11,22 @@ import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.agents.inbox.host_write import (
+from base.api_contracts.status import LiveHostUsage
+from meiva.support.host_sdk import HostSDKClient, HostSDKError
+from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
+    AGENT,
+    CLUSTER,
+    OTHER_AGENT,
+)
+from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
     inbox_operation_id,
     request_digest,
 )
-from base.agents.incarnation.host_sdk import HostSDKClient, HostSDKError
-from base.agents.to_user.delivery.timeline_row import record_inbox_timeline_row
-from base.api_contracts.status import LiveHostUsage
-from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
-from base.db.sqlite.schemas.agent import AGENT_DB
+from meiva_meta_harness.domain.to_user.delivery.timeline_row import record_inbox_timeline_row
+from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     HOST_TOKEN,

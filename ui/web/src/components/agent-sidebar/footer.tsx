@@ -138,7 +138,7 @@ export function StatusCards({
         ? `$${cost.toFixed(2)}`
         : placeholder,
   }));
-  // meiva:link base/agents/inbox/attention/README.md
+  // meiva:link meiva_meta_harness/domain/inbox/attention/README.md
   const attention = liveUsage?.attention;
   const attentionCards: { label: string; value: string }[] = [
     {

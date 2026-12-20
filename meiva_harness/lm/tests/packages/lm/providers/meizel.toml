@@ -1,0 +1,5 @@
+exports = ["fake_provider.py", "lm_process.py"]
+
+[uses]
+"lm_process.py" = ["_fail_fast_child.py"]
+"test_call_fail_fast.py" = ["lm_process.py"]

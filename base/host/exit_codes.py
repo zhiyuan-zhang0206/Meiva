@@ -3,7 +3,7 @@
 Standalone top-level module (not under meiva/) — because
 meiva/__init__.py triggers `_MeivaEnv()` to read env and initialize
 DB/Redis connections, which is only valid in a subprocess; importing
-from an agent loop (agent/) process would blow up. Exit code constants
+from an agent loop (meiva_harness/agent/) process would blow up. Exit code constants
 themselves have no env dependency; putting them at the top level lets
 both sides import without triggering meiva SDK initialization side
 effects.
@@ -35,7 +35,7 @@ RESTART_DECLINED_EXIT_CODE = 3
 # `meiva start` / `meiva restart` ran every step successfully and launched this host's
 # services, but at least one of them never passed its liveness probe within its
 # readiness bound. The status snapshot printed just before the exit names which
-# (`cli.commands.probe`).
+# (`meiva_meta_harness.cli.commands.probe`).
 #
 # Its own code rather than 1, because the two ask a program to do different things.
 # 1 means a start STEP failed — converge, the data plane, migrations, the schema

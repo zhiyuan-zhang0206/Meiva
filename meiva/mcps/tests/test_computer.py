@@ -1,5 +1,5 @@
 """Unit tests for the MCP-daemon direct dial to the computer-mcp service
-(meiva/mcps/_computer.py): line-protocol round-trips, agent-identity stamping,
+(meiva/mcps/computer.py): line-protocol round-trips, agent-identity stamping,
 and self-healing on a desynced stream.
 """
 
@@ -15,9 +15,9 @@ from typing import Any
 
 import pytest
 
-import meiva.mcps._computer as computer_mod
+import meiva.mcps.computer as computer_mod
 from base.clock.tests.manual_timers import ManualTimers
-from meiva.mcps._computer import connect_computer_direct
+from meiva.mcps.computer import connect_computer_direct
 from meiva.mcps.tests.line_streams import leftover_socket
 from meiva.mcps.tests.line_streams import short_dir as short_dir
 

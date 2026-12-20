@@ -1,5 +1,1 @@
-exports = ["attention.py", "commands.py", "config.py", "feedback.py", "inventory.py", "memory.py", "receipts.py", "routes.py", "user_capability.py", "schedules.py", "shell.py", "session.py", "submissions.py", "statistics.py", "suggestions.py", "timeline.py"]
-
-[purity]
-"config.py" = "strict"
-"user_capability.py" = "strict"
+exports = ["statistics.py", "submissions.py"]

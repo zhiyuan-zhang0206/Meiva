@@ -1,0 +1,9 @@
+exports = ["frames.py", "transport.py"]
+
+[uses]
+"tests" = ["frames.py", "transport.py"]
+"transport.py" = ["frames.py"]
+
+[purity]
+"frames.py" = "strict"
+"transport.py" = { mode = "off", why = "launches an ACP process, drives its pipes and reaps its process family; pure envelope validation lives in frames.py" }

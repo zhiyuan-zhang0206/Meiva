@@ -27,8 +27,12 @@ sys.meta_path.insert(0, RejectOwnerImports())
 
 from base.clock import Clock, ClockConfig  # noqa: E402
 from base.clock.tests.manual_timers import ManualTimers  # noqa: E402
-from base.host.net.tests.fake_url_opener import FakeUrlOpener  # noqa: E402
-from base.host.system.tests.fake_commands import FakeCommands, Reply, fake_host  # noqa: E402
+from meiva_meta_harness.host.net.tests.fake_url_opener import FakeUrlOpener  # noqa: E402
+from meiva_meta_harness.host.system.tests.fake_commands import (  # noqa: E402
+    FakeCommands,
+    Reply,
+    fake_host,
+)
 from scripts.ci import cli as ci_utils  # noqa: E402
 from scripts.ci.pull_requests import status  # noqa: E402
 

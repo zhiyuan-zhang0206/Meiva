@@ -1,11 +1,9 @@
 exports = ["frontmatter.py", "notes.py"]
 
-[uses]
-"notes.py" = ["frontmatter.py"]
-"tests" = ["frontmatter.py", "notes.py"]
-
 [purity]
 "." = "strict"
-"__init__.py" = "strict"
 "frontmatter.py" = "strict"
 "notes.py" = "strict"
+
+[uses]
+"notes.py" = ["frontmatter.py"]

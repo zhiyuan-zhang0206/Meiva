@@ -28,7 +28,7 @@ def discover():
 def _collect(root: Path, source: str = _SOURCE) -> facts.Evidence:
     return facts.collect(
         ast.parse(source),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=("base", "cli"),
     )

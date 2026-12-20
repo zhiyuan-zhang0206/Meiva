@@ -16,7 +16,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from base.host.boundary.options import options
-from base.host.permissions_helper.wire import RequestGrantsResult
+from meiva_meta_harness.host.permissions_helper.wire import RequestGrantsResult
 
 GRANT_SERVICES = ("kTCCServiceScreenCapture", "kTCCServiceAccessibility")
 
@@ -228,8 +228,8 @@ def main(argv: list[str]) -> int:
         print("this evidence run needs macOS", file=sys.stderr)
         return 2
     from base.host.env.port_table import FIXED_PORTS
-    from base.host.permissions_helper.client import helper_client
     from base.paths import meiva_home
+    from meiva_meta_harness.host.permissions_helper.client import helper_client
 
     home = meiva_home()
     started = datetime.now(UTC)

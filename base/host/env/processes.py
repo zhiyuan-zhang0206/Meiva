@@ -2,7 +2,7 @@
 # The one process-environment owner: every host-launched or host-spawned process kind has a closed
 # recipe row in the table below, and the builder copies only that row's OS keys and validated launch
 # facts. No child copies its parent's environment and no credential value ever rides a child
-# environment. `base/host/credentials.py` owns the strict file reader; Meiva-owned children read the
+# environment. `meiva/support/credentials.py` owns the strict file reader; Meiva-owned children read the
 # file in place, and external CLIs receive zero credential environment and have their own ambient
 # auth/config-dir variables removed or blanked.
 #

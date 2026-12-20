@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from base.host.permissions_helper.wire import RequestGrantsResult
+from meiva_meta_harness.host.permissions_helper.wire import RequestGrantsResult
 from scripts.host_ops.tcc import request_grants_evidence as module
 
 REQUEST = (

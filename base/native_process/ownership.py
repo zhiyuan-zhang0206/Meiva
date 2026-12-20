@@ -1,7 +1,7 @@
 # meiva:note
 # PID/birth-validated process-tree ownership shared by the stop path and probes.
 #
-# The stop boundary (``cli.commands.lifecycle.stop.shell_sessions``) and the frontend identity
+# The stop boundary (``meiva_meta_harness.cli.commands.lifecycle.stop.shell_sessions``) and the frontend identity
 # probe (``services.supervision.healthchecks.frontend``) must answer the same question — "is
 # this pid the recorded session's leader or one of its descendants, still the
 # process it was?" — so the primitive lives here, importable by both without the

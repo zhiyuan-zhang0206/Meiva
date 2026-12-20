@@ -1,1 +1,4 @@
-exports = ["embedding_space.py", "model_catalog.py", "reasoning_effort.py"]
+exports = ["embedding_space.py", "model_catalog.py", "operations.py", "reasoning_effort.py"]
+
+[uses]
+"operations.py" = ["model_catalog.py", "reasoning_effort.py"]

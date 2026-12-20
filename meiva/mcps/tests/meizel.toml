@@ -1,8 +1,7 @@
-exports = ["stub_daemon.py"]
+exports = ["line_streams.py"]
 
 [uses]
 "_mcps_helpers.py" = ["stub_daemon.py"]
-"daemon" = ["line_streams.py"]
 "test_browser.py" = ["line_streams.py"]
 "test_call_identity_check.py" = ["_mcps_helpers.py", "stub_daemon.py"]
 "test_computer.py" = ["line_streams.py"]

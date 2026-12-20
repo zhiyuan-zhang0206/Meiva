@@ -10,15 +10,39 @@ from .. import InvalidRelativeImportError, normalize, style
 @pytest.mark.parametrize(
     ("rel", "text", "target"),
     [
-        ("agent/graph/run.py", "import agent.execution", "agent.execution"),
-        ("agent/graph/run.py", "import agent.execution as execution", "agent.execution"),
-        ("agent/graph/run.py", "from agent.execution import run", "agent.execution"),
-        ("agent/graph/run.py", "from agent import execution as subject", "agent"),
-        ("agent/__init__.py", "from agent.graph import run", "agent.graph"),
-        ("agent/graph/tests/test_run.py", "from agent.execution import run", "agent.execution"),
+        (
+            "meiva_harness/agent/graph/run.py",
+            "import meiva_harness.agent.execution",
+            "meiva_harness.agent.execution",
+        ),
+        (
+            "meiva_harness/agent/graph/run.py",
+            "import meiva_harness.agent.execution as execution",
+            "meiva_harness.agent.execution",
+        ),
+        (
+            "meiva_harness/agent/graph/run.py",
+            "from meiva_harness.agent.execution import run",
+            "meiva_harness.agent.execution",
+        ),
+        ("meiva_harness/agent/graph/run.py", "from agent import execution as subject", "agent"),
+        (
+            "meiva_harness/agent/__init__.py",
+            "from meiva_harness.agent.graph import run",
+            "meiva_harness.agent.graph",
+        ),
+        (
+            "meiva_harness/agent/graph/tests/test_run.py",
+            "from meiva_harness.agent.execution import run",
+            "meiva_harness.agent.execution",
+        ),
         ("tests/unit/test_run.py", "from tests.factories import agents", "tests.factories"),
         ("scripts/tools/run.py", "from scripts.audit import where_used", "scripts.audit"),
-        ("agent/graph/run.py", "def lazy():\n    import agent.execution", "agent.execution"),
+        (
+            "meiva_harness/agent/graph/run.py",
+            "def lazy():\n    import meiva_harness.agent.execution",
+            "meiva_harness.agent.execution",
+        ),
     ],
 )
 def test_absolute_import_within_the_top_level_package_needs_relative_syntax(
@@ -34,18 +58,27 @@ def test_absolute_import_within_the_top_level_package_needs_relative_syntax(
 @pytest.mark.parametrize(
     ("rel", "text"),
     [
-        ("agent/graph/run.py", "from ..execution import run"),
-        ("agent/graph/run.py", "from .. import execution as subject"),
-        ("agent/graph/deep/run.py", "from ...execution import run"),
-        ("agent/__init__.py", "from .graph import run"),
-        ("agent/graph/tests/test_run.py", "from ...execution import run"),
+        ("meiva_harness/agent/graph/run.py", "from ..execution import run"),
+        ("meiva_harness/agent/graph/run.py", "from .. import execution as subject"),
+        ("meiva_harness/agent/graph/deep/run.py", "from ...execution import run"),
+        ("meiva_harness/agent/__init__.py", "from .graph import run"),
+        ("meiva_harness/agent/graph/tests/test_run.py", "from ...execution import run"),
         ("tests/unit/test_run.py", "from ..factories import agents"),
         ("scripts/tools/run.py", "from ..audit import where_used"),
-        ("agent/graph/run.py", "from base import agents"),
-        ("agent/graph/run.py", "import ast\nimport numpy as np\nfrom typing import Protocol"),
-        ("standalone.py", "import agent.graph"),
-        ("agent/graph/run.py", 'EXAMPLE = "from agent.execution import run"'),
-        ("agent/graph/run.py", 'import importlib\nimportlib.import_module("agent.execution")'),
+        ("meiva_harness/agent/graph/run.py", "from base import agents"),
+        (
+            "meiva_harness/agent/graph/run.py",
+            "import ast\nimport numpy as np\nfrom typing import Protocol",
+        ),
+        ("standalone.py", "import meiva_harness.agent.graph"),
+        (
+            "meiva_harness/agent/graph/run.py",
+            'EXAMPLE = "from meiva_harness.agent.execution import run"',
+        ),
+        (
+            "meiva_harness/agent/graph/run.py",
+            'import importlib\nimportlib.import_module("meiva_harness.agent.execution")',
+        ),
     ],
 )
 def test_legal_syntax_and_non_statement_evidence_are_not_changed(rel: str, text: str) -> None:
@@ -53,11 +86,11 @@ def test_legal_syntax_and_non_statement_evidence_are_not_changed(rel: str, text:
 
 
 def test_absolute_and_relative_syntax_keep_the_same_normalized_target() -> None:
-    absolute = ast.parse("from agent.execution import run as call").body[0]
+    absolute = ast.parse("from meiva_harness.agent.execution import run as call").body[0]
     relative = ast.parse("from ..execution import run as call").body[0]
     assert isinstance(absolute, ast.ImportFrom)
     assert isinstance(relative, ast.ImportFrom)
-    rel = "agent/graph/run.py"
+    rel = "meiva_harness/agent/graph/run.py"
     before = normalize(absolute, rel)
     after = normalize(relative, rel)
     assert (before.base, before.bindings) == (after.base, after.bindings)
@@ -66,17 +99,19 @@ def test_absolute_and_relative_syntax_keep_the_same_normalized_target() -> None:
 
 
 def test_mixed_imports_report_only_internal_targets_once_per_clause() -> None:
-    tree = ast.parse("import os, agent.graph, agent.execution as execute, agent.graph as graph")
+    tree = ast.parse(
+        "import os, meiva_harness.agent.graph, meiva_harness.agent.execution as execute, meiva_harness.agent.graph as graph"
+    )
     errors = style.errors(tree, "agent/work.py")
     assert len(errors) == 1
-    assert errors[0][1].count("`agent.graph`") == 1
-    assert "`agent.execution`" in errors[0][1]
+    assert errors[0][1].count("`meiva_harness.agent.graph`") == 1
+    assert "`meiva_harness.agent.execution`" in errors[0][1]
     assert "`os`" not in errors[0][1]
     assert "preserve its bound names" in errors[0][1]
 
 
 def test_multiple_imports_of_the_same_package_keep_their_source_lines() -> None:
-    text = "from agent.execution import run\n\ndef lazy():\n    import agent.execution\n"
+    text = "from meiva_harness.agent.execution import run\n\ndef lazy():\n    import meiva_harness.agent.execution\n"
     assert [line for line, _message in style.errors(ast.parse(text), "agent/work.py")] == [1, 4]
 
 
@@ -88,8 +123,8 @@ def test_bare_imports_do_not_guess_a_loader_or_a_first_party_target() -> None:
 @pytest.mark.parametrize(
     ("rel", "text"),
     [
-        ("agent/__init__.py", "from ..base import agents"),
-        ("agent/graph/run.py", "from ...base import agents"),
+        ("meiva_harness/agent/__init__.py", "from ..base import agents"),
+        ("meiva_harness/agent/graph/run.py", "from ...base import agents"),
         ("standalone.py", "from .agent import graph"),
         ("", "from .agent import graph"),
     ],

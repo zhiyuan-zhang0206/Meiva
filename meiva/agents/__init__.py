@@ -4,17 +4,6 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
-from base.agents.incarnation.host_sdk import (
-    AgentMessageRow,
-    AgentStatusRow,
-    ReadAgentDirectory,
-    SpawnAgent,
-)
-from base.agents.incarnation.identity import (
-    InvalidAgentIdentityError,
-    parse_agent_uuid,
-    try_parse_agent_alias,
-)
 from base.api_contracts.agent_contract import AgentLaunchFailed as AgentLaunchFailed
 
 # Redundant-alias re-exports: importable from this module but deliberately not
@@ -31,10 +20,16 @@ from base.api_contracts.agent_contract import MachineNotRegistered as MachineNot
 from base.api_contracts.agent_contract import SpawnTargetNotAgentRunner as SpawnTargetNotAgentRunner
 from base.api_contracts.agent_roster import DEFAULT_DIRECTORY_LIMIT
 from base.api_contracts.agent_roster import AgentDirectoryRow as AgentRow
+from base.api_contracts.identity import (
+    InvalidAgentIdentityError,
+    parse_agent_uuid,
+    try_parse_agent_alias,
+)
 from base.api_contracts.inbox_delivery import InboxDelivery, parse_inbox_delivery
 from meiva.agents import schedule_capability
 from meiva.sdk_surface import attachment_transport, process_context
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
+from meiva.support.host_sdk import AgentMessageRow, AgentStatusRow, ReadAgentDirectory, SpawnAgent
 
 __all_for_meiva__ = [
     "AgentDirectoryPage",
@@ -134,7 +129,7 @@ def spawn_impl(
     config = coerce_typed(config, "config", dict, allow_none=True)
     label = coerce_str(label, "label", allow_none=True)
     display_to_user = coerce_typed(display_to_user, "display_to_user", bool)
-    from base.agents.model.overlay_columns import require_spawn_model, split_overlay_columns
+    from meiva.support.model.overlay_columns import require_spawn_model, split_overlay_columns
 
     harness, fields = split_overlay_columns(config)
     host = attachment_transport.require_node_host_client("meiva.agents.spawn")

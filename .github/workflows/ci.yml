@@ -593,7 +593,7 @@ jobs:
               run_helper_smoke = any(
                   p.startswith(
                       (
-                          "services/desktop/permissions_helper/",
+                          "meiva_meta_harness/desktop/permissions_helper/",
                           "scripts/ci/helper_smoke/",
                       )
                   )
@@ -2503,7 +2503,7 @@ jobs:
       - uses: ./.github/actions/uv-sync
       - name: Exercise the Node gateway with its host process fixtures
         id: pytest-node
-        run: .venv/bin/python -m pytest -q -n 4 --dist=loadfile tests/integration/browser_http/test_node*.py services/agent_runner/browser_http/tests/test_node*.py -p no:tests.fixtures.clock_shift --junit-xml=tmp/junit-node-gateway.xml
+        run: .venv/bin/python -m pytest -q -n 4 --dist=loadfile tests/integration/browser_http/test_node*.py meiva_meta_harness/browser_http/tests/test_node*.py -p no:tests.fixtures.clock_shift --junit-xml=tmp/junit-node-gateway.xml
       - name: Verify Node gateway test execution
         if: ${{ !cancelled() }}
         uses: ./.github/actions/require-test-gate

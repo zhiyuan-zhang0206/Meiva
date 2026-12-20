@@ -178,7 +178,7 @@ function rowLabel(value: unknown): string {
 
 // meiva:note
 // A page is checked as an envelope and then row by row, each against the validator generated from
-// the host's own model (`base/agents/history/live_timeline.py`). A row that fails, or repeats an
+// the host's own model (`base/api_contracts/live_timeline.py`). A row that fails, or repeats an
 // already accepted key, is reported and left out, so one bad row never blanks the conversation.
 // Rows are keyed and ordered by their own `timeline_key`, and one opaque `next_cursor` continues.
 export function readLiveTimeline(value: unknown, before: string | null, report: Report): LiveTimelinePage {

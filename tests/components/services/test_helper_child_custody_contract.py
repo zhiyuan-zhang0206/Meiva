@@ -18,10 +18,10 @@ from typing import Any
 import psutil
 import pytest
 
-from base.host.permissions_helper.client import PermissionsHelperClient
-from base.host.permissions_helper.grants.probe import stop_child_on_timeout
 from base.native_process.ownership import OwnedProcess, stable_create_time
-from services.desktop.permissions_helper import lifecycle
+from meiva_meta_harness.desktop.permissions_helper import lifecycle
+from meiva_meta_harness.host.permissions_helper.client import PermissionsHelperClient
+from meiva_meta_harness.host.permissions_helper.grants.probe import stop_child_on_timeout
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "darwin" or shutil.which("swiftc") is None,

@@ -1,35 +1,29 @@
-exports = ["agent_env.py", "agent_slices.py", "async_lifecycle.py", "boot_actions.py", "credential_contract.py", "harness", "harness_binaries.py", "health_ports.py", "lifecycle.py", "port_lease.py", "port_table.py", "process_lifecycle.py", "processes.py", "registry.py", "tests"]
+exports = ["agent_env.py", "agent_slices.py", "async_lifecycle.py", "credential_contract.py", "harness", "harness_binaries.py", "health_ports.py", "lifecycle.py", "port_lease.py", "port_table.py", "process_lifecycle.py", "processes.py", "tests"]
 
 [uses]
-"async_lifecycle.py" = ["process_lifecycle.py"]
 "agent_slices.py" = ["agent_env.py"]
-"harness" = ["harness_binaries.py", "lifecycle.py", "process_lifecycle.py"]
+"async_lifecycle.py" = ["process_lifecycle.py"]
 "harness_binaries.py" = ["agent_env.py", "harness_paths.py"]
 "harness_paths.py" = ["agent_env.py"]
 "health_ports.py" = ["port_table.py"]
 "lifecycle.py" = ["process_lifecycle.py", "processes.py"]
-"process_lifecycle.py" = []
 "processes.py" = ["agent_env.py", "credential_contract.py", "harness_paths.py", "process_lifecycle.py", "pty_lifecycle.py"]
 "pty_lifecycle.py" = ["process_lifecycle.py"]
-"tests" = ["agent_env.py", "agent_slices.py", "credential_contract.py", "harness", "harness_binaries.py", "lifecycle.py", "port_lease.py", "port_table.py", "process_lifecycle.py", "processes.py"]
+"tests" = ["agent_env.py", "agent_slices.py", "port_lease.py", "port_table.py"]
 
 [roots]
-"boot_actions.py" = { kinds = ["environ", "random"], why = "The program-level operation that points this process at a scratch MEIVA_HOME before the first application import, and that names the scratch home it creates at random under the temporary directory; nothing else in base.host.env writes the process environment" }
 "lifecycle.py" = { kinds = ["clock", "environ", "home", "pid"], why = "local command boundaries snapshot the account environment and home for process recipes, stop real children using a monotonic deadline, and check whether the current process leads the group before the host-death watch signals it" }
 "port_lease.py" = { kinds = ["pid"], why = "the holder of a lease is the process holding the flock (`os.getpid()`) and each user owns one lease namespace (`os.getuid()`); caller-supplied ids would let one process answer for another's lease or write into somebody else's namespace" }
-"registry.py" = { kinds = ["environ"], why = "process_environment exposes the live process environment to composition roots" }
 
 [purity]
-"__init__.py" = "strict"
 "agent_env.py" = "strict"
+"agent_slices.py" = "strict"
 "credential_contract.py" = "strict"
 "harness_paths.py" = "strict"
-"processes.py" = "strict"
-"process_lifecycle.py" = "strict"
-"pty_lifecycle.py" = "strict"
-"agent_slices.py" = "strict"
 "port_table.py" = "strict"
-"process_profile.py" = "strict"
+"process_lifecycle.py" = "strict"
+"processes.py" = "strict"
+"pty_lifecycle.py" = "strict"
 
 [debt.ambient-read]
 "harness_binaries.py#home base.paths.home.user_home" = { count = 1, owner = "base/host/env", until = "waits for every call site to hold the user home: the antigravity transcript mapper has none in hand, so the fallback stays until it passes one" }

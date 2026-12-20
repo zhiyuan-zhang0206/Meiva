@@ -45,7 +45,7 @@ class LivenessState(StrEnum):
 # the built-in runtime, the others run the loop on an external CLI. The model is a
 # separate choice, `spawn(harness=...)` picks it, and `meiva harness status`
 # reports what this machine can run.
-# meiva:link base/agents/docs/harness/harness.md
+# meiva:link meiva_meta_harness/docs/agents/harness/harness.md
 class Harness(StrEnum):
     MEIVA = "meiva"
     CLAUDE_CODE = "claude_code"
@@ -60,7 +60,7 @@ class Harness(StrEnum):
 # The frontend hides rates for `subscription` harnesses and shows them for `api`
 # ones. Per harness, not per model: the same model costs differently depending on
 # which loop runs it.
-# meiva:link base/agents/docs/harness/harness.md
+# meiva:link meiva_meta_harness/docs/agents/harness/harness.md
 class HarnessBilling(StrEnum):
     API = "api"
     SUBSCRIPTION = "subscription"
@@ -83,7 +83,7 @@ if set(HARNESS_BILLING) != set(Harness):
 # `llm_usage` row names the loop that ran the call in its `source`, so this tuple is what tells a
 # subscription call from a metered one — one owner for the vocabulary the cost split and the
 # ops dashboard both read.
-# meiva:link base/agents/docs/harness/harness.md
+# meiva:link meiva_meta_harness/docs/agents/harness/harness.md
 SUBSCRIPTION_HARNESSES: tuple[str, ...] = tuple(
     harness.value
     for harness, billing in HARNESS_BILLING.items()
@@ -95,7 +95,7 @@ SUBSCRIPTION_HARNESSES: tuple[str, ...] = tuple(
 # The billing mode of one `llm_usage.source`. A subscription harness pays nothing per token; every
 # other source — the Meiva Harness loop, compaction, `web.fetch`, `understand`, a decision model, a batch
 # or embedding caller — is metered API work, and an absent source is the Meiva Harness loop's own call.
-# meiva:link base/agents/docs/harness/harness.md
+# meiva:link meiva_meta_harness/docs/agents/harness/harness.md
 def harness_billing_of_source(source: str | None) -> HarnessBilling:
     if source is None:
         return HarnessBilling.API
@@ -136,9 +136,9 @@ def coerce_harness(value: object) -> Harness:
 # meiva:note
 # Which adapter implements a harness: the built-in in-process runtime or an external CLI.
 # Adapter selection and launch facts live here; prompt-profile facts (file tool, prompt tone
-# variant, built-in timeout note) live in `meiva/input_composer/profile.py` (`INPUT_PROFILES`).
+# variant, built-in timeout note) live in `base/agents/prompt/profile.py` (`INPUT_PROFILES`).
 # The harness doc names the remaining gates that still compare harness names.
-# meiva:link base/agents/docs/harness/harness.md
+# meiva:link meiva_meta_harness/docs/agents/harness/harness.md
 class HarnessAdapterKind(StrEnum):
     BUILT_IN = "built_in"
     EXTERNAL_CLI = "external_cli"
@@ -182,7 +182,7 @@ def harness_adapter_facts(harness: Harness | str | None) -> HarnessAdapterFacts:
 # meiva:note
 # Whether a named harness runs on the built-in in-process runtime. Unlike the fact lookup, None
 # here means no harness is named and is not built in.
-# meiva:link base/agents/docs/harness/harness.md
+# meiva:link meiva_meta_harness/docs/agents/harness/harness.md
 def is_built_in(harness: Harness | str | None) -> bool:
     return (
         harness is not None and harness_adapter_facts(harness).kind is HarnessAdapterKind.BUILT_IN
@@ -197,7 +197,7 @@ def is_built_in(harness: Harness | str | None) -> bool:
 # because the graph routes its turns to `harness_turn`, whose bridge opens an
 # adapter session; removing a value retires its launcher and leaves rows born on
 # it inert, which is the rollback.
-# meiva:link base/agents/docs/harness/harness.md
+# meiva:link meiva_meta_harness/docs/agents/harness/harness.md
 LAUNCHABLE_HARNESSES: frozenset[Harness] = frozenset(
     harness for harness, facts in HARNESS_ADAPTER_FACTS.items() if facts.launchable
 )
@@ -208,7 +208,7 @@ LAUNCHABLE_HARNESSES: frozenset[Harness] = frozenset(
 # installed and signed in, `unavailable` is missing or not signed in, and
 # `unknown` is installed with a sign-in state this process cannot read — reported
 # as unknown rather than guessed in either direction.
-# meiva:link base/agents/docs/harness/harness.md
+# meiva:link meiva_meta_harness/docs/agents/harness/harness.md
 HarnessStatus = Literal["available", "unavailable", "unknown"]
 
 
@@ -216,7 +216,7 @@ HarnessStatus = Literal["available", "unavailable", "unknown"]
 # One model option and its reasoning-effort ladder as reported live by an
 # external harness CLI probe. `reasoning_effort_options` is empty when the CLI
 # model accepts no effort control (`reasoning_effort_default` is then `None`).
-# meiva:link base/agents/docs/harness/harness-models.md
+# meiva:link meiva_meta_harness/docs/agents/harness/harness-models.md
 @dataclass(frozen=True)
 class ProbedHarnessModel:
     id: str
@@ -308,7 +308,7 @@ class AgentNotFound(MeivaAgentError):  # noqa: N818 — style consistent with Fi
 # a runtime loop that can never run, so the agent could not run until someone
 # switched it onto another loop. Raising before the row
 # exists is what keeps every stored value a claim about a loop that can start.
-# meiva:link base/agents/docs/harness/harness.md
+# meiva:link meiva_meta_harness/docs/agents/harness/harness.md
 class HarnessNotLaunchable(MeivaAgentError):  # noqa: N818
     reason = ErrorReason.HARNESS_NOT_LAUNCHABLE
     http_status = 400

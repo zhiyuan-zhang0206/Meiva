@@ -1,8 +1,0 @@
-exports = ["__main__.py", "invocation", "lifecycle"]
-
-[uses]
-"__main__.py" = ["invocation"]
-"invocation" = ["lifecycle"]
-
-[purity]
-"__init__.py" = "strict"

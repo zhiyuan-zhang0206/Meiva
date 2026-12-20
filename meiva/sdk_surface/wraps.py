@@ -107,8 +107,8 @@ def _record_activation(target: str, feature: str, inner_calls: int) -> None:
     import keeps this leaf free of an `meiva -> shared` load-order dependency; the emit path
     itself swallows its own failures."""
     try:
-        from base.agents.context.extensions.activation import record as record_activation
         from meiva.sdk_surface import settings as _settings
+        from meiva.support.context.extensions.activation import record as record_activation
 
         model = _settings.agent_model()
     except Exception:

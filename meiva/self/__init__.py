@@ -6,14 +6,14 @@ from pathlib import Path
 from typing import NamedTuple, NoReturn
 from uuid import UUID
 
-from base.agents.history.live_timeline import LiveTimelinePage
-from base.agents.incarnation.host_sdk import ReadSelfTimeline, RestartSelf
-from base.agents.incarnation.lifecycle_signals import SystemHalt
+from base.api_contracts.lifecycle_signals import SystemHalt
+from base.api_contracts.live_timeline import LiveTimelinePage
 from meiva.files import workspace_base_for
 from meiva.sdk_surface import attachment_transport, process_context
 from meiva.sdk_surface.attachment_transport import node_host_client as host_client
 from meiva.sdk_surface.validation import coerce_str
 from meiva.self import lifecycle_plans
+from meiva.support.host_sdk import ReadSelfTimeline, RestartSelf
 
 __all_for_meiva__ = [
     "AGENT_ID",

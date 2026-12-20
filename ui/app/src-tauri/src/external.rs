@@ -67,7 +67,7 @@ fn open_in_cluster_chrome(url: &str) -> bool {
     if stream.set_read_timeout(timeout).is_err() || stream.set_write_timeout(timeout).is_err() {
         return false;
     }
-    // browser-MCP line protocol, see services/desktop/browser/protocol.py.
+    // browser-MCP line protocol, see meiva_meta_harness/desktop/browser/protocol.py.
     let request = new_page_request(1, url);
     if writeln!(stream, "{request}").is_err() || stream.flush().is_err() {
         return false;
@@ -281,7 +281,7 @@ mod tests {
                 include_str!("../../../../base/paths/tests/fixtures/chrome_mcp_socket_cases.json")
             }
             "protocol" => include_str!(
-                "../../../../services/desktop/browser/tests/browser_mcp_daemon/fixtures/browser_mcp_protocol.json"
+                "../../../../meiva_meta_harness/desktop/browser/tests/browser_mcp_daemon/fixtures/browser_mcp_protocol.json"
             ),
             other => panic!("unknown fixture {other}"),
         };

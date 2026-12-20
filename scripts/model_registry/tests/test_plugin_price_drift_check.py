@@ -78,7 +78,7 @@ _LATTICE = """            periods=(
             ),
 """
 
-_PLUGIN = """from base.lm.provider_api import (
+_PLUGIN = """from meiva_harness.lm.provider_api import (
     PricePeriod,
     PriceRates,
     PriceTier,
@@ -160,7 +160,7 @@ def _source(*, periods: str = "", flat: tuple[str, str, str] = ("1.0", "0.1", "3
 
 def _repo(tmp_path: Path, *, source: str, models: dict[str, Any]) -> tuple[Path, Path]:
     root = tmp_path / "repo"
-    provider = root / "base/lm/providers/fixture/provider.py"
+    provider = root / "meiva_harness/lm/providers/fixture/provider.py"
     provider.parent.mkdir(parents=True)
     provider.write_text(source, encoding="utf-8")
     archive = root / "base/lm/pricing/pricing_catalog_archive.json"
@@ -305,7 +305,7 @@ def test_a_model_without_an_archive_entry_is_drift(tmp_path: Path) -> None:
     root, archive = _repo(tmp_path, source=_source(), models={})
 
     assert lattice_drift(archive, root).drifted == (
-        "base/lm/providers/fixture/provider.py: fixture-chat has no archive entry",
+        "meiva_harness/lm/providers/fixture/provider.py: fixture-chat has no archive entry",
     )
 
 
@@ -348,7 +348,7 @@ def test_the_cli_fails_on_a_drifted_declaration(
     assert "fixture-chat: flat rate" in capsys.readouterr().err
 
 
-_WITHOUT_PRICES = """from base.lm.provider_api import ProviderContribution
+_WITHOUT_PRICES = """from meiva_harness.lm.provider_api import ProviderContribution
 
 PROVIDER = ProviderContribution(binding=None, models={"fixture-chat": None}, pricing={})
 """

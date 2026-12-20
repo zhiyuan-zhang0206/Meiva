@@ -8,12 +8,10 @@ import pytest
 
 import meiva.mcps as mcps_mod
 import meiva.mcps._remote as remote_mod
-from base.agents.context.clients import ClientSet
-from base.agents.context.identity import AgentIdentity
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
-from meiva.mcps._clients import McpClients
 from meiva.mcps._tools import DiskCache, ServerProxy, cached_tools, call_raw, list_tools
+from meiva.mcps.clients import McpClients
 from meiva.mcps.tests._mcps_helpers import (
     canned_daemon,
     image_result,
@@ -27,6 +25,8 @@ from meiva.mcps.tests._mcps_helpers import machine_config as machine_config
 from meiva.mcps.tests.stub_daemon import Respond, StubDaemon, error_line
 from meiva.mcps.tests.stub_daemon import stub_daemon as stub_daemon
 from meiva.sdk_surface.tests.agent_binding import BindAgent
+from meiva.support.context.clients import ClientSet
+from meiva.support.context.identity import AgentIdentity
 
 Start = Callable[[Respond], StubDaemon]
 

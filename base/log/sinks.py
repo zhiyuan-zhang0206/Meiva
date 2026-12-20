@@ -26,7 +26,7 @@ class StdlibInterceptHandler(logging.Handler):
     callsite in the codebase lands in the loguru sinks (stderr / file)
     without per-file rewrites.
 
-    Many services (`services/agent_runner/agent_ops/daemon.py`, `gateway/app.py`, etc.) use
+    Many services (`services/agent_ops/daemon.py`, `gateway/app.py`, etc.) use
     stdlib `logging.getLogger(__name__)` for historical reasons. Without
     this handler their INFO/WARNING/ERROR lines reach stderr only and never
     reach the process's log file. The

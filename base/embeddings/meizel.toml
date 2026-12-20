@@ -1,0 +1,7 @@
+exports = ["client.py", "placement.py", "sync_call.py", "vectors.py"]
+
+[purity]
+"placement.py" = "strict"
+
+[uses]
+"client.py" = ["sync_call.py", "vectors.py"]

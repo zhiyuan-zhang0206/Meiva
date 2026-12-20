@@ -7,10 +7,10 @@ from string import Formatter
 
 from meizel.api import Fact, lint_common
 
-_CLAIM = "agent/graph/claim/"
-_EXTERNAL = "agent/runtime/external/"
-_CONTROL = "agent/runtime/control/"
-_EXTERNAL_EXECUTION = (_EXTERNAL, _CONTROL, "agent/preparation/")
+_CLAIM = "meiva_harness/agent/graph/claim/"
+_EXTERNAL = "meiva_harness/agent/runtime/external/"
+_CONTROL = "meiva_harness/agent/runtime/control/"
+_EXTERNAL_EXECUTION = (_EXTERNAL, _CONTROL, "meiva_harness/agent/preparation/")
 _FOREGROUND = (_CLAIM, _EXTERNAL)
 _ADMISSION = "gateway/message_admission/"
 _HISTORY = "base/agents/history/"
@@ -55,7 +55,7 @@ def _admission_projection(fact: Fact) -> bool:
 def _direct_usage(fact: Fact) -> bool:
     if fact.dst == _LEDGER:
         return fact.src != "gateway/app.py" or fact.names != ("bind_usage_ledger",)
-    if fact.dst == "agent/llm/usage.py":
+    if fact.dst == "meiva_harness/agent/llm/usage.py":
         return True
     if fact.dst != _USAGE + "__init__.py":
         return False
@@ -63,11 +63,13 @@ def _direct_usage(fact: Fact) -> bool:
 
 
 def _execution_boundary(fact: Fact) -> str | None:
-    if fact.src.startswith("agent/graph/") and fact.dst.startswith(_EXTERNAL):
+    if fact.src.startswith("meiva_harness/agent/graph/") and fact.dst.startswith(_EXTERNAL):
         return "keep the Meiva Harness graph independent of external harness execution"
     if fact.src.startswith(_EXTERNAL_EXECUTION) and (
-        fact.dst.startswith(("agent/graph/", "agent/runtime/meiva_harness/"))
-        or fact.dst in {"agent/state.py", "agent/checkpoint.py"}
+        fact.dst.startswith(
+            ("meiva_harness/agent/graph/", "meiva_harness/agent/runtime/meiva_harness/")
+        )
+        or fact.dst in {"meiva_harness/agent/state.py", "meiva_harness/agent/checkpoint.py"}
     ):
         return "keep external runtime, shared control and preparation independent of the Meiva Harness graph"
     return None
@@ -223,7 +225,9 @@ def _private_receiver(node: ast.AST, bindings: _Bindings) -> ast.expr | None:
 def _sink_lines(tree: ast.Module) -> set[int]:
     nodes = tuple(ast.walk(tree))
     constructors = (
-        _names_from(nodes, "agent.runtime.external.harness_read_sink", "ReadTimelineSink")
+        _names_from(
+            nodes, "meiva_harness.agent.runtime.external.harness_read_sink", "ReadTimelineSink"
+        )
         | _names_from(nodes, "harness_read_sink", "ReadTimelineSink")
         | {"ReadTimelineSink"}
     )

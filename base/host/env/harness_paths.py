@@ -2,7 +2,7 @@
 # The pure harness PATH rules: install directories, child PATH composition and unit PATH
 # validation. Callers pass the resolved account home; the effectful wrapper that falls back to
 # `user_home()` lives in `harness_binaries.py`.
-# meiva:link base/lm/harness/docs/harness.md
+# meiva:link meiva_meta_harness/harness/docs/harness.md
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ __all__ = [
 # meiva:note
 # The directories a harness CLI is installed into outside PATH: user-local installs and
 # the two system prefixes.
-# meiva:link base/lm/harness/docs/harness.md
+# meiva:link meiva_meta_harness/harness/docs/harness.md
 HARNESS_BIN_DIRS = (
     ".local/bin",
     ".npm-global/bin",

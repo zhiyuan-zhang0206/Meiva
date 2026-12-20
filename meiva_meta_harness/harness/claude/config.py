@@ -1,0 +1,73 @@
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from datetime import tzinfo
+from pathlib import Path
+
+DEFAULT_MODEL = "claude-sonnet-5-5"
+
+
+# meiva:note
+# Every bound here is a knob and its reason lives in the component doc — a limit
+# without a stated reason is a defect, not a default. `DEFAULT_MODEL` is the full
+# id from the model table of the CLI bundled with the SDK, never an alias, so an
+# SDK upgrade cannot silently move the bridge onto another model.
+# meiva:link meiva_meta_harness/harness/claude/docs/claude.md
+@dataclass(frozen=True, slots=True)
+class LocalMcpTools:
+    name: str
+    command: Path
+    arguments: tuple[str, ...]
+    environment: tuple[tuple[str, str], ...]
+    allowed: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class BridgeConfig:
+    cwd: Path
+    model: str = DEFAULT_MODEL
+    reasoning_effort: str | None = None
+    cli_path: str | None = None
+    tools: tuple[str, ...] | None = None
+    permission_mode: str = "bypassPermissions"
+    cancel_settle_seconds: float = 5.0
+    # meiva:note
+    # Grace after the CLI confirms an on-demand compaction for the `compact_boundary` event to arrive
+    # on the stream. Both facts come from the CLI's stream but the result can precede the boundary;
+    # after this grace a confirmed compaction without a boundary fails with `HarnessCompactError`.
+    # meiva:link meiva_meta_harness/harness/claude/docs/claude.md
+    compact_boundary_seconds: float = 5.0
+    max_buffered_events: int = 256
+    max_buffer_size: int = 64 * 1024 * 1024
+    # meiva:note
+    # The zone the CLI process interprets a cron expression in: its own `TZ` when the launcher gives it
+    # one, else the host process's local zone, which the CLI inherits. The launcher knows it and hands
+    # it down as a value; None means unknown, and a one-shot cron is then not dated from its expression.
+    # meiva:link meiva_meta_harness/harness/claude/docs/background-tasks.md
+    cron_timezone: tzinfo | None = None
+    oom_score_adj: int | None = None
+    new_session_id: str | None = None
+    system_prompt_append: str | None = None
+    local_mcp: LocalMcpTools | None = None
+    allowed_tools: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.oom_score_adj is not None and (
+            type(self.oom_score_adj) is not int or not (0 <= self.oom_score_adj <= 1000)
+        ):
+            raise ValueError(
+                f"oom_score_adj must be an integer between 0 and 1000, got {self.oom_score_adj!r}"
+            )
+        if (
+            isinstance(self.max_buffer_size, bool)
+            or not isinstance(self.max_buffer_size, int)
+            or self.max_buffer_size <= 0
+        ):
+            raise ValueError("max_buffer_size must be a positive integer")
+        if (
+            isinstance(self.compact_boundary_seconds, bool)
+            or not math.isfinite(self.compact_boundary_seconds)
+            or self.compact_boundary_seconds <= 0
+        ):
+            raise ValueError("compact_boundary_seconds must be a finite positive number")

@@ -14,7 +14,8 @@ sys.path.insert(0, str(_REPO_ROOT))
 from meizel import is_test_path  # noqa: E402
 from meizel.api import lint_common, source_tree, tracked_files  # noqa: E402
 
-_SCHEMA_DIR = "base/db/sqlite/schemas/"
+_HOST_SCHEMAS = "meiva_meta_harness/storage/schemas/"
+_HARNESS_SCHEMA = "meiva_harness/storage/schema.py"
 _PRIMITIVE = "base/db/sqlite/schema.py"
 _SQL_GAP = r"(?:\s|--[^\n]*\n|/\*[\s\S]*?\*/)"
 _DDL = re.compile(
@@ -37,8 +38,11 @@ def _violations(source: str, path: str) -> list[tuple[int, str]]:
     for node in ast.walk(ast.parse(source, filename=path)):
         if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
             continue
-        if not path.startswith(_SCHEMA_DIR) and _DDL.search(node.value):
-            violations.append((node.lineno, f"SQLite DDL belongs in {_SCHEMA_DIR}"))
+        schema_owner = path.startswith(_HOST_SCHEMAS) or path == _HARNESS_SCHEMA
+        if not schema_owner and _DDL.search(node.value):
+            violations.append(
+                (node.lineno, f"SQLite DDL belongs in {_HOST_SCHEMAS} or {_HARNESS_SCHEMA}")
+            )
         if path != _PRIMITIVE and _VERSION_PRAGMA.search(node.value):
             violations.append((node.lineno, f"SQLite user_version access belongs in {_PRIMITIVE}"))
     return sorted(violations)

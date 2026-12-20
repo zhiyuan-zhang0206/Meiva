@@ -29,7 +29,7 @@ use tauri::{Url, WebviewWindow};
 use crate::host_home::host_home;
 use crate::urls::Endpoints;
 
-/// Default name of the host's local token file, owned by `base/host/host_bootstrap.py`.
+/// Default name of the host's local token file, owned by `meiva_meta_harness/host/host_bootstrap.py`.
 #[cfg(desktop)]
 const LOCAL_TOKEN_FILE_NAME: &str = "host-local.token";
 

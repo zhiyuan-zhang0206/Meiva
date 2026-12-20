@@ -1,0 +1,11 @@
+exports = ["provider.py"]
+
+[uses]
+"config_image.py" = ["default_config.py"]
+"local_binding.py" = ["default_config.py"]
+"local_provider.py" = ["default_config.py", "local_binding.py"]
+"provider.py" = ["baseten.py", "config_image.py", "liquid.py", "local_provider.py", "nace.py"]
+"tests" = ["default_config.py", "local_provider.py"]
+
+[purity]
+"default_config.py" = "strict"

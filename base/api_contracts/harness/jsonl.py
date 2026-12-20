@@ -26,15 +26,15 @@ from base.api_contracts.harness.inputs import (
     InterruptFrame,
     SteerFrame,
 )
-from base.api_contracts.harness.models import ModelCatalogView as ModelCatalogView
-from base.api_contracts.harness.models import ModelEndpoint as ModelEndpoint
-from base.api_contracts.harness.models import ModelFacts as ModelFacts
-from base.api_contracts.harness.models import ModelsRequest as ModelsRequest
-from base.api_contracts.harness.models import SDKModelRequest as SDKModelRequest
-from base.api_contracts.harness.models import SDKModelResult as SDKModelResult
-from base.api_contracts.harness.models import UnderstandRequest as UnderstandRequest
-from base.api_contracts.harness.models import UnderstandTarget as UnderstandTarget
-from base.api_contracts.harness.models import WebReadRequest as WebReadRequest
+from base.api_contracts.harness.model.operations import ModelCatalogView as ModelCatalogView
+from base.api_contracts.harness.model.operations import ModelEndpoint as ModelEndpoint
+from base.api_contracts.harness.model.operations import ModelFacts as ModelFacts
+from base.api_contracts.harness.model.operations import ModelsRequest as ModelsRequest
+from base.api_contracts.harness.model.operations import SDKModelRequest as SDKModelRequest
+from base.api_contracts.harness.model.operations import SDKModelResult as SDKModelResult
+from base.api_contracts.harness.model.operations import UnderstandRequest as UnderstandRequest
+from base.api_contracts.harness.model.operations import UnderstandTarget as UnderstandTarget
+from base.api_contracts.harness.model.operations import WebReadRequest as WebReadRequest
 from base.api_contracts.harness.notes import AncestorFrame, HostedContextFrame, OpeningNote
 from base.api_contracts.harness.prompt import PromptFacts as PromptFacts
 from base.api_contracts.harness.prompt import PromptRequest as PromptRequest

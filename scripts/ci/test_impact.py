@@ -129,7 +129,7 @@ def module_files(module: str, index: ModuleIndex) -> set[str]:
 
 # meiva:note
 # `python -m package` runs `package/__main__.py`, not just the package's `__init__.py`. A test that
-# starts such a process (the node gateway tests start `-m cli` and the host runtime) depends on
+# starts such a process (the node gateway tests start `-m meiva_meta_harness.cli` and the host runtime) depends on
 # everything the entry module imports, so the launch fact must carry that edge or a change to the
 # process's code selects none of the tests that run it.
 def _package_main(module: str, index: ModuleIndex) -> set[str]:

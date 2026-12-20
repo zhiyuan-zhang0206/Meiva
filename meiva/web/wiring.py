@@ -3,19 +3,15 @@
 from __future__ import annotations
 
 import random
-from collections.abc import Callable
-from datetime import datetime
 
 from pydantic import SecretStr
 
-from base.host.env.agent_slices import ModelOverrides
-from base.lm.catalog import ModelCatalog
-from base.lm.catalog.provider_keys import ProviderKeys
+from base.lm.provider_keys import ProviderKeys
 from meiva.sdk_surface import settings as sdk_settings
-from meiva.web.configs import BraveConfig, DeepSeekFetchConfig, DeepSeekSearchConfig, JinaConfig
-from meiva.web.deps import FetchDeps, FetchModel, SearchDeps, reader_provider, search_provider
+from meiva.web.configs import BraveConfig, DeepSeekSearchConfig
+from meiva.web.deps import SearchDeps, search_provider
 
-__all__ = ["fetch_deps_for", "search_deps", "search_deps_for"]
+__all__ = ["search_deps", "search_deps_for"]
 
 
 # meiva:note
@@ -32,18 +28,9 @@ DEEPSEEK_SEARCH_ENDPOINT = "https://api.deepseek.com/v1/tools/search"
 DEEPSEEK_FETCH_ENDPOINT = "https://api.deepseek.com/v1/tools/fetch"
 DEEPSEEK_MAX_RESULTS = 50
 DEEPSEEK_QPS = 5.0
-FETCH_READER = "jina"
-FETCH_TIMEOUT_S = 30.0
-JINA_READER_BASE = "https://r.jina.ai/"
-FETCH_MODEL = "deepseek-flash"
-FETCH_REASONING = "none"
-FETCH_RETRY_ATTEMPTS = 1
-FETCH_RETRY_DELAY_S = 2.0
-FETCH_RETRY_MAX_DELAY_S = 30.0
-FETCH_MODEL_TIMEOUT_S = 60.0
 
 
-def _key(keys: ProviderKeys, name: str) -> SecretStr | None:
+def optional_secret(keys: ProviderKeys, name: str) -> SecretStr | None:
     raw = keys.get(name).strip()
     return SecretStr(raw) if raw else None
 
@@ -59,55 +46,17 @@ def search_deps_for(keys: ProviderKeys, *, rng: random.Random) -> SearchDeps:
     return SearchDeps(
         provider=search_provider(SEARCH_PROVIDER),
         brave=BraveConfig(
-            api_key=_key(keys, "BRAVE_API_KEY"),
+            api_key=optional_secret(keys, "BRAVE_API_KEY"),
             endpoint=BRAVE_SEARCH_ENDPOINT,
             timeout_s=SEARCH_TIMEOUT_S,
             max_count=BRAVE_MAX_RESULTS,
         ),
         deepseek=DeepSeekSearchConfig(
-            api_key=_key(keys, "DEEPSEEK_API_KEY"),
+            api_key=optional_secret(keys, "DEEPSEEK_API_KEY"),
             endpoint=DEEPSEEK_SEARCH_ENDPOINT,
             timeout_s=SEARCH_TIMEOUT_S,
             max_count=DEEPSEEK_MAX_RESULTS,
             qps=DEEPSEEK_QPS,
-        ),
-        rng=rng,
-    )
-
-
-def fetch_deps_for(
-    keys: ProviderKeys,
-    *,
-    catalog: ModelCatalog,
-    overrides: ModelOverrides,
-    now: Callable[[], datetime],
-    rng: random.Random,
-) -> FetchDeps:
-    return FetchDeps(
-        reader=reader_provider(FETCH_READER),
-        jina=JinaConfig(
-            api_key=_key(keys, "JINA_API_KEY"),
-            reader_base=JINA_READER_BASE,
-            timeout_s=FETCH_TIMEOUT_S,
-        ),
-        deepseek=DeepSeekFetchConfig(
-            api_key=_key(keys, "DEEPSEEK_API_KEY"),
-            endpoint=DEEPSEEK_FETCH_ENDPOINT,
-            timeout_s=FETCH_TIMEOUT_S,
-            qps=DEEPSEEK_QPS,
-        ),
-        fetch_model=FetchModel(
-            model=FETCH_MODEL,
-            reasoning=FETCH_REASONING,
-            retry_attempts=FETCH_RETRY_ATTEMPTS,
-            retry_delay_seconds=FETCH_RETRY_DELAY_S,
-            retry_max_delay_seconds=FETCH_RETRY_MAX_DELAY_S,
-            timeout_seconds=FETCH_MODEL_TIMEOUT_S,
-            llm_override="",
-            catalog=catalog,
-            keys=keys,
-            overrides=overrides,
-            now=now,
         ),
         rng=rng,
     )

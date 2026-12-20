@@ -13,7 +13,7 @@ from base.packages.skills.tree import Skill, identifier, target
 from base.paths import repo_root
 
 
-# meiva:link base/packages/docs/composer-commands.md
+# meiva:link meiva/support/packages/docs/composer-commands.md
 # meiva:note
 # The flag comes from the caller's reader over its launch facts (a Meiva Harness agent's slices, an
 # external harness's launch environment). No `.env` is read here: the value has one owner, the
@@ -22,7 +22,7 @@ def _commands_enabled(read_field: Callable[[str, str], object]) -> bool:
     return bool(read_field("agent", "commands_enabled"))
 
 
-# meiva:link base/packages/docs/composer-commands.md
+# meiva:link meiva/support/packages/docs/composer-commands.md
 class Command(TypedDict):
     name: str
     description: str
@@ -62,7 +62,7 @@ class _SystemCommandEnvironment:
         return CommandSources.system(home=self._home)
 
 
-# meiva:link base/packages/docs/composer-commands.md
+# meiva:link meiva/support/packages/docs/composer-commands.md
 def command_dirs(
     skills: Sequence[Skill], *, sources: CommandSources
 ) -> list[tuple[Path, tuple[str, ...]]]:
@@ -75,7 +75,7 @@ def command_dirs(
     return dirs
 
 
-# meiva:link base/packages/docs/composer-commands.md
+# meiva:link meiva/support/packages/docs/composer-commands.md
 def scan_dir(d: Path, base_ns: tuple[str, ...]) -> dict[str, Command]:
     out: dict[str, Command] = {}
     if not d.is_dir():
@@ -102,7 +102,7 @@ def scan_dir(d: Path, base_ns: tuple[str, ...]) -> dict[str, Command]:
     return out
 
 
-# meiva:link base/packages/docs/composer-commands.md
+# meiva:link meiva/support/packages/docs/composer-commands.md
 def skill_commands(skills: Sequence[Skill]) -> dict[str, Command]:
     out: dict[str, Command] = {}
     for sk in skills:
@@ -117,7 +117,7 @@ def skill_commands(skills: Sequence[Skill]) -> dict[str, Command]:
     return out
 
 
-# meiva:link base/packages/docs/composer-commands.md
+# meiva:link meiva/support/packages/docs/composer-commands.md
 def discover_commands(skills: Sequence[Skill], *, environment: CommandEnvironment) -> list[Command]:
     if not environment.enabled():
         return []
@@ -127,7 +127,7 @@ def discover_commands(skills: Sequence[Skill], *, environment: CommandEnvironmen
     return [out[name] for name in sorted(out)]
 
 
-# meiva:link base/packages/docs/composer-commands.md
+# meiva:link meiva/support/packages/docs/composer-commands.md
 class Invocation(NamedTuple):
     command: Command
     typed_name: str
@@ -137,7 +137,7 @@ class Invocation(NamedTuple):
 _INVOCATION = re.compile(r"(?:\A|(?<=\s))/(\S+)")
 
 
-# meiva:link base/packages/docs/composer-commands.md
+# meiva:link meiva/support/packages/docs/composer-commands.md
 def split_commands(content: str, commands: Sequence[Command]) -> list[Invocation] | None:
     catalog = {match_key(c["name"]): c for c in commands}
     hits = [
@@ -154,7 +154,7 @@ def split_commands(content: str, commands: Sequence[Command]) -> list[Invocation
     return chain
 
 
-# meiva:link base/packages/docs/composer-commands.md
+# meiva:link meiva/support/packages/docs/composer-commands.md
 def _expand_one(inv: Invocation) -> str:
     name = inv.typed_name
     if inv.command["skill_target"]:
@@ -170,7 +170,7 @@ def _expand_one(inv: Invocation) -> str:
     return out
 
 
-# meiva:link base/packages/docs/composer-commands.md
+# meiva:link meiva/support/packages/docs/composer-commands.md
 def expand_command(content: str, commands: Sequence[Command]) -> str:
     if not content.startswith("/"):
         return content
@@ -180,7 +180,7 @@ def expand_command(content: str, commands: Sequence[Command]) -> str:
     return "\n\n".join(_expand_one(inv) for inv in chain)
 
 
-# meiva:link base/packages/docs/composer-commands.md
+# meiva:link meiva/support/packages/docs/composer-commands.md
 @dataclass(frozen=True)
 class CommandCatalog:
     skills: Callable[[], Sequence[Skill]]
@@ -218,7 +218,7 @@ class CommandCatalog:
         return expand_external_command(content, commands, skill_paths=skill_paths)
 
 
-# meiva:link base/packages/docs/composer-commands.md
+# meiva:link meiva/support/packages/docs/composer-commands.md
 def _read_skill_body(skill_dir: Path) -> str:
     raw = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
     try:
@@ -228,7 +228,7 @@ def _read_skill_body(skill_dir: Path) -> str:
         return raw.strip()
 
 
-# meiva:link base/packages/docs/composer-commands.md
+# meiva:link meiva/support/packages/docs/composer-commands.md
 def _expand_one_external(inv: Invocation, skill_paths: Mapping[str, Path]) -> str:
     name = inv.typed_name
     if inv.command["skill_target"]:
@@ -250,7 +250,7 @@ def _expand_one_external(inv: Invocation, skill_paths: Mapping[str, Path]) -> st
     return out
 
 
-# meiva:link base/packages/docs/composer-commands.md
+# meiva:link meiva/support/packages/docs/composer-commands.md
 def expand_external_command(
     content: str,
     commands: Sequence[Command],

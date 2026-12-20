@@ -1,4 +1,4 @@
-"""Unit tests for meiva.mcps._oauth — token storage, callback server, client assembly.
+"""Unit tests for meiva.mcps.oauth — token storage, callback server, client assembly.
 
 The authorization flow itself (discovery → register → redirect → token
 exchange) lives in the SDK's OAuthClientProvider (an httpx2.Auth); these tests
@@ -17,7 +17,7 @@ import pytest
 from mcp.client.auth import OAuthFlowError
 from mcp.shared.auth import OAuthClientInformationFull, OAuthMetadata, OAuthToken
 
-import meiva.mcps._oauth as oauth_mod
+import meiva.mcps.oauth as oauth_mod
 
 # ─── FileTokenStorage ─────────────────────────────────────────────────────
 

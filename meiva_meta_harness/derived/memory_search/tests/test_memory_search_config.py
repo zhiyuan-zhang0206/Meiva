@@ -1,0 +1,87 @@
+"""The memory-search server boots from its explicit config value."""
+
+from __future__ import annotations
+
+import asyncio
+import random
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+
+from base.api_contracts.harness.model.embedding_space import get_descriptor
+from base.host.env import port_lease
+from meiva_meta_harness.derived.memory_search import daemon
+from meiva_meta_harness.derived.memory_search.config import MemorySearchConfig
+
+
+# meiva:note
+# One port this session holds, from the host-wide lease: the number is refused to
+# every other live holder on the host, so two workers — or two runs of one shard on
+# one machine — cannot be given it.
+def _free_port() -> int:
+    return port_lease.lease_ports(1, rng=random.SystemRandom())[0]
+
+
+async def test_storage_boot_serves_the_provider_width_over_a_real_socket(tmp_path: Path) -> None:
+    descriptor = get_descriptor("gemini")
+    config = MemorySearchConfig(
+        home=tmp_path,
+        memory_search_pidfile=tmp_path / "memory-search.pid",
+        memory_search_data_dir=tmp_path,
+        memory_search_port=_free_port(),
+        memory_search_max_batch_rows=10,
+        embedding_name="gemini",
+    )
+    server = await daemon.build_server(config)
+    serving = asyncio.create_task(server.serve())
+    try:
+        deadline = time.monotonic() + 10.0
+        while not server.started:
+            assert not serving.done(), "the server stopped before it started"
+            assert time.monotonic() < deadline, "the server did not start"
+            await asyncio.sleep(0.02)
+        async with httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{config.memory_search_port}",
+            headers={"x-meiva-embedding-space": descriptor.fingerprint},
+        ) as client:
+            schemas = (await client.get("/openapi.json")).json()["components"]["schemas"]
+            meta = (await client.get("/v1/meta")).json()
+            too_wide = await client.post(
+                "/v1/search", json={"vector": [0.0] * (descriptor.dim + 1), "k": 1}
+            )
+    finally:
+        server.should_exit = True
+        await serving
+    assert schemas["SearchBody"]["properties"]["vector"]["maxItems"] == descriptor.dim
+    assert meta == {}
+    assert too_wide.status_code == 422
+
+
+async def test_storage_boot_rejects_an_unknown_provider_name(tmp_path: Path) -> None:
+    config = MemorySearchConfig(
+        home=tmp_path,
+        memory_search_pidfile=tmp_path / "memory-search.pid",
+        memory_search_data_dir=tmp_path,
+        memory_search_port=_free_port(),
+        memory_search_max_batch_rows=10,
+        embedding_name="unknown-provider",
+    )
+    with pytest.raises(ValueError, match="unknown-provider"):
+        await daemon.build_server(config)
+
+
+def test_schema_vector_bound_belongs_to_each_app(tmp_path: Path) -> None:
+    from meiva_meta_harness.derived.memory_search.app import build_app
+    from meiva_meta_harness.derived.memory_search.store import MemoryStore
+
+    for dim in (3, 7):
+        app = build_app(
+            MemoryStore(tmp_path / f"vectors-{dim}.npz", dim=dim, fingerprint=f"test:{dim}"),
+            10,
+            embedding_dim=dim,
+        )
+        schemas = app.openapi()["components"]["schemas"]
+        for name in ("UpsertBody", "SearchBody"):
+            assert schemas[name]["properties"]["vector"]["maxItems"] == dim

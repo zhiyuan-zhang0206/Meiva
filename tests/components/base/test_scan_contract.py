@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from base.packages.skills import scan, scan_package
+from meiva.support.packages.skills import scan, scan_package
 
 
 def test_meiva_own_skills_carry_no_critical_findings() -> None:

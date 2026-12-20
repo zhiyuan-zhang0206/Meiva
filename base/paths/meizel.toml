@@ -3,7 +3,6 @@ exports = ["expand.py", "home.py", "host_home.py", "private_dir.py", "scratch.py
 [uses]
 "__init__.py" = ["home.py", "private_dir.py"]
 "host_home.py" = ["expand.py"]
-"scratch.py" = []
 "tests" = ["__init__.py", "expand.py", "home.py", "host_home.py", "private_dir.py", "scratch.py"]
 
 [purity]

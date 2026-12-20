@@ -1,0 +1,8 @@
+exports = ["delivery", "host_links.py", "host_workspace.py", "steps"]
+
+[uses]
+"__init__.py" = ["validators.py"]
+"host_workspace.py" = ["host_links.py"]
+
+[purity]
+"validators.py" = "strict"

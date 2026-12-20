@@ -4,12 +4,12 @@ from collections.abc import Iterator
 
 import pytest
 
-from base.agents.context import MeivaContext
-from base.agents.context.clients import ClientSet
-from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from meiva.sdk_surface import install, process_context, settings
 from meiva.sdk_surface.installation import NO_SURFACE
+from meiva.support.context import MeivaContext
+from meiva.support.context.clients import ClientSet
+from meiva.support.sdk.tests.sampling_owners import fixed_sampling_owner
 
 
 @pytest.fixture

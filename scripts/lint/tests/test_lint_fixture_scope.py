@@ -291,7 +291,9 @@ def test_configured_new_host_joins_the_default_fixture_scan(
     assert "new_component/nested/tests/conftest.py" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("testpaths", ["[]", '"tests"', "[1]", '["../**/tests"]', '["base/tests"]'])
+@pytest.mark.parametrize(
+    "testpaths", ["[]", '"tests"', "[1]", '["../**/tests"]', '["meiva_meta_harness/tests/base"]']
+)
 def test_fixture_scan_rejects_invalid_test_scope_configuration(
     tmp_path: Path, testpaths: str
 ) -> None:

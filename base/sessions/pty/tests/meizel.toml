@@ -1,8 +1,0 @@
-exports = ["job_wait.py", "process_groups.py", "pty_reaper.py", "pty_service.py", "pty_shells.py", "secret_argv.py"]
-
-[uses]
-"pty_reaper.py" = ["pty_service.py"]
-"pty_shells.py" = ["pty_service.py"]
-"test_closure.py" = ["closure_group_child.py"]
-"secret_argv.py" = ["pty_service.py"]
-"test_pty_job_wait.py" = ["job_wait.py"]

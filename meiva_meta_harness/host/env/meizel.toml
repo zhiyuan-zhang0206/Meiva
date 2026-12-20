@@ -1,0 +1,12 @@
+exports = ["boot_actions.py", "harness", "registry.py"]
+
+[roots]
+"boot_actions.py" = { kinds = ["environ", "random"], why = "The program-level operation that points this process at a scratch MEIVA_HOME before the first application import, and that names the scratch home it creates at random under the temporary directory; nothing else in base.host.env writes the process environment" }
+"registry.py" = { kinds = ["environ"], why = "process_environment exposes the live process environment to composition roots" }
+
+[purity]
+"__init__.py" = "strict"
+"process_profile.py" = "strict"
+
+[uses]
+"tests" = ["harness"]

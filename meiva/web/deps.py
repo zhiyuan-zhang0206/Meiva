@@ -3,19 +3,12 @@
 from __future__ import annotations
 
 import random
-from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
 from enum import StrEnum
 
-from base.host.env.agent_slices import ModelOverrides
-from base.lm.catalog import ModelCatalog
-from base.lm.catalog.provider_keys import ProviderKeys
-from meiva.web.configs import BraveConfig, DeepSeekFetchConfig, DeepSeekSearchConfig, JinaConfig
+from meiva.web.configs import BraveConfig, DeepSeekSearchConfig
 
 __all__ = [
-    "FetchDeps",
-    "FetchModel",
     "ReaderProvider",
     "SearchDeps",
     "SearchProvider",
@@ -55,21 +48,6 @@ def reader_provider(value: object) -> ReaderProvider:
 
 
 @dataclass(frozen=True)
-class FetchModel:
-    model: str
-    reasoning: str
-    retry_attempts: int
-    retry_delay_seconds: float
-    retry_max_delay_seconds: float
-    timeout_seconds: float
-    llm_override: str
-    catalog: ModelCatalog
-    keys: ProviderKeys
-    overrides: ModelOverrides
-    now: Callable[[], datetime]
-
-
-@dataclass(frozen=True)
 class SearchDeps:
     provider: SearchProvider
     brave: BraveConfig
@@ -79,15 +57,4 @@ class SearchDeps:
     # this process (a seeded one in a test) and passed here rather than read where a request is sent.
     # Two bundles are equal when they read the same configuration: the generator is not a fact of
     # the configuration and compares by identity, so it stays out of equality and out of the repr.
-    rng: random.Random = field(compare=False, repr=False)
-
-
-@dataclass(frozen=True)
-class FetchDeps:
-    reader: ReaderProvider
-    jina: JinaConfig
-    deepseek: DeepSeekFetchConfig
-    fetch_model: FetchModel
-    # meiva:note
-    # The process generator, as in `SearchDeps`: both deps bundles hand it to `send_json`.
     rng: random.Random = field(compare=False, repr=False)

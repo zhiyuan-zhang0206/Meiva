@@ -53,7 +53,7 @@ def test_single_literal_binding_reaches_real_python_argv(launch: str) -> None:
     found = _inputs(
         "import sys, subprocess, asyncio\n"
         "code = 'from base.db import pool'\n"
-        "sample = 'from agent.execution import child'\n" + launch
+        "sample = 'from meiva_harness.agent.execution import child'\n" + launch
     )
     assert [source.text for source in found.sources] == ["from base.db import pool"]
     assert found.unresolved == []
@@ -63,10 +63,13 @@ def test_aliases_and_local_scopes_keep_distinct_input_bindings() -> None:
     found = _inputs(
         "from sys import executable as python\nfrom subprocess import run as launch\n"
         "code = 'import base.db'\n"
-        "def first():\n code = 'import agent.execution'\n launch([python, '-c', code])\n"
+        "def first():\n code = 'import meiva_harness.agent.execution'\n launch([python, '-c', code])\n"
         "def second():\n launch([python, '-c', code])\n"
     )
-    assert [source.text for source in found.sources] == ["import agent.execution", "import base.db"]
+    assert [source.text for source in found.sources] == [
+        "import meiva_harness.agent.execution",
+        "import base.db",
+    ]
     assert found.unresolved == []
 
 
@@ -76,12 +79,12 @@ def test_transparent_local_helper_uses_callers_literal_or_single_binding() -> No
         "def _spawn(code, *, timeout=2):\n"
         " return subprocess.run([sys.executable, '-B', '-c', code], timeout=timeout)\n"
         "def test_driver():\n"
-        " driver = \"import runpy\\nrunpy.run_module('agent.execution.child')\\n\"\n"
+        " driver = \"import runpy\\nrunpy.run_module('meiva_harness.agent.execution.child')\\n\"\n"
         " _spawn(driver)\n"
         " _spawn(code='import base.config')\n"
     )
     assert [source.text for source in found.sources] == [
-        "import runpy\nrunpy.run_module('agent.execution.child')\n",
+        "import runpy\nrunpy.run_module('meiva_harness.agent.execution.child')\n",
         "import base.config",
     ]
     assert found.unresolved == []
@@ -107,7 +110,7 @@ def test_non_execution_data_and_non_python_c_argv_are_not_source(text: str) -> N
 @pytest.mark.parametrize(
     "body",
     [
-        "code = 'import base.config'\ncode = 'import agent.execution'\n",
+        "code = 'import base.config'\ncode = 'import meiva_harness.agent.execution'\n",
         "code = make_code()\n",
         "code = f'import {module}'\n",
         "first = 'import base.config'\ncode = first\n",

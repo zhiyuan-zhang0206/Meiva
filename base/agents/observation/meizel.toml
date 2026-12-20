@@ -1,9 +1,0 @@
-exports = [ "ended_with.py", "snapshot.py", "turn_progress.py"]
-
-[uses]
-"snapshot.py" = ["evidence.py"]
-"tests" = ["ended_with.py"]
-
-[purity]
-"__init__.py" = "strict"
-"evidence.py" = "strict"

@@ -55,8 +55,8 @@ def test_an_unanchored_read_blocks_only_a_change_that_includes_a_data_file(
         "scripts/structure/skip_sites.json",
         "scripts/lint/baseline/host_platform_marks.json",
         "scripts/structure/baseline/base/config.json",
-        "cli/tests/path_scopes.toml",
-        "cli/ambient_roots.toml",
+        "meiva_meta_harness/cli/tests/path_scopes.toml",
+        "meiva_meta_harness/cli/ambient_roots.toml",
         "base/meizel.toml",
         ".pre-commit-config.yaml",
         ".github/workflows/ci.yml",
@@ -71,9 +71,9 @@ def test_declarations_baselines_and_self_naming_classes_do_not_block(
         root,
         "pyproject.toml",
         "[tool.pytest.ini_options]\n"
-        'testpaths = ["tests", "base/**/tests", "cli/**/tests", "scripts/**/tests"]\n',
+        'testpaths = ["tests", "base/**/tests", "meiva_meta_harness/**/tests", "scripts/**/tests"]\n',
     )
-    _write(root, "cli/tests/test_own.py", "def test_own(): pass\n")
+    _write(root, "meiva_meta_harness/cli/tests/test_own.py", "def test_own(): pass\n")
     _write(root, "scripts/tests/test_own.py", "def test_own(): pass\n")
     _write(root, "tests/support/helper.py", "def load(path):\n    return path.read_text()\n")
     _write(root, path)

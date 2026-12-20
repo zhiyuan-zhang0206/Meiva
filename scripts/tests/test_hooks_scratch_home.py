@@ -33,7 +33,7 @@ from meizel.api import roles_at, select_packages
 _REPO = Path(__file__).resolve().parents[2]
 
 _APPLICATION_PACKAGES = frozenset(select_packages(roles_at(_REPO), "application", "templates"))
-_SCRATCH_PROVIDER = "base.host.env.boot_actions"
+_SCRATCH_PROVIDER = "meiva_meta_harness.host.env.boot_actions"
 
 # A hook script that reaches application code and still needs no scratch home.
 _BOOTS_NOTHING = {
@@ -43,7 +43,7 @@ _BOOTS_NOTHING = {
     ),
     "scripts/provision/check_git_hooks.py": (
         "pre-commit runs it under `language: system` (`python3`), and its one application import "
-        "(`base.toolchain.git.check_git_hooks`) is stdlib-only: it can never reach the config boot"
+        "(`meiva_meta_harness.toolchain.git.check_git_hooks`) is stdlib-only: it can never reach the config boot"
     ),
 }
 
@@ -216,7 +216,7 @@ def test_a_hook_script_exempt_from_the_scratch_home_runs_without_a_third_party_p
 
 
 def test_enter_scratch_home_refuses_inside_a_pytest_process() -> None:
-    from base.host.env.boot_actions import enter_scratch_home
+    from meiva_meta_harness.host.env.boot_actions import enter_scratch_home
 
     home = os.environ["MEIVA_HOME"]
     with pytest.raises(RuntimeError, match="pytest process"):

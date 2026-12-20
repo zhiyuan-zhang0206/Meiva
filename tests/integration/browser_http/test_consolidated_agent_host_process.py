@@ -10,7 +10,7 @@ from typing import BinaryIO
 import httpx
 from pydantic import JsonValue, TypeAdapter
 
-from base.cluster.authority.peer_contract.tests.ids import AGENT
+from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     configure_node,
@@ -51,7 +51,7 @@ async def _start_consolidated_agent_host(
     return await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
-        "services.agent_runner.agent_host",
+        "meiva_meta_harness.agent_host",
         "--home",
         str(home),
         "--config",

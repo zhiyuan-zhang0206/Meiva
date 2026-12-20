@@ -1,0 +1,14 @@
+exports = ["daemon.py", "ledger.py", "log_writer.py", "tests"]
+
+[uses]
+"daemon.py" = ["ledger.py", "service.py"]
+"service.py" = ["ledger.py", "session.py"]
+"session.py" = ["log_writer.py"]
+"tests" = ["daemon.py", "ledger.py", "service.py", "session.py"]
+
+[purity]
+"__init__.py" = "strict"
+"log_writer.py" = { mode = "off", why = "writes a transcript's identity into the file that starts it: it opens the path exclusively (append when the file already exists), stamps the created file's own mtime, writes the bytes log_prefix.session_log_header renders, and hands the descriptor back; the line itself is decided in log_prefix.py" }
+
+[roots]
+"daemon.py" = { kinds = ["argv", "clock", "environ", "pid"], why = "The pty-sessions process entry composes its service with CLI flags, the system clock, process identity, and reads its own environment once as the base every shell it starts is given" }

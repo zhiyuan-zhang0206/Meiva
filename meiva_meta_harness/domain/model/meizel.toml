@@ -1,0 +1,8 @@
+exports = ["harness_models.py"]
+
+[uses]
+"tests" = ["harness_models.py"]
+
+[purity]
+"__init__.py" = "strict"
+"harness_models.py" = "strict"

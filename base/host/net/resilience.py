@@ -102,7 +102,7 @@ def jittered(delay: float, span: float = 1.0, mode: str = "agent", *, rng: rando
     ``delay - span``, and a negative sleep raises ValueError from
     ``time.sleep`` — masking the original exception and killing the retry
     path exactly when the retry is the recovery (the
-    `base/lm/call.py` retry delay comes from a writable cluster setting,
+    `meiva_harness/lm/call.py` retry delay comes from a writable cluster setting,
     so ``delay < span`` is reachable in production, not just a broken
     Policy).
     """
@@ -366,7 +366,7 @@ def _async_loop(
 # The door that promises a wait which draws nothing: the policy's backoff plus its Retry-After, and
 # a policy whose `jitter` mode asks for noise is refused here at build time, because this loop has
 # no generator to draw from. `retry_jittered` is the drawing door.
-# meiva:link base/host/docs/resilience.md
+# meiva:link meiva_meta_harness/host/docs/resilience.md
 def retry(
     policy: Policy, *, sleep: Callable[[float], None] = retry_sleep
 ) -> Callable[[Callable[[], T]], T]:

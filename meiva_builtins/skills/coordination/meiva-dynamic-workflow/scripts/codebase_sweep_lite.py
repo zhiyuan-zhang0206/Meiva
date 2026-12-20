@@ -145,7 +145,7 @@ def launch_checkpoint(
 W1_TARGETS = [
     ("scout-base", "base/", "base library: utilities, config, db layer"),
     ("scout-meiva", "meiva/", "SDK namespace, agent runtime"),
-    ("scout-agent", "agent/", "agent loop, graph, execution"),
+    ("scout-agent", "meiva_harness/agent/", "agent loop, graph, execution"),
 ]
 
 W1_FILES = [f"w1_{role}.json" for role, _, _ in W1_TARGETS]
@@ -310,7 +310,7 @@ def wave4():
         ),
         (
             "adversarial-missed",
-            "Scan services/ and cli/ to see what the scouts missed",
+            "Scan meiva_meta_harness/ and meiva_meta_harness/cli/ to see what the scouts missed",
         ),
     ]:
         fname = f"w4_{role}.json"

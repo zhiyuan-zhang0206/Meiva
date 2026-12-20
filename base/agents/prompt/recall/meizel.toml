@@ -1,0 +1,5 @@
+exports = ["query.py", "skill_questions.py"]
+
+[purity]
+"query.py" = "strict"
+"skill_questions.py" = "strict"

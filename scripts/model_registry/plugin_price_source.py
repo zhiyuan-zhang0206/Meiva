@@ -70,12 +70,14 @@ class ProviderManifest(NamedTuple):
 
 # meiva:note
 # The provider contract a provider source imports its contribution types from:
-# ``base/lm/provider_api.py`` is the plugin-facing module and
-# ``base/lm/catalog/provider_contract.py`` owns the dataclasses. A declaration is recognized by
+# ``meiva_harness/lm/provider_api.py`` is the plugin-facing module and
+# ``meiva_harness/lm/catalog/provider_contract.py`` owns the dataclasses. A declaration is recognized by
 # that origin; a class name proves nothing about where it came from. The same modules also export
 # value types a provider uses inside a declaration (a decision model's `DecisionModelSpec`), so only
 # the two contribution types, which carry `models=` and `pricing=`, count as declarations.
-_CONTRACT_MODULES = frozenset({"base.lm.provider_api", "base.lm.catalog.provider_contract"})
+_CONTRACT_MODULES = frozenset(
+    {"meiva_harness.lm.provider_api", "meiva_harness.lm.catalog.provider_contract"}
+)
 _CONTRIBUTION_SYMBOLS = frozenset({"ProviderContribution", "DecisionProviderContribution"})
 
 

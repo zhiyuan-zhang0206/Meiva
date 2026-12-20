@@ -4,30 +4,19 @@ from fastapi.encoders import jsonable_encoder
 from pydantic import TypeAdapter
 from pydantic.json_schema import JsonSchemaMode
 
-from base.agents.history.context_breakdown import (
-    ContextBreakdownResponse,
-    ContextCategory,
-    ContextSection,
-)
-from base.agents.history.live_timeline import LiveTimelinePage
-from base.agents.observation.snapshot import OpenQuestion
-from base.agents.questions.model import OpenQuestionsFeed, PendingQuestion, QuestionsChanged
-from base.agents.to_user.host_workspace import WorkspaceFileChunk
 from base.agents.to_user.models import (
     ToUserDocument,
     WorkspaceDirListing,
     WorkspaceDocumentResponse,
     WorkspaceFileResponse,
 )
-from base.agents.upload_delivery.browser_submission import InboxSubmission
-from base.agents.upload_delivery.host_attachments import (
-    AttachmentDiscarded,
-    AttachmentStaged,
-    AttachmentWindow,
-)
-from base.agents.upload_delivery.models import Acceptance, DeliveryStatus, Object, StagedFile
 from base.api_contracts.agent_contract import AgentStatus, Harness
 from base.api_contracts.ask import AnswerQuestions, QuestionResult
+from base.api_contracts.context_breakdown import (
+    ContextBreakdownResponse,
+    ContextCategory,
+    ContextSection,
+)
 from base.api_contracts.harness.values import AttachmentInfo, QuestionAnswer
 from base.api_contracts.live_chat import (
     ActiveSchedule,
@@ -43,7 +32,8 @@ from base.api_contracts.live_chat import (
     LiveUserAgent,
     WorkerObservation,
 )
-from base.api_contracts.notification import Notification, NotificationSnapshot
+from base.api_contracts.live_timeline import LiveTimelinePage
+from base.api_contracts.open_question import OpenQuestionsFeed, PendingQuestion, QuestionsChanged
 from base.api_contracts.runtime_event import (
     ImageDimensions,
     Quote,
@@ -66,21 +56,27 @@ from base.api_contracts.status import (
     SubscriptionWindow,
 )
 from base.api_contracts.user_delivery import AgentStepsSnapshot
-from base.api_contracts.web.attention import AttentionFocusIn
-from base.api_contracts.web.commands import CommandItem, CommandsResponse
-from base.api_contracts.web.config import (
+from base.api_contracts.web.statistics import AgentCost, AgentInspectStatistics, StatsTokens
+from base.api_contracts.web.submissions import (
+    LabelSubmission,
+    QuestionSubmission,
+)
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_mapping, object_of
+from base.host.resource.reading import ResourceSample
+from meiva_harness.observation.snapshot import OpenQuestion
+from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
+from meiva_meta_harness.browser_http.contracts.commands import CommandItem, CommandsResponse
+from meiva_meta_harness.browser_http.contracts.config import (
     ConfigFieldWriteResult,
     ConfigWriteResult,
     ResolvedConfigView,
     ResolvedFieldView,
 )
-from base.api_contracts.web.feedback import SuggestionFeedback
-from base.api_contracts.web.inventory import (
-    SkillsView,
-    SkillView,
-)
-from base.api_contracts.web.memory import MemoryNoteResponse
-from base.api_contracts.web.receipts import (
+from meiva_meta_harness.browser_http.contracts.feedback import SuggestionFeedback
+from meiva_meta_harness.browser_http.contracts.inventory import SkillsView, SkillView
+from meiva_meta_harness.browser_http.contracts.memory import MemoryNoteResponse
+from meiva_meta_harness.browser_http.contracts.receipts import (
     AttachedSendReceipt,
     CancelTurnReceipt,
     ChatViewReceipt,
@@ -89,7 +85,7 @@ from base.api_contracts.web.receipts import (
     Receipt,
     SendReceipt,
 )
-from base.api_contracts.web.schedules import (
+from meiva_meta_harness.browser_http.contracts.schedules import (
     HostScheduleEntry,
     HostScheduleScopeIssue,
     HostSchedulesSnapshot,
@@ -98,16 +94,25 @@ from base.api_contracts.web.schedules import (
     ScheduleLogsView,
     ScheduleRunView,
 )
-from base.api_contracts.web.session import AuthAck, AuthCheck, BrowserError
-from base.api_contracts.web.shell import ShellCaptureResponse
-from base.api_contracts.web.statistics import AgentCost, AgentInspectStatistics, StatsTokens
-from base.api_contracts.web.submissions import LabelSubmission, QuestionSubmission
-from base.api_contracts.web.suggestions import ReplySuggestionResponse
-from base.api_contracts.web.timeline import TimelinePage
-from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.untyped import object_mapping, object_of
-from base.host.resource.reading import ResourceSample
-from ops.cluster_status import ClusterStatus
+from meiva_meta_harness.browser_http.contracts.session import AuthAck, AuthCheck, BrowserError
+from meiva_meta_harness.browser_http.contracts.shell import ShellCaptureResponse
+from meiva_meta_harness.browser_http.contracts.suggestions import ReplySuggestionResponse
+from meiva_meta_harness.browser_http.contracts.timeline import TimelinePage
+from meiva_meta_harness.browser_http.notification_wire import Notification, NotificationSnapshot
+from meiva_meta_harness.domain.to_user.host_workspace import WorkspaceFileChunk
+from meiva_meta_harness.domain.upload_delivery.browser_submission import InboxSubmission
+from meiva_meta_harness.domain.upload_delivery.host_attachments import (
+    AttachmentDiscarded,
+    AttachmentStaged,
+    AttachmentWindow,
+)
+from meiva_meta_harness.domain.upload_delivery.models import (
+    Acceptance,
+    DeliveryStatus,
+    Object,
+    StagedFile,
+)
+from meiva_meta_harness.ops.cluster_status import ClusterStatus
 
 _RESPONSE_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     Acceptance,

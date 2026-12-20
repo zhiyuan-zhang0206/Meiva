@@ -12,12 +12,12 @@ from scripts.ci import test_selector
 _FILES = {
     "pyproject.toml": (
         "[tool.pytest.ini_options]\n"
-        'testpaths = ["tests", "base/**/tests", "cli/**/tests", "scripts/**/tests"]\n'
+        'testpaths = ["tests", "base/**/tests", "meiva_meta_harness/cli/**/tests", "scripts/**/tests"]\n'
     ),
     "conftest.py": 'pytest_plugins = ["tests.fixtures.env"]\n',
     "uv.lock": "",
     "tests/fixtures/env.py": "",
-    "cli/__init__.py": "",
+    "meiva_meta_harness/cli/__init__.py": "",
     "cli/plugins/__init__.py": "",
     "cli/plugins/guard.py": "",
     "tests/unit/test_a.py": "from base.lm import engine\n\ndef test_a(): pass\n",
@@ -33,8 +33,8 @@ _FILES = {
     "meizel.policy.toml": "",
     "scripts/tests/test_reads_manifest.py": 'MANIFEST = "meizel.toml"\n',
     "base/lm/schema.json": "{}\n",
-    "base/lm/tests/test_lm.py": "from base.lm import engine\n\ndef test_lm(): pass\n",
-    "base/lm/tests/helper.py": "",
+    "meiva_harness/lm/tests/test_lm.py": "from base.lm import engine\n\ndef test_lm(): pass\n",
+    "meiva_harness/lm/tests/helper.py": "",
     "base/agents/runner.py": "",
     "ops/worker.py": "",
     "scripts/tests/test_reads_github.py": 'WORKFLOW = ".github/workflows/ci.yml"\n',

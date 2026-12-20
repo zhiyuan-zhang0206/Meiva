@@ -322,7 +322,7 @@ def test_main_fails_on_violation(fake_repo: Path, capsys: pytest.CaptureFixture[
 def test_main_skips_test_files_by_default(fake_repo: Path) -> None:
     _write(
         fake_repo,
-        "base/tests/test_contention.py",
+        "meiva_meta_harness/tests/base/test_contention.py",
         """
         import time
 

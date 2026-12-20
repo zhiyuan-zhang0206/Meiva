@@ -238,7 +238,7 @@ def test_real_repo_surface_excludes_underscore_and_includes_init_modules() -> No
     assert (repo_root / "meiva/shell/__init__.py").resolve() in surface
     assert (repo_root / "meiva/sdk_surface/agent_identity.py").resolve() not in surface
     assert (repo_root / "meiva/sdk_surface/wraps.py").resolve() not in surface
-    assert (repo_root / "base/packages/mcp_enabled.py").resolve() not in surface
+    assert (repo_root / "meiva/support/packages/mcp_enabled.py").resolve() not in surface
 
 
 def test_doc_variant_text_is_held_to_the_docstring_rules() -> None:

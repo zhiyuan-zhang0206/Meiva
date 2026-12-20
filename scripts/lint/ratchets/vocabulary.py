@@ -107,8 +107,13 @@ TERMS = (
 # node's name; a pytest, accessibility-tree or AST node; a price-source tree; a provider's own
 # turn id.
 OTHER_SENSES: dict[str, tuple[str, ...]] = {
-    "node_name": ("agent/",),
-    "node_id": ("scripts/audit/", "scripts/ci/", "scripts/lint/", "services/desktop/computer/"),
+    "node_name": ("meiva_harness/agent/",),
+    "node_id": (
+        "scripts/audit/",
+        "scripts/ci/",
+        "scripts/lint/",
+        "meiva_meta_harness/desktop/computer/",
+    ),
     "unknown_node": ("scripts/ci/",),
     "call_node": ("scripts/audit/", "scripts/rules/"),
     "source_node": ("scripts/model_registry/",),

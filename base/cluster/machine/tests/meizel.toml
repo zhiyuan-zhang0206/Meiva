@@ -1,4 +1,0 @@
-exports = ["faults.py", "identity.py"]
-
-[uses]
-"test_owned_machine.py" = ["identity.py"]

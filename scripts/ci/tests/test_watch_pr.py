@@ -12,7 +12,7 @@ import pytest
 from base.clock import Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
 from base.host.system.hostport import Host
-from base.host.system.tests.fake_commands import fake_host
+from meiva_meta_harness.host.system.tests.fake_commands import fake_host
 from scripts.ci.cli import CIStatus
 from scripts.ci.pull_requests.status import repo_has_workflows
 

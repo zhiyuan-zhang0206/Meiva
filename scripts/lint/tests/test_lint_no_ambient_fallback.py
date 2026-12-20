@@ -235,7 +235,7 @@ def helper(now: datetime | None = None):
     now = now or datetime.now()
 """
     tree = ast.parse(code)
-    assert naf.violations(tree, "services/tests/test_support.py") == []
+    assert naf.violations(tree, "meiva_meta_harness/tests/services/test_support.py") == []
     assert naf.violations(tree, "tests/unit/test_clock.py") == []
 
 
@@ -280,9 +280,9 @@ def test_is_shallow_split_filename(filename: str, is_split: bool) -> None:
 
 
 def test_check_shallow_split_flags_non_test_file() -> None:
-    error = lcs.check_shallow_split("services/agent_runner/engine_part2.py")
+    error = lcs.check_shallow_split("services/engine_part2.py")
     assert error is not None
-    assert error.startswith("services/agent_runner/engine_part2.py:1: ")
+    assert error.startswith("services/engine_part2.py:1: ")
     assert "mechanical shallow-split filename 'engine_part2.py' is forbidden" in error
     assert "Extract pure data contracts to contracts.py" in error
     assert "Extract strict Pure Core module" in error
@@ -300,12 +300,15 @@ def test_check_shallow_split_flags_naked_helpers() -> None:
 
 
 def test_check_shallow_split_exempts_test_paths() -> None:
-    assert lcs.check_shallow_split("agent/tests/test_compact_part2.py") is None
-    assert lcs.check_shallow_split("base/daemon/tests/_health_helpers.py") is None
-    assert lcs.check_shallow_split("services/tests/helpers.py") is None
+    assert lcs.check_shallow_split("meiva_harness/agent/tests/test_compact_part2.py") is None
+    assert lcs.check_shallow_split("meiva_meta_harness/daemon/tests/_health_helpers.py") is None
+    assert lcs.check_shallow_split("meiva_meta_harness/tests/services/helpers.py") is None
 
 
 def test_check_shallow_split_allows_clean_names() -> None:
-    assert lcs.check_shallow_split("services/desktop/permissions_helper/lifecycle.py") is None
+    assert (
+        lcs.check_shallow_split("meiva_meta_harness/desktop/permissions_helper/lifecycle.py")
+        is None
+    )
     assert lcs.check_shallow_split("gateway/contracts.py") is None
     assert lcs.check_shallow_split("gateway/core.py") is None

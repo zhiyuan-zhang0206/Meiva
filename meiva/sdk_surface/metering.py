@@ -1,5 +1,5 @@
 """Per-call SDK usage metering — the wrapping half of the SDK Usage instrumentation
-(the call-local admission and emit path live in ``base/agents/sdk/telemetry.py``).
+(the call-local admission and emit path live in ``meiva/support/sdk/telemetry.py``).
 
 Every public ``meiva.*`` callable is wrapped, once, by a transparent recorder installed by
 the SDK installation (``meiva.sdk_surface.install``) over the final surface — after the plugin
@@ -35,8 +35,6 @@ from dataclasses import dataclass
 from types import ModuleType
 from typing import TypeGuard, assert_never
 
-from base.agents.sdk.tally import SdkCallTally
-from base.agents.sdk.telemetry import run_metered, run_metered_async
 from base.host.boundary.untyped import object_of
 from meiva.sdk_surface import process_context
 from meiva.sdk_surface.discovery import agent_visible_names
@@ -54,6 +52,8 @@ from meiva.sdk_surface.pure.plans.metering.recorder_plan import (
     is_recorder,
     restore_target,
 )
+from meiva.support.sdk.tally import SdkCallTally
+from meiva.support.sdk.telemetry import run_metered, run_metered_async
 
 
 def _recorder[F: Callable[..., object]](fn: F, sampling: SamplingPolicyOwner) -> F:
@@ -94,7 +94,7 @@ def make_recorder(
     sampling: SamplingPolicyOwner,
 ) -> Callable[..., object]:
     """Transparent proxy around ``original`` that meters the call as ``fq`` (the call /
-    tally / emit logic lives in ``base.agents.sdk.telemetry.run_metered``)."""
+    tally / emit logic lives in ``meiva.support.sdk.telemetry.run_metered``)."""
 
     @functools.wraps(original)
     def recorder(*args: object, **kwargs: object) -> object:

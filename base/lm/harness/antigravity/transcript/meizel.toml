@@ -1,27 +1,2 @@
-exports = ["window.py", "file.py", "input_store.py", "snapshot.py"]
-
-[uses]
-"__init__.py" = ["ledger.py", "parse.py", "paths.py"]
-"file.py" = ["input_store.py", "text.py"]
-"parse.py" = ["text.py"]
-"snapshot.py" = ["input_store.py", "paths.py"]
-"text.py" = []
-"input_store.py" = ["text.py"]
-"ledger.py" = ["parse.py"]
-"paths.py" = []
-"window.py" = ["parse.py", "paths.py"]
-"tests" = ["file.py", "input_store.py", "text.py", "window.py"]
-
 [purity]
 "." = "strict"
-"__init__.py" = "strict"
-"parse.py" = "strict"
-"text.py" = "strict"
-
-"window.py" = { mode = "off", why = "the Antigravity record boundary locates the file and reports unknown shapes; its entries follow file offsets and tool adjacency" }
-
-"snapshot.py" = { mode = "off", why = "projection snapshots read transcript files and bind the persisted input ledger" }
-
-"file.py" = { mode = "off", why = "bounded native record rows enriched from independently validated atomic timing facts" }
-
-"input_store.py" = { mode = "off", why = "the ledger of inputs sent to the CLI, appended under a lock before each prompt is written and read back to name the row of the record each one became; what a row shows is decided in window.py" }

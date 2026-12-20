@@ -1,4 +1,4 @@
-# meiva:link base/lm/usage/README.md
+# meiva:link meiva_harness/lm/usage/README.md
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime

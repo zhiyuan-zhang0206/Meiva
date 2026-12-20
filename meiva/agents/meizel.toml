@@ -1,9 +1,7 @@
-exports = ["schedule_capability.py"]
+exports = ["row_text.py", "schedule_capability.py"]
 
 [uses]
 "__init__.py" = ["schedule_capability.py"]
-"schedule_capability.py" = []
-"tests" = ["row_text.py"]
 
 [purity]
 "row_text.py" = "strict"

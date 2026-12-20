@@ -7,13 +7,15 @@ from __future__ import annotations
 
 import pytest
 
-from base.cluster.machine.tests.identity import as_machine as as_machine
-from base.sessions.pty.tests.pty_reaper import pty_reaper as pty_reaper
-from cli.commands.tests.health_port_guard import guard_health_port_gate as guard_health_port_gate
-from cli.database.tests.cli_tests import (
+from base.cluster.tests.machine_identity import as_machine as as_machine
+from meiva_meta_harness.cli.commands.tests.health_port_guard import (
+    guard_health_port_gate as guard_health_port_gate,
+)
+from meiva_meta_harness.cli.database.tests.cli_tests import (
     installed_machine_identity as installed_machine_identity,
 )
-from cli.database.tests.command_inputs import command_runtime as command_runtime
+from meiva_meta_harness.cli.database.tests.command_inputs import command_runtime as command_runtime
+from meiva_meta_harness.pty_sessions.tests.client.pty_reaper import pty_reaper as pty_reaper
 
 
 @pytest.fixture(autouse=True)

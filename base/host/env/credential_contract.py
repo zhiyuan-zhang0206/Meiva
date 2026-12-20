@@ -1,6 +1,6 @@
 # meiva:note
 # The pure contract shared by the credential reader and its strict consumers: the closed
-# credential-name allowlist and the lazy credential-source Protocol. `base/host/credentials.py`
+# credential-name allowlist and the lazy credential-source Protocol. `meiva/support/credentials.py`
 # owns the file reader and its concrete `CredentialSource`; strict modules import these values and
 # the structural type from here rather than from the effectful reader.
 # meiva:link docs/conventions/data/reachability-and-credentials.md

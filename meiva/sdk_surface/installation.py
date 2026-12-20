@@ -17,17 +17,13 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TypedDict
 
-from base.agents.sdk import (
-    InertSamplingPolicy,
-)
-from base.agents.sdk import (
-    SamplingPolicyLike as SamplingPolicyOwner,
-)
 from base.api_contracts.caller_identity import CallerIdentity
 from base.api_contracts.harness.jsonl import ModelEndpoint, ModelFacts
 from base.clock import Clock
 from base.host.env.credential_contract import CredentialSource
-from base.lm.catalog.provider_keys import ProviderKeys
+from base.lm.provider_keys import ProviderKeys
+from meiva.support.sdk import InertSamplingPolicy
+from meiva.support.sdk import SamplingPolicyLike as SamplingPolicyOwner
 
 from . import meiva_module
 

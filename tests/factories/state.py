@@ -1,6 +1,6 @@
 from langchain_core.messages import AnyMessage
 
-from agent.state import AgentState
+from meiva_harness.agent.state import AgentState
 
 
 def state_with_messages(*msgs: AnyMessage) -> AgentState:

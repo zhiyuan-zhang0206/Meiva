@@ -1,0 +1,135 @@
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from pathlib import Path
+
+from base import telemetry
+from base.host.boundary.json_values import is_object_list
+from base.host.boundary.untyped import object_of
+from base.log import logger
+from meiva_meta_harness.storage.schemas.computer_audit import COMPUTER_AUDIT_DB
+
+_DEFAULT_TIMEOUT_S = 5.0
+
+
+def audit_db_path(home: Path) -> Path:
+    return home / "state" / "computer-audit.sqlite3"
+
+
+def _iso_utc(dt: datetime) -> str:
+    return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _decode_row(raw: object) -> dict[str, object] | None:
+    match raw:
+        case (
+            int() as row_id,
+            str() as ts,
+            str() as ev_type,
+            int() as aid,
+            str() as src,
+            str() as payload_raw,
+        ):
+            return {
+                "id": row_id,
+                "ts": ts,
+                "event_type": ev_type,
+                "agent_id": aid,
+                "source": src,
+                "payload": object_of(json.loads, payload_raw),
+            }
+        case _:
+            return None
+
+
+class SqliteAuditStore:
+    def __init__(
+        self,
+        path: Path,
+        *,
+        darwin: bool = False,
+        timeout_s: float = _DEFAULT_TIMEOUT_S,
+    ) -> None:
+        self.path = path
+        self._darwin = darwin
+        self._timeout_s = timeout_s
+        self._lock = threading.Lock()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        COMPUTER_AUDIT_DB.ensure(path, darwin=darwin, timeout_s=timeout_s)
+
+    def record(
+        self,
+        event_type: str,
+        agent_id: int,
+        payload: Mapping[str, object],
+        *,
+        source: str | None = None,
+        now: datetime | None = None,
+    ) -> int:
+        event_source = source if source is not None else f"agent:{agent_id}"
+        payload_dict = dict(payload)
+        ts_dt = datetime(1970, 1, 1, tzinfo=UTC) if now is None else now.astimezone(UTC)
+        ts = _iso_utc(ts_dt)
+        payload_json = json.dumps(payload_dict, ensure_ascii=False, default=str)
+        with (
+            self._lock,
+            COMPUTER_AUDIT_DB.write(
+                self.path, darwin=self._darwin, timeout_s=self._timeout_s
+            ) as conn,
+        ):
+            cur = conn.execute(
+                "INSERT INTO computer_audit_events (ts, event_type, agent_id, source, payload_json) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (ts, event_type, agent_id, event_source, payload_json),
+            )
+            row_id = int(cur.lastrowid or 0)
+        self._emit_telemetry(event_type, agent_id, event_source, payload_dict)
+        return row_id
+
+    @staticmethod
+    def _emit_telemetry(
+        event_type: str,
+        agent_id: int,
+        source: str,
+        payload: dict[str, object],
+    ) -> None:
+        try:
+            telemetry.emit(
+                "audit", event_type, agent_id=agent_id, source=source, attributes=payload
+            )
+        except Exception as exc:
+            logger.warning("[computer-mcp] non-blocking telemetry emit failed: {}", exc)
+
+    def list_events(
+        self,
+        *,
+        event_type: str | None = None,
+        agent_id: int | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, object]]:
+        with (
+            self._lock,
+            COMPUTER_AUDIT_DB.read(self.path, timeout_s=self._timeout_s) as conn,
+        ):
+            cur = conn.execute(
+                "SELECT id, ts, event_type, agent_id, source, payload_json "
+                "FROM computer_audit_events "
+                "WHERE (? IS NULL OR event_type = ?) AND (? IS NULL OR agent_id = ?) "
+                "ORDER BY id ASC LIMIT ?",
+                (event_type, event_type, agent_id, agent_id, limit),
+            )
+            raw_rows = object_of(cur.fetchall)
+        if not is_object_list(raw_rows):
+            return []
+        events: list[dict[str, object]] = []
+        for raw in raw_rows:
+            decoded = _decode_row(raw)
+            if decoded is not None:
+                events.append(decoded)
+        return events
+
+    def close(self) -> None:
+        return None

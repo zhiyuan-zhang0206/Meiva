@@ -1,0 +1,196 @@
+from __future__ import annotations
+
+import os
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+_NOW = datetime(2026, 9, 7, 12, tzinfo=UTC)
+
+
+def _dated_file(path: Path, body: bytes, mtime: datetime) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(body)
+    timestamp = mtime.timestamp()
+    os.utime(path, (timestamp, timestamp))
+    return path
+
+
+def _archive(path: Path) -> Path:
+    return Path(f"{path}.2026-09-07")
+
+
+def test_dry_run_reports_rotation_without_writing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from meiva_meta_harness.cli.commands.observability.logs import cmd_logs_rotate
+
+    log = _dated_file(tmp_path / "meiva-gateway.out.log", b"gateway", _NOW - timedelta(days=1))
+
+    rc = cmd_logs_rotate(dry_run=True, size_mib=64, logs_path=tmp_path, now=_NOW)
+
+    assert rc == 0
+    assert log.read_bytes() == b"gateway"
+    assert not _archive(log).exists()
+    assert f"rotate_state\tpath={log}\tbytes=7\taction=rotated" in capsys.readouterr().out
+
+
+def test_copytruncate_preserves_path_and_inode_and_archives_content(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from meiva_meta_harness.cli.commands.observability.logs import cmd_logs_rotate
+
+    log = _dated_file(
+        tmp_path / "meiva-otel-collector.out.log", b"retry spam", _NOW - timedelta(days=1)
+    )
+    inode = log.stat().st_ino
+
+    rc = cmd_logs_rotate(dry_run=False, size_mib=64, logs_path=tmp_path, now=_NOW)
+
+    assert rc == 0
+    assert log.exists()
+    assert log.stat().st_ino == inode
+    assert log.read_bytes() == b""
+    assert _archive(log).read_bytes() == b"retry spam"
+    assert f"rotate_state\tpath={log}\tbytes=10\taction=rotated" in capsys.readouterr().out
+
+
+def test_existing_daily_archive_makes_rotation_idempotent(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from meiva_meta_harness.cli.commands.observability.logs import cmd_logs_rotate
+
+    log = _dated_file(tmp_path / "meiva-gateway.out.log", b"live", _NOW - timedelta(days=1))
+    archive = _dated_file(_archive(log), b"first", _NOW)
+
+    rc = cmd_logs_rotate(dry_run=False, size_mib=64, logs_path=tmp_path, now=_NOW)
+
+    assert rc == 0
+    assert log.read_bytes() == b"live"
+    assert archive.read_bytes() == b"first"
+    assert f"rotate_state\tpath={log}\tbytes=0\taction=kept" in capsys.readouterr().out
+
+
+def test_size_threshold_rotates_a_same_day_file(tmp_path: Path) -> None:
+    from meiva_meta_harness.cli.commands.observability.logs import cmd_logs_rotate
+
+    log = _dated_file(tmp_path / "meiva-gateway.out.log", b"", _NOW)
+    with log.open("r+b") as stream:
+        stream.truncate(1 << 20)
+    os.utime(log, (_NOW.timestamp(), _NOW.timestamp()))
+
+    assert cmd_logs_rotate(dry_run=False, size_mib=1, logs_path=tmp_path, now=_NOW) == 0
+    assert log.stat().st_size == 0
+    assert _archive(log).stat().st_size == 1 << 20
+
+
+def test_utc_day_change_rotates_a_small_file(tmp_path: Path) -> None:
+    from meiva_meta_harness.cli.commands.observability.logs import cmd_logs_rotate
+
+    log = _dated_file(
+        tmp_path / "meiva-ops.out.log",
+        b"x",
+        datetime(2026, 9, 6, 23, 59, tzinfo=UTC),
+    )
+
+    assert cmd_logs_rotate(dry_run=False, size_mib=64, logs_path=tmp_path, now=_NOW) == 0
+    assert log.read_bytes() == b""
+    assert _archive(log).read_bytes() == b"x"
+
+
+def test_prior_utc_day_keeps_an_empty_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from meiva_meta_harness.cli.commands.observability.logs import cmd_logs_rotate
+
+    log = _dated_file(tmp_path / "meiva-ops.out.log", b"", _NOW - timedelta(days=1))
+
+    assert cmd_logs_rotate(dry_run=False, size_mib=64, logs_path=tmp_path, now=_NOW) == 0
+    assert not _archive(log).exists()
+    assert log.read_bytes() == b""
+    assert f"rotate_state\tpath={log}\tbytes=0\taction=kept" in capsys.readouterr().out
+
+
+def test_rotation_skips_archives_symlinks_and_nested_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from meiva_meta_harness.cli.commands.observability.logs import cmd_logs_rotate
+
+    logs_path = tmp_path / "logs"
+    logs_path.mkdir()
+    live = _dated_file(logs_path / "meiva-ops.out.log", b"ops", _NOW - timedelta(days=1))
+    prior_archive = _dated_file(
+        logs_path / "meiva-ops.out.log.2026-09-06", b"prior", _NOW - timedelta(days=1)
+    )
+    nested = _dated_file(
+        logs_path / "nested" / "meiva-web.out.log", b"nested", _NOW - timedelta(days=1)
+    )
+    outside = _dated_file(tmp_path / "outside.out.log", b"outside", _NOW - timedelta(days=1))
+    symlink = logs_path / "meiva-gateway.out.log"
+    symlink.symlink_to(outside)
+
+    rc = cmd_logs_rotate(dry_run=False, size_mib=64, logs_path=logs_path, now=_NOW)
+
+    assert rc == 0
+    assert live.read_bytes() == b""
+    assert _archive(live).read_bytes() == b"ops"
+    assert prior_archive.read_bytes() == b"prior"
+    assert nested.read_bytes() == b"nested"
+    assert symlink.is_symlink()
+    assert outside.read_bytes() == b"outside"
+    out = capsys.readouterr().out
+    assert str(live) in out
+    assert str(prior_archive) not in out
+    assert str(nested) not in out
+    assert str(symlink) not in out
+
+
+# meiva:note
+# `--logs-path` and `--size-mib` reach the command through the real parser and dispatch: a log
+# written just now is under the default 64 MiB threshold and kept, and rotates under `--size-mib 8`.
+def test_logs_path_and_size_flags_reach_the_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from meiva_meta_harness.cli import main as cli_main
+
+    log = tmp_path / "meiva-gateway.out.log"
+    with log.open("wb") as stream:
+        stream.truncate(9 << 20)
+    now = datetime.now(UTC).timestamp()
+    os.utime(log, (now, now))
+
+    kept = cli_main.main(["logs", "rotate", "--dry-run", "--logs-path", str(tmp_path)])
+
+    assert kept == 0
+    assert f"rotate_state\tpath={log}\tbytes=0\taction=kept" in capsys.readouterr().out
+
+    rotated = cli_main.main(
+        ["logs", "rotate", "--dry-run", "--size-mib", "8", "--logs-path", str(tmp_path)]
+    )
+
+    assert rotated == 0
+    assert f"rotate_state\tpath={log}\tbytes={9 << 20}\taction=rotated" in capsys.readouterr().out
+    assert log.stat().st_size == 9 << 20
+
+
+# meiva:note
+# A log that cannot be read cannot be archived: the failure is reported with the path, the exit
+# code is 1, the log is left as it was and no archive appears.
+def test_io_error_is_reported_and_sets_failure_exit_code(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from meiva_meta_harness.cli.commands.observability import logs
+
+    log = _dated_file(tmp_path / "meiva-gateway.out.log", b"gateway", _NOW - timedelta(days=1))
+    log.chmod(0o000)
+    try:
+        rc = logs.cmd_logs_rotate(dry_run=False, size_mib=64, logs_path=tmp_path, now=_NOW)
+    finally:
+        log.chmod(0o600)
+
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert log.read_bytes() == b"gateway"
+    assert not _archive(log).exists()
+    assert f"rotate_error\tpath={log}\terror=[Errno 13] Permission denied" in captured.err

@@ -1,13 +1,4 @@
-exports = ["harness_models.py", "overlay_columns.py", "overlay_validation.py"]
-
-[uses]
-"harness_models.py" = ["model_id.py"]
-"overlay_columns.py" = ["overlay_validation.py"]
-"tests" = ["harness_models.py", "model_id.py", "overlay_columns.py", "overlay_validation.py"]
+exports = ["model_id.py"]
 
 [purity]
-"__init__.py" = "strict"
-"harness_models.py" = "strict"
 "model_id.py" = "strict"
-"overlay_columns.py" = "strict"
-"overlay_validation.py" = "strict"

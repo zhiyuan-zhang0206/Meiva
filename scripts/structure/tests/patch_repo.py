@@ -22,10 +22,10 @@ SOURCES = {
     "meiva/agents/__init__.py": "",
     "meiva/agents/_client.py": "def send():\n    return None\n",
     "meiva/agents/api.py": "def spawn():\n    return None\n",
-    "cli/__init__.py": "",
-    "cli/commands/__init__.py": "",
-    "cli/commands/run.py": "def main():\n    return 0\n",
-    "cli/commands/_util.py": "def _helper():\n    return 0\n",
+    "meiva_meta_harness/cli/__init__.py": "",
+    "meiva_meta_harness/cli/commands/__init__.py": "",
+    "meiva_meta_harness/cli/commands/run.py": "def main():\n    return 0\n",
+    "meiva_meta_harness/cli/commands/_util.py": "def _helper():\n    return 0\n",
 }
 
 

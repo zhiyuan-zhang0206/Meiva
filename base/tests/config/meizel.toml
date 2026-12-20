@@ -1,3 +1,0 @@
-[uses]
-"test_home_resolution.py" = ["_home_child.py"]
-"test_paths.py" = []

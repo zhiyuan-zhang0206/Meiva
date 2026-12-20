@@ -6,7 +6,6 @@ never an SDK identity source.
 
 from __future__ import annotations
 
-from base.agents.context.identity import AgentIdentity
 from base.api_contracts.agent_contract import DEFAULT_HARNESS
 from meiva.sdk_surface import process_context
 from meiva.sdk_surface.process_context import MeivaContext
@@ -19,6 +18,7 @@ from meiva.sdk_surface.pure.caller.identity_plan import (
     meiva_harness_refusal,
     self_action_refusal,
 )
+from meiva.support.context.identity import AgentIdentity
 
 from .installation import installed
 

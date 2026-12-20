@@ -179,7 +179,7 @@ def test_tests_skill_scripts_and_main_blocks_are_not_scanned(
         _AMBIENT_SECTIONS
         + '[ambient-state]\nskill-script-patterns = ["^meiva_builtins/skills/"]\n',
     )
-    _write(_repo, "base/tests/test_state.py", "_REGISTRY = {}\n")
+    _write(_repo, "meiva_meta_harness/tests/base/test_state.py", "_REGISTRY = {}\n")
     _write(_repo, "meiva_builtins/skills/web/scripts/run.py", "_REGISTRY = {}\nmain()\n")
     _write(_repo, "base/__main__.py", "_REGISTRY = {}\n")
     _write(_repo, "base/cli.py", 'if __name__ == "__main__":\n    run()\n')

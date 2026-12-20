@@ -8,14 +8,14 @@ from typing import Any
 
 import pytest
 
-from base.agents.incarnation.host_sdk import (
+from meiva.support.host_sdk import (
     HostSDKRefusal,
     HostSDKRequest,
     HostSDKResult,
     SendAccepted,
     SendToAgent,
 )
-from base.agents.incarnation.tests.host_sdk_stub import HostSDKStub
+from meiva.support.tests.host_sdk.host_sdk_stub import HostSDKStub
 from meiva.tests.fixtures.host_sdk import bound_host
 from meiva.tests.fixtures.pin_agent import pin_agent
 from meiva_builtins.skills.tests.skill_script import load_skill_script

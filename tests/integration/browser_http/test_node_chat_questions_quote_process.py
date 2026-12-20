@@ -10,17 +10,17 @@ import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
-from base.db.sqlite.schemas.agent import AGENT_DB
 from base.host.boundary.untyped import object_of
-from services.agent_runner.agent_host.invocation.external.host_projection import (
+from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     scan_external_record,
 )
-from services.agent_runner.agent_host.invocation.projected_turn import (
+from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnResult,
     result_turn_key,
 )
+from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
+from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     get_when,

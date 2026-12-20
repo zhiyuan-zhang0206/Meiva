@@ -2,7 +2,6 @@ exports = ["fake_scratch.py", "homes.py"]
 
 [uses]
 "conftest.py" = ["homes.py"]
-"fake_scratch.py" = []
 "test_scratch.py" = ["fake_scratch.py"]
 
 [debt.env-patch]

@@ -1,0 +1,206 @@
+# meiva:link meiva_meta_harness/desktop/browser/docs/operations.md
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Awaitable, Callable, Mapping
+from contextlib import suppress
+from typing import TypedDict
+
+from pydantic import TypeAdapter
+
+from base.host.boundary.untyped import object_of
+from base.host.net.resilience import Policy, aretry, retry_asleep
+
+
+class _WireResponse(TypedDict, total=False):
+    id: object
+    ok: object
+    result: object
+    error: object
+
+
+_RESPONSE = TypeAdapter(_WireResponse)
+
+LINE_LIMIT = 64 * 1024 * 1024
+
+# meiva:note
+# How long a desktop MCP bridge or route waits for its daemon to answer one call (seconds).
+CONNECT_TIMEOUT_S = 60.0
+_TRANSPORT_ERRNOS = frozenset({32, 54, 61})
+
+
+class NotDeliveredError(Exception):
+    pass
+
+
+def is_transport_error(exc: BaseException) -> bool:
+    if type(exc).__name__ in (
+        "ConnectionError",
+        "BrokenPipeError",
+        "ConnectionResetError",
+        "ConnectionRefusedError",
+        "TimeoutError",
+    ):
+        return True
+    return isinstance(exc, OSError) and getattr(exc, "errno", None) in _TRANSPORT_ERRNOS
+
+
+async def dial_unix_socket(
+    sock: str,
+    *,
+    service_label: str,
+    line_limit: int = LINE_LIMIT,
+    attempts: int = 10,
+    delay: float = 0.5,
+    asleep: Callable[[float], Awaitable[None]] = retry_asleep,
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    policy = Policy(
+        max_attempts=attempts,
+        backoff=lambda attempt: delay,  # noqa: ARG005 — Backoff keyword name
+        jitter="none",
+        jitter_span=1.0,
+        classify=lambda exc: isinstance(exc, (FileNotFoundError, ConnectionRefusedError)),
+        idempotent=True,
+        respect_retry_after=False,
+        on_final_failure=None,
+    )
+
+    async def once() -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        return await asyncio.open_unix_connection(path=sock, limit=line_limit)
+
+    last: OSError | None = None
+    try:
+        return await aretry(policy, asleep=asleep)(once)
+    except (FileNotFoundError, ConnectionRefusedError) as exc:
+        last = exc
+    raise ConnectionError(f"{service_label} not reachable at {sock}: {last}")
+
+
+class SocketLink:
+    def __init__(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        *,
+        service_label: str,
+        timeout_reader: Callable[[], float],
+        extra_fields: Mapping[str, object],
+    ) -> None:
+        self._reader = reader
+        self._writer = writer
+        self._service_label = service_label
+        self._timeout_reader = timeout_reader
+        self._extra_fields = extra_fields
+        self._lock = asyncio.Lock()
+        self._id = 0
+
+    async def request(self, payload: dict[str, object]) -> object:
+        async with self._lock:
+            self._id += 1
+            request = {"id": self._id, **payload, **self._extra_fields}
+
+            async def roundtrip() -> object:
+                if self._writer.is_closing():
+                    raise NotDeliveredError("socket closed before write")
+                self._writer.write((json.dumps(request, ensure_ascii=False) + "\n").encode())
+                await self._writer.drain()
+
+                line = await self._reader.readline()
+                if not line:
+                    raise ConnectionError(f"{self._service_label} closed the connection")
+                resp = _RESPONSE.validate_python(object_of(json.loads, line))
+                if resp.get("id") != self._id:
+                    raise RuntimeError(
+                        f"{self._service_label} response id {resp.get('id')} != request {self._id}"
+                    )
+                if resp.get("ok") is not True:
+                    raise RuntimeError(resp.get("error", f"{self._service_label} error"))
+                return resp.get("result")
+
+            return await asyncio.wait_for(roundtrip(), timeout=self._timeout_reader())
+
+    def close(self) -> None:
+        with suppress(OSError):
+            self._writer.close()
+
+
+class ReconnectingLink:
+    def __init__(
+        self,
+        connect: Callable[[], Awaitable[tuple[asyncio.StreamReader, asyncio.StreamWriter]]],
+        link_factory: Callable[[asyncio.StreamReader, asyncio.StreamWriter], SocketLink],
+        *,
+        max_attempts: int,
+        base_delay: float,
+        rejection_message: str | None = None,
+        close_on_error: Callable[[Exception], bool],
+        asleep: Callable[[float], Awaitable[None]] = retry_asleep,
+    ) -> None:
+        self._connect = connect
+        self._link_factory = link_factory
+        self._max_attempts = max_attempts
+        self._base_delay = base_delay
+        self._rejection_message = rejection_message
+        self._close_on_error = close_on_error
+        self._asleep = asleep
+        self._link: SocketLink | None = None
+        self._lock = asyncio.Lock()
+
+    def close(self) -> None:
+        if self._link is not None:
+            self._drop_link()
+
+    async def _connect_once(self) -> SocketLink:
+        reader, writer = await self._connect()
+        return self._link_factory(reader, writer)
+
+    def _is_retryable_rejection(self, exc: Exception) -> bool:
+        return (
+            self._rejection_message is not None
+            and isinstance(exc, RuntimeError)
+            and self._rejection_message in str(exc)
+        )
+
+    def _drop_link(self) -> None:
+        if self._link is None:
+            raise RuntimeError("no connection to close")
+        self._link.close()
+        self._link = None
+
+    async def request(self, payload: dict[str, object]) -> object:
+        async with self._lock:
+            phase = "connect"
+            policy = Policy(
+                max_attempts=self._max_attempts,
+                backoff=lambda attempt: self._base_delay * (1 << attempt),
+                jitter="none",
+                jitter_span=1.0,
+                classify=lambda exc: (
+                    phase == "connect"
+                    or isinstance(exc, NotDeliveredError)
+                    or self._is_retryable_rejection(exc)
+                ),
+                idempotent=True,
+                respect_retry_after=False,
+                on_final_failure=None,
+            )
+
+            async def once() -> object:
+                nonlocal phase
+                if self._link is None:
+                    phase = "connect"
+                    self._link = await self._connect_once()
+                phase = "request"
+                try:
+                    return await self._link.request(payload)
+                except NotDeliveredError:
+                    self._drop_link()
+                    raise
+                except Exception as exc:
+                    if self._is_retryable_rejection(exc) or self._close_on_error(exc):
+                        self._drop_link()
+                    raise
+
+            return await aretry(policy, asleep=self._asleep)(once)

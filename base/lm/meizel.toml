@@ -1,28 +1,10 @@
-exports = ["attach", "call.py", "catalog", "compat", "content.py", "decision", "errors.py", "factory.py", "harness", "pricing", "provider_api.py", "providers", "reasoning.py", "system_note.py", "tests", "usage"]
+exports = ["attach", "catalog", "decision_types.py", "harness", "pricing", "provider_keys.py", "system_note.py", "usage"]
 
-[dynamic-attrs]
-"factory.py" = "resolves the 'module:factory_name' reference in MEIVA_LLM_OVERRIDE; the attribute name is user input"
+[uses]
+"decision_types.py" = ["provider_keys.py"]
 
 [purity]
 "__init__.py" = "strict"
-"content.py" = "strict"
-"reasoning.py" = "strict"
+"decision_types.py" = "strict"
+"provider_keys.py" = "strict"
 "system_note.py" = "strict"
-
-[uses]
-"attach" = ["catalog", "system_note.py"]
-"call.py" = ["catalog", "errors.py", "usage"]
-"catalog" = ["compat", "pricing"]
-"compat" = ["content.py"]
-"decision" = ["catalog", "pricing", "provider_api.py", "usage"]
-"errors.py" = ["catalog", "compat", "factory.py"]
-"factory.py" = ["catalog", "provider_api.py", "usage"]
-"harness" = ["system_note.py"]
-"provider_api.py" = ["catalog"]
-"providers" = ["catalog", "compat", "decision", "pricing", "provider_api.py"]
-"reasoning.py" = ["content.py"]
-"tests" = ["catalog", "compat", "errors.py", "factory.py", "pricing", "reasoning.py", "usage"]
-"usage" = ["catalog", "content.py", "pricing", "reasoning.py"]
-
-[external]
-"factory.py" = "imports the module named by MEIVA_LLM_OVERRIDE"

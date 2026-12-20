@@ -22,7 +22,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TypeGuard
 
-from base.agents.context import MeivaContext
 from base.host.atomic_io import write_text_atomic
 from base.log import logger
 from base.paths import workspace_dir
@@ -30,6 +29,7 @@ from base.paths.home import user_home
 from meiva.sdk_surface import agent_identity, attachment_transport, process_context
 from meiva.sdk_surface.pure.media.attach.attach_plan import resolve_in
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
+from meiva.support.context import MeivaContext
 
 
 def _home() -> Path:

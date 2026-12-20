@@ -11,15 +11,15 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from scripts.host_ops.host_deploy import node_entry, web_entry
+from meiva_meta_harness.entrypoints import node_entry, web_entry
 
-_DEPLOY = Path(__file__).resolve().parents[1] / "host_deploy"
-_NODE_ENTRY = _DEPLOY / "node_entry.py"
+_DEPLOY = Path(web_entry.__file__).resolve().parent
+_NODE_ENTRY = Path(node_entry.__file__).resolve()
 _WEB_ENTRY = _DEPLOY / "web_entry.py"
 _ENTRIES = (_NODE_ENTRY, _WEB_ENTRY)
 _RELEASE_FIXTURE = (
     Path(__file__).resolve().parents[3]
-    / "base"
+    / "meiva_meta_harness"
     / "host"
     / "tests"
     / "fixtures"
@@ -106,12 +106,10 @@ def test_web_entry_refuses_a_missing_host_home(tmp_path: Path) -> None:
 
 
 def test_node_entry_resolves_without_repo_imports(tmp_path: Path) -> None:
-    from scripts.host_ops.host_deploy.node_entry import resolve_entry_target
+    from meiva_meta_harness.entrypoints.node_entry import resolve_entry_target
 
     release = tmp_path / "releases" / "r1"
-    module_dir = (
-        release / "services" / "agent_runner" / "agent_host" / "invocation" / "host_runtime"
-    )
+    module_dir = release / "meiva_meta_harness" / "agent_host" / "invocation" / "host_runtime"
     module_dir.mkdir(parents=True)
     python = release / ".venv" / "bin" / "python"
     python.parent.mkdir(parents=True)
@@ -123,7 +121,7 @@ def test_node_entry_resolves_without_repo_imports(tmp_path: Path) -> None:
 
 
 def test_web_entry_ignores_source_tree_without_build(tmp_path: Path) -> None:
-    from scripts.host_ops.host_deploy.web_entry import resolve_web_target
+    from meiva_meta_harness.entrypoints.web_entry import resolve_web_target
 
     (tmp_path / "current" / "ui" / "web").mkdir(parents=True)
     fallback = tmp_path / "web" / "releases" / "old"
@@ -143,15 +141,15 @@ def test_web_entry_ignores_source_tree_without_build(tmp_path: Path) -> None:
 def test_node_entry_module_and_web_entry_current_tree(tmp_path: Path) -> None:
     home = tmp_path / "home"
     release = home / "releases" / "r"
-    (release / "services" / "demo").mkdir(parents=True)
-    (release / "services" / "demo" / "daemon.py").write_text("")
+    (release / "meiva_meta_harness" / "demo").mkdir(parents=True)
+    (release / "meiva_meta_harness" / "demo" / "daemon.py").write_text("")
     (release / ".venv" / "bin").mkdir(parents=True)
     (release / ".venv" / "bin" / "python").write_text("")
     (home / "current").symlink_to(release)
     _py, cmd, root = node_entry.resolve_entry_target(
-        home, module="services.demo.daemon", extra_args=["--cdp-port", "9222"]
+        home, module="meiva_meta_harness.demo.daemon", extra_args=["--cdp-port", "9222"]
     )
-    assert cmd[1:] == ["-m", "services.demo.daemon", "--cdp-port", "9222"]
+    assert cmd[1:] == ["-m", "meiva_meta_harness.demo.daemon", "--cdp-port", "9222"]
     assert root == release.resolve()
     web = release / "ui" / "web"
     (web / ".next").mkdir(parents=True)
@@ -186,7 +184,7 @@ def test_node_entry_sets_release_path_and_host_home_without_overloading_meiva_ho
 ) -> None:
     home = tmp_path / "host"
     release = home / "releases" / "r1"
-    module = release / "services" / "agent_runner" / "agent_host" / "invocation" / "host_runtime"
+    module = release / "meiva_meta_harness" / "agent_host" / "invocation" / "host_runtime"
     module.mkdir(parents=True)
     (module / "__init__.py").write_text("", encoding="utf-8")
     (home / "releases").mkdir(parents=True, exist_ok=True)
@@ -220,7 +218,7 @@ def test_node_entry_sets_release_path_and_host_home_without_overloading_meiva_ho
     assert lines[0] == str(home.resolve())
     assert lines[1] == str(tmp_path / "meiva")
     assert lines[2] == str(release.resolve())
-    assert lines[3].startswith("-m services.agent_runner.agent_host.invocation.host_runtime")
+    assert lines[3].startswith("-m meiva_meta_harness.agent_host.invocation.host_runtime")
 
 
 def test_web_entry_keeps_the_recipe_environment_and_adds_the_release_fact(

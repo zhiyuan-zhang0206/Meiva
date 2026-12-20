@@ -30,10 +30,14 @@ def test_python_selection_stops_at_direct_imports_and_immediate_directories(tmp_
 
 def test_scope_keeps_ordinary_code_and_docs_off_the_broad_gate() -> None:
     assert classify(["docs/conventions/testing.md"]) == (False, False, False)
-    assert classify(["base/host/docs/runtime_interpreter.md"]) == (False, False, False)
+    assert classify(["meiva_meta_harness/host/docs/runtime_interpreter.md"]) == (
+        False,
+        False,
+        False,
+    )
     assert classify(["ui/web/src/timeline.ts"]) == (True, False, False)
     assert classify(["meiva/shell/background.py"]) == (False, True, False)
-    assert classify(["base/db/sqlite/schemas/agent.py"]) == (False, True, True)
+    assert classify(["meiva_meta_harness/storage/schemas/agent.py"]) == (False, True, True)
     assert classify(["ui/web/src/lib/transport/host/live.ts"]) == (True, True, True)
     assert classify([".github/workflows/ci.yml"]) == (False, True, True)
     assert classify(["scripts/structure/platform_lane_coverage.py"]) == (False, True, True)

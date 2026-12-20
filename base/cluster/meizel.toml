@@ -1,18 +1,11 @@
-exports = ["authority", "derive.py", "frontend_build.py", "listener_plan.py", "machine", "port_preflight.py", "ports.py", "record.py"]
-
-[uses]
-"__init__.py" = ["derive.py", "ports.py", "record.py"]
-"derive.py" = ["machine", "record.py"]
-"port_preflight.py" = ["listener_plan.py", "machine"]
-"record.py" = ["ports.py"]
-"tests" = ["__init__.py", "frontend_build.py", "listener_plan.py", "machine", "port_preflight.py", "ports.py", "transport_encryption.py"]
-
-[roots]
-"frontend_build.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
+exports = ["configured_machine.py", "listener_plan.py", "port_preflight.py", "tests"]
 
 [purity]
 "listener_plan.py" = "strict"
-"transport_encryption.py" = "strict"
 
 [debt.ambient-read]
 "port_preflight.py#environ shutil.which()" = { count = 1, owner = "#5816", until = "waits for `lsof_argv` to take the program path, or the search path, from its caller: it asks PATH for the program itself" }
+
+[uses]
+"port_preflight.py" = ["listener_plan.py"]
+"tests" = ["configured_machine.py"]

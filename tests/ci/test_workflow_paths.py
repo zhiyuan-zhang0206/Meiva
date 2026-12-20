@@ -233,7 +233,7 @@ def tracked_files() -> list[str]:
             "tests/components/agent/sub/test_resources.py",
             False,
         ),
-        ("**/tests/**", "base/packages/tests/test_x.py", True),
+        ("**/tests/**", "meiva/support/packages/tests/test_x.py", True),
         ("tests/_*.py", "tests/_containers.py", True),
         ("tests/_*.py", "tests/x/_containers.py", False),
         ("base/paths/__init__.py", "base/paths/__init__.py", True),

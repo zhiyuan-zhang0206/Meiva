@@ -15,7 +15,7 @@
 #
 # The sender appears on the first line of a note. The optional timestamp goes on that same
 # line; in human chat it occupies a line of its own. Readers cut the body out by offset.
-# meiva:link agent/messages/docs/message-format.md
+# meiva:link meiva_harness/agent/messages/docs/message-format.md
 
 from __future__ import annotations
 

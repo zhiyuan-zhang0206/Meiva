@@ -1,0 +1,131 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import signal
+import sys
+from collections.abc import Sequence
+
+import uvicorn
+
+from base.api_contracts.harness.model.embedding_space import get_descriptor
+from base.daemon.pidfile import acquire_pidfile, pidfile_holds_daemon, remove_pidfile
+from base.daemon.shutdown import cancel_and_drain, install_graceful_shutdown
+from base.host.exit_codes import hard_exit as _hard_exit
+from base.log.process import start_process_logging
+from base.paths import meiva_home
+from meiva_meta_harness.derived.memory_search.app import build_app
+from meiva_meta_harness.derived.memory_search.cli import parse_explicit_config
+from meiva_meta_harness.derived.memory_search.config import MemorySearchConfig
+from meiva_meta_harness.derived.memory_search.store import MemoryStore
+
+_log = logging.getLogger("meiva_meta_harness.derived.memory_search.daemon")
+
+
+def _is_running(config: MemorySearchConfig) -> bool:
+    return pidfile_holds_daemon(
+        config.memory_search_pidfile, "meiva_meta_harness.derived.memory_search.daemon"
+    )
+
+
+# meiva:note
+# Load the store and return the server that will serve it.
+#
+# The provider name (`MEIVA_EMBEDDING_BACKEND`) is a field of the config
+# value, read once at the root: the store's matrix width and wire bound
+# must match the provider that produced the vectors, and an unknown
+# provider value fails fast instead of serving a half-mismatched search
+# surface. A changed value takes effect on restart.
+async def build_server(config: MemorySearchConfig) -> uvicorn.Server:
+    descriptor = get_descriptor(config.embedding_name, revision=config.embedding_revision)
+    store = MemoryStore(
+        config.memory_search_data_dir / "vectors.npz",
+        dim=descriptor.dim,
+        fingerprint=descriptor.fingerprint,
+    )
+    await asyncio.to_thread(store.load)
+    return uvicorn.Server(
+        uvicorn.Config(
+            build_app(store, config.memory_search_max_batch_rows, embedding_dim=descriptor.dim),
+            host="127.0.0.1",
+            port=config.memory_search_port,
+            log_level="warning",
+            access_log=False,
+            log_config=None,
+        )
+    )
+
+
+# meiva:note
+# Serve until the graceful-shutdown signal fires.
+async def run(config: MemorySearchConfig) -> None:
+    server = await build_server(config)
+    await server.serve()
+
+
+def _serve(config: MemorySearchConfig) -> int:
+    """Serve until a stop signal, own the pidfile, return the exit code."""
+    # `asyncio.Runner`, not `asyncio.run`: `run` closes in a `finally` that
+    # awaits `shutdown_default_executor`, joining the default executor's
+    # workers — the store load among them — and a stop signal must never wait
+    # on those (see `_hard_exit`). The runner is therefore never closed: after
+    # the explicit drain below, teardown is skipped by the hard exit. During
+    # serving, SIGTERM first drives uvicorn's own graceful stop; on the way
+    # out `capture_signals` restores this daemon's handler and re-raises the
+    # signal (uvicorn/server.py, 0.52.4), so it still lands in this
+    # KeyboardInterrupt branch — not a normal return from `run()`.
+    code = 0
+    install_graceful_shutdown("memory_search")
+    runner = asyncio.Runner()
+    try:
+        runner.run(run(config))
+    except KeyboardInterrupt:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a retry must not abort the bounded exit
+        _log.info("[memory-search] interrupted, shutting down")
+        # The signal path skips Runner's own cancellation, so drain the loop's
+        # tasks explicitly: uvicorn's serve coroutine unwinds through the
+        # re-raised signal; the pidfile is removed by the finally below either
+        # way. The executor is deliberately NOT drained.
+        failures = cancel_and_drain(runner)
+        if failures:
+            _log.error("[memory-search] async shutdown failed: %r", failures)
+            code = 1
+    except Exception:
+        _log.exception("[memory-search] daemon crashed — uncaught exception escaped run()")
+        code = 1
+    finally:
+        remove_pidfile(config.memory_search_pidfile)
+    return code
+
+
+def _claim_pidfile(config: MemorySearchConfig) -> None:
+    if _is_running(config):
+        sys.exit(1)
+    config.memory_search_pidfile.parent.mkdir(parents=True, exist_ok=True)
+    if not acquire_pidfile(
+        config.memory_search_pidfile,
+        "meiva_meta_harness.derived.memory_search.daemon",
+        pid=os.getpid(),
+    ):
+        sys.exit(1)
+
+
+def _main_explicit(config: MemorySearchConfig) -> None:
+    """Explicit CLI launch: open the stderr and file log sinks, claim the pidfile, serve, exit."""
+    _ = start_process_logging("memory_search", home=config.home)
+    _claim_pidfile(config)
+    _hard_exit(_serve(config))
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    """Entry point: every value comes from flags (defaults derive from `MEIVA_HOME`)."""
+    args = sys.argv[1:] if argv is None else list(argv)
+    _main_explicit(parse_explicit_config(args, default_home=meiva_home()))
+
+
+if __name__ == "__main__":
+    from base.log import prepare_process_logging
+
+    prepare_process_logging()
+    main()

@@ -36,15 +36,15 @@ dependencies = [
     "pyte>=0.8.0",  # terminal emulation screen model for PTY sessions (S6 step 2)
     "pyyaml>=6.0.3",
     "httpx[socks]>=0.28",
-    # Imported directly by meiva/mcps/_oauth.py (OAuth token exchange and
+    # Imported directly by meiva/mcps/oauth.py (OAuth token exchange and
     # discovery); Starlette 1.2+ TestClient also prefers httpx2 over httpx.
     "httpx2>=2.3.0",
-    # Claude Code harness adapter (base/lm/harness/claude). The minor bound is
+    # Claude Code harness adapter (meiva_meta_harness/harness/claude). The minor bound is
     # deliberate: the adapter dispatches on the SDK's message class names, so a
     # 0.x minor bump is a mapping change to review, not something to pick up
     # silently.
     "claude-agent-sdk>=0.2.168,<0.3",
-    # Imported directly by base/lm/harness/session/transcript/record_file.py: a Codex rollout the CLI has
+    # Imported directly by meiva_meta_harness/harness/session/transcript/record_file.py: a Codex rollout the CLI has
     # compressed (`.jsonl.zst`) is read as a stream of decompressed bytes, never by the external `zstd` command.
     "zstandard>=0.25.0",
     # --- Common runtime libraries ---
@@ -62,10 +62,11 @@ dependencies = [
 
 [project.scripts]
 # `uv sync` installs `.venv/bin/meiva` — cluster ops CLI (start/stop/status/update/...).
-# Implementation in `cli/main.py` (argparse entry), settings-free domain builders
-# and adapters, and `cli/commands/` (cmd_* implementations). Decoupled from the `meiva/`
+# Implementation in `meiva_meta_harness/cli/main.py` (argparse entry), settings-free domain builders
+# and adapters, and `meiva_meta_harness/cli/commands/` (cmd_* implementations). Decoupled from the `meiva/`
 # SDK — the agent is unaware of docker / cron.
-meiva = "cli.main:entry"
+meiva = "meiva_meta_harness.cli.main:entry"
+meiva-harness = "meiva_harness.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/zhiyuan-zhang0206/Meiva"
@@ -84,13 +85,11 @@ build-backend = "hatchling.build"
 # This packaging step does not activate wheel-based production deployments.
 packages = [
     # meizel:roles BEGIN names application
-    "agent",
+    "meiva_meta_harness",
+    "meiva_harness",
     "meiva",
     "meiva_builtins",
     "base",
-    "cli",
-    "ops",
-    "services",
     # meizel:roles END
 ]
 # Tests live beside the code they prove (`<pkg>/**/tests/`); a runtime image ships none of them.
@@ -216,9 +215,9 @@ check-typed-exception = true
 # This demo's deliverable is its terminal report; a log sink would bury it.
 # The fake SDK must expose the SDK's own constructor name, which is a class name
 # used as a method.
-"base/lm/harness/claude/tests/fake_sdk.py" = ["N802"]
+"meiva_meta_harness/harness/claude/tests/fake_sdk.py" = ["N802"]
 # Windows UIAutomation COM control protocol methods follow Microsoft's PascalCase ABI.
-"services/desktop/win_helper/win32_uia.py" = ["N802"]
+"meiva_meta_harness/desktop/win_helper/win32_uia.py" = ["N802"]
 # schedules/* are version-controlled deployment templates (runnable scripts
 # referenced by the ops docs), not runtime source: exempt them from source-level
 # rules (typing, ambiguous unicode, security heuristics) so they stay readable.
@@ -275,7 +274,7 @@ check-typed-exception = true
 # OS action (list a folder, send one AppleEvent, query tccd) and reports the
 # outcome verbatim. S603 records the fixed argv built here; BLE001 is the point
 # of the file -- any failure must reach the parent as a verdict, not a crash.
-"base/host/permissions_helper/grants/children/*.py" = ["S603", "BLE001"]
+"meiva_meta_harness/host/permissions_helper/grants/children/*.py" = ["S603", "BLE001"]
 # The weekly dependency audit calls fixed https upstream URLs and fixed audit-tool
 # argv (uvx / npm / gh) — every site is a literal with static arguments, so the
 # bandit heuristics would only restate those two lines.
@@ -287,17 +286,30 @@ check-typed-exception = true
 "scripts/lint/policy_removal.py" = ["S603"]
 # The typed S110 findings in scripts/tests were outside the retired lint's
 # production scan; preserve that boundary.
-"agent/graph/claim/tests/test_core.py" = ["S110"]
-# T20 exemptions — print() is legitimate here: cli/ writes to the user's
+"meiva_harness/agent/graph/claim/tests/test_core.py" = ["S110"]
+# T20 exemptions — print() is legitimate here: meiva_meta_harness/cli/ writes to the user's
 # terminal; meiva/ and meiva_builtins/ print() is agent-facing dump (help() / context
 # injection), the SDK's documented output channel.
-"cli/*" = ["T20"]
+"meiva_meta_harness/cli/*" = ["T20"]
 "meiva/*" = ["T20"]
 "meiva_builtins/features/*" = ["T20"]
+# These subprocess probes report the result on stdout.
+"meiva_meta_harness/entrypoints/tests/mcp_server/oauth_connect_child.py" = ["T201"]
+"tests/components/meiva/builtins/memory/tests/child_face_boundary.py" = ["T201"]
+"tests/components/meiva/builtins/memory/tests/child_pool_ops.py" = ["T201"]
+"tests/components/meiva/builtins/memory/tests/scaffolding/child_budget_snapshot.py" = ["T201"]
+"tests/components/meiva/builtins/memory/tests/scaffolding/child_note_cap.py" = ["T201"]
+"tests/components/meiva/sdk/shell/tests/child_sessions_probe.py" = ["T201"]
+"tests/components/meiva/sdk/tests/bootstrap/child_sdk_disable.py" = ["T201"]
+"tests/components/meiva/sdk/tests/bootstrap/child_sdk_probes.py" = ["T201"]
+"tests/components/meiva/sdk/tests/bootstrap/test_lazy_lm_import.py" = ["T201"]
+"tests/components/meiva/sdk/tests/namespaces/sdk_surface/child_sampling_atexit.py" = ["T201"]
+"tests/components/meiva/sdk/tests/namespaces/sdk_surface/child_sampling_atexit_uninstalled.py" = ["T201"]
+"tests/components/meiva/sdk/tests/namespaces/self/machine_probe.py" = ["T201"]
 # ops CLI runs cron / curl — all hardcoded commands + static args;
 # S603 (subprocess untrusted input) is meaningless.
-"cli/commands/*.py" = ["S603"]
-"services/desktop/permissions_helper/tests/test_helper_retirement.py" = ["S603"]
+"meiva_meta_harness/cli/commands/*.py" = ["S603"]
+"meiva_meta_harness/desktop/permissions_helper/tests/test_helper_retirement.py" = ["S603"]
 "tests/ci/prepush/test_prepush_branch_diff.py" = ["S603"]
 # Pre-push selectors run only fixed repo-local commands — git queries and
 # scripts/hooks/prepush-*.sh — with repo-owned path arguments, never a shell;
@@ -314,18 +326,26 @@ check-typed-exception = true
 # contextvar mechanism owners — the only files allowed to import contextvars
 # (allowlist lock). New use points must be
 # justified in the PR description before joining this list.
-"base/native_process/turn_identity.py" = ["TID251"]
+"meiva/support/turn_resources.py" = ["TID251"]
 # SDK async tasks must not share active call frames or borrowed identity.
-"base/agents/sdk/telemetry.py" = ["TID251"]
+"meiva/support/sdk/telemetry.py" = ["TID251"]
 "meiva/sdk_surface/help.py" = ["TID251"]
 "meiva/sdk_surface/discovery.py" = ["TID251"]
 # A user CLI: its report on stdout is the contract.
 # tests may import contextvars to exercise the propagation contracts
-"meiva/tests/test_turn_identity_meiva.py" = ["TID251"]
-"agent/graph/tests/test_turn_scoped_retry.py" = ["TID251"]
+"tests/components/meiva/sdk/tests/test_turn_identity_meiva.py" = ["TID251"]
+"meiva_harness/agent/graph/tests/test_turn_scoped_retry.py" = ["TID251"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["meiva", "cli", "base", "runtime"]
+known-first-party = [
+    # meizel:roles BEGIN names application
+    "meiva_meta_harness",
+    "meiva_harness",
+    "meiva",
+    "meiva_builtins",
+    "base",
+    # meizel:roles END
+]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -343,13 +363,11 @@ exclude = ["*.md"]
 testpaths = [
     # meizel:roles BEGIN testpaths tests application tooling templates
     "tests",
-    "agent/**/tests",
+    "meiva_meta_harness/**/tests",
+    "meiva_harness/**/tests",
     "meiva/**/tests",
     "meiva_builtins/**/tests",
     "base/**/tests",
-    "cli/**/tests",
-    "ops/**/tests",
-    "services/**/tests",
     "scripts/**/tests",
     "schedules/**/tests",
     # meizel:roles END
@@ -381,7 +399,7 @@ markers = [
     # A test whose subject is one operating system (launchd, TCC, codesign, swiftc)
     # names it here; the root conftest plugin turns the marker into a skip on every
     # other platform, and a CI lane must run it on the named one. Everything else
-    # injects a fake `Host` (base/host/system/tests/fake_commands.py) instead. See
+    # injects a fake `Host` (meiva_meta_harness/host/system/tests/fake_commands.py) instead. See
     # docs/conventions/testing.md "Platform-dependent tests".
     "requires_host(system): the test proves one host OS's own behavior; skipped on the others",
 ]
@@ -419,13 +437,11 @@ relative_files = true
 # lines instead of executable ones.
 source = [
     # meizel:roles BEGIN names application frontend
-    "agent",
+    "meiva_meta_harness",
+    "meiva_harness",
     "meiva",
     "meiva_builtins",
     "base",
-    "cli",
-    "ops",
-    "services",
     "ui",
     # meizel:roles END
 ]
@@ -498,13 +514,11 @@ venv = ".venv"
 stubPath = "typings"
 include = [
     # meizel:roles BEGIN names application tooling tests
-    "agent",
+    "meiva_meta_harness",
+    "meiva_harness",
     "meiva",
     "meiva_builtins",
     "base",
-    "cli",
-    "ops",
-    "services",
     "scripts",
     "tests",
     # meizel:roles END
@@ -574,211 +588,19 @@ reportUnusedCallResult = "warning"
 # leaves that file, that is when reportAny is a global error.
 # BEGIN GENERATED pyright tests environments (scripts/codegen/gen_pyright_test_environments.py; edit nothing between the markers)
 [[tool.pyright.executionEnvironments]]
-root = "base/agents/context/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/agents/history/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/agents/history/transcript_timeline/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/agents/inbox/attention/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/agents/inbox/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/agents/incarnation/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "base/agents/messages/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/agents/model/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/agents/observation/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/agents/questions/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/agents/sdk/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/agents/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/agents/to_user/delivery/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/agents/upload_delivery/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/cluster/authority/peer_contract/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/cluster/authority/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/cluster/machine/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/cluster/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "base/host/env/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/host/net/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/host/permissions_helper/grants/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/host/permissions_helper/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/host/system/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/host/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/catalog/decide/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/compat/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/decision/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/antigravity/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/antigravity/transcript/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/claude/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/claude/transcript/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/codex/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/codex/transcript/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/delivery/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/session/acp/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/session/evidence/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/session/transcript/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/harness/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/providers/alibaba/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/providers/anthropic/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/providers/deepseek/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/providers/google/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/providers/moonshot/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/providers/openai/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/providers/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/providers/typesafe/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/providers/xiaomi/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/providers/zhipu/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/packages/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/sessions/pty/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/sessions/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "base/telemetry/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "cli/commands/agents/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "cli/commands/extensions/plans/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "cli/commands/extensions/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "cli/commands/management/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "cli/commands/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "cli/database/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "cli/parsers/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "cli/startup/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "cli/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva/mcps/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva/shell/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/features/code/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/features/fleet/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "meiva_builtins/features/memory/skills/scripts/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/features/memory/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/features/to_user/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_builtins/skills/coordination/meiva-chatroom/tests"
@@ -787,13 +609,214 @@ root = "meiva_builtins/skills/coordination/meiva-chatroom/tests"
 root = "meiva_builtins/skills/coordination/meiva-dynamic-workflow/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/skills/platform/meiva-self-evolution/tests"
+root = "meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "ops/cluster_status/tests"
+root = "meiva_meta_harness/agent_host/invocation/host_runtime/host_db/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "ops/private_files/tests"
+root = "meiva_meta_harness/agent_host/invocation/host_runtime/interactions/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/agent_host/invocation/host_runtime/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/agent_host/invocation/host_schedules/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/agent_host/invocation/provider/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/agent_host/invocation/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/agent_host/lifecycle/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/browser_http/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/cli/commands/agents/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/cli/commands/extensions/plans/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/cli/commands/extensions/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/cli/commands/management/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/cli/commands/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/cli/database/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/cli/parsers/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/cli/startup/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/cli/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/cluster/authority/peer_contract/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/cluster/authority/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/cluster/machine/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/cluster/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/daemon/schedules/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/daemon/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/derived/embeddinggemma/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/derived/memory_search/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/desktop/browser/routing/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/desktop/browser/tab_groups/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/desktop/browser/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/desktop/computer/ocr/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/desktop/computer/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/desktop/permissions_helper/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/desktop/remote/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/desktop/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/desktop/win_helper/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/domain/inbox/attention/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/domain/inbox/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/domain/model/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/domain/questions/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/domain/to_user/delivery/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/domain/upload_delivery/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/entrypoints/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/external_bridge/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/external_mcp/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/harness/antigravity/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/harness/antigravity/transcript/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/harness/claude/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/harness/claude/transcript/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/harness/codex/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/harness/codex/transcript/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/harness/delivery/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/harness/session/acp/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/harness/session/evidence/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/harness/session/transcript/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/harness/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/history/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/history/transcript_timeline/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/host/converge/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/host/env/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/host/git/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/host/net/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/host/permissions_helper/grants/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/host/permissions_helper/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/host/system/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/host/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/host_deploy/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/ops/cluster_status/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/ops/private_files/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/pty_sessions/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "scripts/ci/helper_smoke/tests"
@@ -843,126 +866,48 @@ root = "scripts/structure/imports/tests"
 [[tool.pyright.executionEnvironments]]
 root = "scripts/structure/tests"
 
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/agent_host/invocation/host_runtime/capabilities/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/agent_host/invocation/host_runtime/host_db/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/agent_host/invocation/host_runtime/interactions/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/agent_host/invocation/host_runtime/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/agent_host/invocation/host_schedules/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/agent_host/invocation/provider/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/agent_host/invocation/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/agent_host/lifecycle/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/browser_http/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/external_mcp/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/host_deploy/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/pty_sessions/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/derived/embeddinggemma/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/derived/memory_indexer/backends/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/derived/memory_indexer/embeddings/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/derived/memory_indexer/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/derived/memory_search/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/desktop/browser/routing/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/desktop/browser/tab_groups/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/desktop/browser/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/desktop/computer/ocr/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/desktop/computer/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/desktop/permissions_helper/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/desktop/remote/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/desktop/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/desktop/win_helper/tests"
-
 # END GENERATED pyright tests environments
 
 # Directory entries that raise reportAny / reportExplicitAny to "error" once a directory's count is
 # 0. Their tests directories follow them unless their path is under a prefix listed in
 # scripts/codegen/pyright_tests_owing_any.txt.
 [[tool.pyright.executionEnvironments]]
-root = "agent/execution"
+root = "meiva_harness/agent/execution"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "agent/messages"
+root = "meiva_harness/agent/messages"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "agent/hooks"
+root = "meiva_harness/agent/hooks"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "agent/llm"
+root = "meiva_harness/agent/llm"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "agent/turn"
+root = "meiva_harness/agent/turn"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "agent/graph/exec"
+root = "meiva_harness/agent/graph/exec"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "agent/graph/llm"
+root = "meiva_harness/agent/graph/llm"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "agent"
+root = "meiva_harness/agent"
 reportAny = "error"
 reportExplicitAny = "error"
 
@@ -1022,12 +967,12 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "cli"
+root = "meiva_meta_harness/cli"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "ops"
+root = "meiva_meta_harness/ops"
 reportAny = "error"
 reportExplicitAny = "error"
 
@@ -1087,22 +1032,22 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "services/agent_runner"
+root = "meiva_meta_harness"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "services/derived"
+root = "meiva_meta_harness/derived"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "services/desktop"
+root = "meiva_meta_harness/desktop"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "services/entrypoints"
+root = "meiva_meta_harness/entrypoints"
 reportAny = "error"
 reportExplicitAny = "error"
 
@@ -1142,7 +1087,7 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/lm/providers/alibaba"
+root = "meiva_harness/lm/providers/alibaba"
 reportAny = "error"
 reportExplicitAny = "error"
 
@@ -1152,17 +1097,17 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/lm/providers/deepseek"
+root = "meiva_harness/lm/providers/deepseek"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/lm/providers/google"
+root = "meiva_harness/lm/providers/google"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/lm/providers/moonshot"
+root = "meiva_harness/lm/providers/moonshot"
 reportAny = "error"
 reportExplicitAny = "error"
 
@@ -1172,12 +1117,12 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/lm/providers/xiaomi"
+root = "meiva_harness/lm/providers/xiaomi"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/lm/providers/zhipu"
+root = "meiva_harness/lm/providers/zhipu"
 reportAny = "error"
 reportExplicitAny = "error"
 
@@ -1237,7 +1182,7 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva"
+root = "tests/components/meiva/sdk/tests"
 extraPaths = [".agents/skills/meiva-self-development/reference"]
 
 [tool.mutmut]
@@ -1245,19 +1190,16 @@ extraPaths = [".agents/skills/meiva-self-development/reference"]
 # Modify paths_to_mutate / tests_dir
 # to switch target. mutmut runs pytest in mutants/ dir; also_copy lists all source pkgs
 # in this repo so conftest imports don't ModuleNotFoundError.
-paths_to_mutate = ["agent/loop.py"]
-tests_dir = [
-    "tests/components/agent/test_loop.py",
-    "tests/components/agent/test_loop_main.py",
-]
+paths_to_mutate = ["meiva_harness/agent/runtime/"]
+tests_dir = ["meiva_harness/tests"]
 also_copy = [
-    "base",
-    "agent",
+    # meizel:roles BEGIN names application
+    "meiva_meta_harness",
+    "meiva_harness",
     "meiva",
-    "cli",
-    "services",
-    "scripts",
     "meiva_builtins",
-    "db",
-    "migrations",
+    "base",
+    # meizel:roles END
+    "scripts",
+    "schedules",
 ]

@@ -1,0 +1,8 @@
+exports = ["clients.py", "extensions", "identity.py"]
+
+[purity]
+"identity.py" = "strict"
+
+[uses]
+"__init__.py" = ["clients.py", "extensions", "identity.py"]
+"tests" = ["__init__.py", "identity.py"]

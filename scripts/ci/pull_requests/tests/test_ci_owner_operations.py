@@ -11,8 +11,8 @@ import pytest
 
 from base.clock import Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
-from base.host.net.ports import UrlOpener
 from base.host.system.hostport import Host
+from meiva_meta_harness.host.net.ports import UrlOpener
 from scripts.ci.pull_requests import monitor, status
 from scripts.ci.pull_requests.tests.ci_evidence import check, monitor_host, probe, rollup
 

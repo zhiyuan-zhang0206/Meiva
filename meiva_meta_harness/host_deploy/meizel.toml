@@ -1,0 +1,26 @@
+exports = ["__init__.py", "config.py", "contracts.py", "fs_ops.py", "git_store.py", "meiva_entry.py", "node_deploy.py", "plist.py"]
+
+[uses]
+"__init__.py" = ["config.py", "contracts.py", "deploy_timings.py", "fs_ops.py", "launchd.py", "node_deploy.py", "peer_client.py", "peer_routes.py", "plist.py", "release_build.py", "staging.py", "updater.py", "wire.py"]
+"contracts.py" = ["config.py"]
+"deploy_inputs.py" = ["fs_ops.py"]
+"deploy_prune.py" = ["contracts.py", "deploy_timings.py", "fs_ops.py", "git_store.py", "shared_pools.py"]
+"deploy_timings.py" = ["contracts.py", "fs_ops.py"]
+"fs_ops.py" = ["contracts.py"]
+"git_store.py" = ["contracts.py"]
+"launchd.py" = ["contracts.py", "fs_ops.py", "plist.py"]
+"meiva_entry.py" = ["fs_ops.py"]
+"node_deploy.py" = ["config.py", "contracts.py", "fs_ops.py", "plist.py"]
+"peer_client.py" = ["contracts.py", "deploy_timings.py", "fs_ops.py", "git_store.py", "wire.py"]
+"peer_routes.py" = ["config.py", "contracts.py", "fs_ops.py", "node_deploy.py", "plist.py", "staging.py", "updater.py", "wire.py"]
+"plist.py" = ["config.py", "contracts.py"]
+"release_build.py" = ["config.py", "contracts.py", "deploy_timings.py", "git_store.py", "meiva_entry.py", "node_deploy.py", "shared_pools.py", "wire.py"]
+"shared_pools.py" = ["contracts.py", "deploy_inputs.py"]
+"staging.py" = ["config.py", "contracts.py", "deploy_timings.py", "fs_ops.py", "release_build.py", "wire.py"]
+"tests" = ["__init__.py", "config.py", "contracts.py", "deploy_inputs.py", "deploy_prune.py", "deploy_timings.py", "fs_ops.py", "git_store.py", "launchd.py", "meiva_entry.py", "node_deploy.py", "peer_client.py", "peer_routes.py", "plist.py", "release_build.py", "shared_pools.py", "staging.py", "updater.py", "wire.py"]
+"updater.py" = ["config.py", "contracts.py", "deploy_prune.py", "deploy_timings.py", "fs_ops.py", "git_store.py", "launchd.py", "meiva_entry.py", "node_deploy.py", "plist.py", "release_build.py"]
+
+[roots]
+"node_deploy.py" = { kinds = ["environ"], why = "deployment preflight combines the invoking process environment and typed host configuration at the staged child launch boundary" }
+"shared_pools.py" = { kinds = ["environ", "home", "pid", "platform"], why = "pool builds run uv and pnpm under the process environment, stage into pid-unique temp dirs before an atomic rename, and clone .next with copy-on-write on Darwin" }
+"updater.py" = { kinds = ["argv", "clock", "environ", "platform"], why = "transient launchd updater CLI parses --spec, reads UTC wall clock/monotonic timers for activation deadlines, chooses the platform supervisor for explicit platform selection, and seeds minimal child PATH when run by launchd" }

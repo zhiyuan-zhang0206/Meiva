@@ -1,4 +1,4 @@
-// meiva:link base/agents/inbox/attention/README.md
+// meiva:link meiva_meta_harness/domain/inbox/attention/README.md
 
 export const IDLE_AFTER_MS = 5 * 60_000;
 

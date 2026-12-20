@@ -46,14 +46,18 @@ def _git(
     [
         # directories: the key itself is the directory.
         ("directories", "base", "base"),
-        ("directories", "cli/commands", "cli/commands"),
+        ("directories", "meiva_meta_harness/cli/commands", "meiva_meta_harness/cli/commands"),
         # A plain file path: its parent directory decides.
         ("files", "scripts/lint_x.py", "scripts"),
-        ("files", "agent/graph/x.py", "agent/graph"),
+        ("files", "meiva_harness/agent/graph/x.py", "meiva_harness/agent/graph"),
         # `path::target` (complexity/nesting/private_imports/owner_bypasses/
         # path_imports): the path half's parent directory decides.
-        ("complexity", "agent/graph/x.py::f", "agent/graph"),
-        ("private_imports", "agent/graph/x.py::base._priv", "agent/graph"),
+        ("complexity", "meiva_harness/agent/graph/x.py::f", "meiva_harness/agent/graph"),
+        (
+            "private_imports",
+            "meiva_harness/agent/graph/x.py::base._priv",
+            "meiva_harness/agent/graph",
+        ),
         ("owner_bypasses", "gateway/db.py::sqlite-connect", "gateway"),
     ],
 )
@@ -76,11 +80,11 @@ def test_split_render_merge_round_trips() -> None:
     each entry filed under its own directory's shard and empty sections
     omitted from a shard that has no entries in them."""
     baseline = {
-        "directories": {"base": 25, "cli/commands": 30},
-        "files": {"scripts/lint_x.py": 900, "agent/graph/x.py": 850},
-        "complexity": {"agent/graph/x.py::f": 16},
+        "directories": {"base": 25, "meiva_meta_harness/cli/commands": 30},
+        "files": {"scripts/lint_x.py": 900, "meiva_harness/agent/graph/x.py": 850},
+        "complexity": {"meiva_harness/agent/graph/x.py::f": 16},
         "nesting": {},
-        "private_imports": {"agent/graph/x.py::base._priv": 1},
+        "private_imports": {"meiva_harness/agent/graph/x.py::base._priv": 1},
         "owner_bypasses": {"gateway/db.py::sqlite-connect": 1},
         "path_imports": {},
     }
@@ -89,12 +93,12 @@ def test_split_render_merge_round_trips() -> None:
 
     assert shards == {
         "base": {"directories": {"base": 25}},
-        "cli/commands": {"directories": {"cli/commands": 30}},
+        "meiva_meta_harness/cli/commands": {"directories": {"meiva_meta_harness/cli/commands": 30}},
         "scripts": {"files": {"scripts/lint_x.py": 900}},
-        "agent/graph": {
-            "files": {"agent/graph/x.py": 850},
-            "complexity": {"agent/graph/x.py::f": 16},
-            "private_imports": {"agent/graph/x.py::base._priv": 1},
+        "meiva_harness/agent/graph": {
+            "files": {"meiva_harness/agent/graph/x.py": 850},
+            "complexity": {"meiva_harness/agent/graph/x.py::f": 16},
+            "private_imports": {"meiva_harness/agent/graph/x.py::base._priv": 1},
         },
         "gateway": {"owner_bypasses": {"gateway/db.py::sqlite-connect": 1}},
     }
@@ -123,19 +127,21 @@ def test_render_is_canonical_sorted_json() -> None:
 
 def test_merge_preserves_an_entry_in_its_original_shard_after_a_move() -> None:
     """Storage names do not constrain file moves or change frozen permissions."""
-    texts = {"base": json.dumps({"files": {"agent/graph/x.py": 900}})}
-    assert baseline_shards.merge(texts, ("files",)) == {"files": {"agent/graph/x.py": 900}}
+    texts = {"base": json.dumps({"files": {"meiva_harness/agent/graph/x.py": 900}})}
+    assert baseline_shards.merge(texts, ("files",)) == {
+        "files": {"meiva_harness/agent/graph/x.py": 900}
+    }
 
 
 def test_merge_rejects_duplicate_entries_across_shards() -> None:
-    entry = {"files": {"agent/graph/x.py": 900}}
-    texts = {"base": json.dumps(entry), "agent/graph": json.dumps(entry)}
+    entry = {"files": {"meiva_harness/agent/graph/x.py": 900}}
+    texts = {"base": json.dumps(entry), "meiva_harness/agent/graph": json.dumps(entry)}
     with pytest.raises(ValueError) as exc_info:
         baseline_shards.merge(texts, ("files",))
 
     message = str(exc_info.value)
     assert "base.json" in message
-    assert "agent/graph/x.py" in message
+    assert "meiva_harness/agent/graph/x.py" in message
     assert "duplicates files entry" in message
 
 
@@ -214,7 +220,7 @@ def test_read_at_returns_every_committed_shard_byte_for_byte(tmp_path: pathlib.P
     directory = tmp_path / baseline_shards.SHARD_DIR
     directory.mkdir(parents=True)
     contents = {
-        "agent.json": '{"files": {"agent/a.py": 801}}\n',
+        "meiva_harness.agent.json": '{"files": {"agent/a.py": 801}}\n',
         "base.db.json": '{"files": {"base/db/é.py": 900}}',  # no final newline
         "scripts.json": '{"directories": {"scripts": 30}}\n',
     }
@@ -277,7 +283,7 @@ def test_nested_storage_matches_its_flat_history_and_preserves_rules(
 
 def test_nested_shards_cannot_hide_duplicate_sites(tmp_path: pathlib.Path) -> None:
     directory = tmp_path / baseline_shards.SHARD_DIR
-    text = '{"patch_targets": {"agent/tests/test_x.py::base.db._pool": 1}}\n'
+    text = '{"patch_targets": {"meiva_harness/agent/tests/test_x.py::base.db._pool": 1}}\n'
     for component in ("base", "agent"):
         (directory / component).mkdir(parents=True)
         (directory / component / "db.json").write_text(text, encoding="utf-8")

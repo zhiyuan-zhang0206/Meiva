@@ -146,7 +146,7 @@ _BREAKS_EVERY_AST_RULE = """\
 import sys
 from typing import TYPE_CHECKING
 
-from base.cluster.machine import machine_role
+from meiva_meta_harness.cluster.machine import machine_role
 
 if TYPE_CHECKING:
     import decimal
@@ -215,7 +215,7 @@ def test_path_import_rule_skips_test_files_at_any_depth() -> None:
 def test_test_module_move_still_enforces_file_and_function_budgets(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    old, new = "tests/components/agent/test_big.py", "agent/graph/tests/test_big.py"
+    old, new = "tests/components/agent/test_big.py", "meiva_harness/agent/graph/tests/test_big.py"
     body = "def f(x):\n" + "    if x: pass\n" * 15 + "    return x\n" + "y = 1\n" * 1000
     _module(tmp_path / old, body)
     _git(tmp_path, "init", "--quiet")

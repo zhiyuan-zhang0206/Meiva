@@ -6,7 +6,7 @@
 # `host.uid` and `host.environ` instead of `subprocess`, `shutil.which`, `sys.platform`,
 # `os.getuid` and `os.environ`. The composition root builds one with
 # `Host.system(environ=...)`; a test builds the host it wants, with
-# `FakeCommands` (`base/host/system/tests/fake_commands.py`) as `run` and plain values for the rest.
+# `FakeCommands` (`meiva_meta_harness/host/system/tests/fake_commands.py`) as `run` and plain values for the rest.
 # A test that really needs a process uses `Host.system(environ={})` and patches nothing.
 # Pure definitions take the planned command, paths and policy values instead of `Host`;
 # the registration shell captures those inputs at its existing effect boundary.

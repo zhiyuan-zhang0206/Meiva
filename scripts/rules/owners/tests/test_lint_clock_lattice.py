@@ -123,7 +123,7 @@ def test_exempt_clock_is_allowed(scan_tmp: Path) -> None:
 def test_independent_clock_without_lattice_vocabulary_is_allowed(scan_tmp: Path) -> None:
     errs = _errors(
         scan_tmp,
-        "meiva/mcps/_oauth.py",
+        "meiva/mcps/oauth.py",
         """
         OAUTH_FLOW_TIMEOUT_S = 600.0
         """,
@@ -320,7 +320,7 @@ def test_full_scan_fails_on_a_stale_family_module(
 def test_a_dataclass_default_that_is_a_literal_is_a_definition(scan_tmp: Path) -> None:
     errs = _errors(
         scan_tmp,
-        "services/derived/thing.py",
+        "meiva_meta_harness/derived/thing.py",
         """
         from dataclasses import dataclass
 
@@ -334,7 +334,7 @@ def test_a_dataclass_default_that_is_a_literal_is_a_definition(scan_tmp: Path) -
         """,
     )
     assert len(errs) == 1
-    assert "stall_timeout_s" in errs[0] and "services/derived/thing.py:8" in errs[0]
+    assert "stall_timeout_s" in errs[0] and "meiva_meta_harness/derived/thing.py:8" in errs[0]
 
 
 @pytest.mark.parametrize(

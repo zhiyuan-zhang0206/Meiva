@@ -1,6 +1,6 @@
 # meiva:note
 # Provider wire/auth/error contracts and skill_recall consumer integration over GeminiServer.
-# meiva:link base/lm/docs/decision-models.md
+# meiva:link meiva_harness/docs/lm/decision-models.md
 
 from __future__ import annotations
 
@@ -15,14 +15,14 @@ from typing import TypedDict
 import httpx
 import pytest
 
-from agent.messages import InboundTimes, inbound_message
 from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.agents.prompt.capabilities import recall_candidates
+from base.agents.prompt.skill_selection import SkillView
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults
-from base.lm.catalog import ModelCatalog
-from base.lm.catalog.decide.types import (
+from base.lm.decision_types import (
     Choice,
     DecisionBinding,
     DecisionBuildContext,
@@ -32,21 +32,21 @@ from base.lm.catalog.decide.types import (
     Score,
     YesNo,
 )
-from base.lm.catalog.provider_keys import MissingProviderKeyError, ProviderKeys
-from base.lm.decision.call import validate_decisions
-from base.lm.providers.google.decision import (
+from base.lm.provider_keys import MissingProviderKeyError, ProviderKeys
+from base.log.tests.log_records import LogRecords
+from base.packages.skills.tree import Skill
+from meiva_harness.agent.messages import InboundTimes, inbound_message
+from meiva_harness.input_composer.recall.skill_recall import recall_skills
+from meiva_harness.lm.catalog import ModelCatalog
+from meiva_harness.lm.decision.call import validate_decisions
+from meiva_harness.lm.providers.google.decision import (
     DECISION_PROVIDER,
     MODEL,
     MODEL_V1,
     GeminiDecisionBinding,
 )
-from base.lm.providers.google.tests.gemini_server import GeminiServer
-from base.log.tests.log_records import LogRecords
-from base.packages.skills.tree import Skill
-from base.packages.tests.model_catalog import inert_keys
-from meiva.input_composer.prompt.capabilities import recall_candidates
-from meiva.input_composer.prompt.skill_selection import SkillView
-from meiva.input_composer.recall.skill_recall import recall_skills
+from meiva_harness.lm.providers.google.tests.gemini_server import GeminiServer
+from meiva_harness.lm.tests.packages.model_catalog import inert_keys
 
 QUESTIONS = {
     "blue": YesNo("Is the parcel blue?", "Blue", "Not blue"),

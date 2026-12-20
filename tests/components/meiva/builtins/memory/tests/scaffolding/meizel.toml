@@ -1,0 +1,2 @@
+[uses]
+"test_template_validate.py" = ["child_budget_snapshot.py", "child_note_cap.py"]

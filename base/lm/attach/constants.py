@@ -3,9 +3,9 @@
 The constants below are read by paths that must not pull the provider stack:
 the SDK registration/validation surface (`meiva.sdk_surface.attachment_transport`), the SDK media
 classification (`meiva.understand`), the exec merge validator
-(`agent.graph._attach_merge`), and the turn-boundary packer
-(`base.lm.attach.packing`) itself. Keep this module import-free; anything that needs
-LangChain belongs in `base.lm.attach.packing` (startup-laziness
+(`meiva_harness.agent.graph._attach_merge`), and the turn-boundary packer
+(`meiva_harness.lm.attach.packing`) itself. Keep this module import-free; anything that needs
+LangChain belongs in `meiva_harness.lm.attach.packing` (startup-laziness
 invariant).
 """
 

@@ -18,11 +18,11 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 # meiva:note
 # (file holding the guard, file defining the `main` the guard calls; None when it is the same file)
 _ENTRIES = [
-    ("base/cluster/frontend_build.py", None),
-    ("base/toolchain/git/check_git_hooks.py", None),
+    ("meiva_meta_harness/cluster/frontend_build.py", None),
+    ("meiva_meta_harness/toolchain/git/check_git_hooks.py", None),
     (
-        "ops/private_files/__main__.py",
-        "ops/private_files/__init__.py",
+        "meiva_meta_harness/ops/private_files/__main__.py",
+        "meiva_meta_harness/ops/private_files/__init__.py",
     ),
     ("scripts/audit/branch_protection.py", None),
     ("scripts/audit/call_sites.py", None),
@@ -77,7 +77,7 @@ _ENTRIES = [
     ("scripts/provision/apt_lock.py", None),
     (
         "scripts/provision/check_git_hooks.py",
-        "base/toolchain/git/check_git_hooks.py",
+        "meiva_meta_harness/toolchain/git/check_git_hooks.py",
     ),
     ("scripts/structure/cochange.py", None),
     ("scripts/structure/platform_lane_coverage.py", None),
@@ -187,11 +187,11 @@ def test_a_parser_of_the_argument_list_requires_it(file: str, name: str) -> None
 
 
 # meiva:note
-# The console script `meiva = cli.main:entry` is the process entry of the CLI, not a `__main__`
+# The console script `meiva = meiva_meta_harness.cli.main:entry` is the process entry of the CLI, not a `__main__`
 # guard: `entry()` reads `sys.argv[1:]` once and hands it to `main`, and `main` and `dispatch_command`
 # take it as a required parameter and never read `sys.argv` themselves.
 def test_the_cli_entry_reads_the_command_line_once() -> None:
-    entries = _functions("cli/main.py", "entry")
+    entries = _functions("meiva_meta_harness/cli/main.py", "entry")
     assert len(entries) == 1
     handed = [
         call
@@ -201,16 +201,16 @@ def test_the_cli_entry_reads_the_command_line_once() -> None:
         and call.func.id == "main"
         and _hands_the_tail(call)
     ]
-    assert handed, "cli/main.py: `entry()` must call `main(sys.argv[1:])`"
+    assert handed, "meiva_meta_harness/cli/main.py: `entry()` must call `main(sys.argv[1:])`"
 
 
 @pytest.mark.parametrize("name", ["main", "dispatch_command"])
 def test_the_cli_dispatch_takes_its_argument_list_and_does_not_read_it(name: str) -> None:
-    functions = _functions("cli/main.py", name)
+    functions = _functions("meiva_meta_harness/cli/main.py", name)
     assert len(functions) == 1 and _requires_argv(functions[0]), f"`{name}` needs a required argv"
     reads = [
         node
         for node in ast.walk(functions[0])
         if isinstance(node, ast.Attribute) and ast.unparse(node) == "sys.argv"
     ]
-    assert not reads, f"cli/main.py: `{name}` must not read sys.argv"
+    assert not reads, f"meiva_meta_harness/cli/main.py: `{name}` must not read sys.argv"

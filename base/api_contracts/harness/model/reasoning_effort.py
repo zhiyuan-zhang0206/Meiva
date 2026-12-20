@@ -1,6 +1,6 @@
 """Reasoning-effort vocabulary and exact per-model validation.
 
-Split out of `base/lm/factory.py` (its companion module — factory re-exports
+Split out of `meiva_harness/lm/factory.py` (its companion module — factory re-exports
 these names, so callers and tests keep importing from factory). Provider plugins
 own endpoint vocabularies and wire switches. This module keeps only the shared
 ``reasoning_effort`` vocabulary, its public SDK enum/coercion surface, and

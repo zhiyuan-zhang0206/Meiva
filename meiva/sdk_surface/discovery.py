@@ -3,7 +3,7 @@
 The kind predicates, the `Constant` wrapper, and the module/class child
 walkers that power `help()` rendering, SDK-expand discovery, doc linting, and
 metering. `agent_visible_names` is the single source of truth the rest of the
-framework imports (`agent/graph/prompt/system_prompt.py`, `meiva/sdk_surface/metering.py`,
+framework imports (`meiva_harness/agent/graph/prompt/system_prompt.py`, `meiva/sdk_surface/metering.py`,
 `scripts/content_lint/lint_doc_symbols.py`). Split out of `meiva/__init__.py`; the package
 entry re-exports the names tests and framework code reach as `meiva.<name>`.
 """

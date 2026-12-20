@@ -20,7 +20,7 @@ import pytest
 _REPO = Path(__file__).resolve().parents[2]
 _SEEDED = (
     ".python-version",
-    "base/toolchain/git/check_git_hooks.py",
+    "meiva_meta_harness/toolchain/git/check_git_hooks.py",
     "scripts/setup-worktree.sh",
     "scripts/hooks/prod-source.sh",
     "scripts/provision/check_git_hooks.py",
@@ -71,7 +71,9 @@ class _World:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(_REPO / rel, target)
         (self.main / "cli").mkdir()
-        (self.main / "cli/python_install.py").write_text("# stub: the python stub only logs\n")
+        (self.main / "meiva_meta_harness/cli/python_install.py").write_text(
+            "# stub: the python stub only logs\n"
+        )
         (self.main / "ui/web").mkdir(parents=True)
         (self.main / "ui/web/pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n")
         (self.main / "uv.lock").write_text("version = 1\n")

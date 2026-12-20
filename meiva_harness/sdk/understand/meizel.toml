@@ -1,0 +1,11 @@
+exports = ["answer.py", "calls.py", "content.py", "routing.py", "wiring.py"]
+
+[purity]
+"calls.py" = "strict"
+"content.py" = "strict"
+"routing.py" = "strict"
+
+[uses]
+"answer.py" = ["calls.py", "content.py", "routing.py"]
+"calls.py" = ["routing.py"]
+"wiring.py" = ["answer.py", "routing.py"]

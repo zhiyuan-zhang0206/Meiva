@@ -4,7 +4,7 @@
 # tree, signal/target stop helpers (grace -> SIGKILL -> bounded wait/reap), per-kind fd-limit
 # application, and the host-death pipe watch. Protocol/SDK/pty/exec-domain drivers stay in their
 # adapters and consume the owner's table values; this module is not a process framework.
-# meiva:link base/host/env/docs/registry.md
+# meiva:link meiva_meta_harness/host/env/docs/registry.md
 
 from __future__ import annotations
 

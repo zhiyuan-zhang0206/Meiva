@@ -1,0 +1,46 @@
+from __future__ import annotations
+
+import sys
+from dataclasses import replace
+
+from base.api_contracts.harness.model.model_catalog import resolve_available_model
+from base.host.env.agent_slices import ModelOverrides
+from base.paths import meiva_home
+from meiva_harness.lm.attach.context_budget import resolve_context_budget
+from meiva_harness.lm.providers import registry
+
+
+def emit(text: object) -> None:
+    sys.stdout.write(f"{text}\n")
+
+
+def withdrawal() -> None:
+    assert not hasattr(registry, "_STATE")
+    catalog = registry.build_model_catalog(home=meiva_home())
+    assert resolve_available_model("deepseek-flash", models=catalog.models) == "deepseek-flash"
+    withdrawn = replace(
+        catalog.models["deepseek-flash"],
+        spawnable=False,
+        unavailable_fallback="deepseek-flash",
+    )
+    changed = replace(catalog, models={**catalog.models, "deepseek-retired-fixture": withdrawn})
+    assert (
+        resolve_available_model("deepseek-retired-fixture", models=changed.models)
+        == "deepseek-flash"
+    )
+    assert "deepseek-retired-fixture" not in catalog.models
+    emit("OK")
+
+
+def budget(model: str) -> None:
+    assert not hasattr(registry, "_STATE")
+    catalog = registry.build_model_catalog(home=meiva_home())
+    result = resolve_context_budget(model, catalog=catalog, overrides=ModelOverrides.from_pins({}))
+    emit(result.max_context_tokens)
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "withdrawal":
+        withdrawal()
+    else:
+        budget(sys.argv[2])

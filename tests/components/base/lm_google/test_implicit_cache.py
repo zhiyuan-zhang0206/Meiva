@@ -7,16 +7,16 @@ from langchain_core.exceptions import ModelError
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 
-from agent.graph.llm_stream.stream import stream_message
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.env.agent_slices import AgentSlices, ModelOverrides
 from base.host.env.tests.configuration import defaults
-from base.lm.catalog import ModelCatalog
-from base.lm.catalog.provider_keys import ProviderKeys
-from base.lm.factory import build_chat_model
-from base.lm.providers.google.tests.gemini_server import GeminiServer
-from base.lm.usage import log_usage_from_message
+from base.lm.provider_keys import ProviderKeys
 from base.log.tests.log_records import LogRecords
+from meiva_harness.agent.graph.llm_stream.stream import stream_message
+from meiva_harness.lm.catalog import ModelCatalog
+from meiva_harness.lm.factory import build_chat_model
+from meiva_harness.lm.providers.google.tests.gemini_server import GeminiServer
+from meiva_harness.lm.usage import log_usage_from_message
 
 
 def _gemini_flash(model_catalog: ModelCatalog, server: GeminiServer) -> ChatGoogleGenerativeAI:

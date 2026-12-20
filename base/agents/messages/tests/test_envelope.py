@@ -1,6 +1,6 @@
 # meiva:note
 # Checks both MMH message formats, source validation, and the body offset.
-# meiva:link agent/messages/docs/message-format.md
+# meiva:link meiva_harness/agent/messages/docs/message-format.md
 
 from __future__ import annotations
 
@@ -91,7 +91,7 @@ class TestSystemSource:
     def test_head_and_tail_pair(self) -> None:
         # meiva:note
         # `inbound_head` opens exactly what `inbound_tail` closes, for every system note.
-        # meiva:link agent/messages/docs/message-format.md
+        # meiva:link meiva_harness/agent/messages/docs/message-format.md
         head = inbound_head("system:upload", inputs=_ENVELOPE_INPUTS)
         assert head == f"<system_note>\nNotice from MMH (upload) {_TS}:\n\n"
         assert inbound_tail("system:upload") == "\n</system_note>"
@@ -102,7 +102,7 @@ class TestSystemSource:
         # meiva:note
         # The body starts at the header length and ends before the close tag, so a reader
         # renders the text alone.
-        # meiva:link agent/messages/docs/message-format.md
+        # meiva:link meiva_harness/agent/messages/docs/message-format.md
         wrapped = wrap_inbound(
             "Uploaded files on m:\n- a.png: /tmp/a.png", "system:upload", inputs=_ENVELOPE_INPUTS
         )
@@ -121,7 +121,7 @@ class TestSystemSource:
         # meiva:note
         # A standalone note round-trips through the one constructor and its reader; text
         # that never carried tags (stored history) comes back unchanged.
-        # meiva:link agent/messages/docs/message-format.md
+        # meiva:link meiva_harness/agent/messages/docs/message-format.md
         assert unwrap_system_note(wrap_system_note("line one\nline two")) == "line one\nline two"
         assert unwrap_system_note("[system] old note") == "[system] old note"
         assert wrap_system_note("x") == "<system_note>\nx\n</system_note>"
@@ -375,7 +375,7 @@ class TestWeekdayAlwaysShown:
 
     def test_no_timezone_suffix(self) -> None:
         """No `%Z` — the timezone is declared once, in the
-        standing context note (`meiva.input_composer.prompt.context_notes.timezone_note`),
+        standing context note (`meiva_harness.input_composer.prompt.context_notes.timezone_note`),
         not repeated on every stamp. `_TIMEZONE` is
         cluster-pinned, so the suffix was a constant, and an ambiguous one
         (`PDT` vs `PST` for one unchanged setting; `CST` for two zones)."""
@@ -411,7 +411,7 @@ def test_inbound_head_and_tail_bracket_the_content(source: str) -> None:
     # meiva:note
     # The head is exactly what precedes the content (its length is the recorded body offset)
     # and the tail exactly what follows it.
-    # meiva:link agent/messages/docs/message-format.md
+    # meiva:link meiva_harness/agent/messages/docs/message-format.md
     at = datetime(2026, 10, 4, 3, 0, 0, tzinfo=UTC)
     head = inbound_head(source, created_at=at, inputs=_ENVELOPE_INPUTS)
     tail = inbound_tail(source)

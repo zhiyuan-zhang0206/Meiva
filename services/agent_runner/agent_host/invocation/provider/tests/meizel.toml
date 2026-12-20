@@ -1,6 +1,0 @@
-[uses]
-"host_claude_cli.py" = ["claude_input.py"]
-"test_auth_failed_outcome.py" = []
-"test_claude_parallel_tool_record.py" = []
-"test_codex_record.py" = []
-"test_host_turn.py" = []

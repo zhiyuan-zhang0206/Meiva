@@ -11,7 +11,7 @@ from scripts.structure.tests.patch_repo import make_repo
 def evidence(root: Path, text: str) -> facts.Evidence:
     return facts.collect(
         ast.parse(text),
-        "cli/tests/test_probe.py",
+        "meiva_meta_harness/cli/tests/test_probe.py",
         placement.ModuleIndex(root),
         tops=placement.CODE_TOPS,
     )

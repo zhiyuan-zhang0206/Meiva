@@ -26,8 +26,8 @@ A line that genuinely needs a sync call in an async handler (a tiny, bounded
 read; a third-party callback contract) opts out with an inline
 `# async-blocking-ok: <reason>` comment.
 
-Scope: `gateway/` and `ops/` — the event-loop surfaces. Tests (any `tests/`
-directory, including a package's own `gateway/**/tests/` and `ops/**/tests/`),
+Scope: `gateway/` and `meiva_meta_harness/ops/` — the event-loop surfaces. Tests (any `tests/`
+directory, including a package's own `gateway/**/tests/` and `meiva_meta_harness/ops/**/tests/`),
 cli, base, agent and services are not scanned (they do not run the gateway loop).
 
 The repo-helper names must stay current: each one in `REPO_BLOCKING_HELPERS`

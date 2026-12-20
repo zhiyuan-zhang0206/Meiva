@@ -33,10 +33,10 @@ _SOURCES = {
     "base/__init__.py": "",
     "base/net/__init__.py": "",
     "base/net/retry.py": "def backoff():\n    return 1\n",
-    "agent/__init__.py": "",
+    "meiva_harness/agent/__init__.py": "",
     "agent/own/__init__.py": "",
     "agent/own/hosted.py": "def admit():\n    return 1\n",
-    "ops/__init__.py": "",
+    "meiva_meta_harness/ops/__init__.py": "",
     "ops/wake/__init__.py": "",
     "ops/wake/spawn.py": "def spawn():\n    return 1\n",
     "tests/components/base/test_x.py": "def test_x():\n    pass\n",
@@ -520,8 +520,8 @@ def test_root_proof_rejects_local_replacement_weak_and_unknown_evidence(
 def test_subject_lca_uses_relative_aliases_and_excludes_test_support(repo: pathlib.Path) -> None:
     from scripts.structure import placement_evidence
 
-    _write(repo, "agent/tests/helper.py", "")
-    source = "from .. import retry as subject\nfrom agent.tests import helper\nsubject.backoff()\n"
+    _write(repo, "meiva_harness/agent/tests/helper.py", "")
+    source = "from .. import retry as subject\nfrom meiva_harness.agent.tests import helper\nsubject.backoff()\n"
     result = placement_evidence.subject_lca(
         ast.parse(source), "base/net/tests/test_retry.py", placement.ModuleIndex(repo)
     )

@@ -1,0 +1,36 @@
+# meiva:note
+# In-memory system-note injection for the exec node.
+#
+# AGENTS.md / CLAUDE.md context notes are delivered inside the exec's own messages delta, not
+# through a side-channel file read by a later hook: meiva_code writes them to the base `messages`
+# channel via PluginStateHandle during the turn; the exec node pops them out of the plugin state
+# update (a dict **spread would otherwise let them clobber the exec ToolMessage) and merges them
+# into the same delta.
+#
+# The notes land AFTER the exec-result ToolMessage on purpose: the Anthropic-compat wire contract
+# requires an AIMessage's tool_use to be immediately followed by its tool_result, so a note
+# sandwiched between the AIMessage and the ToolMessage is rejected with a 400 (empirically verified
+# against the DeepSeek anthropic endpoint: "tool_use ids were found without tool_result
+# blocks immediately after") and would also trip the dangling-tool_use repair hook
+# (meiva_harness/agent/hooks/repair.py) into synthesizing a fake [interrupted] result every turn.
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from langchain_core.messages import AnyMessage, BaseMessage
+from langgraph.graph.message import add_messages
+
+
+# meiva:note
+# Merge the plugin's in-memory system notes into the exec's messages delta.
+# The exec node defers notes until all tool results commit, preserving
+# tool_use -> tool_result adjacency.
+# meiva:link meiva_harness/agent/graph/exec/docs/exec-notes.md
+def merge_exec_notes(
+    state_messages_update: list[AnyMessage],
+    plugin_messages: Sequence[BaseMessage] | None,
+) -> list[AnyMessage]:
+    if plugin_messages is not None:
+        state_messages_update = add_messages(state_messages_update, plugin_messages)  # pyright: ignore[reportArgumentType, reportAssignmentType]
+    return state_messages_update

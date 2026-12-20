@@ -13,6 +13,12 @@ import base.native_process.evidence  # noqa: F401  # pyright: ignore[reportUnuse
 loaded = [
     name
     for name in sys.modules
-    if name.startswith(("base.managed_writer", "base.runtime_publication", "cli.commands._update"))
+    if name.startswith(
+        (
+            "base.managed_writer",
+            "base.runtime_publication",
+            "meiva_meta_harness.cli.commands._update",
+        )
+    )
 ]
 assert not loaded, loaded

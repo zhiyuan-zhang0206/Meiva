@@ -1,0 +1,6 @@
+exports = ["fake_model.py", "spec_fixture.py", "test_forbidden_imports.py", "test_process.py", "test_protocol.py", "test_records.py", "test_stop.py"]
+
+[uses]
+"test_process.py" = ["fake_model.py", "host_death_parent.py", "spec_fixture.py"]
+"test_protocol.py" = ["spec_fixture.py"]
+"test_records.py" = ["spec_fixture.py"]

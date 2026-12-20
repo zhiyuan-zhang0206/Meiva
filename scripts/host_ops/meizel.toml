@@ -1,9 +1,7 @@
-exports = ["check_worktree_remove.py", "host_deploy", "onboarding", "release"]
+exports = ["check_worktree_remove.py", "onboarding", "release"]
 
 [uses]
-"tests" = ["guard_editable_venv.py", "host_deploy"]
-
-[external]
+"tests" = ["guard_editable_venv.py"]
 
 [roots]
 "check_worktree_remove.py" = { kinds = ["home", "pid", "argv"], why = "Entry point of the pre-removal guard: it names itself by its pid and process group for the process scan and resolves the home whose pty-sessions socket it asks; it also reads its command line (argv) in `main()` (the argument count and the worktree path), as the process entry" }

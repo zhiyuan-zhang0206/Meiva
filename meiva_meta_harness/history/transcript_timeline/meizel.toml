@@ -1,0 +1,13 @@
+exports = ["items.py", "project.py", "record"]
+
+[uses]
+"__init__.py" = ["identity.py"]
+"project.py" = ["identity.py", "items.py"]
+"record" = ["items.py", "project.py"]
+"tests" = ["items.py", "project.py", "record"]
+
+[purity]
+"__init__.py" = "strict"
+"identity.py" = "strict"
+"items.py" = "strict"
+"project.py" = "strict"

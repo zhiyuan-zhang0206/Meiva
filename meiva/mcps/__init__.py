@@ -2,7 +2,7 @@
 with the tool's named arguments."""
 
 # meiva:note
-# Package door. This `__init__` IS the agent-facing `meiva.mcps` namespace, its docstring above is what `meiva.help()` shows, so the package notes live in this comment. It is the facade: it reads the bound context and hands plain values to the `_`-private submodules behind it (see meiva/mcps/docs/structure.meiva.okf.md). `_tools` holds the proxies and the call funnel; `_clients` and `_remote` are the client of the per-machine MCP daemon socket; `_oauth` is the OAuth 2.1 client and token storage for remote (`url`) servers; `_daemon` is the shared per-machine daemon process (`python -m meiva.mcps._daemon`, ops roster session "mcp-daemon") with `_policy`, `_plan`, `_startup` and `_wire` as its strict decision modules and `_guards` as its socket and process effects; `_browser` and `_computer` are the daemon's in-process line clients for the browser-mcp and computer-mcp services. Every submodule is private on purpose: `meiva.mcps.<name>` resolves to an MCP server proxy, so a public submodule would shadow the server of the same name. For the same reason the server configuration (`meiva.mcps.config`, imported by cli/ and ops/) stays outside this package.
+# Package door. This `__init__` IS the agent-facing `meiva.mcps` namespace, its docstring above is what `meiva.help()` shows, so the package notes live in this comment. It is the facade: it reads the bound context and hands plain values to the `_`-private submodules behind it (see meiva/mcps/docs/structure.meiva.okf.md). `_tools` holds the proxies and the call funnel; `_clients` and `_remote` are the client of the per-machine MCP daemon socket; `_oauth` is the OAuth 2.1 client and token storage for remote (`url`) servers; `_daemon` is the shared per-machine daemon process (`python -m meiva_meta_harness.entrypoints.mcp_server`, ops roster session "mcp-daemon") with `_policy`, `_plan`, `_startup` and `_wire` as its strict decision modules and `_guards` as its socket and process effects; `_browser` and `_computer` are the daemon's in-process line clients for the browser-mcp and computer-mcp services. Every submodule is private on purpose: `meiva.mcps.<name>` resolves to an MCP server proxy, so a public submodule would shadow the server of the same name. For the same reason the server configuration (`meiva.mcps.config`, imported by meiva_meta_harness/cli/ and meiva_meta_harness/ops/) stays outside this package.
 # meiva:link meiva/mcps/docs/structure.md
 
 from __future__ import annotations
@@ -15,9 +15,6 @@ from collections.abc import Mapping
 from contextlib import suppress
 from pathlib import Path
 
-from base.agents.lifecycle import (
-    release_agent_chrome_pages as release_agent_chrome_pages,
-)
 from base.host.env.agent_env import (
     AGENT_ID_ENV,
     CHROME_MCP_SOCKET_ENV,
@@ -26,7 +23,7 @@ from base.host.env.agent_env import (
     host_sdk_socket_from,
 )
 from meiva.mcps import _tools
-from meiva.mcps._clients import McpClients
+from meiva.mcps.clients import McpClients
 from meiva.mcps.config import (
     MCPCallError as MCPCallError,
 )
@@ -46,6 +43,7 @@ from meiva.mcps.config import (
     load_mcp_config,
 )
 from meiva.sdk_surface import attachment_transport, process_context
+from meiva.support.lifecycle import release_agent_chrome_pages as release_agent_chrome_pages
 
 # The module whose `call_raw` every tool call funnels through, text form and `raw` form alike.
 # The SDK metering wrapper replaces that attribute (`meiva/sdk_surface/metering.py`), so it reaches
@@ -137,8 +135,8 @@ def _codeact_agent_id(environ: Mapping[str, str] | None = None) -> int | None:
 def _direct_desktop_source(
     name: str, sock: Path, *, environ: Mapping[str, str] | None = None
 ) -> _tools.ToolSource:
-    from meiva.mcps._browser import DirectBrowserClient
-    from meiva.mcps._computer import DirectComputerClient
+    from meiva.mcps.browser import DirectBrowserClient
+    from meiva.mcps.computer import DirectComputerClient
 
     env = os.environ if environ is None else environ
     timeout_s = 60.0

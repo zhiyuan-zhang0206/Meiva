@@ -17,12 +17,20 @@ def test_declarations_preserve_each_source_before_scopes_are_merged(tmp_path: Pa
         target.write_text(f'"tests.fixtures.shared" = ["{path}"]\n')
     assert declarations(tmp_path) == (
         Declaration(
-            "agent/path_scopes.toml", "tests.fixtures.shared", ("agent/tests/test_one.py",)
+            "agent/path_scopes.toml",
+            "tests.fixtures.shared",
+            ("meiva_harness/agent/tests/test_one.py",),
         ),
-        Declaration("base/path_scopes.toml", "tests.fixtures.shared", ("base/tests/test_two.py",)),
+        Declaration(
+            "base/path_scopes.toml",
+            "tests.fixtures.shared",
+            ("meiva_meta_harness/tests/base/test_two.py",),
+        ),
     )
     assert discover_scopes(tmp_path) == {
-        "tests.fixtures.shared": Scope(("agent/tests/test_one.py", "base/tests/test_two.py"))
+        "tests.fixtures.shared": Scope(
+            ("meiva_harness/agent/tests/test_one.py", "meiva_meta_harness/tests/base/test_two.py")
+        )
     }
 
 

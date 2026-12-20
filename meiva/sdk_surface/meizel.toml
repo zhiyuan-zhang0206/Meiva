@@ -16,7 +16,7 @@ exports = ["agent_identity.py", "attachment_transport.py", "batch.py", "discover
 "sdk_disable.py" = ["__init__.py", "installation.py", "pure"]
 "settings.py" = ["installation.py", "process_context.py", "sdk_disable.py"]
 "skill_sources.py" = ["__init__.py", "installation.py", "pure"]
-"tests" = ["__init__.py", "batch.py", "installation.py", "process_context.py", "pure", "validation.py"]
+"tests" = ["__init__.py", "installation.py", "process_context.py"]
 "validation.py" = ["__init__.py"]
 "wraps.py" = ["__init__.py", "installation.py", "pure", "settings.py"]
 

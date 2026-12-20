@@ -7,6 +7,7 @@ import socket
 from collections.abc import Collection
 from ipaddress import IPv6Address, ip_address
 
+from base.api_contracts.machine_identity import MachineIdentityReader
 from base.cluster.listener_plan import (
     LOOPBACK_ALIASES,
     LSOF_CANDIDATE_PATHS,
@@ -18,7 +19,6 @@ from base.cluster.listener_plan import (
     reconcile_strict_listeners,
     resolve_lsof_argv,
 )
-from base.cluster.machine import MachineIdentityReader
 from base.host.env.lifecycle import child_environment, run_bounded
 from base.host.env.process_lifecycle import ProcessKind
 

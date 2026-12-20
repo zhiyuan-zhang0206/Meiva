@@ -1,0 +1,8 @@
+exports = ["snapshot.py"]
+
+[uses]
+"snapshot.py" = ["evidence.py"]
+
+[purity]
+"__init__.py" = "strict"
+"evidence.py" = "strict"

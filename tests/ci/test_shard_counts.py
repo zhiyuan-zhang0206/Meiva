@@ -50,8 +50,8 @@ def _case(file: str, name: str = "test_it", outcome: str = "") -> str:
         ("tests/test_top.py", "tests"),
         ("tests/components/agent/test_loop.py", "tests/components/agent"),
         ("tests/components/agent/sub/deeper/test_x.py", "tests/components/agent"),
-        ("base/packages/tests/test_a.py", "base/packages/tests"),
-        ("base/packages/tests/area/test_b.py", "base/packages/tests"),
+        ("meiva/support/packages/tests/test_a.py", "meiva/support/packages/tests"),
+        ("meiva/support/packages/tests/area/test_b.py", "meiva/support/packages/tests"),
         (
             "meiva_builtins/skills/integrations/gmail/scripts/tests/test_g.py",
             "meiva_builtins/skills/integrations/gmail/scripts/tests",
@@ -74,13 +74,13 @@ def test_junit_counts_tests_skips_and_failures_per_directory(tmp_path: Path) -> 
         _case("tests/components/agent/test_a.py", "test_1"),
         _case("tests/components/agent/test_a.py", "test_2[x]", "<skipped/>"),
         _case("tests/components/agent/test_b.py", "test_3", "<failure/>"),
-        _case("base/packages/tests/test_c.py", "test_4", "<error/>"),
+        _case("meiva/support/packages/tests/test_c.py", "test_4", "<error/>"),
     )
     assert shard_counts.count_junit(report) == {
         "tests": 4,
         "skipped": 1,
         "failed": 2,
-        "buckets": {"tests/components/agent": 3, "base/packages/tests": 1},
+        "buckets": {"tests/components/agent": 3, "meiva/support/packages/tests": 1},
     }
 
 
@@ -144,7 +144,7 @@ def test_the_shard_step_counts_the_last_attempt_and_writes_log_summary_and_json(
         tmp_path / "tmp/junit-backend-shard-3-a2.xml",
         _case("tests/components/agent/test_a.py", "test_1"),
         _case("tests/components/agent/test_a.py", "test_2"),
-        _case("base/packages/tests/test_c.py"),
+        _case("meiva/support/packages/tests/test_c.py"),
     )
     out = tmp_path / "tmp/shard-counts-3.json"
     argv = [
@@ -160,7 +160,7 @@ def test_the_shard_step_counts_the_last_attempt_and_writes_log_summary_and_json(
         "tests": 3,
         "skipped": 0,
         "failed": 0,
-        "buckets": {"tests/components/agent": 2, "base/packages/tests": 1},
+        "buckets": {"tests/components/agent": 2, "meiva/support/packages/tests": 1},
     }
     log = capsys.readouterr().out
     assert "shard 3: 3 tests executed" in log
@@ -255,13 +255,13 @@ def test_a_moved_test_shows_as_one_directory_down_and_another_up(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     counts = tmp_path / "counts"
-    _counts(counts, "1", {"tests/components/base": 88, "base/packages/tests": 12})
+    _counts(counts, "1", {"tests/components/base": 88, "meiva/support/packages/tests": 12})
     baseline = _baseline(tmp_path / "b.json", {"tests/components/base": 100})
     argv = ["total", "--dir", str(counts), "--expected", "1", "--baseline", str(baseline)]
     shard_counts.main(argv)
     log = capsys.readouterr().out
     assert "100 -> 100 (+0)" in log
-    assert "base/packages/tests" in log
+    assert "meiva/support/packages/tests" in log
     assert "+12" in log
     assert "-12" in log
 

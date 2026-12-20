@@ -2,7 +2,7 @@
 # The schedule slot a runner hands a script in `MEIVA_SCHEDULED_FOR`. The script's entry reads
 # the variable once and validates it here; a missing, non-ISO or naive value stops the script
 # before it can act on the wrong slot. The schedule row id and process identity belong to
-# `base.agents.context.identity`.
+# `meiva.support.context.identity`.
 # meiva:link schedules/README.md
 
 from __future__ import annotations

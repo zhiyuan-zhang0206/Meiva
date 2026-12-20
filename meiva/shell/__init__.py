@@ -6,7 +6,6 @@ __all_for_meiva__ = ["run", "run_background", "sessions"]
 import os
 from pathlib import Path
 
-from base.agents.incarnation.host_sdk import ShellNotifyPolicy
 from base.host.env.lifecycle import run_bounded
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import PROCESS_RECIPES, ProcessHomes, process_environment
@@ -15,6 +14,7 @@ from base.paths.home import user_home
 from meiva.files import agent_workspace
 from meiva.sdk_surface import agent_identity, attachment_transport, process_context
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
+from meiva.support.host_sdk import ShellNotifyPolicy
 
 from . import background
 from . import sessions as sessions

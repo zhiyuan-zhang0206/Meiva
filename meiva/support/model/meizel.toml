@@ -1,0 +1,8 @@
+exports = ["overlay_columns.py", "overlay_validation.py"]
+
+[purity]
+"overlay_columns.py" = "strict"
+"overlay_validation.py" = "strict"
+
+[uses]
+"overlay_columns.py" = ["overlay_validation.py"]

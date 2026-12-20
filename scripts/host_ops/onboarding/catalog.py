@@ -1,10 +1,10 @@
 # meiva:note
-# Re-export harness catalog and installer specifications from their owner in base.host.env.
-# meiva:link base/lm/harness/docs/harness.md
+# Re-export harness catalog and installer specifications from their owner in meiva_meta_harness.host.env.
+# meiva:link meiva_meta_harness/harness/docs/harness.md
 
 from __future__ import annotations
 
-from base.host.env.harness.catalog import (
+from meiva_meta_harness.host.env.harness.catalog import (
     CATALOG,
     CLI_NAMES,
     HarnessSpec,

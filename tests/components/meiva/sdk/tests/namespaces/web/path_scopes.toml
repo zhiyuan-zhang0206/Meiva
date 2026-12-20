@@ -1,0 +1,4 @@
+"tests.path_scoped.sdk_tests" = [
+    "test_web.py",
+    "test_web_search.py",
+]

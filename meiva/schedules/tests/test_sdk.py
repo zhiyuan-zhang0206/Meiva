@@ -11,14 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from base.agents.incarnation.host_capability_wire import (
-    CreateSchedule,
-    ManageSchedule,
-    ScheduleWritten,
-)
-from base.agents.incarnation.host_sdk import HostSDKRefusal, HostSDKRequest, HostSDKResult
-from base.agents.incarnation.tests.host_sdk_stub import host_sdk_stub
+from base.api_contracts.host_capability_wire import CreateSchedule, ManageSchedule, ScheduleWritten
 from meiva import schedules
+from meiva.support.host_sdk import HostSDKRefusal, HostSDKRequest, HostSDKResult
+from meiva.support.tests.host_sdk.host_sdk_stub import host_sdk_stub
 
 _CHILD = Path(__file__).with_name("child_schedule_calls.py")
 

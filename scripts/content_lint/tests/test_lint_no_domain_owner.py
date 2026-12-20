@@ -118,7 +118,7 @@ def test_banned_domain_owner_identifiers_are_reported(
     [
         ("ui/web/src/schedules.ts", "const x = row.{w}_agent_id;\n"),
         ("base/api_contracts/schedules.py", "{w}_plugin: str | None\n"),
-        ("services/agent_runner/agent_host/invocation/example.py", "x = {w}_agent_id\n"),
+        ("meiva_meta_harness/agent_host/invocation/example.py", "x = {w}_agent_id\n"),
     ],
 )
 def test_wire_and_ui_paths_ban_schedule_and_pg_owner_names(
@@ -135,7 +135,7 @@ def test_wire_and_ui_paths_ban_schedule_and_pg_owner_names(
         ("ui/web/src/fade.ts", "const painted = paintedByOwner;\n"),
         ("base/paths/perms.py", "mode_desc = 'owner-only'\nowner_uid = st.st_uid\n"),
         (
-            "base/cluster/authority/placement.py",
+            "meiva_meta_harness/cluster/authority/placement.py",
             'payload = {"owner": "mini"}\nplist = "io.meiva.host.ordinary.owner.plist"\n',
         ),
         (
@@ -185,7 +185,7 @@ def test_inline_opt_out_applies_only_to_its_own_line(
 ) -> None:
     bad_a = _tok("{w}_local")
     bad_b = _tok("{w}_runtime")
-    rel = "services/agent_runner/agent_host/invocation/host_runtime/host_db/tests/test_migration.py"
+    rel = "meiva_meta_harness/agent_host/invocation/host_runtime/host_db/tests/test_migration.py"
     _write(repo, rel, f"a = '{bad_a}'  # domain-owner-ok: legacy table\nb = '{bad_b}'\n")
     assert gate.main([rel], repo_root=repo) == 1
     assert capsys.readouterr().out == f"{rel}:2: {bad_b} | b = '{bad_b}'\n"
@@ -200,7 +200,7 @@ def test_preceding_opt_out_covers_following_python_statement_only(
     bad_a = _tok("{w}_turns")
     bad_b = _tok("{w}_inbox")
     bad_c = _tok("{w}_runtime")
-    rel = "services/agent_runner/agent_host/invocation/host_runtime/host_db/tests/test_migration.py"
+    rel = "meiva_meta_harness/agent_host/invocation/host_runtime/host_db/tests/test_migration.py"
     _write(
         repo,
         rel,
@@ -232,7 +232,7 @@ def test_markers_outside_the_migration_files_and_invalid_markers_fail_closed(
     assert gate.main(["ui/web/src/live.test.ts"], repo_root=repo) == 1
     _ = capsys.readouterr()
 
-    rel = "services/agent_runner/agent_host/invocation/host_runtime/host_db/tests/test_migration.py"
+    rel = "meiva_meta_harness/agent_host/invocation/host_runtime/host_db/tests/test_migration.py"
     # Empty reason must fail closed.
     _write(repo, rel, f"x = '{bad}'  # domain-owner-ok:\n")
     assert gate.main([rel], repo_root=repo) == 1

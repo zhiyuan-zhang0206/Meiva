@@ -1,0 +1,4 @@
+exports = ["schedules", "tests"]
+
+[purity]
+"__init__.py" = "strict"

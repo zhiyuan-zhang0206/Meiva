@@ -1,0 +1,4 @@
+"meiva_meta_harness.cli.database.tests.cli_tests" = [
+    "test_settings_failure.py",
+    "test_memory_init.py",
+]

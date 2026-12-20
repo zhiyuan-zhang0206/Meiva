@@ -1,19 +1,4 @@
-exports = ["atomic_io.py", "boundary", "converge", "credentials.py", "env", "exit_codes.py", "git", "host_bootstrap.py", "net", "permissions_helper", "private_storage.py", "proc.py", "remote_hosts", "resource", "runtime_interpreter.py", "system", "tests", "tool_pins.py"]
-
-[uses]
-"converge" = ["boundary", "system"]
-"credentials.py" = ["env"]
-"env" = ["boundary", "proc.py"]
-"git" = ["boundary", "env"]
-"net" = ["__init__.py", "boundary"]
-"permissions_helper" = ["boundary", "converge", "env", "net"]
-"private_storage.py" = ["atomic_io.py"]
-"remote_hosts" = ["boundary"]
-"resource" = ["env"]
-"runtime_interpreter.py" = ["env"]
-"system" = ["atomic_io.py", "env", "proc.py", "runtime_interpreter.py", "tool_pins.py"]
-"tests" = ["atomic_io.py", "credentials.py", "private_storage.py", "proc.py", "remote_hosts", "resource"]
-"tool_pins.py" = ["env"]
+exports = ["atomic_io.py", "boundary", "converge", "env", "exit_codes.py", "net", "private_storage.py", "proc.py", "remote_hosts", "resource", "runtime_interpreter.py", "system", "tool_pins.py"]
 
 [roots]
 "private_storage.py" = { kinds = ["pid"], why = "open_private_file checks ownership against the current effective user at the file-open boundary before chmod or truncation" }
@@ -21,6 +6,14 @@ exports = ["atomic_io.py", "boundary", "converge", "credentials.py", "env", "exi
 "runtime_interpreter.py" = { kinds = ["argv", "pid"], why = "loaded_runtime() and admit_loaded_source() inspect the running interpreter's own binary (sys.executable), environment prefix (sys.prefix) and launch flags (sys.flags) to verify that the imported modules belong to one canonical installation of the checkout; a caller handing those facts in would decide that verification by assertion instead of reading the running interpreter" }
 
 [purity]
-"host_bootstrap.py" = "strict"
-"__init__.py" = "strict"
 "exit_codes.py" = "strict"
+
+[uses]
+"converge" = ["boundary"]
+"env" = ["boundary", "proc.py"]
+"net" = ["boundary"]
+"private_storage.py" = ["atomic_io.py"]
+"remote_hosts" = ["boundary"]
+"runtime_interpreter.py" = ["env"]
+"system" = ["env", "proc.py", "runtime_interpreter.py", "tool_pins.py"]
+"tool_pins.py" = ["env"]

@@ -12,7 +12,6 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
-from base.agents.incarnation.host_sdk import HostSDKClient, HostSDKError, host_sdk_client
 from base.api_contracts.harness.jsonl import ModelFacts
 from base.api_contracts.inbox_delivery import InboxDelivery
 from base.host.boundary.json_values import is_object_dict
@@ -33,6 +32,7 @@ from meiva.sdk_surface.pure.media.attach.attach_request import (
     prepare_media,
     registers_in_turn,
 )
+from meiva.support.host_sdk import HostSDKClient, HostSDKError, host_sdk_client
 
 
 # meiva:note

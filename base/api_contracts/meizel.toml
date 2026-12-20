@@ -1,37 +1,49 @@
-exports = ["agent_contract.py", "agent_roster.py", "ask.py", "caller_identity.py", "harness", "idempotency.py", "inbox_delivery.py", "live_chat.py", "memory_search.py", "notification.py", "peer_capability.py", "runtime_event.py", "schedule_capability.py", "self_capability.py", "status.py", "usage.py", "user_delivery.py", "web"]
+exports = ["agent_contract.py", "agent_roster.py", "ask.py", "ask_user_port.py", "caller_identity.py", "context_breakdown.py", "embeddinggemma.py", "ended_with.py", "harness", "host_capability_wire.py", "idempotency.py", "identity.py", "inbox_delivery.py", "lifecycle_signals.py", "live_chat.py", "live_cursor.py", "live_timeline.py", "machine_identity.py", "memory_search.py", "open_question.py", "operation_ids.py", "peer_capability.py", "quote.py", "runtime_event.py", "runtime_locators.py", "schedule_capability.py", "self_capability.py", "status.py", "usage.py", "user_delivery.py", "web"]
+
+[uses]
+"agent_roster.py" = ["runtime_event.py"]
+"ask.py" = ["harness"]
+"harness" = ["agent_contract.py", "runtime_event.py"]
+"host_capability_wire.py" = ["memory_search.py", "runtime_event.py", "schedule_capability.py"]
+"live_chat.py" = ["agent_contract.py", "runtime_event.py"]
+"live_cursor.py" = ["runtime_event.py"]
+"live_timeline.py" = ["harness", "idempotency.py", "inbox_delivery.py", "live_chat.py", "live_cursor.py", "quote.py", "runtime_event.py"]
+"open_question.py" = ["harness"]
+"peer_capability.py" = ["agent_contract.py", "agent_roster.py", "caller_identity.py", "harness", "inbox_delivery.py", "runtime_event.py"]
+"quote.py" = ["runtime_event.py"]
+"runtime_locators.py" = ["runtime_event.py"]
+"schedule_capability.py" = ["caller_identity.py", "runtime_event.py"]
+"self_capability.py" = ["ask.py", "caller_identity.py", "harness", "inbox_delivery.py", "runtime_event.py", "user_delivery.py"]
+"status.py" = ["agent_contract.py", "runtime_event.py", "web"]
+"tests" = ["agent_contract.py", "ask.py", "harness", "idempotency.py", "inbox_delivery.py", "live_chat.py", "self_capability.py", "user_delivery.py"]
+"tests/test_ask.py" = ["ask.py"]
+"web" = ["ask.py", "inbox_delivery.py"]
 
 [purity]
 "." = "ratchet"
-"ask.py" = "strict"
-"agent_roster.py" = "strict"
 "__init__.py" = "strict"
+"agent_roster.py" = "strict"
+"ask.py" = "strict"
 "caller_identity.py" = "strict"
+"context_breakdown.py" = "strict"
+"embeddinggemma.py" = "strict"
+"host_capability_wire.py" = "strict"
 "idempotency.py" = "strict"
+"identity.py" = "strict"
 "inbox_delivery.py" = "strict"
+"lifecycle_signals.py" = "strict"
 "live_chat.py" = "strict"
+"live_cursor.py" = "strict"
+"machine_identity.py" = "strict"
 "memory_search.py" = "strict"
-"notification.py" = "strict"
+"open_question.py" = "strict"
 "peer_capability.py" = "strict"
 "runtime_event.py" = "strict"
+"runtime_locators.py" = "strict"
 "schedule_capability.py" = "strict"
 "self_capability.py" = "strict"
 "status.py" = "strict"
 "usage.py" = "strict"
-
-[uses]
-"ask.py" = ["harness"]
-"harness" = ["agent_contract.py", "runtime_event.py"]
-"status.py" = ["agent_contract.py", "runtime_event.py", "web"]
-"web" = ["ask.py", "inbox_delivery.py", "live_chat.py", "runtime_event.py", "user_delivery.py"]
-"tests" = ["agent_contract.py", "harness", "idempotency.py", "inbox_delivery.py", "live_chat.py", "self_capability.py", "user_delivery.py", "web"]
-"tests/test_ask.py" = ["ask.py"]
-"tests/test_notification.py" = ["notification.py"]
-"agent_roster.py" = ["runtime_event.py"]
-"live_chat.py" = ["agent_contract.py", "runtime_event.py"]
-"notification.py" = ["runtime_event.py"]
-"peer_capability.py" = ["agent_contract.py", "agent_roster.py", "caller_identity.py", "harness", "inbox_delivery.py", "runtime_event.py"]
-"schedule_capability.py" = ["caller_identity.py", "runtime_event.py"]
-"self_capability.py" = ["ask.py", "caller_identity.py", "harness", "inbox_delivery.py", "runtime_event.py", "user_delivery.py"]
 
 [debt.wide-exports]
 "meizel.toml#exports" = { count = 1, owner = "#6018", until = "waits for the contracts door to be split by topic (agent, op, memory): every child is a shared wire type other packages import by name, so shortening the exports list deletes public contracts instead of narrowing a dependency, and the split moves its consumers with it" }

@@ -120,7 +120,7 @@ def test_closure_follows_new_and_moved_definitions_without_name_collisions(tmp_p
         ),
         "gateway/schemas/__init__.py": "from gateway.schemas.probe import WireModel\n",
         "gateway/schemas/probe.py": "class WireModel: pass\n",
-        "services/derived/labeler/types.py": "class WireModel: pass\n",
+        "meiva_meta_harness/derived/labeler/types.py": "class WireModel: pass\n",
         "base/new_model.py": "class NewModel: pass\n",
     }
     for name, content in files.items():
@@ -614,21 +614,21 @@ def test_every_codegen_input_family_selects_freshness() -> None:
         "scripts/codegen/check-types-fresh.sh",
         "scripts/codegen/dump_openapi.py",
         "scripts/codegen/openapi_schema.py",
-        "base/api_contracts/web/schedules.py",
+        "meiva_meta_harness/browser_http/contracts/schedules.py",
         "base/api_contracts/agent_contract.py",
-        "base/api_contracts/web/config.py",
-        "base/agents/history/timeline.py",
-        "base/api_contracts/web/schedules.py",
-        "base/agents/observation/evidence.py",
+        "meiva_meta_harness/browser_http/contracts/config.py",
+        "meiva_harness/history/timeline.py",
+        "meiva_meta_harness/browser_http/contracts/schedules.py",
+        "meiva_harness/observation/evidence.py",
         "base/api_contracts/harness/timeline_item.py",
-        "ops/cluster_status/model.py",
-        "ops/cluster_status/__init__.py",
-        "base/agents/sdk/telemetry.py",
-        "base/agents/observation/snapshot.py",
+        "meiva_meta_harness/ops/cluster_status/model.py",
+        "meiva_meta_harness/ops/cluster_status/__init__.py",
+        "meiva/support/sdk/telemetry.py",
+        "meiva_harness/observation/snapshot.py",
         "base/host/resource/reading.py",
         "ui/web/src/lib/contracts/types-generated.ts",
         "ui/web/openapi.json",
-        "base/agents/messages/kwargs.py",
+        "meiva_harness/messages/kwargs.py",
         "base/agents/messages/reply_intent.py",
         "scripts/codegen/dump_frontend_constants.py",
         "ui/web/src/lib/contracts/constants-generated.ts",
@@ -657,7 +657,7 @@ def test_irrelevant_and_empty_diffs_skip_visibly() -> None:
     for paths in (
         (),
         (
-            "base/db/sqlite/schemas/agent.py",
+            "meiva_meta_harness/storage/schemas/agent.py",
             "docs/conventions/runbook.md",
             "ui/web/src/app/page.tsx",
         ),
@@ -689,7 +689,7 @@ def test_diff_and_shallow_history_failures_run_freshness() -> None:
 
 
 def test_selector_config_and_runtime_failures_run_freshness() -> None:
-    paths = ("base/api_contracts/web/schedules.py",)
+    paths = ("meiva_meta_harness/browser_http/contracts/schedules.py",)
     for output, log, _ in (
         select("pull_request", paths, read_error=PermissionError("config unreadable")),
         select("pull_request", paths, yaml_error=yaml.YAMLError("invalid YAML")),
@@ -705,7 +705,7 @@ def test_selector_config_and_runtime_failures_run_freshness() -> None:
 def test_missing_hook_defaults_to_run() -> None:
     output, log, _ = select(
         "pull_request",
-        ("base/api_contracts/web/schedules.py",),
+        ("meiva_meta_harness/browser_http/contracts/schedules.py",),
         yaml_config={"repos": []},
     )
     assert output == "run=true\n"
@@ -724,7 +724,7 @@ def test_failure_after_skip_output_is_written_still_runs_freshness() -> None:
 def test_selector_import_failure_defaults_to_run() -> None:
     output, log, _ = select(
         "pull_request",
-        ("base/api_contracts/web/schedules.py",),
+        ("meiva_meta_harness/browser_http/contracts/schedules.py",),
         yaml_missing=True,
     )
     assert output == "run=true\n"

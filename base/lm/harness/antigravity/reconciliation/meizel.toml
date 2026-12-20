@@ -1,11 +1,2 @@
-exports = ["opening.py"]
-
-[uses]
-"__init__.py" = []
-"opening.py" = []
-
 [purity]
 "." = "strict"
-"__init__.py" = "strict"
-
-"opening.py" = { mode = "off", why = "owns the cancellable transcript scan and ACP process opening until the session adopts the process" }

@@ -167,14 +167,14 @@ def memory_dir(*, home: Path) -> Path:
 
 def skills_dir(home: Path) -> Path:
     """User-added skills (`<home>/skills`). Built-in skills load from the code tree
-    (`base.packages.skills.builtin_skill_dirs`), never from here. Pure: a writer creates it."""
+    (`meiva.support.packages.skills.builtin_skill_dirs`), never from here. Pure: a writer creates it."""
     return home / "skills"
 
 
 # meiva:note
 # Staging root for the uploads a gateway received (`<home>/uploads`): internal state, one directory
 # per agent below it, never a user-visible folder. The delivered copy an agent reads lives in its
-# workspace (`base.agents.upload_delivery.paths.delivered_upload_dir`), not here.
+# workspace (`meiva_meta_harness.domain.upload_delivery.paths.delivered_upload_dir`), not here.
 def uploads_path(home: Path) -> Path:
     return home / "uploads"
 
@@ -234,14 +234,14 @@ def workspace_path(home: Path, agent_id: int) -> Path:
 # (`FileSessionRegistry`'s one JSON document per agent and harness). It outlives a process on
 # purpose: resurrect resumes the transcript by that id, so the pair has to survive
 # the restart that loses everything else. The writer creates the directory.
-# meiva:link base/lm/harness/docs/harness.md
+# meiva:link meiva_meta_harness/harness/docs/harness.md
 def harness_sessions_dir(*, home: Path) -> Path:
     return _root(home) / "harness" / "sessions"
 
 
 # meiva:note
 # Per-unit exec-subprocess scratch dir (`<home>/run/exec`) — request /
-# result envelopes for one execute_code run each (agent/execution/protocol.py),
+# result envelopes for one execute_code run each (meiva_harness/agent/execution/protocol.py),
 # pruned per agent subdir. Pure: the writer of an envelope creates it.
 def exec_run_dir(home: Path) -> Path:
     return run_dir(home) / "exec"
@@ -304,7 +304,7 @@ def mcp_daemon_shared_socket(home: Path) -> str:
     """Filesystem path of the per-machine shared MCP daemon socket — one
     socket under `<home>/run` (or `mcp_socket_fallback_dir()` when `<home>/run/mcp_daemon.sock`
     exceeds `MCP_SUN_PATH_MAX`) serving every agent on the machine (the daemon
-    isolates sessions per client connection; see meiva/mcps/_daemon.py). The
+    isolates sessions per client connection; see meiva_meta_harness/entrypoints/mcp_server.py). The
     single source of truth for the naming convention: the daemon binds here and
     the client (meiva.mcps) connects here. Lives in base/ so the agent kernel
     can import it without going through the agent-facing `meiva.mcps`, which

@@ -1,4 +1,4 @@
-from base.packages.mcp_config import (
+from meiva.support.packages.mcp_config import (
     MCPCallError,
     MCPConnectError,
     MCPError,

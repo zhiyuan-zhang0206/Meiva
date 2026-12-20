@@ -4,7 +4,7 @@
 # constants. Effect helpers that execute these plans live in `base/host/env/lifecycle.py`.
 # Host death relies on launchd's unit process group; only a child that truly owns a session gets
 # a plain per-agent process record owned by the lifecycle (never a WriterFence row).
-# meiva:link base/host/env/docs/registry.md
+# meiva:link meiva_meta_harness/host/env/docs/registry.md
 
 from __future__ import annotations
 

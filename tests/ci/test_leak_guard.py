@@ -28,9 +28,9 @@ from pathlib import Path
 import pytest
 
 import meiva
-from base.agents.context import MeivaContext
-from base.agents.context.identity import AgentIdentity
 from meiva.sdk_surface import agent_identity
+from meiva.support.context import MeivaContext
+from meiva.support.context.identity import AgentIdentity
 from scripts.ci import shard_counts
 from scripts.ci.tests import leak_guard_suite
 

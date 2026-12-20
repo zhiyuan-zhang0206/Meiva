@@ -1,0 +1,7 @@
+exports = ["attached_chat.py", "attached_inbox.py", "attached_publications.py", "attached_status.py", "external_oauth.py", "record_free.py"]
+
+[uses]
+"attached_inbox.py" = ["attached_publications.py", "attached_status.py", "record_free.py"]
+
+[purity]
+"__init__.py" = "strict"

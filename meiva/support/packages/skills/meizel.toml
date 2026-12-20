@@ -1,0 +1,24 @@
+exports = ["index.py", "scan.py"]
+
+[uses]
+"__init__.py" = ["index_plan.py", "package_scan.py", "project_roots.py", "skill_tree.py"]
+"index.py" = ["index_plan.py"]
+"index_plan.py" = ["scan.py"]
+"package_scan.py" = ["package_scan_plan.py", "scan.py"]
+"package_scan_plan.py" = ["index_plan.py", "scan.py"]
+"project_roots.py" = ["project_root_plan.py"]
+"skill_tree.py" = ["index.py", "tree_builder.py"]
+"tests" = ["index.py", "index_plan.py", "package_scan.py", "package_scan_plan.py", "project_root_plan.py", "project_roots.py", "scan.py"]
+"tree_builder.py" = ["index_plan.py"]
+
+[purity]
+"__init__.py" = { mode = "off", why = "the package door: it re-exports the pure plans and the shells of the skill index, the package scan, the project skill roots and the skill tree mount, so a caller outside imports one name from one place" }
+"index.py" = { mode = "off", why = "the shell that scans the skill roots: it lists every folder under a root, stats and reads each SKILL.md and INDEX.md, keeps the process cache and re-stats the tree to tell whether a cached index is still fresh; what a SKILL.md yields, how a folder's stats and texts assemble into an entry and whether a stat still matches is decided in index_plan.py" }
+"index_plan.py" = "strict"
+"package_scan.py" = { mode = "off", why = "the shell of the install-time package scan: it walks a package tree, lstats each entry and reads each file within the size limit, and hands the bytes to scan.scan_file; which entries are package files and the order of the findings are decided in package_scan_plan.py, whether a file is read and what it yields in scan.py" }
+"package_scan_plan.py" = "strict"
+"project_root_plan.py" = "strict"
+"project_roots.py" = { mode = "off", why = "the shell that probes the filesystem for a git repository root and for the project skill folders that exist; the markers it probes, the directories it climbs and the skill folders it may list are derived in project_root_plan.py" }
+"scan.py" = "strict"
+"skill_tree.py" = { mode = "off", why = "the shell that scans skill roots and mounts what they hold: it takes each root's entries from the mtime-cached SkillIndex and hands them to SkillIndexBuilder; what is mounted, in which namespace and which collisions are refused is decided in tree_builder.py" }
+"tree_builder.py" = "strict"

@@ -11,10 +11,14 @@ from pathlib import Path
 
 import pytest
 
-from base.cluster.machine import MachineIdentityReader
-from base.daemon.schedules.inputs import ScheduleInputs
-from base.host.env.harness.catalog import CATALOG
-from base.host.env.harness.convergence import CommandResult, ConvergenceReport, HarnessUpdateOutcome
+from meiva_meta_harness.cluster.machine import MachineIdentityReader
+from meiva_meta_harness.daemon.schedules.inputs import ScheduleInputs
+from meiva_meta_harness.host.env.harness.catalog import CATALOG
+from meiva_meta_harness.host.env.harness.convergence import (
+    CommandResult,
+    ConvergenceReport,
+    HarnessUpdateOutcome,
+)
 from base.native_process.loaded_commit import LoadedCommit
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events

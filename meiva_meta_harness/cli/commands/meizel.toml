@@ -1,0 +1,9 @@
+exports = ["agents", "extensions", "firewall", "harness.py", "host_lifecycle.py", "host_render", "management", "observability", "permissions.py", "tests"]
+
+[uses]
+"firewall" = ["host_render"]
+"management" = ["agents"]
+"tests" = ["permissions.py"]
+
+[purity]
+"__init__.py" = "strict"

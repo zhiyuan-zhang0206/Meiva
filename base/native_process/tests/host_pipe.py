@@ -10,7 +10,7 @@ from contextlib import contextmanager
 # The read end to pass as the child's ``stdin``; the write end stays open for the block.
 #
 # An exec child kills its own process group when its stdin reaches end-of-file, so a
-# test that starts `agent.execution.child` outside `run_in_subprocess` holds this open
+# test that starts `meiva_harness.agent.execution.child` outside `run_in_subprocess` holds this open
 # until the child has exited, exactly as the host keeps its end until the reap.
 @contextmanager
 def live_host_control() -> Generator[int]:

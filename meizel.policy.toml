@@ -31,27 +31,27 @@ usage-ledger-reprice-owners = "names"
 usage-ledger-writer-owners = "names"
 
 [external]
-"agent/execution/child.py" = "executes the agent-authored code of one execute_code call"
-"agent/graph/tests/test_agent_traceback.py" = "executes agent-style code to check how its traceback is rendered"
-"meiva/tests/namespaces/sdk_surface/test_help_renderer.py" = "executes generated module source to render help for it"
+"meiva_harness/agent/execution/child.py" = "executes the agent-authored code of one execute_code call"
+"meiva_harness/agent/graph/tests/test_agent_traceback.py" = "executes agent-style code to check how its traceback is rendered"
+"tests/components/meiva/sdk/tests/namespaces/sdk_surface/test_help_renderer.py" = "executes generated module source to render help for it"
 "meiva_builtins/tests/test_watcher_wake_delivery.py" = "executes skill reference scripts up to a marker assignment"
-"base/agents/sdk/tests/test_sdk_telemetry.py" = "wraps builtins.__import__ so one import raises"
-"base/lm/factory.py" = "imports the module named by MEIVA_LLM_OVERRIDE"
-"cli/commands/harness.py" = "runs the Python file or stdin the user names, inside a harness attachment: the user-authored program is run content, not a dependency of this repository"
+"tests/components/meiva/sdk/test_sdk_telemetry.py" = "wraps builtins.__import__ so one import raises"
+"meiva_harness/lm/factory.py" = "imports the module named by MEIVA_LLM_OVERRIDE"
+"meiva_meta_harness/cli/commands/harness.py" = "runs the Python file or stdin the user names, inside a harness attachment: the user-authored program is run content, not a dependency of this repository"
 "scripts/rules/state/ambient_state/tests/test_task_owner.py" = "executes sample source the lint rule is exercised on"
 "scripts/rules/state/ambient_state/tests/test_thread_owner.py" = "executes sample source the lint rule is exercised on"
 "scripts/audit/module_moves.py" = "imports the old and new module names the user passes on the command line"
 "scripts/ci/tests/test_watch_pr.py" = "executes the watcher template the workflow embeds"
-"services/derived/embeddinggemma/engine.py" = "imports the LiteRT-LM runtime (litert_lm) by name at startup: it is installed outside the repository environment, in the interpreter or directory the host configures"
+"meiva_meta_harness/derived/embeddinggemma/engine.py" = "imports the LiteRT-LM runtime (litert_lm) by name at startup: it is installed outside the repository environment, in the interpreter or directory the host configures"
 "tests/ci/test_structure_codegen.py" = "executes the selector script embedded in the CI workflow"
 
 [dynamic-attrs]
-"agent/execution/child.py" = "_LazyStateSlot forwards every attribute read and write to the agent state object it builds on first use; the names are the plugin-declared state fields, which exist only once the plugins have loaded"
-"meiva/input_composer/prompt/live.py" = "walks the user-configured expand paths (meiva.<namespace>.<member>) and the namespaces plugins registered on the live SDK tree; both name sets come from configuration and plugin loading"
-"agent/state.py" = "plugin state handles read and write the graph-state channels named <plugin>__<field>; the fields come from each plugin's own declared state class, which exists only after the plugins load"
-"base/agents/context/clients.py" = "a lazy connection proxy that forwards every attribute to the connection it builds on first use; the names are whatever the driver exposes"
-"base/agents/context/external_attachment/state_schema.py" = "builds the meiva.state.<plugin> namespace from the fields each plugin declares; the plugins and their fields are known only at run time"
-"base/lm/factory.py" = "resolves the 'module:factory_name' reference in MEIVA_LLM_OVERRIDE; the attribute name is user input"
+"meiva_harness/agent/execution/child.py" = "_LazyStateSlot forwards every attribute read and write to the agent state object it builds on first use; the names are the plugin-declared state fields, which exist only once the plugins have loaded"
+"meiva_harness/input_composer/prompt/live.py" = "walks the user-configured expand paths (meiva.<namespace>.<member>) and the namespaces plugins registered on the live SDK tree; both name sets come from configuration and plugin loading"
+"meiva_harness/agent/state.py" = "plugin state handles read and write the graph-state channels named <plugin>__<field>; the fields come from each plugin's own declared state class, which exists only after the plugins load"
+"meiva/support/context/clients.py" = "a lazy connection proxy that forwards every attribute to the connection it builds on first use; the names are whatever the driver exposes"
+"meiva_harness/context/external_attachment/state_schema.py" = "builds the meiva.state.<plugin> namespace from the fields each plugin declares; the plugins and their fields are known only at run time"
+"meiva_harness/lm/factory.py" = "resolves the 'module:factory_name' reference in MEIVA_LLM_OVERRIDE; the attribute name is user input"
 "meiva/__init__.py" = "the meiva package hook serves the settings constants and the names plugins contribute; the plugin names are known only after the plugins load, and a missing name triggers that load"
 "meiva/mcps/__init__.py" = "meiva.mcps.<server> returns a proxy for a configured MCP server; the server names come from the user's MCP configuration"
 "meiva/mcps/_tools.py" = "ServerProxy exposes <server>.<tool> for the tools the MCP server itself lists; the tool names are the server's"
@@ -69,7 +69,7 @@ usage-ledger-writer-owners = "names"
 
 [loads]
 "scripts/ci/pull_requests/gate/merge_ready.py" = ["scripts/ci/pull_requests/gate"]
-"meiva_builtins/skills/coordination/meiva-dynamic-workflow/tests/test_minimal_dispatch.py" = ["meiva_builtins/skills"]
+"tests/integration/mmh_mh/test_minimal_dispatch.py" = ["meiva_builtins/skills"]
 "meiva_builtins/skills/tests/skill_script.py" = ["meiva_builtins/skills"]
 "meiva_builtins/tests/test_watcher_wake_delivery.py" = ["meiva_builtins/skills"]
 "schedules/tests/children/run_scripts.py" = ["schedules"]
@@ -109,8 +109,8 @@ usage-ledger-writer-owners = "names"
 # stale. What belongs here, and what is not followed:
 # https://github.com/zhiyuan-zhang0206/meizel/blob/main/meizel/docs/checker/ambient-readers.md. Changing the list is a rule change.
 [ambient-readers.environ]
-"base.host.env.registry.process_environment()" = "returns the live os.environ"
-"base.host.git.gitenv.git_env()" = { why = "copies the live os.environ when no mapping is passed", unless = "environ" }
+"meiva_meta_harness.host.env.registry.process_environment()" = "returns the live os.environ"
+"meiva_meta_harness.host.git.gitenv.git_env()" = { why = "copies the live os.environ when no mapping is passed", unless = "environ" }
 "meiva.boot.is_launched_process()" = "judges the launch facts from the live os.environ"
 "meiva.boot.process_disable_entries()" = "reads the SDK disable entries from the live os.environ"
 
@@ -239,14 +239,14 @@ skill-script-patterns = [
 # Files that ARE a sink facade: the module-level state in them is the facade's own write-only
 # machinery. The exemption covers state only; a thread or task a facade starts is still reported.
 [ambient-state.sink-facades]
-"agent/graph/node_log/_lifecycle.py" = "snapshot cursor and node-exit aggregate buffered for the log/event stream; written by node exits, read only by the flush that emits them"
+"meiva_harness/agent/graph/node_log/_lifecycle.py" = "snapshot cursor and node-exit aggregate buffered for the log/event stream; written by node exits, read only by the flush that emits them"
 "base/log/process.py" = "the concrete loguru startup and sink facade: its idempotency guard is read only by process logging initialization"
 "base/telemetry/emitter.py" = "the per-process facts bound once at the boot seam (the clock metered usage is stamped with, the agent an exec child runs for) and the best-effort failure counters read only by their reporter"
 
 # Repo functions that return a constant derived from literals only. A listed function that no
 # longer exists fails as stale.
 [ambient-state.pure-repo-callees]
-"base.packages.skills.scan._rx" = "compiles a regex from a literal pattern"
+"meiva.support.packages.skills.scan._rx" = "compiles a regex from a literal pattern"
 
 # Exact sites let through, `path::rule:name`: a memoized pure function or a namespace built once.
 # A site that stops being reported fails as stale.
@@ -265,43 +265,43 @@ family-modules = [
 ]
 
 [clock-lattice.independent-clocks]
-"base/lm/providers/anthropic/provider.py::_CLAUDE_EXTENDED_THINKING_DEFAULT_BUDGET" = "LLM thinking-token budget, not a wall-clock constant"
-"base/agents/observation/ended_with.py::BUDGET" = "the turn-end value 'budget', not a clock: the string a turn_end record carries when a budget rail (a truncated stream or an exhausted retry budget) ended the turn"
+"meiva_harness/lm/providers/anthropic/provider.py::_CLAUDE_EXTENDED_THINKING_DEFAULT_BUDGET" = "LLM thinking-token budget, not a wall-clock constant"
+"base/api_contracts/ended_with.py::BUDGET" = "the turn-end value 'budget', not a clock: the string a turn_end record carries when a budget rail (a truncated stream or an exhausted retry budget) ended the turn"
 "base/host/proc.py::_REAP_TIMEOUT_S" = "independent: single wait_procs bound when reaping a process tree, no lattice neighbour"
 "base/host/proc.py::_TERMINATE_GRACE_S" = "independent: TERM->KILL ladder wait in the terminate step, no lattice neighbour"
-"services/desktop/computer/config.py::computer_use_loop_stall_s" = "independent: the computer-use daemon's own run-loop watchdog window (floored by effective_stall_s), no lattice neighbour"
+"meiva_meta_harness/desktop/computer/config.py::computer_use_loop_stall_s" = "independent: the computer-use daemon's own run-loop watchdog window (floored by effective_stall_s), no lattice neighbour"
 "base/api_contracts/harness/model/model_catalog.py::claude_thinking_budget_tokens" = "token/character budget, not a time value"
-"base/native_process/exec_domain.py::KILL_GRACE_S" = "independent: SIGINT/SIGTERM -> SIGKILL grace ladder for the exec child, no lattice neighbour"
-"services/desktop/computer/config.py::_MIN_STALL_S" = "not a clock: a sanity floor on the loop-stall window (COMPUTER_USE_CONFIG.computer_use_loop_stall_s) — it only keeps a below-floor window from restart-looping a healthy daemon, no lattice neighbour"
+"meiva_harness/agent/execution/domain.py::KILL_GRACE_S" = "independent: SIGINT/SIGTERM -> SIGKILL grace ladder for the exec child, no lattice neighbour"
+"meiva_meta_harness/desktop/computer/config.py::_MIN_STALL_S" = "not a clock: a sanity floor on the loop-stall window (COMPUTER_USE_CONFIG.computer_use_loop_stall_s) — it only keeps a below-floor window from restart-looping a healthy daemon, no lattice neighbour"
 
 # single-owner (scripts.rules.owners.decisions): modules that bypass a decision's one owner, per decision.
 [single-owner]
 sqlite-connect-owners = ["base/db/sqlite/schema.py"]
 usage-ledger-insert-owners = ["base/db/usage_ledger.py"]
 usage-ledger-reprice-owners = []
-usage-ledger-writer-owners = ["base/lm/usage/__init__.py"]
+usage-ledger-writer-owners = ["meiva_harness/lm/usage/__init__.py"]
 
 # type-checking (meizel.language.type_checking): files allowed an `if TYPE_CHECKING:` block.
 [type-checking.files]
-"agent/graph/__init__.py" = "PEP 562 lazy re-export: the node set is a heavy import on paths (the exec child) that never use the names; TYPE_CHECKING restores the real signatures for static checkers without putting them back on the import path."
-"agent/process_boot.py" = "Exec-child start path: `agent/tests/execution/test_lazy_child_imports.py` probes that importing this module leaves the LM stack unloaded, while `boot_agent_scope` answers the caller's `AgentRuntime.llm` — the chat-model class is annotation-only here, and the model itself is built by `base.lm.factory` at that call site."
-"base/lm/providers/alibaba/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references; an earlier task)."
-"base/lm/providers/anthropic/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references; an earlier task)."
-"base/lm/providers/deepseek/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references; an earlier task)."
-"base/lm/providers/google/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references; an earlier task)."
-"base/lm/providers/moonshot/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references; an earlier task)."
-"base/lm/providers/openai/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references; an earlier task)."
-"base/lm/providers/xiaomi/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references; an earlier task)."
-"base/lm/providers/zhipu/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references; an earlier task)."
-"base/agents/context/__init__.py" = "The exec child builds an `MeivaContext` from its request envelope: the handle types (psycopg pool, chat model) are annotation-only fields it never holds, and importing them would put the whole DB / LM stack on its boot path."
-"base/agents/context/clients.py" = "The same exec-child boot path: a ClientSet builds psycopg / redis / httpx clients on first use only, so its client types are annotation-only."
-"base/agents/messages/kwargs.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."
-"base/lm/catalog/provider_contract.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references; an earlier task)."
-"base/lm/compat/stop.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."
-"base/lm/content.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."
-"base/lm/factory.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references; an earlier task)."
+"meiva_harness/agent/graph/__init__.py" = "PEP 562 lazy re-export: the node set is a heavy import on paths (the exec child) that never use the names; TYPE_CHECKING restores the real signatures for static checkers without putting them back on the import path."
+"meiva_harness/agent/process_boot.py" = "Exec-child start path: `meiva_harness/agent/tests/execution/test_lazy_child_imports.py` probes that importing this module leaves the LM stack unloaded, while `boot_agent_scope` answers the caller's `AgentRuntime.llm` — the chat-model class is annotation-only here, and the model itself is built by `meiva_harness.lm.factory` at that call site."
+"meiva_harness/lm/providers/alibaba/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
+"meiva_harness/lm/providers/anthropic/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
+"meiva_harness/lm/providers/deepseek/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
+"meiva_harness/lm/providers/google/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
+"meiva_harness/lm/providers/moonshot/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
+"meiva_harness/lm/providers/openai/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
+"meiva_harness/lm/providers/xiaomi/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
+"meiva_harness/lm/providers/zhipu/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
+"meiva/support/context/__init__.py" = "The exec child builds an `MeivaContext` from its request envelope: the handle types (psycopg pool, chat model) are annotation-only fields it never holds, and importing them would put the whole DB / LM stack on its boot path."
+"meiva/support/context/clients.py" = "The same exec-child boot path: a ClientSet builds psycopg / redis / httpx clients on first use only, so its client types are annotation-only."
+"meiva_harness/messages/kwargs.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."
+"meiva_harness/lm/catalog/provider_contract.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
+"meiva_harness/lm/compat/stop.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."
+"meiva_harness/lm/content.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."
+"meiva_harness/lm/factory.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
 "base/lm/pricing/__init__.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."
-"cli/main.py" = "Settings-free entry: importing cli.main must not import base.log or boot the host configuration (the cli/tests/bootstrap defer_logging probe); the producer-factory types of run_command are annotation-only here."
+"meiva_meta_harness/cli/main.py" = "Settings-free entry: importing meiva_meta_harness.cli.main must not import base.log or boot the host configuration (the meiva_meta_harness/cli/tests/bootstrap defer_logging probe); the producer-factory types of run_command are annotation-only here."
 
 # approved-patches (meizel.contracts.analysis): test-support files that patch on purpose, none of whose
 # patches is recorded. Only fixture infrastructure qualifies: a guard that keeps the suite off the host, the
@@ -315,7 +315,7 @@ usage-ledger-writer-owners = ["base/lm/usage/__init__.py"]
 
 [approved-patches.files]
 "tests/fixtures/guards.py" = "Guards that keep every test off the host: autouse ones refuse process exec, the helper converge and the native Postgres and Redis drivers and keep the suite outside the exec domain, and the port guard a home requests gives it its own ports; stub_everywhere and stub_boundaries take their targets as arguments, so no fixed list of targets exists to inject."
-"cli/tests/bootstrap/child_main_dispatch.py" = "Fresh-interpreter probes of the CLI entry's import and admission boundaries: each probe must see the import order of a new interpreter, and forbids network there by replacing socket.create_connection and socket.socket.connect."
+"meiva_meta_harness/cli/tests/bootstrap/child_main_dispatch.py" = "Fresh-interpreter probes of the CLI entry's import and admission boundaries: each probe must see the import order of a new interpreter, and forbids network there by replacing socket.create_connection and socket.socket.connect."
 
 [path-imports]
 scope = [

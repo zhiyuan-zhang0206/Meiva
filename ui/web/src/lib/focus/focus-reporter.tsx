@@ -1,6 +1,6 @@
 "use client";
 
-// meiva:link base/agents/inbox/attention/README.md
+// meiva:link meiva_meta_harness/domain/inbox/attention/README.md
 import { useEffect, useRef, useState } from "react";
 
 import { ATTENTION_HEARTBEAT_MS } from "../contracts/constants-generated";
