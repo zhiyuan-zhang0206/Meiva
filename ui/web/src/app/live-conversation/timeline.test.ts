@@ -541,3 +541,54 @@ it("renders a live batched turn with work_items only on the primary entry", () =
     ["inbound_chat", "Live steer 2"],
   ]);
 });
+
+it("orders steered user messages by input_created_at when running_timing copies the root started_at", () => {
+  const rootStart = "2026-12-20T16:38:26Z";
+  const root: LiveTurn = {
+    ...inboxFields(323),
+    input_source: "user",
+    input: "Root request",
+    input_created_at: "2026-12-20T16:38:17Z",
+    started_at: rootStart,
+    status: "running",
+    reply: null,
+    work_items: [
+      { item_id: "w-before", kind: "agent_code", payload: "Work at 16:42", started_at: "2026-12-20T16:42:00Z", ended_at: "2026-12-20T16:42:04Z" },
+      { item_id: "pub-before", kind: "agent_chat", payload: "Output at 16:42", user_facing: true, created_at: "2026-12-20T16:42:05Z" },
+      { item_id: "w-after", kind: "agent_code", payload: "Work at 16:50", started_at: "2026-12-20T16:50:10Z" },
+    ],
+  };
+  const steerOne: LiveTurn = {
+    ...inboxFields(325),
+    foreground_inbox_id: 323,
+    input_source: "user",
+    input: "Steer 325",
+    input_created_at: "2026-12-20T16:49:01Z",
+    started_at: rootStart,
+    status: "running",
+    reply: null,
+  };
+  const steerTwo: LiveTurn = {
+    ...inboxFields(326),
+    foreground_inbox_id: 323,
+    input_source: "user",
+    input: "Steer 326",
+    input_created_at: "2026-12-20T16:49:49Z",
+    started_at: rootStart,
+    status: "running",
+    reply: null,
+  };
+  const items = currentTimelineItems(undefined, [root, steerOne, steerTwo], "Unavailable", agent);
+  expect(items.map(({ kind, payload }) => [kind, payload])).toEqual([
+    ["inbound_chat", "Root request"],
+    ["agent_code", "Work at 16:42"],
+    ["agent_chat", "Output at 16:42"],
+    ["inbound_chat", "Steer 325"],
+    ["inbound_chat", "Steer 326"],
+    ["agent_code", "Work at 16:50"],
+  ]);
+  const groups = groupTimelineSegments(items);
+  expect(groups.map(({ kind }) => kind)).toEqual(["single", "turn", "single", "single", "single", "turn"]);
+  expect(groups[1]).toMatchObject({ kind: "turn", hostActive: false });
+  expect(groups[5]).toMatchObject({ kind: "turn", hostActive: true });
+});

@@ -175,7 +175,11 @@ function itemTiming(items: readonly BackendTimelineItem[], hostTurn?: NonNullabl
   return { startedAtMs, endedAtMs };
 }
 
-function summarizeBlockTiming(items: readonly BackendTimelineItem[], prompt?: BackendTimelineItem): BlockTiming {
+function summarizeBlockTiming(
+  items: readonly BackendTimelineItem[],
+  prompt?: BackendTimelineItem,
+  closed = false,
+): BlockTiming {
   const turns = new Map<string, {
     hostTurn: NonNullable<BackendTimelineItem["hostWorkTurn"]>;
     steps: BackendTimelineItem[];
@@ -198,10 +202,14 @@ function summarizeBlockTiming(items: readonly BackendTimelineItem[], prompt?: Ba
     if (timing.endedAtMs !== null) endedAtMs = Math.max(endedAtMs ?? -Infinity, timing.endedAtMs);
     active ||= hostTurn.active;
   }
-  return { startedAtMs, endedAtMs: active ? null : endedAtMs };
+  return { startedAtMs, endedAtMs: !closed && active ? null : endedAtMs };
 }
 
-export function summarizeTurn(items: readonly BackendTimelineItem[], prompt?: BackendTimelineItem): TurnSummary {
+export function summarizeTurn(
+  items: readonly BackendTimelineItem[],
+  prompt?: BackendTimelineItem,
+  closed = false,
+): TurnSummary {
   let total = 0;
   let thinking = 0;
   let code = 0;
@@ -252,7 +260,7 @@ export function summarizeTurn(items: readonly BackendTimelineItem[], prompt?: Ba
   const sdkCalls = orderSdkCalls(
     [...sdkCounts.entries()].map(([method, count]) => ({ method, count })),
   );
-  const { startedAtMs, endedAtMs } = summarizeBlockTiming(items, prompt);
+  const { startedAtMs, endedAtMs } = summarizeBlockTiming(items, prompt, closed);
 
   return {
     total,

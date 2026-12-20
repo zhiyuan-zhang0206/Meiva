@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 
 import { createLiveChatClient, type LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
+import { currentTimelineItems } from "./timeline";
 import { draftTimelineItems, useLiveStream } from "./use-live-stream";
 
 const agent: LiveChatAgent = {
@@ -56,4 +57,47 @@ it("reads the snapshot on initial invalidation and discards drafts on disconnect
   expect(streams[1].signal.aborted).toBe(true);
   act(() => streams[1].emit({ kind: "draft", draft }));
   expect(result.current).toBeNull();
+});
+
+it("deduplicates draft work and blocks against prefixed committed work items", () => {
+  const committed = currentTimelineItems(undefined, [{
+    timeline_key: "inbox:323",
+    timeline_seq: "323",
+    inbox_id: 323,
+    inbox_id_decimal: "323",
+    input_source: "user",
+    input: "Start task",
+    reply: null,
+    status: "running",
+    started_at: "2026-12-20T16:38:26Z",
+    work_items: [
+      { item_id: "agent_code:aaa111", kind: "agent_code", payload: "Read file", started_at: "2026-12-20T16:40:00Z" },
+      { item_id: "agent_chat:bbb222", kind: "agent_chat", payload: "Progress update", user_facing: true, created_at: "2026-12-20T16:42:00Z" },
+    ],
+  }], "Unavailable", agent.agent);
+
+  const duplicateDraft = {
+    turn: "turn-323",
+    work: [{ id: "agent_code:aaa111", kind: "agent_code" as const, text: "Read file", started_at: "2026-12-20T16:40:00Z", ended_at: null }],
+    blocks: [{ id: "agent_chat:bbb222", text: "Progress update" }],
+  };
+  expect(draftTimelineItems(duplicateDraft, committed)).toEqual([]);
+
+  const mixedDraft = {
+    turn: "turn-323",
+    work: [
+      ...duplicateDraft.work,
+      { id: "agent_code:ccc333", kind: "agent_code" as const, text: "Run check", started_at: "2026-12-20T16:43:00Z", ended_at: null },
+    ],
+    blocks: [
+      ...duplicateDraft.blocks,
+      { id: "agent_chat:ddd444", text: "Streaming reply" },
+    ],
+  };
+  expect(draftTimelineItems(mixedDraft, committed).map(({ item_id, payload, user_facing }) => ({
+    item_id, payload, user_facing,
+  }))).toEqual([
+    { item_id: "agent_code:ccc333", payload: "Run check", user_facing: false },
+    { item_id: "host-live-draft:turn-323:agent_chat:ddd444", payload: "Streaming reply", user_facing: true },
+  ]);
 });

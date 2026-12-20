@@ -7,6 +7,8 @@ import { ApiError } from "@/lib/transport/api";
 import type { LiveChatClient, LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 
+import { rawLiveWorkItemId } from "./timeline-keys";
+
 type Draft = Extract<LiveChatFrame, { kind: "draft" }>["draft"];
 
 export function useLiveStream(
@@ -145,7 +147,12 @@ export function useLiveStream(
 
 export function draftTimelineItems(draft: Draft, committed: readonly BackendTimelineItem[]): BackendTimelineItem[] {
   if (draft === null) return [];
-  const present = new Set(committed.map((item) => item.item_id));
+  const present = new Set<string>();
+  for (const item of committed) {
+    present.add(item.item_id);
+    const rawId = rawLiveWorkItemId(item.item_id);
+    if (rawId !== null) present.add(rawId);
+  }
   return [
     ...draft.work.filter((item) => !present.has(item.id)).map((item) => ({ ...item, visible: false })),
     ...draft.blocks.filter((block) => !present.has(block.id)).map((block) => ({

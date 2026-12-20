@@ -2,7 +2,7 @@ import type { AgentUuid, BackendTimelineItem, HostQuote, PendingChatMessage } fr
 import { agentSource } from "@/lib/format/inbound-source";
 import type { LiveCliTurn, LiveInboxTurn, LiveTimelinePage, LiveTurn, LiveWorkItem, PriorChatMessage } from "@/lib/transport/host/live-wire";
 
-import { isCliTurn, isInboxTurn } from "./timeline-keys";
+import { isCliTurn, isInboxTurn, liveWorkItemId } from "./timeline-keys";
 
 /** The entries of the loaded pages, oldest first, each once; the newest page's copy wins. */
 export function liveEntries(pages: readonly LiveTimelinePage[]): LiveTurn[] {
@@ -97,8 +97,16 @@ function parseIsoMs(iso: string | null | undefined): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
+function entryTimeIso(entry: LiveInboxTurn): string | null | undefined {
+  // running_timing() sets started_at on steered members to the root turn start;
+  // prefer the steered message's own input_created_at to keep boundaries chronological.
+  return entry.foreground_inbox_id != null && entry.foreground_inbox_id !== entry.inbox_id
+    ? (entry.input_created_at ?? entry.started_at)
+    : (entry.started_at ?? entry.input_created_at);
+}
+
 function entryTimeMs(entry: LiveInboxTurn): number | null {
-  return parseIsoMs(entry.started_at ?? entry.input_created_at);
+  return parseIsoMs(entryTimeIso(entry));
 }
 
 function workTimeMs(item: LiveWorkItem): number | null {
@@ -154,7 +162,7 @@ function makeWorkItem(
     show_timestamp: item.show_timestamp ?? item.created_at !== undefined,
     user_facing: item.user_facing ?? undefined,
     runtimeQuoteEligible: !partial,
-    item_id: `${origin}:work:${item.item_id}`,
+    item_id: liveWorkItemId(origin, item.item_id),
     source: item.source ?? null,
     created_at: item.created_at ?? null,
     inbound_id: null,
@@ -400,15 +408,14 @@ function renderSteeredCohort(cohort: readonly LiveInboxTurn[], unavailable: stri
     if (!isLast) {
       const nextHuman = buckets[i + 1].humanEntry;
       const lastWork = bucket.workItems.at(-1)?.item;
-      const bucketStart = bucket.humanEntry?.started_at ??
+      const bucketStart = (bucket.humanEntry ? entryTimeIso(bucket.humanEntry) : null) ??
         firstWork?.started_at ??
         firstWork?.created_at ??
         cohortStartedAt;
       const bucketEnd = lastWork?.ended_at ??
         lastWork?.started_at ??
         lastWork?.created_at ??
-        nextHuman?.started_at ??
-        nextHuman?.input_created_at ??
+        (nextHuman ? entryTimeIso(nextHuman) : null) ??
         null;
       const turnMeta: HostWorkTurnMeta | undefined = hasSecondary
         ? { id: liveOrigin(agent, anchor), active: false, startedAt: bucketStart, endedAt: bucketEnd }
@@ -426,7 +433,7 @@ function renderSteeredCohort(cohort: readonly LiveInboxTurn[], unavailable: stri
       }
     } else {
       const lastStart = emittedPriorWork
-        ? (bucket.humanEntry?.started_at ?? firstWork?.started_at ?? cohortStartedAt)
+        ? ((bucket.humanEntry ? entryTimeIso(bucket.humanEntry) : null) ?? firstWork?.started_at ?? cohortStartedAt)
         : cohortStartedAt;
       const turnMeta: HostWorkTurnMeta = {
         id: liveOrigin(agent, anchor),

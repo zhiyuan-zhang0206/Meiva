@@ -93,14 +93,16 @@ export function groupTimelineSegments(
     const markersOnly = visibleRun.length === 0 && run.length > 0;
     const details = run.map((member) => member.item);
     const hostTurns = [promptMember?.item, ...details].flatMap((item) => item?.hostWorkTurn ?? []);
-    const hostActive = hostTurns.length ? hostTurns.some((turn) => turn.active) : null;
+    const closedByAnswer = answer !== undefined && !answer.partial;
+    const rawHostActive = hostTurns.length ? hostTurns.some((turn) => turn.active) : null;
+    const hostActive = rawHostActive === null ? null : (!closedByAnswer && rawHostActive);
     const activeHost = answer === undefined && hostActive === true;
     const showPending = activeHost || (pending && (visibleRun.length > 0 || promptMember !== null));
     if (markersOnly || (!hasDetails && !showPending)) {
       run = [];
       return answer !== undefined ? (promptMember ?? undefined) : undefined;
     }
-    const measured = summarizeTurn(details, promptMember?.item);
+    const measured = summarizeTurn(details, promptMember?.item, closedByAnswer);
     const summary = hostActive === null ? workSegmentTiming(measured, pickupAt, closesAt) : measured;
     const members = hasDetails
       ? visibleRun.filter(({ item }) => !isWorkPlaceholder(item) || isLiveExecution(item) ||
