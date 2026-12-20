@@ -123,7 +123,8 @@ async def test_attached_inbox_releases_held_queue_with_a_steer_in_arrival_order(
     hub = EventHub(clock=lambda: now, mint_secret=lambda: "fixture-secret")
     inbox = AttachedInbox(writes, {AGENT}, hub, AttachedRunStatusReader(writes, provider))
     loop = asyncio.get_running_loop()
-    stream, hints = hub.subscribe_stream(f"{AGENT}:{_BINDING}", coalesce=True)
+    stream = f"{AGENT}:{_BINDING}"
+    hints = hub.subscribe_stream(stream)
     stop = asyncio.Event()
     watcher = asyncio.create_task(inbox.watch_records(stop))
     try:
@@ -140,8 +141,7 @@ async def test_attached_inbox_releases_held_queue_with_a_steer_in_arrival_order(
 
         steered = _accept(writes, "steer while running", InboxDelivery.STEER)
         inbox.hint(AGENT, loop)
-        hint = await asyncio.wait_for(hints.get(), 2)
-        assert hint.event_type == "inbox_hint"
+        assert await asyncio.wait_for(hints.get(), 2) is None
         pulled = await inbox.pull(scope, _CASCADE, after_id=0, limit=50)
         assert [(item["id"], item["delivery"]) for item in pulled] == [
             (queued, "queue"),
@@ -172,14 +172,14 @@ async def test_attached_inbox_holds_queue_after_a_steer_until_its_run_is_idle(
     hub = EventHub(clock=lambda: now, mint_secret=lambda: "fixture-secret")
     inbox = AttachedInbox(writes, {AGENT}, hub, AttachedRunStatusReader(writes, provider))
     loop = asyncio.get_running_loop()
-    stream, hints = hub.subscribe_stream(f"{AGENT}:{_BINDING}", coalesce=True)
+    stream = f"{AGENT}:{_BINDING}"
+    hints = hub.subscribe_stream(stream)
     stop = asyncio.Event()
     watcher = asyncio.create_task(inbox.watch_records(stop))
     try:
         steered = _accept(writes, "steer while running", InboxDelivery.STEER)
         inbox.hint(AGENT, loop)
-        hint = await asyncio.wait_for(hints.get(), 2)
-        assert hint.event_type == "inbox_hint"
+        assert await asyncio.wait_for(hints.get(), 2) is None
         scope = ClientScope(str(AGENT), _BINDING, _PAIRING)
         pulled = await inbox.pull(scope, _CASCADE, after_id=0, limit=50)
         assert [(item["id"], item["delivery"]) for item in pulled] == [(steered, "steer")]
@@ -198,8 +198,7 @@ async def test_attached_inbox_holds_queue_after_a_steer_until_its_run_is_idle(
 
         status["value"] = "idle"
         inbox.changed.set()
-        released = await asyncio.wait_for(hints.get(), 2)
-        assert released.event_type == "inbox_hint"
+        assert await asyncio.wait_for(hints.get(), 2) is None
         pulled = await inbox.pull(scope, _CASCADE, after_id=0, limit=50)
         assert [(item["id"], item["delivery"]) for item in pulled] == [(queued, "queue")]
         assert AGENT not in inbox.held

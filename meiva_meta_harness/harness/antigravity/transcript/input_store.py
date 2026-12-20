@@ -278,7 +278,7 @@ def resolve_inputs(
 
 
 def input_row_digest(row: Mapping[str, object]) -> str:
-    raw = {key: value for key, value in row.items() if key not in (ROW_KEY, "meiva_reasoning_ms")}
+    raw = {key: value for key, value in row.items() if key != ROW_KEY}
     return text_sha256(json.dumps(raw, sort_keys=True, separators=(",", ":")))
 
 

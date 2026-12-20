@@ -206,9 +206,6 @@ class RecordFile:
             raise RecordReadBudgetError("The target row exceeds the record reading budget")
         return None
 
-    def revision(self) -> int:
-        return 0
-
     def watch_signature(self) -> tuple[int, ...] | None:
         try:
             stat = self._path.stat()

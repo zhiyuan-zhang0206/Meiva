@@ -27,18 +27,11 @@ from base.api_contracts.host.self_capability import (
 )
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.browser_http.external_mcp.client_inbox import PAIRING_HEADER
+from meiva_meta_harness.browser_http.external_mcp.client_inbox import INBOX_HINT, PAIRING_HEADER
 
 
 class McpRpcError(RuntimeError):
     pass
-
-
-@dataclass(frozen=True, slots=True)
-class McpSseEvent:
-    id: int | None
-    event: str
-    data: dict[str, object]
 
 
 def _default_id_counter() -> Callable[[], int]:
@@ -63,65 +56,6 @@ def _decode_object(data: bytes | str, context: str) -> dict[str, object]:
     except (ValueError, RecursionError) as error:
         raise McpRpcError(f"{context}: malformed JSON") from error
     return _as_dict(decoded, context)
-
-
-def _parse_sse_data(
-    data_parts: Sequence[str], event_id: int | None, event_name: str
-) -> McpSseEvent | None:
-    if not data_parts:
-        return None
-    try:
-        parsed = object_of(json.loads, "\n".join(data_parts))
-    except json.JSONDecodeError:
-        return None
-    if not is_object_dict(parsed):
-        return None
-    return McpSseEvent(id=event_id, event=event_name, data=dict(parsed))
-
-
-def _parse_sse_frame(lines: Sequence[str]) -> McpSseEvent | None:
-    event_id: int | None = None
-    event_name = "message"
-    data_parts: list[str] = []
-    for raw in lines:
-        if not raw or raw.startswith(":"):
-            continue
-        field_name, sep, value = raw.partition(":")
-        val = value[1:] if sep and value.startswith(" ") else value
-        if field_name == "id" and val.isdigit():
-            event_id = int(val)
-        elif field_name == "event" and val:
-            event_name = val
-        elif field_name == "data":
-            data_parts.append(val)
-    return _parse_sse_data(data_parts, event_id, event_name)
-
-
-async def _read_sse_events(resp: httpx.Response, *, paired: bool) -> AsyncGenerator[McpSseEvent]:
-    frame: list[str] = []
-    async for line in resp.aiter_lines():
-        if line == "":
-            if frame:
-                parsed = _parse_sse_frame(frame)
-                if (
-                    parsed is None
-                    and paired
-                    and frame
-                    in (
-                        [": keepalive"],
-                        [": subscribed"],
-                    )
-                ):
-                    parsed = McpSseEvent(id=None, event="keepalive", data={})
-                frame.clear()
-                if parsed is not None:
-                    yield parsed
-        else:
-            frame.append(line)
-    if frame and not paired:
-        parsed = _parse_sse_frame(frame)
-        if parsed is not None:
-            yield parsed
 
 
 @dataclass(slots=True)
@@ -342,32 +276,28 @@ class McpStreamableClient:
             args["goal"] = goal
         return await self._typed_tool("set_steps", args, SetStepsQuery, StepsResult, as_self=True)
 
-    async def iter_sse_events(
-        self,
-        agent_uuid: str,
-        *,
-        last_event_id: int = 0,
-        once: bool = False,
-    ) -> AsyncGenerator[McpSseEvent]:
-        headers = self._headers(accept="text/event-stream")
-        if last_event_id > 0:
-            headers["Last-Event-ID"] = str(last_event_id)
-        params: dict[str, str] = {"agent_uuid": agent_uuid}
+    async def watch_inbox(self, agent_uuid: str) -> AsyncGenerator[None]:
+        params = {"agent_uuid": agent_uuid}
         if self.binding_id is not None:
             params["binding_id"] = self.binding_id
-        if once:
-            params["once"] = "1"
         async with self.http_client.stream(
             "GET",
             self.mcp_url,
             params=params,
-            headers=headers,
-            timeout=None if self.binding_id is None else 35.0,
+            headers=self._headers(accept="text/event-stream"),
+            timeout=35.0,
         ) as resp:
             if resp.status_code >= 400:
                 body = await resp.aread()
                 raise McpRpcError(
                     f"MCP SSE stream HTTP {resp.status_code}: {body.decode('utf-8', errors='replace')}"
                 )
-            async for event in _read_sse_events(resp, paired=self.binding_id is not None):
-                yield event
+            data: list[str] = []
+            async for line in resp.aiter_lines():
+                if line.startswith("data:"):
+                    data.append(line.removeprefix("data:").removeprefix(" "))
+                elif not line and data:
+                    payload = _decode_object("\n".join(data), "MCP Inbox hint")
+                    data.clear()
+                    if payload.get("event_type") == INBOX_HINT:
+                        yield None

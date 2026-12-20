@@ -6,12 +6,6 @@ from dataclasses import replace
 from pathlib import Path
 from typing import override
 
-from meiva_meta_harness.harness.antigravity.timing_store import (
-    TimingRecord,
-    load_timings,
-    measurement_for_row,
-    timing_path,
-)
 from meiva_meta_harness.harness.antigravity.transcript.input_store import (
     MAX_SCAN_BYTES,
     ROW_KEY,
@@ -47,34 +41,17 @@ class AntigravityRecordFile(RecordFile):
         super().__init__(path)
         self._scan_bytes = scan_bytes
         self._record = path
-        self._timings = timing_path(path)
         self._inputs = inputs_path(path)
         self._ledger_data: Ledger | None = None
         self._ledger_signature: tuple[int, ...] | None = None
         self._scan: dict[int, str] = {}
         self._scan_signature: tuple[int, ...] | None = None
-        self._loaded = False
-        self._signature: tuple[int, ...] | None = None
-        self._data: TimingRecord | None = None
-
-    def revision(self) -> int:
-        data = self._load()
-        if data is None or self._signature is None:
-            return 0
-        timing_mtime_ns, timing_ino, timing_size = self._signature[:3]
-        return hash((timing_mtime_ns, timing_ino, timing_size, len(data.entries))) or 1
 
     def watch_signature(self) -> tuple[int, ...] | None:
         base = super().watch_signature()
         if base is None:
             return None
-        try:
-            timing = self._timings.stat()
-        except OSError:
-            timing_part = (0, 0, 0)
-        else:
-            timing_part = (timing.st_ino, timing.st_size, timing.st_mtime_ns)
-        return (*base, *timing_part, *input_ledger_signature(self._inputs))
+        return (*base, *input_ledger_signature(self._inputs))
 
     def _ledger(self) -> Ledger:
         signature = input_ledger_signature(self._inputs)
@@ -131,25 +108,6 @@ class AntigravityRecordFile(RecordFile):
             self._scan = {offset: key for offset, key in matched.items() if offset not in claimed}
             self._scan_signature = signature
         return self._scan
-
-    def _load(self) -> TimingRecord | None:
-        try:
-            timing, raw = self._timings.stat(), self._record.stat()
-            signature = (
-                timing.st_mtime_ns,
-                timing.st_ino,
-                timing.st_size,
-                raw.st_mtime_ns,
-                raw.st_ino,
-                raw.st_size,
-            )
-        except OSError:
-            signature = None
-        if not self._loaded or signature != self._signature:
-            self._signature = signature
-            self._data = load_timings(self._record, allow_growth=True)
-            self._loaded = True
-        return self._data
 
     @contextmanager
     def quote_row(self, offset: int, *, inbound: bool) -> Generator[QuoteRow | None]:
@@ -246,16 +204,9 @@ class AntigravityRecordFile(RecordFile):
 
     def _enrich(self, block: Block, *, bound: Mapping[int, str] | None = None) -> Block:
         if bound is None:
-            data = self._load()
             bound = self._bindings(block, self._ledger())
-        else:
-            data = load_timings(self._record)
-        rows: list[FileRow] = []
-        for file in block.rows:
-            row = file.row
-            value = None if data is None else measurement_for_row(data, file.offset, row)
-            ms = value.ms if value is not None else None
-            enriched = self._with_input_key(row, bound.get(file.offset))
-            enriched["meiva_reasoning_ms"] = ms
-            rows.append(FileRow(file.offset, file.end, enriched))
-        return replace(block, rows=tuple(rows))
+        rows = tuple(
+            FileRow(file.offset, file.end, self._with_input_key(file.row, bound.get(file.offset)))
+            for file in block.rows
+        )
+        return replace(block, rows=rows)

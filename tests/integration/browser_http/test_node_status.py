@@ -12,6 +12,9 @@ from base.api_contracts.host.status import (
     SubscriptionWindow,
 )
 from base.host.private_storage import write_private_bytes
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity import (
+    prepare_host_balances,
+)
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     configure_node,
@@ -155,9 +158,7 @@ async def test_subscription_balances_follow_known_hosts_without_agent_history(
         expires_at=observed + timedelta(minutes=30),
         windows=(SubscriptionWindow(name="primary", remaining_percent=0),),
     )
-    write_private_bytes(
-        mini / "subscription-balances" / "codex-one.json", fixture.model_dump_json().encode()
-    )
+    assert prepare_host_balances(mini, "mini", darwin=False).persist_balance(fixture)
     wrong_host = fixture.model_copy(update={"provider": "antigravity", "account": "two"})
     write_private_bytes(
         air / "subscription-balances" / "antigravity-two.json",
@@ -212,10 +213,7 @@ async def test_cluster_usage_and_balances_follow_current_hosts(tmp_path: Path) -
             expires_at=now - timedelta(minutes=30),
             windows=(SubscriptionWindow(group="gemini", name="session", remaining_percent=62.5),),
         )
-        write_private_bytes(
-            mini / "subscription-balances" / "antigravity-antigravity.json",
-            synthetic.model_dump_json().encode(),
-        )
+        assert prepare_host_balances(mini, "mini", darwin=False).persist_balance(synthetic)
 
         async with serve_fixture(mini, "host.log", partial(start_host, mini, mc)):
             usage_reply = await get_when(

@@ -152,10 +152,6 @@ class UserAnswerQuestions(UserAgentTarget):
     answers: AnswerQuestions
 
 
-class UserReadTurn(UserAgentTarget):
-    inbox_id: InboxID
-
-
 class UserCancelTurn(StrictJSON):
     agent: UUID
     turn_id: LiveTurnID

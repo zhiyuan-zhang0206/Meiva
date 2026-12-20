@@ -6,7 +6,6 @@ import pytest
 from pydantic import ValidationError
 
 from base.api_contracts.agent_contract import Harness
-from base.clock.tests.fakes import system_clock
 from base.host.atomic_io import write_text_atomic
 from meiva.support.context import AgentIdentity, MeivaContext
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
@@ -108,7 +107,6 @@ def test_external_provider_permissions_follow_the_node_setting(
         parent_environ={"HOME": str(tmp_path)},
         user_home=tmp_path,
         meiva_home=tmp_path,
-        clock=system_clock().now,
     )
     assert options.harness_skip_permissions is node_opt_in
 

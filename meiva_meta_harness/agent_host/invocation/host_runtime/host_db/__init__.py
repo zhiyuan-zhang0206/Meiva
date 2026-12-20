@@ -5,7 +5,6 @@ from .usage_balances import (
     hour_utc_str,
     parse_utc_iso,
     read_subscription_balances,
-    seed_subscription_balances_from_dir,
     upsert_subscription_balance,
 )
 
@@ -18,7 +17,6 @@ __all__ = [
     "parse_utc_iso",
     "read_subscription_balances",
     "record_attention_focus",
-    "seed_subscription_balances_from_dir",
     "summarize_host_attention",
     "upsert_subscription_balance",
 ]

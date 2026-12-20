@@ -189,14 +189,11 @@ async def test_sse_requires_one_explicit_identity() -> None:
         assert gpt["isError"] is False
         gpt_uuid = str(OBJ.validate_python(gpt["structuredContent"])["uuid"])
 
-        missing_sse = await client.get("/mcp?once=1", headers=s1)
+        missing_sse = await client.get("/mcp", headers=s1)
         assert missing_sse.status_code == 400
-        bridge_headers = {**s1, "X-Meiva-Agent-UUID": fixture_agent_uuid(1)}
-        denied_sse = await client.get(f"/mcp?agent_uuid={gpt_uuid}&once=1", headers=bridge_headers)
+        bridge_headers = {**s1, "X-Meiva-Agent-UUID": agy_uuid}
+        denied_sse = await client.get(f"/mcp?agent_uuid={gpt_uuid}", headers=bridge_headers)
         assert denied_sse.status_code == 403
-        allowed_sse = await client.get(f"/mcp?agent_uuid={agy_uuid}&once=1", headers=bridge_headers)
-        assert allowed_sse.status_code == 200
-
         # Arbitrary non-inbox event subscriptions are rejected.
         bad_sub = await client.post(
             "/mcp",

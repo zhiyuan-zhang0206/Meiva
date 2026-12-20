@@ -90,7 +90,7 @@ class DeliveryService:
         draft_changed: Callable[[UUID], None] | None = None,
         timeline_changed: Callable[[UUID], None] | None = None,
         admit: Callable[[UUID], Awaitable[bool]] | None = None,
-        steering_allowed: Callable[[UUID], bool] | None = None,
+        steering_allowed: Callable[[UUID], Awaitable[bool]] | None = None,
         frozen: Callable[[UUID], bool] | None = None,
         block_new_claims: Callable[[], bool] | None = None,
         on_turn_finished: Callable[[], None] | None = None,
@@ -671,7 +671,7 @@ class DeliveryService:
         if (
             facts
             and state.flush
-            and (self._steering_allowed is None or self._steering_allowed(agent))
+            and (self._steering_allowed is None or await self._steering_allowed(agent))
         ):
             await self._send(agent, state, facts)
         return False

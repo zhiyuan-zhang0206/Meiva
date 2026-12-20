@@ -6,13 +6,11 @@ from pathlib import Path
 import pytest
 
 from base.api_contracts.host.status import SubscriptionBalance, SubscriptionWindow
-from base.host.private_storage import write_private_bytes
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import (
     ensure_host_db,
     host_db_connection,
     read_subscription_balances,
     record_attention_focus,
-    seed_subscription_balances_from_dir,
     summarize_host_attention,
     upsert_subscription_balance,
 )
@@ -20,7 +18,7 @@ from meiva_meta_harness.domain.inbox.attention.host_store import read_host_focus
 from meiva_meta_harness.domain.inbox.attention.model import FocusEvent
 
 
-def test_subscription_balance_seeding_is_local(tmp_path: Path) -> None:
+def test_subscription_balances_are_local(tmp_path: Path) -> None:
     host_db = ensure_host_db(tmp_path / "state")
     now = datetime(2026, 12, 15, 18, tzinfo=UTC)
     local = SubscriptionBalance(
@@ -32,17 +30,10 @@ def test_subscription_balance_seeding_is_local(tmp_path: Path) -> None:
         windows=(SubscriptionWindow(name="primary", remaining_percent=72.5),),
     )
     remote = local.model_copy(update={"node": "air"})
-    balances = tmp_path / "subscription-balances"
-    write_private_bytes(balances / "codex-local.json", local.model_dump_json().encode())
     with host_db_connection(host_db) as conn:
         with pytest.raises(ValueError, match="another Host"):
             _ = upsert_subscription_balance(conn, remote, local_host="mini")
-        assert (
-            seed_subscription_balances_from_dir(
-                conn, balances, local_node="mini", uid=balances.stat().st_uid, now=now
-            )
-            == 1
-        )
+        assert upsert_subscription_balance(conn, local, local_host="mini")
         assert read_subscription_balances(conn, source_host="mini") == (local,)
         assert read_subscription_balances(conn, source_host="air") == ()
 

@@ -2,7 +2,7 @@
 
 import asyncio
 import fcntl
-from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+from collections.abc import Awaitable, Callable, Generator
 from contextlib import aclosing, contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
@@ -64,17 +64,10 @@ class AttachedSender:
             if len(page) < _PAGE_SIZE:
                 return
 
-    async def _watch(self, agent: str) -> AsyncGenerator[None]:
-        async with aclosing(self.mcp.iter_sse_events(agent)) as events:
-            async for event in events:
-                if event.event == "keepalive" or event.data.get("event_type") == "inbox_hint":
-                    yield None
-
     async def _serve_inbox(self, agent: str) -> None:
         while True:
             try:
-                await self.sweep()
-                async with aclosing(self._watch(agent)) as hints:
+                async with aclosing(self.mcp.watch_inbox(agent)) as hints:
                     async for _ in hints:
                         await self.sweep()
             except (httpx.TransportError, TimeoutError):

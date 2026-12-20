@@ -130,10 +130,12 @@ def host_delivery(
             return True
         return await quota.admit(agent, active_harness)
 
-    def steering_allowed(agent: UUID) -> bool:
+    async def steering_allowed(agent: UUID) -> bool:
         quota = harness.quota
         active_harness = harness.active_harness(agent)
-        return quota is None or active_harness is None or quota.can_steer(agent, active_harness)
+        return (
+            quota is None or active_harness is None or await quota.can_steer(agent, active_harness)
+        )
 
     def opening_notes(turn: HarnessTurn) -> tuple[object, ...]:
         return tuple(compose_handoff(turn))

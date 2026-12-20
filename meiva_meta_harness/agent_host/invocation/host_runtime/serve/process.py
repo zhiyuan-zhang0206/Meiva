@@ -43,7 +43,6 @@ from ..capabilities.user.capability import UserAccess, UserLabels
 from ..capabilities.user.contracts import RUNTIME_CONFIGURE_PATH
 from ..config import AgentConfig, HostConfig
 from ..interactions.activity import (
-    HostBalanceHandles,
     HostUsageServices,
     prepare_host_balances,
     prepare_usage_services,
@@ -76,6 +75,7 @@ from ..peer.listener import PeerRoute, StreamPeerRoute
 from ..peer.live_chat import ConversationStreams
 from ..peer.peer_worker import PeerWorker, serve_peer_worker, start_peer_worker
 from ..peer.queue_workers import QueueWake, sweep_queues
+from ..peer.subscription_balances import LocalSubscriptionBalances
 from ..peer.user_activity import UserActivity
 from ..peer.user_relay import UserRelay, configure_user_peers
 from ..provider_settings import (
@@ -177,7 +177,7 @@ async def _provision_harnesses(
     writes: HostLocalWrites,
     runtime: RuntimeStore,
     resume_config: HostConfig,
-    balances: HostBalanceHandles,
+    balances: LocalSubscriptionBalances,
     home: Path,
 ) -> tuple[
     ProvisionedHost, dict[UUID, HostHarnessConfig], Callable[[AgentConfig], HostHarnessConfig]
@@ -196,8 +196,7 @@ async def _provision_harnesses(
         parent_environ=process.parent_environ,
         user_home=process.user_home,
         meiva_home=process.homes.meiva_home,
-        clock=process.clock.now,
-        on_persist_balance=balances.persist_balance,
+        balances=balances,
         prepare_home=skills.prepare,
         input_settings=InputSettings(
             config.meiva_harness_executable,
@@ -318,13 +317,22 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
     attached_inbox = AttachedInbox(writes, attached, mcp_hub, attached_status)
     runtime = RuntimeStore(writes, config)
     resume_config = await asyncio.to_thread(runtime.load)
-    balances = await asyncio.to_thread(
+    balance_db = await asyncio.to_thread(
         prepare_host_balances,
         home,
         config.node,
-        process.euid,
-        process.clock.now(),
         darwin=process.darwin,
+    )
+    balances = LocalSubscriptionBalances(
+        config.node,
+        config.subscription_balances,
+        process.clock.now,
+        balance_db.local_host_balances,
+        balance_db.persist_balance,
+        antigravity=None if config.antigravity is None else (config.antigravity, process.user_home),
+        codex=None if config.codex is None else (config.codex, process.user_home),
+        claude=config.claude,
+        environ=process.environ,
     )
     provisioned, harness_configs, make_settings = await _provision_harnesses(
         process,
@@ -376,7 +384,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             harness.prepare_meiva_harness = process.meiva_harness_fallbacks.prepare
         usage = await asyncio.to_thread(
             prepare_usage_services,
-            balances,
+            balance_db.host_db,
             config,
             home,
             writes,
@@ -422,6 +430,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             shells,
             lifecycle,
             usage,
+            balances,
             attached_inbox,
             attached_status,
         )
@@ -485,6 +494,7 @@ async def _run_live_services(
     shells: HostShells,
     lifecycle: LifecycleAccess,
     usage: HostUsageServices,
+    balances: LocalSubscriptionBalances,
     attached_inbox: AttachedInbox,
     attached_status: AttachedRunStatusReader,
 ) -> None:
@@ -525,17 +535,7 @@ async def _run_live_services(
             birth_service=birth_service,
             attached_status=attached_status,
         )
-        live_status = host_status(
-            config,
-            home,
-            process.euid,
-            process.clock.now,
-            None if peer is None else peer.status,
-            user_home=process.user_home,
-            environ=process.environ,
-            on_persist_balance=usage.balances.persist_balance,
-            local_host_balances=usage.balances.local_host_balances,
-        )
+        live_status = host_status(config, None if peer is None else peer.status, balances)
         harness.quota = await bind_quota_fallback(
             process,
             home,

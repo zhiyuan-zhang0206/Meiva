@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 from base.api_contracts.agent_contract import Harness, ProbedHarnessModel
-from base.api_contracts.host.status import SubscriptionAccount, SubscriptionBalance
+from base.api_contracts.host.status import SubscriptionAccount
 from base.host.env.agent_slices import AgentSlices, agent_default_reader
 from base.host.env.processes import ProcessHomes, probe_environment
 from base.paths import workspaces_path
@@ -74,8 +74,7 @@ def harness_config(
     parent_environ: Mapping[str, str],
     user_home: Path,
     meiva_home: Path,
-    clock: Callable[[], datetime],
-    on_persist_balance: Callable[[SubscriptionBalance], None] | None = None,
+    balances: LocalSubscriptionBalances | None = None,
     prepare_home: Callable[[Harness, Path], None] | None = None,
     input_settings: InputSettings | None = None,
 ) -> HostHarnessConfig:
@@ -96,9 +95,7 @@ def harness_config(
         reasoning_effort=entry.reasoning_effort,
         harness_skip_permissions=config.harness_skip_permissions,
         external_handoff=resolved_external_handoff(config, home, entry, user_home=user_home),
-        observe_claude_rate_limit=_claude_observer(
-            config, home, entry, clock, on_persist=on_persist_balance
-        ),
+        observe_claude_rate_limit=_claude_observer(config, entry, balances),
         meiva_home=meiva_home,
         input_settings=None if input_settings is None else input_settings.for_agent(entry),
         label=entry.birth_label(),
@@ -126,13 +123,10 @@ def resolved_external_handoff(
 
 def _claude_observer(
     config: HostConfig,
-    home: Path,
     entry: AgentConfig,
-    clock: Callable[[], datetime],
-    *,
-    on_persist: Callable[[SubscriptionBalance], None] | None = None,
+    balances: LocalSubscriptionBalances | None,
 ) -> ClaudeRateLimitObserver | None:
-    if entry.harness is not Harness.CLAUDE_CODE:
+    if balances is None or entry.harness is not Harness.CLAUDE_CODE:
         return None
     claude_accounts = [a for a in config.subscription_balances if a.provider == "claude"]
     source = config.claude_balance_source
@@ -146,15 +140,6 @@ def _claude_observer(
         account = SubscriptionAccount(provider="claude", account="claude")
     if account is None:
         return None
-    balances = LocalSubscriptionBalances(
-        home,
-        config.node,
-        home.stat().st_uid,
-        config.subscription_balances,
-        clock,
-        claude=config.claude,
-        on_persist=on_persist,
-    )
     return partial(balances.observe_claude, account)
 
 

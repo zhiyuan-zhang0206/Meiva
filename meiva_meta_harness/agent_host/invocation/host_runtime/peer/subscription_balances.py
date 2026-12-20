@@ -5,7 +5,6 @@ import contextlib
 import json
 import os
 import selectors
-import stat
 import subprocess
 import threading
 import time
@@ -13,6 +12,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from sqlite3 import Error as SQLiteError
 from typing import Literal
 
 from base.api_contracts.agent_contract import Harness
@@ -26,12 +26,10 @@ from base.host.boundary.untyped import object_of
 from base.host.env.lifecycle import run_bounded, spawn, stop
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, probe_environment
-from base.host.private_storage import write_private_bytes
 from base.log import logger
 from meiva_meta_harness.harness import RateLimitObserved
 from meiva_meta_harness.harness.antigravity import antigravity_usage_command
 
-_MAX_RECEIPT_BYTES = 4096
 _CLAUDE_FRESHNESS = timedelta(minutes=30)
 _AGY_FRESHNESS = timedelta(minutes=30)
 _CODEX_FRESHNESS = timedelta(minutes=30)
@@ -54,32 +52,33 @@ _AGY_WINDOWS: dict[str, tuple[Literal["session", "weekly"], int]] = {
 }
 
 
-class _ProbeCache:
+class _ProbeState:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.last_failure: datetime | None = None
         self.refreshing: bool = False
-        self.readings: dict[str, SubscriptionBalance] = {}
         self.wake = threading.Event()
 
 
 @dataclass(frozen=True, slots=True)
 class LocalSubscriptionBalances:
-    home: Path
     node: str
-    uid: int
     accounts: tuple[SubscriptionAccount, ...]
     clock: Callable[[], datetime]
+    read_stored: Callable[[], tuple[SubscriptionBalance, ...]]
+    persist: Callable[[SubscriptionBalance], bool]
     antigravity: tuple[Path, Path] | None = None
     codex: tuple[Path, Path] | None = None
     claude: Path | None = None
     environ: Mapping[str, str] = field(default_factory=dict[str, str])
-    on_persist: Callable[[SubscriptionBalance], None] | None = None
-    _agy_cache: _ProbeCache = field(
-        default_factory=_ProbeCache, init=False, repr=False, compare=False
+    _claude_lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False, repr=False, compare=False
     )
-    _codex_cache: _ProbeCache = field(
-        default_factory=_ProbeCache, init=False, repr=False, compare=False
+    _agy_probe: _ProbeState = field(
+        default_factory=_ProbeState, init=False, repr=False, compare=False
+    )
+    _codex_probe: _ProbeState = field(
+        default_factory=_ProbeState, init=False, repr=False, compare=False
     )
 
     def _synthetic_account(
@@ -96,27 +95,34 @@ class LocalSubscriptionBalances:
 
     def read(self) -> tuple[SubscriptionBalance, ...]:
         now = self.clock()
-        rows: list[SubscriptionBalance] = []
-        for account in self.accounts:
-            if account.provider == "antigravity" and self.antigravity is not None:
-                rows.append(self._read_antigravity(account, now))
-            elif account.provider == "codex" and self.codex is not None:
-                rows.append(self._read_codex(account, now))
-            else:
-                rows.append(self._read(account, now))
-        for provider in ("antigravity", "codex", "claude"):
-            synthetic_account = self._synthetic_account(provider)
-            if synthetic_account is None:
-                continue
-            if provider == "antigravity":
-                synthetic = self._read_antigravity(synthetic_account, now)
-            elif provider == "codex":
-                synthetic = self._read_codex(synthetic_account, now)
-            else:
-                synthetic = self._read(synthetic_account, now)
-            if synthetic.windows and synthetic.observed_at is not None:
-                rows.append(synthetic)
+        stored = self._observed(now)
+        rows = list(stored.values())
+        rows.extend(
+            SubscriptionBalance(node=self.node, provider=account.provider, account=account.account)
+            for account in self.accounts
+            if (account.provider, account.account) not in stored
+        )
+        for account in self._antigravity_targets():
+            if not _is_recent(self._reading(account, stored), now):
+                self._agy_probe.wake.set()
+        for account in self._codex_targets():
+            if not _is_recent(self._reading(account, stored), now):
+                self._codex_probe.wake.set()
         return tuple(rows)
+
+    def _observed(self, now: datetime) -> dict[tuple[str, str], SubscriptionBalance]:
+        return {
+            (row.provider, row.account): row
+            for row in self.read_stored()
+            if row.observed_at is not None and row.observed_at <= now
+        }
+
+    def _reading(
+        self, account: SubscriptionAccount, stored: Mapping[tuple[str, str], SubscriptionBalance]
+    ) -> SubscriptionBalance:
+        return stored.get((account.provider, account.account)) or SubscriptionBalance(
+            node=self.node, provider=account.provider, account=account.account
+        )
 
     def _antigravity_targets(self) -> list[SubscriptionAccount]:
         explicit = [account for account in self.accounts if account.provider == "antigravity"]
@@ -135,11 +141,12 @@ class LocalSubscriptionBalances:
     def refresh_antigravity_once(self) -> bool:
         if self.antigravity is None:
             return False
-        self._agy_cache.wake.clear()
+        self._agy_probe.wake.clear()
+        stored = self._observed(self.clock())
         updated = False
         for account in self._antigravity_targets():
             now = self.clock()
-            if _is_recent(self._cached_reading(self._agy_cache, account, now), now):
+            if _is_recent(self._reading(account, stored), now):
                 continue
             if self._probe_and_store_antigravity(account, now):
                 updated = True
@@ -148,11 +155,12 @@ class LocalSubscriptionBalances:
     def refresh_codex_once(self) -> bool:
         if self.codex is None:
             return False
-        self._codex_cache.wake.clear()
+        self._codex_probe.wake.clear()
+        stored = self._observed(self.clock())
         updated = False
         for account in self._codex_targets():
             now = self.clock()
-            if _is_recent(self._cached_reading(self._codex_cache, account, now), now):
+            if _is_recent(self._reading(account, stored), now):
                 continue
             if self._probe_and_store_codex(account, now):
                 updated = True
@@ -162,17 +170,18 @@ class LocalSubscriptionBalances:
         if self.antigravity is None and self.codex is None:
             return
         while not stop.is_set():
-            if self.antigravity is not None:
+            try:
                 _ = await asyncio.to_thread(self.refresh_antigravity_once)
-            if self.codex is not None:
                 _ = await asyncio.to_thread(self.refresh_codex_once)
+            except (OSError, SQLiteError) as error:
+                logger.warning("Unable to read subscription balances ({})", type(error).__name__)
             interval_s = self._next_refresh_delay_s(self.clock())
             if not await self._wait_refresh_interval(stop, interval_s):
                 return
 
     def _next_refresh_delay_s(self, now: datetime) -> float:
         delay = _AGY_REFRESH_AGE.total_seconds()
-        for cache in (self._agy_cache, self._codex_cache):
+        for cache in (self._agy_probe, self._codex_probe):
             with cache.lock:
                 failed = cache.last_failure
             if failed is not None and failed <= now:
@@ -183,7 +192,7 @@ class LocalSubscriptionBalances:
     async def _wait_refresh_interval(self, stop: asyncio.Event, interval_s: float) -> bool:
         deadline = asyncio.get_running_loop().time() + interval_s
         while not stop.is_set():
-            if self._agy_cache.wake.is_set() or self._codex_cache.wake.is_set():
+            if self._agy_probe.wake.is_set() or self._codex_probe.wake.is_set():
                 return True
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0:
@@ -194,58 +203,20 @@ class LocalSubscriptionBalances:
                 continue
         return False
 
-    def _cached_reading(
-        self, cache: _ProbeCache, account: SubscriptionAccount, now: datetime
-    ) -> SubscriptionBalance:
-        disk = self._read(account, now)
-        with cache.lock:
-            mem = cache.readings.get(account.account)
-        if mem is None or (mem.observed_at is not None and mem.observed_at > now):
-            return disk
-        if disk.observed_at is None or (
-            mem.observed_at is not None and mem.observed_at >= disk.observed_at
-        ):
-            return mem
-        return disk
-
-    def _read_antigravity(self, account: SubscriptionAccount, now: datetime) -> SubscriptionBalance:
-        cached = self._cached_reading(self._agy_cache, account, now)
-        if not _is_recent(cached, now):
-            self._agy_cache.wake.set()
-        return cached
-
-    def _read_codex(self, account: SubscriptionAccount, now: datetime) -> SubscriptionBalance:
-        cached = self._cached_reading(self._codex_cache, account, now)
-        if not _is_recent(cached, now):
-            self._codex_cache.wake.set()
-        return cached
-
-    def _persist_reading(self, reading: SubscriptionBalance, label: str) -> None:
-        path = self.home / "subscription-balances" / f"{reading.provider}-{reading.account}.json"
-        try:
-            write_private_bytes(path, reading.model_dump_json().encode())
-        except OSError:
-            logger.warning("Unable to persist an observed {} subscription window", label)
-        if self.on_persist is not None:
-            try:
-                self.on_persist(reading)
-            except Exception:
-                logger.warning("Unable to store {} subscription window in host_db", label)
-
     def _probe_and_store_antigravity(self, account: SubscriptionAccount, now: datetime) -> bool:
-        with self._agy_cache.lock:
-            if self._agy_cache.refreshing:
+        with self._agy_probe.lock:
+            if self._agy_probe.refreshing:
                 return False
-            failed = self._agy_cache.last_failure
+            failed = self._agy_probe.last_failure
             if failed is not None and failed <= now and now - failed < _AGY_FAILURE_COOLDOWN:
                 return False
-            self._agy_cache.refreshing = True
+            self._agy_probe.refreshing = True
         try:
             windows = self._probe_antigravity_cli(now)
             finished = self.clock()
             if not windows:
-                with self._agy_cache.lock:
-                    self._agy_cache.last_failure = finished
+                with self._agy_probe.lock:
+                    self._agy_probe.last_failure = finished
                 return False
             reading = SubscriptionBalance(
                 node=self.node,
@@ -255,29 +226,28 @@ class LocalSubscriptionBalances:
                 expires_at=finished + _AGY_FRESHNESS,
                 windows=windows,
             )
-            self._persist_reading(reading, "Antigravity")
-            with self._agy_cache.lock:
-                self._agy_cache.last_failure = None
-                self._agy_cache.readings[account.account] = reading
-            return True
+            persisted = self.persist(reading)
+            with self._agy_probe.lock:
+                self._agy_probe.last_failure = None if persisted else finished
+            return persisted
         finally:
-            with self._agy_cache.lock:
-                self._agy_cache.refreshing = False
+            with self._agy_probe.lock:
+                self._agy_probe.refreshing = False
 
     def _probe_and_store_codex(self, account: SubscriptionAccount, now: datetime) -> bool:
-        with self._codex_cache.lock:
-            if self._codex_cache.refreshing:
+        with self._codex_probe.lock:
+            if self._codex_probe.refreshing:
                 return False
-            failed = self._codex_cache.last_failure
+            failed = self._codex_probe.last_failure
             if failed is not None and failed <= now and now - failed < _AGY_FAILURE_COOLDOWN:
                 return False
-            self._codex_cache.refreshing = True
+            self._codex_probe.refreshing = True
         try:
             windows = self._probe_codex_rpc(now)
             finished = self.clock()
             if not windows:
-                with self._codex_cache.lock:
-                    self._codex_cache.last_failure = finished
+                with self._codex_probe.lock:
+                    self._codex_probe.last_failure = finished
                 return False
             reading = SubscriptionBalance(
                 node=self.node,
@@ -287,14 +257,13 @@ class LocalSubscriptionBalances:
                 expires_at=finished + _CODEX_FRESHNESS,
                 windows=windows,
             )
-            self._persist_reading(reading, "Codex")
-            with self._codex_cache.lock:
-                self._codex_cache.last_failure = None
-                self._codex_cache.readings[account.account] = reading
-            return True
+            persisted = self.persist(reading)
+            with self._codex_probe.lock:
+                self._codex_probe.last_failure = None if persisted else finished
+            return persisted
         finally:
-            with self._codex_cache.lock:
-                self._codex_cache.refreshing = False
+            with self._codex_probe.lock:
+                self._codex_probe.refreshing = False
 
     def _probe_environment(self, harness: Harness, user_home: Path) -> dict[str, str]:
         return probe_environment(
@@ -364,9 +333,13 @@ class LocalSubscriptionBalances:
         if account not in self.accounts and account != synthetic:
             return
         try:
-            await asyncio.to_thread(self._write_claude, account, event, self.clock())
-        except (OSError, ValueError, OverflowError):
+            await asyncio.to_thread(self._observe_claude, account, event)
+        except (OSError, SQLiteError, ValueError, OverflowError):
             logger.warning("Unable to record an observed Claude subscription window")
+
+    def _observe_claude(self, account: SubscriptionAccount, event: RateLimitObserved) -> None:
+        with self._claude_lock:
+            self._write_claude(account, event, self.clock())
 
     def _write_claude(
         self, account: SubscriptionAccount, event: RateLimitObserved, now: datetime
@@ -374,7 +347,7 @@ class LocalSubscriptionBalances:
         window = _claude_window(event, now)
         if window is None:
             return
-        prior = self._read(account, now)
+        prior = self._reading(account, self._observed(now))
         other_windows = tuple(
             old
             for old in prior.windows
@@ -400,43 +373,7 @@ class LocalSubscriptionBalances:
             expires_at=expires_at,
             windows=windows,
         )
-        self._persist_reading(reading, "Claude")
-
-    def _read(self, account: SubscriptionAccount, now: datetime) -> SubscriptionBalance:
-        try:
-            return self._load(account, now)
-        except (OSError, ValueError):
-            return SubscriptionBalance(
-                node=self.node, provider=account.provider, account=account.account
-            )
-
-    def _load(self, account: SubscriptionAccount, now: datetime) -> SubscriptionBalance:
-        directory = self.home / "subscription-balances"
-        path = directory / f"{account.provider}-{account.account}.json"
-        parent = directory.lstat()
-        if parent.st_uid != self.uid or parent.st_mode != stat.S_IFDIR | 0o700:
-            raise ValueError("Subscription balances directory is not private")
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, "rb") as stream:
-            attrs = os.fstat(stream.fileno())
-            if (
-                attrs.st_uid != self.uid
-                or attrs.st_mode != stat.S_IFREG | 0o600
-                or attrs.st_nlink != 1
-            ):
-                raise ValueError("Subscription balance receipt is not private")
-            raw = stream.read(_MAX_RECEIPT_BYTES + 1)
-        if len(raw) > _MAX_RECEIPT_BYTES:
-            raise ValueError("Subscription balance receipt is too large")
-        result = SubscriptionBalance.model_validate_json(raw)
-        if (
-            (result.node, result.provider, result.account)
-            != (self.node, account.provider, account.account)
-            or result.observed_at is None
-            or result.observed_at > now
-        ):
-            raise ValueError("Subscription balance receipt is outside its configured scope")
-        return result
+        _ = self.persist(reading)
 
 
 def _read_rpc_json(

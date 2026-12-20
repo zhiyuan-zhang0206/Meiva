@@ -37,7 +37,6 @@ from ..host_db import (
     hour_utc_str,
     parse_utc_iso,
     read_subscription_balances,
-    seed_subscription_balances_from_dir,
     summarize_host_attention,
     upsert_subscription_balance,
 )
@@ -57,42 +56,18 @@ _TIMEOUT_S = 0.25
 _RETENTION = timedelta(days=30)
 
 
-def prepare_host_usage_db(
-    home: Path,
-    *,
-    local_node: str,
-    uid: int,
-    now: datetime,
-    darwin: bool,
-) -> Path:
-    host_db = ensure_host_db(home / "state", darwin=darwin)
-    try:
-        with host_db_connection(host_db, darwin=darwin, timeout_s=_TIMEOUT_S) as conn:
-            seeded = seed_subscription_balances_from_dir(
-                conn,
-                home / "subscription-balances",
-                local_node=local_node,
-                uid=uid,
-                now=now,
-            )
-            if seeded:
-                logger.info("Seeded {} subscription balances into host.db", seeded)
-    except (OSError, SQLiteError, WriteConnectionRejectedError) as error:
-        logger.warning("Host subscription balance seeding failed ({})", type(error).__name__)
-    return host_db
-
-
 def make_balance_persister(
     host_db: Path, *, local_node: str, darwin: bool
-) -> Callable[[SubscriptionBalance], None]:
-    def persist(balance: SubscriptionBalance) -> None:
+) -> Callable[[SubscriptionBalance], bool]:
+    def persist(balance: SubscriptionBalance) -> bool:
         try:
             with host_db_connection(host_db, darwin=darwin, timeout_s=_TIMEOUT_S) as conn:
-                _ = upsert_subscription_balance(conn, balance, local_host=local_node)
+                return upsert_subscription_balance(conn, balance, local_host=local_node)
         except (OSError, SQLiteError, WriteConnectionRejectedError, ValueError) as error:
             logger.warning(
                 "Failed to persist subscription balance to host.db ({})", type(error).__name__
             )
+            return False
 
     return persist
 
@@ -411,13 +386,12 @@ def build_usage_ledger(
 @dataclass(frozen=True, slots=True)
 class HostBalanceHandles:
     host_db: Path
-    persist_balance: Callable[[SubscriptionBalance], None]
+    persist_balance: Callable[[SubscriptionBalance], bool]
     local_host_balances: Callable[[], tuple[SubscriptionBalance, ...]]
 
 
 @dataclass(frozen=True, slots=True)
 class HostUsageServices:
-    balances: HostBalanceHandles
     activity: LocalHostActivity
     usage_ledger: HostUsageLedgerService
     births: dict[UUID, ManagedBirthFacts]
@@ -438,10 +412,8 @@ class HostUsageServices:
         return self.usage_ledger.query_activity(agent, hours=hours, authorize=authorize)
 
 
-def prepare_host_balances(
-    home: Path, local_node: str, uid: int, now: datetime, *, darwin: bool
-) -> HostBalanceHandles:
-    host_db = prepare_host_usage_db(home, local_node=local_node, uid=uid, now=now, darwin=darwin)
+def prepare_host_balances(home: Path, local_node: str, *, darwin: bool) -> HostBalanceHandles:
+    host_db = ensure_host_db(home / "state", darwin=darwin)
     return HostBalanceHandles(
         host_db=host_db,
         persist_balance=make_balance_persister(host_db, local_node=local_node, darwin=darwin),
@@ -450,7 +422,7 @@ def prepare_host_balances(
 
 
 def prepare_usage_services(
-    balances: HostBalanceHandles,
+    host_db: Path,
     config: HostConfig,
     home: Path,
     writes: HostLocalWrites,
@@ -465,7 +437,7 @@ def prepare_usage_services(
     births = {e.agent: facts for e in config.agents if (facts := e.managed_birth) is not None}
     attention = HostAttentionService(
         home / "turn-activity.sqlite3",
-        balances.host_db,
+        host_db,
         config.node,
         darwin,
         now,
@@ -475,7 +447,6 @@ def prepare_usage_services(
     attention.initialize(now() - _RETENTION)
     usage_ledger = build_usage_ledger(writes, aliases, births, now)
     return HostUsageServices(
-        balances=balances,
         activity=LocalHostActivity(
             config.node, now, writes, list_agents, usage_ledger.prices, attention
         ),

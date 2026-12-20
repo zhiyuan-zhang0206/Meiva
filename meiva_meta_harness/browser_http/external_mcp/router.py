@@ -15,11 +15,12 @@ from base.host.boundary.untyped import object_of
 from meiva_meta_harness.browser_http.contracts.routes import MCP
 
 from .auth import McpAuthService
-from .client_inbox import PAIRING_HEADER, ClientInbox, ClientScope, client_stream_key
+from .client_inbox import INBOX_HINT, PAIRING_HEADER, ClientInbox, ClientScope, client_stream_key
 from .protocol import McpService
 from .webhooks import EventHub
 
 _SSE_KEEPALIVE_S: Final[float] = 15.0
+_HINT_FRAME = "data: " + json.dumps({"event_type": INBOX_HINT}) + "\n\n"
 
 
 def _session_headers(session_id: str | None) -> dict[str, str]:
@@ -39,9 +40,6 @@ def _sse_stream_response(
     session_id: str | None,
     current: Callable[[], Awaitable[bool]] | None = None,
 ) -> StreamingResponse:
-    once = request.query_params.get("once") in {"1", "true"}
-    last_id_hdr = request.headers.get("last-event-id")
-    after_id = int(last_id_hdr) if last_id_hdr and last_id_hdr.isdigit() else 0
     headers = {
         "Cache-Control": "no-cache",
         "X-Accel-Buffering": "no",
@@ -49,33 +47,24 @@ def _sse_stream_response(
     }
 
     async def event_generator() -> AsyncGenerator[str]:
-        key, queue = hub.subscribe_stream(resolved_uuid, coalesce=current is not None)
+        queue = hub.subscribe_stream(resolved_uuid)
         try:
-            if current is None:
-                for item in hub.poll_since(resolved_uuid, after_id=after_id):
-                    yield _format_sse(item.id, item.to_wire())
-            elif await current():
-                yield ": subscribed\n\n"
-            else:
+            if current is not None and not await current():
                 return
-            if once:
-                return
+            yield _HINT_FRAME
             while not await request.is_disconnected():
                 try:
-                    event = await asyncio.wait_for(queue.get(), timeout=_SSE_KEEPALIVE_S)
+                    await asyncio.wait_for(queue.get(), timeout=_SSE_KEEPALIVE_S)
                 except TimeoutError:
                     if current is not None and not await current():
                         return
                     yield ": keepalive\n\n"
                     continue
-                if current is not None:
-                    if not await current():
-                        return
-                    yield 'data: {"event_type":"inbox_hint"}\n\n'
-                else:
-                    yield _format_sse(event.id, event.to_wire())
+                if current is not None and not await current():
+                    return
+                yield _HINT_FRAME
         finally:
-            hub.unsubscribe_stream(key, queue)
+            hub.unsubscribe_stream(resolved_uuid, queue)
 
     return StreamingResponse(
         event_generator(),
@@ -151,7 +140,7 @@ def create_external_mcp_router(
                 "Access-Control-Allow-Origin": "*",
                 "Access-Control-Allow-Methods": "POST, GET, DELETE, OPTIONS",
                 "Access-Control-Allow-Headers": (
-                    "Authorization, Content-Type, Accept, Mcp-Session-Id, Last-Event-Id, "
+                    "Authorization, Content-Type, Accept, Mcp-Session-Id, "
                     f"X-Meiva-Agent-UUID, {PAIRING_HEADER}"
                 ),
                 "Access-Control-Expose-Headers": "Mcp-Session-Id",
@@ -240,8 +229,3 @@ def create_external_mcp_router(
         )
 
     return router
-
-
-def _format_sse(event_id: int, payload: dict[str, object]) -> str:
-    body = json.dumps(payload, separators=(",", ":"), sort_keys=True)
-    return f"id: {event_id}\nevent: message\ndata: {body}\n\n"

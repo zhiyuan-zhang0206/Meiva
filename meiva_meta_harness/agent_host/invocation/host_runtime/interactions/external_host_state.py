@@ -147,7 +147,7 @@ class HostScheduleSubscriptionMixin:
                 self.hub.queue_webhook_publish, event_type, agent_uuid, payload, targets
             )
         else:
-            _ = self.hub.record_event(event_type, agent_uuid, payload)
+            self.hub.nudge(agent_uuid)
 
 
 def configured_agent_maps(

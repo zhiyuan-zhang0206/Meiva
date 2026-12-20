@@ -3,7 +3,7 @@ import json
 import stat
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from shlex import quote
@@ -18,6 +18,13 @@ from base.api_contracts.host.status import (
     SubscriptionWindow,
 )
 from meiva_meta_harness.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
+from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
+    HostConfig,
+    read_config,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity import (
+    prepare_host_balances,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.peer.host_status import (
     HostStatusAck,
     HostStatusPeer,
@@ -27,12 +34,43 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.peer.host_status impo
 from meiva_meta_harness.agent_host.invocation.host_runtime.peer.subscription_balances import (
     LocalSubscriptionBalances,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings import (
+    harness_config,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.tests.birth_fixture import (
+    birth_fixture,
+)
 from meiva_meta_harness.agent_host.invocation.peer_pull import PeerRead
 from meiva_meta_harness.harness import RateLimitObserved
 from meiva_meta_harness.host.net.peer_exchange import PeerErrorReply
 
 
-async def test_claude_receipt_retains_original_observation_age_and_drops_spend(
+def _local_balances(
+    home: Path,
+    node: str,
+    accounts: tuple[SubscriptionAccount, ...],
+    clock: Callable[[], datetime],
+    *,
+    antigravity: tuple[Path, Path] | None = None,
+    codex: tuple[Path, Path] | None = None,
+    claude: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> LocalSubscriptionBalances:
+    database = prepare_host_balances(home, node, darwin=False)
+    return LocalSubscriptionBalances(
+        node,
+        accounts,
+        clock,
+        database.local_host_balances,
+        database.persist_balance,
+        antigravity=antigravity,
+        codex=codex,
+        claude=claude,
+        environ={} if environ is None else environ,
+    )
+
+
+async def test_claude_balance_retains_original_observation_age_and_drops_spend(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
@@ -40,13 +78,13 @@ async def test_claude_receipt_retains_original_observation_age_and_drops_spend(
     unexpected = SubscriptionAccount(provider="claude", account="different")
     now = datetime(2026, 12, 14, 3, tzinfo=UTC)
     first = now
-    store = LocalSubscriptionBalances(home, "mini", home.stat().st_uid, (account,), lambda: now)
+    store = _local_balances(home, "mini", (account,), lambda: now)
     [empty] = store.read()
     assert not empty.windows and empty.observed_at is None
     await store.observe_claude(unexpected, RateLimitObserved("allowed", 0.5, None, "seven_day"))
     await store.observe_claude(account, RateLimitObserved("allowed", 0.5, None, "overage"))
     await store.observe_claude(account, RateLimitObserved("allowed", 1.3, None, "five_hour"))
-    assert not (home / "subscription-balances").exists()
+    assert prepare_host_balances(home, "mini", darwin=False).local_host_balances() == ()
 
     reset = int((now + timedelta(hours=2)).timestamp())
     await store.observe_claude(account, RateLimitObserved("allowed_warning", 1, reset, "five_hour"))
@@ -87,10 +125,9 @@ async def test_antigravity_cli_probe_refreshes_and_replaces_expired_peer_placeho
     )
     fake_agy.chmod(stat.S_IRWXU)
     now = datetime(2026, 12, 14, 13, 55, tzinfo=UTC)
-    store = LocalSubscriptionBalances(
+    store = _local_balances(
         home,
         "main-mini",
-        home.stat().st_uid,
         (),
         lambda: now,
         antigravity=(fake_agy, agy_home),
@@ -166,10 +203,9 @@ async def test_local_read_is_non_blocking_while_antigravity_probe_runs(
     )
     fake_agy.chmod(stat.S_IRWXU)
     now = datetime(2026, 12, 14, 14, 0, tzinfo=UTC)
-    store = LocalSubscriptionBalances(
+    store = _local_balances(
         home,
         "main-mini",
-        home.stat().st_uid,
         (),
         lambda: now,
         antigravity=(fake_agy, agy_home),
@@ -195,7 +231,7 @@ async def test_local_read_is_non_blocking_while_antigravity_probe_runs(
     live = rows[0]
     assert live.provider == "antigravity"
     assert live.windows[0].remaining_percent == 88.0
-    assert (home / "subscription-balances" / "antigravity-antigravity.json").is_file()
+    assert not (home / "subscription-balances").exists()
 
 
 def test_antigravity_launcher_parser_accepts_the_balance_probe_argv(tmp_path: Path) -> None:
@@ -208,10 +244,9 @@ def test_antigravity_launcher_parser_accepts_the_balance_probe_argv(tmp_path: Pa
     _ = executable.write_text(f"#!{sys.executable}\n{fixture.read_text(encoding='utf-8')}")
     executable.chmod(stat.S_IRWXU)
     now = datetime(2026, 12, 14, 13, 55, tzinfo=UTC)
-    store = LocalSubscriptionBalances(
+    store = _local_balances(
         home,
         "main-mini",
-        home.stat().st_uid,
         (),
         lambda: now,
         antigravity=(executable, agy_home),
@@ -374,20 +409,14 @@ def test_expired_synthetic_antigravity_persists_and_beats_older_peer_reading(
             ),
         ),
     )
-    store = LocalSubscriptionBalances(
+    store = _local_balances(
         home,
         "main-mini",
-        home.stat().st_uid,
         (),
         lambda: now,
         antigravity=(agy_home / "agy", agy_home),
     )
-    from base.host.private_storage import write_private_bytes
-
-    write_private_bytes(
-        home / "subscription-balances" / "antigravity-antigravity.json",
-        synthetic.model_dump_json().encode(),
-    )
+    assert store.persist(synthetic)
     rows = store.read()
     assert len(rows) == 1
     assert rows[0].observed_at == synthetic.observed_at
@@ -418,7 +447,7 @@ def test_expired_synthetic_antigravity_persists_and_beats_older_peer_reading(
     ]
 
 
-def test_codex_background_probe_persists_to_disk_and_callback(tmp_path: Path) -> None:
+def test_codex_background_probe_persists_to_host_db(tmp_path: Path) -> None:
     home = tmp_path.resolve() / "home"
     home.mkdir(mode=0o700)
     user_home = tmp_path.resolve() / "user-home"
@@ -441,24 +470,20 @@ def test_codex_background_probe_persists_to_disk_and_callback(tmp_path: Path) ->
     )
     fake_codex.chmod(stat.S_IRWXU)
     now = datetime(2026, 12, 15, 18, 0, tzinfo=UTC)
-    persisted: list[SubscriptionBalance] = []
     account = SubscriptionAccount(provider="codex", account="codex-52")
-    store = LocalSubscriptionBalances(
+    store = _local_balances(
         home,
         "laptop-air",
-        home.stat().st_uid,
         (account,),
         lambda: now,
         codex=(fake_codex, user_home),
-        on_persist=persisted.append,
     )
     assert store.refresh_codex_once() is True
     [reading] = store.read()
     assert reading.account == "codex-52"
     assert reading.windows[0].remaining_percent == 78.0
-    assert len(persisted) == 1
-    assert persisted[0] == reading
-    assert (home / "subscription-balances" / "codex-codex-52.json").is_file()
+    restarted = _local_balances(home, "laptop-air", (account,), lambda: now)
+    assert restarted.read() == (reading,)
 
 
 def test_antigravity_probe_logs_warnings_and_passes_launchd_env(
@@ -488,10 +513,9 @@ def test_antigravity_probe_logs_warnings_and_passes_launchd_env(
     )
     fake_agy.chmod(stat.S_IRWXU)
     now = datetime(2026, 12, 16, 1, 0, tzinfo=UTC)
-    store = LocalSubscriptionBalances(
+    store = _local_balances(
         home,
         "main-mini",
-        home.stat().st_uid,
         (),
         lambda: now,
         antigravity=(fake_agy, agy_home),
@@ -526,12 +550,7 @@ def test_antigravity_probe_logs_warnings_and_passes_launchd_env(
             ),
         ),
     )
-    from base.host.private_storage import write_private_bytes
-
-    write_private_bytes(
-        home / "subscription-balances" / "antigravity-antigravity.json",
-        past_reset.model_dump_json().encode(),
-    )
+    assert store.persist(past_reset)
     _ = fake_agy.write_text(
         "#!/bin/sh\n"
         'printf \'{"status":"SUCCESS","num_turns":0,"command":{"name":"usage","data":{"groups":['
@@ -539,10 +558,9 @@ def test_antigravity_probe_logs_warnings_and_passes_launchd_env(
         "]}}}\n'\n",
         encoding="utf-8",
     )
-    store_after_cooldown = LocalSubscriptionBalances(
+    store_after_cooldown = _local_balances(
         home,
         "main-mini",
-        home.stat().st_uid,
         (),
         lambda: now,
         antigravity=(fake_agy, agy_home),
@@ -555,18 +573,6 @@ def test_antigravity_probe_logs_warnings_and_passes_launchd_env(
 async def test_synthetic_codex_and_claude_discovery_and_observer_without_managed_creds(
     tmp_path: Path,
 ) -> None:
-    from base.api_contracts.agent_contract import Harness
-    from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
-        HostConfig,
-        read_config,
-    )
-    from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings import (
-        harness_config,
-    )
-    from meiva_meta_harness.agent_host.invocation.host_runtime.tests.birth_fixture import (
-        birth_fixture,
-    )
-
     home = tmp_path.resolve() / "home"
     home.mkdir(mode=0o700)
     user_home = tmp_path.resolve() / "user-home"
@@ -592,10 +598,9 @@ async def test_synthetic_codex_and_claude_discovery_and_observer_without_managed
     fake_claude.chmod(stat.S_IRWXU)
 
     now = datetime(2026, 12, 16, 2, 0, tzinfo=UTC)
-    store = LocalSubscriptionBalances(
+    store = _local_balances(
         home,
         "main-mini",
-        home.stat().st_uid,
         (),
         lambda: now,
         codex=(fake_codex, user_home),
@@ -623,6 +628,9 @@ async def test_synthetic_codex_and_claude_discovery_and_observer_without_managed
             "claude_balance_source": None,
         }
     )
+    observer = _local_balances(
+        request.home, unpinned_node.node, (), lambda: now, claude=fake_claude
+    )
     harness_cfg = harness_config(
         unpinned_node,
         request.home,
@@ -631,17 +639,16 @@ async def test_synthetic_codex_and_claude_discovery_and_observer_without_managed
         parent_environ={"HOME": str(user_home)},
         user_home=user_home,
         meiva_home=user_home,
-        clock=lambda: now,
+        balances=observer,
     )
     assert harness_cfg.harness is Harness.CLAUDE_CODE
     assert harness_cfg.observe_claude_rate_limit is not None
     await harness_cfg.observe_claude_rate_limit(
         RateLimitObserved("allowed", 0.2, None, "seven_day")
     )
-    reader = LocalSubscriptionBalances(
+    reader = _local_balances(
         request.home,
         unpinned_node.node,
-        request.home.stat().st_uid,
         (),
         lambda: now,
         claude=fake_claude,

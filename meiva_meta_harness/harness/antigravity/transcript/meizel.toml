@@ -14,7 +14,7 @@ exports = ["file.py", "input_store.py", "snapshot.py", "window.py"]
 "ledger.py" = "strict"
 "paths.py" = "strict"
 "__init__.py" = "strict"
-"file.py" = { mode = "off", why = "bounded native record rows enriched from independently validated atomic timing facts" }
+"file.py" = { mode = "off", why = "bounded native record rows enriched with verified input identity" }
 "input_store.py" = { mode = "off", why = "the ledger of inputs sent to the CLI, appended under a lock before each prompt is written and read back to name the row of the record each one became; what a row shows is decided in window.py" }
 "parse.py" = "strict"
 "snapshot.py" = { mode = "off", why = "projection snapshots read transcript files and bind the persisted input ledger" }

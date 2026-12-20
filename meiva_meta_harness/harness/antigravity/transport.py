@@ -6,7 +6,6 @@ import re
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import replace
 from datetime import datetime, timedelta
-from pathlib import Path
 
 import httpx
 
@@ -33,10 +32,7 @@ from meiva_meta_harness.harness.antigravity.rpc import (
     read_descendant_snapshot,
     read_trajectory,
 )
-from meiva_meta_harness.harness.antigravity.timing_store import store_timings
 from meiva_meta_harness.harness.antigravity.trajectory import DescendantSnapshot, Trajectory
-from meiva_meta_harness.harness.antigravity.transcript import cli_record_root
-from meiva_meta_harness.harness.antigravity.transcript.window import session_file
 from meiva_meta_harness.harness.cancel import CancelReport, Sweep, observed_cancel
 from meiva_meta_harness.harness.delivery import HarnessInput, InputBlock, TextBlock
 from meiva_meta_harness.harness.process import ChildProbe, WaitClock, wait_gone
@@ -362,19 +358,6 @@ class AgyTransport:
         async with asyncio.timeout(self._config.prompt_write_seconds):
             await self.acp.flush()
 
-    def _timing_record(self, conversation_id: str | None = None) -> Path | None:
-        target = conversation_id or self.conversation_id
-        home = self._environ.get("HOME")
-        if not target or not home:
-            return None
-        return session_file(cli_record_root(Path(home)), target)
-
-    def has_timing_record(self, *, conversation_id: str | None = None) -> bool:
-        try:
-            return self._timing_record(conversation_id) is not None
-        except OSError:
-            return False
-
     def _http_client(self) -> httpx.AsyncClient:
         if self._closing:
             raise TransportClosedError("agy is not running")
@@ -387,17 +370,7 @@ class AgyTransport:
     # and child-step statuses while stdout is silent. An unexpected shape raises `AgyInterfaceError`.
     async def trajectory(self, *, conversation_id: str | None = None) -> Trajectory:
         server, target_conversation = await self._rpc_target(conversation_id)
-        trajectory = await read_trajectory(server, target_conversation, client=self._http_client())
-        try:
-            record = self._timing_record(target_conversation)
-            if record is not None:
-                await asyncio.to_thread(store_timings, record, trajectory)
-        except OSError:
-            logger.opt(exception=True).warning(
-                "native timing record could not be located; provider execution is unchanged",
-                event="harness_timing_record_unavailable",
-            )
-        return trajectory
+        return await read_trajectory(server, target_conversation, client=self._http_client())
 
     def _cached_descendant(self, target: str, max_age: float) -> DescendantSnapshot | None:
         if max_age <= 0.0 or self._descendant_cache is None:

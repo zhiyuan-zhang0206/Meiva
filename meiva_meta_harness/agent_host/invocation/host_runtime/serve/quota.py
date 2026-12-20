@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
@@ -56,7 +56,6 @@ from ..provider_settings import FallbackCatalogue
 from .host_process import HostProcess
 
 _USED_WARNING_THRESHOLD = 90
-_BALANCE_READ_INTERVAL = timedelta(seconds=5)
 _PROVIDER: Mapping[Harness, Literal["claude", "codex", "antigravity"]] = {
     Harness.CLAUDE_CODE: "claude",
     Harness.CODEX: "codex",
@@ -189,9 +188,7 @@ class AccountQuotas:
             if (account := subscription_account(harness, accounts, claude_account)) is not None
         }
         self.clock, self.read = clock, read
-        self._readings: dict[tuple[str, str], SubscriptionBalance] = {}
         self._faults: dict[SubscriptionAccount, QuotaFaultReceipt] = {}
-        self._read_at: datetime | None = None
         self._read_failed = False
         self._lock = asyncio.Lock()
 
@@ -200,29 +197,30 @@ class AccountQuotas:
         if account is None:
             return None
         async with self._lock:
-            now = self.clock()
-            if self._read_at is None or now - self._read_at >= _BALANCE_READ_INTERVAL:
-                self._read_at = now
-                await self._refresh_readings()
-            prior = self._faults.get(account)
-            state = account_quota(
-                account, self._readings.get((account.provider, account.account)), prior, now
+            readings = await self._read_balances()
+            reading = next(
+                (
+                    row
+                    for row in readings
+                    if (row.provider, row.account) == (account.provider, account.account)
+                ),
+                None,
             )
+            state = account_quota(account, reading, self._faults.get(account), self.clock())
             if state.exhausted is None:
                 _ = self._faults.pop(account, None)
             return state
 
-    async def _refresh_readings(self) -> None:
+    async def _read_balances(self) -> tuple[SubscriptionBalance, ...]:
         try:
             readings = await asyncio.to_thread(self.read)
         except (OSError, SQLiteError, ValueError):
             if not self._read_failed:
                 logger.warning("Could not read local subscription balances")
             self._read_failed = True
-            self._readings.clear()
-        else:
-            self._read_failed = False
-            self._readings = {(row.provider, row.account): row for row in readings}
+            return ()
+        self._read_failed = False
+        return readings
 
     async def fault(self, harness: Harness, error: HarnessQuotaExhaustedError) -> None:
         account = self.accounts.get(harness)
@@ -230,7 +228,6 @@ class AccountQuotas:
             return
         async with self._lock:
             now = self.clock()
-            self._read_at = None
             previous = self._faults.get(account)
             reset = (
                 error.resets_at if error.resets_at is not None and error.resets_at > now else None
@@ -239,20 +236,9 @@ class AccountQuotas:
                 reset = previous.resets_at if reset is None else max(reset, previous.resets_at)
             self._faults[account] = QuotaFaultReceipt(observed_at=now, resets_at=reset)
 
-    def blocked(self, harness: Harness) -> bool:
-        account = self.accounts.get(harness)
-        if account is None:
-            return False
-        now = self.clock()
-        return (
-            account_quota(
-                account,
-                self._readings.get((account.provider, account.account)),
-                self._faults.get(account),
-                now,
-            ).exhausted
-            is not None
-        )
+    async def blocked(self, harness: Harness) -> bool:
+        state = await self.state(harness)
+        return state is not None and state.exhausted is not None
 
 
 def warning_key(state: AccountQuota, window: SubscriptionWindow) -> str:
@@ -356,14 +342,14 @@ class QuotaFallback:
     async def record_fault(self, harness: Harness, error: HarnessQuotaExhaustedError) -> None:
         await self.accounts.fault(harness, error)
 
-    def can_retry(self, agent: UUID, harness: Harness) -> bool:
+    async def can_retry(self, agent: UUID, harness: Harness) -> bool:
         pin = self.pin(agent)
-        return pin is not None and bool(pin.quota_fallback) and self.accounts.blocked(harness)
+        return pin is not None and bool(pin.quota_fallback) and await self.accounts.blocked(harness)
 
-    def can_steer(self, agent: UUID, harness: Harness) -> bool:
+    async def can_steer(self, agent: UUID, harness: Harness) -> bool:
         if self.pending(agent) is not None:
             return False
-        return not self.can_retry(agent, harness)
+        return not await self.can_retry(agent, harness)
 
     async def _available(self, agent: UUID, entry: QuotaFallbackEntry) -> bool:
         state = await self.accounts.state(entry.harness)

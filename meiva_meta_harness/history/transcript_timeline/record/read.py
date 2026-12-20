@@ -13,7 +13,6 @@ from meiva_meta_harness.harness.session.transcript.entries import (
     AnyEntry,
     HumanInput,
     InputRow,
-    Reasoning,
 )
 from meiva_meta_harness.harness.session.transcript.record_file import (
     BLOCK_BYTES,
@@ -344,28 +343,6 @@ def _whole(projected: Projected, cut: int) -> bool:
     return (items[0].turn is None or items[0].turn in projected.opened_turns) and all(
         item.item.kind != "code_output" or item.call_id is None or item.call_id in calls
         for item in items
-    )
-
-
-# meiva:note
-# Provider timing changes revise only reasoning items at their original row IDs. Filtering before
-# projection keeps inputs, assistant text, tools, receipts and delivery outside the replay.
-# meiva:link meiva_meta_harness/harness/antigravity/docs/antigravity.md
-def reasoning_refresh(
-    file: RecordFile,
-    *,
-    harness: str,
-    start: int,
-    policy: ReplyPolicy,
-    render_tool: Callable[[str, Mapping[str, object]], str],
-    unread: UnreadRows,
-) -> Projected:
-    entries = entry_reader(harness, unread).entries(file.rows_after(start).rows)
-    projector = RecordProjector(
-        policy=policy, render_tool=render_tool, wire_id=lambda key: wire_id(harness, key)
-    )
-    return projector.feed(
-        (entry for entry in entries if isinstance(entry, Reasoning)), tail=False, release_held=True
     )
 
 

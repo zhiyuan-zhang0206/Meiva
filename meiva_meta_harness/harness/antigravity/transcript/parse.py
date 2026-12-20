@@ -11,6 +11,7 @@ from meiva_meta_harness.harness.antigravity.acp import (
     classify_system_message,
     planner_block_key,
 )
+from meiva_meta_harness.harness.antigravity.timing import duration_ms
 from meiva_meta_harness.harness.antigravity.transcript.text import (
     ROW_KEY,
     background_notice,
@@ -63,11 +64,6 @@ def input_wire(row: Mapping[str, object]) -> str | None:
         return wire_id(key) if isinstance(key, str) else None
     digest = legacy_marker_digest(content) if isinstance(content, str) else None
     return None if digest is None else f"{_INPUT_WIRE}{digest}"
-
-
-def _reasoning_ms(row: Mapping[str, object]) -> int | None:
-    value = row.get("meiva_reasoning_ms")
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
 def _reasoning_completed_at(stamp: datetime | None, duration_ms: int | None) -> str | None:
@@ -166,15 +162,15 @@ def _parse_planner(
     found: list[AnyEntry] = []
     thinking, text = row.get("thinking"), row.get("content")
     if isinstance(thinking, str) and thinking.strip():
-        duration_ms = _reasoning_ms(row)
+        measured_ms = duration_ms(row.get("thinkingDuration"))
         block = planner_block_key(offset, "thinking")
         found.append(
             Reasoning(
                 key=block,
                 order=Order(offset),
-                at=_reasoning_completed_at(stamp, duration_ms),
+                at=_reasoning_completed_at(stamp, measured_ms),
                 text=thinking.strip(),
-                duration_ms=duration_ms,
+                duration_ms=measured_ms,
                 block=block,
             )
         )

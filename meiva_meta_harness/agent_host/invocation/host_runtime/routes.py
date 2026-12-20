@@ -75,7 +75,6 @@ from .capabilities.user.contracts import (
     UserConfigure,
     UserEmpty,
     UserLiveRosterQuery,
-    UserReadTurn,
     UserSubmit,
     UserTimelinePage,
     send_receipt,
@@ -103,7 +102,6 @@ from .interactions.timeline_turn import (
     TimelineRequestPlan,
     plan_timeline_request,
     read_timeline_page,
-    render_read_turn,
 )
 from .interactions.usage_ledger import ActivityReader
 from .interactions.user_routing.agent_ref import with_agent_refs
@@ -284,7 +282,6 @@ class LocalRoutes(UserRouteActions):
             else:
                 handler = self._local_user_route(endpoint, binding)
             routes["POST", f"/host-local{binding.local_path}"] = _errors(handler)
-        routes["POST", "/host-local/turns"] = _errors(self.read_turn)
         routes["POST", "/host-local/cancel"] = _errors(
             self._routed_legacy("cancel", UserCancelTurn, self.cancel_turn, user)
         )
@@ -527,19 +524,6 @@ class LocalRoutes(UserRouteActions):
     def _timeline_changed(self, agent: UUID) -> None:
         if self.watch is not None:
             self.watch.invalidate(agent)
-
-    async def read_turn(self, body: bytes) -> JSONAnswer:
-        query = UserReadTurn.model_validate_json(body)
-        agent = self.require_agent(query.agent)
-        reader = self.projection_reader
-        entry = await asyncio.to_thread(
-            reader.read_projected_entry, agent, query.inbox_id, authorize=None
-        )
-        if entry is None:
-            return _json(404, {"error": "turn not yet claimed"})
-        response = await render_read_turn(reader, agent, entry, authorize=None)
-        status = 503 if response.get("reply_unavailable") else 200
-        return _json(status, response)
 
     async def cancel_turn(self, body: bytes) -> JSONAnswer:
         return self._commit_cancel(UserCancelTurn.model_validate_json(body))

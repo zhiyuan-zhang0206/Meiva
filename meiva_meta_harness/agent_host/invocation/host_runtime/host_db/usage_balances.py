@@ -2,11 +2,8 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import sqlite3
-import stat
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import TypeGuard
 
 from pydantic import TypeAdapter, ValidationError
@@ -19,7 +16,6 @@ from base.api_contracts.host.status import (
 from base.host.boundary.untyped import object_of, object_sequence
 
 _log = logging.getLogger(__name__)
-_MAX_RECEIPT_BYTES = 4096
 _DEFAULT_FALLBACK_TTL = timedelta(minutes=30)
 _WINDOWS_ADAPTER: TypeAdapter[tuple[SubscriptionWindow, ...]] = TypeAdapter(
     tuple[SubscriptionWindow, ...]
@@ -193,61 +189,3 @@ def read_subscription_balances(
             _log.debug("Skipping unvalidated subscription balance row %s/%s", provider, account)
             continue
     return tuple(balances)
-
-
-def _read_private_balance_file(
-    path: Path,
-    *,
-    local_node: str,
-    uid: int,
-    now: datetime,
-) -> SubscriptionBalance | None:
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError:
-        return None
-    try:
-        with os.fdopen(fd, "rb") as stream:
-            attrs = os.fstat(stream.fileno())
-            if attrs.st_uid != uid or attrs.st_mode != stat.S_IFREG | 0o600 or attrs.st_nlink != 1:
-                return None
-            raw = stream.read(_MAX_RECEIPT_BYTES + 1)
-        if len(raw) > _MAX_RECEIPT_BYTES:
-            return None
-        balance = SubscriptionBalance.model_validate_json(raw)
-    except (OSError, ValueError):
-        return None
-    if (
-        balance.node != local_node
-        or balance.observed_at is None
-        or balance.observed_at > now
-        or not balance.windows
-    ):
-        return None
-    return balance
-
-
-def seed_subscription_balances_from_dir(
-    conn: sqlite3.Connection,
-    directory: Path,
-    *,
-    local_node: str,
-    uid: int,
-    now: datetime,
-) -> int:
-    if not directory.is_dir():
-        return 0
-    try:
-        parent = directory.lstat()
-    except OSError:
-        return 0
-    if parent.st_uid != uid or parent.st_mode != stat.S_IFDIR | 0o700:
-        return 0
-    seeded = 0
-    for path in sorted(directory.glob("*.json")):
-        balance = _read_private_balance_file(path, local_node=local_node, uid=uid, now=now)
-        if balance is not None and upsert_subscription_balance(
-            conn, balance, local_host=local_node
-        ):
-            seeded += 1
-    return seeded

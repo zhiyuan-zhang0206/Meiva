@@ -6,7 +6,6 @@ import re
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
-from functools import partial
 from hashlib import sha256
 from hmac import compare_digest
 from sqlite3 import Connection
@@ -143,9 +142,7 @@ class AttachedInbox:
 
     def _emit_hint(self, key: str, loop: asyncio.AbstractEventLoop) -> None:
         with suppress(RuntimeError):
-            _ = loop.call_soon_threadsafe(
-                partial(self.hub.record_event, "inbox_hint", key, {}, stream_only=True)
-            )
+            _ = loop.call_soon_threadsafe(self.hub.nudge, key)
 
     def _queue_notice(self, agent: UUID) -> None:
         self._queue_notices.add(agent)
@@ -211,7 +208,7 @@ class AttachedInbox:
                 pending = await asyncio.to_thread(self._has_pending_queue, agent)
                 if pending:
                     key = client_stream_key(str(agent), binding.binding_id)
-                    _ = self.hub.record_event("inbox_hint", key, {}, stream_only=True)
+                    self.hub.nudge(key)
                 self.held.discard(agent)
             except (OSError, SQLiteError, NotCurrentHostError, ValueError) as exc:
                 _log.debug(

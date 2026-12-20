@@ -346,12 +346,11 @@ async def test_attached_home_round_trip_and_scoped_ack(tmp_path: Path) -> None:
         sent.append(str(payload["items"]))
         return httpx.Response(200, json={})
 
-    stream_key, queue = mini.hub.subscribe_stream(f"{AGENT}:{_BINDING}", coalesce=True)
+    stream_key = f"{AGENT}:{_BINDING}"
+    queue = mini.hub.subscribe_stream(stream_key)
     _ = sender.enqueue(OTHER_AGENT, AGENT, key, "first")
     assert await sender.dispatch_pending(OTHER_AGENT, exchange) == 1
-    hint = await asyncio.wait_for(queue.get(), timeout=2)
-    assert hint.event_type == "inbox_hint" and hint.payload == {}
-    assert not mini.hub.poll_since(None)
+    assert await asyncio.wait_for(queue.get(), timeout=2) is None
     mini.hub.unsubscribe_stream(stream_key, queue)
     with pytest.raises(ClientOwnedError):
         _ = mini.delivery.request_cancel(AGENT, turn_id="attached-turn")
@@ -400,12 +399,6 @@ async def _assert_scoped_ack(
         )
         assert result["acked"] == expected
         assert result["already_acked"] is (expected == 0)
-    stream = await mcp.get(
-        "/mcp",
-        params={"agent_uuid": str(AGENT), "binding_id": _BINDING, "once": "1"},
-        headers={"X-Meiva-Client-Pairing": _PAIRING},
-    )
-    assert (stream.status_code, stream.text) == (200, ": subscribed\n\n")
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         for replacement in ("b" * 32, "c" * 32):
             _ = conn.execute("UPDATE host_client_binding SET binding_id=?", (replacement,))
@@ -715,7 +708,8 @@ async def test_record_free_oauth_question_replay_and_local_webhook(tmp_path: Pat
 async def test_paired_question_answer_hints_once(tmp_path: Path) -> None:
     now = datetime(2026, 12, 19, tzinfo=UTC)
     bridge, app = make_bridge(tmp_path, node="mini", now=now, attached=True)
-    stream, queue = bridge.hub.subscribe_stream(f"{AGENT}:{_BINDING}", coalesce=True)
+    stream = f"{AGENT}:{_BINDING}"
+    queue = bridge.hub.subscribe_stream(stream)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
         base_url="http://isolated",
@@ -746,7 +740,7 @@ async def test_paired_question_answer_hints_once(tmp_path: Path) -> None:
         )
         assert isinstance(result, ResolvedQuestions) and result.inserted is inserted
         if inserted:
-            assert (await asyncio.wait_for(queue.get(), 2)).event_type == "inbox_hint"
+            assert await asyncio.wait_for(queue.get(), 2) is None
     await asyncio.sleep(0)
     assert queue.empty()
     bridge.hub.unsubscribe_stream(stream, queue)

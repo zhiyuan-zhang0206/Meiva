@@ -1,4 +1,4 @@
-exports = ["mapping.py", "reconciliation", "rpc.py", "session.py", "session_ops.py", "tests", "timing_store.py", "trajectory.py", "transcript", "transport.py"]
+exports = ["mapping.py", "reconciliation", "rpc.py", "session.py", "session_ops.py", "tests", "trajectory.py", "transcript", "transport.py"]
 
 [uses]
 "__init__.py" = ["background", "config.py", "rpc.py", "session.py", "transport.py"]
@@ -11,11 +11,9 @@ exports = ["mapping.py", "reconciliation", "rpc.py", "session.py", "session_ops.
 "session.py" = ["acp.py", "background", "config.py", "foreground.py", "mapping.py", "reconciliation", "session_ops.py", "subagent_files.py", "transcript", "transport.py"]
 "session_ops.py" = ["background", "config.py", "foreground.py", "mapping.py", "subagent_files.py", "transcript", "transport.py"]
 "subagent_files.py" = ["background", "foreground.py", "mapping.py", "subagents.py", "transcript"]
-"tests" = ["acp.py", "background", "config.py", "foreground.py", "mapping.py", "rpc.py", "session.py", "subagent_files.py", "subagents.py", "timing.py", "timing_store.py", "trajectory.py", "transcript", "transport.py"]
-"timing_store.py" = ["timing.py", "trajectory.py"]
-"trajectory.py" = ["timing.py"]
-"transcript" = ["acp.py", "timing_store.py"]
-"transport.py" = ["config.py", "rpc.py", "timing_store.py", "trajectory.py", "transcript"]
+"tests" = ["acp.py", "background", "config.py", "foreground.py", "mapping.py", "rpc.py", "session.py", "subagent_files.py", "subagents.py", "trajectory.py", "transcript", "transport.py"]
+"transcript" = ["acp.py", "timing.py"]
+"transport.py" = ["config.py", "rpc.py", "trajectory.py"]
 
 [purity]
 "acp.py" = "strict"

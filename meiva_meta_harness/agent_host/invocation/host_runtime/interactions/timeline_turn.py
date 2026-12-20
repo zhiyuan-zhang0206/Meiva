@@ -484,25 +484,6 @@ async def render_timeline_entry(
     }
 
 
-async def render_read_turn(
-    reader: ProjectionReader,
-    agent: UUID,
-    item: ProjectedTimelineEntry,
-    *,
-    authorize: HostScopeCheck | None,
-) -> dict[str, object]:
-    details, _ = await render_projected_turn(
-        reader,
-        agent,
-        item,
-        authorize=authorize,
-        replay_scope=None,
-        user_chat=False,
-        filter_private_work=False,
-    )
-    return details
-
-
 def _work_timing_fields(item: ProjectedTimelineEntry) -> dict[str, str]:
     details: dict[str, str] = {}
     if item.timing is not None:

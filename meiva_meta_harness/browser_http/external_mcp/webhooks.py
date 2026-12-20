@@ -9,7 +9,6 @@ import ipaddress
 import json
 import logging
 import socket
-from collections import deque
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -29,7 +28,6 @@ from base.host.boundary.untyped import object_of
 from ._validation import McpEventParams
 
 _log = logging.getLogger(__name__)
-_MAX_BUFFER_SIZE = 500
 _VERIFY_CACHE_TTL = timedelta(seconds=300)
 _FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
 _CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
@@ -177,20 +175,10 @@ def _matches_target(target: SubscriptionTarget, event: WebhookEvent) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class WebhookEvent:
-    id: int
     event_type: str
     agent_uuid: str
     payload: Mapping[str, object]
     created_at: str
-
-    def to_wire(self) -> dict[str, object]:
-        return {
-            "id": self.id,
-            "event_type": self.event_type,
-            "agent_uuid": self.agent_uuid,
-            "payload": dict(self.payload),
-            "created_at": self.created_at,
-        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,9 +205,7 @@ class EventHub:
     retry_base_s: float = 0.5
     on_gone: Callable[[str], Awaitable[object] | object] | None = None
     mint_secret: Callable[[], str] | None = None
-    _next_id: int = 1
-    _buffer: deque[WebhookEvent] = field(default_factory=lambda: deque(maxlen=_MAX_BUFFER_SIZE))
-    _streams: dict[str, set[asyncio.Queue[WebhookEvent]]] = field(default_factory=dict)
+    _streams: dict[str, set[asyncio.Queue[None]]] = field(default_factory=dict)
     _pending_webhooks: asyncio.Queue[tuple[WebhookEvent, tuple[SubscriptionTarget, ...]]] = field(
         default_factory=asyncio.Queue
     )
@@ -233,59 +219,34 @@ class EventHub:
         async with httpx.AsyncClient(timeout=10.0, trust_env=False) as client:
             yield client
 
-    def record_event(
-        self,
-        event_type: str,
-        agent_uuid: str,
-        payload: Mapping[str, object],
-        *,
-        stream_only: bool = False,
+    def nudge(self, key: str) -> None:
+        for queue in self._streams.get(key, ()):
+            if not queue.full():
+                queue.put_nowait(None)
+
+    def _notification(
+        self, event_type: str, agent_uuid: str, payload: Mapping[str, object]
     ) -> WebhookEvent:
         event = WebhookEvent(
-            id=self._next_id,
             event_type=event_type,
             agent_uuid=agent_uuid,
             payload=dict(payload),
             created_at=self.clock().astimezone(UTC).isoformat().replace("+00:00", "Z"),
         )
-        if not stream_only:
-            self._next_id += 1
-            self._buffer.append(event)
-        for key in (agent_uuid,) if stream_only else (agent_uuid, "*"):
-            for queue in tuple(self._streams.get(key, ())):
-                if not queue.full():
-                    queue.put_nowait(event)
+        if event_type == INBOX_MESSAGE_EVENT_TYPE:
+            self.nudge(agent_uuid)
         return event
 
-    def poll_since(
-        self, agent_uuid: str | None, *, after_id: int = 0, limit: int = 50
-    ) -> list[WebhookEvent]:
-        clamped = max(1, min(limit, 500))
-        results: list[WebhookEvent] = []
-        for event in self._buffer:
-            if event.id <= after_id:
-                continue
-            if agent_uuid is not None and event.agent_uuid != agent_uuid:
-                continue
-            results.append(event)
-            if len(results) >= clamped:
-                break
-        return results
-
-    def subscribe_stream(
-        self, agent_uuid: str | None, *, coalesce: bool = False
-    ) -> tuple[str, asyncio.Queue[WebhookEvent]]:
-        key = "*" if agent_uuid is None else agent_uuid
-        queue: asyncio.Queue[WebhookEvent] = asyncio.Queue(maxsize=int(coalesce))
+    def subscribe_stream(self, key: str) -> asyncio.Queue[None]:
+        queue: asyncio.Queue[None] = asyncio.Queue(maxsize=1)
         _ = self._streams.setdefault(key, set()).add(queue)
-        return key, queue
+        return queue
 
-    def unsubscribe_stream(self, key: str, queue: asyncio.Queue[WebhookEvent]) -> None:
-        listeners = self._streams.get(key)
-        if listeners is not None:
-            listeners.discard(queue)
-            if not listeners:
-                _ = self._streams.pop(key, None)
+    def unsubscribe_stream(self, key: str, queue: asyncio.Queue[None]) -> None:
+        listeners = self._streams[key]
+        listeners.remove(queue)
+        if not listeners:
+            del self._streams[key]
 
     async def publish(
         self,
@@ -294,7 +255,7 @@ class EventHub:
         payload: Mapping[str, object],
         targets: Sequence[SubscriptionTarget] = (),
     ) -> WebhookEvent:
-        event = self.record_event(event_type, agent_uuid, payload)
+        event = self._notification(event_type, agent_uuid, payload)
         await self.dispatch_webhooks(event, targets)
         return event
 
@@ -305,7 +266,7 @@ class EventHub:
         payload: Mapping[str, object],
         targets: Sequence[SubscriptionTarget],
     ) -> WebhookEvent:
-        event = self.record_event(event_type, agent_uuid, payload)
+        event = self._notification(event_type, agent_uuid, payload)
         if targets:
             self._pending_webhooks.put_nowait((event, tuple(targets)))
         return event

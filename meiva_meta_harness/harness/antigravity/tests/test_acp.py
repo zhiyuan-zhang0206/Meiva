@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import json
 from pathlib import Path
 
 import pytest
@@ -35,7 +34,6 @@ from meiva_meta_harness.harness.antigravity.mapping import OutputProjection
 from meiva_meta_harness.harness.antigravity.session import ActiveTurn
 from meiva_meta_harness.harness.antigravity.subagent_files import SubagentReader
 from meiva_meta_harness.harness.antigravity.tests.support import input_row, release_timer, start
-from meiva_meta_harness.harness.antigravity.timing_store import timing_path
 from meiva_meta_harness.harness.antigravity.transcript.snapshot import TranscriptSnapshot
 from meiva_meta_harness.harness.delivery import HarnessInput, ImageBlock, TextBlock
 from meiva_meta_harness.harness.process import PsutilChildProbe
@@ -289,48 +287,6 @@ async def test_hub_notice_tail_settles_with_attributed_head_and_uncertain_usage(
             )
         )
         assert done.text == "FIRST" and done.usage_uncertain
-    finally:
-        await harness.stop()
-
-
-async def test_trajectory_keeps_reactive_idle_and_persists_thinking_duration(
-    tmp_path: Path,
-) -> None:
-    harness = await start(tmp_path, extra_args=("--test-reactive-tool-boundary",))
-    try:
-        fixture = Path(__file__).with_name("fixtures") / "native_thinking_timing.json"
-        payload = json.loads(fixture.read_text())["reply"]
-        payload["trajectory"]["steps"].append(
-            {
-                "type": "CORTEX_STEP_TYPE_RUN_COMMAND",
-                "status": "CORTEX_STEP_STATUS_RUNNING",
-            }
-        )
-        payload["status"] = "CASCADE_RUN_STATUS_IDLE"
-        _ = (tmp_path / "trajectory.json").write_text(json.dumps(payload))
-        path = (
-            harness.home
-            / ".gemini/antigravity-cli/brain/conv-acp/.system_generated/logs/transcript_full.jsonl"
-        )
-        _ = path.write_text(
-            json.dumps(
-                {
-                    "type": "PLANNER_RESPONSE",
-                    "status": "DONE",
-                    "step_index": 0,
-                    "created_at": "2026-11-17T05:30:00Z",
-                    "thinking": "synthetic thought",
-                }
-            )
-            + "\n"
-        )
-        await harness.session.deliver([HarnessInput.of("wait", "hold")])
-        tool = await harness.wait_for_type(ToolUse)
-        assert harness.session.active_turn_id == tool.turn_id
-        assert not timing_path(path).is_file()
-        harness.session.request_timing_refresh()
-        await harness.wait_for_marker(str(timing_path(path)))
-        assert "30265" in timing_path(path).read_text()
     finally:
         await harness.stop()
 

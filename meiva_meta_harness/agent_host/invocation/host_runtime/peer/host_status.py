@@ -4,7 +4,6 @@ import asyncio
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
-from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from typing import Literal, Self
 
@@ -123,7 +122,7 @@ class HostStatusPeer:
         try:
             async with asyncio.timeout(PULL_TIMEOUT_S):
                 entries = await asyncio.to_thread(self.local_balances)
-        except (OSError, SQLiteError):
+        except (OSError, SQLiteError, TimeoutError):
             return _error(503, "subscription balances are unavailable")
         result = PeerBalances(
             node=self.node, observed_at=self.clock(), entries=entries, unavailable_hosts=()
@@ -173,7 +172,7 @@ class HostStatusService:
                 self._read_peers(nodes),
             )
             result = self._merge_balances(local, remote)
-        except (ValueError, OSError, NotCurrentHostError, SQLiteError):
+        except (ValueError, OSError, NotCurrentHostError, SQLiteError, TimeoutError):
             return _error(503, "subscription balances are unavailable")
         return 200, result.model_dump_json().encode(), _JSON
 
@@ -273,65 +272,17 @@ def _apply_synthetic_balances(
             values[explicit[0]] = best.model_copy(update={"account": explicit[0][1]})
 
 
-def _merge_local_sources(
-    node: str,
-    primary: Callable[[], tuple[SubscriptionBalance, ...]],
-    secondary: Callable[[], tuple[SubscriptionBalance, ...]] | None,
-    clock: Callable[[], datetime],
-) -> tuple[SubscriptionBalance, ...]:
-    if secondary is None:
-        return primary()
-    now = clock()
-    by_key: dict[tuple[str, str], SubscriptionBalance] = {}
-    for entry in (*primary(), *secondary()):
-        if entry.node != node or (entry.observed_at is not None and entry.observed_at > now):
-            continue
-        key = entry.provider, entry.account
-        existing = by_key.get(key)
-        if existing is None or _is_better_balance(entry, existing, now):
-            by_key[key] = entry
-    return tuple(value for _, value in sorted(by_key.items()))
-
-
-def _balance_probe(executable: Path | None, user_home: Path) -> tuple[Path, Path] | None:
-    return None if executable is None else (executable, user_home)
-
-
 def host_status(
     config: HostConfig,
-    home: Path,
-    uid: int,
-    clock: Callable[[], datetime],
     peer: HostStatusPeer | None,
-    *,
-    user_home: Path,
-    environ: Mapping[str, str] | None = None,
-    on_persist_balance: Callable[[SubscriptionBalance], None] | None = None,
-    local_host_balances: Callable[[], tuple[SubscriptionBalance, ...]] | None = None,
+    balances: LocalSubscriptionBalances,
 ) -> HostStatusService:
-    balances = LocalSubscriptionBalances(
-        home,
-        config.node,
-        uid,
-        config.subscription_balances,
-        clock,
-        antigravity=_balance_probe(config.antigravity, user_home),
-        codex=_balance_probe(config.codex, user_home),
-        claude=config.claude,
-        environ={} if environ is None else environ,
-        on_persist=on_persist_balance,
-    )
-    local_reader = (
-        balances.read
-        if local_host_balances is None
-        else lambda: _merge_local_sources(config.node, balances.read, local_host_balances, clock)
-    )
     bound = (
         None
         if peer is None
         else replace(
             peer,
-            local_balances=local_reader,
+            local_balances=balances.read,
             harnesses=tuple(map(Harness, config.available_harnesses())),
         )
     )
@@ -339,8 +290,8 @@ def host_status(
     return HostStatusService(
         config.node,
         known_hosts,
-        clock,
+        balances.clock,
         bound,
-        local_reader,
+        balances.read,
         balances.refresh_loop,
     )

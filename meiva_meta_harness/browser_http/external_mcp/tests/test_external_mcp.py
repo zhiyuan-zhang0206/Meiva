@@ -232,7 +232,7 @@ async def test_mcp_tools_list_and_spawn_unit() -> None:
         ]
 
 
-async def test_mcp_webhook_subscription_delivery_and_sse_unit() -> None:
+async def test_mcp_webhook_subscription_delivery() -> None:
     captured: list[tuple[dict[str, str], bytes]] = []
 
     def handler(req: httpx.Request) -> httpx.Response:
@@ -248,7 +248,6 @@ async def test_mcp_webhook_subscription_delivery_and_sse_unit() -> None:
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
         session_hdrs = await _init_session(client, hdrs)
-        session_id = session_hdrs["Mcp-Session-Id"]
         claimed = await call_tool(
             client,
             4,
@@ -291,12 +290,6 @@ async def test_mcp_webhook_subscription_delivery_and_sse_unit() -> None:
             req_hdrs["webhook-timestamp"],
             body,
         )
-
-        sse = await client.get(f"/mcp?once=1&agent_uuid={agent_uuid}", headers=session_hdrs)
-        assert sse.status_code == 200
-        assert sse.headers["mcp-session-id"] == session_id
-        assert "event: message" in sse.text
-        assert "inbox_message" in sse.text
 
 
 async def test_mcp_identity_and_inbox_tools_unit() -> None:

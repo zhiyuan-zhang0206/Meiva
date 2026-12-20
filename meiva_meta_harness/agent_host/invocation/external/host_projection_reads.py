@@ -407,43 +407,6 @@ class ProjectionReader:
                 running_timing=self.running_timing,
             )
 
-    def read_projected_entry(
-        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None
-    ) -> ProjectedTimelineEntry | None:
-        if type(inbox_id) is not int or not 0 < inbox_id <= MAX_SEQ:
-            raise ValueError("invalid numeric inbox cursor")
-        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-            conn,
-            _,
-        ):
-            projected = read_projected_turn_for_inbox(conn, inbox_id)
-            if projected is None:
-                running = self.running_inputs is not None and inbox_id in self.running_inputs(agent)
-                if not running:
-                    return None
-            fact = read_inbound_fact(conn, agent, inbox_id)
-            if fact is None:
-                return None
-            match object_of(
-                conn.execute(
-                    "SELECT seq FROM agent_timeline_row WHERE inbox_id = ?", (inbox_id,)
-                ).fetchone
-            ):
-                case (int() as seq,):
-                    pass
-                case _:
-                    raise ValueError("Timeline inbox row has no stored sequence")
-            return _projected_entry(
-                conn,
-                agent,
-                fact,
-                seq,
-                may_replay_work=False,
-                running=() if self.running_inputs is None else self.running_inputs(agent),
-                running_work=self.running_work,
-                running_timing=self.running_timing,
-            )
-
     async def resolve_turn(
         self,
         agent: UUID,

@@ -201,7 +201,6 @@ def make_session(
         ),
         clock=clock,
         home=tmp_path / "home",
-        timing_refresh_interval=0,
         count_prefix=count_prefix,
     )
 

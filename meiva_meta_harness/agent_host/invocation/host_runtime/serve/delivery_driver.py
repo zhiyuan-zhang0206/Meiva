@@ -121,7 +121,7 @@ class HostDrivers:
         if quota_fault is not None and self.harness.quota is not None:
             provider = Harness(session.harness)
             await self.harness.quota.record_fault(provider, quota_fault)
-            if quota_fault.replayable and self.harness.quota.can_retry(agent, provider):
+            if quota_fault.replayable and await self.harness.quota.can_retry(agent, provider):
                 self.quota_retries.add(session)
         if isinstance(event, TurnCompleted) and session_recycle_reason(event) is not None:
             self.auth_halts[agent] = Harness(session.harness)

@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 PAIRING_HEADER = "X-Meiva-Client-Pairing"
+INBOX_HINT = "inbox_hint"
 
 
 @dataclass(frozen=True, slots=True)

@@ -24,8 +24,10 @@ from base.api_contracts.host.status import (
 )
 from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
 from base.clock.tests.fakes import system_clock
-from base.host.private_storage import write_private_bytes
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import read_config
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity import (
+    prepare_host_balances,
+)
 from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import OTHER_AGENT
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -311,10 +313,8 @@ def _write_subscription_window(home: Path, account: str, remaining: float, reset
             ),
         ),
     )
-    write_private_bytes(
-        home / "subscription-balances" / f"claude-{account}.json",
-        reading.model_dump_json().encode(),
-    )
+    balances = prepare_host_balances(home, "mini", darwin=False)
+    assert balances.persist_balance(reading)
 
 
 async def test_quota_reading_switches_both_agents_on_the_account_and_survives_restart(

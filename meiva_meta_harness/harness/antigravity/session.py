@@ -36,7 +36,6 @@ from meiva_meta_harness.harness.antigravity.reconciliation.opening import (
 from meiva_meta_harness.harness.antigravity.session_ops import (
     CompactionWatcher,
     SessionOperations,
-    TimingRefresh,
     fetch_descendants,
 )
 from meiva_meta_harness.harness.antigravity.subagent_files import IdleReplies, SubagentReader
@@ -75,7 +74,6 @@ from meiva_meta_harness.harness.session.acp.frames import session_update
 from meiva_meta_harness.harness.session.transcript.record_file import RecordPrefix
 
 TRANSCRIPT_POLL_SECONDS = 0.5
-TIMING_REFRESH_MIN_INTERVAL_SECONDS = 1.0
 
 
 class AgySession(SessionOperations):
@@ -91,7 +89,6 @@ class AgySession(SessionOperations):
         transport_factory: Callable[[], AgyTransport],
         clock: SessionClock,
         home: Path | None = None,
-        timing_refresh_interval: float = TIMING_REFRESH_MIN_INTERVAL_SECONDS,
         count_prefix: PrefixReader = TranscriptSnapshot.count_prefix,
         on_process: Callable[[int], Awaitable[None]] | None = None,
     ) -> None:
@@ -130,9 +127,6 @@ class AgySession(SessionOperations):
                 force_fresh=fresh,
             ),
             descendant_refresh_interval=config.subagent_descendant_refresh_seconds,
-        )
-        self._timing_refresh = TimingRefresh(
-            clock, self._spawn, agent_id=self.agent_id, interval=timing_refresh_interval
         )
         self._compactions = CompactionWatcher()
         self._compact = None
@@ -205,7 +199,6 @@ class AgySession(SessionOperations):
         await self._closing.run(partial(self._close, reason))
 
     async def _close(self, reason: str) -> None:
-        self._timing_refresh.cancel()
         self._background.cancel_refresh()
         self._subagents.reset_transcript()
         if self._prompt_turn is not None:
@@ -458,7 +451,6 @@ class AgySession(SessionOperations):
         self._fail_compact(f"agy ACP transport exited during compaction: {error or 'stream ended'}")
         self._transport = None
         self._transport_failed, self._recycle_when_idle = error is not None, False
-        self._timing_refresh.cancel()
         self._background.retire()
         self._tools.clear()
         self._subagents.defer_replies(self._projection if error is None else None, self._session_id)
@@ -519,7 +511,6 @@ class AgySession(SessionOperations):
                     )
                 ) is not None:
                     self._emit(replace(usage, generation=self.generation))
-                self.request_timing_refresh()
                 transcript = self.transcript()
                 self._observe_compaction(transcript)
                 if turn is None:
@@ -678,7 +669,6 @@ class AgySession(SessionOperations):
         self._emit(completion)
         if turn.interrupted:
             self._emit(InterruptConfirmed(ticket.turn_id, self.generation))
-        self.request_timing_refresh()
         self._background.finish_turn(ticket.turn_id, cancelled=turn.interrupted)
         self._prompt_turn = None
         self._idle_replies = IdleReplies(len(rows), self.config.max_buffered_events)
@@ -751,11 +741,6 @@ class AgySession(SessionOperations):
 
     def silence_floor_monotonic(self, turn_ids: Collection[str]) -> float | None:
         return None if self._closed else self._background.silence_floor_monotonic(turn_ids)
-
-    def request_timing_refresh(self) -> None:
-        transport = self._live_transport()
-        if transport is not None:
-            self._timing_refresh.request(transport, lambda: self._live_transport() is transport)
 
 
 __all__ = ["EVENT_STREAM_END", "ActiveTurn", "AgySession", "CancelReport", "SessionClosedError"]

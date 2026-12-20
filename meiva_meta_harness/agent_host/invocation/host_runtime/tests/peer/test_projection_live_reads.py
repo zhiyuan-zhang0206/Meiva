@@ -97,7 +97,7 @@ def _routes(writes: HostLocalWrites, projection: ProjectionReader | None) -> Loc
     )
 
 
-async def test_projection_reads_reply_in_timeline_read_turn_and_last_message(
+async def test_projection_reads_reply_in_timeline_and_last_message(
     tmp_path: Path,
 ) -> None:
     writes = fixture_host(tmp_path)
@@ -116,11 +116,6 @@ async def test_projection_reads_reply_in_timeline_read_turn_and_last_message(
         _OBJECT.validate_json(raw)["entries"]
     )
     assert row["status"] == "completed" and row["reply"] == "Projected reply"
-    status, raw, _ = await routes.read_turn(
-        _OBJECT.dump_json({"agent": str(AGENT), "inbox_id": inbox_id})
-    )
-    assert status == 200
-    assert _OBJECT.validate_json(raw)["reply"] == "Projected reply"
     assert await reader.read_latest_reply(AGENT, authorize=lambda _state: None) == "Projected reply"
 
 
@@ -144,12 +139,17 @@ async def test_running_turn_reads_the_live_session_state(tmp_path: Path) -> None
     writes = fixture_host(tmp_path)
     inbox_id = submit_chat(writes, "running")
     reader = ProjectionReader(writes, running_inputs=lambda _agent: (inbox_id,))
-    status, raw, _ = await _routes(writes, reader).read_turn(
-        _OBJECT.dump_json({"agent": str(AGENT), "inbox_id": inbox_id})
+    status, raw, _ = await _routes(writes, reader).apply_user(
+        "timeline",
+        AGENT,
+        _OBJECT.dump_json({"agent": str(AGENT), "order": "asc"}),
+        lambda _state: None,
     )
     assert status == 200
-    payload = _OBJECT.validate_json(raw)
-    assert payload["status"] == "running" and payload["reply"] is None
+    (row,) = TypeAdapter(list[dict[str, JsonValue]]).validate_python(
+        _OBJECT.validate_json(raw)["entries"]
+    )
+    assert row["status"] == "running" and row["reply"] is None
 
 
 @pytest.mark.parametrize("running", [False, True])

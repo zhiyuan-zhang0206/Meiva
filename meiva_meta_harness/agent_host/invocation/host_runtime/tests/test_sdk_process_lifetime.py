@@ -821,11 +821,11 @@ async def test_quota_fault_stays_in_memory_until_reset_or_fresh_reading(tmp_path
     accounts = AccountQuotas((account,), None, lambda: now[0], lambda: tuple(readings))
     harness = Harness.CLAUDE_CODE
     await accounts.fault(harness, HarnessQuotaExhaustedError("fixture exhausted"))
-    assert accounts.blocked(harness)
+    assert await accounts.blocked(harness)
     assert not (tmp_path / "subscription-balances").exists()
     assert not list(tmp_path.rglob("*.fault"))
-    assert not AccountQuotas((account,), None, lambda: now[0], lambda: ()).blocked(harness)
-    now[0] += timedelta(minutes=1)
+    assert not await AccountQuotas((account,), None, lambda: now[0], lambda: ()).blocked(harness)
+    now[0] += timedelta(seconds=1)
     readings.append(
         SubscriptionBalance(
             node="mini",
@@ -844,14 +844,14 @@ async def test_quota_fault_stays_in_memory_until_reset_or_fresh_reading(tmp_path
     )
     state = await accounts.state(harness)
     assert state is not None and state.exhausted is None
-    assert not accounts.blocked(harness)
+    assert not await accounts.blocked(harness)
     reset = now[0] + timedelta(hours=2)
     await accounts.fault(harness, HarnessQuotaExhaustedError("fixture exhausted", resets_at=reset))
-    assert accounts.blocked(harness)
+    assert await accounts.blocked(harness)
     now[0] = reset
     state = await accounts.state(harness)
     assert state is not None and state.exhausted is None
-    assert not accounts.blocked(harness)
+    assert not await accounts.blocked(harness)
 
 
 async def test_sdk_self_rows_dispatch_questions_steps_and_identity(tmp_path: Path) -> None:

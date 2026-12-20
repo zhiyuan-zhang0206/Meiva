@@ -275,7 +275,7 @@ async def find_process_rpc_server(pid: int, csrf_token: str) -> AntigravityServe
 
 
 # meiva:note
-# The private trajectory reply is used for native timing and live background state.
+# The private trajectory reply is used for live background state.
 # meiva:link meiva_meta_harness/harness/antigravity/docs/antigravity.md
 AGY_VERSION_PREMISE = "1.5.14"
 

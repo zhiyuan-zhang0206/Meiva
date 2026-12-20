@@ -19,12 +19,12 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import (
     HostAttentionService,
+    ensure_host_db,
     summarize_host_attention,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity import (
     LocalHostActivity,
     merge_activity,
-    prepare_host_usage_db,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity_peer import (
     ActivityRequest,
@@ -540,9 +540,7 @@ def test_activity_reads_exact_window_from_canonical_ledger_and_projection(tmp_pa
         "claude-sonnet-5-5",
     )
 
-    host_db = prepare_host_usage_db(
-        tmp_path / "home", local_node="mini", uid=0, now=_NOW, darwin=False
-    )
+    host_db = ensure_host_db(tmp_path / "home" / "state")
     attention = HostAttentionService(
         tmp_path / "home" / "turn-activity.sqlite3",
         host_db,
@@ -575,9 +573,7 @@ def test_activity_reads_exact_window_from_canonical_ledger_and_projection(tmp_pa
 
 async def test_local_host_activity_tracks_and_summarizes_attention(tmp_path: Path) -> None:
     now = _NOW
-    host_db = prepare_host_usage_db(
-        tmp_path / "home", local_node="mini", uid=0, now=now, darwin=False
-    )
+    host_db = ensure_host_db(tmp_path / "home" / "state")
     seq = iter(("span-1", "span-2", "span-3"))
     attention = HostAttentionService(
         tmp_path / "home" / "turn-activity.sqlite3",
