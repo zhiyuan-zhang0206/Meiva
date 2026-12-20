@@ -268,8 +268,10 @@ def test_rendered_memory_units_share_search_and_embedding_coordinates(tmp_path: 
     import argparse
 
     from meiva.support.indexer_launch import parse_explicit_launch
-    from meiva_meta_harness.agent_host.invocation.host_runtime.__main__ import build_arg_parser
     from meiva_meta_harness.agent_host.invocation.host_runtime.config import read_bootstrap_config
+    from meiva_meta_harness.agent_host.invocation.host_runtime.serve.launch_args import (
+        build_arg_parser,
+    )
     from meiva_meta_harness.derived.embeddinggemma.config import parse_args as parse_gemma_args
     from meiva_meta_harness.derived.memory_search.cli import parse_explicit_config
 

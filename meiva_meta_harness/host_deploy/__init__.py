@@ -61,17 +61,6 @@ from .node_deploy import (
     read_active_agent_ids,
     running_host_local_endpoint,
 )
-from .peer_client import (
-    PeerControllerConfig,
-    activate_and_wait_via_peer,
-    build_release_announcement,
-    default_controller_from_host_home,
-    peer_endpoint,
-    prepare_target_via_peer,
-    stage_release_artifacts,
-    status_via_peer,
-)
-from .peer_routes import PeerDeployService, build_deploy_route_table, build_deploy_routes
 from .plist import (
     DEPLOY_PLIST_PREFIX,
     SIDECAR_MODULES,
@@ -93,7 +82,7 @@ from .plist import (
 )
 from .release_build import ImmutableOciRelease
 from .shared_pools import install_unit_venv
-from .staging import ensure_disk_headroom, prepare_peer_release, stream_bundle_to_disk
+from .staging import ensure_disk_headroom, prepare_peer_release
 from .updater import (
     load_activate_spec,
     run_transient_update,
@@ -157,8 +146,6 @@ __all__ = [
     "LocalDeployConfig",
     "Monotonic",
     "PathLookup",
-    "PeerControllerConfig",
-    "PeerDeployService",
     "PruneResult",
     "ReleaseAnnouncement",
     "Sleep",
@@ -170,12 +157,7 @@ __all__ = [
     "UnitSpecContext",
     "UnitSpecRecipe",
     "UrlProbe",
-    "activate_and_wait_via_peer",
     "atomic_symlink",
-    "build_deploy_route_table",
-    "build_deploy_routes",
-    "build_release_announcement",
-    "default_controller_from_host_home",
     "default_disk_free_bytes",
     "default_health_probe",
     "default_probe_url",
@@ -193,9 +175,7 @@ __all__ = [
     "make_unit_context",
     "merge_into_status",
     "monotonic_from_clock",
-    "peer_endpoint",
     "prepare_peer_release",
-    "prepare_target_via_peer",
     "prune_backups",
     "prune_releases",
     "read_active_agent_ids",
@@ -213,9 +193,6 @@ __all__ = [
     "select_releases_to_prune",
     "selected_unit_kinds",
     "sidecar_plist_label",
-    "stage_release_artifacts",
-    "status_via_peer",
-    "stream_bundle_to_disk",
     "summarize_timings",
     "unit_interpreter",
     "validate_node_name",

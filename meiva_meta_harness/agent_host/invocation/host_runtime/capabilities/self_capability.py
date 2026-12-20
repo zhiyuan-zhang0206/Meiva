@@ -43,13 +43,13 @@ from base.api_contracts.host.self_capability import (
     StepsResult,
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import write_label
 from meiva_meta_harness.browser_http.external_mcp.client_inbox import ClientInbox, ClientScope
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError, OperationKey
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
 from meiva_meta_harness.domain.to_user.delivery.inline import visible_inline_content
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
 
-from ..peer.agent_label import write_label
 from .callers import ExternalCaller
 from .peer import spawn_op_key
 

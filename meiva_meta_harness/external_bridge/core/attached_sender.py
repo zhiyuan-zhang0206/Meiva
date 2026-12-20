@@ -11,8 +11,10 @@ from pathlib import Path
 import httpx
 
 from base.api_contracts.host.self_capability import ClientInboxMessage
-
-from .mcp_client import McpRpcError, McpStreamableClient
+from meiva_meta_harness.external_bridge.core.mcp_client import (
+    McpRpcError,
+    McpStreamableClient,
+)
 
 _PAGE_SIZE = 50
 

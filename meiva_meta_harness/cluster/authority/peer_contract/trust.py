@@ -25,6 +25,9 @@ _NODE_ID: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 class PeerContractError(ValueError): ...
 
 
+class AgentNumberConflictError(PeerContractError): ...
+
+
 def canonical_json(document: dict[str, object]) -> bytes:
     return json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode(
         "ascii"

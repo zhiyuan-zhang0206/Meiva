@@ -21,6 +21,9 @@ from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
+    read_chat_view,
+)
 from meiva_meta_harness.agent_host.invocation.host_turn_projection import ProjectedTurnQuery
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnResult,
@@ -45,7 +48,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import latest_publication_id
 
-from ...peer.chat_view import read_chat_view
 from ...routes import LocalRoutes
 from ..host_fixture import fixed_now, fixture_host, submit_chat
 

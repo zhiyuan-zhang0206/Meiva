@@ -265,7 +265,7 @@ async def start_host(
     return await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
-        "meiva_meta_harness.agent_host.invocation.host_runtime",
+        "meiva_meta_harness.deploy_tools.composition.host_runtime",
         "--home",
         str(home),
         "--config",

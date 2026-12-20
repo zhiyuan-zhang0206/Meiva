@@ -1,0 +1,70 @@
+from typing import Annotated, Self
+
+from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue, model_validator
+
+from base.api_contracts.conversation.live_chat import (
+    LiveNodeID as NodeID,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.contracts import RosterFocus
+from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
+from meiva_meta_harness.browser_http.notification_wire import Notification, NotificationSnapshot
+from meiva_meta_harness.cluster.authority.peer_contract.trust import canonical_json
+
+USER_PEER_PATH = "/host-local/user-peer"
+USER_DIRECTORY_PATH = "/host-local/user-peer-directory"
+USER_ROSTER_PATH = "/host-local/user-peer-roster"
+USER_NOTIFICATIONS_PATH = "/host-local/user-peer-notifications"
+MAX_USER_REQUEST = 64 << 10
+MAX_USER_REPLY = 8 << 20
+
+
+type Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+type ReplyStatus = Annotated[int, Field(ge=200, le=599)]
+type HostID = NodeID
+
+
+class _Wire(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True, hide_input_in_errors=True)
+
+    def wire(self) -> bytes:
+        return canonical_json(self.model_dump(mode="json"))
+
+
+class PeerUserRequest(_Wire):
+    """One user call from the node that serves the frontend to the node that hosts the Agent."""
+
+    ingress: HostID
+    agent: UUID7
+    action: UserAction
+    values: dict[str, JsonValue]
+
+
+class UserReply(_Wire):
+    status: ReplyStatus
+    values: dict[str, JsonValue]
+
+
+def _no_focus(value: RosterFocus | None) -> bool:
+    return value is None
+
+
+class _PeerRosterRequest(_Wire):
+    ingress: HostID
+
+
+class PeerDirectoryRequest(_PeerRosterRequest):
+    focus: RosterFocus | None = Field(default=None, exclude_if=_no_focus)
+
+
+class PeerNotificationsRequest(_PeerRosterRequest):
+    """One host's request for another known host's local notification snapshot."""
+
+
+class PeerNotificationsReply(_Wire):
+    node: HostID
+    notifications: tuple[Notification, ...]
+
+    @model_validator(mode="after")
+    def ordered_notifications(self) -> Self:
+        _ = NotificationSnapshot(notifications=self.notifications, unavailable_hosts=())
+        return self

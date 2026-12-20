@@ -26,6 +26,9 @@ from base.api_contracts.runtime_event import Seq
 from base.api_contracts.web.statistics import StatsWindowHours
 from base.api_contracts.web.submissions import LabelText
 from meiva.support.host_sdk import RestartLetter
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_attachments import (
+    AttachmentSend,
+)
 from meiva_meta_harness.browser_http.contracts.receipts import Receipt, SendReceipt
 from meiva_meta_harness.domain.inbox.host_write import DeliveryReceipt
 from meiva_meta_harness.domain.upload_delivery.host_attachments import (
@@ -34,7 +37,6 @@ from meiva_meta_harness.domain.upload_delivery.host_attachments import (
 )
 
 from ...config import InboxID, StrictJSON
-from ...peer.user_attachments import AttachmentSend
 
 RUNTIME_CONFIGURE_PATH = "/host-local/agents/runtime"
 

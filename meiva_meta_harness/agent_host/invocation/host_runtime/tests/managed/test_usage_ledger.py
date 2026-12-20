@@ -26,7 +26,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity
     LocalHostActivity,
     merge_activity,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity_peer import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity_contracts import (
     ActivityRequest,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.usage_ledger import (

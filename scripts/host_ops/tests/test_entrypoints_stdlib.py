@@ -218,7 +218,7 @@ def test_node_entry_sets_release_path_and_host_home_without_overloading_meiva_ho
     assert lines[1] == str(tmp_path / "meiva")
     assert lines[2] == ""
     assert lines[3].startswith(
-        "-I -B -X utf8 -m meiva_meta_harness.agent_host.invocation.host_runtime"
+        "-I -B -X utf8 -m meiva_meta_harness.deploy_tools.composition.host_runtime"
     )
 
 

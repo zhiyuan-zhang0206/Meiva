@@ -11,10 +11,13 @@ from uuid import UUID
 from pydantic import JsonValue, TypeAdapter
 
 from base.daemon.health import RouteHandler
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
+    AmbiguousAgentAliasError,
+    DirectoryUnavailableError,
+)
 from meiva_meta_harness.cluster.authority.peer_contract.trust import canonical_json
 
 from ...capabilities.user.contracts import JSONAnswer, user_json
-from ...peer.directory import AmbiguousAgentAliasError, DirectoryUnavailableError
 
 type ResolveAlias = Callable[[int], Awaitable[UUID | None]]
 

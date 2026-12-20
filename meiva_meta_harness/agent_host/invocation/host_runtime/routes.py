@@ -5,12 +5,14 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
+from typing import Protocol
 from uuid import UUID
 
 from pydantic import ValidationError
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import delivery_argument
+from base.api_contracts.conversation.live_chat import LiveHostModel
 from base.api_contracts.conversation.live_timeline import LiveTimelinePage
 from base.api_contracts.conversation.quote import host_chat_payload
 from base.api_contracts.host.agent_roster import RosterAgent, read_roster_rows
@@ -31,6 +33,24 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     is_compact_composer_command,
     require_managed,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
+    LabelledAgent,
+    agent_alias,
+    birth_displays,
+    labelled_agent,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
+    ChatViewSubmission,
+    write_chat_view,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat import (
+    ConversationStreams,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
+    WorkerIdentity,
+    directory_worker,
+    managed_worker,
+)
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
 from meiva_meta_harness.browser_http.contracts.receipts import (
     CancelTurnReceipt,
@@ -38,6 +58,7 @@ from meiva_meta_harness.browser_http.contracts.receipts import (
     CompactQueuedReceipt,
 )
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
+from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
 from meiva_meta_harness.cluster.authority.peer_contract.authority import AuthorityState
 from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -111,12 +132,6 @@ from .interactions.user_routing.route_actions import (
     UserRouteActions,
 )
 from .notifications.snapshot import HostNotifications
-from .peer.agent_label import LabelledAgent, agent_alias, birth_displays, labelled_agent
-from .peer.chat_view import ChatViewSubmission, write_chat_view
-from .peer.live_chat import ConversationStreams
-from .peer.user_activity import WorkerIdentity, directory_worker, managed_worker
-from .peer.user_relay import UserRelay
-from .peer.user_wire import LiveHostModel, UserAction
 
 _log = logging.getLogger(__name__)
 _json, _receipt = user_json, user_receipt
@@ -124,6 +139,20 @@ _json, _receipt = user_json, user_receipt
 
 type JSONAnswer = tuple[int, bytes, str]
 type RouteMap = dict[tuple[str, str], RouteHandler]
+
+
+class LiveUserRoutes(Protocol):
+    async def scoped(self, raw: bytes) -> JSONAnswer: ...
+
+    async def live_roster(self, raw: bytes) -> JSONAnswer: ...
+
+
+class RoutedUserRoutes(LiveUserRoutes, Protocol):
+    async def forward(self, action: UserAction, agent: UUID, raw: bytes) -> JSONAnswer | None: ...
+
+    async def peer_agent_rows(self) -> tuple[dict[str, tuple[RosterAgent, ...]], set[str]]: ...
+
+
 type UserForward = Callable[[UserAction, UUID, bytes], Awaitable[JSONAnswer | None]]
 
 
@@ -243,27 +272,12 @@ class LocalRoutes(UserRouteActions):
         self,
         delivery: AgentMessageDelivery | None,
         *,
-        relay: UserRelay | None = None,
+        relay: RoutedUserRoutes | None = None,
+        local: LiveUserRoutes | None = None,
     ) -> RouteMap:
         user = None if relay is None else relay.forward
+        roster = self.bind_user_routes(delivery, relay, local)
         access = self.user_access
-        access.peer_roster = None if relay is None else relay.peer_agent_rows
-        if relay is None:
-            access.live_roster = None
-        else:
-
-            async def live_roster(request: UserLiveRosterQuery) -> JSONAnswer:
-                return await relay.live_roster(request.model_dump_json(exclude_none=True).encode())
-
-            access.live_roster = live_roster
-        if delivery is None:
-            access.local_send = None
-        else:
-
-            async def local_send(request: AgentSend) -> JSONAnswer:
-                return await self._send_message(request, delivery)
-
-            access.local_send = local_send
         endpoint = user_endpoint(access)
         current = CurrentPlacement(self.writes, self.apply_user, self.require_agent, user)
         routes: RouteMap = {}
@@ -271,7 +285,7 @@ class LocalRoutes(UserRouteActions):
             binding = operation.user
             if binding is None or binding.local_path is None:
                 continue
-            if binding.requires == "relay" and relay is None:
+            if binding.requires == "relay" and roster is None:
                 continue
             if binding.requires == "delivery" and delivery is None:
                 continue
@@ -290,6 +304,33 @@ class LocalRoutes(UserRouteActions):
         )
         routes["POST", "/host-local/notifications"] = _errors(self.read_notifications)
         return routes
+
+    def bind_user_routes(
+        self,
+        delivery: AgentMessageDelivery | None,
+        relay: RoutedUserRoutes | None,
+        local: LiveUserRoutes | None,
+    ) -> LiveUserRoutes | None:
+        access = self.user_access
+        access.peer_roster = None if relay is None else relay.peer_agent_rows
+        roster = local if relay is None else relay
+        if roster is None:
+            access.live_roster = None
+        else:
+
+            async def live_roster(request: UserLiveRosterQuery) -> JSONAnswer:
+                return await roster.live_roster(request.model_dump_json(exclude_none=True).encode())
+
+            access.live_roster = live_roster
+        if delivery is None:
+            access.local_send = None
+        else:
+
+            async def local_send(request: AgentSend) -> JSONAnswer:
+                return await self._send_message(request, delivery)
+
+            access.local_send = local_send
+        return roster
 
     def _local_user_route(self, endpoint: UserOperations, binding: UserBinding) -> RouteHandler:
         caller = UserCaller(self.writes.node.local_node)
@@ -368,7 +409,7 @@ class LocalRoutes(UserRouteActions):
     async def refuse_scoped_user(self, _body: bytes) -> JSONAnswer:
         return _json(404, {"error": "user relay is not configured on this Node"})
 
-    def scoped_handler(self, relay: UserRelay | None) -> RouteHandler:
+    def scoped_handler(self, relay: LiveUserRoutes | None) -> RouteHandler:
         base = _errors(self.refuse_scoped_user if relay is None else relay.scoped)
         return wrap_scoped_commands(self.commands, self.agents, base)
 
@@ -697,10 +738,14 @@ class LocalRoutes(UserRouteActions):
 
 
 def local_user_routes(
-    routes: LocalRoutes, delivery: AgentMessageDelivery | None, relay: UserRelay | None
+    routes: LocalRoutes,
+    delivery: AgentMessageDelivery | None,
+    relay: RoutedUserRoutes | None,
+    *,
+    local: LiveUserRoutes | None = None,
 ) -> RouteMap:
-    built = routes.build(delivery, relay=relay)
-    scoped = {("POST", USER_SCOPED_PATH): routes.scoped_handler(relay)}
+    built = routes.build(delivery, relay=relay, local=local)
+    scoped = {("POST", USER_SCOPED_PATH): routes.scoped_handler(local if relay is None else relay)}
     return with_agent_refs({**built, **scoped}, routes.agent_by_alias)
 
 

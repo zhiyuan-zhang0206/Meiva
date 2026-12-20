@@ -1,0 +1,12 @@
+exports = ["birth_fixture.py"]
+
+[uses]
+"registry_fixture.py" = ["birth_fixture.py"]
+"test_birth.py" = ["birth_fixture.py"]
+"test_host_json_read_only.py" = ["registry_fixture.py"]
+"test_host_registry.py" = ["birth_fixture.py", "registry_fixture.py"]
+"test_host_registry_boot.py" = ["birth_fixture.py", "registry_fixture.py"]
+"test_host_shells.py" = ["birth_fixture.py"]
+"test_runtime_overrides.py" = ["birth_fixture.py"]
+"test_sdk_authority.py" = ["birth_fixture.py"]
+"test_sdk_process_lifetime.py" = ["birth_fixture.py"]

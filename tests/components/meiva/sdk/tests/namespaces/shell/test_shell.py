@@ -1,7 +1,7 @@
 """meiva.shell unit tests for the one-shot `run(cmd)`.
 
 Persistent sessions are the agent host's; their end-to-end tests run with the host in
-`meiva_meta_harness/agent_host/invocation/host_runtime/tests/test_host_shells.py`.
+`meiva_meta_harness/deploy_tools/composition/tests/host/test_host_shells.py`.
 """
 
 import os

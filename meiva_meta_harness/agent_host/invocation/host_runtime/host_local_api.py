@@ -1,0 +1,303 @@
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from sqlite3 import Error as SQLiteError
+from typing import Protocol, Self
+from uuid import UUID
+
+from pydantic import UUID7, BaseModel, ConfigDict, JsonValue, TypeAdapter, model_validator
+
+from base.api_contracts.conversation.live_chat import (
+    AgentRosterPage,
+    LiveNodeID,
+    LiveOperations,
+    LiveUserAgent,
+    WorkerObservation,
+)
+from base.api_contracts.identity import parse_agent_uuid
+from meiva_meta_harness.agent_host.invocation.host_local import (
+    HostLocalWrites,
+    HostRoute,
+    HostScopeCheck,
+    RosterCache,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig
+from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import (
+    read_archived_parents,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.contracts import (
+    RosterFocus,
+    ScopedUserCall,
+    live_operations,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.scope import (
+    ApplyUser,
+    JSONAnswer,
+    ReadAgentRows,
+    local_host_scope,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
+    UserActivity,
+    WorkerIdentity,
+    inactive_parent_links,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roster import (
+    AgentRoute,
+    ReadWorkerObservations,
+    roster_parent_links,
+    visible_roster,
+)
+from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
+from meiva_meta_harness.browser_http.notification_wire import NotificationSnapshot
+from meiva_meta_harness.cluster.authority.peer_contract.trust import (
+    canonical_json,
+)
+from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
+from meiva_meta_harness.host.net.read_snapshot import SNAPSHOT_TIMEOUT_S
+
+type LocalNotificationSnapshot = Callable[[], Awaitable[NotificationSnapshot]]
+
+
+class ReadActivity(Protocol):
+    async def __call__(
+        self,
+        agent: UUID,
+        capabilities: LiveOperations,
+        authorize: HostScopeCheck,
+        *,
+        include_schedules: bool,
+        include_workers: bool = False,
+    ) -> LiveUserAgent | None: ...
+
+
+_JSON_OBJECT: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
+_JSON_CONTENT = "application/json"
+
+
+def _error_answer(status: int, message: str) -> JSONAnswer:
+    return status, canonical_json({"error": message}), _JSON_CONTENT
+
+
+def roster_unavailable() -> JSONAnswer:
+    return _error_answer(503, "user peer unavailable; operation outcome may be unconfirmed")
+
+
+class LocalRosterSnapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True, hide_input_in_errors=True)
+
+    node: LiveNodeID
+    agents: tuple[LiveUserAgent, ...]
+    parents: dict[UUID7, UUID7]
+    workers: tuple[WorkerObservation, ...]
+
+    @model_validator(mode="after")
+    def own_agents(self) -> Self:
+        if any(
+            row.node != self.node for row in (*self.agents, *(item.worker for item in self.workers))
+        ):
+            raise ValueError("Roster row belongs to another Host")
+        if len({row.agent for row in self.agents}) != len(self.agents):
+            raise ValueError("Roster contains duplicate Agents")
+        return self
+
+    def wire(self) -> bytes:
+        return canonical_json(self.model_dump(mode="json"))
+
+
+@dataclass(frozen=True, slots=True)
+class HostLocalAPI:
+    """Local application actions and snapshots for the browser and admitted Peer requests."""
+
+    writes: HostLocalWrites
+    apply: ApplyUser
+    local_agents: Callable[[], Sequence[UUID]]
+    activity: ReadActivity
+    local_children: ReadWorkerObservations
+    workers: Mapping[UUID, WorkerIdentity] = field(default_factory=dict[UUID, WorkerIdentity])
+    agent_rows: ReadAgentRows | None = None
+    unlisted_parents: Mapping[UUID, UUID] = field(default_factory=dict[UUID, UUID])
+    local_notifications: LocalNotificationSnapshot | None = None
+    placements: RosterCache[HostRoute] = field(default_factory=RosterCache[HostRoute], init=False)
+
+    @property
+    def node(self) -> str:
+        return self.writes.node.local_node
+
+    def scope(self) -> HostScopeCheck:
+        return local_host_scope(self.node)
+
+    def hosted_here(self, agent: UUID) -> bool:
+        return agent in self.local_agents()
+
+    async def scoped(self, raw: bytes) -> JSONAnswer:
+        request = parse_scoped_user(raw)
+        if isinstance(request, tuple):
+            return request
+        if not self.hosted_here(request.agent):
+            return _error_answer(404, "agent is not hosted on any cluster node")
+        return await self.apply_here(request.action, request.agent, user_values(request))
+
+    async def live_roster(self, raw: bytes) -> JSONAnswer:
+        try:
+            focus = roster_focus(raw)
+        except ValueError:
+            return _error_answer(400, "user live roster takes only a focus")
+        try:
+            local = await self.local_roster(focus)
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
+            return roster_unavailable()
+        return roster_answer(focus, (local,), ())
+
+    async def apply_here(self, action: UserAction, agent: UUID, raw: bytes) -> JSONAnswer:
+        local = self.node
+        placements = await asyncio.to_thread(
+            lambda: list(self.writes.read_roster_placements((agent,)))
+        )
+        if not any(p.host_node == local for p in placements):
+            return _error_answer(409, "user placement has changed")
+        try:
+            return await self.apply(action, agent, raw, self.scope())
+        except NotCurrentHostError:
+            return _error_answer(409, "user placement has changed")
+
+    def _local_parent_links(self) -> dict[UUID, UUID]:
+        return dict(self.unlisted_parents) | {
+            agent: identity.parent for agent, identity in tuple(self.workers.items())
+        }
+
+    async def local_roster(self, focus: RosterFocus | None) -> LocalRosterSnapshot:
+        slots = asyncio.Semaphore(8)
+
+        async def row(route: AgentRoute) -> LiveUserAgent | None:
+            async with slots:
+                return await self.activity(
+                    route.agent,
+                    live_operations(),
+                    self.scope(),
+                    include_schedules=True,
+                    include_workers=True,
+                )
+
+        async with asyncio.timeout(SNAPSHOT_TIMEOUT_S):
+            routes = self._listed(await self._local_routes(), focus)
+            results = await asyncio.gather(*(row(route) for route in routes))
+            agents = tuple(item for item in results if item is not None)
+            parents = self._local_parent_links()
+            roots = tuple(
+                sorted(set(parents.values()) - parents.keys() - {a.agent for a in agents})
+            )
+            workers = await self.local_children(*roots) if roots else ()
+        return LocalRosterSnapshot(
+            node=self.node,
+            agents=agents,
+            workers=workers,
+            parents=parents | roster_parent_links({a.agent: a for a in agents}, workers),
+        )
+
+    async def _local_routes(self) -> list[AgentRoute]:
+        local = self.node
+        agents = tuple(self.local_agents())
+        placements = await asyncio.to_thread(
+            lambda: list(self.writes.read_roster_placements(agents, self.placements))
+        )
+        return [AgentRoute(p.agent, local) for p in placements if p.host_node == local]
+
+    # meiva:note
+    # The roster's own rows: every local Agent except hidden workers, which reach the roster as
+    # their parent's worker observations instead. A host carries thousands of finished hidden
+    # workers; reading each one's activity row overran the roster deadline, so the local node
+    # reported itself incomplete in its own answer. The user's focus is listed even if hidden.
+    def _listed(self, routes: list[AgentRoute], focus: RosterFocus | None) -> list[AgentRoute]:
+        def listed(agent: UUID) -> bool:
+            identity = self.workers.get(agent)
+            if identity is None or identity.display_to_user:
+                return True
+            return focus is not None and focus.matches(agent, identity.alias)
+
+        return [route for route in routes if listed(route.agent)]
+
+
+def parse_scoped_user(raw: bytes) -> ScopedUserCall | JSONAnswer:
+    try:
+        call = ScopedUserCall.model_validate_json(raw)
+    except ValueError:
+        return _error_answer(400, "invalid user request")
+    if call.values.get("agent") != str(call.agent):
+        return _error_answer(400, "user request targets a different Agent")
+    return call
+
+
+def user_values(call: ScopedUserCall) -> bytes:
+    return canonical_json(dict[str, object](call.values))
+
+
+def roster_focus(raw: bytes) -> RosterFocus | None:
+    """`{}`, or `{"focus": "<alias>"}` / `{"focus": "<agent UUID>"}` for the Agent being opened."""
+    parameters = _JSON_OBJECT.validate_json(raw)
+    if parameters == {}:
+        return None
+    match parameters:
+        case {"focus": str() as value} if len(parameters) == 1:
+            if value.isascii() and value.isdigit():
+                return RosterFocus(alias=value)
+            return RosterFocus(agent=parse_agent_uuid(value))
+        case _:
+            raise ValueError("user live roster takes only a focus")
+
+
+def roster_answer(
+    focus: RosterFocus | None,
+    snapshots: tuple[LocalRosterSnapshot, ...],
+    unavailable_hosts: tuple[str, ...],
+) -> JSONAnswer:
+    current: dict[UUID, LiveUserAgent] = {}
+    conflicts: set[UUID] = set()
+    parents: dict[UUID, UUID] = {}
+    for snapshot in snapshots:
+        parents.update(snapshot.parents)
+        for row in snapshot.agents:
+            if row.agent in current:
+                conflicts.add(row.agent)
+            current[row.agent] = row
+    for agent in conflicts:
+        del current[agent]
+    workers = tuple(
+        item
+        for snapshot in snapshots
+        for item in snapshot.workers
+        if item.worker.agent not in conflicts
+    )
+    agents = visible_roster(
+        dict(sorted(current.items())), workers, focus=focus, parent_links=parents
+    )
+    roster = AgentRosterPage[dict[str, object]](
+        agents=tuple(agents),
+        unavailable_hosts=unavailable_hosts,
+    )
+    return 200, canonical_json(roster.model_dump(mode="json")), _JSON_CONTENT
+
+
+async def build_local_api(
+    config: HostConfig,
+    writes: HostLocalWrites,
+    local_agents: Callable[[], Sequence[UUID]],
+    apply: ApplyUser,
+    activity: UserActivity,
+    *,
+    agent_rows: ReadAgentRows,
+    local_notifications: LocalNotificationSnapshot,
+) -> HostLocalAPI:
+    archived = await asyncio.to_thread(
+        read_archived_parents, writes.node.host_db, timeout_s=writes.node.timeout_s
+    )
+    return HostLocalAPI(
+        writes,
+        apply,
+        local_agents,
+        activity.read,
+        activity.children,
+        workers=activity.workers,
+        agent_rows=agent_rows,
+        unlisted_parents=archived | inactive_parent_links(config.agents, activity.aliases),
+        local_notifications=local_notifications,
+    )

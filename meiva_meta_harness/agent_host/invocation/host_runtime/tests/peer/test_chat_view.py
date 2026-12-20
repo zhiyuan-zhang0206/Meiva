@@ -5,7 +5,7 @@ from hashlib import sha256
 import pytest
 
 from base.api_contracts.conversation.live_chat import AdvanceChatSeen, SetChatVisibility
-from meiva_meta_harness.agent_host.invocation.host_runtime.peer.chat_view import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     read_chat_view,
     write_chat_view,
 )

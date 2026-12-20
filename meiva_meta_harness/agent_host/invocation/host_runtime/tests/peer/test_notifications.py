@@ -46,14 +46,16 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.notifications.snapsho
     HostNotifications,
     merge_snapshots,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.peer.agent_label import (
-    display_name,
-    write_label,
-)
-from meiva_meta_harness.agent_host.invocation.host_runtime.peer.chat_view import write_chat_view
 from meiva_meta_harness.agent_host.invocation.host_runtime.routes import (
     LocalRoutes,
     local_user_routes,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
+    display_name,
+    write_label,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
+    write_chat_view,
 )
 from meiva_meta_harness.agent_host.invocation.host_turn_projection import ProjectedTurnQuery
 from meiva_meta_harness.agent_host.invocation.projected_turn import (

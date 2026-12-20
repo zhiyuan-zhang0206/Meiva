@@ -1,4 +1,4 @@
-exports = ["browser_origins.py", "http_dial.py", "peer_exchange.py", "ports.py", "tests"]
+exports = ["browser_origins.py", "http_dial.py", "peer_exchange.py", "ports.py", "read_snapshot.py", "tests"]
 
 [uses]
 "tests" = ["browser_origins.py", "http_dial.py", "ports.py"]

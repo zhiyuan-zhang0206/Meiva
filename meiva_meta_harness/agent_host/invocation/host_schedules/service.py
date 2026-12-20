@@ -8,15 +8,16 @@ from datetime import datetime
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from threading import Lock
+from typing import Protocol
 from uuid import UUID
 
-from meiva_meta_harness.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.browser_http.contracts.schedules import (
     ScheduleDeleteReply,
     ScheduleLogsView,
     ScheduleRunView,
 )
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
+from meiva_meta_harness.host.net.read_snapshot import PeerRead
 
 from .contracts import (
     JSON_MEDIA,
@@ -39,8 +40,14 @@ from .contracts import (
     run_view_of,
 )
 from .engine import LOG_FILE, HostScheduleEngine, ScheduleScope
-from .peer import HostSchedulesPeer
 from .store import ScheduleRow
+
+
+class SchedulePeers(Protocol):
+    async def list_schedules(self, nodes: frozenset[str]) -> PeerRead[HostSchedulesSnapshot]: ...
+
+    async def forward(self, node: str, request: HostSchedulePeerRequest) -> RouteAnswer: ...
+
 
 _log = logging.getLogger(__name__)
 
@@ -90,38 +97,12 @@ class HostSchedulesService:
     work_root: Path
     agents: Callable[[], Sequence[UUID]]
     agent_alias: Callable[[UUID], int | None]
-    peer: HostSchedulesPeer | None = None
+    peer: SchedulePeers | None = None
     undelivered: Undelivered = _nothing_undelivered
     _agent_cache: dict[UUID, tuple[_AgentCacheKey, tuple[HostScheduleEntry, ...]]] = field(
         default_factory=dict, repr=False, compare=False
     )
     _cache_lock: Lock = field(default_factory=Lock, repr=False, compare=False)
-
-    def with_peer(
-        self, exchange: AgentMessagePeerExchange | None, endpoints: frozenset[str] = frozenset()
-    ) -> HostSchedulesService:
-        if exchange is None:
-            return self
-        peer = HostSchedulesPeer(
-            node=self.node,
-            endpoints=endpoints,
-            exchange=exchange,
-            handle_local=self.execute_local_peer,
-        )
-        return HostSchedulesService(
-            node=self.node,
-            known_hosts=self.known_hosts,
-            clock=self.clock,
-            engine=self.engine,
-            agent_state_dir=self.agent_state_dir,
-            work_root=self.work_root,
-            agents=self.agents,
-            agent_alias=self.agent_alias,
-            peer=peer,
-            undelivered=self.undelivered,
-            _agent_cache=self._agent_cache,
-            _cache_lock=self._cache_lock,
-        )
 
     async def list_schedules(self) -> RouteAnswer:
         return await self.read_list()
@@ -179,7 +160,7 @@ class HostSchedulesService:
     def _sorted(self, entries: Sequence[HostScheduleEntry]) -> tuple[HostScheduleEntry, ...]:
         return tuple(sorted(entries, key=lambda e: (e.host, e.scope, e.scope_agent or "", e.id)))
 
-    async def execute_local_peer(self, request: HostSchedulePeerRequest) -> RouteAnswer:
+    async def execute_local(self, request: HostSchedulePeerRequest) -> RouteAnswer:
         if request.action == "list":
             return json_reply(200, self._snapshot(await self._read_local_entries(), ()))
         return await self._execute_local_target(request)

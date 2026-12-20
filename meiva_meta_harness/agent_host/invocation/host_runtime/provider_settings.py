@@ -16,6 +16,9 @@ from base.host.env.processes import ProcessHomes, probe_environment
 from base.paths import workspaces_path
 from meiva.support.host_sdk import SpawnAgent
 from meiva_meta_harness.agent_host.invocation.host_local import ExternalHarnessHandoff
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.subscription_balances import (
+    LocalSubscriptionBalances,
+)
 from meiva_meta_harness.agent_host.invocation.provider.prompt_settings import PromptSettings
 from meiva_meta_harness.agent_host.invocation.provider.session_config import (
     ClaudeRateLimitObserver,
@@ -33,7 +36,6 @@ from .config import (
     require_executable,
     require_external_directory,
 )
-from .peer.subscription_balances import LocalSubscriptionBalances
 
 
 def default_provider_home(harness: Harness | str, user_home: Path) -> Path:

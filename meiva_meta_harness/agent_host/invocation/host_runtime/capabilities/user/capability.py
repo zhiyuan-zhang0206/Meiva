@@ -20,6 +20,16 @@ from pydantic import BaseModel
 from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.host.status import HostUsageRequest
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
+    effective_label,
+    write_label,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
+    ChatViewSubmission,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_attachments import (
+    AttachmentSend,
+)
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
 from meiva_meta_harness.browser_http.contracts.schedules import (
     HostScheduleLogsQuery,
@@ -32,9 +42,6 @@ from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     AttachmentRequest,
 )
 
-from ...peer.agent_label import effective_label, write_label
-from ...peer.chat_view import ChatViewSubmission
-from ...peer.user_attachments import AttachmentSend
 from ..callers import UserAuthorize, UserCaller
 from .contracts import (
     AgentSend,

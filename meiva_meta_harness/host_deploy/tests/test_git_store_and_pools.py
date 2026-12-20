@@ -472,7 +472,11 @@ def test_bridge_discovery_is_scoped_to_the_plist_launcher_and_home(tmp_path: Pat
 
     here = "io.meiva.bridge.antigravity.18"
     default = "io.meiva.bridge.antigravity.27"
-    install(here, entry, ["--module", "meiva_meta_harness.external_bridge", f"--home={home}"])
+    install(
+        here,
+        entry,
+        ["--module", "meiva_meta_harness.external_bridge", f"--home={home}"],
+    )
     install(default, entry, ["--module", "meiva_meta_harness.external_bridge"])
     install("io.meiva.bridge.antigravity.31", entry, ["--home", str(other)])
     install("io.meiva.bridge.antigravity.32", other / "bin" / entry.name, ["--home", str(home)])

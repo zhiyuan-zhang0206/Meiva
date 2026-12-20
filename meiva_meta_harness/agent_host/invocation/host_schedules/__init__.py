@@ -18,7 +18,6 @@ from .engine import (
     ScheduleScope,
     ScriptLaunch,
 )
-from .peer import HostSchedulesPeer
 from .service import HostSchedulesService
 from .store import NewSchedule, ScheduleRow
 
@@ -34,7 +33,6 @@ __all__ = [
     "HostScheduleRunsQuery",
     "HostScheduleScope",
     "HostScheduleTarget",
-    "HostSchedulesPeer",
     "HostSchedulesService",
     "HostSchedulesSnapshot",
     "MessageSink",

@@ -31,10 +31,14 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.runtime_
     RuntimeHarnesses,
     compose_handoff,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.peer.agent_label import shown_labels
-from meiva_meta_harness.agent_host.invocation.host_runtime.peer.live_chat import ConversationStreams
 from meiva_meta_harness.agent_host.invocation.host_runtime.quiesce import QuiesceGate
 from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk import HostSDKServer
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
+    shown_labels,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat import (
+    ConversationStreams,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import RecordProfile
 
 from ...settlement.projection_store import latest_projected_turn

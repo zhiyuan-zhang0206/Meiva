@@ -3,11 +3,16 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
 from base.api_contracts.harness.values import TimelineItem
+from meiva_meta_harness.agent_host.history.transcript_timeline.items import (
+    ReplyPolicy,
+    format_tool_use,
+)
+from meiva_meta_harness.agent_host.history.transcript_timeline.project import ProjectedItem
+from meiva_meta_harness.agent_host.history.transcript_timeline.record.read import (
+    project_record_rows,
+)
 from meiva_meta_harness.harness.session.evidence.record import RecordRow
 from meiva_meta_harness.harness.session.transcript.record_file import FileRow, UnreadRows, scrub
-from meiva_meta_harness.history.transcript_timeline.items import ReplyPolicy, format_tool_use
-from meiva_meta_harness.history.transcript_timeline.project import ProjectedItem
-from meiva_meta_harness.history.transcript_timeline.record.read import project_record_rows
 
 from .work_steps import bounded_work_item, work_chat_visibility, work_item_id
 

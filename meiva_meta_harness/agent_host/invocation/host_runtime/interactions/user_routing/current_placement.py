@@ -20,12 +20,15 @@ from pydantic import BaseModel
 
 from base.api_contracts.identity import parse_agent_uuid
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.scope import (
+    ApplyUser,
+    local_host_scope,
+)
+from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
 
 from ...capabilities.user.capability import user_payload, user_request_agent
 from ...capabilities.user.contracts import user_json
 from ...capabilities.user.table import UserBinding
-from ...peer.user_relay import ApplyUser, local_host_scope
-from ...peer.user_wire import UserAction
 
 NOT_HOSTED_HERE = "agent is not hosted on this node"
 

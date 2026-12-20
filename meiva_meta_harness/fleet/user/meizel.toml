@@ -1,0 +1,6 @@
+exports = ["conversation.py", "directory.py", "user_relay.py", "user_wire.py"]
+
+[uses]
+"conversation.py" = ["user_relay.py"]
+"directory.py" = ["user_wire.py"]
+"user_relay.py" = ["directory.py", "user_wire.py"]

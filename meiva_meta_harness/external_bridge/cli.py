@@ -15,6 +15,8 @@ from base.host.env.process_lifecycle import ProcessKind, unit_lifecycle
 from base.host.env.processes import ProcessHomes, process_environment
 from base.paths.home import home_from_env
 from base.paths.host_home import host_home
+from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender
+from meiva_meta_harness.external_bridge.core.mcp_client import McpStreamableClient
 from meiva_meta_harness.harness.antigravity.rpc import (
     AntigravityServer,
     HttpAgyConversationPort,
@@ -26,9 +28,6 @@ from meiva_meta_harness.harness.antigravity.transcript.snapshot import transcrip
 from meiva_meta_harness.host.system.cron.mechanics import write_launchd_plist
 from meiva_meta_harness.host_deploy.contracts import validate_node_name
 from meiva_meta_harness.host_deploy.plist import BRIDGE_PLIST_PREFIX, render_unit_plist
-
-from .core.attached_sender import AttachedSender
-from .core.mcp_client import McpStreamableClient
 
 _log = logging.getLogger(__name__)
 

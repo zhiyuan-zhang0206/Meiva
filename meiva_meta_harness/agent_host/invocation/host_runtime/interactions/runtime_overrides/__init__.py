@@ -12,6 +12,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from base.agents.messages.timestamp_policy import TimestampSource
 from base.api_contracts.agent_contract import DEFAULT_HARNESS, Harness, is_built_in
+from base.api_contracts.conversation.live_chat import LiveHostModel
 from base.clock import Clock
 from base.host.boundary.untyped import object_of
 from base.log import logger
@@ -25,6 +26,9 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     SenderLookup,
     TurnResultLike,
     client_owned_home,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
+    WorkerIdentity,
 )
 from meiva_meta_harness.agent_host.invocation.provider.context_window import ContextUsageStore
 from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import HostToolLaunch
@@ -52,8 +56,6 @@ from ...capabilities.user.contracts import (
 )
 from ...capabilities.user.contracts import user_json as json_response
 from ...config import AgentConfig, HostConfig, StrictJSON
-from ...peer.user_activity import WorkerIdentity
-from ...peer.user_wire import LiveHostModel
 from .handoff import compose_handoff as compose_handoff
 from .handoff import prepare_handoff as prepare_handoff
 from .handoff import record_handoff, switch_handoff, user_pin

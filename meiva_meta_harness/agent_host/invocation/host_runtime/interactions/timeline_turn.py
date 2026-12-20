@@ -23,6 +23,7 @@ from base.api_contracts.idempotency import (
 )
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from meiva_meta_harness.agent_host.history.page_assembly import PageAssembly
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import (
     ProjectedReplyEntry,
     ProjectedTimelineEntry,
@@ -45,7 +46,6 @@ from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import Le
 from meiva_meta_harness.domain.inbox.host_write import EXTERNAL_MCP_PRINCIPAL, OriginPrincipal
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact
 from meiva_meta_harness.domain.upload_delivery.host_attachments import inbound_attachments
-from meiva_meta_harness.history.page_assembly import PageAssembly
 
 from ..capabilities.user.contracts import (
     UserTimelinePage,

@@ -6,8 +6,7 @@ import sys
 from pathlib import Path
 
 from base.paths.home import user_home
-
-from .cli import BridgeCliContext, run_cli
+from meiva_meta_harness.external_bridge.cli import BridgeCliContext, run_cli
 
 
 def main() -> int:

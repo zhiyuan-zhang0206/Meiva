@@ -18,11 +18,13 @@ from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites,
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.questions import (
     read_open_questions,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.peer.agent_label import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
     display_name,
     effective_label,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.peer.chat_view import read_chat_view
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
+    read_chat_view,
+)
 from meiva_meta_harness.browser_http.notification_wire import (
     Notification,
     NotificationSnapshot,

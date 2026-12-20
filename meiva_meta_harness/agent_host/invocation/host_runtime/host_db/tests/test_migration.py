@@ -21,6 +21,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import (
     mcp_subscriptions,
     record_attention_focus,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import (
+    AgentNumberStore,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import (
     read_stored_registry,
 )
@@ -29,7 +32,6 @@ from meiva_meta_harness.agent_host.invocation.host_schedules.store import (
     NewSchedule,
     insert_schedule,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.agent_numbers import AgentNumberStore
 from meiva_meta_harness.cluster.authority.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.domain.inbox.host_write import OperationKey, OriginPrincipal
 from meiva_meta_harness.host_deploy import read_active_agent_ids

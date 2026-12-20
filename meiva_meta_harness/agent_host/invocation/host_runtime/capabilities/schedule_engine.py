@@ -40,9 +40,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
-from ..peer.listener import PeerRoute
-from ..peer.peer_worker import PeerWorker
-
 _log = logging.getLogger(__name__)
 
 # Where a node schedule's script runs, under the host's state directory.
@@ -252,13 +249,12 @@ def build_schedule_service(
     engine: HostScheduleEngine,
     home: Path,
     now: Callable[[], datetime],
-    peer: PeerWorker | None,
     *,
     agents: Callable[[], Sequence[UUID]],
     agent_alias: Callable[[UUID], int | None],
     delivery: AgentMessageDelivery | None = None,
-) -> tuple[HostSchedulesService, tuple[PeerRoute, ...]]:
-    service = HostSchedulesService(
+) -> HostSchedulesService:
+    return HostSchedulesService(
         node=node,
         known_hosts=writes.node.known_hosts,
         clock=now,
@@ -268,11 +264,4 @@ def build_schedule_service(
         agents=agents,
         agent_alias=agent_alias,
         undelivered=_nothing_undelivered if delivery is None else delivery.pending,
-    ).with_peer(
-        None if peer is None else peer.exchange,
-        frozenset() if peer is None or peer.endpoints is None else frozenset(peer.endpoints),
     )
-    if service.peer is None:
-        return service, ()
-    path, handler, limit = service.peer.route_spec()
-    return service, (PeerRoute(path, handler, limit),)

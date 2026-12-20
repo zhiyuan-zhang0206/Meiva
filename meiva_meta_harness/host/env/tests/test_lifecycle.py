@@ -406,10 +406,10 @@ def test_host_one_shot_launchers_use_the_lifecycle_owner() -> None:
         "base/host/runtime_interpreter.py",
         "base/host/tool_pins.py",
         "meiva_meta_harness/operations/toolchain/git/memory_repo.py",
-        "meiva_meta_harness/agent_host/invocation/host_runtime/peer/subscription_balances.py",
+        "meiva_meta_harness/agent_host/invocation/host_runtime/host_db/subscription_balances.py",
         "meiva_meta_harness/host_deploy/fs_ops.py",
         "meiva_meta_harness/deploy_tools/cli.py",
-        "meiva_meta_harness/deploy_tools/fleet_config.py",
+        "meiva_meta_harness/fleet/ops/config.py",
     )
     raw_launch = {"run", "Popen", "check_call", "check_output"}
     root = Path(__file__).resolve().parents[4]

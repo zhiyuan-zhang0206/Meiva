@@ -11,6 +11,9 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.host.self_capability import canonical_agent_uuid
 from base.api_contracts.identity import try_parse_agent_alias
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
+    AmbiguousAgentAliasError,
+)
 from meiva_meta_harness.browser_http.external_mcp import EventHub, SubscriptionTarget
 from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
@@ -18,7 +21,6 @@ from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 from ..birth import ManagedBirthService
 from ..config import AgentConfig, ManagedBirthFacts
 from ..host_db import mcp_subscriptions
-from ..peer.directory import AmbiguousAgentAliasError
 
 
 def resolve_local_agent(

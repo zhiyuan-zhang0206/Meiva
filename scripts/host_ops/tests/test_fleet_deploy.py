@@ -10,18 +10,18 @@ import httpx
 import pytest
 
 from meiva_meta_harness.deploy_tools import cli
-from meiva_meta_harness.deploy_tools.fleet import (
+from meiva_meta_harness.fleet.ops.deploy import (
     FleetConfig,
     FleetHostTarget,
     FleetRolloutResult,
     deploy_fleet,
     load_fleet_config,
 )
+from meiva_meta_harness.fleet.ops.peer_client import PeerControllerConfig
 from meiva_meta_harness.host_deploy import (
     DeployActionRequest,
     DeployPrepareReply,
     DeployStatusReply,
-    PeerControllerConfig,
 )
 from meiva_meta_harness.host_deploy.git_store import BundleInfo, StagedBundles
 

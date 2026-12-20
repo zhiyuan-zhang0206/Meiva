@@ -17,8 +17,8 @@ from pathlib import Path
 from pydantic import TypeAdapter
 
 from meiva.support.credentials import read_host_credentials
-from meiva_meta_harness.agent_host.invocation.host_runtime.__main__ import build_arg_parser
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import read_bootstrap_config
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.launch_args import build_arg_parser
 from meiva_meta_harness.entrypoints import web_entry
 from meiva_meta_harness.host_deploy import host_plist_label as host_plist_label
 from meiva_meta_harness.host_deploy import web_plist_label as web_plist_label

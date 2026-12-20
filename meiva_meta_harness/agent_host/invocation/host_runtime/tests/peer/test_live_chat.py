@@ -4,7 +4,9 @@ from uuid import UUID
 import pytest
 
 from base.api_contracts.conversation.live_chat import ConversationDraft, DraftBlock
-from meiva_meta_harness.agent_host.invocation.host_runtime.peer.live_chat import ConversationStreams
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat import (
+    ConversationStreams,
+)
 
 _AGENT = UUID("0190a000-0000-7000-8000-00000000f006")
 

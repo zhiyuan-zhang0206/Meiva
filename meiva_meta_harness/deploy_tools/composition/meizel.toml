@@ -1,0 +1,8 @@
+exports = ["host_process.py", "host_runtime.py", "tests"]
+
+[uses]
+"host_runtime.py" = ["host_process.py"]
+"tests" = ["host_runtime.py"]
+
+[roots]
+"host_runtime.py" = { kinds = ["argv", "clock", "environ", "home", "pid", "platform", "random"], why = "host entry captures launch flags, provider delivery, installed service home, interpreter, host clock and runtime randomness" }

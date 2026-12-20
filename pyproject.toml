@@ -534,6 +534,12 @@ root = "meiva_meta_harness/agent_host/daemon/schedules/tests"
 root = "meiva_meta_harness/agent_host/daemon/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/agent_host/history/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/agent_host/history/transcript_timeline/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -601,6 +607,9 @@ root = "meiva_meta_harness/cluster/machine/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/cluster/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/deploy_tools/composition/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/derived/embeddinggemma/tests"
@@ -691,12 +700,6 @@ root = "meiva_meta_harness/harness/session/transcript/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/harness/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/history/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/history/transcript_timeline/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/host/converge/tests"

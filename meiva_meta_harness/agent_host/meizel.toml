@@ -1,8 +1,7 @@
-exports = ["daemon", "__main__.py", "invocation", "lifecycle"]
+exports = ["daemon", "history", "invocation", "lifecycle"]
 
 [purity]
 "__init__.py" = "strict"
 
 [uses]
-"__main__.py" = ["invocation"]
-"invocation" = ["daemon", "lifecycle"]
+"invocation" = ["daemon", "history", "lifecycle"]

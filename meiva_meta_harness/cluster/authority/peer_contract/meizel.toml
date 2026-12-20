@@ -1,7 +1,6 @@
-exports = ["agent_numbers.py", "authority.py", "authority_store.py", "legacy_aliases.py", "tests", "trust.py"]
+exports = ["authority.py", "authority_store.py", "legacy_aliases.py", "tests", "trust.py"]
 
 [uses]
-"agent_numbers.py" = ["legacy_aliases.py", "trust.py"]
 "authority_store.py" = ["authority.py", "trust.py"]
 "legacy_aliases.py" = ["trust.py"]
 "tests" = ["authority.py", "authority_store.py", "trust.py"]

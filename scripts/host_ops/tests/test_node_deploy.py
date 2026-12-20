@@ -112,7 +112,7 @@ def test_node_entry_dynamic_symlink(tmp_path: Path) -> None:
         "-X",
         "utf8",
         "-m",
-        "meiva_meta_harness.agent_host.invocation.host_runtime",
+        "meiva_meta_harness.deploy_tools.composition.host_runtime",
         "--home",
     ]
     assert cmd[-2:] == ["--browser-port", "8280"]

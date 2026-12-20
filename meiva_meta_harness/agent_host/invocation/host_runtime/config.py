@@ -4,7 +4,7 @@ import json
 import os
 import re
 import stat
-from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address
+from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
@@ -190,41 +190,6 @@ class AgentConfig(_ConfiguredRoute):
             raise ValueError("Meiva Harness requires an explicit prefix profile and model")
 
 
-class PeerConfig(StrictJSON):
-    host: str = "127.0.0.1"
-    port: Port
-    cluster_token_file: Path
-    endpoints: dict[str, str]
-    protected_peer_network: IPv4Network | IPv6Network | None = None
-
-    def admits_plaintext(self, address: IPv4Address | IPv6Address) -> bool:
-        network = self.protected_peer_network
-        return address.is_loopback or (
-            network is not None
-            and address in network
-            and not (address.is_global or address.is_multicast or address.is_unspecified)
-        )
-
-    @model_validator(mode="before")
-    @classmethod
-    def require_cluster_token(cls, data: object) -> object:
-        fields = data
-        if isinstance(fields, dict) and "cluster_token_file" not in fields:
-            raise ValueError(
-                "peer.cluster_token_file is required: every peer Node authenticates with the "
-                "cluster token, the same file on every fleet host"
-            )
-        return data
-
-    @model_validator(mode="after")
-    def validate_bind(self) -> Self:
-        if not self.admits_plaintext(ip_address(self.host)):
-            raise ValueError(
-                "Plaintext peer listener must bind to loopback or its protected peer network"
-            )
-        return self
-
-
 class ClaudeBalanceSource(StrictJSON):
     account: SubscriptionAccountID
     agent: UUID
@@ -247,7 +212,6 @@ class NodeConfig(StrictJSON):
     local_token_file: Path
     credentials_file: Path | None = None
     workspace_root: Path | None = None
-    peer: PeerConfig | None = None
     meiva_harness_executable: Path | None = None
     claude: Path | None = None
     codex: Path | None = None
@@ -284,8 +248,6 @@ class NodeConfig(StrictJSON):
 
     @model_validator(mode="after")
     def validate_bootstrap(self) -> Self:
-        if self.peer is not None and self.peer.port == self.port:
-            raise ValueError("local and peer listeners must have distinct ports")
         if len({(entry.provider, entry.account) for entry in self.subscription_balances}) != len(
             self.subscription_balances
         ):
@@ -416,13 +378,18 @@ class HostConfig(NodeConfig):
 def read_bootstrap_config(path: Path, *, home: Path) -> NodeConfig:
     """Read the strict, closed `host.json` node bootstrap; the registry lives in host.db."""
     raw = read_host_json(path, home=home)
-    return NodeConfig.model_validate_json(json.dumps(host_json_document(raw, home=home)))
+    document = host_json_document(raw, home=home)
+    _ = document.pop("peer", None)
+    return NodeConfig.model_validate_json(json.dumps(document))
 
 
 def read_config(path: Path, *, home: Path) -> HostConfig:
     """The runtime configuration: the `host.json` bootstrap plus the seeded host.db registry."""
-    raw = read_host_json(path, home=home)
-    bootstrap = NodeConfig.model_validate_json(json.dumps(host_json_document(raw, home=home)))
+    bootstrap = read_bootstrap_config(path, home=home)
+    return load_registry_config(bootstrap, home=home)
+
+
+def load_registry_config(bootstrap: NodeConfig, *, home: Path) -> HostConfig:
     stored = read_stored_registry(registry_database(home))
     if stored is None:
         raise ValueError(
@@ -444,6 +411,10 @@ def compose_node_json(bootstrap: NodeConfig, stored: StoredRegistry) -> str:
 def read_host_json(path: Path, *, home: Path) -> bytes:
     """The raw `host.json`. The running host only reads it."""
     return _file_in_home(path, home).read_bytes()
+
+
+def digest_local_token(token: str) -> str:
+    return sha256(token.encode("ascii")).hexdigest()
 
 
 def read_local_token(path: Path, *, home: Path) -> str:

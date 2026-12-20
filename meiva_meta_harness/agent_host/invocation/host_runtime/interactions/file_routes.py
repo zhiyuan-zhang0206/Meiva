@@ -10,6 +10,11 @@ from uuid import UUID
 from base.agents.to_user.models import WorkspaceDocumentResponse, WorkspaceFileResponse
 from meiva.support.to_user.document import read_workspace_document
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_attachments import (
+    AttachedReceipt,
+    QuoteUnavailableError,
+    UserAttachments,
+)
 from meiva_meta_harness.browser_http.contracts.receipts import AttachedSendReceipt
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError, OriginPrincipal
@@ -28,7 +33,6 @@ from ..capabilities.user.contracts import (
     user_json,
     user_receipt,
 )
-from ..peer.user_attachments import AttachedReceipt, QuoteUnavailableError, UserAttachments
 from .linked_reply import LinkedReply, ReplyReader
 from .quote_admission import valid_host_quote
 

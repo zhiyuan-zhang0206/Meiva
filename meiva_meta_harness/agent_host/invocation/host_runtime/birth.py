@@ -21,8 +21,11 @@ from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.atomic_io import fsync_parent
 from meiva.support.host_sdk import SpawnAgent
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import (
+    AgentNumberStore,
+    HistoricalAgentNumbers,
+)
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
-from meiva_meta_harness.cluster.authority.peer_contract.agent_numbers import AgentNumberStore
 from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.cluster.authority.peer_contract.trust import PeerContractError
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -289,12 +292,16 @@ class ManagedBirthService:
         stopping: asyncio.Event,
         *,
         active: Set[UUID] | None = None,
+        peer_nodes: frozenset[str] = frozenset(),
+        historical_numbers: HistoricalAgentNumbers | None = None,
     ) -> None:
         self._state, self._writes, self._now = state, writes, now
         self._allocate, self._register, self._stopping = allocate, register, stopping
         self._serial = asyncio.Lock()
         self._entries = {entry.agent: entry for entry in state.config.agents}
         self._active = active
+        self._peer_nodes = peer_nodes
+        self._historical_numbers = historical_numbers
         numbering = state.config.agent_numbering
         self._numbers = (
             None if numbering is None else AgentNumberStore(state.config.node, numbering)
@@ -317,25 +324,31 @@ class ManagedBirthService:
             return None
         node = self._writes.node
         with HOST_DB.read(node.host_db, timeout_s=node.timeout_s) as conn:
-            return self._numbers.agent(conn, alias)
+            current = self._numbers.agent(conn, alias)
+            if current is None and self._historical_numbers is not None:
+                return self._historical_numbers.agent(conn, alias)
+            return current
 
     def number(self, agent: UUID) -> int | None:
         if self._numbers is None:
             return None
         node = self._writes.node
         with HOST_DB.read(node.host_db, timeout_s=node.timeout_s) as conn:
-            return self._numbers.number(conn, agent)
+            current = self._numbers.number(conn, agent)
+            if current is None and self._historical_numbers is not None:
+                return self._historical_numbers.number(conn, agent)
+            return current
 
     def resolve_host(self, target: str | None) -> str:
-        peer = self._state.config.peer
-        peers: frozenset[str] = frozenset(peer.endpoints) if peer is not None else frozenset()
-        return resolve_target_machine(target, local_node=self._state.config.node, peer_nodes=peers)
+        return resolve_target_machine(
+            target, local_node=self._state.config.node, peer_nodes=self._peer_nodes
+        )
 
-    def record_remote_alias(self, agent: UUID, alias: int) -> None:
+    def write_number_binding(self, write: Callable[[Connection, AgentNumberStore], None]) -> None:
         if self._numbers is None:
             raise PeerContractError("Managed birth has no Agent number slot")
         with self._number_write() as conn:
-            self._numbers.record_remote(conn, agent, alias)
+            write(conn, self._numbers)
 
     def _active_profiles(self) -> tuple[ChatBirthConfig, ...]:
         if self._numbers is None or self._stopping.is_set():
@@ -513,12 +526,9 @@ class ManagedBirthService:
     async def create_remote_child(
         self,
         parent: UUID,
-        parent_alias: int | None,
         request: SpawnAgent,
         scope: BirthCallerScope,
     ) -> tuple[UUID, int]:
-        if parent_alias is not None:
-            await asyncio.to_thread(self.record_remote_alias, parent, parent_alias)
         entry, alias = await self._commit_child(parent, request, scope, remote=True)
         return entry.agent, alias
 

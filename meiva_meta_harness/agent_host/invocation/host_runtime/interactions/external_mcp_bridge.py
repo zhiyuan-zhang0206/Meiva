@@ -20,6 +20,17 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.host.self_capability import INBOX_MESSAGE_EVENT_TYPE
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer import PeerDelivery
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
+    ReadPeerDirectory,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
+    ShownLabels,
+    birth_labels,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.turn_calls import (
+    TurnCancelPort,
+)
 from meiva_meta_harness.agent_host.invocation.host_schedules import HostScheduleEngine
 from meiva_meta_harness.browser_http.external_mcp import (
     AuthConfig,
@@ -38,7 +49,7 @@ from ..capabilities.callers import CapabilityRouting
 from ..capabilities.directory import DirectoryLabels
 from ..capabilities.lifecycle_capability import LifecycleAccess
 from ..capabilities.memory import SemanticMemory
-from ..capabilities.peer import HostDeliverFn, PeerAccess, peer_row
+from ..capabilities.peer import HostDeliverFn, PeerAccess, PeerCalls, PeerStatusReader, peer_row
 from ..capabilities.self_capability import SelfAccess
 from ..capabilities.service import HostCapabilityService, MemoryAccess, UnknownAgentError
 from ..capabilities.user.capability import UserAccess
@@ -47,10 +58,6 @@ from ..host_db import (
     ensure_host_db,
     host_db_connection,
 )
-from ..peer.agent_calls import AgentPeerCalls, TurnCancelPort
-from ..peer.agent_label import ShownLabels, birth_labels
-from ..peer.directory import ReadPeerDirectory
-from ..peer.host_status import HostStatusPeer
 from .external_host_state import (
     HostScheduleSubscriptionMixin,
     configured_agent_maps,
@@ -83,8 +90,9 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     projection: ProjectionReader | None = None
     loop: asyncio.AbstractEventLoop | None = None
     host_deliver: HostDeliverFn | None = None
-    agent_calls: AgentPeerCalls | None = None
-    peer_status: HostStatusPeer | None = None
+    agent_calls: PeerCalls | None = None
+    message_outbox: PeerDelivery | None = None
+    peer_status: PeerStatusReader | None = None
     peer_directory: ReadPeerDirectory | None = None
     managed_births: Mapping[UUID, ManagedBirthFacts] = field(
         default_factory=dict[UUID, ManagedBirthFacts]
@@ -106,13 +114,12 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
         self.labels = ShownLabels(
             self.writes, birth_labels(self.configured_agents, self.managed_births)
         )
-        message_delivery = None if self.agent_calls is None else self.agent_calls.delivery
         peer = PeerAccess(
             writes=self.writes,
             turns=self.delivery,
             latest_reply=self._latest_reply,
             births=self.birth_service,
-            delivery=message_delivery,
+            delivery=self.message_outbox,
             calls=self.agent_calls,
             host_deliver=self.host_deliver,
             read_running=self._read_cluster_turn_id,
@@ -257,8 +264,9 @@ def build_external_mcp_router(
     issuer_url: str | None = None,
     allow_fake_ip_webhooks: bool = False,
     host_deliver: HostDeliverFn | None = None,
-    agent_calls: AgentPeerCalls | None = None,
-    peer_status: HostStatusPeer | None = None,
+    agent_calls: PeerCalls | None = None,
+    message_outbox: PeerDelivery | None = None,
+    peer_status: PeerStatusReader | None = None,
     peer_directory: ReadPeerDirectory | None = None,
     managed_births: Mapping[UUID, ManagedBirthFacts] | None = None,
     configured_agents: Sequence[AgentConfig] = (),
@@ -296,6 +304,7 @@ def build_external_mcp_router(
         loop=loop,
         host_deliver=host_deliver,
         agent_calls=agent_calls,
+        message_outbox=message_outbox,
         peer_status=peer_status,
         peer_directory=peer_directory,
         managed_births={} if managed_births is None else managed_births,

@@ -62,7 +62,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.service 
     AgentCaller,
     MemoryAccess,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.peer.directory import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
     AmbiguousAgentAliasError,
 )
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError, OperationKey

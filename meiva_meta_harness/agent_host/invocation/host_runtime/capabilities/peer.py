@@ -40,6 +40,20 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection_reads imp
     LatestReplyReader,
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_call_contracts import (
+    InterruptResult,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
+    ReadPeerDirectory,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.status_contracts import (
+    HostStatusAck,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.turn_calls import (
+    NODE_CALLER,
+    TurnCancelPort,
+)
+from meiva_meta_harness.agent_host.invocation.inbound_result import HostDeliverReply
 from meiva_meta_harness.domain.inbox.host_write import (
     EXTERNAL_MCP_PRINCIPAL,
     InboundRequest,
@@ -48,13 +62,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
-
-from ...peer_pull import PeerRead
-from ..peer.agent_call_wire import InterruptResult
-from ..peer.agent_calls import NODE_CALLER, TurnCancelPort
-from ..peer.directory import ReadPeerDirectory
-from ..peer.host_deliver import HostDeliverReply
-from ..peer.host_status import HostStatusAck
+from meiva_meta_harness.host.net.read_snapshot import PeerRead
 
 _log = logging.getLogger(__name__)
 

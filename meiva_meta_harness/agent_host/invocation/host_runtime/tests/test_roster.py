@@ -15,9 +15,13 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     RosterCache,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.__main__ import build_arg_parser
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.launch_args import build_arg_parser
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
+    ShownLabels,
+    birth_displays,
 )
 from meiva_meta_harness.cluster.authority.peer_contract.authority import AuthorityState
 from meiva_meta_harness.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
@@ -32,7 +36,6 @@ from ..capabilities.user.capability import UserLabels
 from ..config import AgentConfig, DirectoryFacts, ManagedBirthFacts
 from ..interactions.timeline_turn import timeline_sender_lookup
 from ..interactions.user_routing.agent_ref import with_agent_refs
-from ..peer.agent_label import ShownLabels, birth_displays
 from ..routes import LocalRoutes
 from .host_fixture import fixed_now, fixture_host, submit_chat
 

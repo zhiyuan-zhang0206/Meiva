@@ -9,7 +9,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 ISOLATED_MODULE_FLAGS = ("-I", "-B", "-X", "utf8", "-m")
-HOST_RUNTIME_MODULE = "meiva_meta_harness.agent_host.invocation.host_runtime"
+HOST_RUNTIME_MODULE = "meiva_meta_harness.deploy_tools.composition.host_runtime"
 
 
 def resolve_entry_target(

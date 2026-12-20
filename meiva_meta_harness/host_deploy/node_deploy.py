@@ -64,8 +64,8 @@ _log = logging.getLogger(__name__)
 DEFAULT_HOST_LABEL: Final[str] = "com.meiva.agent-host"
 PREFLIGHT_SCRIPT: Final[str] = (
     "import pathlib, sys; "
-    "from meiva_meta_harness.agent_host.invocation.host_runtime.config import read_bootstrap_config; "
-    "import meiva_meta_harness.agent_host.invocation.host_runtime.__main__; "
+    "from meiva_meta_harness.fleet.config import read_fleet_bootstrap as read_bootstrap_config; "
+    "import meiva_meta_harness.deploy_tools.composition.host_runtime; "
     "import meiva_meta_harness.external_mcp.router; "
     "read_bootstrap_config(pathlib.Path(sys.argv[2]), home=pathlib.Path(sys.argv[1]))"
 )

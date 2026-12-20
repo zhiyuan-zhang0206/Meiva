@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
 from functools import partial
@@ -21,12 +21,12 @@ from base.db.sqlite.write import WriteConnectionRejectedError
 from base.host.boundary.untyped import object_sequence
 from base.lm.pricing import PriceBook
 from base.log import logger
-from meiva_meta_harness.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import iso_utc
 from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.inbox.attention.model import UserSend
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
+from meiva_meta_harness.host.net.read_snapshot import PeerRead
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
 from ..config import HostConfig, ManagedBirthFacts
@@ -40,13 +40,12 @@ from ..host_db import (
     summarize_host_attention,
     upsert_subscription_balance,
 )
-from .activity_peer import (
+from .activity_contracts import (
     ActivityRequest,
     ActivitySnapshot,
     TurnHour,
     UsageHour,
     activity_duration,
-    pull_activity,
     read_local_activity,
 )
 from .activity_turns import TurnActivity, accumulate_turn_activity
@@ -252,8 +251,8 @@ class LocalHostActivity:
         self,
         request: HostUsageRequest,
         running: Callable[[], int],
-        exchange: AgentMessagePeerExchange | None,
-        nodes: frozenset[str],
+        read_peers: Callable[[ActivityRequest], Awaitable[PeerRead[ActivitySnapshot]]]
+        | None = None,
     ) -> tuple[int, bytes, str]:
         query = ActivityRequest(
             ingress=self.node, as_of=self.clock().astimezone(UTC), hours=request.hours
@@ -261,7 +260,7 @@ class LocalHostActivity:
         try:
             local, peers = await asyncio.gather(
                 read_local_activity(partial(self.snapshot, running=running()), query),
-                pull_activity(exchange, nodes - {self.node}, query),
+                _read_peer_activity(read_peers, query),
             )
             snapshot = merge_activity(
                 local,
@@ -272,6 +271,13 @@ class LocalHostActivity:
         except (OSError, SQLiteError, ValueError, WriteConnectionRejectedError):
             return 503, b'{"error":"Host usage is unavailable"}', "application/json"
         return 200, snapshot.model_dump_json().encode(), "application/json"
+
+
+async def _read_peer_activity(
+    read_peers: Callable[[ActivityRequest], Awaitable[PeerRead[ActivitySnapshot]]] | None,
+    query: ActivityRequest,
+) -> PeerRead[ActivitySnapshot]:
+    return PeerRead({}, ()) if read_peers is None else await read_peers(query)
 
 
 def _turn_totals(sources: tuple[ActivitySnapshot, ...]) -> HostTurnActivity | None:

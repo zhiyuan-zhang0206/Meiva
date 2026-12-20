@@ -6,9 +6,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from meiva_meta_harness.deploy_tools.contracts import HostLayout
 from meiva_meta_harness.host_deploy import read_deploy_status
-
-from .contracts import HostLayout
 
 _SUMMARY_KEYS = (
     "bundle_kind",

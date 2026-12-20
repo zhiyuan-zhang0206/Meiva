@@ -52,6 +52,7 @@ _HIGH_RISK_PATHS = {
         "meiva_meta_harness/desktop/permissions_helper/",
         "scripts/ci/helper_smoke/",
         "meiva_meta_harness/deploy_tools/",
+        "meiva_meta_harness/fleet/",
         "scripts/structure/platform_lane_coverage.py",
     ),
     "release and CI wiring": (

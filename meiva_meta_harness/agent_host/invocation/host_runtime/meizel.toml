@@ -1,26 +1,25 @@
-exports = ["__main__.py", "birth.py", "capabilities", "config.py", "history", "host_db", "host_json.py", "interactions", "notifications", "registry", "registry_store.py", "routes.py", "serve", "tests"]
+exports = ["birth.py", "capabilities", "config.py", "history", "host_db", "host_json.py", "host_local_api.py", "interactions", "notifications", "provider_settings.py", "provision.py", "quiesce.py", "registry", "registry_store.py", "routes.py", "sdk", "serve", "tests", "user_views"]
 
 [uses]
-"__main__.py" = ["capabilities", "config.py", "peer", "provider_settings.py", "serve"]
-"birth.py" = ["config.py", "provider_settings.py", "registry", "registry_store.py"]
-"capabilities" = ["config.py", "host_db", "peer"]
+"host_local_api.py" = ["config.py", "registry_store.py", "user_views"]
+"user_views" = ["config.py"]
+"birth.py" = ["config.py", "host_db", "provider_settings.py", "registry", "registry_store.py"]
+"capabilities" = ["config.py", "host_db", "user_views"]
 "config.py" = ["host_json.py", "registry_store.py"]
 "history" = ["config.py", "provider_settings.py"]
 "host_db" = ["registry_store.py"]
-"interactions" = ["birth.py", "capabilities", "config.py", "history", "host_db", "peer"]
-"notifications" = ["interactions", "peer"]
-"peer" = ["config.py", "registry_store.py"]
-"provider_settings.py" = ["config.py", "peer"]
+"interactions" = ["birth.py", "capabilities", "config.py", "history", "host_db", "user_views"]
+"notifications" = ["interactions", "user_views"]
+"provider_settings.py" = ["config.py", "host_db"]
 "provision.py" = ["config.py", "history"]
 "registry" = ["config.py", "host_db", "registry_store.py"]
-"routes.py" = ["capabilities", "config.py", "history", "interactions", "notifications", "peer"]
-"sdk" = ["birth.py", "capabilities", "interactions", "peer"]
-"serve" = ["birth.py", "capabilities", "config.py", "interactions", "notifications", "peer", "provider_settings.py", "provision.py", "quiesce.py", "registry", "routes.py", "sdk"]
-"tests" = ["__init__.py", "__main__.py", "birth.py", "capabilities", "config.py", "host_db", "host_json.py", "interactions", "notifications", "peer", "provider_settings.py", "provision.py", "quiesce.py", "registry", "registry_store.py", "routes.py", "sdk", "serve"]
+"routes.py" = ["capabilities", "config.py", "history", "interactions", "notifications", "user_views"]
+"sdk" = ["birth.py", "capabilities", "interactions", "user_views"]
+"serve" = ["birth.py", "capabilities", "config.py", "host_db", "interactions", "provider_settings.py", "provision.py", "quiesce.py", "registry", "sdk", "user_views"]
+"tests" = ["capabilities", "config.py", "host_db", "interactions", "notifications", "provision.py", "routes.py", "sdk", "serve", "user_views"]
 
 [purity]
 "__init__.py" = "strict"
 
 [roots]
-"__main__.py" = { kinds = ["argv", "clock", "environ", "home", "pid", "platform", "random"], why = "standalone host-local host entry captures launch flags, provider delivery, installed service home, interpreter, host clock and runtime randomness" }
 "birth.py" = { kinds = ["argv", "clock", "platform", "random"], why = "offline Agent birth command captures flags, the platform for fsync semantics, and mints the UUID with its UTC clock and cryptographic randomness" }

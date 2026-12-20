@@ -63,23 +63,25 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import (
     ensure_host_db,
     host_db_connection,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.peer.agent_call_wire import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_call_contracts import (
     InterruptResult,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.peer.directory import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
     AmbiguousAgentAliasError,
+    HostDirectorySnapshot,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.peer.host_deliver import HostDeliverReply
-from meiva_meta_harness.agent_host.invocation.host_runtime.peer.host_status import HostStatusAck
-from meiva_meta_harness.agent_host.invocation.host_runtime.peer.user_wire import PeerDirectoryReply
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.status_contracts import (
+    HostStatusAck,
+)
 from meiva_meta_harness.agent_host.invocation.host_schedules import (
     HostScheduleEngine,
     ScriptLaunch,
 )
-from meiva_meta_harness.agent_host.invocation.peer_pull import PeerRead
+from meiva_meta_harness.agent_host.invocation.inbound_result import HostDeliverReply
 from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_hosts
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest, OperationKey
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import inline_publications_before
+from meiva_meta_harness.host.net.read_snapshot import PeerRead
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 NOW = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
@@ -447,10 +449,10 @@ class RecordedPeerStatus:
 class RecordedDirectory:
     rows: tuple[RosterAgent, ...] = ()
 
-    async def snapshot(self) -> PeerRead[PeerDirectoryReply]:
+    async def snapshot(self) -> PeerRead[HostDirectorySnapshot]:
         return PeerRead(
             {
-                node: PeerDirectoryReply(
+                node: HostDirectorySnapshot(
                     node=node, agents=tuple(row for row in self.rows if row.node == node)
                 )
                 for node in {row.node for row in self.rows}

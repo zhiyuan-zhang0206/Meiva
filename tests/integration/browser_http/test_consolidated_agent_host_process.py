@@ -51,7 +51,7 @@ async def _start_consolidated_agent_host(
     return await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
-        "meiva_meta_harness.agent_host",
+        "meiva_meta_harness.deploy_tools.composition.host_runtime",
         "--home",
         str(home),
         "--config",

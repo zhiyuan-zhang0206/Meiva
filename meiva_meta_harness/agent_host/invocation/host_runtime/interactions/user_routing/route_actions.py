@@ -20,6 +20,9 @@ from base.api_contracts.identity import parse_agent_uuid
 from meiva_meta_harness.agent_host.invocation.external.host_commands import HostCommands
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
+    ChatViewSubmission,
+)
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
 from meiva_meta_harness.browser_http.contracts.commands import CommandsResponse
 from meiva_meta_harness.browser_http.contracts.receipts import QuestionAnswerReceipt
@@ -41,7 +44,6 @@ from ...capabilities.user.contracts import (
     user_json,
 )
 from ...history import read_history
-from ...peer.chat_view import ChatViewSubmission
 from ..file_routes import UserFiles
 from ..questions import HostQuestions, ResolvedQuestions
 from ..steps import HostSteps

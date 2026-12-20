@@ -9,6 +9,9 @@ from collections.abc import Awaitable, Callable
 from typing import Literal
 
 from base.api_contracts.host.status import HostUsageRequest
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
+    ChatViewSubmission,
+)
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
 from meiva_meta_harness.browser_http.contracts.schedules import (
     HostScheduleLogsQuery,
@@ -17,7 +20,6 @@ from meiva_meta_harness.browser_http.contracts.schedules import (
 )
 from meiva_meta_harness.domain.to_user.host_workspace import HostWorkspaceRead
 
-from ...peer.chat_view import ChatViewSubmission
 from ..callers import UserCaller
 from .capability import ScheduleAction, UserOperations
 from .contracts import (

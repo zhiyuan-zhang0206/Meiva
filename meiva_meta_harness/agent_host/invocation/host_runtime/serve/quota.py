@@ -27,6 +27,10 @@ from base.lm.system_note import wrap_system_note
 from base.log import logger
 from meiva.support.host_sdk import RestartSelf
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers import QueueWake
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
+    WorkerIdentity,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
 )
@@ -52,9 +56,6 @@ from ..capabilities.user.contracts import (
     StoredRuntimePin,
 )
 from ..interactions.runtime_overrides import RuntimeHarnesses
-from ..peer.host_status import HostStatusService
-from ..peer.queue_workers import QueueWake
-from ..peer.user_activity import WorkerIdentity
 from ..provider_settings import FallbackCatalogue
 from .host_process import HostProcess
 
@@ -514,7 +515,7 @@ async def bind_quota_fallback(
     inbox: QueueWake,
     roster: dict[UUID, Harness],
     workers: dict[UUID, WorkerIdentity],
-    status: HostStatusService,
+    local_balances: Callable[[], tuple[SubscriptionBalance, ...]],
     lifecycle: LifecycleAccess,
 ) -> QuotaFallback:
     config = process.config
@@ -523,7 +524,7 @@ async def bind_quota_fallback(
         config.subscription_balances,
         None if claude is None else claude.account,
         process.clock.now,
-        status.local_balances,
+        local_balances,
     )
     catalogue = FallbackCatalogue(
         config,

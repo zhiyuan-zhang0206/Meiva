@@ -1,5 +1,5 @@
 # meiva:note
-# `meiva.shell.run_background`: the SDK entry's argument checks, which run before it asks the agent host for a session. A run's session, log and completion notice are the agent host's, tested with the host in `meiva_meta_harness/agent_host/invocation/host_runtime/tests/test_host_shells.py`.
+# `meiva.shell.run_background`: the SDK entry's argument checks, which run before it asks the agent host for a session. A run's session, log and completion notice are the agent host's, tested with the host in `meiva_meta_harness/deploy_tools/composition/tests/host/test_host_shells.py`.
 from typing import Any
 
 import pytest

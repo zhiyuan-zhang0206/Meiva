@@ -67,6 +67,10 @@ from base.api_contracts.identity import try_parse_agent_alias
 from base.api_contracts.memory_search import MemorySearchPurpose
 from base.native_process.ownership import OwnedProcess
 from meiva.support.host_sdk import AgentInterruptResult, InterruptAgent, SpawnAgent
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
+    AmbiguousAgentAliasError,
+    find_agent,
+)
 from meiva_meta_harness.agent_host.invocation.host_schedules import HostScheduleEngine, ScheduleRow
 from meiva_meta_harness.agent_host.invocation.host_schedules.store import format_instant
 from meiva_meta_harness.cluster.authority.peer_contract.trust import body_digest, canonical_json
@@ -78,7 +82,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 
 from ..config import ManagedBirthFacts
-from ..peer.directory import AmbiguousAgentAliasError, find_agent
 from .callers import AgentCaller, CapabilityRouting, ExternalCaller
 from .decisions import ScheduleSpec, schedule_target
 from .directory import DirectoryLabels, collect_agents_page

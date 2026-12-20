@@ -1,7 +1,7 @@
 import asyncio
 from uuid import UUID
 
-from meiva_meta_harness.agent_host.invocation.host_runtime.peer.queue_workers import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers import (
     QueueWake,
     sweep_next,
 )

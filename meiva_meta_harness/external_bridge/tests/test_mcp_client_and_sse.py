@@ -21,7 +21,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.test_cr
 )
 from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender
-from meiva_meta_harness.external_bridge.core.mcp_client import McpRpcError, McpStreamableClient
+from meiva_meta_harness.external_bridge.core.mcp_client import (
+    McpRpcError,
+    McpStreamableClient,
+)
 from meiva_meta_harness.harness.antigravity.rpc import AgyPreSubmitError
 from meiva_meta_harness.host.net.tests.local_http import serve_asgi
 

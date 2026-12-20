@@ -7,27 +7,30 @@ import sys
 import time
 from collections.abc import Sequence
 from dataclasses import asdict
-from datetime import UTC, datetime
 from pathlib import Path
 
-from base.host.env.lifecycle import child_environment, spawn_logged
-from base.host.env.process_lifecycle import ProcessKind
 from base.paths.home import user_home as resolve_user_home
 from base.paths.host_home import host_home
+from meiva_meta_harness.deploy_tools.contracts import (
+    DeployResult,
+    HostLayout,
+    PruneResult,
+)
+from meiva_meta_harness.deploy_tools.deploy_report import inspect_release
+from meiva_meta_harness.deploy_tools.fs_ops import read_symlink_target
+from meiva_meta_harness.deploy_tools.harness_deploy import install_harness
+from meiva_meta_harness.deploy_tools.node_deploy import (
+    NodeDeployer,
+    activate_prepared_release,
+    build_default_deployer,
+)
+from meiva_meta_harness.deploy_tools.plist import run_host_preflight
 from meiva_meta_harness.host_deploy import DEFAULT_BROWSER_PORT
 from meiva_meta_harness.host_deploy.contracts import resolve_host_config_path
 from meiva_meta_harness.host_deploy.node_deploy import (
     finalize_local_token_file,
     migrate_local_token_file,
 )
-
-from .contracts import DeployResult, HostLayout, PruneResult
-from .deploy_report import inspect_release
-from .fleet import default_runner, deploy_fleet, load_fleet_config
-from .fs_ops import read_symlink_target
-from .harness_deploy import install_harness
-from .node_deploy import NodeDeployer, activate_prepared_release, build_default_deployer
-from .plist import run_host_preflight
 
 
 def _emit_deploy_result(res: DeployResult) -> None:
@@ -102,39 +105,6 @@ def _register_status(
 ) -> None:
     status = subparsers.add_parser("status", help="Inspect unified host layout.")
     _ = status.add_argument("--host-home", "--home", dest="home", type=Path, default=default_home)
-
-
-def _register_fleet_command(
-    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
-    user_home: Path,
-    default_repo: Path,
-) -> None:
-    fleet = subparsers.add_parser(
-        "fleet", help="Deploy one unified release across configured fleet hosts (peer transport)."
-    )
-    _ = fleet.add_argument(
-        "--config",
-        type=Path,
-        default=user_home / ".meiva" / "fleet-deploy.json",
-    )
-    _ = fleet.add_argument("--repo", type=Path, default=default_repo)
-    _ = fleet.add_argument("--ref", default="origin/main")
-    _ = fleet.add_argument("--targets", default=None)
-    _ = fleet.add_argument(
-        "--controller-home",
-        type=Path,
-        default=None,
-        help="Controller host home providing host.json/deploy-artifacts for peer deploy.",
-    )
-    _ = fleet.add_argument("--dry-run", action="store_true", default=False)
-    # Set on the detached child that runs the rollout; see `_detach_fleet`.
-    _ = fleet.add_argument("--in-session", action="store_true", help=argparse.SUPPRESS)
-    _ = fleet.add_argument(
-        "--force-rebuild",
-        action="store_true",
-        default=False,
-        help="Rebuild web on every target even when its build inputs are unchanged.",
-    )
 
 
 def _register_inspect_command(
@@ -291,79 +261,6 @@ def _run_status_command(host_home: Path) -> int:
     return 0
 
 
-def _parse_targets_arg(raw: str | None) -> tuple[str, ...] | None:
-    if raw is None:
-        return None
-    parts = [item.strip() for item in raw.split(",")]
-    if not parts or any(not part for part in parts):
-        raise ValueError(f"Invalid --targets list: {raw!r}")
-    return tuple(parts)
-
-
-def _detach_fleet(argv: Sequence[str], log_dir: Path) -> int:
-    """Run the update in its own session and relay its log until it ends.
-
-    The controller's own host restarts mid-update; a user shell living under that host is
-    killed with it, while a process in its own session keeps going and leaves its whole output
-    in the log.
-    """
-    log_path = log_dir / f"fleet-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.log"
-    kind = ProcessKind.DEPLOY_DETACHED
-    child = spawn_logged(
-        kind,
-        [
-            sys.executable,
-            "-I",
-            "-B",
-            "-m",
-            "meiva_meta_harness.deploy_tools.cli",
-            *argv,
-            "--in-session",
-        ],
-        log_path,
-        env=child_environment(kind),
-    )
-    _ = sys.stderr.write(
-        f"fleet update runs in its own session (pid {child.pid}); log: {log_path}\n"
-    )
-    with log_path.open("rb") as relay:
-        while True:
-            returncode = child.poll()
-            if chunk := relay.read():
-                _ = sys.stdout.buffer.write(chunk)
-                _ = sys.stdout.flush()
-            if returncode is not None:
-                return returncode
-            time.sleep(0.5)
-
-
-def _run_fleet_command(args: _CliArgs, *, argv: Sequence[str]) -> int:
-    if args.config is None:
-        raise ValueError("--config is required")
-    cfg = load_fleet_config(args.config)
-    if not args.dry_run and not args.in_session:
-        home = args.controller_home or (
-            None if cfg.controller_home is None else Path(cfg.controller_home)
-        )
-        if home is None:
-            raise ValueError("a fleet update needs --controller-home or controller_home")
-        return _detach_fleet(argv, home / "state" / "deploy-runs")
-    result = deploy_fleet(
-        cfg,
-        repo_path=args.repo,
-        ref=args.ref,
-        target_names=_parse_targets_arg(args.targets),
-        dry_run=args.dry_run,
-        controller_home=args.controller_home,
-        runner=default_runner,
-        monotonic=time.monotonic,
-        sleep=time.sleep,
-        force_rebuild=args.force_rebuild,
-    )
-    _ = sys.stdout.write(json.dumps(asdict(result), indent=2) + "\n")
-    return 0 if result.ok else 1
-
-
 def _run_inspect_command(args: _CliArgs) -> int:
     inspected = inspect_release(args.home, args.release_id)
     if inspected is None:
@@ -377,7 +274,6 @@ def _run_inspect_command(args: _CliArgs) -> int:
 def main(argv: Sequence[str]) -> int:
     resolved_user_home = resolve_user_home().resolve()
     default_home = host_home(os.environ, user_home=resolved_user_home)
-    default_repo = Path.cwd()
     parser = argparse.ArgumentParser(
         description="Unified host layout, self-update, and LaunchAgent tooling."
     )
@@ -389,7 +285,6 @@ def main(argv: Sequence[str]) -> int:
     _ = install.add_argument("--sha", dest="harness_sha", required=True)
     _ = install.add_argument("--host-home", dest="home", type=Path, required=True)
     _register_status(subparsers, default_home)
-    _register_fleet_command(subparsers, resolved_user_home, default_repo)
     _register_inspect_command(subparsers, default_home)
 
     args = _CliArgs()
@@ -420,8 +315,6 @@ def main(argv: Sequence[str]) -> int:
         return _run_status_command(args.home)
     if args.command == "inspect":
         return _run_inspect_command(args)
-    if args.command == "fleet":
-        return _run_fleet_command(args, argv=argv)
     if args.command == "host":
         return _run_host_command(args, resolved_user_home, argv)
     raise ValueError(f"unknown command {args.command}")

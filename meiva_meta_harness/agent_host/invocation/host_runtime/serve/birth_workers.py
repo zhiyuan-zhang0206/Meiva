@@ -6,15 +6,25 @@ from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers import (
+    QueueWake,
+    run_outbox,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
+    WorkerIdentity,
+    managed_worker,
+)
 
-from ...agent_message_delivery import NODE_OUTBOX, AgentMessageDelivery, OutboxSource
-from ...agent_message_http import unconfigured_exchange
+from ...agent_message_delivery import (
+    NODE_OUTBOX,
+    AgentMessageDelivery,
+    OutboxSource,
+    PeerMessageExchange,
+)
 from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent
 from ..config import AgentConfig, ManagedBirthFacts
+from ..host_db.agent_numbers import HistoricalAgentNumbers
 from ..interactions.runtime_overrides import RuntimeHarnesses
-from ..peer.peer_worker import PeerWorker
-from ..peer.queue_workers import QueueWake, run_outbox
-from ..peer.user_activity import WorkerIdentity, managed_worker
 from ..provision import ProvisionedHost, ensure_placement_directory
 from ..sdk.host_sdk import HostSDKServer
 from .delivery import DeliveryService
@@ -32,7 +42,7 @@ class BirthWorkers:
     inbox: QueueWake
     outbox: QueueWake
     delivery: AgentMessageDelivery | None
-    peer: PeerWorker | None
+    exchange: PeerMessageExchange
     harness: RuntimeHarnesses
     delivery_service: DeliveryService
     roster: dict[UUID, Harness]
@@ -60,11 +70,10 @@ class BirthWorkers:
 
     def _start_outbox(self, source: OutboxSource) -> None:
         if self.delivery is not None:
-            exchange = unconfigured_exchange if self.peer is None else self.peer.exchange
             _ = self.tasks.create_task(
                 run_outbox(
                     self.delivery,
-                    exchange,
+                    self.exchange,
                     source,
                     self.outbox.register(source),
                     self.stop,
@@ -99,6 +108,8 @@ async def start_birth_service(
     sdk: HostSDKServer | None,
     provisioned: ProvisionedHost,
     workers: BirthWorkers,
+    *,
+    historical_numbers: HistoricalAgentNumbers | None = None,
 ) -> ManagedBirthService | None:
     if managed is None:
         return None
@@ -115,6 +126,8 @@ async def start_birth_service(
         workers.register,
         workers.stop,
         active=workers.active,
+        peer_nodes=workers.writes.node.known_hosts - {workers.writes.node.local_node},
+        historical_numbers=historical_numbers,
     )
     sdk.register_managed_births(service)
     return service

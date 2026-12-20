@@ -16,7 +16,7 @@ _SOURCE = Path(__file__).resolve().parents[3]
         (
             "meiva-meta-harness",
             """
-from meiva_meta_harness.agent_host.invocation.host_runtime import __main__
+from meiva_meta_harness.deploy_tools.composition import host_runtime
 from meiva_meta_harness import browser_http
 from meiva_meta_harness.browser_http.external_mcp import router
 from meiva_meta_harness.deploy_tools import cli
