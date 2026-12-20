@@ -84,7 +84,7 @@ class _Home:
     async def rpc(self, _path: str, _headers: dict[str, str], body: dict[str, object]) -> Reply:
         request = _OBJ.validate_python(body["params"])
         args = _OBJ.validate_python(request["arguments"])
-        result: dict[str, object] = {}
+        result: dict[str, object] = {"agent_uuid": _AGENT}
         match request["name"]:
             case "get_inbox":
                 result["messages"] = (

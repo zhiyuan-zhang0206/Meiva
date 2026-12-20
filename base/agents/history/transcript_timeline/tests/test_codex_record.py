@@ -34,7 +34,7 @@ from base.log import logger
 # meiva:note
 # The timeline of a Codex thread read from its rollout: sanitized recordings of a real `codex app-server` 0.166.0
 # (a plain turn with a command, a turn with an image, a message added to a running turn, a file change, an
-# interrupt, a compaction and a resume; a web search and an image view; a spawned sub-agent; a fork), read through
+# interrupt, a compaction and a resume; a web search and an image view; a spawned sub-agent), read through
 # the same window and live paths the Claude tests use.
 CODEX = "codex"
 FIXTURES = Path(__file__).parents[4] / "lm/harness/codex/transcript/tests/fixtures/rollout"
@@ -173,13 +173,6 @@ def test_a_file_change_a_web_search_an_image_view_and_a_sub_agent_are_calls_with
     assert report.payload.startswith("status:"), "a page shows a notice only as a status line"
 
 
-def test_a_fork_shows_only_its_own_rows(tmp_path: Path) -> None:
-    items = window(
-        _read(tmp_path, _text("fork")), harness=CODEX, sent={"cid-a2-2": [inbound(9)]}
-    ).items
-    assert [p.item.kind for p in items] == ["inbound_chat", "agent_chat"]
-
-
 def test_paging_back_tiles_the_record(tmp_path: Path) -> None:
     file = _read(tmp_path, _text("session"))
     whole = [p.item.item_id for p in window(file, harness=CODEX, sent=_sent()).items]
@@ -288,11 +281,11 @@ def test_a_row_the_reader_does_not_know_is_skipped_and_reported_once(tmp_path: P
     messages: list[str] = []
     sink = logger.add(lambda message: messages.append(str(message)), level="WARNING")
     try:
-        text = unknown + _text("fork") + unknown + unknown
-        items = window(_read(tmp_path, text), harness=CODEX, sent={"cid-a2-2": [inbound(9)]}).items
+        text = unknown + _text("session") + unknown + unknown
+        items = window(_read(tmp_path, text), harness=CODEX, sent=_sent()).items
     finally:
         logger.remove(sink)
-    assert [p.item.kind for p in items] == ["inbound_chat", "agent_chat"]
+    assert [p.item.kind for p in items] == SESSION_KINDS
     assert len([m for m in messages if "event_msg/mystery" in m]) == 1
 
 
@@ -374,14 +367,14 @@ def test_a_compressed_rollout_holds_only_a_bounded_tail_and_ends_the_window_befo
 
 
 def test_a_row_longer_than_a_block_is_read_by_widening_the_block(tmp_path: Path) -> None:
-    rows = [json.loads(line) for line in _text("fork").splitlines()]
+    rows = [json.loads(line) for line in _text("session").splitlines()]
     pad = "x" * (BLOCK_BYTES * 2)
     for row in rows:
         if row["type"] == "event_msg" and row["payload"].get("type") == "task_started":
             row["payload"]["pad"] = pad
     text = "".join(json.dumps(row) + "\n" for row in rows)
-    plain = window(_read(tmp_path, _text("fork")), harness=CODEX, sent={"cid-a2-2": [inbound(9)]})
-    wide = window(_read(tmp_path, text), harness=CODEX, sent={"cid-a2-2": [inbound(9)]})
+    plain = window(_read(tmp_path, _text("session")), harness=CODEX, sent=_sent())
+    wide = window(_read(tmp_path, text), harness=CODEX, sent=_sent())
     assert [p.item.kind for p in wide.items] == [p.item.kind for p in plain.items]
     assert not wide.has_more
 

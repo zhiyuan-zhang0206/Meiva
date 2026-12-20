@@ -139,9 +139,9 @@ def test_factory_preserves_metadata_and_uses_local_auth_only(model_catalog: Mode
 
 def test_missing_or_mutable_revision_is_rejected_before_network() -> None:
     for revision in (None, "main", "latest", ""):
-        with pytest.raises(ValueError, match="REVISION"):
+        with pytest.raises(ValueError, match="revision"):
             factory.get_descriptor("embeddinggemma", revision=revision)
-    with pytest.raises(ValueError, match="ENDPOINT"):
+    with pytest.raises(ValueError, match="endpoint"):
         factory.embeddinggemma_config(
             "embeddinggemma", endpoint=None, model=None, revision=None, api_key=None
         )

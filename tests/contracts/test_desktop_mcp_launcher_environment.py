@@ -7,11 +7,11 @@ import pytest
 
 _REPO = Path(__file__).resolve().parents[2]
 _SITES = (
-    ("services/desktop/browser/daemon.py", "Popen", "env"),
-    ("services/desktop/browser/mcp_companion.py", "Popen", "env"),
+    ("services/desktop/browser/daemon.py", "spawn_logged", "env"),
+    ("services/desktop/browser/mcp_companion.py", "spawn", "env"),
     ("services/desktop/browser/mcp_upstream.py", "StdioServerParameters", "env"),
-    ("services/desktop/browser/routing/ssh_upload.py", "create_subprocess_exec", "env"),
-    ("services/desktop/remote/ssh_tunnel.py", "Popen", "env"),
+    ("services/desktop/browser/routing/ssh_upload.py", "open_stdio_child", "env"),
+    ("services/desktop/remote/ssh_tunnel.py", "spawn", "env"),
     ("meiva/mcps/_daemon.py", "StdioServerParameters", "env"),
     (
         "services/agent_runner/agent_host/invocation/provider/desktop_mcps.py",

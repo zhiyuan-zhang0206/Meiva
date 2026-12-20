@@ -8,9 +8,6 @@ exports = ["__init__.py", "errors.py", "router.py", "ssh_tunnel.py", "win_bridge
 "tests" = ["ssh_tunnel.py", "win_bridge.py"]
 "win_bridge.py" = ["errors.py", "plan.py", "uia_map.py"]
 
-[roots]
-"ssh_tunnel.py" = { kinds = ["environ", "home"], why = "Local SSH child launch reads the account home and process mechanics for the SSH recipe." }
-
 [purity]
 "plan.py" = "strict"
 "uia_map.py" = "strict"

@@ -73,7 +73,9 @@ async def test_node_status_reads_the_live_fleet_without_archive_or_agents(tmp_pa
     local_config = _host_profile(
         local, "mini", host_port, host_peer, {"air": f"http://127.0.0.1:{remote_peer}"}
     )
-    remote_config = _host_profile(remote, "air", remote_port, remote_peer, {})
+    remote_config = _host_profile(
+        remote, "air", remote_port, remote_peer, {"mini": f"http://127.0.0.1:{host_peer}"}
+    )
     route = "/api/status/live"
     async with (
         serve_fixture(

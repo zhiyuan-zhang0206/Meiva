@@ -9,4 +9,4 @@ exports = ["daemon.py", "ledger.py"]
 "__init__.py" = "strict"
 
 [roots]
-"daemon.py" = { kinds = ["argv", "clock", "environ", "home", "pid"], why = "The pty-sessions process entry composes its service with CLI flags, the system clock, process identity and the home it runs under, and reads its own environment once as the base every shell it starts is given" }
+"daemon.py" = { kinds = ["argv", "clock", "environ", "pid"], why = "The pty-sessions process entry composes its service with CLI flags, the system clock, process identity, and reads its own environment once as the base every shell it starts is given" }

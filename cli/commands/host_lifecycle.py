@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from subprocess import TimeoutExpired
 
+from base.host.env.process_lifecycle import DeployOperation, deploy_timeout_s
 from base.host.host_bootstrap import DEFAULT_HOST_PORT
 from cli.database.runtime import CommandRuntime
 from services.agent_runner.host_deploy import (
@@ -30,10 +31,19 @@ def cmd_host_lifecycle(runtime: CommandRuntime, *, start: bool) -> int:
         return 1
 
     def run(
-        args: Sequence[str], env: dict[str, str] | None, *, cwd: Path | None = None
+        args: Sequence[str],
+        env: dict[str, str] | None,
+        *,
+        cwd: Path | None = None,
+        operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
         result = runtime.host.run(
-            args, timeout=60.0, capture_output=True, text=True, env=env, cwd=cwd
+            args,
+            timeout=deploy_timeout_s(operation),
+            capture_output=True,
+            text=True,
+            env=env,
+            cwd=cwd,
         )
         return result.returncode, result.stdout + result.stderr
 

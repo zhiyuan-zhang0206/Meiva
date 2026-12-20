@@ -40,17 +40,6 @@ class FakeHelper:
         self.requests += 1
         return {"screen_recording": False, "accessibility": False}
 
-    def spawn_process(
-        self,
-        name: str,
-        argv: list[str],
-        env: dict[str, str],
-        cwd: str,
-        stdout: str,
-        stderr: str,
-    ) -> dict[str, object]:
-        raise AssertionError(f"no child expected: {name} {argv} {env} {cwd} {stdout} {stderr}")
-
 
 class Dead:
     def ping(self) -> dict[str, object]:
@@ -58,17 +47,6 @@ class Dead:
 
     def request_grants(self) -> RequestGrantsResult:
         raise AssertionError("a dead helper is never asked")
-
-    def spawn_process(
-        self,
-        name: str,
-        argv: list[str],
-        env: dict[str, str],
-        cwd: str,
-        stdout: str,
-        stderr: str,
-    ) -> dict[str, object]:
-        raise AssertionError(f"no child expected: {name} {argv} {env} {cwd} {stdout} {stderr}")
 
 
 def test_a_request_is_its_ctx_line_plus_the_verdict_with_the_same_msg_id() -> None:

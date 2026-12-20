@@ -83,6 +83,12 @@ class FakeHelper:
             "accessibility": True,
         }
 
+    def session_has(self, name: str) -> bool:
+        return False
+
+    def signal_session(self, *, name: str, sig: int) -> bool:
+        raise AssertionError(f"unexpected signal {sig} for {name}")
+
     def spawn_process(
         self,
         name: str,

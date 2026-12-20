@@ -5,16 +5,18 @@ import json
 import re
 import subprocess
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Protocol
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from base.host.boundary.options import options
-from base.host.permissions_helper.grants.probe import HelperChannel
+from base.host.permissions_helper.wire import RequestGrantsResult
 
 GRANT_SERVICES = ("kTCCServiceScreenCapture", "kTCCServiceAccessibility")
 
@@ -122,8 +124,14 @@ def _parse_args(argv: list[str] | None) -> Options:
     return options(parser.parse_args(argv), Options)
 
 
+class GrantRequester(Protocol):
+    def ping(self) -> Mapping[str, object]: ...
+
+    def request_grants(self) -> RequestGrantsResult: ...
+
+
 def _request_helper_grants(
-    client: HelperChannel, *, platform: str
+    client: GrantRequester, *, platform: str
 ) -> tuple[dict[str, object], dict[str, object], dict[str, object]] | int:
     if platform != "darwin":
         print("this evidence run needs macOS", file=sys.stderr)
@@ -192,7 +200,7 @@ def _write_evidence(
 def run_evidence(
     argv: list[str],
     *,
-    client: HelperChannel,
+    client: GrantRequester,
     platform: str,
     now: datetime,
     log_output: str,

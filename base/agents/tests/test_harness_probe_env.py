@@ -13,6 +13,7 @@ from base.agents.birth.harness import HarnessProbe, probe_local_harnesses
 from base.agents.birth.harness_model_probe import probe_cli_models
 from base.agents.model.harness_models import CatalogProbeResult
 from base.api_contracts.agent_contract import Harness, ProbedHarnessModel
+from base.lm.harness.codex import CodexConfig
 
 _BIN_DIRS = (".local/bin", "bin")
 _NOW = datetime(2026, 10, 20, 12, 0, tzinfo=UTC)
@@ -146,9 +147,11 @@ def _assert_closed_probe_environment(
 
 
 def _install_codex_app_server_fixture(binary: Path, *, mode: str) -> None:
+    launch_args = CodexConfig(cwd=binary.parent).command(str(binary))[1:]
     _ = binary.write_text(
         f"#!{sys.executable}\n"
         + f"MODE = {mode!r}\n"
+        + f"LAUNCH_ARGS = {launch_args!r}\n"
         + """\
 import json
 import sys
@@ -157,7 +160,7 @@ if sys.argv[1:] == ["login", "status"]:
     print("Logged in using ChatGPT", file=sys.stderr)
     sys.exit(0)
 
-assert sys.argv[1:] == ["app-server", "--listen", "stdio://"]
+assert tuple(sys.argv[1:]) == LAUNCH_ARGS
 init = json.loads(sys.stdin.buffer.readline())
 print(json.dumps({"id": init["id"], "result": {}}), flush=True)
 assert json.loads(sys.stdin.buffer.readline())["method"] == "initialized"

@@ -232,8 +232,6 @@ def _as_runner(commands: CommandRunner | Answer | None) -> CommandRunner:
         return FakeCommands()
     if isinstance(commands, FakeCommands | _AdaptedRunner):
         return commands
-    if commands is run_bounded:
-        return run_bounded
     return _AdaptedRunner(commands)
 
 
