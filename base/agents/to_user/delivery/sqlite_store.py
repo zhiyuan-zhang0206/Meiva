@@ -8,7 +8,6 @@ from pydantic import TypeAdapter
 
 from base.agents.to_user.delivery.timeline_row import (
     PublicationTimelineKind,
-    install_timeline_row_schema,
     record_publication_timeline_row,
 )
 from base.api_contracts.user_delivery import PublishMessage
@@ -34,19 +33,6 @@ _SELECT_AFTER: Final = (
     "LEFT JOIN agent_timeline_row AS r ON r.publication_id = p.id "
     "WHERE p.id > ? ORDER BY p.id LIMIT ?"
 )
-
-_SCHEMA: Final = """
-CREATE TABLE IF NOT EXISTS agent_publications (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    source_key TEXT NOT NULL UNIQUE CHECK (source_key <> ''),
-    runtime_source_key BLOB CHECK (runtime_source_key IS NULL OR length(runtime_source_key) = 32),
-    mode TEXT NOT NULL CHECK (mode IN ('naive', 'prefix')),
-    content TEXT,
-    suggestions TEXT NOT NULL DEFAULT '[]',
-    created_at TEXT NOT NULL,
-    CHECK (runtime_source_key IS NULL OR content IS NULL)
-)
-"""
 
 
 class PublicationKeyConflictError(ValueError):
@@ -74,11 +60,6 @@ class StoredPublication:
 class StoredPublicationEvent:
     publication: StoredPublication
     timeline_seq: int
-
-
-def ensure_publication_schema(conn: sqlite3.Connection) -> None:
-    _ = conn.execute(_SCHEMA)
-    install_timeline_row_schema(conn)
 
 
 def latest_publication_id(conn: sqlite3.Connection) -> int:

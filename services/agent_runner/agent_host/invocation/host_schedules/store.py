@@ -8,7 +8,6 @@ from typing import Final, Literal
 
 from pydantic import TypeAdapter
 
-from base.db.sqlite.schemas.shared import SCHEDULES_DDL
 from base.host.boundary.untyped import object_of, object_sequence
 
 from .plan import RunState, ScheduleTrigger
@@ -30,20 +29,6 @@ _COLUMNS: Final = (
     "target_agent_uuid, message, script_ref, script_text, created_by, "
     "timeout_seconds, enabled, next_fire_at, last_fired_at, last_error, created_at, updated_at"
 )
-
-
-def install_schedule_schema(conn: sqlite3.Connection) -> None:
-    if not has_schedule_table(conn):
-        _ = conn.execute(SCHEDULES_DDL)
-
-
-def has_schedule_table(conn: sqlite3.Connection) -> bool:
-    row = object_of(
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'schedules'"
-        ).fetchone
-    )
-    return row is not None
 
 
 def format_instant(value: datetime) -> str:
@@ -183,14 +168,10 @@ def _rows(cursor: sqlite3.Cursor) -> tuple[ScheduleRow, ...]:
 
 
 def read_schedules(conn: sqlite3.Connection) -> tuple[ScheduleRow, ...]:
-    if not has_schedule_table(conn):
-        return ()
     return _rows(conn.execute(f"SELECT {_COLUMNS} FROM schedules ORDER BY id"))  # noqa: S608
 
 
 def read_schedule(conn: sqlite3.Connection, schedule_id: int) -> ScheduleRow | None:
-    if not has_schedule_table(conn):
-        return None
     rows = _rows(
         conn.execute(f"SELECT {_COLUMNS} FROM schedules WHERE id = ?", (schedule_id,))  # noqa: S608
     )
@@ -199,8 +180,6 @@ def read_schedule(conn: sqlite3.Connection, schedule_id: int) -> ScheduleRow | N
 
 # The earliest armed fire in this database, or None.
 def next_due(conn: sqlite3.Connection) -> datetime | None:
-    if not has_schedule_table(conn):
-        return None
     row = object_of(
         conn.execute("SELECT min(next_fire_at) FROM schedules WHERE enabled = 1").fetchone
     )
@@ -208,8 +187,6 @@ def next_due(conn: sqlite3.Connection) -> datetime | None:
 
 
 def due_schedules(conn: sqlite3.Connection, now: datetime) -> tuple[ScheduleRow, ...]:
-    if not has_schedule_table(conn):
-        return ()
     return _rows(
         conn.execute(
             f"SELECT {_COLUMNS} FROM schedules WHERE enabled = 1 AND next_fire_at <= ? "  # noqa: S608
@@ -344,20 +321,11 @@ def resync_schedule(
     )
 
 
-def delete_schedule(conn: sqlite3.Connection, schedule_id: int) -> bool:
+def delete_schedule(conn: sqlite3.Connection, schedule_id: int, *, host: bool) -> bool:
     deleted = conn.execute("DELETE FROM schedules WHERE id = ?", (schedule_id,)).rowcount > 0
-    if deleted and _has_runs_table(conn):
+    if deleted and host:
         _ = conn.execute("DELETE FROM schedule_runs WHERE schedule_id = ?", (schedule_id,))
     return deleted
-
-
-def _has_runs_table(conn: sqlite3.Connection) -> bool:
-    row = object_of(
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'schedule_runs'"
-        ).fetchone
-    )
-    return row is not None
 
 
 _RUN_COLUMNS: Final = "schedule_id, nominal_fire_at, state, pgid, started_at, finished_at, error"
@@ -410,8 +378,6 @@ def finish_run(
 
 
 def running_runs(conn: sqlite3.Connection) -> tuple[RunRow, ...]:
-    if not _has_runs_table(conn):
-        return ()
     rows = conn.execute(
         f"SELECT {_RUN_COLUMNS} FROM schedule_runs WHERE state = 'running'"  # noqa: S608
     ).fetchall()
@@ -419,8 +385,6 @@ def running_runs(conn: sqlite3.Connection) -> tuple[RunRow, ...]:
 
 
 def recent_runs(conn: sqlite3.Connection, schedule_id: int, *, limit: int) -> tuple[RunRow, ...]:
-    if not _has_runs_table(conn):
-        return ()
     rows = conn.execute(
         f"SELECT {_RUN_COLUMNS} FROM schedule_runs WHERE schedule_id = ? "  # noqa: S608
         "ORDER BY nominal_fire_at DESC LIMIT ?",

@@ -15,6 +15,7 @@ from base.api_contracts.notification import NotificationSnapshot
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.daemon.health import RouteHandler, start_health_server, stop_health_server
 from base.daemon.schedules.builtin_schedules import BuiltinSchedule
+from base.host.net.peer_exchange import HOST_QUIESCE_PATH
 from base.paths import memory_dir, repo_root
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 from services.agent_runner.browser_http.server import (
@@ -83,7 +84,7 @@ from ..provider_settings import (
     initial_known_principals,
 )
 from ..provision import ProvisionedHost, provision
-from ..quiesce import HOST_QUIESCE_PATH, QuiesceGate, quiesce_route
+from ..quiesce import QuiesceGate, quiesce_route
 from ..registry.host_registry import HostRegistry
 from ..routes import HostCommands, LocalRoutes, local_user_routes, user_worker_identities
 from ..sdk.host_sdk import HostSDKServer

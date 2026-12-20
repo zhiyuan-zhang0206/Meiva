@@ -7,7 +7,6 @@ import pytest
 from base.agents.to_user.delivery.sqlite_store import (
     append_inline_publication,
     append_publication_reference,
-    ensure_publication_schema,
     has_publication_reference,
     latest_publication_id,
     publications_after,
@@ -16,13 +15,14 @@ from base.agents.to_user.delivery.timeline_row import (
     latest_publication_seq,
     publication_timeline_seq,
 )
+from base.db.sqlite.schemas.agent import AGENT_DB
 
 _AT = datetime(2026, 12, 18, tzinfo=UTC)
 
 
 def _conn() -> sqlite3.Connection:
     conn = sqlite3.connect(":memory:")
-    ensure_publication_schema(conn)
+    _ = conn.executescript(AGENT_DB.ddl)
     return conn
 
 

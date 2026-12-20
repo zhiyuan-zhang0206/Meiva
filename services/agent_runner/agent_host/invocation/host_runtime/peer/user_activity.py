@@ -31,7 +31,6 @@ from services.agent_runner.agent_host.invocation.host_local import (
     client_owned_home,
 )
 from services.agent_runner.agent_host.invocation.host_schedules.store import (
-    has_schedule_table,
     read_schedules,
 )
 
@@ -592,10 +591,10 @@ def _harness_subagents(
 
 def _read_agent_schedules(conn: Connection) -> tuple[ActiveSchedule, ...] | None:
     try:
-        if not has_schedule_table(conn):
-            return None
         rows = read_schedules(conn)
     except (SQLiteError, ValueError):
+        return None
+    if not rows:
         return None
     return tuple(
         ActiveSchedule(

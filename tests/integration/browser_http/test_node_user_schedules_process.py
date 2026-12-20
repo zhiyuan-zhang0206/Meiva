@@ -14,7 +14,6 @@ from services.agent_runner.agent_host.invocation.host_schedules.plan import Sche
 from services.agent_runner.agent_host.invocation.host_schedules.store import (
     NewSchedule,
     insert_schedule,
-    install_schedule_schema,
 )
 
 from .node_fixture import (
@@ -41,7 +40,6 @@ def _seed_rows(database: Path, *, alias: int, machine: str = "mini") -> None:
     definitions: tuple[tuple[int, bool], ...] = ((17, True), (18, False), (20, False))
     trigger = ScheduleTrigger(kind="at", timezone="UTC", run_at=_DUE)
     with write_transaction(database, darwin=False, timeout_s=3) as conn:
-        install_schedule_schema(conn)
         for schedule_id, enabled in definitions:
             _ = insert_schedule(
                 conn,

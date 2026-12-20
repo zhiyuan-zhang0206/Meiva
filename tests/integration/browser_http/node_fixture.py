@@ -20,10 +20,6 @@ from pydantic import JsonValue, TypeAdapter
 from base.agents.to_user.delivery.read_state import (
     AdvanceSeen,
     apply_read_state,
-    initialize_read_state,
-)
-from base.agents.to_user.delivery.sqlite_store import (
-    ensure_publication_schema,
 )
 from base.agents.to_user.delivery.timeline_row import (
     latest_publication_seq,
@@ -32,7 +28,7 @@ from base.agents.to_user.delivery.timeline_row import (
 from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
 from base.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
-from base.db.sqlite.write import write_transaction
+from base.db.sqlite.schemas.agent import AGENT_DB
 from base.host.env.port_lease import lease_ports
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
@@ -342,9 +338,9 @@ def seed_publications(home: Path) -> Path:
         (12000, "inline", "naive", "A published answer", None),
         (9007199254740993, "ref", "prefix", None, b"A" * 32),
     ]
-    with write_transaction(database, darwin=False, timeout_s=3) as conn:
-        authority.create_schema(conn)
-        ensure_publication_schema(conn)
+    AGENT_DB.ensure(database, darwin=False, timeout_s=3)
+    with AGENT_DB.write(database, darwin=False, timeout_s=3) as conn:
+        authority.initialize(conn)
         _ = conn.executemany(
             "INSERT INTO agent_publications "
             "(id, source_key, mode, content, runtime_source_key, created_at) "
@@ -355,7 +351,6 @@ def seed_publications(home: Path) -> Path:
             _ = record_publication_timeline_row(
                 conn, publication_id, "publication" if content is not None else "reply"
             )
-        initialize_read_state(conn)
         apply_read_state(conn, AdvanceSeen(1), latest_delivery_seq=latest_publication_seq)
     return database
 

@@ -10,7 +10,6 @@ import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.agents.incarnation.prior_messages import install_prior_chat_schema
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.peer_contract.trust import canonical_json
 from base.db.sqlite.write import read_transaction, write_transaction
@@ -654,7 +653,6 @@ async def _assert_prior_custody(
 
 def seed_prior_chat(database: Path, messages: list[dict[str, str]]) -> None:
     with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
-        install_prior_chat_schema(conn)
         _ = conn.executemany(
             "INSERT INTO host_prior_chat_messages "
             "(agent, position, id, role, content, created_at) "

@@ -14,6 +14,8 @@ from base.cluster.authority.peer_contract.authority_store import AgentAuthorityS
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_hosts
+from base.db.sqlite.schema import ensure_database
+from base.db.sqlite.schemas.agent import AGENT_DB
 from base.db.sqlite.schemas.host import HOST_DB
 from base.db.sqlite.write import write_transaction
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
@@ -75,9 +77,13 @@ def _seed_roster(home: Path, count: int, *, darwin: bool) -> HostLocalWrites:
         directory = home / str(agent)
         directory.mkdir()
         if index != count:
-            authority = AgentAuthorityStore(CLUSTER, agent, node.local_node)
-            with write_transaction(directory / "agent.db", darwin=darwin, timeout_s=0) as conn:
-                authority.create_schema(conn)
+            ensure_database(
+                directory / "agent.db",
+                AGENT_DB,
+                darwin=darwin,
+                timeout_s=0,
+                initialize=AgentAuthorityStore(CLUSTER, agent, node.local_node).initialize,
+            )
         host = "air" if index == count + 1 else node.local_node
         record_hosts(node.host_db, node.local_node, (agent, host))
     return HostLocalWrites(node, lambda _principal, _agent: False, _NoWake())

@@ -23,16 +23,6 @@ _LIVE_PREFIX = "host-live"
 _SCOPE = "0"
 
 
-def _table_exists(conn: Connection, name: str) -> bool:
-    return (
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?",
-            (name,),
-        ).fetchone()
-        is not None
-    )
-
-
 class _LiveRef(NamedTuple):
     """A parsed `host-live:<agent>:0:<inbox>:<side>[:<item>]` locator.
 
@@ -67,11 +57,7 @@ def _side_role(side: str) -> Literal["user", "assistant"]:
 
 
 def _valid_imported_history_quote(conn: Connection, quote: HostChatQuote) -> bool:
-    return (
-        quote.role == "assistant"
-        and _table_exists(conn, "agent_publications")
-        and has_publication_reference(conn, quote.source_item_id)
-    )
+    return quote.role == "assistant" and has_publication_reference(conn, quote.source_item_id)
 
 
 def _valid_live_host_quote(
@@ -132,16 +118,14 @@ async def valid_host_quote(
             _,
         ):
             if attached:
-                return _table_exists(conn, "agent_publications") and has_publication_reference(
-                    conn, locator[3]
-                )
+                return has_publication_reference(conn, locator[3])
             return _valid_imported_history_quote(conn, quote)
 
     return await asyncio.to_thread(imported_history)
 
 
 def _has_work_step(conn: Connection, inbox_id: int, item_id: str) -> bool:
-    if not item_id or not _table_exists(conn, "host_projected_work_steps"):
+    if not item_id:
         return False
     turn = read_projected_turn_for_inbox(conn, inbox_id)
     if turn is None:

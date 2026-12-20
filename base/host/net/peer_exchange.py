@@ -9,6 +9,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 NOT_HOME_STATUS: Final[int] = 421
+HOST_QUIESCE_PATH: Final[str] = "/host-local/quiesce"
 
 
 class _Wire(BaseModel):

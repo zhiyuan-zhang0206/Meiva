@@ -14,7 +14,6 @@ from base.host.net.peer_exchange import (
     PeerErrorReply,
 )
 
-HOST_QUIESCE_PATH: Final[str] = "/host-local/quiesce"
 _MAX_WAIT_S: Final[float] = 300.0
 _JSON: Final[str] = "application/json"
 

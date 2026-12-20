@@ -13,7 +13,7 @@ from base.cluster.authority.peer_contract.legacy_aliases import (
     index_legacy_aliases,
 )
 from base.cluster.authority.peer_contract.trust import PeerContractError
-from base.db.sqlite.write import read_transaction
+from base.db.sqlite.schemas.agent import AGENT_DB
 from services.agent_runner.agent_host.invocation.external.harness_process import (
     HarnessProcessRecord,
 )
@@ -28,13 +28,6 @@ from .config import AgentConfig, HostConfig
 from .history.resume import ResumeEvidenceError, verify_startup_session
 
 _log = logging.getLogger(__name__)
-
-_ACTIVE_TABLES = (
-    "host_authority",
-    "host_inbox",
-    "agent_publications",
-    "publication_read_state",
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,16 +85,6 @@ def ensure_placement_directory(writes: HostLocalWrites, agent: UUID) -> Path:
     return directory
 
 
-def _has_tables(conn: Connection, *names: str) -> bool:
-    return all(
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", (name,)
-        ).fetchone()
-        is not None
-        for name in names
-    )
-
-
 def _open_local_placement(
     writes: HostLocalWrites,
     entry: AgentConfig,
@@ -122,10 +105,10 @@ def _open_local_placement(
         )
         return None
     with _agent_snapshot(writes, entry.agent) as conn:
-        already_active = conn is not None and _has_tables(conn, *_ACTIVE_TABLES)
+        already_active = conn is not None
         try:
             _verify_local_alias(entry, aliases)
-            if ownership := _selected_client(conn, entry, already_active=already_active):
+            if ownership := _selected_client(conn, entry):
                 return ownership
             verify_startup_session(
                 conn,
@@ -156,7 +139,7 @@ def _open_local_placement(
 
 def _reap_harness_process(writes: HostLocalWrites, agent: UUID) -> None:
     with _agent_snapshot(writes, agent) as conn:
-        if conn is None or not _has_tables(conn, *_ACTIVE_TABLES):
+        if conn is None:
             return
         process = read_harness_process(conn)
     if process is not None:
@@ -166,15 +149,13 @@ def _reap_harness_process(writes: HostLocalWrites, agent: UUID) -> None:
 def _selected_client(
     conn: Connection | None,
     entry: AgentConfig,
-    *,
-    already_active: bool,
 ) -> Literal["attached", "record_free"] | None:
     if entry.record_free:
-        if conn is None or not already_active or not record_free_home(conn):
+        if conn is None or not record_free_home(conn):
             raise ResumeEvidenceError("The record-free client requires a staged ordinary home")
         return "record_free"
     if conn is not None and (read_client_binding(conn) is not None or record_free_home(conn)):
-        if entry.harness is not Harness.ANTIGRAVITY or not already_active or record_free_home(conn):
+        if entry.harness is not Harness.ANTIGRAVITY or record_free_home(conn):
             raise ResumeEvidenceError("Attached session requires an active Antigravity home")
         return "attached"
     return None
@@ -200,5 +181,5 @@ def _agent_snapshot(writes: HostLocalWrites, agent: UUID) -> Generator[Connectio
     if not database.is_file():
         yield None
         return
-    with node.commit_gate, read_transaction(database, timeout_s=node.timeout_s) as connection:
+    with node.commit_gate, AGENT_DB.read(database, timeout_s=node.timeout_s) as connection:
         yield connection

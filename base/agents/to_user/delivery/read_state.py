@@ -32,21 +32,6 @@ type ReadStateCommand = AdvanceSeen | MarkManualUnread | ClearManualUnread
 type LatestDeliverySeq = Callable[[sqlite3.Connection], int]
 
 
-def initialize_read_state(conn: sqlite3.Connection) -> None:
-    _ = conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS publication_read_state (
-            singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-            seen_seq INTEGER NOT NULL CHECK (seen_seq >= 0),
-            manual_generation INTEGER NOT NULL DEFAULT 0 CHECK (manual_generation >= 0),
-            manual_unread INTEGER NOT NULL DEFAULT 0 CHECK (
-                manual_unread = 0 OR (manual_unread = 1 AND manual_generation > 0)
-            )
-        ) STRICT
-        """
-    )
-
-
 def read_state(conn: sqlite3.Connection) -> PublicationReadState:
     row = conn.execute(
         "SELECT seen_seq, CASE WHEN manual_unread = 1 THEN manual_generation END "

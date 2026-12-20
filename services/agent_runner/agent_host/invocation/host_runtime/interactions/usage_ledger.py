@@ -53,31 +53,18 @@ FROM host_llm_usage_ledger
 """
 
 
-def _table_exists(conn: Connection, name: str) -> bool:
-    return (
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", (name,)
-        ).fetchone()
-        is not None
-    )
-
-
 def earliest_activity_time(conn: Connection) -> datetime | None:
     candidates: list[datetime] = []
-    if _table_exists(conn, "host_llm_usage_ledger"):
-        match object_of(
-            conn.execute("SELECT MIN(occurred_at) FROM host_llm_usage_ledger").fetchone
-        ):
-            case (str() as raw,) if (parsed := parse_utc_iso(raw)) is not None:
-                candidates.append(parsed)
-            case _:
-                pass
-    if _table_exists(conn, "host_projected_turns"):
-        match object_of(conn.execute("SELECT MIN(started_at) FROM host_projected_turns").fetchone):
-            case (str() as raw,) if (parsed := parse_utc_iso(raw)) is not None:
-                candidates.append(parsed)
-            case _:
-                pass
+    match object_of(conn.execute("SELECT MIN(occurred_at) FROM host_llm_usage_ledger").fetchone):
+        case (str() as raw,) if (parsed := parse_utc_iso(raw)) is not None:
+            candidates.append(parsed)
+        case _:
+            pass
+    match object_of(conn.execute("SELECT MIN(started_at) FROM host_projected_turns").fetchone):
+        case (str() as raw,) if (parsed := parse_utc_iso(raw)) is not None:
+            candidates.append(parsed)
+        case _:
+            pass
     return min(candidates) if candidates else None
 
 
@@ -90,8 +77,6 @@ def query_usage_window(
 ) -> tuple[AgentCost, int | None]:
     now_utc = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
     applied = _applied_window_hours(hours, now=now_utc, created_at=created_at)
-    if not _table_exists(conn, "host_llm_usage_ledger"):
-        return _empty_cost(), applied
 
     if hours is None:
         raw = object_of(conn.execute(_ROLLUP_SELECT).fetchone)

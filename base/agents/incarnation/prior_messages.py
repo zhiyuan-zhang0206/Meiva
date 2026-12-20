@@ -19,18 +19,6 @@ _CURSOR = re.compile(
 )
 _UTC_TEXT = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)")
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS host_prior_chat_messages (
-    agent TEXT NOT NULL,
-    position INTEGER NOT NULL CHECK (position > 0),
-    id TEXT NOT NULL CHECK (length(id) = 64 AND id NOT GLOB '*[^0-9a-f]*'),
-    role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
-    content TEXT NOT NULL CHECK (length(CAST(content AS BLOB)) > 0),
-    created_at TEXT NOT NULL,
-    PRIMARY KEY (agent, position),
-    UNIQUE (agent, id)
-) STRICT, WITHOUT ROWID
-"""
 
 _SCOPE = "FROM host_prior_chat_messages WHERE agent = ?"
 _PROJECTION = ("position", "id", "role", "content", "created_at")
@@ -106,10 +94,6 @@ def _read_timestamp(value: object) -> datetime:
     return datetime.fromisoformat(value)
 
 
-def install_prior_chat_schema(conn: Connection) -> None:
-    _ = conn.execute(_SCHEMA)
-
-
 def _verify_bounds(conn: Connection, scope: tuple[str]) -> None:
     summary = object_of(
         conn.execute(
@@ -151,20 +135,7 @@ def _verified_messages(
     return result
 
 
-def _has_prior_table(conn: Connection) -> bool:
-    return (
-        object_of(
-            conn.execute(
-                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_prior_chat_messages'"
-            ).fetchone
-        )
-        is not None
-    )
-
-
 def read_latest_prior_reply(conn: Connection, agent: UUID) -> str | None:
-    if not _has_prior_table(conn):
-        return None
     scope = (str(agent),)
     rows = _ROWS.validate_python(
         conn.execute(
@@ -183,8 +154,6 @@ def read_latest_prior_reply(conn: Connection, agent: UUID) -> str | None:
 
 
 def read_prior_chat_reply(conn: Connection, agent: UUID, message_id: str) -> str | None:
-    if not _has_prior_table(conn):
-        return None
     row = object_of(
         conn.execute(
             "SELECT content, created_at "
@@ -204,8 +173,6 @@ def read_prior_chat_reply(conn: Connection, agent: UUID, message_id: str) -> str
 def read_prior_chat_role(
     conn: Connection, agent: UUID, message_id: str
 ) -> Literal["user", "assistant"] | None:
-    if not _has_prior_table(conn):
-        return None
     row = object_of(
         conn.execute(
             "SELECT role, created_at, length(CAST(content AS BLOB)) " + _SCOPE + " AND id=?",
@@ -223,8 +190,6 @@ def read_prior_chat_role(
 
 
 def read_prior_chat(conn: Connection, agent: UUID) -> list[dict[str, str]]:
-    if not _has_prior_table(conn):
-        return []
     scope = (str(agent),)
     _verify_bounds(conn, scope)
     rows = _ROWS.validate_python(
@@ -237,8 +202,6 @@ def read_prior_chat(conn: Connection, agent: UUID) -> list[dict[str, str]]:
 
 
 def _read_tail(conn: Connection, scope: tuple[str]) -> _AnchorRow | None:
-    if not _has_prior_table(conn):
-        return None
     return _ANCHOR.validate_python(
         conn.execute(
             "SELECT position, id, created_at " + _SCOPE + " ORDER BY position DESC LIMIT 1", scope

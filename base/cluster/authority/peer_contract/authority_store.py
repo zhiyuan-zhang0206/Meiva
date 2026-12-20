@@ -17,15 +17,8 @@ class AgentAuthorityStore:
     agent: UUID
     local_node: str
 
-    def create_schema(self, connection: Connection) -> None:
+    def initialize(self, connection: Connection) -> None:
         self._require_transaction(connection)
-        _ = connection.execute("""
-            CREATE TABLE IF NOT EXISTS host_authority (
-                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                cluster_id TEXT NOT NULL,
-                agent TEXT NOT NULL
-            ) STRICT
-        """)
         _ = connection.execute(
             "INSERT OR IGNORE INTO host_authority (singleton, cluster_id, agent) VALUES (1, ?, ?)",
             (self.cluster_id, str(self.agent)),

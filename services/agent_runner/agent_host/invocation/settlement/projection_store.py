@@ -36,38 +36,15 @@ from services.agent_runner.agent_host.invocation.projected_turn import (
     normalize_projected_timestamp,
     projection_gap,
 )
-from services.agent_runner.agent_host.invocation.projected_turn_schema import (
-    ensure_projection_schema,
-)
 from services.agent_runner.agent_host.invocation.settlement.delivery_store import (
     expand_members,
     read_delivery_batches,
 )
 
-_PROJECTION_TABLES = (
-    "host_projected_turns",
-    "host_projected_turn_inputs",
-    "host_projected_work_steps",
-    "host_projection_gaps",
-)
-
-
-def _table_exists(conn: Connection, name: str) -> bool:
-    return (
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", (name,)
-        ).fetchone()
-        is not None
-    )
-
 
 def _require_transaction(conn: Connection, operation: str) -> None:
     if not conn.in_transaction:
         raise ValueError(f"{operation} requires the current transaction")
-
-
-def has_projection_schema(conn: Connection) -> bool:
-    return all(_table_exists(conn, name) for name in _PROJECTION_TABLES)
 
 
 def _normalized_turn(turn: ProjectedTurn) -> ProjectedTurn:
@@ -180,7 +157,6 @@ def write_projected_turn(
     """
     _require_transaction(conn, "A projected turn")
     stored = _normalized_turn(turn)
-    ensure_projection_schema(conn)
     if stored.origin == "input" and not inbox_ids:
         raise ValueError("An input-origin turn needs at least one inbox input")
     _validate_inputs(conn, stored.turn_key, inbox_ids)
@@ -217,7 +193,6 @@ def write_projected_work_step(
 ) -> bool:
     if not conn.in_transaction:
         raise ValueError("A projected Chat work item requires the current turn transaction")
-    ensure_projection_schema(conn)
     cursor = conn.execute(
         """
         INSERT INTO host_projected_work_steps (turn_key, item_id, item_json, ordinal)
@@ -261,7 +236,6 @@ def attach_projected_reply_publication(
 
 def record_projection_gap(conn: Connection, gap: ProjectionGap) -> None:
     _require_transaction(conn, "A projection gap")
-    ensure_projection_schema(conn)
     _ = conn.execute(
         """
         INSERT INTO host_projection_gaps (
@@ -313,8 +287,6 @@ def _projected_turn(row: object) -> ProjectedTurn:
 
 
 def read_projected_turn(conn: Connection, turn_key: str) -> ProjectedTurn | None:
-    if not _table_exists(conn, "host_projected_turns"):
-        return None
     row = object_of(
         conn.execute(
             """SELECT turn_key, status, result_json, publication_id, failure_reason,
@@ -327,7 +299,7 @@ def read_projected_turn(conn: Connection, turn_key: str) -> ProjectedTurn | None
 
 
 def read_projected_turn_for_inbox(conn: Connection, inbox_id: int) -> ProjectedTurn | None:
-    if not inbox_id or not has_projection_schema(conn):
+    if not inbox_id:
         return None
     row = object_of(
         conn.execute(
@@ -345,8 +317,6 @@ def read_projected_turn_for_inbox(conn: Connection, inbox_id: int) -> ProjectedT
 def read_projected_turn_for_publication(
     conn: Connection, publication_id: int
 ) -> ProjectedTurn | None:
-    if not has_projection_schema(conn):
-        return None
     row = object_of(
         conn.execute(
             """SELECT turn_key, status, result_json, publication_id, failure_reason,
@@ -371,8 +341,6 @@ def read_projected_turns_for_inboxes(
 
 def latest_projected_turn(conn: Connection, *, harness: str | None = None) -> ProjectedTurn | None:
     """The latest completed projected turn, skipping failed or interrupted attempts."""
-    if not has_projection_schema(conn):
-        return None
     match object_of(
         conn.execute(
             """
@@ -396,8 +364,6 @@ def latest_projected_turn(conn: Connection, *, harness: str | None = None) -> Pr
 
 def read_projected_sessions(conn: Connection, harness: ProjectedHarness) -> tuple[str, ...]:
     """The session ids present in the projected-turn cache for one harness."""
-    if not _table_exists(conn, "host_projected_turns"):
-        return ()
     rows = object_sequence(
         conn.execute(
             """
@@ -420,8 +386,6 @@ def read_projected_sessions(conn: Connection, harness: ProjectedHarness) -> tupl
 
 
 def read_projected_turn_inputs(conn: Connection, turn_key: str) -> tuple[int, ...]:
-    if not _table_exists(conn, "host_projected_turn_inputs"):
-        return ()
     rows = object_sequence(
         conn.execute(
             "SELECT inbox_id FROM host_projected_turn_inputs WHERE turn_key = ? "
@@ -458,7 +422,7 @@ def primary_projected_input(conn: Connection, turn_key: str) -> tuple[int, str] 
 def read_projected_work_steps(
     conn: Connection, turn_keys: Sequence[str]
 ) -> dict[str, tuple[TimelineItem, ...]]:
-    if not turn_keys or not _table_exists(conn, "host_projected_work_steps"):
+    if not turn_keys:
         return {}
     rows = object_sequence(
         conn.execute(
@@ -483,8 +447,6 @@ def read_projected_work_steps(
 def read_projection_gaps(
     conn: Connection, *, harness: ProjectedHarness | None = None, session_id: str | None = None
 ) -> tuple[ProjectionGap, ...]:
-    if not _table_exists(conn, "host_projection_gaps"):
-        return ()
     clauses: list[str] = []
     params: list[object] = []
     if harness is not None:
@@ -522,8 +484,6 @@ def has_projected_reply(conn: Connection, inbox_id: int) -> bool:
 
 
 def read_inbox_operation_ids(conn: Connection) -> dict[str, int]:
-    if not _table_exists(conn, "host_inbox"):
-        return {}
     rows = object_sequence(conn.execute("SELECT id, inbox_operation_id FROM host_inbox").fetchall())
     result: dict[str, int] = {}
     for row in rows:
@@ -543,7 +503,6 @@ def record_input_keys(conn: Connection) -> tuple[str, ...]:
 def clear_projected_session(conn: Connection, harness: ProjectedHarness, session_id: str) -> None:
     """Drop a session's cached projections before a rebuild from its record."""
     _require_transaction(conn, "Clearing projected turns")
-    ensure_projection_schema(conn)
     rows = object_sequence(
         conn.execute(
             """
@@ -642,7 +601,6 @@ def persist_record_scan(
 ) -> ProjectionFollow:
     """Write a scanned record into the projected-turn store in the caller's transaction."""
     _require_transaction(conn, "Persisting a record scan")
-    ensure_projection_schema(conn)
     publications: dict[str, int] = {}
     if rebuild:
         for observed in scan.turns:

@@ -107,12 +107,7 @@ def _attach_home(
     binding_id: str = "a" * 32,
     record_free: bool = False,
 ) -> None:
-    schema = Path(__file__).resolve().parents[7] / "db" / "schema.sql"
-    per_agent = schema.read_text(encoding="utf-8").split("-- Host-level webhook subscriptions")[0]
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        for ddl in per_agent.split(";"):
-            if ddl.strip():
-                _ = conn.execute(ddl)
         if record_free:
             _ = conn.execute("INSERT INTO host_record_free_client VALUES (1)")
         else:

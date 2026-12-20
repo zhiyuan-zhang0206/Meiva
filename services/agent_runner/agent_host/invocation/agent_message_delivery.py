@@ -30,12 +30,8 @@ from base.api_contracts.inbox_delivery import (
 )
 from base.cluster.authority.peer_contract.authority import AuthorityStatus
 from base.cluster.authority.peer_contract.trust import PeerContractError
+from base.db.sqlite.schemas.agent import AGENT_DB
 from base.db.sqlite.schemas.host import HOST_DB
-from base.db.sqlite.schemas.shared import (
-    AGENT_MESSAGE_OUTBOX_PENDING_INDEX_DDL,
-    AGENT_MESSAGE_OUTBOX_TABLE_DDL,
-)
-from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_of, object_sequence
 
 from .agent_message_wire import (
@@ -102,12 +98,6 @@ class AgentMessage:
         )
 
 
-def install_outbox(conn: Connection) -> None:
-    if not _has_outbox(conn):
-        _ = conn.execute(AGENT_MESSAGE_OUTBOX_TABLE_DDL)
-        _ = conn.execute(AGENT_MESSAGE_OUTBOX_PENDING_INDEX_DDL)
-
-
 def enqueue_message(conn: Connection, message: AgentMessage) -> QueuedAgentMessage:
     request = message.request()
     digest = request_digest(request)
@@ -152,18 +142,7 @@ def enqueue_message(conn: Connection, message: AgentMessage) -> QueuedAgentMessa
     return QueuedAgentMessage(message.source, message.target, message.operation_key, receipt)
 
 
-def _has_outbox(conn: Connection) -> bool:
-    return (
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'agent_message_outbox'"
-        ).fetchone()
-        is not None
-    )
-
-
 def has_pending_messages(conn: Connection) -> bool:
-    if not _has_outbox(conn):
-        return False
     return (
         conn.execute("""
         SELECT 1 FROM agent_message_outbox WHERE inbox_id IS NULL LIMIT 1
@@ -173,8 +152,6 @@ def has_pending_messages(conn: Connection) -> bool:
 
 
 def pending_targets(conn: Connection) -> tuple[UndeliveredTarget, ...]:
-    if not _has_outbox(conn):
-        return ()
     rows = conn.execute(
         "SELECT target, count(*) FROM agent_message_outbox WHERE inbox_id IS NULL "
         "GROUP BY target ORDER BY target"
@@ -472,7 +449,7 @@ class AgentMessageDelivery:
         database = self._database(agent)
         if not database.is_file():
             return None
-        with read_transaction(database, timeout_s=self.writes.node.timeout_s) as conn:
+        with AGENT_DB.read(database, timeout_s=self.writes.node.timeout_s) as conn:
             state = self.writes.authority(conn, agent)
         local = self.writes.node.local_node
         if state.host_node != local or state.status is not AuthorityStatus.ACTIVE:
@@ -564,14 +541,12 @@ class AgentMessageDelivery:
             transaction = (
                 self._write(database)
                 if write
-                else read_transaction(database, timeout_s=self.writes.node.timeout_s)
+                else AGENT_DB.read(database, timeout_s=self.writes.node.timeout_s)
             )
             with transaction as conn:
                 state = self.writes.authority(conn, source)
                 if not state.writable:
                     raise NotCurrentHostError(f"agent {source} has no active local host")
-                if write:
-                    install_outbox(conn)
                 yield conn
 
     @contextmanager
@@ -594,4 +569,4 @@ class AgentMessageDelivery:
 
     def _write(self, database: Path) -> AbstractContextManager[Connection]:
         node = self.writes.node
-        return write_transaction(database, darwin=node.darwin, timeout_s=node.timeout_s)
+        return AGENT_DB.write(database, darwin=node.darwin, timeout_s=node.timeout_s)

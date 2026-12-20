@@ -18,7 +18,6 @@ from pydantic import TypeAdapter
 from base.agents.inbox.host_write import OriginPrincipal, machine_schedule_principal
 from base.agents.to_user.delivery.sqlite_store import (
     append_inline_publication,
-    ensure_publication_schema,
 )
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import AttachedRunStatus
@@ -705,7 +704,6 @@ async def test_operation_tools_advertise_strict_schemas_and_validate_outputs(
         hits = await tool_call(client, "memory_search", {"query": "parity"})
         note = await tool_call(client, "memory_read", {"path": "alpha.md"})
         with _bridge.writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-            ensure_publication_schema(conn)
             _ = append_inline_publication(
                 conn,
                 "fixture-inline",

@@ -6,9 +6,8 @@ import os
 import shutil
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from sqlite3 import Error as SQLiteError
 from typing import Final
 from urllib.parse import urlsplit
 
@@ -20,7 +19,8 @@ from base.host.credentials import NO_CREDENTIALS, relative_credentials_path
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
 from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
-from base.host.system.process_supervisor import ProcessSupervisor, ServiceRef
+from base.host.net.peer_exchange import HOST_QUIESCE_PATH, HostQuiesceReply, HostQuiesceRequest
+from base.host.system.process_supervisor import ProcessSupervisor, ServiceRef, ServiceState
 
 from .config import DEFAULT_EXTRA_PATH, LocalDeployConfig
 from .contracts import (
@@ -96,41 +96,6 @@ def _text_column(row: object) -> str:
     if isinstance(row, tuple) and row and isinstance(row[0], str):
         return row[0]
     raise TypeError(f"host_agent_registry returned an invalid agent_uuid row: {row!r}")
-
-
-def active_agent_dbs(home: Path) -> list[Path]:
-    agents_dir = home / "state" / "agents"
-    if not agents_dir.is_dir():
-        return []
-    return sorted(
-        candidate
-        for agent_id in read_active_agent_ids(home)
-        if (candidate := agents_dir / agent_id / "agent.db").is_file()
-    )
-
-
-def count_running_turns(home: Path) -> int:
-    from base.db.sqlite.write import read_transaction
-
-    total = 0
-    for db in active_agent_dbs(home):
-        try:
-            with read_transaction(db, timeout_s=2.0) as conn:
-                row = object_of(
-                    conn.execute(
-                        "SELECT COUNT(*) FROM host_turns WHERE status = 'running'"
-                    ).fetchone
-                )
-        except (OSError, SQLiteError):
-            continue
-        if (
-            isinstance(row, tuple)
-            and row
-            and isinstance(row[0], int)
-            and not isinstance(row[0], bool)
-        ):
-            total += row[0]
-    return total
 
 
 def run_backend_preflight(
@@ -234,6 +199,7 @@ class CoreHostDeployer:
     path_env: str = DEFAULT_EXTRA_PATH
     python_executable: Path | None = None
     stage_scope: Callable[[str], AbstractContextManager[dict[str, object]]] | None = None
+    http_post: HttpPost = field(default_factory=lambda: default_http_post)
 
     def _stage(self, name: str) -> AbstractContextManager[dict[str, object]]:
         return nullcontext({}) if self.stage_scope is None else self.stage_scope(name)
@@ -370,9 +336,21 @@ class CoreHostDeployer:
         self.supervisor.stop(ServiceRef(self.label, self.uid), timeout_s=self.graceful_timeout_s)
 
     def _wait_for_drain(self, timeout_s: float, *, poll_s: float = 0.5) -> None:
+        state = self.supervisor.status(ServiceRef(self.label, self.uid)).state
+        if state in (ServiceState.STOPPED, ServiceState.NOT_LOADED):
+            return
+        url = f"http://127.0.0.1:{self.port}{HOST_QUIESCE_PATH}"
+        request = HostQuiesceRequest(status_only=True).model_dump(exclude_defaults=True)
+        token = read_local_token(self.config_path, None)
         deadline = self.monotonic() + max(0.0, timeout_s)
         while True:
-            running = count_running_turns(self.home)
+            status, body = self.http_post(url, request, token, 5.0)
+            if status != 200:
+                raise RuntimeError(f"Host drain status rejected (HTTP {status})")
+            reply = HostQuiesceReply.model_validate(body)
+            if not reply.ok:
+                raise RuntimeError("Host refused drain status")
+            running = reply.running_turns
             if running == 0:
                 return
             if self.monotonic() >= deadline:

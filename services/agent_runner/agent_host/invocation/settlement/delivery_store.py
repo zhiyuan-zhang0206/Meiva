@@ -3,8 +3,8 @@
 A delivery sends every pending inbox row as one harness input under one deterministic key. The
 key is derived from the ordered member inbox row ids; this table keeps that mapping so the
 projection can attribute every member row to the turn that consumed the combined input and a
-redelivery of the same rows reuses the same key. The tables are installed with the Agent inbox
-schema in `base.agents.inbox.sqlite_store.install_inbox_schema`.
+redelivery of the same rows reuses the same key. The agent database schema owns both delivery
+tables.
 """
 
 from __future__ import annotations
@@ -116,13 +116,6 @@ def record_delivery_batch(
 
 
 def read_delivery_batches(conn: Connection) -> dict[str, tuple[int, ...]]:
-    if (
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_delivery_batch'"
-        ).fetchone()
-        is None
-    ):
-        return {}
     rows = object_sequence(
         conn.execute("SELECT input_key, inbox_ids FROM host_delivery_batch").fetchall()
     )

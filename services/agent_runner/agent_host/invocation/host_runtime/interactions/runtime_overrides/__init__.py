@@ -16,8 +16,8 @@ from base.agents.inbox.host_write import InboundRequest, NotCurrentHostError
 from base.agents.messages.timestamp_policy import TimestampSource
 from base.api_contracts.agent_contract import DEFAULT_HARNESS, Harness, is_built_in
 from base.clock import Clock
+from base.db.sqlite.schemas.agent import AGENT_DB
 from base.db.sqlite.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
-from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_of
 from base.lm.harness import HarnessQuotaExhaustedError
 from base.lm.harness.protocol import HarnessSession
@@ -148,7 +148,7 @@ class RuntimeStore:
             raise ValueError("Agent runtime database must belong to the locked Host home")
         if not database.is_file():
             return entry
-        with node.commit_gate, read_transaction(database, timeout_s=node.timeout_s) as conn:
+        with node.commit_gate, AGENT_DB.read(database, timeout_s=node.timeout_s) as conn:
             if client_owned_home(conn):
                 return entry
             previous = latest_projected_turn(conn)

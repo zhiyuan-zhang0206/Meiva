@@ -14,8 +14,8 @@ from base.agents.inbox.host_write import (
     OriginPrincipal,
     request_digest,
 )
-from base.agents.inbox.sqlite_store import insert_inbound, install_inbox_schema
-from base.agents.to_user.delivery.sqlite_store import ensure_publication_schema
+from base.agents.inbox.sqlite_store import insert_inbound
+from base.db.sqlite.schemas.agent import AGENT_DB
 from base.lm.harness.antigravity.transcript.input_store import (
     BoundInput,
     input_row_digest,
@@ -45,9 +45,6 @@ from services.agent_runner.agent_host.invocation.projected_turn import (
     ProjectedTurnFailure,
     ProjectedTurnStatus,
 )
-from services.agent_runner.agent_host.invocation.projected_turn_schema import (
-    ensure_projection_schema,
-)
 from services.agent_runner.agent_host.invocation.provider.claude_record import cli_turn_id
 from services.agent_runner.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
@@ -75,10 +72,8 @@ _CODEX_TURN = str(UUID(int=2))
 
 def _database() -> sqlite3.Connection:
     conn = sqlite3.connect(":memory:")
+    _ = conn.executescript(AGENT_DB.ddl)
     _ = conn.execute("BEGIN")
-    install_inbox_schema(conn)
-    ensure_publication_schema(conn)
-    ensure_projection_schema(conn)
     return conn
 
 

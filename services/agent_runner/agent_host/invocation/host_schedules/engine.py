@@ -36,7 +36,6 @@ from .store import (
     finish_run,
     format_instant,
     insert_schedule,
-    install_schedule_schema,
     next_due,
     read_schedule,
     read_schedules,
@@ -429,8 +428,6 @@ class HostScheduleEngine:
         if scope is not None and new.action != "message":
             raise ValueError("an agent schedule only delivers a message")
         with self._lock, self._transaction(scope) as conn:
-            if scope is not None:
-                install_schedule_schema(conn)
             schedule_id = insert_schedule(conn, new, now=self.now())
             self._due[scope] = next_due(conn)
             row = read_schedule(conn, schedule_id)
@@ -458,7 +455,7 @@ class HostScheduleEngine:
 
     def delete(self, scope: ScheduleScope, schedule_id: int) -> None:
         with self._lock, self._transaction(scope) as conn:
-            if not delete_schedule(conn, schedule_id):
+            if not delete_schedule(conn, schedule_id, host=scope is None):
                 raise ScheduleNotFoundError(f"Unknown schedule_id: {schedule_id}")
             self._due[scope] = next_due(conn)
 

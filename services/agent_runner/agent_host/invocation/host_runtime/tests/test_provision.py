@@ -9,6 +9,7 @@ import pytest
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAliasEntry
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
+from base.db.sqlite.schemas.agent import AGENT_DB
 from base.db.sqlite.schemas.host import HOST_DB
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
@@ -52,17 +53,18 @@ def test_cold_provision_applies_legacy_alias_table_edits(tmp_path: Path) -> None
     assert provision(writes, config, home=home, user_home=home).aliases is None
 
 
-@pytest.mark.parametrize("state", ["local", "wrong_alias"])
+@pytest.mark.parametrize("state", ["local", "cold", "wrong_alias"])
 def test_meiva_harness_original_identity_requires_its_alias(tmp_path: Path, state: str) -> None:
     home = tmp_path.resolve()
     writes = fixture_host(home)
+    agent = OTHER_AGENT if state == "cold" else AGENT
     alias = 43 if state == "wrong_alias" else 42
     config = HostConfig(
         node="mini",
         cluster=CLUSTER,
         agents=[
             AgentConfig(
-                agent=AGENT,
+                agent=agent,
                 host_node="mini",
                 workspace=home,
                 activate=True,
@@ -73,10 +75,13 @@ def test_meiva_harness_original_identity_requires_its_alias(tmp_path: Path, stat
         ],
         port=1,
         local_token_file=home / "not-used",
-        legacy_aliases=[LegacyAliasEntry(alias=alias, agent=AGENT)],
+        legacy_aliases=[LegacyAliasEntry(alias=alias, agent=agent)],
     )
     result = provision(writes, config, home=home, user_home=home)
-    assert result.local_agents == ({AGENT} if state != "wrong_alias" else set())
+    assert result.local_agents == ({agent} if state != "wrong_alias" else set())
+    if state == "cold":
+        with AGENT_DB.read(home / str(agent) / "agent.db", timeout_s=0) as conn:
+            assert conn.execute("PRAGMA user_version").fetchone() == (1,)
 
 
 def test_second_provision_writes_nothing(tmp_path: Path) -> None:

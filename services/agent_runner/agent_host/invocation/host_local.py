@@ -39,18 +39,15 @@ from base.agents.messages.envelope import REPLY_SOURCE, validate_source
 from base.agents.messages.inbound import InboundPeer
 from base.agents.messages.quote import host_chat_quote
 from base.agents.messages.reply_intent import parse_reply_visibility, resolve_agent_reply
-from base.agents.to_user.delivery.read_state import (
-    initialize_read_state,
-)
-from base.agents.to_user.delivery.sqlite_store import ensure_publication_schema
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.hosting import Hosting, read_hosting
 from base.cluster.authority.peer_contract.authority import AuthorityState, AuthorityStatus
 from base.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.daemon.health import RouteHandler
+from base.db.sqlite.schema import ensure_database
+from base.db.sqlite.schemas.agent import AGENT_DB
 from base.db.sqlite.schemas.host import HOST_DB
-from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.system_note import unwrap_system_note
@@ -277,14 +274,6 @@ class ClientBinding:
 
 
 def read_client_binding(conn: Connection) -> ClientBinding | None:
-    # The target extension belongs only to homes with a selected client.
-    if (
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='host_client_binding'"
-        ).fetchone()
-        is None
-    ):
-        return None
     row = object_of(
         conn.execute(
             "SELECT binding_id, verifier, cascade_id, record_path FROM host_client_binding "
@@ -294,23 +283,16 @@ def read_client_binding(conn: Connection) -> ClientBinding | None:
     match row:
         case (str() as binding_id, bytes() as verifier, str() as cascade_id, str() as path):
             return ClientBinding(binding_id, verifier, cascade_id, Path(path))
-        case None if record_free_home(conn):
+        case None:
             return None
         case _:
-            raise ValueError("Client home is missing its binding")
+            raise ValueError("Client binding row is malformed")
 
 
 class ClientOwnedError(PermissionError): ...
 
 
 def record_free_home(conn: Connection) -> bool:
-    if (
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='host_record_free_client'"
-        ).fetchone()
-        is None
-    ):
-        return False
     return (
         conn.execute("SELECT 1 FROM host_record_free_client WHERE singleton=1").fetchone()
         is not None
@@ -506,27 +488,20 @@ class HostLocalWrites:
         hosting: Hosting,
         project: Callable[[UUID, Connection, AuthorityState], Row | None],
     ) -> Row | None:
-        with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
+        with AGENT_DB.read(database, timeout_s=self.node.timeout_s) as conn:
             return project(
                 agent, conn, hosted_authority(self._authority(agent).read(conn), hosting)
             )
 
     def activate(self, agent: UUID) -> None:
-        from services.agent_runner.agent_host.invocation.harness_process_store import (
-            install_harness_process_schema,
-        )
-        from services.agent_runner.agent_host.invocation.projected_turn_schema import (
-            ensure_projection_schema,
-        )
-
-        with self.node.commit_gate, self._transaction(self._agent_database(agent)) as conn:
-            authority = self._authority(agent)
-            authority.create_schema(conn)
-            sqlite_store.install_inbox_schema(conn)
-            ensure_publication_schema(conn)
-            initialize_read_state(conn)
-            ensure_projection_schema(conn)
-            install_harness_process_schema(conn)
+        with self.node.commit_gate:
+            ensure_database(
+                self._agent_database(agent),
+                AGENT_DB,
+                darwin=self.node.darwin,
+                timeout_s=self.node.timeout_s,
+                initialize=self._authority(agent).initialize,
+            )
 
     def accept(self, request: InboundRequest) -> DeliveryResult:
         with self._local_agent_transaction(request.agent) as (conn, _):
@@ -588,7 +563,7 @@ class HostLocalWrites:
             transaction = (
                 self._transaction(database)
                 if write
-                else read_transaction(database, timeout_s=self.node.timeout_s)
+                else AGENT_DB.read(database, timeout_s=self.node.timeout_s)
             )
             with transaction as conn:
                 state = hosted_authority(self._authority(agent).read(conn), hosting)
@@ -613,7 +588,7 @@ class HostLocalWrites:
             host_node = None if hosting is None else hosting.host_node
             if not database.is_file() or host_node != self.node.local_node:
                 raise NotHomeError(agent, host_node)
-            with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
+            with AGENT_DB.read(database, timeout_s=self.node.timeout_s) as conn:
                 yield conn, database.parent
 
     def stage_inbound(
@@ -657,7 +632,7 @@ class HostLocalWrites:
         return AgentAuthorityStore(self.node.cluster_id, agent, local_node=self.node.local_node)
 
     def _transaction(self, database: Path) -> AbstractContextManager[Connection]:
-        return write_transaction(database, darwin=self.node.darwin, timeout_s=self.node.timeout_s)
+        return AGENT_DB.write(database, darwin=self.node.darwin, timeout_s=self.node.timeout_s)
 
 
 HOST_DB_FILENAME = "host.db"

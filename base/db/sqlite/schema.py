@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -53,9 +53,14 @@ class SqliteSchema:
 
 
 def ensure_database(
-    database: Path, schema: SqliteSchema, *, darwin: bool, timeout_s: float
+    database: Path,
+    schema: SqliteSchema,
+    *,
+    darwin: bool,
+    timeout_s: float,
+    initialize: Callable[[Connection], None] | None = None,
 ) -> None:
-    """Create an owner-only database if absent, then verify or install its schema."""
+    """Verify or install the schema and initialize required rows in the same transaction."""
     if database.exists():
         with read_transaction(database, timeout_s=timeout_s) as conn:
             _ = _needs_install(conn, database, schema)
@@ -67,6 +72,8 @@ def ensure_database(
             for statement in _ddl_statements(schema.ddl):
                 _ = conn.execute(statement)
             _ = conn.execute(f"PRAGMA user_version = {schema.version}")
+        if initialize is not None:
+            initialize(conn)
         _repair_private_mode(database)
 
 

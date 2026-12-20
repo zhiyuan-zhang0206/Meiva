@@ -4,7 +4,6 @@ import json
 import sqlite3
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from typing import Final
 
 from pydantic import TypeAdapter
 
@@ -19,26 +18,7 @@ from base.host.boundary.untyped import object_of
 
 from .model import EMPTY_STEPS, AgentStep, AgentSteps, merge_step_timestamps
 
-_SCHEMA: Final = """
-CREATE TABLE IF NOT EXISTS host_agent_steps (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    goal TEXT NOT NULL,
-    steps_json TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-) STRICT
-"""
 _STEP_LIST_ADAPTER: TypeAdapter[list[StepItem]] = TypeAdapter(list[StepItem])
-
-
-def _table_exists(conn: sqlite3.Connection) -> bool:
-    return (
-        object_of(
-            conn.execute(
-                "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_agent_steps'"
-            ).fetchone
-        )
-        is not None
-    )
 
 
 def _parse_steps(steps_json: str) -> tuple[AgentStep, ...]:
@@ -54,8 +34,6 @@ def _parse_steps(steps_json: str) -> tuple[AgentStep, ...]:
 
 
 def read_agent_steps(conn: sqlite3.Connection) -> AgentSteps:
-    if not _table_exists(conn):
-        return EMPTY_STEPS
     row = object_of(
         conn.execute(
             "SELECT goal, steps_json, updated_at FROM host_agent_steps WHERE id = 1"
@@ -90,7 +68,6 @@ def write_agent_steps(
     if len(items) > MAX_AGENT_STEPS:
         raise ValueError(f"steps must contain at most {MAX_AGENT_STEPS} items")
     utc_now = now.astimezone(UTC)
-    _ = conn.execute(_SCHEMA)
     if not items:
         if goal is not None:
             raise ValueError("clearing steps takes no goal")

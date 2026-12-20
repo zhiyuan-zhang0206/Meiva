@@ -1,4 +1,6 @@
-exports = ["browser_sessions.py", "computer_audit.py", "host.py", "meiva_harness.py", "runtime_overrides.py", "shared.py", "shells.py"]
+exports = ["agent.py", "browser_sessions.py", "computer_audit.py", "host.py", "meiva_harness.py", "runtime_overrides.py", "shared.py", "shells.py"]
 
 [uses]
+"__init__.py" = ["agent.py", "meiva_harness.py"]
+"agent.py" = ["shared.py"]
 "host.py" = ["shared.py"]

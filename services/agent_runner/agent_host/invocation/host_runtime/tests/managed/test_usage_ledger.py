@@ -14,6 +14,7 @@ from base.api_contracts.web.attention import AttentionFocusIn
 from base.clock.tests.fakes import clock_at
 from base.cluster.authority.peer_contract.tests.ids import CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
+from base.db.sqlite.schemas.agent import AGENT_DB
 from base.lm.harness.antigravity.transcript.input_store import (
     BoundInput,
     input_row_digest,
@@ -253,6 +254,7 @@ def test_sqlite_ledger_idempotent_upsert_and_window_rollups(tmp_path: Path) -> N
     prices = PriceBook(load_archive(), {})
     rows = _sample_window_rows(prices)
     with closing(sqlite3.connect(tmp_path / "agent.db")) as conn:
+        _ = conn.executescript(AGENT_DB.ddl)
         with conn:
             assert upsert_usage_rows(conn, rows) == 5
             assert upsert_usage_rows(conn, rows) == 0

@@ -555,11 +555,7 @@ async def test_attached_home_boot_and_restart_keep_managed_runtime_disabled(
     writes = birth_writer(request, config)
     (writes.node.agent_state_dir / str(entry.agent)).mkdir()
     writes.activate(entry.agent)
-    schema = Path(__file__).resolve().parents[6] / "db" / "schema.sql"
     with writes.local_turn_transaction(entry.agent, write=True) as (conn, _):
-        for ddl in schema.read_text(encoding="utf-8").split(";"):
-            if ddl.strip():
-                _ = conn.execute(ddl)
         _ = conn.execute(
             "INSERT INTO host_client_binding VALUES (1, ?, ?, ?, ?)",
             (

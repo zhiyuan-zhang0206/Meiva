@@ -26,13 +26,6 @@ class LabelOverride:
 
 
 def read_label_override(conn: Connection) -> LabelOverride | None:
-    if (
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE name = 'user_agent_label' AND type = 'table'"
-        ).fetchone()
-        is None
-    ):
-        return None
     row = object_of(conn.execute("SELECT label FROM user_agent_label").fetchone)
     if row is None:
         return None
@@ -148,12 +141,6 @@ class ShownLabels:
 def write_label(conn: Connection, text: LabelText) -> str | None:
     """Store the user label (the empty string clears it) and return what it now shows."""
     label = text or None
-    _ = conn.execute("""
-        CREATE TABLE IF NOT EXISTS user_agent_label (
-            singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-            label TEXT
-        ) STRICT
-        """)
     _ = conn.execute(
         "INSERT INTO user_agent_label (singleton, label) VALUES (1, ?) "
         "ON CONFLICT(singleton) DO UPDATE SET label = excluded.label",

@@ -13,7 +13,6 @@ from base.agents.inbox.host_write import (
     OriginPrincipal,
 )
 from base.agents.inbox.sqlite_store import read_inbound_fact
-from base.agents.incarnation.prior_messages import install_prior_chat_schema
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.tests.ids import AGENT
 from base.lm.harness import AssistantText
@@ -94,7 +93,6 @@ async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns
             writes, inbox, (TimelineItem(item_id="work", kind="code_output", payload=payload),)
         )
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        install_prior_chat_schema(conn)
         _ = conn.execute(
             "INSERT INTO host_prior_chat_messages "
             "(agent, position, id, role, content, created_at) "

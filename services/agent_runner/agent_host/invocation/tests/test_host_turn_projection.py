@@ -15,8 +15,8 @@ from base.agents.inbox.host_write import (
     OriginPrincipal,
     request_digest,
 )
-from base.agents.inbox.sqlite_store import insert_inbound, install_inbox_schema
-from base.agents.to_user.delivery.sqlite_store import ensure_publication_schema
+from base.agents.inbox.sqlite_store import insert_inbound
+from base.db.sqlite.schemas.agent import AGENT_DB
 from services.agent_runner.agent_host.invocation.host_turn_projection import (
     ProjectedTurnQuery,
     read_projected_input_timestamp,
@@ -34,13 +34,9 @@ from services.agent_runner.agent_host.invocation.projected_turn import (
     TurnObservation,
     result_turn_key,
 )
-from services.agent_runner.agent_host.invocation.projected_turn_schema import (
-    ensure_projection_schema,
-)
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
     attach_projected_reply_publication,
     has_projected_reply,
-    has_projection_schema,
     persist_record_scan,
     projected_reply_created_at,
     read_inbox_operation_ids,
@@ -65,10 +61,8 @@ _TIMESTAMP = "2026-12-19T12:00:00+00:00"
 
 def _database() -> sqlite3.Connection:
     conn = sqlite3.connect(":memory:")
+    _ = conn.executescript(AGENT_DB.ddl)
     _ = conn.execute("BEGIN")
-    install_inbox_schema(conn)
-    ensure_publication_schema(conn)
-    ensure_projection_schema(conn)
     return conn
 
 
@@ -474,30 +468,3 @@ def test_interrupted_turn_is_replaced_by_its_late_close_and_clears_its_gap() -> 
     )
     replayed = write_projected_turn(conn, closed, inbox_ids=(inbox_id,))
     assert replayed.publication_id == publication.publication_id
-
-
-def test_partial_projection_schema_reads_as_absent() -> None:
-    conn = _database()
-    inbox_id, _ = _fact(conn, "partial")
-    _ = conn.execute("DROP TABLE host_projected_turn_inputs")
-    assert not has_projection_schema(conn)
-    assert read_projected_reply(conn, inbox_id, _Evidence()) is None
-
-
-def test_partial_schema_rebuild_clears_stale_rows() -> None:
-    conn = _database()
-    inbox_id, _operation_id = _fact(conn, "partial-rebuild")
-    result = _result("partial-rebuild-turn")
-    turn = ProjectedTurn(result_turn_key(result), ProjectedTurnStatus.COMPLETED, result)
-    _ = write_projected_turn(conn, turn, inbox_ids=(inbox_id,))
-    _ = conn.execute("DROP TABLE host_projected_turn_inputs")
-    assert not has_projection_schema(conn)
-    follow = persist_record_scan(
-        conn,
-        RecordScan(),
-        rebuild=True,
-        session=("claude_code", _SESSION),
-    )
-    assert follow.written == ()
-    assert read_projected_turn(conn, turn.turn_key) is None
-    assert read_projected_turn_for_inbox(conn, inbox_id) is None

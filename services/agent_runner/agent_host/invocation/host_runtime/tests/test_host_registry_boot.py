@@ -16,7 +16,6 @@ from base.agents.history.live_timeline import LiveTimelinePage
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.host.boundary.untyped import object_of
-from base.paths import repo_root
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     HostConfig,
@@ -348,15 +347,7 @@ async def test_attached_home_reads_run_status_on_demand(
     record = home / _CASCADE / ".system_generated" / "logs" / "transcript_full.jsonl"
     record.parent.mkdir(parents=True)
     record.touch()
-    ddl = (
-        (repo_root() / "db" / "schema.sql")
-        .read_text()
-        .split("-- Host-level webhook subscriptions")[0]
-    )
     with writes.local_turn_transaction(attached.agent, write=True) as (conn, _):
-        for statement in ddl.split(";"):
-            if statement.strip():
-                _ = conn.execute(statement)
         _ = conn.execute(
             "INSERT INTO host_client_binding VALUES (1,?,?,?,?)",
             (_BINDING, sha256(_PAIRING.encode()).digest(), _CASCADE, str(record)),

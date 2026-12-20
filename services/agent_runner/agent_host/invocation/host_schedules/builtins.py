@@ -134,7 +134,7 @@ def _settle_dropped(
     deleted: list[str] = []
     kept: list[str] = []
     for row in dropped:
-        if _unused(conn, row) and delete_schedule(conn, row.id):
+        if _unused(conn, row) and delete_schedule(conn, row.id, host=True):
             deleted.append(row.name)
             continue
         set_last_error(conn, row.id, error=_dropped_reason(row), now=now)

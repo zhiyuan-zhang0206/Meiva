@@ -31,16 +31,9 @@ class ChatViewSubmission(StrictJSON):
 def read_chat_view(conn: Connection, *, born_displayed: bool) -> ChatViewState:
     """The user's view of one Agent's chat. The user's own hide or unhide decides
     visibility; until there is one, an Agent born hidden (a probe, a smoke test) starts hidden."""
-    choice = None
-    if (
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE name = 'user_chat_visibility' AND type = 'table'"
-        ).fetchone()
-        is not None
-    ):
-        choice = object_of(
-            conn.execute("SELECT hidden FROM user_chat_visibility WHERE singleton = 1").fetchone
-        )
+    choice = object_of(
+        conn.execute("SELECT hidden FROM user_chat_visibility WHERE singleton = 1").fetchone
+    )
     hidden = not born_displayed if choice is None else choice == (1,)
     attention = read_state(conn)
     revision = attention.manual_unread_revision
@@ -53,12 +46,6 @@ def read_chat_view(conn: Connection, *, born_displayed: bool) -> ChatViewState:
 
 
 def _write_visibility(conn: Connection, *, hidden: bool) -> None:
-    _ = conn.execute("""
-        CREATE TABLE IF NOT EXISTS user_chat_visibility (
-            singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-            hidden INTEGER NOT NULL CHECK (hidden IN (0, 1))
-        ) STRICT
-        """)
     _ = conn.execute(
         "INSERT INTO user_chat_visibility (singleton, hidden) VALUES (1, ?) "
         "ON CONFLICT(singleton) DO UPDATE SET hidden = excluded.hidden",

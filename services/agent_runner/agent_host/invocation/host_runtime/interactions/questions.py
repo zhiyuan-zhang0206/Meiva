@@ -29,23 +29,6 @@ from services.agent_runner.agent_host.invocation.host_local import (
 )
 
 _MAX_OPEN = 32
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS host_questions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    item TEXT NOT NULL,
-    resolution TEXT CHECK (resolution IN ('answered', 'skipped', 'withdrawn')),
-    answer TEXT
-) STRICT
-"""
-_OPERATIONS = """
-CREATE TABLE IF NOT EXISTS host_question_operations (
-    action TEXT NOT NULL,
-    operation_key TEXT NOT NULL,
-    digest TEXT NOT NULL,
-    result TEXT NOT NULL,
-    PRIMARY KEY (action, operation_key)
-) STRICT, WITHOUT ROWID
-"""
 
 
 type QuestionClaimCheck = Callable[[Connection], None]
@@ -63,13 +46,6 @@ _INBOX_ID = TypeAdapter(int)
 
 def read_open_questions(conn: Connection) -> list[PendingQuestion]:
     """The pending questions of one Agent, newest last, read inside the caller's connection."""
-    table = object_of(
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='host_questions'"
-        ).fetchone
-    )
-    if table is None:
-        return []
     rows = object_sequence(
         conn.execute(
             "SELECT item FROM host_questions WHERE resolution IS NULL ORDER BY id"
@@ -152,8 +128,6 @@ class HostQuestions:
             if not state.writable:
                 raise NotCurrentHostError("Questions require the current writable Host")
             authorize(conn)
-            _ = conn.execute(_SCHEMA)
-            _ = conn.execute(_OPERATIONS)
             previous = _receipt(conn, "ask", key, digest)
             if previous is not None:
                 return AskResult(ids=_IDS.validate_json(previous))
@@ -187,20 +161,10 @@ class HostQuestions:
                 raise NotCurrentHostError("Questions require the current writable Host")
             authorize(conn)
             if not any(item.id == question_id for item in read_open_questions(conn)):
-                row = (
-                    object_of(
-                        conn.execute(
-                            "SELECT resolution FROM host_questions WHERE id=?",
-                            (question_id,),
-                        ).fetchone
-                    )
-                    if object_of(
-                        conn.execute(
-                            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='host_questions'"
-                        ).fetchone
-                    )
-                    is not None
-                    else None
+                row = object_of(
+                    conn.execute(
+                        "SELECT resolution FROM host_questions WHERE id=?", (question_id,)
+                    ).fetchone
                 )
                 if row == ("withdrawn",):
                     return
@@ -229,7 +193,6 @@ class HostQuestions:
         ):
             if not state.writable:
                 raise NotCurrentHostError("Question answers require the current writable Host")
-            _ = conn.execute(_OPERATIONS)
             previous = _receipt(conn, "answer", key, digest)
             if previous is not None:
                 inbox_id = _INBOX_ID.validate_json(previous)

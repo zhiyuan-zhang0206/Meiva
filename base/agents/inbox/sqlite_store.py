@@ -16,72 +16,11 @@ from base.agents.inbox.host_write import (
     request_digest,
 )
 from base.agents.to_user.delivery.timeline_row import (
-    install_timeline_row_schema,
     record_inbox_timeline_row,
 )
 from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
-
-_INBOX_SCHEMA = """
-CREATE TABLE IF NOT EXISTS host_inbox (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    inbox_operation_id TEXT NOT NULL UNIQUE,
-    principal TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    content TEXT NOT NULL,
-    payload_json TEXT,
-    delivery TEXT NOT NULL CHECK (delivery IN ('steer', 'queue'))
-) STRICT
-"""
-_RECEIVED_SCHEMA = """
-CREATE TABLE IF NOT EXISTS host_inbox_received (
-    inbox_id INTEGER PRIMARY KEY REFERENCES host_inbox (id) ON DELETE CASCADE,
-    received_at TEXT NOT NULL
-) STRICT
-"""
-_RECEIPT_SCHEMA = """
-CREATE TABLE IF NOT EXISTS host_inbox_receipts (
-    principal TEXT NOT NULL,
-    operation_key TEXT NOT NULL,
-    digest TEXT NOT NULL,
-    inbox_id INTEGER NOT NULL UNIQUE CHECK (inbox_id > 0),
-    inbox_operation_id TEXT NOT NULL UNIQUE,
-    PRIMARY KEY (principal, operation_key)
-) STRICT, WITHOUT ROWID
-"""
-
-_INBOX_INDEXES = (
-    """
-    CREATE INDEX IF NOT EXISTS idx_host_inbox_delivery_id
-    ON host_inbox (delivery, id)
-    """,
-)
-_DELIVERY_BATCH_SCHEMA = """
-CREATE TABLE IF NOT EXISTS host_delivery_batch (
-    input_key TEXT PRIMARY KEY CHECK (length(input_key) = 64),
-    inbox_ids TEXT NOT NULL CHECK (json_valid(inbox_ids)),
-    created_at TEXT NOT NULL
-) STRICT
-"""
-_DELIVERY_INTERRUPT_SCHEMA = """
-CREATE TABLE IF NOT EXISTS host_delivery_interrupt_result (
-    reason_inbox_id INTEGER PRIMARY KEY REFERENCES host_inbox (id),
-    stopped_inbox_id INTEGER,
-    stopped_turn_id TEXT,
-    CHECK (stopped_turn_id IS NULL OR length(stopped_turn_id) > 0)
-) STRICT
-"""
-
-
-def install_inbox_schema(conn: Connection) -> None:
-    _ = conn.execute(_INBOX_SCHEMA)
-    _ = conn.execute(_RECEIPT_SCHEMA)
-    for statement in _INBOX_INDEXES:
-        _ = conn.execute(statement)
-    _ = conn.execute(_DELIVERY_BATCH_SCHEMA)
-    _ = conn.execute(_DELIVERY_INTERRUPT_SCHEMA)
-    install_timeline_row_schema(conn)
 
 
 def read_receipt(
@@ -167,7 +106,6 @@ def insert_inbound(conn: Connection, request: InboundRequest, *, digest: str) ->
             operation_id,
         ),
     )
-    _ = conn.execute(_RECEIVED_SCHEMA)
     _ = conn.execute(
         "INSERT INTO host_inbox_received (inbox_id, received_at) "
         "VALUES (?, strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'))",
@@ -177,14 +115,6 @@ def insert_inbound(conn: Connection, request: InboundRequest, *, digest: str) ->
 
 
 def read_inbound_received_times(conn: Connection, inbox_ids: tuple[int, ...]) -> dict[int, str]:
-    if (
-        not inbox_ids
-        or conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_inbox_received'"
-        ).fetchone()
-        is None
-    ):
-        return {}
     rows = conn.execute(
         "SELECT inbox_id, received_at FROM host_inbox_received "
         "WHERE inbox_id IN (SELECT value FROM json_each(?))",

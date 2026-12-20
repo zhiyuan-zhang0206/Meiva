@@ -26,18 +26,6 @@ READ_BYTES = 3 << 20
 type AttachmentId = UUID4
 type Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 type AttachmentIds = Annotated[tuple[AttachmentId, ...], Field(max_length=16)]
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS host_chat_attachments (
-    id TEXT NOT NULL,
-    name TEXT NOT NULL,
-    sha256 TEXT NOT NULL,
-    size INTEGER NOT NULL CHECK (size > 0),
-    received INTEGER NOT NULL CHECK (received >= 0 AND received <= size),
-    data BLOB NOT NULL,
-    claimed INTEGER NOT NULL DEFAULT 0 CHECK (claimed IN (0, 1)),
-    UNIQUE (id)
-) STRICT
-"""
 
 
 class _Wire(BaseModel):
@@ -94,13 +82,6 @@ _ROW: TypeAdapter[_FileRow | None] = TypeAdapter(_FileRow | None)
 
 
 def _stored(conn: Connection, key: UUID) -> _FileRow | None:
-    table = object_of(
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE name = 'host_chat_attachments' AND type = 'table'"
-        ).fetchone
-    )
-    if table is None:
-        return None
     return _ROW.validate_python(
         conn.execute(
             "SELECT rowid, name, sha256, size, received, claimed "
@@ -156,7 +137,6 @@ def stage_attachment(conn: Connection, part: AttachmentPart) -> int:
     end = part.offset + len(block)
     if not block or len(block) > CHUNK_BYTES or end > part.size:
         raise ValueError("Invalid attachment window")
-    _ = conn.execute(_SCHEMA)
     rowid, _, digest, size, reached, _ = _reserve(conn, part, name)
     with conn.blobopen("host_chat_attachments", "data", rowid) as blob:
         blob.seek(part.offset)

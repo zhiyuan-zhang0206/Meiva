@@ -4,13 +4,12 @@ from hashlib import sha256
 
 import pytest
 
-from base.agents.to_user.delivery.read_state import initialize_read_state
 from base.agents.to_user.delivery.sqlite_store import (
     append_publication_reference,
-    ensure_publication_schema,
 )
 from base.agents.to_user.delivery.timeline_row import latest_publication_seq
 from base.api_contracts.live_chat import AdvanceChatSeen, SetChatVisibility
+from base.db.sqlite.schemas.agent import AGENT_DB
 from services.agent_runner.agent_host.invocation.host_runtime.peer.chat_view import (
     read_chat_view,
     write_chat_view,
@@ -25,9 +24,8 @@ def _publish(conn: sqlite3.Connection, key: str) -> int:
 
 def test_a_publication_without_a_host_turn_is_unread_and_bounds_seen() -> None:
     conn = sqlite3.connect(":memory:", isolation_level=None)
+    _ = conn.executescript(AGENT_DB.ddl)
     _ = conn.execute("BEGIN")
-    ensure_publication_schema(conn)
-    initialize_read_state(conn)
     assert read_chat_view(conn, born_displayed=True).unread is False
 
     _ = _publish(conn, "meiva.owner-agy.background.v1:session:0")
@@ -74,9 +72,8 @@ def _hide(conn: sqlite3.Connection, *, hidden: bool, born_displayed: bool) -> bo
 
 def test_an_agent_born_hidden_starts_hidden_until_the_user_unhides_it() -> None:
     conn = sqlite3.connect(":memory:", isolation_level=None)
+    _ = conn.executescript(AGENT_DB.ddl)
     _ = conn.execute("BEGIN")
-    ensure_publication_schema(conn)
-    initialize_read_state(conn)
     assert read_chat_view(conn, born_displayed=False).hidden is True
     assert read_chat_view(conn, born_displayed=True).hidden is False
 
@@ -88,8 +85,7 @@ def test_an_agent_born_hidden_starts_hidden_until_the_user_unhides_it() -> None:
 
 def test_an_user_hide_outlasts_a_displayed_birth() -> None:
     conn = sqlite3.connect(":memory:", isolation_level=None)
+    _ = conn.executescript(AGENT_DB.ddl)
     _ = conn.execute("BEGIN")
-    ensure_publication_schema(conn)
-    initialize_read_state(conn)
     assert _hide(conn, hidden=True, born_displayed=True) is True
     assert read_chat_view(conn, born_displayed=True).hidden is True

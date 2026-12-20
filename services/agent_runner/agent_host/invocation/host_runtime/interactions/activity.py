@@ -550,13 +550,6 @@ class HostUsageSync:
         for agent in self.list_agents():
             try:
                 with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
-                    has_ledger = object_of(
-                        conn.execute(
-                            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_llm_usage_ledger'"
-                        ).fetchone
-                    )
-                    if has_ledger is None:
-                        continue
                     rows = object_sequence(
                         conn.execute(
                             """

@@ -20,7 +20,6 @@ from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.lm.harness.antigravity.rpc import AntigravityServer
 from base.lm.harness.antigravity.trajectory import AgyInterfaceError, UnknownRunStatusError
-from base.paths import repo_root
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_chat import (
     attached_chat_page,
@@ -63,20 +62,7 @@ def _writes(root: Path) -> HostLocalWrites:
     return writes
 
 
-def _install_binding_schema(writes: HostLocalWrites) -> None:
-    ddl = (
-        (repo_root() / "db" / "schema.sql")
-        .read_text(encoding="utf-8")
-        .split("-- Host-level webhook subscriptions")[0]
-    )
-    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        for statement in ddl.split(";"):
-            if statement.strip():
-                _ = conn.execute(statement)
-
-
 def _bind(writes: HostLocalWrites, *, record_path: Path | None = None) -> None:
-    _install_binding_schema(writes)
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         _ = conn.execute(
             "INSERT INTO host_client_binding VALUES (1, ?, ?, ?, ?)",
@@ -86,10 +72,6 @@ def _bind(writes: HostLocalWrites, *, record_path: Path | None = None) -> None:
 
 def _install_record_free(writes: HostLocalWrites) -> None:
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute(
-            "CREATE TABLE host_record_free_client ("
-            "singleton INTEGER PRIMARY KEY CHECK (singleton = 1)) STRICT"
-        )
         _ = conn.execute("INSERT INTO host_record_free_client VALUES (1)")
 
 
@@ -307,14 +289,7 @@ async def test_attached_status_reader_binding_states(tmp_path: Path) -> None:
     assert await bound_reader.read_if_attached(AGENT) == "running"
     assert calls == [_CASCADE, _CASCADE]
 
-    corrupt = _writes(tmp_path / "corrupt")
-    _install_binding_schema(corrupt)
-    corrupt_reader = AttachedRunStatusReader(corrupt, provider)
-    assert await corrupt_reader.read_if_attached(AGENT) == "unavailable"
-    assert await corrupt_reader.read_current(AGENT, _BINDING) == "unavailable"
-
     denied = _writes(tmp_path / "denied")
-    _install_binding_schema(denied)
     denied_reader = AttachedRunStatusReader(denied, provider)
 
     def authorize(_state: AuthorityState) -> None:

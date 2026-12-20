@@ -36,9 +36,6 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
     inbound_source,
 )
-from services.agent_runner.agent_host.invocation.settlement.projection_store import (
-    has_projection_schema,
-)
 
 from ...capabilities.user.contracts import (
     QuotaTransition,
@@ -60,13 +57,12 @@ _PAYLOAD = TypeAdapter(_HandoffPayload)
 
 def _pending_inbox_count(conn: Connection, running: frozenset[int] = frozenset()) -> int:
     excluded: list[str] = []
-    if has_projection_schema(conn):
-        excluded.append(
-            "NOT EXISTS ("
-            "SELECT 1 FROM host_projected_turn_inputs AS inputs "
-            "WHERE inputs.inbox_id = host_inbox.id"
-            ")"
-        )
+    excluded.append(
+        "NOT EXISTS ("
+        "SELECT 1 FROM host_projected_turn_inputs AS inputs "
+        "WHERE inputs.inbox_id = host_inbox.id"
+        ")"
+    )
     if running:
         excluded.append("host_inbox.id NOT IN (SELECT value FROM json_each(?))")
     where = " AND ".join(("kind IN ('chat', 'message')", *excluded))

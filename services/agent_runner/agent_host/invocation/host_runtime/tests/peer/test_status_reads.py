@@ -20,7 +20,6 @@ from base.daemon.http_transport import start_daemon_http
 from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import PeerHTTPStatusError
 from base.lm.harness.antigravity.rpc import AntigravityServer
-from base.paths import repo_root
 from services.agent_runner.agent_host.invocation.agent_message_delivery import (
     AgentHome,
     AgentMessageDelivery,
@@ -151,15 +150,7 @@ async def _wire(
 
 
 def _bind_attached(writes: HostLocalWrites, agent: UUID, cascade: str) -> None:
-    ddl = (
-        (repo_root() / "db" / "schema.sql")
-        .read_text(encoding="utf-8")
-        .split("-- Host-level webhook subscriptions")[0]
-    )
     with writes.local_turn_transaction(agent, write=True) as (conn, _):
-        for statement in ddl.split(";"):
-            if statement.strip():
-                _ = conn.execute(statement)
         _ = conn.execute(
             "INSERT INTO host_client_binding VALUES (1, ?, ?, ?, ?)",
             ("a" * 32, b"v" * 32, cascade, "/fixture/transcript_full.jsonl"),

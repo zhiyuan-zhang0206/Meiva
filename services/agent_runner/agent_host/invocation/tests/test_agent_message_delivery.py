@@ -22,11 +22,9 @@ from base.agents.inbox.host_write import (
 )
 from base.agents.inbox.sqlite_store import (
     HostInboundFact,
-    install_inbox_schema,
     read_inbound_facts,
 )
 from base.api_contracts.inbox_delivery import InboxDelivery
-from base.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_host, record_local
 from base.daemon.http_transport import start_daemon_http
@@ -171,7 +169,7 @@ async def _serve(delivery: AgentMessageDelivery, *, port: int = 0) -> AsyncGener
         yield server
 
 
-async def test_empty_outbox_scan_does_not_install_outbox_schema(tmp_path: Path) -> None:
+async def test_empty_outbox_scan_leaves_the_outbox_empty(tmp_path: Path) -> None:
     source, _, _ = _pair(tmp_path)
 
     async def unexpected(_packet: AgentMessagePacket) -> AgentMessagePacket:
@@ -179,12 +177,7 @@ async def test_empty_outbox_scan_does_not_install_outbox_schema(tmp_path: Path) 
 
     assert await source.dispatch_pending(OTHER_AGENT, unexpected) == 0
     with read_transaction(_database(source, OTHER_AGENT), timeout_s=2) as conn:
-        assert (
-            conn.execute(
-                "SELECT 1 FROM sqlite_schema WHERE name = 'agent_message_outbox'"
-            ).fetchone()
-            is None
-        )
+        assert conn.execute("SELECT COUNT(*) FROM agent_message_outbox").fetchone() == (0,)
 
 
 async def test_http_restart_partition_and_lost_ack_replay_from_durable_outbox(
@@ -535,9 +528,7 @@ def test_an_agent_without_authority_tables_is_hosted_by_its_registry_row(
     target = _delivery(tmp_path / "air", "air")
     database = _database(target, AGENT)
     database.parent.mkdir()
-    with write_transaction(database, darwin=False, timeout_s=2) as conn:
-        AgentAuthorityStore(CLUSTER, AGENT, local_node="air").create_schema(conn)
-        install_inbox_schema(conn)
+    target.writes.activate(AGENT)
     host_db = target.writes.node.host_db
     record_host(host_db, AGENT, "mini", local_node="air")
     assert target.local_home(AGENT) is None

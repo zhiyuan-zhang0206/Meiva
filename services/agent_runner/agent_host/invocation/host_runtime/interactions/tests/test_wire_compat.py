@@ -6,7 +6,6 @@ from uuid import UUID
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
-from base.agents.incarnation.prior_messages import install_prior_chat_schema
 from base.agents.messages.quote import HostChatQuote
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
@@ -72,7 +71,6 @@ async def _seed_prior_and_live(tmp_path: Path) -> tuple[HostLocalWrites, Path, i
     _ = (workspace / "to_user.md").write_text("See [report](report.md)", encoding="utf-8")
 
     with writes.local_turn_transaction(AGENT, write=True, authorize=_authorize) as (conn, _):
-        install_prior_chat_schema(conn)
         _ = conn.execute(
             """
             INSERT INTO host_prior_chat_messages (

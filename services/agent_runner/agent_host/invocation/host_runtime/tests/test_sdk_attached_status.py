@@ -63,8 +63,6 @@ def _host(home: Path) -> HostLocalWrites:
 
 def _pair_directory_identity(writes: HostLocalWrites) -> None:
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        schema = Path(__file__).resolve().parents[6] / "db" / "schema.sql"
-        _ = conn.execute(schema.read_text(encoding="utf-8").split(";", 1)[0])
         _ = conn.execute(
             "INSERT INTO host_client_binding VALUES (1, ?, ?, ?, ?)",
             ("a" * 32, b"v" * 32, "fixture-cascade", "/fixture/transcript.jsonl"),

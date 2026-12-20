@@ -10,42 +10,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from sqlite3 import Connection
-from typing import Final, Literal
+from typing import Literal
 
 from base.host.boundary.untyped import object_of
 
 TimelineRowKind = Literal["inbox", "publication", "reply"]
 PublicationTimelineKind = Literal["publication", "reply"]
-
-_TABLE: Final = """
-CREATE TABLE IF NOT EXISTS agent_timeline_row (
-    seq INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind TEXT NOT NULL CHECK (kind IN ('inbox', 'publication', 'reply')),
-    inbox_id INTEGER REFERENCES host_inbox (id),
-    publication_id INTEGER REFERENCES agent_publications (id),
-    CHECK (
-        (kind = 'inbox' AND inbox_id IS NOT NULL AND publication_id IS NULL)
-        OR (
-            kind IN ('publication', 'reply')
-            AND publication_id IS NOT NULL AND inbox_id IS NULL
-        )
-    )
-) STRICT
-"""
-_INDEXES: Final = (
-    """
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_timeline_row_inbox
-    ON agent_timeline_row (inbox_id) WHERE inbox_id IS NOT NULL
-    """,
-    """
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_timeline_row_publication
-    ON agent_timeline_row (publication_id) WHERE publication_id IS NOT NULL
-    """,
-    """
-    CREATE INDEX IF NOT EXISTS idx_agent_timeline_row_publication_seq
-    ON agent_timeline_row (seq) WHERE publication_id IS NOT NULL
-    """,
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,12 +26,6 @@ class TimelineRow:
     kind: TimelineRowKind
     inbox_id: int | None = None
     publication_id: int | None = None
-
-
-def install_timeline_row_schema(conn: Connection) -> None:
-    _ = conn.execute(_TABLE)
-    for statement in _INDEXES:
-        _ = conn.execute(statement)
 
 
 def record_inbox_timeline_row(conn: Connection, inbox_id: int) -> int:

@@ -2,16 +2,13 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from pydantic import TypeAdapter
 
-from base.db.sqlite.schema import ensure_database
-from base.db.sqlite.schemas.host import HOST_DB
 from base.host.env.process_lifecycle import DeployOperation
 from base.host.system.process_supervisor import ProcessStatus, ServiceRef, ServiceState
 from base.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
@@ -55,29 +52,6 @@ def _make_source(root: Path, name: str) -> Path:
     _ = py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     py.chmod(0o700)
     return src
-
-
-def _seed_sqlite_databases(home: Path) -> None:
-    state_dir = home / "state"
-    state_dir.mkdir(parents=True, exist_ok=True)
-    host_db = state_dir / "host.db"
-    ensure_database(host_db, HOST_DB, darwin=False, timeout_s=0)
-    with HOST_DB.write(host_db, darwin=False, timeout_s=0) as conn:
-        _ = conn.execute(
-            "INSERT INTO host_registry_documents VALUES ('registry_import', ?, ?)",
-            ("0" * 64, "2026-01-01T00:00:00+00:00"),
-        )
-        _ = conn.execute(
-            "INSERT INTO host_agent_registry (agent_uuid, kind, status, display_to_user, "
-            "entry_json, position, created_at, updated_at, host_node) "
-            "VALUES (?, 'configured', 'active', 1, '{}', 0, '', '', 'mini')",
-            ("0190a000-0000-7000-8000-000000000001",),
-        )
-    agent_dir = state_dir / "agents" / "0190a000-0000-7000-8000-000000000001"
-    agent_dir.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(str(agent_dir / "agent.db")) as conn:
-        _ = conn.execute("CREATE TABLE host_turns (inbox_id INTEGER PRIMARY KEY, status TEXT)")
-        _ = conn.execute("INSERT INTO host_turns VALUES (1, 'running')")
 
 
 def test_node_entry_dynamic_symlink(tmp_path: Path) -> None:
@@ -179,8 +153,6 @@ def test_activate_drains_flips_and_a_failed_health_check_stays_where_it_stopped(
     home.mkdir()
     config = home / "host.json"
     _ = config.write_text(_host_json(home), encoding="utf-8")
-    _seed_sqlite_databases(home)
-    agent_db = home / "state" / "agents" / "0190a000-0000-7000-8000-000000000001" / "agent.db"
 
     src1 = _make_source(tmp_path, "repo-v1")
     src2 = _make_source(tmp_path, "repo-v2")
@@ -204,9 +176,19 @@ def test_activate_drains_flips_and_a_failed_health_check_stays_where_it_stopped(
     def fake_sleep(secs: float) -> None:
         sleeps.append(secs)
         mono[0] += secs
-        if len(sleeps) == 2:
-            with sqlite3.connect(str(agent_db)) as conn:
-                _ = conn.execute("UPDATE host_turns SET status = 'completed' WHERE inbox_id = 1")
+
+    def drain_status(
+        url: str, body: Mapping[str, object], _token: str | None, _timeout_s: float
+    ) -> tuple[int, dict[str, object]]:
+        assert url == "http://127.0.0.1:18281/host-local/quiesce"
+        assert body == {"status_only": True}
+        drained = len(sleeps) >= 2
+        return 200, {
+            "ok": True,
+            "quiescing": False,
+            "drained": drained,
+            "running_turns": int(not drained),
+        }
 
     deployer = NodeDeployer(
         home=home,
@@ -218,6 +200,7 @@ def test_activate_drains_flips_and_a_failed_health_check_stays_where_it_stopped(
         monotonic=lambda: mono[0],
         sleep=fake_sleep,
         supervisor=supervisor,
+        http_post=drain_status,
         run_subprocess=fake_preflight,
         probe_url=lambda _url, _t: True,
     )
@@ -399,47 +382,6 @@ def test_start_loads_installed_job_and_stop_waits_for_its_pid(tmp_path: Path) ->
         ("stop", None),
     ]
     assert supervisor.current(service).state is ServiceState.NOT_LOADED
-
-
-def test_drain_scopes_to_active_configured_agents(tmp_path: Path) -> None:
-    home = tmp_path / "host"
-    user_home = tmp_path / "user"
-    user_home.mkdir()
-    _seed_sqlite_databases(home)
-    archived = home / "state" / "agents" / "0190a000-0000-7000-8000-000000000099"
-    archived.mkdir(parents=True)
-    with sqlite3.connect(str(archived / "agent.db")) as conn:
-        _ = conn.execute("CREATE TABLE host_turns (inbox_id INTEGER PRIMARY KEY, status TEXT)")
-        _ = conn.execute("INSERT INTO host_turns VALUES (1, 'running')")
-    config = home / "host.json"
-    _ = config.write_text(_host_json(home), encoding="utf-8")
-    src = _make_source(tmp_path, "repo-scoped")
-
-    def noop_run(
-        _args: Sequence[str],
-        _env: dict[str, str] | None = None,
-        *,
-        cwd: Path | None = None,
-        operation: DeployOperation = DeployOperation.PREFLIGHT,
-    ) -> tuple[int, str]:
-        return 0, ""
-
-    deployer = NodeDeployer(
-        home=home,
-        config_path=config,
-        user_home=user_home,
-        port=18281,
-        supervisor=FakeProcessSupervisor(),
-        run_subprocess=noop_run,
-        probe_url=lambda _url, _t: True,
-    )
-    _ = deployer.stage(src, release_id="scoped")
-    with sqlite3.connect(
-        str(home / "state" / "agents" / "0190a000-0000-7000-8000-000000000001" / "agent.db")
-    ) as conn:
-        _ = conn.execute("UPDATE host_turns SET status = 'completed'")
-    act = deployer.activate("scoped", drain_timeout_s=0.1, poll_s=0.05)
-    assert act.status == "active"
 
 
 def test_node_deploy_graceful_restart_on_activate(tmp_path: Path) -> None:

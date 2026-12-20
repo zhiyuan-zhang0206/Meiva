@@ -18,6 +18,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from base.host.credentials import NO_CREDENTIALS, read_credentials_file
 from base.host.net.peer_exchange import (
+    HOST_QUIESCE_PATH,
     HostQuiesceReply,
     HostQuiesceRequest,
     PeerErrorReply,
@@ -273,7 +274,7 @@ class _Activation:
         """Ask the local host to stop admitting turns before activation."""
         spec = self.spec
         token = read_local_token(Path(spec.config_path), spec.local_token_file)
-        url = f"http://127.0.0.1:{spec.port}/host-local/quiesce"
+        url = f"http://127.0.0.1:{spec.port}{HOST_QUIESCE_PATH}"
         started = self.clock().timestamp()
         request = HostQuiesceRequest(timeout_s=spec.drain_timeout_s)
         status, body = self.http_post(
@@ -302,7 +303,7 @@ class _Activation:
         request = HostQuiesceRequest(status_only=True)
         try:
             status, body = self.http_post(
-                f"http://127.0.0.1:{spec.port}/host-local/quiesce",
+                f"http://127.0.0.1:{spec.port}{HOST_QUIESCE_PATH}",
                 request.model_dump(mode="json", exclude_defaults=True),
                 token,
                 5.0,

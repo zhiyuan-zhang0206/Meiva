@@ -180,10 +180,7 @@ async def test_live_sdk_lease_refuses_writes_after_handoff_and_revokes(
             assert (await _request(caller, b"send")).endswith("unavailable")
         assert (await _request(caller, b"identity")).endswith("unauthorized")
     with read_transaction(home / str(AGENT) / "agent.db", timeout_s=3) as conn:
-        assert (
-            conn.execute("SELECT 1 FROM sqlite_schema WHERE name='agent_message_outbox'").fetchone()
-            is None
-        )
+        assert conn.execute("SELECT COUNT(*) FROM agent_message_outbox").fetchone() == (0,)
 
 
 def _sdk_test_bridge(
@@ -364,8 +361,6 @@ async def _assert_mounted_directory(
 
 def _pair_directory_identity(writes: HostLocalWrites) -> None:
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        schema = Path(__file__).resolve().parents[6] / "db" / "schema.sql"
-        _ = conn.execute(schema.read_text(encoding="utf-8").split(";", 1)[0])
         _ = conn.execute(
             "INSERT INTO host_client_binding VALUES (1, ?, ?, ?, ?)",
             ("a" * 32, b"v" * 32, "fixture-cascade", "/fixture/transcript.jsonl"),

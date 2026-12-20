@@ -9,6 +9,7 @@ from pydantic import TypeAdapter
 
 from base.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
+from base.db.sqlite.schemas.agent import AGENT_DB
 from base.db.sqlite.schemas.host import HOST_DB
 from base.db.sqlite.write import write_transaction
 from tests.integration.browser_http.node_fixture import (
@@ -147,7 +148,7 @@ async def test_archived_agent_history_pages_current_publications(
     assert not (home / ".claude" / "launches").exists()
 
 
-async def test_archived_agent_history_is_unavailable_without_its_schema(
+async def test_archived_agent_history_is_unavailable_without_publications(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     home = tmp_path.resolve()
@@ -155,8 +156,10 @@ async def test_archived_agent_history_is_unavailable_without_its_schema(
     directory = home / "state" / "agents" / str(AGENT)
     directory.mkdir(parents=True)
     database = directory / "agent.db"
-    with write_transaction(database, darwin=False, timeout_s=3) as conn:
-        AgentAuthorityStore(CLUSTER, AGENT, "mini").create_schema(conn)
+    AGENT_DB.ensure(database, darwin=False, timeout_s=3)
+    with AGENT_DB.write(database, darwin=False, timeout_s=3) as conn:
+        AgentAuthorityStore(CLUSTER, AGENT, "mini").initialize(conn)
+        _ = conn.execute("DROP TABLE agent_publications")
     config = configure_node(home, host_port, activate=False)
     history = f"{_AGENT_ROUTE}/history"
     async with (

@@ -12,7 +12,6 @@ from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
-from base.paths import repo_root
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_inbox import (
     AttachedInbox,
@@ -57,12 +56,7 @@ def _writes(root: Path) -> HostLocalWrites:
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
     record = root / "transcript_full.jsonl"
     _ = record.write_bytes(b"")
-    schema = (repo_root() / "db" / "schema.sql").read_text(encoding="utf-8")
-    per_agent = schema.split("-- Host-level webhook subscriptions")[0]
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        for statement in per_agent.split(";"):
-            if statement.strip():
-                _ = conn.execute(statement)
         _ = conn.execute(
             "INSERT INTO host_client_binding VALUES (1, ?, ?, ?, ?)",
             (
@@ -107,12 +101,7 @@ def _record_free_writes(root: Path) -> HostLocalWrites:
     )
     writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
-    schema = (repo_root() / "db" / "schema.sql").read_text(encoding="utf-8")
-    per_agent = schema.split("-- Host-level webhook subscriptions")[0]
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        for statement in per_agent.split(";"):
-            if statement.strip():
-                _ = conn.execute(statement)
         _ = conn.execute("INSERT INTO host_record_free_client VALUES (1)")
     return writes
 

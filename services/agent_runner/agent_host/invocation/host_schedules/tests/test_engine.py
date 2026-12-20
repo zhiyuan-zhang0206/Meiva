@@ -16,6 +16,7 @@ import pytest
 
 from base.clock import SYSTEM_TIMERS
 from base.db.sqlite.schema import ensure_database
+from base.db.sqlite.schemas.agent import AGENT_DB
 from base.db.sqlite.schemas.host import HOST_DB
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -113,6 +114,7 @@ class _Rig:
 def rig(tmp_path: Path) -> _Rig:
     databases = _Databases(tmp_path)
     ensure_database(tmp_path / "host.db", HOST_DB, darwin=False, timeout_s=0)
+    AGENT_DB.ensure(tmp_path / f"{_OWNER}.db", darwin=False, timeout_s=0)
     sink = _Sink()
     clock = _Clock()
     release = tmp_path / "release.py"
