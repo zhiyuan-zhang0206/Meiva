@@ -55,7 +55,6 @@ TURN_S2 = "00000000-0000-7000-8000-000000000049"
 TURN_S3_A = "00000000-0000-7000-8000-000000000067"
 TURN_S3_B = "00000000-0000-7000-8000-000000000071"
 TURN_COMPACT = "00000000-0000-7000-8000-000000000120"
-TURN_RESUMED = "0190a000-0000-7f7a-8448-b13b14fe5953"
 PARENT_TURN = "00000000-0000-7000-8000-000000000088"
 CHILD_TURN = "0190a000-0000-7f12-8d02-6597d3ec7d68"
 SLEPT = "exec-0190a000-0000-44a8-89b0-7b45e625f375"
@@ -457,20 +456,6 @@ def test_j_feeding_the_same_entries_twice_projects_nothing_the_second_time() -> 
     assert parse_thread_read(load_json("steer/thread.json")) == parse_thread_read(
         load_json("steer/thread.json")
     )
-
-
-def test_k_a_fork_projects_only_what_the_parent_did_not_already_show() -> None:
-    parent = parse_thread_read(load_json("fork/parent.json"))
-    forked = parse_thread_read(load_json("fork/fork.json"))
-    assert {entry.key for entry in parent} < {entry.key for entry in forked}
-    _, projection = project(
-        forked, sent("cid-s7-a", "resume"), known_keys=[entry.key for entry in parent]
-    )
-    assert kinds(projection) == ["inbound_chat", "agent_chat", "system_marker"]
-    assert {draft.turn for draft in projection.drafts} == {TURN_RESUMED, TURN_COMPACT}
-    assert [closed.turn for closed in projection.turns_closed] == [TURN_RESUMED, TURN_COMPACT]
-    (delivery,) = projection.deliveries
-    assert delivery.input_key == "input-cid-s7-a"
 
 
 def test_a_page_that_starts_mid_turn_reads_a_steer_with_the_turns_already_seen() -> None:

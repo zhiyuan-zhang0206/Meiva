@@ -19,8 +19,8 @@ from langgraph.checkpoint.base import (
     Checkpoint,
     CheckpointMetadata,
     CheckpointTuple,
-    empty_checkpoint,
 )
+from langgraph.checkpoint.base.id import uuid6
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
@@ -55,6 +55,18 @@ _METADATA: CheckpointMetadata = {"source": "loop", "step": 1, "parents": {}}
 _ORIGINAL = RuntimeIncarnation(7, UUID(int=1), UUID(int=2))
 _SCOPE = AgentAuthorityStore(CLUSTER, AGENT, "laptop-air")
 _CHILD_EXIT = 73
+
+
+def _empty_v4_checkpoint() -> Checkpoint:
+    return Checkpoint(
+        v=4,
+        id=str(uuid6(clock_seq=-2)),
+        ts="2026-12-20T00:00:00+00:00",
+        channel_values={},
+        channel_versions={},
+        versions_seen={},
+        updated_channels=None,
+    )
 
 
 def _write(database: Path):
@@ -191,12 +203,12 @@ async def test_checkpoint_receipt_and_staged_pending_writes_roll_back_together(
     _setup(database)
     graph_config = bind_checkpoint_incarnation(_CONFIG, _ORIGINAL)
     saver = _saver(database, settle=_fail_during_settlement)
-    first = empty_checkpoint()
+    first = _empty_v4_checkpoint()
     parent = await saver.aput(graph_config, first, _METADATA, {})
     stage = with_final_checkpoint_writes(parent)
     seal = CheckpointSeal(agent_id=7, turn=1, final=True, verdicts=())
     value = seal.model_dump(mode="json")
-    last = empty_checkpoint()
+    last = _empty_v4_checkpoint()
     last["channel_values"][MEIVA_HARNESS_CHECKPOINT_CHANNEL] = value
     last["channel_versions"][MEIVA_HARNESS_CHECKPOINT_CHANNEL] = "1"
     versions: ChannelVersions = {MEIVA_HARNESS_CHECKPOINT_CHANNEL: "1"}
@@ -226,12 +238,12 @@ async def test_final_settlement_requires_staged_writes(tmp_path: Path) -> None:
     _setup(database)
     saver = _saver(database, settle=_record_receipt)
     graph_config = bind_checkpoint_incarnation(_CONFIG, _ORIGINAL)
-    first = empty_checkpoint()
+    first = _empty_v4_checkpoint()
     parent = await saver.aput(graph_config, first, _METADATA, {})
     stage = with_final_checkpoint_writes(parent)
     seal = CheckpointSeal(agent_id=7, turn=1, final=True, verdicts=())
     value = seal.model_dump(mode="json")
-    last = empty_checkpoint()
+    last = _empty_v4_checkpoint()
     last["channel_values"][MEIVA_HARNESS_CHECKPOINT_CHANNEL] = value
     last["channel_versions"][MEIVA_HARNESS_CHECKPOINT_CHANNEL] = "1"
     versions: ChannelVersions = {MEIVA_HARNESS_CHECKPOINT_CHANNEL: "1"}
@@ -246,12 +258,12 @@ async def test_stall_settlement_accepts_no_staged_writes(tmp_path: Path) -> None
     _setup(database)
     saver = _saver(database, settle=_record_receipt)
     graph_config = bind_checkpoint_incarnation(_CONFIG, _ORIGINAL)
-    first = empty_checkpoint()
+    first = _empty_v4_checkpoint()
     parent = await saver.aput(graph_config, first, _METADATA, {})
     stage = meiva_harness_checkpoint_config(parent, stall_settlement=True)
     seal = CheckpointSeal(agent_id=7, turn=1, final=True, verdicts=())
     value = seal.model_dump(mode="json")
-    last = empty_checkpoint()
+    last = _empty_v4_checkpoint()
     last["channel_values"][MEIVA_HARNESS_CHECKPOINT_CHANNEL] = value
     last["channel_versions"][MEIVA_HARNESS_CHECKPOINT_CHANNEL] = "1"
     versions: ChannelVersions = {MEIVA_HARNESS_CHECKPOINT_CHANNEL: "1"}
@@ -264,7 +276,7 @@ async def test_rejected_parent_checkpoint_writer(tmp_path: Path) -> None:
     database = tmp_path / "agent.db"
     _setup(database)
     saver = _saver(database)
-    first = empty_checkpoint()
+    first = _empty_v4_checkpoint()
     bad: RunnableConfig = {"configurable": {"thread_id": _THREAD, "checkpoint_id": "000"}}
     with pytest.raises(InvalidMeivaHarnessCheckpointError, match="missing checkpoint"):
         _ = await saver.aput(bad, first, _METADATA, {})
@@ -281,7 +293,7 @@ async def test_checkpoint_seal_requires_matching_process_identity(tmp_path: Path
 
     def checkpoint(agent_id: int) -> Checkpoint:
         seal = CheckpointSeal(agent_id=agent_id, turn=1, final=False, verdicts=())
-        checkpoint = empty_checkpoint()
+        checkpoint = _empty_v4_checkpoint()
         checkpoint["channel_values"][MEIVA_HARNESS_CHECKPOINT_CHANNEL] = seal.model_dump(
             mode="json"
         )
@@ -312,7 +324,7 @@ async def test_checkpoint_seal_rejects_a_stop_for_another_turn(tmp_path: Path) -
     versions: ChannelVersions = {MEIVA_HARNESS_CHECKPOINT_CHANNEL: "1"}
 
     def checkpoint(seal: CheckpointSeal) -> Checkpoint:
-        value = empty_checkpoint()
+        value = _empty_v4_checkpoint()
         value["channel_values"][MEIVA_HARNESS_CHECKPOINT_CHANNEL] = seal.model_dump(mode="json")
         return value
 
@@ -343,7 +355,7 @@ async def test_early_start_writes_commit_with_their_input_checkpoint(tmp_path: P
     _setup(database)
     saver = _saver(database)
     source = with_final_checkpoint_writes(bind_checkpoint_incarnation(_CONFIG, _ORIGINAL))
-    first = empty_checkpoint()
+    first = _empty_v4_checkpoint()
     target: RunnableConfig = {
         **source,
         "configurable": {**source.get("configurable", {}), "checkpoint_id": first["id"]},

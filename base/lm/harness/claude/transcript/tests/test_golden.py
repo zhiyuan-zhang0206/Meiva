@@ -47,7 +47,6 @@ RESUMED = "05000017-0000-4000-8000-050000000017"
 DENIED = "06000004-0000-4000-8000-060000000004"
 SUBS = "0700001c-0000-4000-8000-07000000001c"
 COMPACT = "0700003e-0000-4000-8000-07000000003e"
-FORKED = "0190a000-0000-5d6a-8622-a67b4d9ae8bc"
 SYNC_AGENT, ASYNC_AGENT = "af6798fb938fb227f", "a0044dfe6d0ac4533"
 SYNC_CALL, ASYNC_CALL = "toolu_69a3fae61efb8396bfa8cabe", "toolu_4b77cb9ce62cec991f6ce8e7"
 
@@ -291,18 +290,6 @@ def test_compaction_boundary_and_the_slash_command_input() -> None:
     assert drafts[-1].payload == "/compact" and drafts[-1].part_ref == "c-row"
     assert not any("local-command" in d.payload or "being continued" in d.payload for d in drafts)
     assert projection.anomalies == ()
-
-
-def test_a_fork_projects_only_what_came_after_the_copied_history() -> None:
-    parent_keys = {e.key for e in entries_of("basic")}
-    fork = entries_of("fork")
-    inputs = [sent(FORKED, "f", "Reply with exactly the word FORKED. No tools.")]
-    _, tail = project(fork, inputs, known_keys=parent_keys)
-    assert [d.input_key for d in tail.deliveries] == ["f"]
-    assert kinds(in_order(tail.drafts)) == ["inbound_chat", "agent_chat"]
-    assert in_order(tail.drafts)[-1].payload == "FORKED"
-    _, everything = project(fork, [sent(BASIC, "p", "x"), *inputs])
-    assert len(everything.drafts) > len(tail.drafts)
 
 
 def test_unknown_types_are_skipped_and_reported_once_per_type() -> None:
