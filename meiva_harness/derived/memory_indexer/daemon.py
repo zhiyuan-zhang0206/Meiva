@@ -29,8 +29,7 @@ from base.paths import meiva_home
 from meiva.support.indexer_launch import ExplicitLaunch, MemoryIndexerInputs, parse_explicit_launch
 from meiva_harness.derived.memory_indexer import config as indexer_config
 from meiva_harness.derived.memory_indexer.backends.base import MemorySearchBackend, content_hash
-from meiva_harness.derived.memory_indexer.backends.factory import get_backend
-from meiva_harness.derived.memory_indexer.backends.probe import probe_backend
+from meiva_harness.derived.memory_indexer.backends.numpy import NumPyBackend
 from meiva_harness.derived.memory_indexer.config import MemoryIndexerConfig
 from meiva_harness.derived.memory_indexer.embeddings.factory import get_provider
 from meiva_harness.derived.memory_indexer.patrol_plan import next_patrol
@@ -403,54 +402,39 @@ async def patrol_loop(
 async def connect_backend_with_retry(
     provider: EmbeddingProvider,
     *,
-    name: str,
     uri: str,
     timers: Timers,
     deadline_s: float = 30.0,
-    probe_message: str | None = None,
-) -> MemorySearchBackend:
-    """Connect to the configured backend at daemon startup — `meiva start`
-    spawns the storage service (the memory-search session) and the
-    memory_indexer session in order; server initialization takes a few
-    seconds, and within that race window connect may hit connection
-    refused. This function retries every 2s up to deadline to give the
-    backend time to come up. The backend is constructed for `provider`'s
-    vector space (dim + fingerprint) — see `backends.factory`.
-
-    Runtime backend calls (`process_paths` etc.) do **not** use this
-    retry — those are the healthcheck's responsibility (if the backend
-    dies, the healthcheck restarts it; if memory_indexer itself crashes
-    and exits, the healthcheck spawns a fresh process that goes through
-    this retry).
-    """
-    backend = get_backend(
-        name,
-        dim=provider.dim,
-        fingerprint=provider.fingerprint,
-        uri=uri,
-    )
+) -> NumPyBackend:
+    """Wait for the memory-search listener and validate its embedding space."""
+    backend = NumPyBackend(uri=uri, fingerprint=provider.fingerprint)
     start = timers.monotonic()
     last_exc: Exception | None = None
     while timers.monotonic() - start < deadline_s:
         try:
             await asyncio.to_thread(backend.connect)
             return backend
-        except (ConnectionError, TimeoutError, httpx.ConnectError, httpx.ConnectTimeout) as exc:
+        except httpx.HTTPStatusError as exc:
+            raise RuntimeError(
+                f"memory search at {uri} rejected its index metadata request "
+                f"({exc.response.status_code}): {exc.response.text}"
+            ) from exc
+        except (httpx.ConnectError, httpx.TimeoutException) as exc:
             last_exc = exc
             _log.info(
-                "[indexer] %s backend not ready (%s: %s), retry in 2s...",
-                backend.name,
+                "[indexer] memory search at %s not ready (%s: %s), retry in 2s...",
+                uri,
                 type(exc).__name__,
                 exc,
             )
             await timers.asleep(2.0)
-    suffix = f" — {probe_message}" if probe_message else ""
     raise RuntimeError(
-        f"{backend.name} backend unreachable after {deadline_s}s: {last_exc}{suffix}"
+        f"memory search at {uri} unreachable after {deadline_s}s: {last_exc}; "
+        "verify the memory-search service is running"
     ) from last_exc
 
 
-def _close_backend(backend: MemorySearchBackend) -> None:
+def _close_backend(backend: NumPyBackend) -> None:
     """Close the backend at shutdown; a failure is logged so the remaining teardown still runs."""
     try:
         backend.close()
@@ -507,35 +491,12 @@ async def run(
 
     root.mkdir(parents=True, exist_ok=True)
     root = root.resolve()
-    # Preflight the selected backend BEFORE the retry loop: a backend that can
-    # never work (fatal) fails fast with the actionable fix instead of a 30s
-    # retry storm; a merely-unreachable one rides into the retry loop with its
-    # message attached to the terminal error (CTO ruling 2026-08-30 direction ②).
-    preflight = probe_backend(
-        inputs.backend_name, uri=inputs.search_uri, fingerprint=provider.fingerprint
-    )
-    if preflight.fatal:
-        _log.critical(
-            "[indexer] %s backend preflight FAILED: %s",
-            inputs.backend_name,
-            preflight.message,
-        )
-        sys.stderr.write(f"[memory_indexer] FATAL: {preflight.message}\n")
-        sys.exit(1)
-    if preflight.message:
-        _log.warning(
-            "[indexer] %s backend preflight: %s",
-            inputs.backend_name,
-            preflight.message,
-        )
     backend = await connect_backend_with_retry(
         provider,
-        name=inputs.backend_name,
         uri=inputs.search_uri,
         timers=SYSTEM_TIMERS,
-        probe_message=preflight.message,
     )
-    _log.info("[indexer] connected to %s backend", backend.name)
+    _log.info("[indexer] connected to memory search at %s", inputs.search_uri)
 
     try:
         await patrol_loop(

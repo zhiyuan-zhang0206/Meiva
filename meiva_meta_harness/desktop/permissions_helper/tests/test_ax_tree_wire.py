@@ -86,7 +86,7 @@ def test_swift_ax_act_gates_validates_and_never_echoes_the_value() -> None:
     assert '"ax_act"' in gated
     assert 'case "ax_act": result = try axAct(req)' in _SWIFT
     assert '"ax_act_v1": true' in _SWIFT
-    act = _SWIFT.split("func axAct(", 1)[1].split("// MARK: - Helper stop intent", 1)[0]
+    act = _SWIFT.split("func axAct(", 1)[1].split("// MARK: - Capture indicator", 1)[0]
     assert "axSignature(role: role, values: values) == entry.sig" in act
     assert "AXUIElementIsAttributeSettable" in act
     assert "AXUIElementSetMessagingTimeout" in act

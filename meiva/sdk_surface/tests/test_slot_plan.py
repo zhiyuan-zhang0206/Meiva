@@ -9,14 +9,13 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
-from types import MappingProxyType
 
 import pytest
 
 from meiva.sdk_surface.installation import (
     Installation,
     Loading,
-    ProviderAdded,
+    SDKDisabled,
     SkillProvider,
 )
 from meiva.sdk_surface.pure.plans.installation.attempt_plan import (
@@ -57,11 +56,15 @@ def test_anything_beyond_mounted_skill_roots_keeps_an_installation_when_the_last
     mine = _provider("a")
     mounted_value = mounted(None, mine)
     base = Installation.bare_provider_mount(mine)
+
+    def read_project_context(_path: Path) -> None:
+        return None
+
     for extra in (
-        replace(base, wrap_layers=MappingProxyType({"files.read": ()})),
+        replace(base, read_project_context=read_project_context),
         replace(base, metered=((object(), "read"),)),
         replace(base, disabled=frozenset({"monitor"})),
-        replace(base, undo=(ProviderAdded(mine),)),
+        replace(base, undo=(SDKDisabled(lambda: None),)),
     ):
         write = unmounted(None, mounted_value, extra, mine)
         assert write is not None

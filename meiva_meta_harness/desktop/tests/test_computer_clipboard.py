@@ -36,7 +36,7 @@ async def test_write_sends_text_and_reports_only_a_length(desktop: Desktop) -> N
     ]
     assert desktop.clipboard == MARKER
     assert desktop.daemon._screen.holder == 7
-    assert any(event.event_name == "computer_session_start" for event in desktop.events)
+    assert _action(desktop).attributes["task_id"] == 42
 
 
 async def test_read_returns_text_types_and_length(desktop: Desktop) -> None:

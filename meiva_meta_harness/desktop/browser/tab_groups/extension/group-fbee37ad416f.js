@@ -1,5 +1,4 @@
 // meiva:link meiva_meta_harness/desktop/browser/docs/tab-groups.md
-// meiva:link meiva_meta_harness/desktop/browser/docs/browser-session-restore.md
 function meivaAgentTitle(title) {
   const match = /^Meiva #(0|[1-9][0-9]*)$/.exec(title);
   return match ? `Meiva #${match[1]}` : null;
@@ -167,103 +166,6 @@ self.meivaGroupedTargets = async () => {
     grouped.push({ targetId: target.id, title: titles.get(groupId) ?? null });
   }
   return grouped;
-};
-
-self.meivaLayout = async () => {
-  const windows = await chrome.windows.getAll({ populate: true });
-  const groups = await chrome.tabGroups.query({});
-  const titles = new Map(groups.map((g) => [g.id, g.title]));
-  return windows.map((w) =>
-    (w.tabs || []).map((t) => ({
-      index: t.index,
-      url: t.url || "",
-      title: t.title || "",
-      pinned: t.pinned === true,
-      group:
-        t.groupId === chrome.tabGroups.TAB_GROUP_ID_NONE ? null : titles.get(t.groupId) || null,
-      active: t.active === true,
-    })),
-  );
-};
-
-self.meivaApplyLayout = async (spec) => {
-  const pins = spec.pins || [];
-  const groups = spec.groups || [];
-  const windows = await chrome.windows.getAll({ populate: true });
-  const tabs = (windows || []).flatMap((w) => w.tabs || []);
-  const used = new Set();
-  const take = (url) => {
-    const tab = tabs.find((t) => !used.has(t.id) && (t.url || "") === url);
-    if (tab) {
-      used.add(tab.id);
-    }
-    return tab || null;
-  };
-  let pinned = 0;
-  for (const url of pins) {
-    const tab = take(url);
-    if (!tab) {
-      continue;
-    }
-    if (tab.pinned !== true) {
-      await chrome.tabs.update(tab.id, { pinned: true });
-    }
-    pinned += 1;
-  }
-  let grouped = 0;
-  for (const group of groups) {
-    const matched = [];
-    for (const url of group.urls || []) {
-      const tab = take(url);
-      if (!tab || tab.pinned === true) {
-        continue;
-      }
-      matched.push(tab);
-    }
-    if (matched.length === 0) {
-      continue;
-    }
-    const title = meivaAgentTitle(group.title);
-    if (title) {
-      const report = await meivaConvergeTitle(title);
-      const tabIds = matched.map((t) => t.id);
-      if (report.kept === null) {
-        const groupId = await chrome.tabs.group({ tabIds });
-        await chrome.tabGroups.update(groupId, { title });
-        await meivaConvergeTitle(title);
-      } else if (matched.some((t) => t.groupId !== report.kept)) {
-        await meivaGroupIntoKeeper(report.kept, report.windowId, tabIds);
-      }
-      grouped += matched.length;
-      continue;
-    }
-    const byWindow = new Map();
-    for (const tab of matched) {
-      if (!byWindow.has(tab.windowId)) {
-        byWindow.set(tab.windowId, []);
-      }
-      byWindow.get(tab.windowId).push(tab);
-    }
-    for (const [windowId, members] of byWindow) {
-      const existing = (await chrome.tabGroups.query({ title: group.title, windowId })).sort(
-        (a, b) => a.id - b.id,
-      );
-      const tabIds = members.map((t) => t.id);
-      if (existing.length === 0) {
-        const groupId = await chrome.tabs.group({ tabIds });
-        await chrome.tabGroups.update(groupId, { title: group.title });
-      } else if (members.some((t) => t.groupId !== existing[0].id)) {
-        await chrome.tabs.group({ groupId: existing[0].id, tabIds });
-      }
-      grouped += members.length;
-    }
-  }
-  return {
-    pinned,
-    grouped,
-    expectedPinned: pins.length,
-    expectedGrouped: groups.reduce((n, g) => n + (g.urls || []).length, 0),
-  };
 };
 
 const meivaSelfConverge = () => {

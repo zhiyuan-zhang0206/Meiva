@@ -21,6 +21,7 @@ from meiva.support.host_sdk import (
     SpawnAgent,
 )
 from meiva.tests.fixtures.host_sdk import bound_host
+from meiva_builtins.features import fleet as fleet_assets
 from meiva_harness.features.fleet.tests.registry_support import (
     fleet_registry,
     installed_fleet_surface,
@@ -135,7 +136,7 @@ def test_fleet_operating_contract_is_loaded_on_demand(load_activity_plugin: None
     section = agent_runtime.fleet_self_section(
         _fleet_slices(), catalog=build_model_catalog(home=meiva_home())
     )
-    skill_directory = Path(agent_runtime.__file__).parent / "skills" / "meiva-fleet"
+    skill_directory = Path(fleet_assets.__file__).parent / "skills" / "meiva-fleet"
     skill = (skill_directory / "SKILL.md").read_text()
     contract = (skill_directory / "reference" / "operating-contract.md").read_text()
     assert "Load `meiva-fleet` for coordination" in section
@@ -150,10 +151,8 @@ def test_fleet_operating_contract_is_loaded_on_demand(load_activity_plugin: None
 
 
 def test_fleet_contract_preserves_numeric_identifier_prefixes():
-    from meiva_harness.features.fleet import agent_runtime
-
     contract = (
-        Path(agent_runtime.__file__).parent
+        Path(fleet_assets.__file__).parent
         / "skills"
         / "meiva-fleet"
         / "reference"
@@ -181,7 +180,6 @@ def test_fleet_guidance_absent_without_the_feature(**changes: Any):
 
 
 def test_spawn_takes_label_without_a_plugin_layer(load_activity_plugin: None):
-    assert [p for p, _ in meiva.extend.stack("agents.spawn")] == []
     assert "label" in inspect.signature(meiva.agents.spawn).parameters
 
 

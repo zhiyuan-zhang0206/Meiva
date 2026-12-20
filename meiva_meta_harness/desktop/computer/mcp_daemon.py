@@ -2,8 +2,7 @@
 
 Serializes desktop actions through `PermissionsHelper.app` (`helper_client`) with
 physical-pixel Retina scaling, Vision OCR (`find_text`, `click_text`, `snapshot`),
-screen ownership leases (`session.py`), and auditing (local `0600`
-SQLite `<home>/state/computer-audit.sqlite3`).
+screen ownership leases (`session.py`) and structured action telemetry.
 
 Run: `.venv/bin/python -m meiva_meta_harness.desktop.computer.mcp_daemon [--meiva-home <meiva-home>]`
 """
@@ -52,6 +51,7 @@ from meiva_meta_harness.desktop.sidecar_launch import add_launch_arguments, reso
 from meiva_meta_harness.host.permissions_helper.client import PermissionsHelperError, helper_client
 
 from . import session
+from .action_telemetry import emit_computer_action
 from .config import (
     COMPUTER_USE_CONFIG,
     NO_LOCAL_DESKTOP_ERR,
@@ -63,8 +63,6 @@ from .config import (
 from .execute import TOOLS, DesktopHelper, mcp_result, priority
 from .protocol import Response, WireRequest, ping_response
 from .screen import snapshot_stamp
-from .sqlite_audit import SqliteAuditStore, audit_db_path
-from .task_sessions import TaskSessionTracker
 
 # A snapshot PNG can be multi-MB on one line; lift the stream buffer cap well
 # above StreamReader's 64KiB default (same limit as the browser daemon).
@@ -208,16 +206,9 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
         remote_helper_factory: Callable[[RemoteHostConfig, int | None], DesktopHelper]
         | None = None,
         source_sha: str | None = None,
-        audit_store: SqliteAuditStore | None = None,
-        darwin_sqlite: bool = False,
     ) -> None:
         self._source_sha = source_sha
         self._helper, self._clock, self._home, self._sock = helper, clock, home, sock
-        self._audit_store: SqliteAuditStore | None = (
-            audit_store
-            if audit_store is not None
-            else SqliteAuditStore(audit_db_path(home), darwin=darwin_sqlite)
-        )
         self._router: RemoteTransportRouter[DesktopHelper] = RemoteTransportRouter(
             clock=clock,
             home=home,
@@ -227,8 +218,6 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
             remote_helper_factory=remote_helper_factory,
         )
         self._targets = session.TargetSessionRegistry(config, timers=clock)
-        # Phase 2 audit envelope: task_id -> computer_session_start/end.
-        self._task_sessions = TaskSessionTracker(idle_s=config.computer_use_session_idle_s)
         # Active client handler tasks, so shutdown can close them instead of
         # hanging in server.wait_closed() behind a client that never disconnects.
         self._clients: set[asyncio.Task[None]] = set()
@@ -238,8 +227,6 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
 
     def close(self) -> None:
         self._router.close()
-        if self._audit_store is not None:
-            self._audit_store.close()
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -362,7 +349,7 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
         resp_error: str | None = None,
     ) -> Response:
         outcome, error, body = verdict
-        session.emit_computer_action(
+        emit_computer_action(
             agent_id,
             tool,
             args,
@@ -372,8 +359,6 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
             helper=helper,
             app_name=app_name,
             target_host=target_host,
-            audit_store=self._audit_store,
-            now=self._clock.now(),
         )
         if body is None:
             return {"id": req_id, "ok": False, "error": resp_error or error or f"{tool} failed"}
@@ -409,17 +394,6 @@ class ComputerMcpDaemon(session.LocalTargetMixin):
             state.mouse_holder = None
         elif newly_acquired and agent_id is not None and (helper is None or (is_ssh and error)):
             _ = await state.screen.release(agent_id)
-        elif agent_id is not None and helper is not None:
-            now_dt = self._clock.now()
-            session.note_task_session(
-                self._task_sessions,
-                agent_id,
-                tool,
-                tool_args,
-                now_ts=now_dt.timestamp(),
-                audit_store=self._audit_store,
-                now=now_dt,
-            )
         if error is None and result is not None:
             state.attach_in_band_lease_reminder(
                 result, agent_id, target_uri=target.canonical_uri, now=self._clock.now()
@@ -553,8 +527,6 @@ async def run(
     user_home: Path | None = None,
     source_sha: str | None = None,
     config: ComputerUseConfig,
-    audit_store: SqliteAuditStore | None = None,
-    darwin_sqlite: bool = False,
 ) -> None:
     daemon = ComputerMcpDaemon(
         config,
@@ -565,8 +537,6 @@ async def run(
         local_machine=local_machine,
         user_home=user_home,
         source_sha=source_sha,
-        audit_store=audit_store,
-        darwin_sqlite=darwin_sqlite,
     )
     path = Path(daemon._sock)
     ensure_mcp_socket_parent(path)
@@ -670,7 +640,6 @@ def main(argv: Sequence[str] | None = None) -> None:
             user_home=homes.user_home,
             source_sha=image.sha,
             config=COMPUTER_USE_CONFIG,
-            darwin_sqlite=host.platform.system == "darwin",
         )
     )
 

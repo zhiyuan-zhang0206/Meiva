@@ -239,7 +239,7 @@ class _SkillsModule(types.ModuleType):
 
     Its only job is to carry `__all_for_meiva__` as a property. That name is the
     curated agent-visible surface every `meiva.help()` render and the SDK-expand
-    discovery read through `meiva.agent_visible_names`, and it must be computed
+    discovery read through `agent_visible_names`, and it must be computed
     from the live skill tree — but `agent_visible_names` reads it with
     `getattr_static`, which sees class attributes and never a PEP 562 module
     `__getattr__`. A property on the module's own class is the same shape

@@ -222,7 +222,7 @@ def bind_sdk_clock() -> bool:
 # plan that loads a surface resolves the owners it needs (`LoadInputs`) before `load_surface`
 # installs them. Every other step is settled by `settle_installed` from the step and the context
 # alone. `sdk` is what the process root adds to the framework surface (the exec child names the
-# wraps and skill roots of its own built-in features). A `clients` set the caller supplies is the
+# project context and skill roots of its own built-in features). A `clients` set the caller supplies is the
 # one the load's model catalog is built with; none supplied means the load builds its own cold set
 # and closes it at interpreter exit, so an attachment's shorter-lived clients are never borrowed.
 def ensure_sdk_surface_installed(

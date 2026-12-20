@@ -48,11 +48,6 @@ def delivered_upload_dir(agent_id: int, *, home: Path, name: str, create: bool =
     return ensure_private_dir(directory) if create else directory
 
 
-def upload_url(agent_id: int, name: str) -> str:
-    """The HTTP path an uploaded file is addressed by."""
-    return f"/api/agents/{agent_id}/uploads/{name}"
-
-
 # meiva:note
 # Traversal-safe resolution of an upload name inside one directory: a name that escapes it
 # (`..`, an absolute path, a separator that survived) raises `ValueError`, so a crafted url or

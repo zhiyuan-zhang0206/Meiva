@@ -57,11 +57,9 @@ usage-ledger-writer-owners = "names"
 "meiva/mcps/_tools.py" = "ServerProxy exposes <server>.<tool> for the tools the MCP server itself lists; the tool names are the server's"
 "meiva/sdk_surface/discovery.py" = "reads the members each SDK namespace lists in __all_for_meiva__; the names are the live surface, framework and plugins together"
 "meiva/sdk_surface/help.py" = "finds the SDK namespace that holds a documented target by walking the live surface names; the namespaces include those plugins register"
-"meiva/sdk_surface/install.py" = "reverts wrap layers at the (parent, attr) pair recorded when a plugin's wrap was applied; the targets are plugin-declared SDK paths"
 "meiva/sdk_surface/metering.py" = "wraps and restores the (parent, attr) routines of the meter surface, which is the live SDK surface including plugin namespaces"
 "meiva/sdk_surface/sdk_disable.py" = "applies the user's MEIVA_SDK_DISABLE entries by name, and DisabledSDKModule is a sentinel that answers any attribute with the disable error"
 "meiva/sdk_surface/settings.py" = "the plugin-config proxy meiva.sdk_surface.settings.plugins.<name> answers for the plugins registered at run time; the module hook also serves the lazy GATEWAY_URL constant"
-"meiva/sdk_surface/wraps.py" = "applies plugin wrap declarations to (parent, attr) targets that plugins name in the live SDK tree"
 "meiva/self/__init__.py" = "the module hook lazily serves AGENT_ID, MACHINE_SPEC and InvalidConfigOverlay by name, each resolved on first read because an eager import would close a cycle through the bound context"
 "meiva/skills/__init__.py" = "meiva.skills.<name> returns the skill or namespace node of the installed skill tree; skill names come from the skills installed on the machine"
 "meiva/skills/skill_proxies.py" = "Namespace descends the installed skill tree by attribute; skill names come from the skills installed on the machine"
@@ -251,7 +249,6 @@ skill-script-patterns = [
 # Exact sites let through, `path::rule:name`: a memoized pure function or a namespace built once.
 # A site that stops being reported fails as stale.
 [ambient-state.sites]
-"meiva/__init__.py::ambient-instance:extend" = "a namespace of functions built once and never rebound or filled afterwards"
 "meiva/files.py::ambient-instance:cwd" = "a namespace of functions built once and never rebound or filled afterwards"
 "meiva/memory.py::hidden-cache:_documented_pool" = "wraps one home's pool path in a documented constant"
 "base/toolchain/editable_install.py::hidden-cache:_read_editable_install" = "caches the parsed allowlist violation state of an editable install to avoid repeating disk file-stats on every execute_code"

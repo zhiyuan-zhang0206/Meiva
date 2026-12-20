@@ -8,7 +8,6 @@ import pytest
 from base.db.sqlite.schema import SchemaVersionError, SqliteSchema
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
 from meiva_meta_harness.storage.schemas.browser_sessions import BROWSER_SESSIONS_DB
-from meiva_meta_harness.storage.schemas.computer_audit import COMPUTER_AUDIT_DB
 from meiva_meta_harness.storage.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
 from meiva_meta_harness.storage.schemas.shells import SHELLS_DB
 
@@ -45,16 +44,6 @@ from meiva_meta_harness.storage.schemas.shells import SHELLS_DB
             "node-browser-sessions.sqlite3",
             BROWSER_SESSIONS_DB,
             [("index", "sqlite_autoindex_browser_sessions_1"), ("table", "browser_sessions")],
-        ),
-        (
-            "computer-audit.sqlite3",
-            COMPUTER_AUDIT_DB,
-            [
-                ("index", "idx_computer_audit_events_agent_ts"),
-                ("index", "idx_computer_audit_events_type_ts"),
-                ("table", "computer_audit_events"),
-                ("table", "sqlite_sequence"),
-            ],
         ),
     ],
 )

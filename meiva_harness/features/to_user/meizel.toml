@@ -1,9 +1,0 @@
-exports = ["agent_runtime.py", "surface.py"]
-
-
-[uses]
-"agent_runtime.py" = ["_state.py", "preparation.py"]
-"preparation.py" = ["_state.py"]
-"surface.py" = ["written.py"]
-"tests" = ["_state.py", "agent_runtime.py", "surface.py", "written.py"]
-"written.py" = ["agent_runtime.py"]

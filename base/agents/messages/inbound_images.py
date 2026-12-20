@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from base.agents.messages.image_dimensions import ImageDimensions
 from base.api_contracts.runtime_event import TimelineUploadFile as TimelineUploadFile
@@ -24,20 +24,6 @@ IMAGE_MIME: dict[str, str] = {
 }
 
 
-def parse_upload_url(url: str) -> tuple[int, str] | None:
-    """Split an upload url into (agent_id, name), or None if it is not the
-    ``/api/agents/<int>/uploads/<name>`` shape. Does not check the file exists
-    or that `name` is safe — callers pair this with `resolve_upload_path`."""
-    prefix = "/api/agents/"
-    if not url.startswith(prefix):
-        return None
-    rest = url[len(prefix) :]
-    agent_part, sep, name = rest.partition("/uploads/")
-    if not sep or not name or not agent_part.isdigit():
-        return None
-    return int(agent_part), name
-
-
 # meiva:note
 # MIME type for an image upload name, or None if the suffix/content_type is not an image.
 def image_mime_for(name: str, content_type: str | None = None) -> str | None:
@@ -48,7 +34,7 @@ def image_mime_for(name: str, content_type: str | None = None) -> str | None:
     return mime if media == mime else None
 
 
-def _stored_image_dimensions(item: _StoredUploadFile) -> ImageDimensions | None:
+def _stored_image_dimensions(item: StoredUploadFile) -> ImageDimensions | None:
     if item.width is None or item.height is None:
         return None
     return ImageDimensions(width=item.width, height=item.height)
@@ -58,21 +44,13 @@ def inbound_image_dimensions(
     agent_id: int, payload: Mapping[str, object] | None
 ) -> list[ImageDimensions | None] | None:
     del agent_id
-    raw_images = payload.get("image_uploads") if payload else None
-    if not is_object_list(raw_images):
-        return None
-    dims = [
-        _stored_image_dimensions(item)
-        for raw in raw_images
-        if (item := _validate_stored_file(raw)) is not None
-        and image_mime_for(item.name, item.content_type) is not None
-    ]
+    dims = [_stored_image_dimensions(item) for item in inbound_image_uploads(payload)]
     if not dims or not any(entry is not None for entry in dims):
         return None
     return dims
 
 
-class _StoredUploadFile(BaseModel):
+class StoredUploadFile(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True)
 
     name: str = Field(min_length=1)
@@ -84,10 +62,29 @@ class _StoredUploadFile(BaseModel):
     width: int | None = Field(default=None, gt=0)
     height: int | None = Field(default=None, gt=0)
 
+    def url(self, agent_id: int) -> str:
+        return f"/api/agents/{agent_id}/uploads/{self.batch_id}/{self.ordinal}"
 
-def _validate_stored_file(raw: object) -> _StoredUploadFile | None:
+
+_IMAGE_UPLOADS = TypeAdapter(tuple[StoredUploadFile, ...])
+
+
+def inbound_image_uploads(payload: Mapping[str, object] | None) -> tuple[StoredUploadFile, ...]:
+    if payload is None or "image_uploads" not in payload:
+        return ()
+    uploads = _IMAGE_UPLOADS.validate_python(payload["image_uploads"])
+    validated: list[StoredUploadFile] = []
+    for upload in uploads:
+        mime = image_mime_for(upload.name, upload.content_type)
+        if mime is None:
+            raise ValueError(f"unsupported image upload: {upload.name!r}")
+        validated.append(upload.model_copy(update={"content_type": mime}))
+    return tuple(validated)
+
+
+def _validate_stored_file(raw: object) -> StoredUploadFile | None:
     try:
-        return _StoredUploadFile.model_validate(raw)
+        return StoredUploadFile.model_validate(raw)
     except ValidationError:
         return None
 
@@ -100,7 +97,7 @@ def _parse_upload_file(agent_id: int, raw: object) -> TimelineUploadFile | None:
         name=item.name,
         size=item.size,
         content_type=item.content_type,
-        url=f"/api/agents/{agent_id}/uploads/{item.batch_id}/{item.ordinal}",
+        url=item.url(agent_id),
         width=item.width,
         height=item.height,
     )

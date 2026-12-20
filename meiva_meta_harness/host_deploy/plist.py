@@ -391,8 +391,6 @@ def _memory_indexer_args(context: UnitSpecContext, config: MemoryIndexerSidecarC
         str(config.health_port),
         "--search-uri",
         _memory_search_uri(context),
-        "--search-backend",
-        config.search_backend,
         "--embedding-backend",
         config.embedding_backend,
     ]

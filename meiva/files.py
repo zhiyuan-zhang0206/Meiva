@@ -27,6 +27,7 @@ from base.log import logger
 from base.paths import workspace_dir
 from base.paths.home import user_home
 from meiva.sdk_surface import agent_identity, attachment_transport, process_context
+from meiva.sdk_surface.installation import installed
 from meiva.sdk_surface.pure.media.attach.attach_plan import resolve_in
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
 from meiva.support.context import MeivaContext
@@ -262,6 +263,8 @@ def read(
     """Read a file, or a 1-indexed inclusive line range.
 
     `limit` (max lines from `start`) is mutually exclusive with `end`.
+    In a Meiva Harness turn, project `AGENTS.md` and `CLAUDE.md` along the
+    resolved path are surfaced as context notes.
     """
     path = coerce_str(path, "path", allow_types=(os.PathLike,))
     start = coerce_typed(start, "start", int, allow_none=True)
@@ -271,6 +274,12 @@ def read(
     end = _end_from_limit(start, end, limit)
 
     p = resolve(path)
+    if (
+        process_context.in_exec_turn()
+        and (sdk := installed()) is not None
+        and sdk.read_project_context is not None
+    ):
+        sdk.read_project_context(p)
     # A SKILL.md body entering the context is skill consumption — attribute
     # it even though the generic file API bypasses the lazy proxy hook.
     _record_skill_read(p)

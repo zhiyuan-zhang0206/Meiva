@@ -281,7 +281,7 @@ def test_hung_helper_job_is_unknown_while_build_probes_report_failure(
     home = Path("/x/.meiva-demo")
 
     with pytest.raises(subprocess.TimeoutExpired):
-        helper_job_loaded(home, facts=launchd_facts(home), run=hang, timers=ManualTimers())
+        helper_job_loaded(home, facts=launchd_facts(home), run=hang)
     assert lifecycle.is_valid_app(app, run=hang) is False
 
 
@@ -293,7 +293,7 @@ def test_helper_ping_settles_until_cold_start_answers() -> None:
         client.PermissionsHelperError("socket not ready"),
         {},
         {"pong": False},
-        {"pong": True, "helper_shutdown_v1": True},
+        {"pong": True},
     ]
 
     def ping() -> dict[str, object]:
@@ -356,7 +356,6 @@ def test_unloaded_helper_bootstraps_and_must_answer_ping(
             "pong": True,
             "preflight_screen": True,
             "ax_trusted": True,
-            "helper_shutdown_v1": True,
         }
     )
 
@@ -377,25 +376,3 @@ def test_unloaded_helper_bootstraps_and_must_answer_ping(
     assert app.parent == build.app_dir
     assert plist["Label"] == launchd_job.helper_job_label(build.home)
     assert plist["Label"] != launchd_job.helper_job_label(build.host_home)
-
-
-@pytest.mark.parametrize("loaded", [False, True])
-def test_helper_start_clears_shutdown_intent_only_after_native_job_absence(
-    tmp_path: Path, loaded: bool
-) -> None:
-    from meiva_meta_harness.desktop.permissions_helper import lifecycle
-
-    app, commands, _, env = install_env(tmp_path, loaded=loaded)
-    helper = serve(ScriptedHelper(ping={"pong": True, "helper_shutdown_v1": True}))
-    marker = env.build.home / "run" / "permissions-helper" / "helper-stopped"
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_bytes(b"stopped\n")
-    marker.chmod(0o600)
-    if loaded:
-        with pytest.raises(lifecycle.PermissionsHelperBuildError, match="retirement is incomplete"):
-            lifecycle.install_and_load(app, rebuilt=False, helper=helper, env=env)
-        assert marker.read_bytes() == b"stopped\n" and commands == []
-    else:
-        lifecycle.install_and_load(app, rebuilt=False, helper=helper, env=env)
-        assert not marker.exists()
-        assert [cmd[1] for cmd in commands] == ["bootstrap"]

@@ -23,8 +23,6 @@ def test_native_input_events_validation_and_release(tmp_path: Path) -> None:
     stubs = dispatch_stubs(
         [
             "requestGrants",
-            "fileList",
-            "fileRead",
             "listWindows",
             "focusApp",
             "screencaptureWindow",

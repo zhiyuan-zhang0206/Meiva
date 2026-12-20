@@ -52,7 +52,7 @@ from meiva_meta_harness.desktop.sidecar_launch import (
     resolve_launch,
 )
 
-from . import macos_readiness, session_restore
+from . import macos_readiness
 from . import profile as browser_profile
 from .mcp_companion import McpCompanion, companion_argv
 from .orphan import find_cluster_chrome, reap_cluster_chrome
@@ -88,24 +88,14 @@ def cdp_reachable(port: int) -> bool:
         return False
 
 
-# meiva:note
-# The launch line. `--restore-last-session` reopens the profile's last session, and
-# only a deliberate `meiva stop` asks for it (through the session ledger):
-# relaunching after a crash must not replay the tab set the profile died with.
-# meiva:link meiva_meta_harness/desktop/browser/docs/browser-session-restore.md
-def chrome_args(
-    binary: str, port: int, profile: Path, *, restore_last_session: bool = False
-) -> list[str]:
-    args = [
+def chrome_args(binary: str, port: int, profile: Path) -> list[str]:
+    return [
         binary,
         f"--remote-debugging-port={port}",
         f"--user-data-dir={profile}",
         "--no-first-run",
         "--no-default-browser-check",
     ]
-    if restore_last_session:
-        args.append("--restore-last-session")
-    return args
 
 
 # meiva:note
@@ -263,21 +253,13 @@ def run_browser_daemon(
         print(  # noqa: T201
             f"meiva-browser: CDP port {cdp_port} already served by another Chrome; "
             f"refusing to start a second instance on {profile}. "
-            "To clear it: stop this unit with `meiva stop`, then start it again with `meiva start` — that sweeps any "
-            "Chrome running on this cluster's profile, including one left behind by a "
-            "SingletonLock handoff. If instead you started a Chrome of your own on this "
-            "port, quit that one — the browser service owns this port.",
+            "If this is a Chrome you launched yourself, quit it before restarting this unit. "
+            "The browser service owns this port.",
             file=sys.stderr,
         )
         sys.exit(1)
     if occupancy == "reap_and_launch":
         reap_cluster_chrome(profile)
-    # meiva:note
-    # Consume a pending restore only here, after the port guard refused nothing:
-    # a launch that never happens must not eat the one chance to reopen the tabs.
-    should_restore = session_restore.begin_launch(home)
-    if should_restore:
-        logger.info("meiva-browser: restoring the tabs of the last deliberate stop")
     binary = resolve_chrome_binary(chrome_binary, host=host)
     # meiva:note
     # `assert_browser_capable` already raised if no binary resolved; this narrows the type.
@@ -297,7 +279,7 @@ def run_browser_daemon(
     if local_state_warning is not None:
         logger.warning("meiva-browser: Local State validation warning: {}", local_state_warning)
     proc = spawn_chrome(
-        chrome_args(binary, cdp_port, profile, restore_last_session=should_restore),
+        chrome_args(binary, cdp_port, profile),
         env=process_environment(ProcessKind.CHROME, environ=host.environ, homes=homes),
         log_path=logs / "browser.log",
     )

@@ -47,6 +47,14 @@ def test_inbound_request_requires_uuidv7() -> None:
         _ = replace(_request(), agent=uuid.UUID("0190a000-0000-4000-8000-00000000f003"))
 
 
+def test_inbound_request_rejects_an_image_without_its_upload_reference() -> None:
+    with pytest.raises(ValueError, match="batch_id"):
+        _ = replace(
+            _request(),
+            payload_json='{"image_uploads":[{"name":"image.png","size":1,"content_type":"image/png","ordinal":0}]}',
+        )
+
+
 def test_retry_replays_the_original_receipt_without_a_second_row() -> None:
     writer = _writer()
     first = writer.accept(_request())

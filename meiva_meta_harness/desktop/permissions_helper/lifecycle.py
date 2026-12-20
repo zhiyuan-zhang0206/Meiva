@@ -17,7 +17,7 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.processes import ProcessHomes
 from base.log import logger
-from base.paths import logs_dir, permissions_helper_run_dir, permissions_helper_socket
+from base.paths import logs_dir, permissions_helper_socket
 from meiva_meta_harness.desktop.permissions_helper import (
     activation_plan,
     hardened_runtime,
@@ -33,11 +33,9 @@ from meiva_meta_harness.desktop.permissions_helper.launchd_job import (
     HELPER_BUNDLE_ID,
     BoundedRunner,
     LaunchdFacts,
-    clear_helper_stop_intent,
     helper_job_label,
     helper_job_loaded,
     helper_job_plist_path,
-    helper_stop_intent,
     repair_job_plist_mode,
     require_retired_helper,
 )
@@ -246,7 +244,7 @@ def build_directory(destination: Path | None, *, app_dir: Path, user_home: Path)
 
 
 def _require_retired(exe: Path, env: BuildEnv) -> None:
-    require_retired_helper(exe, home=env.home, facts=env.facts, run=env.run, timers=env.timers)
+    require_retired_helper(exe, home=env.home, facts=env.facts, run=env.run)
 
 
 # meiva:note
@@ -402,25 +400,21 @@ def install_and_load(
         executable=str(app_executable(app)),
         log=str(log),
         socket=str(sock),
-        run_dir=str(permissions_helper_run_dir(home)),
         homes=ProcessHomes(facts.user_home, build.host_home, home),
     )
     path = helper_job_plist_path(home, facts=facts)
     if repair := repair_job_plist_mode(path, uid=facts.uid):
         logger.info(repair)
     new_bytes = plistlib.dumps(plist)
-    loaded = helper_job_loaded(home, facts=facts, run=build.run, timers=build.timers)
+    loaded = helper_job_loaded(home, facts=facts, run=build.run)
     plan = activation_plan.activation_plan(
         loaded=loaded,
-        stop_intent=loaded and helper_stop_intent(home, uid=facts.uid),
         plist_changed=not path.exists() or path.read_bytes() != new_bytes,
         rebuilt=rebuilt,
     )
     if plan.refusal is not None:
         raise PermissionsHelperBuildError(plan.refusal)
     if plan.bootstrap:
-        permissions_helper_run_dir(home).mkdir(mode=0o700, parents=True, exist_ok=True)
-        clear_helper_stop_intent(home, uid=facts.uid)
         write_launchd_plist(path, new_bytes)
         run_tool(["launchctl", "bootstrap", facts.domain, str(path)], run=build.run)
     if not helper_answers_ping(helper, timers=build.timers, settle_seconds=settle_seconds):
@@ -432,8 +426,7 @@ def install_and_load(
 
 # meiva:note
 # Ping the helper until it answers, up to `attempts` times with `settle_seconds` between them: a
-# freshly bootstrapped helper needs a moment before its socket answers. A helper that answers
-# without the durable stop/shutdown protocol is an error, not a retry.
+# freshly bootstrapped helper needs a moment before its socket answers.
 def helper_answers_ping(
     helper: HelperFactory,
     *,
@@ -448,13 +441,7 @@ def helper_answers_ping(
             reply = helper().ping()
         except (client.PermissionsHelperError, OSError, ValueError):
             reply = None
-        verdict = activation_plan.ping_verdict(reply)
-        if verdict == "needs_upgrade":
-            raise PermissionsHelperBuildError(
-                "helper lacks the durable stop/shutdown protocol; upgrade its signed artifact "
-                "after external exact-home retirement before starting"
-            )
-        if verdict == "answered":
+        if reply is not None and reply.get("pong") is True:
             return True
         if attempt < attempts - 1:
             timers.sleep(settle_seconds)

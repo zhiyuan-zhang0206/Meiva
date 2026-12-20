@@ -1,11 +1,8 @@
-// Appended to the production child and helper-stop source by test_helper_child_custody_contract.py.
+// Appended to the production child-management source by test_helper_child_custody_contract.py.
 // The test inserts barriers at existing native calls; production has no hooks.
 let sessionSignalEntered = DispatchSemaphore(value: 0)
 let sessionSignalRelease = DispatchSemaphore(value: 0)
 let nativeReapCompleted = DispatchSemaphore(value: 0)
-let shutdownEntered = DispatchSemaphore(value: 0)
-let shutdownRelease = DispatchSemaphore(value: 0)
-let fixtureMode = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "custody"
 
 func require(_ condition: @autoclosure () -> Bool, _ message: String) throws {
     if !condition() { throw OpError.bad(message) }
@@ -21,22 +18,6 @@ func pausedSessionSignal(_ pid: pid_t, _ signalValue: Int32) -> Int32 {
     sessionSignalEntered.signal()
     guard sessionSignalRelease.wait(timeout: .now() + 5) == .success else { return -1 }
     return Darwin.killpg(pid, signalValue)
-}
-
-func pausedHelperStopIntent(_ runDir: String) throws {
-    if fixtureMode == "custody" {
-        shutdownEntered.signal()
-        guard shutdownRelease.wait(timeout: .now() + 5) == .success else {
-            throw OpError.bad("shutdown intent barrier timed out")
-        }
-    }
-    try StopIntent.store(runDir)
-}
-
-func expectRefusal(_ body: () throws -> Void) throws {
-    do { try body() }
-    catch { return }
-    throw OpError.bad("unsafe helper shutdown/admission was accepted")
 }
 
 func startReaping() -> DispatchSemaphore {
@@ -62,24 +43,12 @@ func exitWithoutReaping(_ pid: pid_t) throws {
 
 func runCustodyTests() throws {
     let directory = CommandLine.arguments[1]
-    setenv("MEIVA_PERMISSIONS_HELPER_RUN_DIR", directory, 1)
-    if fixtureMode == "crash-after-intent" {
-        _ = try requestHelperShutdown(runDir: directory)
-        _exit(73)
-    }
-    if fixtureMode == "restart-after-intent" {
-        let retained = try helperShouldExitBeforeStart()
-        try require(retained, "restart lost durable helper stop")
-        print("helper stopped before native startup")
-        return
-    }
     let session = try spawnProcess([
         "name": "fixture-session", "argv": ["/bin/sleep", "5"], "cwd": directory,
         "env": [String: String](), "stdout": directory + "/session.out",
         "stderr": directory + "/session.err",
     ])
     guard let sessionPID = session["pid"] as? pid_t else { throw OpError.bad("session pid missing") }
-    try expectRefusal { _ = try requestHelperShutdown(runDir: directory) }
     let signalled = DispatchSemaphore(value: 0)
     DispatchQueue.global().async {
         do { _ = try signalSession(["name": "fixture-session", "sig": Int(SIGTERM)]) }
@@ -112,31 +81,6 @@ func runCustodyTests() throws {
     try require(status == 37 << 8, "other native owner lost its exit status")
     print("named-session ownership, native exits, and foreign-child isolation passed")
 
-    try expectRefusal { _ = try requestHelperShutdown(runDir: directory + "/foreign") }
-    let shutdownAccepted = DispatchSemaphore(value: 0)
-    DispatchQueue.global().async {
-        if let reply = try? requestHelperShutdown(runDir: directory),
-           reply["stopping"] as? Bool == true { shutdownAccepted.signal() }
-    }
-    try require(shutdownEntered.wait(timeout: .now() + 5) == .success, "shutdown did not enter")
-    let spawnRejected = DispatchSemaphore(value: 0)
-    DispatchQueue.global().async {
-        do {
-            _ = try spawnProcess([
-                "name": "late", "argv": ["/bin/sleep", "0"], "env": [String: String](),
-                "cwd": directory, "stdout": directory + "/late.out", "stderr": directory + "/late.err",
-            ])
-        } catch let OpError.bad(message) {
-            if message == "helper retirement has closed admission" { spawnRejected.signal() }
-        } catch {}
-    }
-    try require(spawnRejected.wait(timeout: .now() + 0.1) == .timedOut, "spawn escaped shutdown lock")
-    shutdownRelease.signal()
-    try require(shutdownAccepted.wait(timeout: .now() + 5) == .success, "shutdown was not acknowledged")
-    try require(spawnRejected.wait(timeout: .now() + 5) == .success, "spawn admitted after shutdown")
-    let retained = try helperShouldExitBeforeStart()
-    try require(retained, "shutdown did not persist helper intent")
-    print("helper shutdown admission passed")
 }
 
 do { try runCustodyTests() }

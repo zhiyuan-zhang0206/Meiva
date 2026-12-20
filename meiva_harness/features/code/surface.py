@@ -1,41 +1,8 @@
-"""Meiva code plugin — coding-agent conventions + automatic context-file injection.
+"""Project context and skill roots used by the Meiva Harness SDK.
 
-Two pieces, cwd and context-file injection:
-- cwd: `meiva_code__cwd` state field (default: the agent's workspace dir; $HOME
-  when no process identity is bound); the agent reads/writes via
-  `meiva.cwd.get` / `set`; the wraps use it to resolve relative paths in
-  `meiva.files.*` / `meiva.shell.run` / each `meiva.understand` target's `paths`.
-- context-file auto-injection: wraps `meiva.files.read`, walks up the resolved
-  path to git root or `$HOME` (whichever is farther), and surfaces any AGENTS.md
-  / CLAUDE.md files along the way as a system note (tag=CONTEXT) so the agent
-  sees them next turn. Delivery is **in-memory, inside the exec turn** (user
-  ruling 2026-08-11 — the old side-channel JSONL file is gone): the wrap
-  appends each note to the base `messages` channel via `update_state`,
-  and the exec node (meiva_harness/agent/graph/exec/node.py) merges the plugin's messages delta
-  with its own exec-result ToolMessage, after it (the Anthropic-compat wire
-  contract forbids notes between the AIMessage and its ToolMessage). No file
-  is written except the overflow archive for oversized context files
-  (truncated head+tail inline, full text under the workspace `.exec_output/`
-  ring — the same logic as exec output overflow). **The wrap is a fallback**:
-  the system prompt tells the agent to first `meiva.files.read("AGENTS.md")`;
-  when the agent goes through that primary path, the wrap marks that path into
-  `injected_paths` but does not inject it (the content is already returned to
-  the agent). Dedup uses `injected_paths: set[str]` plugin state; after compact
-  strips messages, it is lazily reset via `last_seen_compact` <
-  `compact.version`.
-
-When the wrap is called outside an exec turn (test / dev REPL), it fast-paths
-straight through to the original read — no path rewriting, no injection.
-Behavior is identical to the original SDK function, avoiding a silent fallback
-to the system cwd that would diverge from plugin-enabled behavior.
-
-This module is the plugin's SDK **surface** — the only face an agent-launched
-child loads. Its agent-runtime registrations (the `meiva_code__cwd`
-state field, the two system-prompt sections, the after_init / after_exec
-hooks) live in `agent_runtime.py`, imported only on the full path (see
-`agent/extensions/__init__.py`); `read_state` / `update_state` (`_state_access.py`) load it on first use
-and raise the same `PluginStateOutsideTurnError` the real handle raises
-outside an exec turn.
+On a file read, project instructions are added to the exec turn's messages.
+A direct read marks the file as seen. Compaction resets deduplication, and
+oversized files are bounded to the exec output budget.
 """
 
 from __future__ import annotations
@@ -44,21 +11,16 @@ import hashlib
 
 __description__ = "Meiva Code conventions — maintains cwd and auto-injects project AGENTS.md / CLAUDE.md (walking up from meiva.files.read paths)"
 
-from collections.abc import Callable
 from pathlib import Path
 
-import meiva.files as _meiva_files_mod
 from base.log import logger
 from meiva.sdk_surface import process_context
 from meiva.sdk_surface.agent_identity import require_agent_id
-from meiva.sdk_surface.installation import SdkSurface, SdkWrap
-from meiva.sdk_surface.validation import coerce_str
+from meiva.sdk_surface.installation import SdkSurface
 from meiva.support.packages.skills import project_skill_roots
 
 from ._state_access import read_state, update_state
 from ._walk import find_context_files_along_path
-
-_files_resolve = _meiva_files_mod.resolve
 
 
 # ── project-local skill source ───────────────────────────────────────────
@@ -72,14 +34,6 @@ def _project_skill_source() -> list[Path]:
     from meiva import cwd
 
     return project_skill_roots(cwd.get())
-
-
-# ── wrap meiva.files.read ───────────────────────────────────────────────────
-# Declared as an `SdkWrap` in `contribute()` at the bottom. The
-# `inner` parameter is the current `meiva.files.read` (the original, or another
-# plugin's wrap when several stack); context-file dedup counts injections, not
-# wrap layers, so calling `inner` exactly once per read keeps the count right no
-# matter how many layers sit below.
 
 
 def _process_context_file(
@@ -178,46 +132,13 @@ def _process_context_file(
     return True
 
 
-def _wrapped_read(
-    inner: Callable[..., str],
-    path: str | Path,
-    start: int | None = None,
-    end: int | None = None,
-    *,
-    limit: int | None = None,
-    with_line_numbers: bool = False,
-) -> str:
-    """Read a file, or a 1-indexed inclusive line range.
-
-    `limit` (max lines from `start`) is mutually exclusive with `end`.
-    Project `AGENTS.md` / `CLAUDE.md` files found along the resolved path
-    are surfaced as a system note once each.
-    """
-    # Audience=agent. Dev-perspective implementation (cwd resolution /
-    # context-file walk / dedup / fast-path) is documented in plugin.py's
-    # module docstring. This wrapper takes over `meiva.files.read`'s namespace
-    # entry; the docstring above (kept by the wrap install) is the read
-    # contract. `inner` is the wrapped `meiva.files.read`.
-
-    # Normalize before path rewriting: a trailing-comma tuple must become
-    # the string it wraps, or the cwd resolution below would str() it into
-    # a garbage filename.
-    path = coerce_str(path, "path", allow_types=(Path,))
-
-    # Fast-path: when called outside a turn (test / dev REPL), pass through
-    # to the wrapped read — no path rewriting, no injection.
-    if not process_context.in_exec_turn():
-        return inner(path, start, end, limit=limit, with_line_numbers=with_line_numbers)
-
-    p = _files_resolve(path)
-
-    # 2. Walk up the path collecting context files (AGENTS.md / CLAUDE.md)
+def _read_project_context(path: Path) -> None:
     candidates = find_context_files_along_path(
-        p, home=process_context.current_context().require_user_home()
+        path, home=process_context.current_context().require_user_home()
     )
 
     # 3. Lazy compact reset: each successful compaction bumps compact.version.
-    # This wrap entry compares against the bookmark; if the version advanced,
+    # Compare against the bookmark; if the version advanced,
     # clear injected_paths — the corresponding context-file content in messages
     # has been replaced by a summary and needs to be re-surfaced to the agent.
     # compact is a built-in BaseAgentState sub-state (always present), so read
@@ -243,10 +164,10 @@ def _wrapped_read(
     raw_max: object = sdk_settings.agent_setting("exec_output_max_chars")
     max_chars = raw_max if isinstance(raw_max, int) and not isinstance(raw_max, bool) else 0
     for ctx_file in candidates:
-        _process_context_file(ctx_file, p, injected=injected, hashes=hashes, max_chars=max_chars)
+        _process_context_file(ctx_file, path, injected=injected, hashes=hashes, max_chars=max_chars)
 
     # 5. Commit state. injected_paths has no reducer, so it follows
-    # last-value semantics — the wrap is the sole writer, so just pass the
+    # last-value semantics — this reader is the sole writer, so just pass the
     # full new set.
     update_dict: dict[str, object] = {}
     if injected != current.injected_paths:
@@ -258,12 +179,10 @@ def _wrapped_read(
     if update_dict:
         update_state(update_dict)
 
-    return inner(str(p), start, end, limit=limit, with_line_numbers=with_line_numbers)
-
 
 def surface() -> SdkSurface:
     """What this feature adds to the SDK of an exec child."""
     return SdkSurface(
-        wraps=(SdkWrap("meiva_code", "files.read", _wrapped_read),),
+        read_project_context=_read_project_context,
         skill_sources=(_project_skill_source,),
     )

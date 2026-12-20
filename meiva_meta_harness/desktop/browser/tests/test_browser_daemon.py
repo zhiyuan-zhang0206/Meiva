@@ -27,7 +27,6 @@ from base.clock.tests.fakes import system_clock
 from base.host.env.processes import ProcessHomes
 from base.host.system.hostport import Host
 from base.paths import chrome_mcp_socket
-from meiva_meta_harness.desktop.browser import session_restore
 from meiva_meta_harness.desktop.browser.macos_readiness import StartupReadiness
 from meiva_meta_harness.desktop.browser.mcp_companion import McpCompanion
 from meiva_meta_harness.desktop.browser.mcp_daemon import parse_args as parse_mcp_args
@@ -136,8 +135,7 @@ def test_chrome_args_has_debug_port_and_profile(tmp_path: Path) -> None:
 # meiva:note
 # `run_browser_daemon()` checks capability before launching, then spawns the
 # resolved Chrome with the configured port and no automatic page.
-@pytest.mark.parametrize("restore", [False, True])
-def test_main_asserts_capable_then_execvps_chrome(tmp_path: Path, restore: bool) -> None:
+def test_main_asserts_capable_then_execvps_chrome(tmp_path: Path) -> None:
     fake_chrome = tmp_path / "chrome"
     argv_out = tmp_path / "argv.json"
     fake_chrome.write_text(
@@ -147,26 +145,6 @@ def test_main_asserts_capable_then_execvps_chrome(tmp_path: Path, restore: bool)
         encoding="utf-8",
     )
     fake_chrome.chmod(0o755)
-    if restore:
-        session_restore.write(
-            tmp_path,
-            session_restore.Ledger(
-                tabs=(
-                    session_restore.Tab(
-                        url="https://a.example/",
-                        title="",
-                        pinned=False,
-                        group=None,
-                        index=0,
-                        window=0,
-                    ),
-                ),
-                captured_at="2026-10-22T00:00:00+00:00",
-                layout=False,
-                pending=session_restore.PENDING_RESTORE,
-                reapply=None,
-            ),
-        )
     port = _closed_port()
     with pytest.raises(SystemExit) as exc:
         bd.run_browser_daemon(
@@ -188,8 +166,7 @@ def test_main_asserts_capable_then_execvps_chrome(tmp_path: Path, restore: bool)
     assert captured_args[0] == str(fake_chrome)
     assert f"--remote-debugging-port={port}" in captured_args
     # meiva:note
-    # The flag is the ledger's decision, and nothing else's.
-    assert ("--restore-last-session" in captured_args) is restore
+    assert "--restore-last-session" not in captured_args
     # meiva:note
     # Even a gateway host with an app port must leave Chrome's first page alone.
     assert len([arg for arg in captured_args if not arg.startswith("--")]) == 1
@@ -375,13 +352,6 @@ def test_watch_chrome_exits_nonzero_when_browser_disappears(tmp_path: Path) -> N
             companion=_sleeping_companion([], {}),
         )
     assert exc.value.code == 1
-
-
-def test_chrome_args_restores_the_last_session_only_on_request(tmp_path: Path) -> None:
-    plain = bd.chrome_args("/chrome", 9222, tmp_path / "prof")
-    assert "--restore-last-session" not in plain
-    restoring = bd.chrome_args("/chrome", 9222, tmp_path / "prof", restore_last_session=True)
-    assert restoring[-1] == "--restore-last-session"
 
 
 def test_fresh_launch_hosts_the_mcp_child_on_the_derived_socket(tmp_path: Path) -> None:

@@ -13,6 +13,7 @@ import pytest
 
 from base.clock.tests.fakes import system_clock
 from base.paths import meiva_home
+from base.telemetry.tests.capture.event_capture import capturing_events
 from meiva_meta_harness.host.permissions_helper.client import PermissionsHelperClient
 
 from ..computer.config import ComputerUseConfig
@@ -22,10 +23,9 @@ from ..computer.tests.slices import AuditLog
 
 
 class Desktop:
-    def __init__(self, *, helper: PermissionsHelperClient) -> None:
+    def __init__(self, *, helper: PermissionsHelperClient, audit_log: AuditLog) -> None:
         self.requests: list[dict[str, Any]] = []
-        self.events = AuditLog(meiva_home())
-        self.events.clear()
+        self.events = audit_log
         self.capable = True
         self.clipboard_capable = True
         self.clipboard: str | None = None
@@ -35,7 +35,7 @@ class Desktop:
         self.refusals: dict[str, str] = {}
         self.denied: str | None = None
         self.daemon = ComputerMcpDaemon(
-            ComputerUseConfig(30, 0.01, 30, 60, 1),
+            ComputerUseConfig(30, 0.01, 60, 1),
             sock="/unused",
             helper=helper,
             clock=system_clock(),
@@ -191,9 +191,12 @@ class Desktop:
 def desktop() -> Iterator[Desktop]:
     errors: list[BaseException] = []
     stopped = threading.Event()
-    with tempfile.TemporaryDirectory(prefix="meiva-input-", dir="/tmp") as directory:
+    with (
+        tempfile.TemporaryDirectory(prefix="meiva-input-", dir="/tmp") as directory,
+        capturing_events() as events,
+    ):
         path = Path(directory) / "helper.sock"
-        target = Desktop(helper=PermissionsHelperClient(path))
+        target = Desktop(helper=PermissionsHelperClient(path), audit_log=AuditLog(events))
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
             listener.bind(str(path))
             listener.listen(1)
@@ -253,7 +256,6 @@ async def test_click_wire_coordinates_options_audit_and_session(
     assert desktop.daemon._screen.holder == 7
     action = next(event for event in desktop.events if event.event_name == "computer_action")
     assert action.attributes["coords"] == "-20,40" and action.attributes["task_id"] == 42
-    assert any(event.event_name == "computer_session_start" for event in desktop.events)
 
 
 async def test_key_hold_modifiers_and_raw_code(desktop: Desktop) -> None:

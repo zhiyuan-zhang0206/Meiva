@@ -39,7 +39,7 @@
 #   the worker down under in-flight calls (measured). After attaching it waits for
 #   the worker script to have defined ``meivaGroup``.
 # - **One lock across every extension caller.** ``ExtensionWorker`` serializes
-#   ``session_restore.reapply``, ``converge_all``, background ``meivaGroup`` tasks
+#   ``converge_all``, background ``meivaGroup`` tasks
 #   and pre-close ``release_target`` calls so two callers never reload the extension
 #   underneath each other or race a group creation against an immediate close.
 # - **Page ids are not target ids.** The daemon's page ids are chrome-devtools-mcp
@@ -330,13 +330,6 @@ def _worker_file() -> str:
     return manifest["background"]["service_worker"]
 
 
-# meiva:note
-# The service-worker file name this checkout ships (public door to `_worker_file`).
-# meiva:link meiva_meta_harness/desktop/browser/docs/browser-session-restore.md
-def shipped_worker() -> str:
-    return _worker_file()
-
-
 async def _worker_targets(ws: ClientConnection, ids: Iterator[int], extension_id: str) -> list[str]:
     url = f"chrome-extension://{extension_id}/{_worker_file()}"
     infos = (await cdp_call(ws, ids, "Target.getTargets", {}, TARGETS))["targetInfos"]
@@ -459,8 +452,7 @@ async def _await_worker_script(
 
 # meiva:note
 # Single serialized runner for evaluating expressions in the tab-group service
-# worker over CDP. Shared by `AgentTabGroups` and `session_restore.CdpChrome` in
-# `browser-mcp` so startup layout restore, convergence, page grouping and
+# worker over CDP so convergence, page grouping and
 # pre-close ungrouping never reload the extension underneath each other.
 # meiva:link meiva_meta_harness/desktop/browser/docs/tab-groups.md
 class ExtensionWorker:

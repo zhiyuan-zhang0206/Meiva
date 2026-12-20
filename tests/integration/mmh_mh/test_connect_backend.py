@@ -45,12 +45,10 @@ async def test_a_live_service_connects_without_waiting(
     with serve_memory_search(tmp_path / "vectors.npz", dim=DIM, fingerprint=FINGERPRINT) as uri:
         backend = await daemon.connect_backend_with_retry(
             FakeProvider(),
-            name="numpy",
             uri=uri,
             timers=timers,
         )
         try:
-            assert backend.name == "numpy"
             assert backend.all_meta() == {}
         finally:
             backend.close()
@@ -65,7 +63,6 @@ async def test_connection_refusals_are_retried_until_the_service_is_up(
         timers = _ServiceComesUpWhileWaiting(stack, tmp_path / "vectors.npz", port)
         backend = await daemon.connect_backend_with_retry(
             FakeProvider(),
-            name="numpy",
             uri=f"http://127.0.0.1:{port}",
             timers=timers,
         )
@@ -78,26 +75,24 @@ async def test_connection_refusals_are_retried_until_the_service_is_up(
 
 async def test_a_service_that_never_comes_up_ends_in_one_actionable_error() -> None:
     timers = ManualTimers()
-    with pytest.raises(RuntimeError, match=r"numpy backend unreachable after 5\.0s") as failure:
+    with pytest.raises(
+        RuntimeError, match=r"memory search at .* unreachable after 5\.0s"
+    ) as failure:
         await daemon.connect_backend_with_retry(
             FakeProvider(),
-            name="numpy",
             uri=f"http://127.0.0.1:{free_port()}",
             timers=timers,
             deadline_s=5.0,
-            probe_message="start the memory-search service",
         )
-    assert "start the memory-search service" in str(failure.value)
+    assert "verify the memory-search service is running" in str(failure.value)
     assert timers.sleeps == [2.0, 2.0, 2.0]
 
 
-async def test_a_configuration_error_is_not_retried() -> None:
+async def test_an_embedding_space_mismatch_fails_without_waiting(tmp_path: Path) -> None:
     timers = ManualTimers()
-    with pytest.raises(ValueError, match="unknown memory search backend 'nope'"):
-        await daemon.connect_backend_with_retry(
-            FakeProvider(),
-            name="nope",
-            uri="http://127.0.0.1:1",
-            timers=timers,
-        )
+    with (
+        serve_memory_search(tmp_path / "vectors.npz", dim=DIM, fingerprint="other:space") as uri,
+        pytest.raises(RuntimeError, match="409"),
+    ):
+        await daemon.connect_backend_with_retry(FakeProvider(), uri=uri, timers=timers)
     assert timers.sleeps == []

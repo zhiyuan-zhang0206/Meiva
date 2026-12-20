@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any, cast
 
 from base.host.converge.accessibility import AccessibilityStatus
@@ -8,7 +7,6 @@ from base.host.converge.screen_capture import ScreenCaptureStatus
 from meiva_meta_harness.host.permissions_helper.client import (
     HelperAtSocket,
     HelperFactory,
-    HelperShutdownResult,
     PermissionsHelperClient,
     PingResult,
 )
@@ -34,9 +32,6 @@ class ScriptedHelper:
 
     def ping(self) -> PingResult:
         return self._answer("ping")
-
-    def shutdown_helper(self, run_dir: Path) -> HelperShutdownResult:
-        return self._answer("shutdown_helper", run_dir)
 
     def check_screen_capture(self, *, settle_s: float = 0.0) -> ScreenCaptureStatus:
         return self._answer("check_screen_capture")

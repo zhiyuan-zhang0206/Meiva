@@ -31,18 +31,11 @@ pytestmark = pytest.mark.skipif(
 
 def test_helper_native_reaping_cannot_race_owned_signal_delivery(tmp_path: Path) -> None:
     source = lifecycle.SOURCE.read_text()
-    # Compile the actual spawn/session and helper-stop implementations without the GUI server.
+    # Compile the actual spawn/session implementation without the GUI server.
     # Test barriers widen the old race, without runtime hooks.
-    children = source.split("/// Resolve an allowed path", 1)[0]
-    stop = source.split("// MARK: - Helper stop intent", 1)[1].split(
-        "// MARK: - Capture indicator", 1
-    )[0]
-    implementation = (children + stop).replace("waitpid(", "observedWaitpid(")
-    implementation = implementation.replace(
+    children = source.split("/// Capture a screen region", 1)[0]
+    implementation = children.replace("waitpid(", "observedWaitpid(").replace(
         "killpg(child.pid, signalValue)", "pausedSessionSignal(child.pid, signalValue)"
-    )
-    implementation = implementation.replace(
-        "try StopIntent.store(runDir)", "try pausedHelperStopIntent(runDir)"
     )
     fixture = Path(__file__).with_name("helper_child_custody.swift").read_text()
     program = tmp_path / "custody.swift"
@@ -56,20 +49,6 @@ def test_helper_native_reaping_cannot_race_owned_signal_delivery(tmp_path: Path)
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "foreign-child isolation passed" in result.stdout
-    assert "helper shutdown admission passed" in result.stdout
-    # A separate process loses its controller immediately after durable intent;
-    # the next process must observe it before any root or session birth.
-    crash_home = tmp_path / "crash-home"
-    crash_home.mkdir()
-    for mode, expected in (("crash-after-intent", 73), ("restart-after-intent", 0)):
-        crash = subprocess.run(  # noqa: S603 — same private native fixture
-            ["swift", str(program), str(crash_home), mode],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        assert crash.returncode == expected, crash.stdout + crash.stderr
 
 
 def _request(sock: Path, method: str, **arguments: object) -> dict[str, Any]:
@@ -154,18 +133,16 @@ def _stop_helper(process: subprocess.Popen[bytes] | None) -> None:
         process.wait(timeout=5)
 
 
-def _helper_environment(home: Path, run_dir: Path, sock: Path) -> dict[str, str]:
+def _helper_environment(sock: Path) -> dict[str, str]:
     env = dict(os.environ)
     env.update(
         MEIVA_PERMISSIONS_HELPER_SOCKET=str(sock),
-        MEIVA_PERMISSIONS_HELPER_RUN_DIR=str(run_dir),
     )
     return env
 
 
 def _assert_adopted_child_restart(
     sock: Path,
-    run_dir: Path,
     spawn_args: dict[str, Any],
     pid: int,
     create_time: float,
@@ -178,24 +155,17 @@ def _assert_adopted_child_restart(
 
     table = Path(str(sock) + ".children.json")
     assert stat.S_IMODE(table.stat().st_mode) == 0o600
-    refusal = _request(sock, "helper_shutdown", run_dir=str(run_dir))
-    assert refusal["ok"] is False
-    assert "still owns execution children" in refusal["error"]
-    assert _request(sock, "session_has", name="fixture")["result"]["alive"] is True
     assert _request(sock, "signal", name="fixture", sig=9)["result"]["sent"] is True
     _wait_until_gone(sock, "fixture", "adopted child did not exit")
     assert _request(sock, "session_list", prefix="")["result"]["sessions"] == []
-    assert _request(sock, "helper_shutdown", run_dir=str(run_dir))["ok"] is True
 
 
 @pytest.mark.requires_host("darwin")
 def test_helper_restart_readopts_live_children(restart_daemon: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="meiva-readopt-", dir="/tmp") as directory:
         home = Path(directory).resolve()
-        run_dir = home / "run"
-        run_dir.mkdir()
         sock = home / "helper.sock"
-        env = _helper_environment(home, run_dir, sock)
+        env = _helper_environment(sock)
         spawn_args = _spawn_args(home, "fixture", ["/bin/sleep", "60"])
         first_helper: subprocess.Popen[bytes] | None = None
         second_helper: subprocess.Popen[bytes] | None = None
@@ -215,8 +185,7 @@ def test_helper_restart_readopts_live_children(restart_daemon: Path) -> None:
             assert psutil.Process(pid).is_running(), "helper restart must leave children running"
 
             second_helper = _start_daemon(restart_daemon, env, sock)
-            _assert_adopted_child_restart(sock, run_dir, spawn_args, pid, create_time)
-            assert second_helper.wait(timeout=5) == 0
+            _assert_adopted_child_restart(sock, spawn_args, pid, create_time)
         finally:
             _stop_helper(first_helper)
             _stop_helper(second_helper)
@@ -228,7 +197,7 @@ def test_named_helper_timeout_kills_the_child_group(restart_daemon: Path) -> Non
     with tempfile.TemporaryDirectory(prefix="meiva-group-", dir="/tmp") as directory:
         home = Path(directory).resolve()
         sock = home / "helper.sock"
-        helper = _start_daemon(restart_daemon, _helper_environment(home, home, sock), sock)
+        helper = _start_daemon(restart_daemon, _helper_environment(sock), sock)
         name = "timed-out"
         parent: OwnedProcess | None = None
         nested: OwnedProcess | None = None
@@ -260,10 +229,8 @@ def test_named_helper_timeout_kills_the_child_group(restart_daemon: Path) -> Non
 def test_helper_restart_refuses_a_recycled_pid(restart_daemon: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="meiva-readopt-", dir="/tmp") as directory:
         home = Path(directory).resolve()
-        run_dir = home / "run"
-        run_dir.mkdir()
         sock = home / "helper.sock"
-        env = _helper_environment(home, run_dir, sock)
+        env = _helper_environment(sock)
         foreign = subprocess.Popen(["/bin/sleep", "30"])
         helper: subprocess.Popen[bytes] | None = None
         reclaimed: tuple[int, float] | None = None
@@ -290,8 +257,6 @@ def test_helper_restart_refuses_a_recycled_pid(restart_daemon: Path) -> None:
             assert reclaimed[1] == _create_time(reclaimed[0])
             assert _request(sock, "signal", name="ghost", sig=9)["result"]["sent"] is True
             _wait_until_gone(sock, "ghost", "reclaimed child did not exit")
-            assert _request(sock, "helper_shutdown", run_dir=str(run_dir))["ok"] is True
-            assert helper.wait(timeout=5) == 0
         finally:
             foreign.kill()
             foreign.wait(timeout=5)
@@ -312,10 +277,8 @@ def test_helper_restart_refuses_a_recycled_pid(restart_daemon: Path) -> None:
 def test_helper_starts_with_a_corrupt_child_table(restart_daemon: Path, contents: str) -> None:
     with tempfile.TemporaryDirectory(prefix="meiva-readopt-", dir="/tmp") as directory:
         home = Path(directory).resolve()
-        run_dir = home / "run"
-        run_dir.mkdir()
         sock = home / "helper.sock"
-        env = _helper_environment(home, run_dir, sock)
+        env = _helper_environment(sock)
         table = Path(str(sock) + ".children.json")
         corrupt = Path(str(table) + ".corrupt")
         table.write_text(contents)
@@ -337,9 +300,6 @@ def test_helper_starts_with_a_corrupt_child_table(restart_daemon: Path, contents
             assert records["recovered"]["pid"] == recovered[0]
             assert _request(sock, "signal", name="recovered", sig=9)["result"]["sent"] is True
             _wait_until_gone(sock, "recovered", "recovered child did not exit")
-            shutdown = _request(sock, "helper_shutdown", run_dir=str(run_dir))
-            assert shutdown["ok"] is True, shutdown
-            assert helper.wait(timeout=5) == 0
         finally:
             _stop_helper(helper)
             if recovered is not None:
@@ -350,10 +310,8 @@ def test_helper_starts_with_a_corrupt_child_table(restart_daemon: Path, contents
 def test_helper_drops_a_child_that_exits_while_it_is_down(restart_daemon: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="meiva-readopt-", dir="/tmp") as directory:
         home = Path(directory).resolve()
-        run_dir = home / "run"
-        run_dir.mkdir()
         sock = home / "helper.sock"
-        env = _helper_environment(home, run_dir, sock)
+        env = _helper_environment(sock)
         spawn_args = _spawn_args(home, "ephemeral", ["/bin/sleep", "60"])
         first_helper: subprocess.Popen[bytes] | None = None
         second_helper: subprocess.Popen[bytes] | None = None
@@ -379,8 +337,6 @@ def test_helper_drops_a_child_that_exits_while_it_is_down(restart_daemon: Path) 
             second_helper = _start_daemon(restart_daemon, env, sock)
             assert _request(sock, "session_has", name="ephemeral")["result"]["alive"] is False
             assert _request(sock, "session_list", prefix="")["result"]["sessions"] == []
-            assert _request(sock, "helper_shutdown", run_dir=str(run_dir))["ok"] is True
-            assert second_helper.wait(timeout=5) == 0
         finally:
             _stop_helper(first_helper)
             _stop_helper(second_helper)
@@ -393,10 +349,8 @@ def test_spawn_persist_failure_errors_and_retry_reuses_the_child(
 ) -> None:
     with tempfile.TemporaryDirectory(prefix="meiva-readopt-", dir="/tmp") as directory:
         home = Path(directory).resolve()
-        run_dir = home / "run"
-        run_dir.mkdir()
         sock = home / "helper.sock"
-        env = _helper_environment(home, run_dir, sock)
+        env = _helper_environment(sock)
         table = Path(str(sock) + ".children.json")
         pid_file = home / "child.pid"
         spawn_args = _spawn_args(
@@ -431,8 +385,6 @@ def test_spawn_persist_failure_errors_and_retry_reuses_the_child(
             assert table.is_file()
             assert _request(sock, "signal", name="durable", sig=9)["result"]["sent"] is True
             _wait_until_gone(sock, "durable", "persisted child did not exit")
-            assert _request(sock, "helper_shutdown", run_dir=str(run_dir))["ok"] is True
-            assert helper.wait(timeout=5) == 0
         finally:
             _stop_helper(helper)
             if pid:

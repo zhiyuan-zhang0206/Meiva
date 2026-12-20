@@ -1,16 +1,57 @@
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any
 
 from langchain_core.language_models.chat_models import BaseChatModel
 
+from base.api_contracts.harness.jsonl import SDKModelRequest, UnderstandRequest
+from base.clock.tests.fakes import system_clock
+from base.clock.tests.seeded_rng import seeded_rng
 from base.host.env.tests.configuration import SettingValues
-from meiva.sdk_surface.installation import SdkSurface, SdkWrap
+from base.lm.provider_keys import ProviderKeys
+from base.paths import meiva_home
 from meiva.support.context.extensions import ExtensionRegistry
 from meiva.support.sdk.tests.sampling_owners import fixed_sampling_owner
+from meiva.understand.plans import Plan, TargetSpec
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.catalog.provider_contract import BuildContext
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys
+from meiva_harness.sdk.understand import answer, wiring
+
+
+@dataclass(frozen=True)
+class _UnderstandEndpoint:
+    """Run the MH implementation with the test's model catalog."""
+
+    home: Path
+    catalog: ModelCatalog
+
+    def execute(self, request: SDKModelRequest) -> list[str]:
+        assert isinstance(request, UnderstandRequest)
+        clock = system_clock()
+        output = (
+            answer.OutputSite(request.output_directory, clock)
+            if request.output_directory is not None
+            else None
+        )
+        deps = wiring.understand_deps_for(
+            catalog=self.catalog,
+            keys=ProviderKeys(request.credentials),
+            overrides=request.overrides,
+            base_dir=request.workspace,
+            output=output,
+            now=clock.now,
+            rng=seeded_rng(),
+        )
+        plan = Plan(
+            tuple(
+                TargetSpec(target.prompt, target.text, target.paths) for target in request.targets
+            ),
+            request.effort,
+            request.max_concurrent,
+        )
+        return answer.run(plan, deps)
 
 
 # meiva:note
@@ -32,16 +73,16 @@ def code_registry() -> ExtensionRegistry:
 
 
 # meiva:note
-# Install meiva_code's SDK surface (plus the `others` wraps) over this test's catalog and
+# Install meiva_code's SDK surface over this test's catalog and
 # configuration authority, with a sampling policy that never reaches for the gateway.
-def install_code_surface(catalog: ModelCatalog, authority: SettingValues, *others: SdkWrap) -> None:
+def install_code_surface(catalog: ModelCatalog, authority: SettingValues) -> None:
     from meiva.sdk_surface import install
     from meiva_harness.features.code import surface
 
-    own = surface.surface()
     install.install(
-        SdkSurface(wraps=(*own.wraps, *others), skill_sources=own.skill_sources),
-        catalog=catalog,
+        surface.surface(),
+        model_endpoint=_UnderstandEndpoint(meiva_home(), catalog),
+        clock=system_clock(),
         provider_keys=inert_keys(catalog),
         authority=authority,
         sampling=fixed_sampling_owner(),

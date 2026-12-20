@@ -692,12 +692,12 @@ async def test_a_wedged_chrome_is_bounded(
 
 
 def test_extension_dir_ships_inside_the_package() -> None:
-    """Hatch ships every file under the `services` package; the extension must
+    """Hatch ships every file under the `meiva_meta_harness` package; the extension must
     live there so a non-editable install can still `loadUnpacked` it."""
     assert EXTENSION_DIR.is_dir()
-    services_root = Path(grouping.__file__).resolve().parents[3]
-    assert services_root.name == "services"
-    assert EXTENSION_DIR.resolve().is_relative_to(services_root)
+    package_root = Path(grouping.__file__).resolve().parents[3]
+    assert package_root.name == "meiva_meta_harness"
+    assert EXTENSION_DIR.resolve().is_relative_to(package_root)
 
 
 # meiva:note

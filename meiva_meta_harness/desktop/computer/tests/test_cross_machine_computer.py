@@ -22,6 +22,9 @@ from meiva_meta_harness.desktop.computer.tests.slices import (
     computer_use_config,
     text_block,
 )
+from meiva_meta_harness.desktop.computer.tests.slices import (
+    audit_log as audit_log,
+)
 from meiva_meta_harness.desktop.remote import (
     CORNER_FAILSAFE_CODE,
     CornerFailsafeError,
@@ -406,9 +409,9 @@ async def test_daemon_blocks_ssrf_and_guides_headless_local(tmp_path: Path) -> N
     assert "SSRF" in ssrf_msg or "forbidden" in ssrf_msg
 
 
-async def test_daemon_routes_ssh_with_audit_and_failsafe_release(tmp_path: Path) -> None:
-    audit_log = AuditLog(tmp_path)
-    audit_log.clear()
+async def test_daemon_routes_ssh_with_audit_and_failsafe_release(
+    tmp_path: Path, audit_log: AuditLog
+) -> None:
     win_helper = _FakeWinHelper()
     daemon = _setup_headless_daemon(tmp_path, win_helper)
 
@@ -447,9 +450,8 @@ async def test_daemon_routes_ssh_with_audit_and_failsafe_release(tmp_path: Path)
 
 async def test_daemon_refuses_an_unconfigured_cluster_host_and_names_the_hosts_file(
     tmp_path: Path,
+    audit_log: AuditLog,
 ) -> None:
-    audit_log = AuditLog(tmp_path)
-    audit_log.clear()
     daemon = _setup_headless_daemon(tmp_path, _FakeWinHelper())
 
     refused = await daemon._dispatch(

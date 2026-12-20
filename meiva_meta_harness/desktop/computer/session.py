@@ -1,4 +1,4 @@
-"""Machine-wide screen ownership and audit emission for the computer-use daemon.
+"""Machine-wide screen ownership for the computer-use daemon.
 
 Coordinates holder + renewable lease + FIFO queue + release_control/user kick
 (`config.COMPUTER_USE_CONFIG`: lease and queue timeout).
@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from base.clock import Timers
-from base.host.boundary.fields import optional_float_field, optional_int_field
+from base.host.boundary.fields import optional_float_field
 from base.log import logger
 from meiva_meta_harness.host.permissions_helper.client import (
     PermissionsHelperError,
@@ -37,8 +37,6 @@ from .errors import ComputerUseError
 from .execute import execute_tool, priority
 from .ocr import OcrCache
 from .screen import DesktopHelper, measured_tool_scale
-from .sqlite_audit import SqliteAuditStore
-from .task_sessions import TaskSessionTracker, audit_coords
 
 # Waiter poll interval: short enough that a released screen is re-taken
 # promptly, long enough that idle waiters cost nothing.
@@ -577,82 +575,3 @@ class LocalTargetMixin:
     @_mouse_holder.setter
     def _mouse_holder(self, value: int | None) -> None:
         self._targets.state_for("local").mouse_holder = value
-
-
-def emit_audit_event(
-    event_type: str,
-    agent_id: int,
-    payload: dict[str, object],
-    *,
-    audit_store: SqliteAuditStore | None = None,
-    now: datetime | None = None,
-) -> None:
-    if audit_store is not None:
-        _ = audit_store.record(event_type, agent_id, payload, now=now)
-
-
-def emit_computer_action(
-    agent_id: int | None,
-    tool: str,
-    args: dict[str, object],
-    outcome: str,
-    error: str | None,
-    result: dict[str, object] | None = None,
-    *,
-    helper: DesktopHelper | None = None,
-    app_name: str | None = None,
-    target_host: str = "local",
-    audit_store: SqliteAuditStore | None = None,
-    now: datetime | None = None,
-) -> None:
-    coords = audit_coords(tool, args, result)
-    if agent_id is None:
-        return
-    app = app_name
-    if app is None and helper is not None:
-        with suppress(PermissionsHelperError, OSError):
-            app = helper.frontmost_app()["app"] or None
-    emit_audit_event(
-        "computer_action",
-        agent_id,
-        {
-            "action": tool,
-            "app": app,
-            "outcome": outcome,
-            "error": error,
-            "coords": coords,
-            "path": result.get("path") if tool == "snapshot" and result else None,
-            "task_id": args.get("task_id"),
-            "target_host": target_host,
-        },
-        audit_store=audit_store,
-        now=now,
-    )
-
-
-def note_task_session(
-    tracker: TaskSessionTracker,
-    agent_id: int,
-    tool: str,
-    args: dict[str, object],
-    *,
-    now_ts: float,
-    audit_store: SqliteAuditStore | None = None,
-    now: datetime | None = None,
-) -> None:
-    if args.get("task_id") is None:
-        return
-    tid = optional_int_field(args, "task_id")
-    if tid is None:
-        logger.warning(
-            "[computer-mcp] task_id {!r} is not a whole number; no task session forms",
-            args["task_id"],
-        )
-        return
-    try:
-        for event_type, session_agent_id, payload in tracker.note(tid, agent_id, tool, now=now_ts):
-            emit_audit_event(
-                event_type, session_agent_id, payload, audit_store=audit_store, now=now
-            )
-    except Exception as e:
-        logger.warning(f"[computer-mcp] task-session event failed: {e}")

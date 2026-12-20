@@ -137,10 +137,10 @@ def emit_child_boot_timing(child: ChildContext, *, now: float) -> None:
 # meiva:note
 # The built-in features sit above this package in the layering (they import the agent runtime), so
 # the child reaches them by their module names, as `meiva/__init__.py` reaches the agent-side
-# loader. `exec_surface` (SDK wraps and skill roots, light imports, installed at boot) and
+# loader. `code.surface` (project context and skill roots, light imports, installed at boot) and
 # `registry` (graph contributions, loaded when the state slot first materializes) are the whole
 # composition.
-_FEATURES = "meiva_builtins.features"
+_FEATURES = "meiva_harness.features"
 
 
 def builtin_registry() -> ExtensionRegistry:
@@ -338,10 +338,10 @@ def _request_context(
 
 
 def builtin_exec_surface() -> object:
-    module = importlib.import_module(f"{_FEATURES}.exec_surface")
-    factory = object_of(getattr, module, "exec_surface")
+    module = importlib.import_module(f"{_FEATURES}.code.surface")
+    factory = object_of(getattr, module, "surface")
     if not callable(factory):
-        raise TypeError("exec_surface must be callable")
+        raise TypeError("code.surface.surface must be callable")
     return factory()
 
 

@@ -7,19 +7,17 @@ from dataclasses import dataclass
 class ComputerUseConfig:
     computer_use_lease_s: float
     computer_use_queue_timeout_s: float
-    computer_use_session_idle_s: float
     computer_use_loop_stall_s: float
     computer_use_shutdown_drain_s: float
 
 
 # meiva:note
 # The computer-use daemon's windows (seconds): the screen-ownership lease, how long a request
-# queues for the screen, the idle session timeout, the run-loop stall window and the shutdown
+# queues for the screen, the run-loop stall window and the shutdown
 # drain.
 COMPUTER_USE_CONFIG = ComputerUseConfig(
     computer_use_lease_s=600.0,
     computer_use_queue_timeout_s=30.0,
-    computer_use_session_idle_s=600.0,
     computer_use_loop_stall_s=180.0,
     computer_use_shutdown_drain_s=5.0,
 )

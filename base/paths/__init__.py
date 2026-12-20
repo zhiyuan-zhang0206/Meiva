@@ -137,14 +137,6 @@ def permissions_helper_socket(home: Path, port: int) -> Path:
     return run_dir(home) / f"permissions-helper.{port}.sock"
 
 
-def permissions_helper_run_dir(home: Path) -> Path:
-    """Runtime directory of the permissions helper under MEIVA_HOME.
-
-    Holds the durable `helper-stopped` shutdown intent. Pure: the installing
-    or retiring process creates it."""
-    return run_dir(home) / "permissions-helper"
-
-
 def permissions_helper_app_dir(*, home: Path) -> Path:
     """Stable install directory for the macOS permissions-helper app.
 

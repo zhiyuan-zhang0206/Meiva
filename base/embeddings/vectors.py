@@ -14,7 +14,7 @@
 # fingerprint per index row and re-embeds any row whose fingerprint differs
 # (see `meiva_harness.derived.memory_indexer.daemon` and `backends.base`). Storage
 # backends receive `dim` + `fingerprint` at construction via
-# `backends.factory.get_backend(...)`, never by importing provider
+# the indexer at startup, never by importing provider
 # constants.
 
 from __future__ import annotations

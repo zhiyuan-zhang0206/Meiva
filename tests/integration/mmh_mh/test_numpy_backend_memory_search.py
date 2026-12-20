@@ -16,7 +16,6 @@ import numpy as np
 import pytest
 from fastapi import FastAPI
 
-from meiva_harness.derived.memory_indexer.backends import probe
 from meiva_harness.derived.memory_indexer.backends.numpy import NumPyBackend
 from meiva_meta_harness.derived.memory_search.tests.search_service import (
     free_port,
@@ -177,22 +176,6 @@ def test_requires_connect_before_use() -> None:
     backend = NumPyBackend(fingerprint=_FP, uri="http://memory-search")
     with pytest.raises(RuntimeError, match="not connected"):
         backend.all_meta()
-
-
-# ── preflight probes (CTO ruling 2026-08-30 direction ②) ───────────────────
-
-
-def test_probe_numpy_healthy(
-    memory_search_uri: str,
-) -> None:
-    assert (
-        probe.probe_backend(
-            "numpy",
-            uri=memory_search_uri,
-            fingerprint=_FP,
-        ).message
-        is None
-    )
 
 
 def test_new_client_refuses_legacy_protocol_before_any_write() -> None:

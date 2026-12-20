@@ -18,10 +18,10 @@ import contextlib
 import inspect
 import io
 import os
-from collections.abc import Callable, Coroutine, Generator, Iterator
+from collections.abc import Coroutine, Generator, Iterator
 from dataclasses import replace
 from types import ModuleType, SimpleNamespace
-from typing import Any, TypeGuard, cast
+from typing import TypeGuard
 
 import pytest
 
@@ -31,8 +31,8 @@ from base.api_contracts.machine_identity import MachineFacts
 from base.paths import meiva_home
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
-from meiva.sdk_surface import install, meiva_module, metering, process_context
-from meiva.sdk_surface.installation import Installation, SdkSurface, SdkWrap
+from meiva.sdk_surface import meiva_module, metering, process_context
+from meiva.sdk_surface.installation import Installation
 from meiva.sdk_surface.pure.plans.metering.recorder_plan import is_recorder
 from meiva.sdk_surface.tests.installation_holder import held_installation
 from meiva.support.context import MeivaContext
@@ -41,7 +41,6 @@ from meiva.support.sdk import call_policy
 from meiva.support.sdk.tally import SdkCallTally
 from meiva.support.sdk.tests.sampling_owners import fixed_sampling_owner
 from meiva.tests.fixtures.pin_agent import pin_agent
-from meiva.tests.fixtures.probe_namespace import add_probe_namespace
 
 
 @pytest.fixture
@@ -302,17 +301,14 @@ def test_recorder_feeds_the_execution_tally(
 def test_recorder_recognized_by_identity_not_copied_dict(
     sampling_owner: call_policy.SamplingPolicyOwner,
 ) -> None:
-    """P3: meiva.extend._install_metadata copies a wrapped callable's __dict__ onto its
-    wrapper, so a plugin wrapper built over a recorder inherits the recorder's dict.
-    is_recorder() must key off object identity (the marker points at the recorder itself), not the attribute's presence, or
-    it would skip re-wrapping such a wrapper and leave the recorder buried inside."""
+    """A copied recorder attribute cannot turn another callable into that recorder."""
     rec = metering.make_recorder(lambda: None, "ns.fn", sampling_owner)
     assert is_recorder(rec)
 
     def plugin_wrapper() -> object:
         return rec()
 
-    # replicate _install_metadata's `chained.__dict__.setdefault(k, v)` copy.
+    # Simulate a wrapper carrying copied function attributes.
     for k, v in rec.__dict__.items():
         plugin_wrapper.__dict__.setdefault(k, v)
     assert not is_recorder(plugin_wrapper)
@@ -424,59 +420,6 @@ async def test_async_calls_measure_each_concurrent_entry(
     assert all(duration is not None for _fn, duration in calls)
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("async_wrapper", [False, True])
-async def test_wrap_preserves_awaited_single_event(
-    async_wrapper: bool,
-    monkeypatch: pytest.MonkeyPatch,
-    sampling_owner: call_policy.SamplingPolicyOwner,
-    capture: ClientSet,
-    emitted_events: EmittedEvents,
-) -> None:
-    from collections.abc import Awaitable
-
-    async def body() -> str:
-        await asyncio.sleep(0.05)
-        return "ok"
-
-    def passthrough(inner: Callable[[], Awaitable[str]]) -> Awaitable[str]:
-        return inner()
-
-    async def awaited(inner: Callable[[], Awaitable[str]]) -> str:
-        return await inner()
-
-    add_probe_namespace(monkeypatch, "async_probe", review_async_test=body)
-    surface = SdkSurface(
-        wraps=(
-            SdkWrap(
-                "async-test",
-                "async_probe.review_async_test",
-                awaited if async_wrapper else passthrough,
-            ),
-        )
-    )
-    try:
-        install.install(
-            surface,
-            sampling=sampling_owner,
-        )  # the recorder goes on last, over the wrap
-        call = cast(Any, meiva).async_probe.review_async_test
-        assert inspect.iscoroutinefunction(call)
-        emitted_events.clear()
-        pending = call()
-        assert _calls(emitted_events) == []
-        assert await pending == "ok"
-        [(fn, duration)] = _calls(emitted_events)
-        assert fn == "async_probe.review_async_test"
-        assert duration is not None and duration >= 0.04
-    finally:
-        install.uninstall()
-
-
-# meiva:note
-# The external tool profile the installation was built with names who is calling when no
-# context does; the recorder stamps it as the event's source. A profile the SDK cannot parse
-# never gets this far: the plugin load that reads it fails (see test_external_caller_meiva.py).
 def test_the_installations_external_profile_is_stamped_on_sdk_events(
     sampling_owner: call_policy.SamplingPolicyOwner,
     emitted_events: EmittedEvents,
@@ -563,38 +506,3 @@ def test_recursive_public_entry_counts_each_invocation(
         assert recursive(2) == 2
     assert tally.snapshot() == {"probe.recursive": 3}
     assert len(_calls(emitted_events)) == 3
-
-
-def test_reload_and_multi_call_wrap_have_one_final_recorder(
-    monkeypatch: pytest.MonkeyPatch,
-    sampling_owner: call_policy.SamplingPolicyOwner,
-    capture: ClientSet,
-    emitted_events: EmittedEvents,
-) -> None:
-    bodies: list[str] = []
-
-    def body() -> int:
-        bodies.append("body")
-        return 1
-
-    def twice(inner: Callable[[], int]) -> int:
-        return inner() + inner()
-
-    add_probe_namespace(monkeypatch, "multi_probe", multi_probe_test=body)
-    surface = SdkSurface(
-        wraps=(
-            SdkWrap("probe", "multi_probe.multi_probe_test", twice),
-            SdkWrap("probe", "multi_probe.multi_probe_test", twice),
-        )
-    )
-    for _ in range(2):
-        install.install(
-            surface,
-            sampling=sampling_owner,
-        )
-        with _execution_tally() as tally:
-            assert cast(Any, meiva).multi_probe.multi_probe_test() == 4
-        assert tally.snapshot() == {"multi_probe.multi_probe_test": 1}
-        install.uninstall()
-    assert bodies == ["body"] * 8
-    assert [fn for fn, _duration in _calls(emitted_events)] == ["multi_probe.multi_probe_test"] * 2

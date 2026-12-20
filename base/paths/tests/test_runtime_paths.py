@@ -18,7 +18,6 @@ def test_runtime_path_uses_the_explicit_home_without_creating_it(
         (paths.run_dir(short_home), "run"),
         (paths.exec_run_dir(short_home), "run/exec"),
         (paths.agent_host_lock_path(short_home), "run/agent_host.lock"),
-        (paths.permissions_helper_run_dir(short_home), "run/permissions-helper"),
         (paths.computer_mcp_socket(short_home), "run/computer-mcp.sock"),
         (paths.mcp_daemon_shared_socket(short_home), "run/mcp_daemon.sock"),
         (paths.chrome_mcp_socket(short_home, 9222), "run/chrome-mcp.9222.sock"),

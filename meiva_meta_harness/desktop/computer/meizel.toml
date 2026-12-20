@@ -1,18 +1,19 @@
-exports = ["config.py", "execute.py", "input.py", "mcp_daemon.py", "mcp_wrapper.py", "protocol.py", "sqlite_audit.py", "tests"]
+exports = ["config.py", "execute.py", "input.py", "mcp_daemon.py", "mcp_wrapper.py", "protocol.py", "tests"]
 
 [uses]
+"action_telemetry.py" = ["screen.py"]
 "ax_act.py" = ["ax_ids.py", "ax_tools.py", "errors.py", "input.py", "screen.py"]
 "ax_gap.py" = ["ocr", "screen.py"]
 "ax_ids.py" = ["errors.py"]
 "ax_tools.py" = ["ax_gap.py", "ax_ids.py", "errors.py", "input.py", "screen.py", "targets.py"]
 "execute.py" = ["ax_act.py", "ax_ids.py", "ax_tools.py", "errors.py", "input.py", "ocr", "ocr_text.py", "screen.py", "targets.py"]
 "input.py" = ["errors.py", "targets.py"]
-"mcp_daemon.py" = ["config.py", "execute.py", "protocol.py", "screen.py", "session.py", "sqlite_audit.py", "task_sessions.py"]
+"mcp_daemon.py" = ["action_telemetry.py", "config.py", "execute.py", "protocol.py", "screen.py", "session.py"]
 "ocr_text.py" = ["errors.py", "ocr", "screen.py"]
 "screen.py" = ["errors.py", "targets.py"]
-"session.py" = ["ax_ids.py", "config.py", "errors.py", "execute.py", "ocr", "screen.py", "sqlite_audit.py", "task_sessions.py"]
+"session.py" = ["ax_ids.py", "config.py", "errors.py", "execute.py", "ocr", "screen.py"]
 "targets.py" = ["errors.py"]
-"tests" = ["ax_act.py", "ax_gap.py", "ax_ids.py", "ax_tools.py", "config.py", "errors.py", "execute.py", "mcp_daemon.py", "mcp_wrapper.py", "ocr", "ocr_text.py", "protocol.py", "screen.py", "session.py", "sqlite_audit.py", "targets.py", "task_sessions.py"]
+"tests" = ["ax_act.py", "ax_gap.py", "ax_ids.py", "ax_tools.py", "config.py", "errors.py", "execute.py", "mcp_daemon.py", "mcp_wrapper.py", "ocr", "ocr_text.py", "protocol.py", "screen.py", "session.py", "targets.py"]
 
 [purity]
 "__init__.py" = "strict"
@@ -20,8 +21,7 @@ exports = ["config.py", "execute.py", "input.py", "mcp_daemon.py", "mcp_wrapper.
 "errors.py" = "strict"
 "protocol.py" = "strict"
 "targets.py" = "strict"
-"task_sessions.py" = "strict"
 
 [roots]
-"mcp_daemon.py" = { kinds = ["argv", "clock", "environ", "home", "platform"], why = "process entry point of the computer-use MCP daemon: parses CLI flags, reads its launch environment, the home, invoking user home, platform capability, and opens the local SQLite audit store; builds process clock from SYSTEM_TIMERS" }
+"mcp_daemon.py" = { kinds = ["argv", "clock", "environ", "home", "platform"], why = "process entry point of the computer-use MCP daemon: parses CLI flags, reads its launch environment, the home, invoking user home, platform capability; builds process clock from SYSTEM_TIMERS" }
 "mcp_wrapper.py" = { kinds = ["argv", "environ", "home"], why = "stdio wrapper parses optional CLI overrides, reads MEIVA_AGENT_ID and MEIVA_COMPUTER_MCP_SOCKET, and falls back to meiva_home()" }

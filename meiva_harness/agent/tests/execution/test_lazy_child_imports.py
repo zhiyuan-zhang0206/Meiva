@@ -20,7 +20,7 @@
 # - the provider-registration surface (`meiva_harness.lm.provider_api` plus the built-in
 #   providers loaded by `model_catalog`) must stay off
 #   the LM chat-model stack;
-# - the child's SDK surface (`meiva_harness.features.exec_surface`) must load the feature
+# - the child's SDK surface (`meiva_harness.features.code.surface`) must load the feature
 #   surfaces only — no agent-runtime faces, no `meiva_harness.agent.state` / `meiva_harness.agent.hooks` / `meiva_harness.agent.graph.*`, no
 #   graph/LM stack (leg-1 B6);
 # - a stateful request reads raw and its child boot arms a lazy state slot —

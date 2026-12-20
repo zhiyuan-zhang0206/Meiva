@@ -53,7 +53,6 @@ def test_inputs_keep_the_api_key_out_of_the_repr() -> None:
         embedding_name="gemini",
         embed_timeout_s=60.0,
         api_key="secret-value",
-        backend_name="numpy",
         search_uri="http://127.0.0.1:19531",
     )
     assert "secret-value" not in repr(inputs)

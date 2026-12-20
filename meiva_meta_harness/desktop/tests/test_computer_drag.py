@@ -18,6 +18,7 @@ from meiva_meta_harness.host.permissions_helper.client import PermissionsHelperC
 from ..computer.config import ComputerUseConfig
 from ..computer.mcp_daemon import ComputerMcpDaemon
 from ..computer.tests.slices import AuditLog
+from ..computer.tests.slices import audit_log as audit_log
 
 
 class RequestLog(list[dict[str, Any]]):
@@ -52,16 +53,15 @@ Desktop = tuple[ComputerMcpDaemon, RequestLog, AuditLog]
 
 
 @pytest.fixture
-def desktop() -> Iterator[Desktop]:
+def desktop(audit_log: AuditLog) -> Iterator[Desktop]:
     requests = RequestLog()
-    events = AuditLog(meiva_home())
-    events.clear()
+    events = audit_log
     errors: list[BaseException] = []
     stopped = threading.Event()
     with tempfile.TemporaryDirectory(prefix="meiva-drag-", dir="/tmp") as directory:
         path = Path(directory) / "helper.sock"
         daemon = ComputerMcpDaemon(
-            ComputerUseConfig(30, 0.01, 30, 60, 1),
+            ComputerUseConfig(30, 0.01, 60, 1),
             sock="/unused.sock",
             helper=PermissionsHelperClient(path),
             clock=system_clock(),
@@ -171,7 +171,6 @@ async def test_drag_renews_screen_and_records_task_session_and_coordinates(
     assert action.attributes["coords"] == "-100,200->500,600"
     assert action.attributes["task_id"] == 42
     assert action.attributes["outcome"] == "ok"
-    assert any(event.event_name == "computer_session_start" for event in events)
 
 
 @pytest.mark.parametrize("key", list(ARGS))

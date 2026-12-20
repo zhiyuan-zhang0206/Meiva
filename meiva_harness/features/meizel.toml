@@ -2,5 +2,4 @@ exports = ["code", "memory", "registry.py", "self_evolution"]
 
 
 [uses]
-"exec_surface.py" = ["code", "to_user"]
-"registry.py" = ["code", "fleet", "memory", "self_evolution", "to_user"]
+"registry.py" = ["code", "fleet", "memory", "self_evolution"]

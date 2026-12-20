@@ -16,11 +16,11 @@ type Slot = Installation | Loading | None
 
 
 # meiva:note
-# Whether an installation holds nothing but mounted skill roots: no wrap,
+# Whether an installation holds nothing but mounted skill roots: no project-context reader,
 # metered target, disabled entry or reversal.
 def _is_bare_provider_mount(installation: Installation) -> bool:
     return (
-        not installation.wrap_layers
+        installation.read_project_context is None
         and not installation.metered
         and not installation.disabled
         and not installation.undo

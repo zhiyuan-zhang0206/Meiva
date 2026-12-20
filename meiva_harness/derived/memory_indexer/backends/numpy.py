@@ -59,9 +59,7 @@ def _hits_of(content: bytes) -> list[ChunkHit]:
 
 
 class NumPyBackend:
-    """Protocol-compliant backend over the memory_search HTTP service."""
-
-    name = "numpy"
+    """HTTP client for the NumPy memory-search service."""
 
     def __init__(self, *, uri: str, fingerprint: str, readonly: bool = False) -> None:
         self._uri = uri
@@ -75,7 +73,8 @@ class NumPyBackend:
         and the daemon's retry loop keeps waiting)."""
         client = httpx.Client(base_url=self._uri, timeout=5.0, headers=self._headers)
         try:
-            client.get(f"{INDEX_API_PREFIX}/meta").raise_for_status()
+            response = client.get(f"{INDEX_API_PREFIX}/meta").raise_for_status()
+            _META.validate_json(response.content)
         except Exception:
             client.close()
             raise
@@ -89,7 +88,7 @@ class NumPyBackend:
 
     def _require_client(self) -> httpx.Client:
         if self._client is None:
-            raise RuntimeError(f"{self.name} backend not connected — call connect() first")
+            raise RuntimeError("memory-search client not connected — call connect() first")
         return self._client
 
     def _require_writable(self) -> None:
@@ -161,7 +160,7 @@ class NumPyBackend:
         entries: Sequence[tuple[str, dict[str, int]]],
     ) -> None:
         """Tail-cleanup — one HTTP call + one npz save for the
-        whole batch; see the backend protocol for the semantics."""
+        whole batch. Each kind keeps only rows with indices below its limit."""
         self._require_writable()
         if not entries:
             return

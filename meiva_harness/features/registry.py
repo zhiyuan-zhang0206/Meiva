@@ -3,7 +3,7 @@
 # manifest and no enable switch: a feature is a directory of this package, and this module is the
 # one place that lists their graph contributions (prompt sections, context notes, hooks, state
 # classes). Feature ids are the state-channel and telemetry names (`<id>__<field>`), so they stay
-# stable. What an exec child adds to the SDK lives in `exec_surface.py`, which keeps the
+# stable. What an exec child adds to the SDK lives in `code/surface.py`, which keeps the
 # child's imports free of the agent runtime this module loads.
 # meiva:link meiva_builtins/features/README.md
 
@@ -15,7 +15,6 @@ from .code import agent_runtime as code_runtime
 from .fleet import agent_runtime as fleet_runtime
 from .memory import agent_runtime as memory_runtime
 from .self_evolution import agent_runtime as self_evolution_runtime
-from .to_user import agent_runtime as to_user_runtime
 
 
 def builtin_registry() -> ExtensionRegistry:
@@ -25,7 +24,6 @@ def builtin_registry() -> ExtensionRegistry:
             ("meiva_fleet", fleet_runtime.contribute()),
             ("meiva_memory", memory_runtime.contribute()),
             ("meiva_self_evolution", self_evolution_runtime.contribute()),
-            ("meiva_to_user", to_user_runtime.contribute()),
         )
     )
 

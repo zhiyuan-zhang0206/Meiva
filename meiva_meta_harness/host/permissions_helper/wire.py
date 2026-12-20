@@ -12,7 +12,6 @@ from typing import NotRequired, TypedDict
 class PingResult(TypedDict):
     pong: bool
     pid: NotRequired[int]
-    helper_shutdown_v1: NotRequired[bool]
     preflight_screen: bool  # Screen Recording grant held
     ax_trusted: bool  # Accessibility grant held
     ax_tree_v1: NotRequired[bool]  # the helper serves `ax_tree`
@@ -256,12 +255,6 @@ class SignalResult(TypedDict):
     sent: bool
 
 
-class HelperShutdownResult(TypedDict):
-    stopping: bool
-    pid: int
-    run_dir: str
-
-
 class ScreenSize(TypedDict):
     x: float
     y: float
@@ -272,21 +265,6 @@ class ScreenSize(TypedDict):
 
 class FrontmostApp(TypedDict):
     app: str  # display name, or "" when nothing is focused
-
-
-class PermissionsFileEntry(TypedDict):
-    name: str
-    size: int
-    mtime: int
-    is_dir: bool
-
-
-class FileListResult(TypedDict):
-    entries: list[PermissionsFileEntry]
-
-
-class FileReadResult(TypedDict):
-    content_b64: str
 
 
 class RequestGrantsResult(TypedDict):

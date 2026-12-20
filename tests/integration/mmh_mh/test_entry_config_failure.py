@@ -30,7 +30,6 @@ async def test_run_unknown_provider_fails_before_health_server(
         embedding_name="unknown-provider",
         embed_timeout_s=60.0,
         api_key=None,
-        backend_name="numpy",
         search_uri="http://127.0.0.1:1",
     )
 

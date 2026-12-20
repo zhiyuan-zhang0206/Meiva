@@ -9,8 +9,11 @@ import uuid
 from dataclasses import dataclass
 from typing import Protocol
 
+from base.agents.messages.inbound_images import inbound_image_uploads
 from base.api_contracts.conversation.inbox_delivery import DEFAULT_INBOX_DELIVERY, InboxDelivery
 from base.api_contracts.identity import parse_agent_uuid
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.cluster.authority.peer_contract.authority import AuthorityStatus
 
 __all__ = [
@@ -92,6 +95,11 @@ class InboundRequest:
         _ = parse_agent_uuid(self.agent)
         _ = _token("inbound kind", self.kind)
         object.__setattr__(self, "delivery", InboxDelivery(self.delivery))
+        if self.kind == "chat" and self.payload_json is not None:
+            payload = object_of(json.loads, self.payload_json)
+            if not is_object_dict(payload):
+                raise ValueError("chat payload must be an object")
+            _ = inbound_image_uploads(payload)
 
 
 def request_digest(request: InboundRequest) -> str:

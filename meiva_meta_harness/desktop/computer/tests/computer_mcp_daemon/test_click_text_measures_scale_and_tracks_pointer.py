@@ -5,24 +5,18 @@ from __future__ import annotations
 import asyncio
 import json
 from contextlib import suppress
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
 import pytest
 
-from base.clock import Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
-from base.clock.tests.manual_timers import ManualTimers
-from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.paths import meiva_home
 from meiva_meta_harness.host.permissions_helper.client import PermissionsHelperError
-from meiva_meta_harness.storage.schemas.computer_audit import COMPUTER_AUDIT_DB
 
 from ... import mcp_daemon as daemon_mod
 from ...protocol import Response
-from ...sqlite_audit import audit_db_path
 from ..slices import AuditLog, FakeOcr, computer_use_config, short_sock_dir
 from ..test_computer_mcp_daemon import (
     SHORT_SESSION,
@@ -213,10 +207,7 @@ async def test_audit_emitted_on_success(
 ) -> None:
     d = computer_daemon(helper=fake_helper)
     await call(d, "click", {"x": 100, "y": 200, "task_id": 42})
-    assert len(audit_log) == 2
-    start, ev = audit_log
-    assert start["event_type"] == "computer_session_start"
-    assert start["payload"]["task_id"] == 42
+    [ev] = audit_log
     assert ev["event_type"] == "computer_action"
     assert ev["agent_id"] == 7
     assert ev["source"] == "agent:7"
@@ -225,21 +216,6 @@ async def test_audit_emitted_on_success(
     assert ev["payload"]["coords"] == "100,200"
     assert ev["payload"]["task_id"] == 42
     assert ev["payload"]["app"] == "Finder"
-
-
-async def test_session_start_stamps_the_wall_time_of_the_first_action(
-    fake_helper: FakeHelper, audit_log: AuditLog
-) -> None:
-    wall_start = datetime(2026, 3, 4, 5, 6, 7, tzinfo=UTC)
-    timers = ManualTimers(start=123456.0, wall_start=wall_start)
-    clock = Clock(ClockConfig("UTC", "UTC"), timers=timers, now=timers.now)
-    d = computer_daemon(helper=fake_helper, clock=clock)
-
-    await call(d, "click", {"x": 1, "y": 2, "task_id": 42})
-
-    start = audit_log[0]
-    assert start["event_type"] == "computer_session_start"
-    assert start["payload"]["first_action_at"] == wall_start.isoformat()
 
 
 async def test_audit_emitted_on_error(fake_helper: FakeHelper, audit_log: AuditLog) -> None:
@@ -349,32 +325,6 @@ async def test_user_force_release_without_identity(
     # screen is free again: a fresh agent acts immediately
     resp2 = await call(d, "click", {"x": 5, "y": 6}, agent_id=9)
     assert resp2["ok"] is True
-
-
-async def test_task_session_emit_failure_warns_but_action_succeeds(
-    fake_helper: FakeHelper,
-    audit_log: AuditLog,
-    loguru_records: LogRecords,
-) -> None:
-    """A failing session-envelope emit (contract mismatch, FK hiccup) must not
-    fail the action nor stay silent — it warns."""
-    path = audit_db_path(meiva_home())
-    with COMPUTER_AUDIT_DB.write(path, darwin=False, timeout_s=5.0) as conn:
-        _ = conn.execute(
-            "CREATE TRIGGER reject_session_events BEFORE INSERT ON computer_audit_events "
-            "WHEN NEW.event_type LIKE 'computer_session_%' "
-            "BEGIN SELECT RAISE(ABORT, 'session events rejected'); END"
-        )
-    try:
-        d = computer_daemon(helper=fake_helper)
-        resp = await call(d, "click", {"x": 1, "y": 2, "task_id": 42})
-        assert resp["ok"] is True  # the action itself executed
-        assert any("task-session event failed" in w for w in loguru_records.messages("WARNING"))
-        # the computer_action row still landed (the envelope is auxiliary)
-        assert [e["event_type"] for e in audit_log] == ["computer_action"]
-    finally:
-        with COMPUTER_AUDIT_DB.write(path, darwin=False, timeout_s=5.0) as conn:
-            _ = conn.execute("DROP TRIGGER IF EXISTS reject_session_events")
 
 
 async def test_run_raises_stream_limit_for_large_snapshots() -> None:
@@ -505,13 +455,13 @@ async def test_high_priority_waiter_jumps_the_queue(
 
 async def test_snapshot_audit_carries_png_path(
     fake_helper: FakeHelper,
+    audit_log: AuditLog,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     """A snapshot's computer_action row carries the PNG path — the trace
     replay needs it (Phase 3)."""
     daemon_home = tmp_path / "daemon-home"
-    audit_log = AuditLog(daemon_home)
     d = computer_daemon(helper=fake_helper, home=daemon_home)
     await call(d, "snapshot", {"task_id": 42})
     actions = [ev for ev in audit_log if ev["event_type"] == "computer_action"]

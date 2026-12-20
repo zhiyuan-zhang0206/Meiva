@@ -121,7 +121,7 @@ def graph_reexports() -> dict[str, object]:
     }
 
 
-_PLUGIN_ROOTS = ("meiva_builtins.features.",)
+_PLUGIN_ROOTS = ("meiva_harness.features.",)
 
 
 def _plugin_modules(suffix: str) -> list[str]:

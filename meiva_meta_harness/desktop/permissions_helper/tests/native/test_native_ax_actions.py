@@ -36,7 +36,7 @@ def test_native_ax_actions_window_identity_selection_and_reported_actions(tmp_pa
             section(source, "private struct AXEntry {", "/// Raw ids"),
             section(source, "private func fnv1a(", "private func axFrameworkHint("),
             section(source, "private func axPickWindow(", "// NSString ranges"),
-            section(source, "private func axSelectionRange(", "// MARK: - Helper stop intent"),
+            section(source, "private func axSelectionRange(", "// MARK: - Capture indicator"),
         ]
     )
     replacements = {

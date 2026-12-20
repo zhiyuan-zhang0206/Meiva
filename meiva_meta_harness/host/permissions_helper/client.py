@@ -15,8 +15,6 @@ statuses the converge preflight reports.
 
 from __future__ import annotations
 
-import base64
-import binascii
 import json
 import socket
 import time
@@ -63,19 +61,10 @@ from .wire import (
     DragResult as DragResult,
 )
 from .wire import (
-    FileListResult as FileListResult,
-)
-from .wire import (
-    FileReadResult as FileReadResult,
-)
-from .wire import (
     FocusAppResult as FocusAppResult,
 )
 from .wire import (
     FrontmostApp as FrontmostApp,
-)
-from .wire import (
-    HelperShutdownResult as HelperShutdownResult,
 )
 from .wire import (
     IndicatorStopResult as IndicatorStopResult,
@@ -85,9 +74,6 @@ from .wire import (
 )
 from .wire import (
     MoveResult as MoveResult,
-)
-from .wire import (
-    PermissionsFileEntry as PermissionsFileEntry,
 )
 from .wire import (
     PingResult as PingResult,
@@ -328,28 +314,6 @@ class PermissionsHelperClient(StatefulCalls):
     ) -> ScreencaptureResult:
         """Capture the screen rectangle (x, y, w, h) to a PNG at `path`."""
         return self.call("screencapture_region", x=x, y=y, w=w, h=h, path=path)
-
-    def list_dir(self, path: str) -> list[PermissionsFileEntry]:
-        """List a whitelisted directory's immediate entries, sorted by name."""
-        result: FileListResult = self.call("file_list", path=path)
-        return result["entries"]
-
-    def read_file(self, path: str) -> bytes:
-        """Read a whitelisted regular file of at most 32 MiB."""
-        result: FileReadResult = self.call("file_read", path=path)
-        try:
-            content_b64 = result["content_b64"]
-        except (KeyError, TypeError) as exc:
-            raise PermissionsHelperError("invalid file_read response") from exc
-        if not isinstance(content_b64, str):
-            raise PermissionsHelperError("invalid file_read response")
-        try:
-            content = base64.b64decode(content_b64, validate=False)
-        except (ValueError, binascii.Error) as exc:
-            raise PermissionsHelperError("invalid file_read response") from exc
-        if base64.b64encode(content).decode("ascii") != content_b64:
-            raise PermissionsHelperError("invalid file_read response")
-        return content
 
     def click(
         self,
@@ -628,10 +592,6 @@ class PermissionsHelperClient(StatefulCalls):
         else:
             result = self.call("signal", pid=pid, sig=sig)
         return result["sent"]
-
-    def shutdown_helper(self, run_dir: Path) -> HelperShutdownResult:
-        """Close this home's native admission, retain intent, and request exit zero."""
-        return self.call("helper_shutdown", run_dir=str(run_dir))
 
     def screen_size(self) -> ScreenSize:
         """Report the main display's geometry in logical points + backing scale.

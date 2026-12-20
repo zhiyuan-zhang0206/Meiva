@@ -29,6 +29,7 @@ from ..ax_ids import AxIdTable, AxSession
 from ..errors import ComputerUseError
 from ..mcp_daemon import ComputerMcpDaemon
 from .slices import AuditLog, FakeDesktopHelper, computer_use_config, text_block
+from .slices import audit_log as audit_log
 
 TYPED_TEXT = "hunter2-s3cret"
 
@@ -175,13 +176,6 @@ class FakeAxApp(FakeDesktopHelper):
 @pytest.fixture
 def app() -> FakeAxApp:
     return FakeAxApp()
-
-
-@pytest.fixture
-def audit_log() -> AuditLog:
-    log = AuditLog(meiva_home())
-    log.clear()
-    return log
 
 
 @pytest.fixture

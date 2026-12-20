@@ -337,20 +337,6 @@ def test_signal_session_requires_exactly_one_target(name: str | None, pid: int |
         PermissionsHelperClient("/unused.sock").signal_session(name=name, pid=pid)
 
 
-# SECURITY SYNC: mirrors the resolved-string boundary check in
-# meiva_meta_harness/desktop/permissions_helper/helper/main.swift::resolvedWhitelistedFilePath.
-# Update both implementations together whenever whitelist containment changes.
-def is_whitelisted_file_path(path: Path, roots: list[Path]) -> bool:
-    if not path.is_absolute():
-        return False
-    resolved_path = str(path.resolve())
-    return any(
-        resolved_path == (resolved_root := str(root.resolve()))
-        or resolved_path.startswith(resolved_root + "/")
-        for root in roots
-    )
-
-
 # --- Screen-capture probe -------------------------------------------------
 # The grant that decides OS-level capture belongs to the helper, so the probe
 # reads it from the helper; the calling process's own grant is a different fact.
@@ -668,7 +654,6 @@ def install_env(
                     executable=str(exe),
                     log=str(log),
                     socket=str(socket_path),
-                    run_dir=str(lifecycle.base.paths.permissions_helper_run_dir(home)),
                     homes=lifecycle.ProcessHomes(facts.user_home, env.build.host_home, home),
                 )
             )

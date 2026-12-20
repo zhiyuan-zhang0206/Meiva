@@ -146,12 +146,6 @@ _IMPL_KEYWORDS: list[tuple[str, str]] = [
 # Files whose docstrings ARE NOT agent-facing.
 # - `meiva/_*.py` private modules (per AGENTS.md SDK docstring discipline exception).
 # - `meiva/hooks.py` (plugin author audience, also per AGENTS.md exception).
-# - `features/*/surface.py` module-level top-of-file docstring describes the
-#   feature to devs, not agents (the agent sees the wrapped SDK names, not
-#   the module itself). Functions inside surface.py ARE still scanned
-#   because they may be wrap targets (e.g. `_wrapped_read` replaces
-#   `meiva.files.read` and shows up in the prompt under that name).
-_FEATURE_SURFACE_GLOB = "meiva_builtins/features/*/surface.py"
 
 
 def is_in_scope(path: Path, meiva_surface_files: set[Path]) -> bool:
@@ -159,7 +153,7 @@ def is_in_scope(path: Path, meiva_surface_files: set[Path]) -> bool:
     rel = str(path).replace("\\", "/")
     if rel.startswith("meiva/"):
         return path.resolve() in meiva_surface_files
-    return path.match(_FEATURE_SURFACE_GLOB)
+    return False
 
 
 # SDK docstrings must not name skills (layering: SDK below, skills above —
@@ -335,35 +329,6 @@ def static_agent_visible_names(tree: ast.Module) -> set[str] | None:
     return None
 
 
-def plugin_wrap_targets(tree: ast.Module) -> set[str]:
-    """Find wrapper functions that take over public SDK entries.
-
-    The declaration is `SdkWrap("meiva_code", "files.read", _wrapped_read)`, anywhere in the
-    module. The wrapper's docstring becomes the docstring of the SDK name it
-    replaces, so it's agent-visible even when underscore-prefixed.
-    """
-    targets: set[str] = set()
-    # `SdkWrap(feature, "target", <name>)` — wrapper is the 3rd positional arg
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            wrapper = _sdk_wrap_wrapper(node)
-            if wrapper is not None:
-                targets.add(wrapper)
-    return targets
-
-
-def _sdk_wrap_wrapper(call: ast.Call) -> str | None:
-    """The wrapper name of a `SdkWrap(feature, "target", <name>)` declaration."""
-    if (
-        isinstance(call.func, ast.Name)
-        and call.func.id == "SdkWrap"
-        and len(call.args) >= 3
-        and isinstance(call.args[2], ast.Name)
-    ):
-        return call.args[2].id
-    return None
-
-
 def is_agent_visible(name: str, all_names: set[str] | None) -> bool:
     if all_names is not None:
         return name in all_names
@@ -371,19 +336,9 @@ def is_agent_visible(name: str, all_names: set[str] | None) -> bool:
 
 
 def _agent_visible_nodes(
-    tree: ast.Module, *, is_surface_module: bool
+    tree: ast.Module,
 ) -> list[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]:
     """The top-level defs whose docstrings reach the agent prompt."""
-    if is_surface_module:
-        # surface.py is dev-facing. Only wrap targets (`meiva.X.Y = <name>`)
-        # leak their docstrings into the agent prompt.
-        wrap_targets = plugin_wrap_targets(tree)
-        return [
-            node
-            for node in tree.body
-            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
-            and node.name in wrap_targets
-        ]
     # meiva/*.py: lint everything agent-visible per
     # `help()` discovery (`__all_for_meiva__` whitelist, else non-underscore).
     all_names = static_agent_visible_names(tree)
@@ -418,20 +373,17 @@ def _check_file(path: Path) -> list[tuple[Path, int, str]]:
             )
         )
 
-    # Module docstring — skipped for features/*/surface.py (dev-facing).
-    is_surface_module = path.match(_FEATURE_SURFACE_GLOB)
-    if not is_surface_module:
-        for line_no, reason in docstring_violations(tree, source_lines, extra=extra):
-            out.append((path, line_no, reason))
-        for line_no, reason in module_doc_child_reference_violations(tree, source_lines):
-            out.append((path, line_no, reason))
+    for line_no, reason in docstring_violations(tree, source_lines, extra=extra):
+        out.append((path, line_no, reason))
+    for line_no, reason in module_doc_child_reference_violations(tree, source_lines):
+        out.append((path, line_no, reason))
 
     for line_no, reason in variant_doc_violations(tree, source_lines, extra=extra):
         out.append((path, line_no, reason))
 
     # Walk top-level functions/classes only. Nested defs (closures, methods)
     # are not directly agent-visible from `help(meiva.X)`.
-    for node in _agent_visible_nodes(tree, is_surface_module=is_surface_module):
+    for node in _agent_visible_nodes(tree):
         for line_no, reason in docstring_violations(node, source_lines, extra=extra):
             out.append((path, line_no, reason))
 

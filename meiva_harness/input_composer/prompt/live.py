@@ -226,11 +226,12 @@ def skipped_expand_entries(
 
 def discover_all_namespaces(disabled: Sequence[str]) -> list[str]:
     import meiva
+    from meiva.sdk_surface.discovery import agent_visible_names
 
     discovered: list[str] = []
 
     def _collect(parent: ModuleType, prefix: str) -> None:
-        for name in meiva.agent_visible_names(parent):
+        for name in agent_visible_names(parent):
             full = f"{prefix}.{name}" if prefix else name
             if full in CAPABILITY_SURFACES or disabled_by_sdk_config(full, disabled):
                 continue

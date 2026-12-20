@@ -5,7 +5,7 @@ from __future__ import annotations
 import inspect
 import json
 import threading
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from contextlib import contextmanager
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,7 +23,6 @@ from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import SettingValues, defaults
 from base.paths import meiva_home
 from meiva.sdk_surface import install, process_context
-from meiva.sdk_surface.installation import SdkWrap
 from meiva.tests.fixtures.scripted_chat_model import Script
 from meiva_harness.features.code.tests.surface_support import (
     catalog_answering,
@@ -94,68 +93,6 @@ def test_set_cwd_expanduser_supported(tmp_path: Path, default_home: Path):
         assert meiva.state_update["cwd"] == str(sub.resolve())
     finally:
         process_context.unbind_exec_turn()
-
-
-def test_uninstall_restores_original(tmp_path: Path):
-    """uninstall restores every wrapped target to its captured original and removes the
-    plugin's namespace.
-
-    The chained callable presents as the function it replaced — same `__name__` /
-    `__module__` as the original — so "is it wrapped" is a registry question
-    (`meiva.extend.stack`), not a `__module__` sniff. After uninstall the registry is empty and
-    the namespace holds a different object (the original).
-    """
-    from meiva.sdk_surface import wraps
-
-    # fixture already installed meiva_code -> files.read carries one wrap layer
-    assert wraps.stack("files.read")  # non-empty: wrapped
-    wrapped = meiva.files.read
-
-    install.uninstall()
-    assert wraps.stack("files.read") == []  # registry emptied
-    assert meiva.files.read is not wrapped  # restored to the original object
-    assert meiva.files.read.__module__ == "meiva.files"
-
-
-def test_second_wrap_stacks_instead_of_asserting(
-    model_catalog: ModelCatalog, setting_values: SettingValues
-):
-    """A second wrapper on meiva.files.read stacks on top of meiva_code's, in
-    deterministic registration order — the retired exclusivity assert used to
-    reject this. `meiva.extend.stack` shows both layers; the dedup that used to
-    justify the assert now holds because meiva_code calls `inner` exactly once
-    regardless of how many layers sit below."""
-    # fixture already installed meiva_code -> layer 1 on files.read
-    before = meiva.extend.stack("files.read")
-    assert [p for p, _ in before] == ["meiva_code"]
-
-    def _external_wrap(inner: Callable[..., object], path: str, *args: object, **kwargs: object):
-        return inner(path, *args, **kwargs)
-
-    install.uninstall()
-    install_code_surface(
-        model_catalog,
-        setting_values,
-        SdkWrap("meiva_other", "files.read", _external_wrap),
-    )
-
-    after = meiva.extend.stack("files.read")
-    assert [p for p, _ in after] == ["meiva_code", "meiva_other"]  # stacked, no assert
-
-
-def test_plugin_wraps_files_read():
-    stack = meiva.extend.stack("files.read")
-    assert [p for p, _ in stack] == ["meiva_code"]
-    for target in (
-        "files.write",
-        "files.append",
-        "files.edit",
-        "files.glob",
-        "files.delete",
-        "shell.run",
-        "understand",
-    ):
-        assert not meiva.extend.stack(target)
 
 
 # meiva:note

@@ -156,15 +156,9 @@ class MemoryIndexerSidecarConfig(SidecarDeployConfig):
     """Memory-indexer launch values; embedding location comes from `deploy.embedding`."""
 
     embedding_backend: Literal["gemini", "embeddinggemma"] = "gemini"
-    search_backend: str = "numpy"
     health_port: Port = FIXED_PORTS["memory_indexer"]
     memory_dir: Path
     embed_timeout: PositiveSeconds = DEFAULT_EMBED_TIMEOUT_S
-
-    @field_validator("search_backend")
-    @classmethod
-    def _validate_search_backend(cls, value: str) -> str:
-        return _require_non_empty(value, field_name="memory-indexer search_backend")
 
     @field_validator("memory_dir")
     @classmethod

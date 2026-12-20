@@ -11,12 +11,13 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.paths import meiva_home
+from base.telemetry.tests.capture.event_capture import EmittedEvents, capturing_events
 from meiva_meta_harness.desktop.computer import ocr as ocr_mod
 from meiva_meta_harness.desktop.computer.config import COMPUTER_USE_CONFIG, ComputerUseConfig
-from meiva_meta_harness.desktop.computer.sqlite_audit import SqliteAuditStore, audit_db_path
-from meiva_meta_harness.storage.schemas.computer_audit import COMPUTER_AUDIT_DB
 
 
 # meiva:note
@@ -58,36 +59,28 @@ class AuditRow(dict[str, Any]):
         return dict(self["payload"])
 
 
+@pytest.fixture
+def audit_log() -> Iterator[AuditLog]:
+    with capturing_events() as events:
+        yield AuditLog(events)
+
+
 class AuditLog:
-    """The daemon's local SQLite audit ledger under `home`, read as a list of rows."""
+    """Read the real computer-action telemetry using the test assertions' row shape."""
 
-    def __init__(self, home: Path) -> None:
-        self._path = audit_db_path(home)
-        self._store = SqliteAuditStore(self._path, darwin=False)
-
-    def __hash__(self) -> int:
-        return id(self)
+    def __init__(self, events: EmittedEvents) -> None:
+        self._events = events
 
     def _rows(self) -> list[AuditRow]:
-        rows: list[AuditRow] = []
-        for row in self._store.list_events(limit=10_000):
-            payload = row["payload"]
-            assert is_object_dict(payload)
-            rows.append(
-                AuditRow(
-                    {
-                        "event_type": row["event_type"],
-                        "agent_id": row["agent_id"],
-                        "source": row["source"],
-                        "payload": dict(payload),
-                    }
-                )
+        return [
+            AuditRow(
+                event_type=event.event_name,
+                agent_id=event.agent_id,
+                source=event.source,
+                payload=event.attributes,
             )
-        return rows
-
-    def clear(self) -> None:
-        with COMPUTER_AUDIT_DB.write(self._path, darwin=False, timeout_s=5.0) as conn:
-            _ = conn.execute("DELETE FROM computer_audit_events")
+            for event in self._events.named("computer_action")
+        ]
 
     def __iter__(self) -> Iterator[AuditRow]:
         return iter(self._rows())
@@ -98,14 +91,10 @@ class AuditLog:
     def __getitem__(self, index: int) -> AuditRow:
         return self._rows()[index]
 
-    def __bool__(self) -> bool:
-        return bool(self._rows())
-
     def __eq__(self, other: object) -> bool:
         return self._rows() == other
 
-    def __repr__(self) -> str:
-        return repr(self._rows())
+    __hash__ = None  # type: ignore[assignment]
 
 
 class FakeOcr:

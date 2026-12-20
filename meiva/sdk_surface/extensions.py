@@ -1,7 +1,7 @@
 """Install a process root's SDK surface into `meiva`.
 
 The framework namespaces are ordinary modules; this module takes the `SdkSurface` a root names
-(`installation.py`: the wraps and skill-root providers of the built-in features that root runs),
+(`installation.py`: the project-context reader and skill-root providers of the built-in features that root runs),
 uninstalls the previous load's surface on a replacing load and hands the value to
 `meiva.sdk_surface.install`, the one writer of the `meiva` module.
 """

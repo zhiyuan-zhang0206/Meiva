@@ -220,15 +220,6 @@ def test_is_in_scope_consults_provided_surface_set(
     assert is_in_scope(Path("meiva/framework_core.py"), surface) is False
 
 
-def test_is_in_scope_feature_surface_modules_only(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.chdir(tmp_path)
-
-    assert is_in_scope(Path("meiva_builtins/features/x/surface.py"), set()) is True
-    assert is_in_scope(Path("meiva_builtins/features/x/other_helper.py"), set()) is False
-
-
 def test_real_repo_surface_excludes_underscore_and_includes_init_modules() -> None:
     repo_root = Path(__file__).resolve().parents[3]
 

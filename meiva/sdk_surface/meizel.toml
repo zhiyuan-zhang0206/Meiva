@@ -1,4 +1,4 @@
-exports = ["agent_identity.py", "attachment_transport.py", "batch.py", "discovery.py", "extensions.py", "harness_cli.py", "help.py", "install.py", "installation.py", "metering.py", "model_endpoint.py", "process_context.py", "pure", "sdk_disable.py", "settings.py", "skill_sources.py", "tests", "validation.py", "wraps.py"]
+exports = ["agent_identity.py", "attachment_transport.py", "batch.py", "discovery.py", "extensions.py", "harness_cli.py", "help.py", "install.py", "installation.py", "metering.py", "model_endpoint.py", "process_context.py", "pure", "sdk_disable.py", "settings.py", "skill_sources.py", "tests", "validation.py"]
 
 [uses]
 "model_endpoint.py" = ["harness_cli.py"]
@@ -9,7 +9,7 @@ exports = ["agent_identity.py", "attachment_transport.py", "batch.py", "discover
 "discovery.py" = ["pure"]
 "extensions.py" = ["install.py", "installation.py", "pure"]
 "help.py" = ["__init__.py", "discovery.py", "pure"]
-"install.py" = ["__init__.py", "installation.py", "metering.py", "pure", "sdk_disable.py", "wraps.py"]
+"install.py" = ["__init__.py", "installation.py", "metering.py", "pure", "sdk_disable.py"]
 "installation.py" = ["__init__.py"]
 "metering.py" = ["discovery.py", "installation.py", "process_context.py", "pure"]
 "process_context.py" = ["__init__.py", "validation.py"]
@@ -18,15 +18,12 @@ exports = ["agent_identity.py", "attachment_transport.py", "batch.py", "discover
 "skill_sources.py" = ["__init__.py", "installation.py", "pure"]
 "tests" = ["__init__.py", "batch.py", "installation.py", "process_context.py", "pure", "validation.py"]
 "validation.py" = ["__init__.py"]
-"wraps.py" = ["__init__.py", "installation.py", "pure", "settings.py"]
 
 [dynamic-attrs]
 "discovery.py" = "reads the members each SDK namespace lists in __all_for_meiva__; the names are the live surface, framework and plugins together"
 "help.py" = "finds the SDK namespace that holds a documented target by walking the live surface names; the namespaces include those plugins register"
-"install.py" = "reverts wrap layers at the (parent, attr) pair recorded when a plugin's wrap was applied; the targets are plugin-declared SDK paths"
 "metering.py" = "wraps and restores the (parent, attr) routines of the meter surface, which is the live SDK surface including plugin namespaces"
 "sdk_disable.py" = "applies the user's MEIVA_SDK_DISABLE entries by name, and DisabledSDKModule is a sentinel that answers any attribute with the disable error"
-"wraps.py" = "applies plugin wrap declarations to (parent, attr) targets that plugins name in the live SDK tree"
 
 [roots]
 "attachment_transport.py" = { kinds = ["environ"], why = "The Node SDK client reads the private host socket address established by its own provider launch, before any legacy bootstrap" }
@@ -43,7 +40,7 @@ exports = ["agent_identity.py", "attachment_transport.py", "batch.py", "discover
 "extensions.py" = { mode = "off", why = "the plugin load: it imports the enabled plugins' faces, uninstalls the replaced surface and runs the install, in that order; what a replacing load carries over is decided by the pure pure/plans/installation/lifecycle_plan.py" }
 "help.py" = "strict"
 "installation.py" = "strict"
-"install.py" = { mode = "off", why = "the one writer of the meiva module: it applies each plugin's declaration, keeps the reversal ledger, rolls back a failed piece and swaps the installation slot; the slot values come from the pure pure/plans/installation/slot_plan.py and the path rule from wrap_plan.py" }
+"install.py" = { mode = "off", why = "the one writer of the meiva module: applies SDK disables and metering, rolls them back and swaps the installation slot" }
 "metering.py" = { mode = "off", why = "the wrapping half of SDK usage metering: it walks the live namespace, decides from the live attributes whether a target still needs a recorder, writes the recorders over the public routines and runs every call through the telemetry owner with the caller's provenance; what makes a callable a recorder, what stripping or restoring one leaves, how the walk tells members apart, the MCP call name and the identity stamped on a call are decided by the pure pure/plans/metering/recorder_plan.py and meter_plan.py" }
 "sdk_disable.py" = "strict"
 "settings.py" = { mode = "off", why = "the single producer of the handles a `meiva.*` free function asks for: this process's `DatabaseHandle`, its clock and the running agent's settings. The clients a bound context carries are built once by `meiva/boot.py`; nothing else resolves settings for the SDK namespace" }
@@ -51,7 +48,6 @@ exports = ["agent_identity.py", "attachment_transport.py", "batch.py", "discover
 "validation.py" = "strict"
 "process_context.py" = { mode = "off", why = "the owner of the SDK's two process-local slots: it holds and binds `MeivaContext` and `LoadedCommit` on the `meiva` module so a reload neither resets nor duplicates them, and builds the context a launched script gets on its first read. Reads of that slot go through `agent_identity`, the identity door; nothing else binds it" }
 "agent_identity.py" = { mode = "off", why = "facade: it reads the bound context when the caller supplied none and hands the facts to `pure/caller/identity_plan.py`, then raises the refusals those plans return. No decision lives here -- the day one does, this sentence stops being true" }
-"wraps.py" = { mode = "off", why = "the registration primitive behind meiva.extend.wrap: it resolves the target in the live meiva module, writes the chained function over it and reports a firing; the target rule, how the chained function presents itself, the async test and the counting rule are decided by the pure pure/plans/installation/wrap_plan.py" }
 
 [debt.impure-call]
 "discovery.py#inspect.getsource" = { count = 1, owner = "meiva/sdk_surface", until = "waits for the module source as a value: a plugin reload keeps the module object while its file has to be read again, and the discovery caller holds the module, not its text — the loader that knows the path does not hand the source down today" }

@@ -32,14 +32,13 @@ _GEMMA_KEY_ENV = "MEIVA_EMBEDDINGGEMMA_API_KEY"
 
 # meiva:note
 # What the indexer daemon takes from its launch flags and credentials file, read once by its root:
-# the embedding provider and its call budget, the storage backend and the address of the search
+# the embedding provider and its call budget, the address of the search
 # service. All of it is restart-bound.
 @dataclass(frozen=True)
 class MemoryIndexerInputs:
     embedding_name: str
     embed_timeout_s: float
     api_key: str | None = field(repr=False)
-    backend_name: str
     search_uri: str
     embeddinggemma_config: EmbeddingGemmaConfig | None = None
 
@@ -63,7 +62,6 @@ class _Args(argparse.Namespace):
     pidfile: Path | None
     health_port: int
     search_uri: str
-    search_backend: str
     embedding_backend: str
     embedding_url: str | None
     embedding_model: str | None
@@ -80,7 +78,6 @@ def parse_explicit_launch(argv: Sequence[str], *, default_home: Path, uid: int) 
     _ = parser.add_argument("--pidfile", type=Path, default=None)
     _ = parser.add_argument("--health-port", type=int, default=FIXED_PORTS["memory_indexer"])
     _ = parser.add_argument("--search-uri", default=DEFAULT_MEMORY_SEARCH_URI)
-    _ = parser.add_argument("--search-backend", default="numpy")
     _ = parser.add_argument("--embedding-backend", default=GEMINI)
     _ = parser.add_argument("--embedding-url", default=None, help="the /v1/embeddings endpoint")
     _ = parser.add_argument("--embedding-model", default=None)
@@ -147,7 +144,6 @@ def parse_explicit_launch(argv: Sequence[str], *, default_home: Path, uid: int) 
             embedding_name=name,
             embed_timeout_s=ns.embed_timeout,
             api_key=gemini_key,
-            backend_name=ns.search_backend,
             search_uri=ns.search_uri,
             embeddinggemma_config=gemma_config,
         ),

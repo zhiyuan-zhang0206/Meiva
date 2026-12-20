@@ -55,10 +55,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "exercises schedule-process SDK calls with the MH model owner and the Host socket fixture",
     ),
-    "tests/components/meiva/sdk/tests/namespaces/sdk_surface/test_wraps.py": (
-        "integration",
-        "exercises SDK wrapping and activation telemetry against the MH model installation",
-    ),
     "tests/components/meiva/builtins/memory/tests/scaffolding/test_repositories.py": (
         "integration",
         "exercises MMH memory setup and Git ownership with the built-in memory pool scripts",

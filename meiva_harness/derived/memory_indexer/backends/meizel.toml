@@ -1,9 +1,7 @@
-exports = ["base.py", "factory.py", "numpy.py", "probe.py"]
+exports = ["base.py", "numpy.py"]
 
 [uses]
-"factory.py" = ["base.py", "numpy.py"]
 "numpy.py" = ["base.py"]
-"tests" = ["factory.py", "numpy.py", "probe.py"]
 
 [purity]
 "__init__.py" = "strict"

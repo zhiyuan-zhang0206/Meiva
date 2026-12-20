@@ -42,6 +42,7 @@ from ..ocr import OcrItem
 from ..protocol import Response, WireRequest
 from ..screen import DesktopHelper
 from .slices import AuditLog, FakeDesktopHelper, FakeOcr, computer_use_config
+from .slices import audit_log as audit_log
 
 
 def computer_daemon(
@@ -162,13 +163,6 @@ class FakeHelper(FakeDesktopHelper):
 @pytest.fixture
 def fake_helper() -> FakeHelper:
     return FakeHelper()
-
-
-@pytest.fixture
-def audit_log() -> AuditLog:
-    log = AuditLog(meiva_home())
-    log.clear()
-    return log
 
 
 async def call(

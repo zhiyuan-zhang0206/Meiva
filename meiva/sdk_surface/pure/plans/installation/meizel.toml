@@ -1,4 +1,4 @@
-exports = ["attempt_plan.py", "lifecycle_plan.py", "slot_plan.py", "wrap_plan.py"]
+exports = ["attempt_plan.py", "lifecycle_plan.py", "slot_plan.py"]
 
 [purity]
 "." = "strict"

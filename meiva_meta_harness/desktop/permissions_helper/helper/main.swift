@@ -73,7 +73,6 @@ func writeJSONLine(_ fd: Int32, _ obj: [String: Any]) {
 
 enum OpError: Error { case bad(String) }
 
-private let maxFileReadBytes: Int64 = 32 * 1024 * 1024
 
 struct Child {
     let pid: pid_t
@@ -102,7 +101,6 @@ struct ChildRecord: Codable {
 private let childOwnershipLock = NSLock()
 private var children: [String: Child] = [:]
 private var childTableFile: String?
-private var helperStopping = false
 private var childReaper: DispatchSourceSignal?
 
 func withChildOwnership<T>(_ body: () throws -> T) rethrows -> T {
@@ -413,7 +411,6 @@ func spawnProcess(_ req: [String: Any]) throws -> [String: Any] {
         )
     }
     return try withChildOwnership {
-        guard !helperStopping else { throw OpError.bad("helper retirement has closed admission") }
         if let child = liveChildLocked(name) {
             try persistChildTableOrThrow("reused child \(child.pid) for \(name) is not durable")
             return [
@@ -584,93 +581,6 @@ func signalSession(_ req: [String: Any]) throws -> [String: Any] {
         throw OpError.bad("signal pid must be positive")
     }
     return ["sent": kill(exactPID, signalValue) == 0]
-}
-
-/// Resolve an allowed path or reject it. A bare prefix is insufficient:
-/// `/Users/meiva/DownloadsEvil` is not in `/Users/meiva/Downloads`.
-// SECURITY SYNC: tests/components/services/test_permissions_helper.py::
-// _is_whitelisted_file_path mirrors this exact resolved-path boundary rule in
-// `resolvedWhitelistedFilePath`. Update both implementations together whenever
-// whitelist containment changes.
-func resolvedWhitelistedFilePath(_ requestedPath: String) throws -> String {
-    guard requestedPath.hasPrefix("/") else { throw OpError.bad("outside whitelist") }
-
-    let resolvedPath = ((requestedPath as NSString).standardizingPath as NSString)
-        .resolvingSymlinksInPath
-    let home = NSHomeDirectory()
-    let roots = ["Downloads", "Desktop", ".meiva/incoming"].map { relativePath in
-        (((home as NSString).appendingPathComponent(relativePath) as NSString)
-            .standardizingPath as NSString)
-            .resolvingSymlinksInPath
-    }
-    let allowed = roots.contains { root in
-        resolvedPath == root || resolvedPath.hasPrefix(root + "/")
-    }
-    guard allowed else { throw OpError.bad("outside whitelist") }
-    return resolvedPath
-}
-
-/// List immediate children of a whitelisted directory with the metadata the
-/// Python client exposes. Names are sorted before metadata is collected so the
-/// reply order is stable.
-func fileList(_ req: [String: Any]) throws -> [String: Any] {
-    guard let requestedPath = req["path"] as? String else {
-        throw OpError.bad("file_list needs string path")
-    }
-    let path = try resolvedWhitelistedFilePath(requestedPath)
-    let fm = FileManager.default
-    var isDirectory = ObjCBool(false)
-    guard fm.fileExists(atPath: path, isDirectory: &isDirectory) else {
-        throw OpError.bad("not found")
-    }
-    guard isDirectory.boolValue else { throw OpError.bad("not a directory") }
-
-    let names: [String]
-    do {
-        names = try fm.contentsOfDirectory(atPath: path).sorted()
-    } catch {
-        throw OpError.bad("not found")
-    }
-    let entries = try names.map { name -> [String: Any] in
-        let attributes = try fm.attributesOfItem(
-            atPath: (path as NSString).appendingPathComponent(name)
-        )
-        guard let size = attributes[.size] as? NSNumber,
-              let modificationDate = attributes[.modificationDate] as? Date
-        else { throw OpError.bad("not found") }
-        return [
-            "name": name,
-            "size": size.int64Value,
-            "mtime": Int64(modificationDate.timeIntervalSince1970),
-            "is_dir": (attributes[.type] as? FileAttributeType) == .typeDirectory,
-        ]
-    }
-    return ["entries": entries]
-}
-
-/// Read a bounded regular file from a whitelisted location as base64.
-func fileRead(_ req: [String: Any]) throws -> [String: Any] {
-    guard let requestedPath = req["path"] as? String else {
-        throw OpError.bad("file_read needs string path")
-    }
-    let path = try resolvedWhitelistedFilePath(requestedPath)
-    let fm = FileManager.default
-    var isDirectory = ObjCBool(false)
-    guard fm.fileExists(atPath: path, isDirectory: &isDirectory) else {
-        throw OpError.bad("not found")
-    }
-    guard !isDirectory.boolValue,
-          let attributes = try? fm.attributesOfItem(atPath: path),
-          (attributes[.type] as? FileAttributeType) == .typeRegular
-    else { throw OpError.bad("not a regular file") }
-    guard let size = attributes[.size] as? NSNumber else { throw OpError.bad("not found") }
-    guard size.int64Value <= maxFileReadBytes else { throw OpError.bad("file too large") }
-
-    guard let content = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
-        throw OpError.bad("not found")
-    }
-    guard content.count <= maxFileReadBytes else { throw OpError.bad("file too large") }
-    return ["content_b64": content.base64EncodedString()]
 }
 
 /// Capture a screen region to a PNG file via the system screencapture tool.
@@ -2142,78 +2052,6 @@ func axAct(_ req: [String: Any]) throws -> [String: Any] {
     return result
 }
 
-// MARK: - Helper stop intent
-
-/// Environment variable the launchd job sets to this home's permissions-helper run directory.
-/// That directory holds the durable `helper-stopped` intent.
-private let helperRunDirPathEnvironment = "MEIVA_PERMISSIONS_HELPER_RUN_DIR"
-
-/// The durable stop intent of an acknowledged helper shutdown: a restarted helper exits
-/// instead of serving again until the job is unregistered.
-struct StopIntent {
-    static func path(_ runDir: String) -> String {
-        (runDir as NSString).appendingPathComponent("helper-stopped")
-    }
-
-    static func flushDirectory(_ runDir: String) throws {
-        let fd = open(runDir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        guard fd >= 0 else { throw OpError.bad("cannot open helper intent directory") }
-        defer { close(fd) }
-        guard fsync(fd) == 0 else { throw OpError.bad("cannot flush helper intent directory") }
-    }
-
-    static func exists(_ runDir: String) throws -> Bool {
-        var info = stat()
-        let result = lstat(path(runDir), &info)
-        if result != 0, errno == ENOENT { return false }
-        guard result == 0, (info.st_mode & S_IFMT) == S_IFREG,
-              info.st_uid == getuid(), (info.st_mode & 0o077) == 0,
-              try String(contentsOfFile: path(runDir), encoding: .utf8) == "stopped\n"
-        else { throw OpError.bad("helper stop intent is unreadable or invalid") }
-        return true
-    }
-
-    static func store(_ runDir: String) throws {
-        if try exists(runDir) {
-            try flushDirectory(runDir)
-            return
-        }
-        let target = path(runDir)
-        let fd = open(target, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw OpError.bad("cannot retain helper stop intent") }
-        defer { close(fd) }
-        let bytes = Array("stopped\n".utf8)
-        let count = bytes.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
-        guard count == bytes.count, fsync(fd) == 0 else {
-            throw OpError.bad("helper stop intent was not durably written")
-        }
-        try flushDirectory(runDir)
-    }
-}
-
-func helperRunDir() throws -> String {
-    guard let path = ProcessInfo.processInfo.environment[helperRunDirPathEnvironment],
-          (path as NSString).isAbsolutePath else {
-        throw OpError.bad("helper lacks its home-bound run dir path")
-    }
-    return path
-}
-
-func helperShouldExitBeforeStart() throws -> Bool {
-    try StopIntent.exists(helperRunDir())
-}
-
-func requestHelperShutdown(runDir: String) throws -> [String: Any] {
-    try withChildOwnership {
-        guard runDir == (try helperRunDir()) else { throw OpError.bad("helper shutdown home differs") }
-        pruneDeadChildrenLocked()
-        guard children.isEmpty else { throw OpError.bad("helper still owns execution children") }
-        try StopIntent.store(runDir)
-        helperStopping = true
-        return ["stopping": true, "pid": Int(getpid()), "run_dir": runDir]
-    }
-}
-
 // MARK: - Capture indicator
 
 /// How long one input keeps the badge; also the longest it outlives a helper that stops serving.
@@ -2533,13 +2371,11 @@ func dispatch(_ req: [String: Any]) -> [String: Any] {
         let result: Any
         switch method {
         case "ping":
-            result = ["pong": true, "pid": Int(getpid()), "helper_shutdown_v1": true,
+            result = ["pong": true, "pid": Int(getpid()),
                       "ax_tree_v1": true, "ax_act_v1": true, "ax_act_v2": true, "ax_target_v1": true, "native_input_v1": true, "corner_failsafe_v1": true, "capture_indicator_v1": true, "clipboard_v1": true, "mouse_hold_v1": true, "request_grants_v1": true,
                       "preflight_screen": CGPreflightScreenCaptureAccess(),
                       "ax_trusted": AXIsProcessTrusted()]
         case "request_grants": result = try requestGrants(req)
-        case "file_list": result = try fileList(req)
-        case "file_read": result = try fileRead(req)
         case "list_apps": result = listApps()
         case "list_windows": result = try listWindows(req)
         case "focus_app": result = try focusApp(req)
@@ -2569,11 +2405,6 @@ func dispatch(_ req: [String: Any]) -> [String: Any] {
         case "session_list": result = try sessionList(req)
         case "session_has": result = try sessionHas(req)
         case "signal": result = try signalSession(req)
-        case "helper_shutdown":
-            guard let runDir = req["run_dir"] as? String else {
-                throw OpError.bad("helper_shutdown needs its bound run_dir")
-            }
-            result = try requestHelperShutdown(runDir: runDir)
         default:
             return ["id": id as Any, "ok": false, "error": "unknown method: \(method)"]
         }
@@ -3086,12 +2917,6 @@ func registerPermissions() {
 /// uid; same-uid processes remain the documented residual threat surface.
 func serve() {
     let path = socketPath()
-    do {
-        if try helperShouldExitBeforeStart() { exit(0) }
-    } catch {
-        FileHandle.standardError.write(Data("helper stop intent is unknown: \(error)\n".utf8))
-        exit(1)
-    }
     reportResponsiblePID()
     // A second instance must never reach the `unlink` below: rebinding the path
     // orphans the live daemon's listening fd and silently breaks the desktop surface.
@@ -3150,7 +2975,7 @@ func serve() {
 
     // Accepting and connection IO run off the main thread so one slow command can never
     // starve another connection; the main thread only executes automation work, one item at a time.
-    let acceptor = Thread { acceptLoop(listenFD: fd, path: path) }
+    let acceptor = Thread { acceptLoop(listenFD: fd) }
     acceptor.name = "meiva.permissions-helper.accept"
     acceptor.start()
     automationQueue.runForever()
@@ -3193,7 +3018,7 @@ func dispatchRouted(_ req: [String: Any]) -> [String: Any] {
     return automationQueue.run { dispatch(req) }
 }
 
-func acceptLoop(listenFD fd: Int32, path: String) {
+func acceptLoop(listenFD fd: Int32) {
     while true {
         let conn = accept(fd, nil, nil)
         if conn < 0 {
@@ -3212,24 +3037,17 @@ func acceptLoop(listenFD fd: Int32, path: String) {
             close(conn)
             continue
         }
-        let handler = Thread { serveConnection(conn, listenFD: fd, path: path) }
+        let handler = Thread { serveConnection(conn) }
         handler.name = "meiva.permissions-helper.conn"
         handler.start()
     }
 }
 
-func serveConnection(_ conn: Int32, listenFD fd: Int32, path: String) {
+func serveConnection(_ conn: Int32) {
     while let line = readLine(conn) {
         let req = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
         if let req = req {
             writeJSONLine(conn, dispatchRouted(req))
-            if req["method"] as? String == "helper_shutdown",
-               withChildOwnership({ helperStopping }) {
-                close(conn)
-                close(fd)
-                unlink(path)
-                exit(0)
-            }
         } else {
             writeJSONLine(conn, ["id": NSNull(), "ok": false, "error": "JSON parse error"])
         }

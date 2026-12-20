@@ -323,7 +323,7 @@ def facts(env: BuildEnv) -> int:
         return 0
     print("helper=present")
     print(f"valid={'yes' if lifecycle.is_valid_app(app, run=env.run) else 'no'}")
-    loaded = helper_job_loaded(env.home, facts=env.facts, run=env.run, timers=env.timers)
+    loaded = helper_job_loaded(env.home, facts=env.facts, run=env.run)
     print(f"loaded={'yes' if loaded else 'no'}")
     print(f"stale={'no' if record is not None and recorded == expected else 'yes'}")
     root = "-"

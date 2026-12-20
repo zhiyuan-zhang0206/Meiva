@@ -73,47 +73,6 @@ def test_plain_text_inbound_is_string_message() -> None:
     assert "meiva_image_urls" not in msg.additional_kwargs
 
 
-def test_non_image_reference_degrades_to_a_note() -> None:
-    payload: dict[str, object] = {
-        "content_blocks": [
-            {"type": "image_url", "image_url": {"url": "/api/agents/7/uploads/notes.txt"}}
-        ]
-    }
-    msg = build_chat_inbound(
-        _inbound("[image]", payload),
-        envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(
-            skills=list, home=meiva_home(), read_field=lambda _domain, _field: True
-        ).expand,
-        picked_up_at=_PICKED_UP_AT,
-    )
-    blocks = _blocks(msg)
-    assert all(block["type"] == "text" for block in blocks)
-    assert any("unavailable" in str_field(block, "text") for block in blocks)
-    assert "meiva_image_urls" not in msg.additional_kwargs
-
-
-def test_a_historical_image_url_reference_degrades_to_a_note() -> None:
-    payload: dict[str, object] = {
-        "content_blocks": [
-            {"type": "text", "text": "see this"},
-            {"type": "image_url", "image_url": {"url": "/api/agents/7/uploads/shot.png"}},
-        ]
-    }
-    msg = build_chat_inbound(
-        _inbound("see this", payload),
-        envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(
-            skills=list, home=meiva_home(), read_field=lambda _domain, _field: True
-        ).expand,
-        picked_up_at=_PICKED_UP_AT,
-    )
-    text_block, note = _blocks(msg)
-    assert "see this" in str_field(text_block, "text")
-    assert note == {"type": "text", "text": "[image shot.png unavailable]"}
-    assert "meiva_image_urls" not in msg.additional_kwargs
-
-
 def test_a_delivered_image_is_inlined_from_its_workspace_copy(tmp_path: Path) -> None:
     raw = b"\x89PNG\r\n\x1a\n" + b"pixels"
     shot = tmp_path / "shot.png"
@@ -139,7 +98,8 @@ def test_a_delivered_image_is_inlined_from_its_workspace_copy(tmp_path: Path) ->
         ).expand,
         picked_up_at=_PICKED_UP_AT,
     )
-    text_block, image_block = _blocks(msg)
+    text_block, image_block, missing = _blocks(msg)
+    assert missing == {"type": "text", "text": "[image gone.png unavailable]"}
     assert "what is this?" in str_field(text_block, "text")
     image_url = image_block["image_url"]
     assert is_object_dict(image_url)

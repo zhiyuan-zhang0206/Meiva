@@ -1,7 +1,6 @@
 import sys as _sys
 from pathlib import Path as _Path
 from types import ModuleType as _ModuleType
-from types import SimpleNamespace
 from typing import Any
 
 from base.native_process.loaded_commit import LoadedCommit as _LoadedCommit
@@ -29,7 +28,6 @@ from base.log import guard_default_logging as _guard_default_logging
 from meiva.support.context import MeivaContext
 
 from .sdk_surface import process_context
-from .sdk_surface.discovery import agent_visible_names as agent_visible_names
 from .sdk_surface.help import ModelHelpProfile as _ModelHelpProfile
 from .sdk_surface.help import render as _render_help
 
@@ -201,8 +199,6 @@ def __getattr__(name: str) -> Any:
 # `meiva.sdk_surface.wraps` is a public name (agent visibility is the `__all_for_meiva__` whitelist
 # below, not the underscore) reached across the `meiva` package boundary by the agent kernel
 # (`meiva_harness/agent/state.py`, `meiva_harness/agent/process_boot.py`).
-# `wraps`' curated plugin-author surface is assembled as `meiva.extend` further
-# down.
 # ruff: noqa: E402 — submodule imports must come after DB/REDIS slot injection
 from . import agents as agents
 from . import boot as boot
@@ -217,29 +213,15 @@ from . import ui as ui
 from . import web as web
 from .files import cwd as cwd
 from .sdk_surface import attachment_transport as attachment_transport
-from .sdk_surface import wraps as _wraps
 from .understand import understand as understand
-
-# ── meiva.extend — the plugin extension surface ──────────────────────────────
-# Curated view of `meiva.sdk_surface.wraps` for plugin authors: the wrap-stack
-# introspection (a plugin *declares* a wrap in `contribute()`; the SDK install applies
-# it). Deliberately NOT added to `__all_for_meiva__` — this is a plugin-author API,
-# so it stays out of the `help(meiva)` view the agent sees.
-extend = SimpleNamespace(
-    stack=_wraps.stack,
-    wrappers=_wraps.wrappers,
-)
-extend._qualname = "meiva.extend"  # type: ignore[attr-defined]  # agent-facing name for help() resolution
 
 # Agent-visible top-level surface — the namespaces + `help` the agent sees in
 # `help(meiva)`. This is NOT Python's `__all__` (this package declares none —
 # nothing does `from meiva import *`, and the module's re-exports use redundant-
-# alias imports which the type checker already honors). `const` / `extend` / the
+# alias imports which the type checker already honors). `const` and the
 # exception classes are deliberately absent: they are plugin-author / framework API,
 # importable but out of the agent's view. The SDK install (`meiva.sdk_surface.install`)
-# appends plugin namespaces to this list and the env's MEIVA_SDK_DISABLE entries
-# (applied first, inside install()) remove from it, so it must be defined before
-# the SDK install runs.
+# uses this list for metering after applying MEIVA_SDK_DISABLE entries.
 __all_for_meiva__ = [
     "agents",
     "cwd",

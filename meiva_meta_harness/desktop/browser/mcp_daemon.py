@@ -28,7 +28,7 @@ from base.paths import chrome_mcp_socket, ensure_mcp_socket_parent
 from base.paths.home import user_home
 from base.telemetry.process_logging import init_gateway_process
 from meiva_meta_harness.cluster.machine import MachineFacts, MachineNameMissing
-from meiva_meta_harness.desktop.browser import page_lifecycle, session_restore
+from meiva_meta_harness.desktop.browser import page_lifecycle
 from meiva_meta_harness.desktop.browser.mcp_upstream import (
     DeathReason,
     StoppingError,
@@ -450,7 +450,6 @@ async def _open_daemon_socket(
 
 async def _shutdown_daemon(
     *,
-    reapply_task: asyncio.Task[None] | None,
     tab_groups: AgentTabGroups,
     current_stack: AsyncExitStack | None,
     server: asyncio.Server,
@@ -458,8 +457,6 @@ async def _shutdown_daemon(
     sock: Path,
 ) -> None:
     logger.info("[browser-mcp] shutting down")
-    if reapply_task is not None:
-        reapply_task.cancel()
     tab_groups.cancel_pending()
     # meiva:note
     # Two bounded steps, so the daemon may keep closing for up to
@@ -482,7 +479,6 @@ async def _serve_daemon_loop(
     clock: Clock,
     default_ttl_seconds: float,
     open_upstream: Callable[[], Awaitable[tuple[ClientSession, AsyncExitStack | None]]],
-    reapply_session: bool,
     socket_path: Path | None = None,
 ) -> None:
     daemon_ref: list[ChromeMcpDaemon | None] = [None]
@@ -503,7 +499,6 @@ async def _serve_daemon_loop(
             extension_dir=staged_extension_dir(home),
         )
         tab_groups = AgentTabGroups(browser_cdp_port, tasks, worker=extension_worker)
-        reapply_task: asyncio.Task[None] | None = None
         current_stack: AsyncExitStack | None = None
         try:
             try:
@@ -511,19 +506,6 @@ async def _serve_daemon_loop(
             except StoppingError:
                 report_daemon_exit(DeathReason.STOPPED)
                 return
-            if reapply_session:
-                # meiva:note
-                # Restore saved pins and tab groups in the background once Chrome answers.
-                # meiva:link meiva_meta_harness/desktop/browser/docs/browser-session-restore.md
-                reapply_task = tasks.create_task(
-                    contained(
-                        session_restore.reapply(
-                            home,
-                            session_restore.CdpChrome(browser_cdp_port, worker=extension_worker),
-                        ),
-                        "browser session restore",
-                    )
-                )
             guard = UpstreamGuard(session, clock.timers)
             daemon = ChromeMcpDaemon(session, pages, tab_groups, guard)
             daemon.capture_port = browser_cdp_port
@@ -540,7 +522,6 @@ async def _serve_daemon_loop(
                 raise RuntimeError("browser-mcp upstream died; explicit service restart required")
         finally:
             await _shutdown_daemon(
-                reapply_task=reapply_task,
                 tab_groups=tab_groups,
                 current_stack=current_stack,
                 server=server,
@@ -572,7 +553,6 @@ async def serve_with_upstream(
         clock=clock,
         default_ttl_seconds=default_ttl_seconds,
         open_upstream=existing_upstream,
-        reapply_session=False,
     )
 
 
@@ -601,7 +581,6 @@ async def run(
                 connect_timeout_reader=connect_timeout_reader,
                 explicit_pages=True,
             ),
-            reapply_session=True,
             socket_path=socket_path,
         )
 

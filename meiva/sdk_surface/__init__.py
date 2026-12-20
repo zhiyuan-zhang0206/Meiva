@@ -9,21 +9,19 @@ Each module holds one cohesive slice of the entry-point machinery:
   walkers behind `agent_visible_names` (the single source of truth shared by
   help rendering, SDK-expand discovery, doc linting, and metering);
 - `help` — the `meiva.help()` renderer (stub-format docs for SDK targets);
-- `installation` — the frozen `Installation` value (wrap layers, skill
+- `installation` — the frozen `Installation` value (project-context reader, skill
   providers, metering ledger, applied-disable set, faces flag), the single slot
   on the `meiva` module that holds it, and `installed()`, the read every other SDK
   piece shares;
 - `install` — the one writer of the `meiva` module: installs a registry's SDK
-  surface (namespaces, members, expansions, wraps, skill sources, flags, config)
+  surface (namespaces, members, project context, skill sources, flags, config)
   and undoes it, producing one `Installation` — a change builds a new value and
   swaps the holder;
 - `process_context` — the process-local SDK entry: the context and exec-turn state slots behind
   `meiva.context` / `meiva.state` / `meiva.state_update`, the shared-host posture and the loaded code
   image (`meiva/boot.py` builds the contexts and clients and loads plugins above it);
-- `wraps` — the wrap layer primitive `install` applies
-  (`meiva/__init__.py` builds the curated `meiva.extend` surface from it);
 - `extensions` — `load_extensions`: installs the SDK surface the built-in features declare
-  (`SdkSurface`: wraps and skill roots) through `install`;
+  (`SdkSurface`: project-context reader and skill roots) through `install`;
 - `skill_sources` — feature-contributed skill-root providers, carried by the
   installation and kept off the `meiva.skills` namespace so the installer can write
   them even when `MEIVA_SDK_DISABLE` stubs that namespace out; `scoped` holds one

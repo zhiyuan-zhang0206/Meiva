@@ -423,10 +423,7 @@ PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] =
         _process_lifecycle.ProcessKind.PERMISSIONS_HELPER: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNIT,
-            launch_facts=(
-                LaunchFact("MEIVA_PERMISSIONS_HELPER_SOCKET", _PATH_FACT),
-                LaunchFact("MEIVA_PERMISSIONS_HELPER_RUN_DIR", _PATH_FACT),
-            ),
+            launch_facts=(LaunchFact("MEIVA_PERMISSIONS_HELPER_SOCKET", _PATH_FACT),),
             host_home_env=HOST_HOME_ENV,
             meiva_home_env=MEIVA_HOME_ENV,
         ),

@@ -28,7 +28,6 @@ def test_defaults_derive_from_home(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     assert launch.endpoint.pidfile == home / "run" / "memory_indexer.pid"
     assert launch.memory_dir.name == "memory"
-    assert launch.inputs.backend_name == "numpy"
     assert launch.inputs.embedding_name == "gemini"
 
 

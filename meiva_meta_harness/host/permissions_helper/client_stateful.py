@@ -20,11 +20,8 @@ from .wire import (
     ClipboardReadResult,
     ClipboardWriteResult,
     DragResult,
-    FileListResult,
-    FileReadResult,
     FocusAppResult,
     FrontmostApp,
-    HelperShutdownResult,
     IndicatorStopResult,
     KeyResult,
     MouseDownResult,
@@ -63,12 +60,6 @@ class StatefulCalls:
     def call(
         self, method: Literal["screencapture_region"], **args: object
     ) -> ScreencaptureResult: ...
-
-    @overload
-    def call(self, method: Literal["file_list"], **args: object) -> FileListResult: ...
-
-    @overload
-    def call(self, method: Literal["file_read"], **args: object) -> FileReadResult: ...
 
     @overload
     def call(self, method: Literal["click"], **args: object) -> ClickResult: ...
@@ -134,9 +125,6 @@ class StatefulCalls:
 
     @overload
     def call(self, method: Literal["signal"], **args: object) -> SignalResult: ...
-
-    @overload
-    def call(self, method: Literal["helper_shutdown"], **args: object) -> HelperShutdownResult: ...
 
     @overload
     def call(self, method: Literal["screen_size"], **args: object) -> ScreenSize: ...

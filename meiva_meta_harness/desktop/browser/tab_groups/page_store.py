@@ -79,8 +79,7 @@ class RecordStore(Protocol):
 
 
 # meiva:note
-# The page ledger file of a home (`<home>/run/browser-pages.json`), beside the
-# browser session ledger (`browser-session.json`, kept by `session_restore`):
+# The page ledger file of a home (`<home>/run/browser-pages.json`):
 # runtime state that survives a daemon restart and is read by no other process.
 def page_ledger_path(home: Path) -> Path:
     return run_dir(home) / "browser-pages.json"

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal, TypeGuard
+from typing import TypeGuard
 
 from base.host.env.process_lifecycle import ProcessKind, unit_lifecycle
 from base.host.env.processes import ProcessHomes, process_environment
@@ -20,11 +20,9 @@ __all__ = [
     "HELPER_PING_ATTEMPTS",
     "HELPER_PING_SETTLE_S",
     "Activation",
-    "PingVerdict",
     "activation_plan",
     "helper_plist",
     "is_foreign_label_job",
-    "ping_verdict",
     "socket_path_too_long",
 ]
 
@@ -51,14 +49,7 @@ class Activation:
 # meiva:note
 # A loaded helper is only observed: replacing it needs an external stop and exact-home
 # unregister first, so a descendant cannot unload its parent. An unloaded one is bootstrapped.
-def activation_plan(
-    *, loaded: bool, stop_intent: bool, plist_changed: bool, rebuilt: bool
-) -> Activation:
-    if loaded and stop_intent:
-        return Activation(
-            refusal="helper retirement is incomplete; finish meiva stop externally before starting",
-            bootstrap=False,
-        )
+def activation_plan(*, loaded: bool, plist_changed: bool, rebuilt: bool) -> Activation:
     if loaded and (plist_changed or rebuilt):
         return Activation(
             refusal=(
@@ -70,30 +61,15 @@ def activation_plan(
     return Activation(refusal=None, bootstrap=not loaded)
 
 
-PingVerdict = Literal["answered", "no_answer", "needs_upgrade"]
-
-
-# meiva:note
-# What one ping answer means. `None` is no answer (the call failed). A helper that answers but
-# lacks the durable shutdown protocol cannot be retired safely and needs a new artifact.
-def ping_verdict(reply: Mapping[str, object] | None) -> PingVerdict:
-    if reply is None or reply.get("pong") is not True:
-        return "no_answer"
-    if reply.get("helper_shutdown_v1") is not True:
-        return "needs_upgrade"
-    return "answered"
-
-
 # meiva:note
 # The LaunchAgent plist of this home's helper job: lifecycle keys and the closed environment come
-# from the process owner; the launch facts name the socket and run directory.
+# from the process owner; the launch facts name the socket.
 def helper_plist(
     *,
     label: str,
     executable: str,
     log: str,
     socket: str,
-    run_dir: str,
     homes: ProcessHomes,
 ) -> dict[str, object]:
     environment = process_environment(
@@ -102,7 +78,6 @@ def helper_plist(
         homes=homes,
         launch_facts={
             "MEIVA_PERMISSIONS_HELPER_SOCKET": socket,
-            "MEIVA_PERMISSIONS_HELPER_RUN_DIR": run_dir,
         },
     )
     return {
