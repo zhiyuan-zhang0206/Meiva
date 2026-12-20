@@ -1,40 +1,45 @@
-"""Startup record-tail projection for the per-Agent delivery loop."""
+"""Project durable provider evidence at startup and while a session is active."""
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import datetime
+from sqlite3 import Connection
 from uuid import UUID
 
+from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.inbox.sqlite_store import read_inbound_fact
+from base.agents.messages.envelope import sender_class
+from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND
 from base.clock import Clock
+from base.host.boundary.untyped import object_of
 from base.lm.pricing import PriceBook
 from services.agent_runner.agent_host.invocation.host_local import (
-    HarnessOutcomeStatus,
-    HarnessTurnOutcome,
     HostLocalWrites,
     client_owned_home,
+    inbound_source,
     require_managed,
 )
-from services.agent_runner.agent_host.invocation.host_turn_types import (
+from services.agent_runner.agent_host.invocation.projected_turn import (
     ProjectedTurnStatus,
     ProjectionGap,
     TurnObservation,
+    projection_gap,
 )
-from services.agent_runner.agent_host.invocation.settlement.delivery_evidence import (
-    build_projection_plans,
-    with_times,
-)
+from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
 from services.agent_runner.agent_host.invocation.settlement.delivery_projection import (
     RecordProfile,
+    TurnEvidencePlan,
+    plan_turn_evidence,
+    resolve_members,
     write_projection,
 )
-from services.agent_runner.agent_host.invocation.settlement.delivery_store import (
-    read_delivery_batches,
-)
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
-    read_inbox_operation_ids,
     read_projected_turn,
+    read_projected_turn_inputs,
+    record_input_keys,
     record_projection_gap,
 )
 
@@ -47,6 +52,20 @@ type StartupObservations = Callable[
 ]
 
 
+@dataclass(frozen=True, slots=True)
+class ProjectedCommit:
+    observation: TurnObservation
+    inbox_ids: tuple[int, ...]
+    usage_rows: tuple[HostUsageRow, ...]
+    invalid_visibility: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ObservationCommit:
+    turns: tuple[ProjectedCommit, ...] = ()
+    gaps: tuple[ProjectionGap, ...] = ()
+
+
 async def recover_startup(
     writes: HostLocalWrites,
     clock: Clock,
@@ -54,34 +73,139 @@ async def recover_startup(
     prices: PriceBook | None,
     startup_observations: StartupObservations,
     agent: UUID,
-) -> None:
-    """Project closed record turns at startup, then let the loop redeliver the rest."""
+) -> ObservationCommit:
+    """Project the existing durable record before offering unconsumed input."""
     keys = await asyncio.to_thread(startup_keys, writes, agent)
     if keys is None:
-        return
+        return ObservationCommit()
     observations, gaps = await asyncio.to_thread(startup_observations, agent, keys)
-    if observations or gaps:
-        await asyncio.to_thread(
-            record_startup,
-            writes,
-            clock,
-            profile_for,
-            prices,
-            agent,
-            observations,
-            gaps,
-        )
+    committed = await asyncio.to_thread(
+        record_observations, writes, clock, profile_for, prices, agent, observations, gaps
+    )
     writes.waker.wake(agent)
+    return committed
 
 
 def startup_keys(writes: HostLocalWrites, agent: UUID) -> tuple[str, ...] | None:
     with writes.local_turn_transaction(agent, write=False) as (conn, authority):
         if not authority.writable or client_owned_home(conn):
             return None
-        return tuple(dict.fromkeys((*read_inbox_operation_ids(conn), *read_delivery_batches(conn))))
+        return record_input_keys(conn)
 
 
-def record_startup(
+def _prior_usage_inbox(conn: Connection) -> int:
+    match object_of(
+        conn.execute("SELECT COALESCE(MAX(inbox_id), 0) FROM host_projected_turn_inputs").fetchone
+    ):
+        case (int() as inbox_id,):
+            return inbox_id
+        case _:
+            raise ValueError("Malformed projected usage attribution")
+
+
+def _evidence_plan(
+    conn: Connection,
+    profile: RecordProfile,
+    observation: TurnObservation,
+    inbox_ids: tuple[int, ...],
+    now: datetime,
+    prices: PriceBook | None,
+) -> TurnEvidencePlan:
+    if observation.status is not ProjectedTurnStatus.COMPLETED:
+        return TurnEvidencePlan(work_steps=(), has_reply=False, reply_mode="prefix", usage_rows=())
+    if profile.harness == "meiva":
+        reply, usage = meiva_evidence(profile, observation, inbox_ids, now, prices)
+        return TurnEvidencePlan((), reply is not None, "naive", usage, reply)
+    return plan_turn_evidence(
+        conn,
+        profile,
+        observation,
+        primary_inbox_id=inbox_ids[0] if inbox_ids else _prior_usage_inbox(conn),
+        now=now,
+        prices=prices,
+    )
+
+
+def _observation_gap(observation: TurnObservation, detail: str, now: datetime) -> ProjectionGap:
+    return projection_gap(
+        observation.result.harness,
+        observation.result.session_id,
+        f"record:{observation.turn_key}",
+        detail,
+        now,
+    )
+
+
+def _already_projected(
+    conn: Connection, observation: TurnObservation, inbox_ids: tuple[int, ...]
+) -> bool:
+    previous = read_projected_turn(conn, observation.turn_key)
+    if previous is None or previous.status is ProjectedTurnStatus.INTERRUPTED:
+        return False
+    if observation.status is not ProjectedTurnStatus.INTERRUPTED and (
+        previous.status != observation.status
+        or previous.result != observation.result
+        or (previous.origin != observation.origin and observation.result.harness != "codex")
+        or read_projected_turn_inputs(conn, previous.turn_key) != inbox_ids
+    ):
+        raise ValueError("Closed record contradicts its canonical turn projection")
+    return True
+
+
+def _stage_reply_correction(
+    conn: Connection, writes: HostLocalWrites, agent: UUID, inbox_id: int
+) -> None:
+    inbound = read_inbound_fact(conn, agent, inbox_id)
+    if inbound is None or sender_class(inbound_source(inbound)) != "user":
+        return
+    _ = writes.stage_inbound(
+        conn,
+        InboundRequest(
+            agent=agent,
+            principal=OriginPrincipal("system"),
+            operation_key=OperationKey(f"reply-visibility:{inbound.receipt.inbox_operation_id}"),
+            kind="chat",
+            content=REPLY_VISIBILITY_RESEND,
+        ),
+        target=agent,
+    )
+
+
+def _commit_projection(
+    writes: HostLocalWrites,
+    agent: UUID,
+    observation: TurnObservation,
+    profile: RecordProfile,
+    now: datetime,
+    prices: PriceBook | None,
+) -> ProjectedCommit | None:
+    with writes.local_turn_transaction(agent, write=False) as (conn, _):
+        members = resolve_members(conn, observation)
+        if _already_projected(conn, observation, members):
+            return None
+        plan = _evidence_plan(conn, profile, observation, members, now, prices)
+    if plan.evidence_error is not None:
+        raise ValueError(plan.evidence_error)
+    with writes.local_turn_transaction(agent, write=True) as (conn, authority):
+        if not authority.writable or _already_projected(conn, observation, members):
+            return None
+        require_managed(conn)
+        _ = write_projection(
+            conn,
+            observation,
+            profile=profile,
+            now=now,
+            work_steps=plan.work_steps,
+            has_reply=plan.has_reply,
+            reply_mode=plan.reply_mode,
+            usage_rows=plan.usage_rows,
+        )
+        if plan.invalid_visibility and members:
+            _stage_reply_correction(conn, writes, agent, members[-1])
+    return ProjectedCommit(observation, members, plan.usage_rows, plan.invalid_visibility)
+
+
+def record_observations(
     writes: HostLocalWrites,
     clock: Clock,
     profile_for: ProfileFor,
@@ -89,64 +213,26 @@ def record_startup(
     agent: UUID,
     observations: Sequence[TurnObservation],
     gaps: Sequence[ProjectionGap],
-) -> None:
-    now: datetime = clock.now()
-
-    def required_profile(agent_id: UUID, harness: str) -> RecordProfile:
-        found = profile_for(agent_id, harness)
-        if found is None:
-            raise ValueError(f"No delivery record profile for harness {harness!r}")
-        return found
-
-    with writes.local_turn_transaction(agent, write=False) as (conn, _):
-        pending = tuple(
-            observation
-            for observation in observations
-            if (existing := read_projected_turn(conn, observation.turn_key)) is None
-            or existing.status is ProjectedTurnStatus.INTERRUPTED
-        )
-        if pending:
-            outcome = HarnessTurnOutcome(
-                HarnessOutcomeStatus.COMPLETED,
-                pending[0].result.harness,
-            )
-            plans, plan_gaps = build_projection_plans(
-                conn,
-                agent,
-                pending,
-                outcome=outcome,
-                profile_for=required_profile,
-                meiva_evidence=meiva_evidence,
-                now=now,
-                prices=prices,
-            )
+) -> ObservationCommit:
+    """Commit newly observed turn spans in record order, with a shared path for live and replay."""
+    now = clock.now()
+    committed: list[ProjectedCommit] = []
+    all_gaps = list(gaps)
+    for observed in observations:
+        profile = profile_for(agent, observed.result.harness)
+        if profile is None:
+            raise ValueError(f"No delivery record profile for harness {observed.result.harness!r}")
+        try:
+            projected = _commit_projection(writes, agent, observed, profile, now, prices)
+        except (OSError, RuntimeError, ValueError) as error:
+            all_gaps.append(_observation_gap(observed, str(error), now))
         else:
-            plans, plan_gaps = [], []
-    all_gaps = (*gaps, *plan_gaps)
-    with writes.local_turn_transaction(agent, write=True) as (conn, authority):
-        if not authority.writable:
-            return
-        require_managed(conn)
-        for (
-            observation,
-            profile,
-            work,
-            has_reply,
-            reply_mode,
-            usage,
-            _invalid_visibility,
-            _last_inbox_id,
-        ) in plans:
-            enriched = with_times(observation, now, now)
-            _ = write_projection(
-                conn,
-                enriched,
-                profile=profile,  # pyright: ignore[reportArgumentType]
-                now=now,
-                work_steps=work,  # pyright: ignore[reportArgumentType]
-                has_reply=has_reply,
-                reply_mode=reply_mode,  # pyright: ignore[reportArgumentType]
-                usage_rows=usage,  # pyright: ignore[reportArgumentType]
-            )
-        for gap in all_gaps:
-            record_projection_gap(conn, gap)
+            if projected is not None:
+                committed.append(projected)
+    if all_gaps:
+        with writes.local_turn_transaction(agent, write=True) as (conn, authority):
+            if authority.writable:
+                require_managed(conn)
+                for gap in all_gaps:
+                    record_projection_gap(conn, gap)
+    return ObservationCommit(tuple(committed), tuple(all_gaps))

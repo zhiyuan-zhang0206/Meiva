@@ -37,6 +37,7 @@ from base.api_contracts.web.receipts import (
     AttachedSendReceipt,
     CancelTurnReceipt,
     ChatViewReceipt,
+    CompactQueuedReceipt,
     SendReceipt,
 )
 from base.api_contracts.web.schedules import (
@@ -119,8 +120,7 @@ def _receipt_examples(attachment: AttachmentInfo) -> dict[str, Example]:
     )
     cancel = CancelTurnReceipt(
         agent=_AGENT,
-        inbox_id_decimal="1",
-        status="running",
+        turn_id="turn-1",
         cancel_requested=True,
     )
     view = ChatViewReceipt(
@@ -132,7 +132,12 @@ def _receipt_examples(attachment: AttachmentInfo) -> dict[str, Example]:
     return {
         "send_receipt": (sent, "inserted", "true"),
         "attached_send_receipt": (attached, "attachment_payload", {}),
-        "cancel_turn_receipt": (cancel, "status", "unknown"),
+        "cancel_turn_receipt": (cancel, "turn_id", ""),
+        "compact_queued_receipt": (
+            CompactQueuedReceipt(kind="compact_queued", agent=_AGENT, operation_key="op-3"),
+            "kind",
+            "completed",
+        ),
         "chat_view_receipt": (view, "chat_view", {}),
     }
 

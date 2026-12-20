@@ -48,6 +48,7 @@ class _Block:
 class ProviderReplyDrafts:
     def __init__(self, harness: Harness, publish: VisibleDraft | None) -> None:
         self._required_evidence = {
+            Harness.MEIVA: None,
             Harness.CLAUDE_CODE: None,
             Harness.CODEX: "codex_final_answer",
             Harness.ANTIGRAVITY: "agy_foreground_record",

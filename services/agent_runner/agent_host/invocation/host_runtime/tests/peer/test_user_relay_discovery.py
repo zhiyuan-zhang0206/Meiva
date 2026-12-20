@@ -27,6 +27,9 @@ from services.agent_runner.agent_host.invocation.external.host_projection_reads 
     ProjectionReader,
 )
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    RecordedTurns,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.steps import HostSteps
 from services.agent_runner.agent_host.invocation.host_runtime.peer.user_activity import (
     UserActivity,
@@ -45,9 +48,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.user_wire imp
 from services.agent_runner.agent_host.invocation.host_runtime.routes import (
     LocalRoutes,
     local_user_routes,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.tests.host_fixture import (
-    InertUserDelivery,
 )
 from services.agent_runner.browser_http.app import create_browser_app
 from services.agent_runner.browser_http.server import local_route_caller
@@ -83,7 +83,7 @@ def _node(home: Path, name: str) -> HostLocalWrites:
 def _routes(writes: HostLocalWrites, harnesses: dict[UUID, Harness]) -> LocalRoutes:
     return LocalRoutes(
         writes,
-        InertUserDelivery(),
+        RecordedTurns(),
         harnesses,
         OriginPrincipal(f"user:{writes.node.cluster_id}"),
         projection=ProjectionReader(writes, now=lambda: _NOW),
@@ -107,7 +107,7 @@ def _relay(
         {},
         {},
         lambda _: 0,
-        running_inbox=lambda _agent: None,
+        running_turn_id=lambda _agent: None,
     )
     return UserRelay(
         writes,

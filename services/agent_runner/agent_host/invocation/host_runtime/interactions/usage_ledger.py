@@ -4,9 +4,7 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from sqlite3 import Connection
-from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 from langchain_core.messages import AIMessage, BaseMessage
@@ -16,9 +14,8 @@ from base.api_contracts.web.statistics import (
     AgentInspectStatistics,
     StatsWindowHours,
 )
-from base.db.sqlite.write import read_transaction
 from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.untyped import object_of, object_sequence
+from base.host.boundary.untyped import object_of
 from base.lm.content import message_addl_kwargs
 from base.lm.pricing import PriceBook, tally_tokens
 from base.lm.pricing.archive import load_archive
@@ -28,36 +25,18 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
     HostScopeCheck,
 )
-from services.agent_runner.agent_host.invocation.host_turn_facts import read_turn_timings
-from services.agent_runner.agent_host.invocation.host_turn_store import has_turn_schema
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnFailure,
-    HostTurnRecord,
-    HostTurnResult,
-    HostTurnStatus,
-)
 from services.agent_runner.agent_host.invocation.provider.usage_record import (
     HostUsageRow,
-    extract_provider_turn_usage,
     price_usage_row,
 )
 from services.agent_runner.agent_host.invocation.settlement.usage_rows import (
-    ensure_ledger_schema,
     iso_utc,
-    upsert_usage_rows,
 )
-from services.meiva_harness.record import HARNESS_DB_FILENAME, read_harness_turn_messages
 
 from ..host_db import parse_utc_iso
 
 _log = logging.getLogger(__name__)
-_BACKFILL_BATCH_LIMIT = 256
 
-_INDEXED_SCHEMA = """
-CREATE TABLE IF NOT EXISTS host_llm_usage_indexed_turns (
-    inbox_id INTEGER PRIMARY KEY
-) STRICT
-"""
 _ROLLUP_SELECT = """
 SELECT
     COALESCE(SUM(calls), 0),
@@ -83,86 +62,6 @@ def _table_exists(conn: Connection, name: str) -> bool:
     )
 
 
-def ensure_usage_schema(conn: Connection) -> None:
-    ensure_ledger_schema(conn)
-    _ = conn.execute(_INDEXED_SCHEMA)
-
-
-def mark_turns_indexed(conn: Connection, inbox_ids: Sequence[int]) -> None:
-    if not inbox_ids:
-        return
-    ensure_usage_schema(conn)
-    _ = conn.executemany(
-        "INSERT INTO host_llm_usage_indexed_turns (inbox_id) VALUES (?) "
-        "ON CONFLICT (inbox_id) DO NOTHING",
-        [(inbox_id,) for inbox_id in inbox_ids],
-    )
-
-
-def unindexed_settled_turns(
-    conn: Connection, *, limit: int = _BACKFILL_BATCH_LIMIT
-) -> tuple[tuple[HostTurnRecord, str | None], ...]:
-    if not has_turn_schema(conn):
-        return ()
-    has_indexed = _table_exists(conn, "host_llm_usage_indexed_turns")
-    where = (
-        "WHERE status IN ('completed', 'failed') "
-        "AND inbox_id NOT IN (SELECT inbox_id FROM host_llm_usage_indexed_turns)"
-        if has_indexed
-        else "WHERE status IN ('completed', 'failed')"
-    )
-    raw_rows = object_sequence(
-        conn.execute(
-            f"""
-            SELECT inbox_id, inbox_operation_id, receipt_digest, status,
-                   result_json, publication_id, failure_reason
-            FROM host_turns
-            {where}
-            ORDER BY inbox_id ASC
-            LIMIT ?
-            """,  # noqa: S608
-            (limit,),
-        ).fetchall()
-    )
-    records = [_decode_turn(row) for row in raw_rows]
-    if not records:
-        return ()
-    timings = read_turn_timings(conn, [record.inbox_id for record in records])
-    out: list[tuple[HostTurnRecord, str | None]] = []
-    for record in records:
-        timing = timings.get(record.inbox_id)
-        ts = (timing[1] or timing[0]) if timing is not None else None
-        out.append((record, ts))
-    return tuple(out)
-
-
-def _decode_turn(row: object) -> HostTurnRecord:
-    match row:
-        case (
-            int() as inbox_id,
-            str() as operation_id,
-            str() as digest,
-            str() as raw_status,
-            (str() | None) as result_json,
-            (int() | None) as publication_id,
-            (str() | None) as raw_failure,
-        ):
-            result = (
-                None if result_json is None else HostTurnResult.model_validate_json(result_json)
-            )
-            return HostTurnRecord(
-                inbox_id,
-                operation_id,
-                digest,
-                HostTurnStatus(raw_status),
-                result,
-                publication_id,
-                None if raw_failure is None else HostTurnFailure(raw_failure),
-            )
-        case _:
-            raise ValueError("malformed host turn journal row")
-
-
 def earliest_activity_time(conn: Connection) -> datetime | None:
     candidates: list[datetime] = []
     if _table_exists(conn, "host_llm_usage_ledger"):
@@ -173,8 +72,8 @@ def earliest_activity_time(conn: Connection) -> datetime | None:
                 candidates.append(parsed)
             case _:
                 pass
-    if _table_exists(conn, "host_turn_timing"):
-        match object_of(conn.execute("SELECT MIN(started_at) FROM host_turn_timing").fetchone):
+    if _table_exists(conn, "host_projected_turns"):
+        match object_of(conn.execute("SELECT MIN(started_at) FROM host_projected_turns").fetchone):
             case (str() as raw,) if (parsed := parse_utc_iso(raw)) is not None:
                 candidates.append(parsed)
             case _:
@@ -285,34 +184,24 @@ def _empty_cost() -> AgentCost:
     )
 
 
-def extract_meiva_harness_turn_usage(
-    conn: Connection,
-    turn: HostTurnRecord,
+def extract_meiva_harness_messages_usage(
+    messages: Sequence[BaseMessage],
     *,
+    session_id: str,
+    inbox_id: int,
     prices: PriceBook,
     fallback_model: str | None,
     fallback_time: datetime,
 ) -> tuple[HostUsageRow, ...]:
-    result = turn.result
-    if result is None or result.harness != "meiva":
-        return ()
-    messages = read_harness_turn_messages(
-        conn,
-        session_id=result.session_id,
-        provider_turn_id=result.provider_turn_id,
-        evidence_ref=result.evidence_ref,
-    )
-    if not messages:
-        return ()
-    turn_messages = _slice_meiva_harness_turn_messages(messages, turn.inbox_id)
+    turn_messages = _slice_meiva_harness_turn_messages(messages, inbox_id)
     rows: list[HostUsageRow] = []
     for seq, msg in enumerate(turn_messages):
         if not isinstance(msg, AIMessage):
             continue
         row = _meiva_harness_ai_usage_row(
             msg,
-            session_id=result.session_id,
-            inbox_id=turn.inbox_id,
+            session_id=session_id,
+            inbox_id=inbox_id,
             seq=seq,
             fallback_model=fallback_model,
             fallback_time=fallback_time,
@@ -521,23 +410,8 @@ def default_price_book() -> PriceBook:
 class HostUsageLedgerService:
     writes: HostLocalWrites
     now: Callable[[], datetime]
-    resolve_harness: Callable[[UUID, str], tuple[Path, Path, str | None] | None]
     lookup_alias: Callable[[UUID], int | None] | None = None
     prices: PriceBook = field(default_factory=default_price_book)
-    on_rows_indexed: Callable[[UUID, Sequence[HostUsageRow]], None] | None = None
-
-    def record_turn(self, agent: UUID, record: HostTurnRecord) -> None:
-        if record.status not in (HostTurnStatus.COMPLETED, HostTurnStatus.FAILED):
-            return
-        try:
-            self._index_turns(agent, ((record, None),))
-        except Exception:
-            _log.warning(
-                "Failed to record LLM usage for agent %s turn %s",
-                agent,
-                record.inbox_id,
-                exc_info=True,
-            )
 
     def query_activity(
         self,
@@ -546,7 +420,6 @@ class HostUsageLedgerService:
         hours: int | None,
         authorize: HostScopeCheck | None = None,
     ) -> AgentInspectStatistics:
-        _ = self._lazy_backfill(agent, authorize=authorize)
         now = self.now()
         with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
             conn,
@@ -561,135 +434,6 @@ class HostUsageLedgerService:
             applied_window_hours=applied,
             cost=cost,
         )
-
-    def backfill_agent(self, agent: UUID, *, max_batches: int = 16) -> None:
-        for _ in range(max_batches):
-            if not self._lazy_backfill(agent, authorize=None, notify_host=False):
-                return
-
-    def _lazy_backfill(
-        self, agent: UUID, *, authorize: HostScopeCheck | None, notify_host: bool = True
-    ) -> bool:
-        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-            conn,
-            state,
-        ):
-            if not state.writable:
-                return False
-            pending = unindexed_settled_turns(conn, limit=_BACKFILL_BATCH_LIMIT)
-        if not pending:
-            return False
-        self._index_turns(agent, pending, authorize=authorize, notify_host=notify_host)
-        return True
-
-    def _extract_provider_rows(
-        self, agent: UUID, result: HostTurnResult, inbox_id: int, fallback_time: datetime
-    ) -> tuple[HostUsageRow, ...]:
-        resolved = self.resolve_harness(agent, result.harness)
-        if resolved is None:
-            return ()
-        provider_home, workspace, fallback_model = resolved
-        try:
-            return extract_provider_turn_usage(
-                home=provider_home,
-                workspace=workspace,
-                result=result,
-                inbox_id=inbox_id,
-                fallback_model=fallback_model,
-                fallback_time=fallback_time,
-                prices=self.prices,
-            )
-        except (OSError, RuntimeError, ValueError) as error:
-            _log.debug(
-                "Skipping unavailable provider usage for agent %s turn %s (%s)",
-                agent,
-                inbox_id,
-                type(error).__name__,
-            )
-            return ()
-
-    def _extract_harness_rows(
-        self,
-        agent: UUID,
-        meiva_harness_turns: Sequence[tuple[HostTurnRecord, datetime]],
-        authorize: HostScopeCheck | None,
-    ) -> list[HostUsageRow]:
-        out: list[HostUsageRow] = []
-        database = self.writes.node.agent_state_dir / str(agent) / HARNESS_DB_FILENAME
-        with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
-            _conn,
-            _,
-        ):
-            if not database.is_file():
-                return out
-            fallback = (r := self.resolve_harness(agent, "meiva")) and r[2]
-            try:
-                with read_transaction(database, timeout_s=self.writes.node.timeout_s) as harness:
-                    for record, fallback_time in meiva_harness_turns:
-                        try:
-                            out.extend(
-                                extract_meiva_harness_turn_usage(
-                                    harness,
-                                    record,
-                                    prices=self.prices,
-                                    fallback_model=fallback,
-                                    fallback_time=fallback_time,
-                                )
-                            )
-                        except (SQLiteError, ValueError) as error:
-                            _log.debug(
-                                "Skipping unavailable Meiva Harness usage for agent %s turn %s (%s)",
-                                agent,
-                                record.inbox_id,
-                                type(error).__name__,
-                            )
-            except (OSError, SQLiteError) as error:
-                _log.debug(
-                    "Skipping unavailable Meiva Harness usage for agent %s (%s)",
-                    agent,
-                    type(error).__name__,
-                )
-        return out
-
-    def _index_turns(
-        self,
-        agent: UUID,
-        turns: Sequence[tuple[HostTurnRecord, str | None]],
-        *,
-        authorize: HostScopeCheck | None = None,
-        notify_host: bool = True,
-    ) -> None:
-        extracted: list[HostUsageRow] = []
-        indexed_ids: list[int] = []
-        meiva_harness_turns: list[tuple[HostTurnRecord, datetime]] = []
-        fallback_now = self.now()
-        for record, raw_ts in turns:
-            indexed_ids.append(record.inbox_id)
-            if record.result is None:
-                continue
-            fallback_time = (parse_utc_iso(raw_ts) if raw_ts is not None else None) or fallback_now
-            if record.result.harness == "meiva":
-                meiva_harness_turns.append((record, fallback_time))
-            else:
-                extracted.extend(
-                    self._extract_provider_rows(
-                        agent, record.result, record.inbox_id, fallback_time
-                    )
-                )
-        if meiva_harness_turns:
-            extracted.extend(self._extract_harness_rows(agent, meiva_harness_turns, authorize))
-        inserted = 0
-        with self.writes.local_turn_transaction(agent, write=True, authorize=authorize) as (
-            conn,
-            state,
-        ):
-            if not state.writable:
-                return
-            if extracted:
-                inserted = upsert_usage_rows(conn, extracted)
-            mark_turns_indexed(conn, indexed_ids)
-        if notify_host and inserted > 0 and self.on_rows_indexed is not None:
-            self.on_rows_indexed(agent, extracted)
 
 
 type ActivityReader = Callable[[UUID, int | None, HostScopeCheck | None], AgentInspectStatistics]

@@ -31,7 +31,6 @@ from base.agents.incarnation.host_sdk import (
     AgentStatusRead,
     HostAgentCall,
     HostAgentResult,
-    InterruptAgent,
     ReadAgentLastMessage,
     ReadAgentStatus,
     SpawnAgent,
@@ -51,14 +50,11 @@ from services.agent_runner.agent_host.invocation.external.host_projection_reads 
 )
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
-    HostScopeCheck,
-)
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnRecord,
 )
 
 from ..host_db import read_all_peer_cursors, read_cluster_agent_summaries
-from ..peer.agent_calls import NODE_CALLER
+from ..peer.agent_call_wire import InterruptResult
+from ..peer.agent_calls import NODE_CALLER, TurnCancelPort
 from ..peer.host_deliver import HostDeliverReply
 
 _log = logging.getLogger(__name__)
@@ -66,18 +62,6 @@ _log = logging.getLogger(__name__)
 
 def no_claim(_conn: Connection) -> None:
     return None
-
-
-class PeerTurns(Protocol):
-    def running_inbox(self, agent: UUID) -> int | None: ...
-
-    def interrupt_with_reason(
-        self, request: InboundRequest, *, selected: int | None, authorize: HostScopeCheck
-    ) -> tuple[bool, HostTurnRecord | None]: ...
-
-    def signal_cancel(self, agent: UUID, record: HostTurnRecord) -> None: ...
-
-    def request_cancel(self, agent: UUID, inbox_id: int) -> HostTurnRecord: ...
 
 
 class PeerCalls(Protocol):
@@ -88,6 +72,15 @@ class PeerCalls(Protocol):
         request: HostAgentCall,
         authorize_source: Callable[[Connection], None] = no_claim,
     ) -> HostAgentResult: ...
+
+    async def interrupt_target(
+        self,
+        source: UUID | None,
+        target: UUID,
+        message: str | None,
+        operation_key: str | None,
+        authorize_source: Callable[[Connection], None] = no_claim,
+    ) -> InterruptResult: ...
 
     async def spawn_remote(
         self,
@@ -169,13 +162,13 @@ class HostDeliverFn(Protocol):
 @dataclass(frozen=True, slots=True)
 class PeerAccess:
     writes: HostLocalWrites
-    turns: PeerTurns
+    turns: TurnCancelPort
     latest_reply: LatestReplyReader
     births: PeerBirths | None
     delivery: PeerDelivery | None
     calls: PeerCalls | None
     host_deliver: HostDeliverFn | None
-    read_running: Callable[[UUID], int | None]
+    read_running: Callable[[UUID], str | None]
     read_attached: Callable[[UUID], Awaitable[AttachedRunStatus | None]]
     peer_status: PeerStatusReader | None
     available_harnesses: tuple[str, ...]
@@ -228,7 +221,7 @@ async def read_peer_status(
     cluster_uuid: UUID,
     host_node: str | None,
     local_node: str,
-    read_running: Callable[[UUID], int | None],
+    read_running: Callable[[UUID], str | None],
     read_attached: Callable[[UUID], Awaitable[AttachedRunStatus | None]] | None = None,
     agent_calls: PeerCalls | None,
     source: UUID | None = None,
@@ -489,74 +482,43 @@ async def spawn_external_agent(
 async def interrupt_external_agent(
     *,
     writes: HostLocalWrites,
-    turns: PeerTurns,
+    turns: TurnCancelPort,
     cluster_uuid: UUID,
     host_node: str | None,
     local_node: str,
-    alias: int | None,
-    read_running: Callable[[UUID], int | None],
     allocate_op_key: Callable[[], str],
     agent_calls: PeerCalls | None,
     message: str | None,
     operation_key: str | None,
-) -> dict[str, object]:
+) -> InterruptResult:
+    reason = message if message is not None and message.strip() else None
     if host_node == local_node or host_node is None:
-        running = await asyncio.to_thread(read_running, cluster_uuid)
-        if message is not None and message.strip():
-            op_key = operation_key or allocate_op_key()
-            digest = sha256(op_key.encode()).hexdigest()
-
-            def _interrupt_local() -> tuple[bool, int | None]:
-                _ = writes.read_route_snapshot(cluster_uuid)
-                req = InboundRequest(
-                    cluster_uuid,
-                    EXTERNAL_MCP_PRINCIPAL,
-                    OperationKey(f"ext-interrupt:{digest}"),
-                    "chat",
-                    message,
-                )
-                stopped, record = turns.interrupt_with_reason(
-                    req,
-                    selected=running,
-                    authorize=lambda _state: None,
-                )
-                if record is not None:
-                    turns.signal_cancel(cluster_uuid, record)
-                return stopped, None if record is None else record.inbox_id
-
-            interrupted, stopped_inbox = await asyncio.to_thread(_interrupt_local)
-            return {
-                "agent_uuid": str(cluster_uuid),
-                "interrupted": interrupted,
-                "inbox_id": stopped_inbox,
-                "message": message,
-                "operation_key": op_key,
-            }
-        if running is None:
-            return {"agent_uuid": str(cluster_uuid), "interrupted": False}
-        inbox_id = running
-        _ = await asyncio.to_thread(lambda: turns.request_cancel(cluster_uuid, inbox_id))
-        return {"agent_uuid": str(cluster_uuid), "interrupted": True, "inbox_id": inbox_id}
-
-    if agent_calls is not None:
-        reason = (
-            message.strip()
-            if message is not None and message.strip()
-            else "Interrupted by external MCP agent"
-        )
-        res = await agent_calls.call(
-            NODE_CALLER,
+        turn_id = turns.running_turn_id(cluster_uuid)
+        if reason is None:
+            inbox_id = turns.running_inbox(cluster_uuid)
+            interrupted = turn_id is not None and turns.request_cancel(
+                cluster_uuid, turn_id=turn_id
+            )
+            return InterruptResult(
+                interrupted=interrupted, inbox_id=inbox_id if interrupted else None
+            )
+        digest = sha256((operation_key or allocate_op_key()).encode()).hexdigest()
+        _ = await asyncio.to_thread(writes.read_route_snapshot, cluster_uuid)
+        request = InboundRequest(
             cluster_uuid,
-            InterruptAgent(target=alias or 1, message=reason, operation_key=operation_key),
+            EXTERNAL_MCP_PRINCIPAL,
+            OperationKey(f"ext-interrupt:{digest}"),
+            "chat",
+            reason,
         )
-        interrupted = getattr(res, "interrupted", False)
-        return {
-            "agent_uuid": str(cluster_uuid),
-            "interrupted": bool(interrupted),
-            "host": host_node,
-            "message": message,
-            "operation_key": operation_key,
-        }
+        interrupted, inbox_id = turns.interrupt_with_reason(
+            request, selected=turn_id, authorize=lambda _state: None
+        )
+        return InterruptResult(interrupted=interrupted, inbox_id=inbox_id)
+    if agent_calls is not None:
+        return await agent_calls.interrupt_target(
+            NODE_CALLER, cluster_uuid, None if reason is None else reason.strip(), operation_key
+        )
     raise RuntimeError(
         f"Cannot interrupt remote agent on {host_node}: peer agent calls unavailable"
     )

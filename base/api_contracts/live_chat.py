@@ -9,6 +9,7 @@ from .agent_contract import Harness
 from .runtime_event import MAX_SEQ, ConfirmedSeq, Seq
 
 type LiveCursor = Annotated[str, Field(pattern=r"^[0-9a-f]{32}:(0|[1-9][0-9]{0,18})$")]
+type LiveTurnID = Annotated[str, Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")]
 type LiveNodeID = Annotated[str, Field(min_length=1, max_length=128)]
 type _DisplayText = Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
 type _RosterHarness = Annotated[str, Field(min_length=1, max_length=64)]

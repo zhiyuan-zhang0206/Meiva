@@ -71,7 +71,10 @@ function renderTurn(
       if (path.endsWith("/cancel") && cancel) return cancel();
       if (path.endsWith("/questions")) return Promise.resolve({ open: [] });
       if (path.endsWith("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
-      return timeline ? timeline(path) : Promise.resolve({ entries: [entry], next_cursor: null });
+      return timeline ? timeline(path) : Promise.resolve({
+        entries: [entry], next_cursor: null,
+        ...("status" in entry && entry.status === "running" ? { active_turn_id: "live-turn" } : {}),
+      });
     },
     (_path, signal, emit) => new Promise<void>((resolve) => {
       subscribe?.(emit);
@@ -313,7 +316,7 @@ it("submits a stop once and keeps the composer clear after confirmation", async 
   let stops = 0;
   const { queryClient } = renderTurn({ ...initial, status: "running", reply: null }, { cancel: () => {
     stops += 1;
-    return Promise.resolve({ ...initial, agent: agent.agent, status: "running", cancel_requested: true });
+    return Promise.resolve({ agent: agent.agent, turn_id: "live-turn", cancel_requested: true });
   } });
   await screen.findByText(initial.input);
   const stop = screen.getByRole("button", { name: "Stop test turn" });
@@ -322,6 +325,20 @@ it("submits a stop once and keeps the composer clear after confirmation", async 
   await waitFor(() => expect(queryClient.isMutating()).toBe(0));
   expect(stop.hasAttribute("disabled")).toBe(true);
   expect(screen.getByTestId("turn-notice").childElementCount).toBe(0);
+});
+
+it("can stop a harness-owned turn without an inbox member", async () => {
+  const cancel = vi.fn(() => Promise.resolve({
+    agent: agent.agent, turn_id: "background-turn", cancel_requested: true,
+  }));
+  renderTurn(initial, {
+    timeline: () => Promise.resolve({ entries: [], next_cursor: null, active_turn_id: "background-turn" }),
+    cancel,
+  });
+  const button = screen.getByRole("button", { name: "Stop test turn" });
+  await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(button);
+  await waitFor(() => expect(cancel).toHaveBeenCalledOnce());
 });
 
 it("reports an unconfirmed stop and keeps retry available", async () => {
@@ -683,7 +700,7 @@ it("reads through a queue-filled head page to the active turn", async () => {
   renderTurn(initial, { timeline: (path) => Promise.resolve(path.includes("before=seq1%3A2") ? {
     entries: [{ ...initial, status: "running", reply: null }], next_cursor: null,
   } : {
-    entries: [{ ...queued, ...inbox(2), input: queuedText }], next_cursor: "seq1:2",
+    entries: [{ ...queued, ...inbox(2), input: queuedText }], next_cursor: "seq1:2", active_turn_id: "live-turn",
   }) });
   expect(await screen.findByText("1 pending")).toBeTruthy();
   expect(screen.getByTestId("conversation-item").textContent).toBe(initial.input);
@@ -724,6 +741,7 @@ it("reads through a CLI-only managed head page to the active inbox row", async (
       return Promise.resolve({
         entries: [cli],
         next_cursor: "seq1:3",
+        active_turn_id: "live-turn",
       } satisfies LiveTimelinePage);
     },
   });
@@ -859,7 +877,10 @@ it("renders at most one active Working block across steered user and agent messa
       ? { open: [] }
       : path.endsWith("/steps")
         ? { goal: null, steps: [], updated_at: null, max_visible_items: 6 }
-        : { entries: entries.toReversed(), next_cursor: null, server_now: "2026-12-15T00:00:10Z" }),
+        : {
+          entries: entries.toReversed(), next_cursor: null, server_now: "2026-12-15T00:00:10Z",
+          ...(entries.some((entry) => entry.status === "running") ? { active_turn_id: "live-turn" } : {}),
+        }),
     (_path, signal, emit) => new Promise<void>((resolve) => {
       publish = emit;
       signal.addEventListener("abort", () => resolve(), { once: true });

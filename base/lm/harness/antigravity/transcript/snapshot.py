@@ -22,12 +22,10 @@ from base.lm.harness.antigravity.transcript.input_store import (
     load_ledger,
     record_bound_inputs,
     resolve_inputs,
-    row_input_key,
     unbound_inputs,
     verified_bound_inputs,
 )
 from base.lm.harness.antigravity.transcript.paths import cli_record_root, record_paths
-from base.lm.harness.events import ProviderRecordProjection
 from base.lm.harness.session import home_in
 from base.lm.harness.session.transcript.record_file import FileRow, RecordFile, RecordPrefix
 
@@ -326,38 +324,6 @@ class IncrementalTranscriptReader:
                 _ = self._applied_keys.pop(offset, None)
             else:
                 self._applied_keys[offset] = new_key
-
-
-def make_record_projection(
-    transcript: TranscriptSnapshot,
-    keys: Sequence[str],
-    base: int,
-    span: Sequence[tuple[str | None, int, int]],
-) -> ProviderRecordProjection | None:
-    if transcript.file_id is None:
-        return None
-    anchors: dict[str, int] = {}
-    for index in range(base, base + span[-1][2] + 1):
-        key = row_input_key(transcript.rows[index], keys)
-        if key is not None:
-            if key in anchors:
-                return None
-            anchors[key] = index
-    if tuple(anchors) != tuple(keys) or any(
-        anchors.get(key or "") != base + input_index for key, input_index, _ in span
-    ):
-        return None
-    key = keys[0]
-    return ProviderRecordProjection(
-        transcript.file_id,
-        key,
-        _projection_row(transcript, anchors[key]),
-        tuple(_projection_row(transcript, base + index) for _, _, index in span),
-        tuple(
-            (steered, *_projection_row(transcript, index))
-            for steered, index in tuple(anchors.items())[1:]
-        ),
-    )
 
 
 def _projection_row(transcript: TranscriptSnapshot, index: int) -> tuple[int, str]:

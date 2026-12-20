@@ -1,7 +1,6 @@
-exports = ["output_evidence.py", "rollout.py", "window.py"]
+exports = ["rollout.py", "window.py"]
 
 [uses]
-"output_evidence.py" = ["rollout.py"]
 "__init__.py" = []
 "clock.py" = ["errors.py"]
 "errors.py" = []
@@ -12,10 +11,9 @@ exports = ["output_evidence.py", "rollout.py", "window.py"]
 "scalars.py" = ["errors.py", "shapes.py"]
 "shapes.py" = ["errors.py"]
 "window.py" = ["rollout.py"]
-"tests" = ["items.py", "output_evidence.py", "parse.py"]
+"tests" = ["items.py", "parse.py", "rollout.py"]
 
 [purity]
-"output_evidence.py" = { mode = "off", why = "reads the explicit parent rollout for an input attempt" }
 "." = "strict"
 "__init__.py" = "strict"
 "clock.py" = "strict"

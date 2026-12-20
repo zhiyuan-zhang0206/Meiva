@@ -74,7 +74,7 @@ __all__ = [
 # envelope, and its start must not import psycopg / redis / langchain for handles it never holds.
 if TYPE_CHECKING:
     from langchain_core.language_models.chat_models import BaseChatModel
-    from langchain_core.messages import HumanMessage
+    from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
     from langchain_core.runnables import RunnableConfig
 
     from base.agents.context.extensions import ExtensionRegistry
@@ -150,6 +150,11 @@ class MeivaContext:
     """LLM provider (Anthropic / DeepSeek / etc). Required by graph runtime
     (llm_node + claim node's compact path); graph entry points assert
     non-None at function start."""
+
+    observe_message: Callable[[str, AIMessageChunk | AIMessage | ToolMessage], None] | None = field(
+        default=None, kw_only=True, repr=False
+    )
+    """Optional live graph message observer for the resident Meiva Harness stream."""
 
     catalog: ModelCatalog | None = None
     """Provider facts built and retained by this run's process composition root."""

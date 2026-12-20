@@ -1,4 +1,4 @@
-"""The Meiva Harness stdio endpoint: read ARP frames, run one turn session, exit after drain."""
+"""The Meiva Harness stdio endpoint and its resident session loop."""
 
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
-from base.agents.messages.inbound import ClaimedInbound, InboundPeer, InterruptReason
+from base.agents.messages.envelope import wrap_inbound
+from base.agents.messages.inbound import ClaimedInbound, InboundKind, InboundPeer, InterruptReason
+from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.questions.model import OpenQuestion
 from base.clock import Clock
 from base.db.sqlite.write import write_transaction
@@ -20,19 +22,25 @@ from base.lm.catalog import ModelCatalog
 from base.lm.providers.registry import build_model_catalog
 from base.log import logger
 from services.meiva_harness.launch_spec import HarnessLaunchSpec, dump_launch_spec, load_launch_spec
-from services.meiva_harness.model import (
-    BoundModel,
-    HarnessModelUnavailableError,
-    bind_harness_model,
-    read_spec_credentials,
-)
+from services.meiva_harness.message_events import MessageEvents
+from services.meiva_harness.model import BoundModel, bind_harness_model
 from services.meiva_harness.protocol import (
     AcceptedFrame,
+    ClaimedFrame,
+    CompactedFrame,
+    CompactFrame,
     ErrorFrame,
+    HarnessFrame,
+    InboundPeerFrame,
     InputFrame,
+    InputMember,
     InterruptFrame,
     LaunchableFrame,
+    ReadyFrame,
+    RejectedFrame,
     ResultFrame,
+    StartedFrame,
+    SteerFrame,
     dump_frame,
     parse_host_frame,
 )
@@ -47,87 +55,106 @@ from services.meiva_harness.runtime import (
 from services.meiva_harness.stop import LocalStopAuthority
 
 _SQLITE_TIMEOUT_S = 5.0
-_PROTOCOL_EXIT_CODE = 2
-
-
-@dataclass(slots=True)
-class _Pending:
-    frames: deque[InputFrame] = field(default_factory=deque)
-    questions: tuple[OpenQuestion, ...] = ()
-    stop: LocalStopAuthority | None = None
-    interrupt_before_start: bool = False
-    eof_interrupt: bool = False
 
 
 class _FrameOutput:
     def __init__(self, output: BinaryIO) -> None:
         self._output = output
 
-    def send(self, frame: AcceptedFrame | ResultFrame | ErrorFrame) -> None:
+    def send(self, frame: HarnessFrame) -> None:
         _ = self._output.write(dump_frame(frame))
         self._output.flush()
 
 
 @dataclass(slots=True)
-class _ReaderState:
-    first: asyncio.Future[InputFrame | None]
-    pending: _Pending
-    protocol_error: asyncio.Future[Exception]
+class _Command:
+    first: InputFrame | CompactFrame
+    stop: LocalStopAuthority
+    frames: deque[InputFrame] = field(default_factory=deque)
+    offered: list[str] = field(default_factory=list)
+    questions: tuple[OpenQuestion, ...] = ()
 
-    async def consume(self, raw: bytes) -> None:
-        frame: LaunchableFrame = parse_host_frame(raw)
+    @property
+    def turn_id(self) -> str | None:
+        return self.first.input_key if isinstance(self.first, InputFrame) else None
+
+    def add(self, frame: InputFrame) -> None:
+        self.questions = frame.open_questions
+        self.frames.append(frame)
+        self.offered.append(frame.input_key)
+
+
+class _Connection:
+    def __init__(self, spec: HarnessLaunchSpec, clock: Clock, output: _FrameOutput) -> None:
+        self._thread = spec.thread_id
+        self._clock = clock
+        self._output = output
+        self.wake = asyncio.Event()
+        self.active: _Command | None = None
+        self.eof = False
+        self.error: asyncio.Future[Exception] = asyncio.get_running_loop().create_future()
+
+    def consume(self, frame: LaunchableFrame) -> None:
         match frame:
-            case InputFrame():
-                self.pending.questions = frame.open_questions
-                self.pending.frames.append(frame)
-                if not self.first.done():
-                    self.first.set_result(frame)
-            case InterruptFrame():
-                stop = self.pending.stop
-                if stop is None:
-                    self.pending.interrupt_before_start = True
+            case InputFrame() | CompactFrame():
+                self._open(frame)
+            case SteerFrame():
+                command = self.active
+                if command is None or command.turn_id != frame.turn_id:
+                    self._reject(frame.input, "The selected turn is no longer active")
                 else:
-                    stop.request_interrupt()
+                    command.add(frame.input)
+                    self._output.send(AcceptedFrame(input_keys=(frame.input.input_key,)))
+            case InterruptFrame():
+                command = self.active
+                if command is not None and command.turn_id == frame.turn_id:
+                    command.stop.request_interrupt()
+
+    def _open(self, frame: InputFrame | CompactFrame) -> None:
+        if self.active is not None:
+            if isinstance(frame, InputFrame):
+                self._reject(frame, "Meiva Harness is busy")
+            else:
+                self._output.send(
+                    CompactedFrame(command_id=frame.command_id, error="Meiva Harness is busy")
+                )
+            return
+        command = _Command(
+            frame,
+            LocalStopAuthority(self._thread, frame.claimed_at, self._clock),
+            questions=frame.open_questions,
+        )
+        self.active = command
+        if isinstance(frame, InputFrame):
+            command.add(frame)
+        self.wake.set()
+
+    def _reject(self, frame: InputFrame, detail: str) -> None:
+        self._output.send(RejectedFrame(input_key=frame.input_key, detail=detail))
 
     def stdin_eof(self) -> None:
-        if not self.first.done():
-            self.first.set_result(None)
-            return
-        stop = self.pending.stop
-        if stop is None:
-            self.pending.eof_interrupt = True
-        else:
-            stop.request_interrupt(reason=InterruptReason.SYSTEM, source="system:stdin_eof")
-
-    def protocol_failed(self, error: Exception) -> None:
-        if not self.first.done():
-            self.first.set_exception(error)
-        elif not self.protocol_error.done():
-            self.protocol_error.set_result(error)
+        self.eof = True
+        if self.active is not None:
+            self.active.stop.request_interrupt(
+                reason=InterruptReason.SYSTEM, source="system:stdin_eof"
+            )
+        self.wake.set()
 
 
-async def _read_loop(
-    reader: asyncio.StreamReader,
-    state: _ReaderState,
-) -> None:
+async def _read_loop(reader: asyncio.StreamReader, connection: _Connection) -> None:
     try:
-        while True:
-            line = await reader.readline()
-            if not line:
-                state.stdin_eof()
-                return
-            if not line.strip():
-                continue
-            await state.consume(line)
-    except asyncio.CancelledError:
-        return
+        while line := await reader.readline():
+            if line.strip():
+                connection.consume(parse_host_frame(line))
+        connection.stdin_eof()
     except Exception as error:
-        state.protocol_failed(error)
+        connection.error.set_result(error)
+        connection.wake.set()
 
 
 async def open_stdin(stream: BinaryIO) -> tuple[asyncio.StreamReader, asyncio.BaseTransport]:
     loop = asyncio.get_running_loop()
-    reader = asyncio.StreamReader()
+    reader = asyncio.StreamReader(limit=16 * 1024 * 1024)
     protocol = asyncio.StreamReaderProtocol(reader)
     transport, _ = await loop.connect_read_pipe(lambda: protocol, stream)
     return reader, transport
@@ -136,117 +163,125 @@ async def open_stdin(stream: BinaryIO) -> tuple[asyncio.StreamReader, asyncio.Ba
 type ModelBinder = Callable[[HarnessLaunchSpec, AgentSlices, ModelCatalog], BoundModel]
 
 
-def _prepare_runtime(
-    spec: HarnessLaunchSpec,
-    frame: InputFrame,
-    *,
-    clock: Clock,
-    rng: random.Random,
-    bind_model: ModelBinder | None,
-    pending: _Pending,
-    frames: _FrameOutput,
-) -> HarnessRuntime | None:
-    try:
-        _ = read_spec_credentials(spec)
-    except (OSError, ValueError) as error:
-        frames.send(ErrorFrame(phase="before_accept", detail=f"host credentials: {error}"))
-        return None
-    try:
-        slices = build_slices(spec.settings)
-        catalog = build_model_catalog(home=spec.meiva_home)
-        binder = bind_harness_model if bind_model is None else bind_model
-        bound = binder(spec, slices, catalog)
-    except HarnessModelUnavailableError as error:
-        frames.send(ErrorFrame(phase="before_accept", detail=str(error)))
-        return None
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        frames.send(ErrorFrame(phase="before_accept", detail=f"{type(error).__name__}: {error}"))
-        return None
+@dataclass(frozen=True, slots=True)
+class _Resources:
+    spec: HarnessLaunchSpec
+    clock: Clock
+    rng: random.Random
+    model: BoundModel
+    slices: AgentSlices
+    catalog: ModelCatalog
+
+    def runtime(self, command: _Command, output: _FrameOutput) -> HarnessRuntime:
+        def claim() -> list[DeliveredInput]:
+            batch: list[DeliveredInput] = []
+            while command.frames:
+                item = command.frames.popleft()
+                batch.append(DeliveredInput(item, _claimed(item, self.spec, timestamps)))
+            if batch and command.turn_id is not None:
+                output.send(
+                    ClaimedFrame(
+                        turn_id=command.turn_id,
+                        input_keys=tuple(item.frame.input_key for item in batch),
+                    )
+                )
+            return batch
+
+        timestamps = TimestampPolicy.from_clock(
+            self.clock, timestamps_enabled=self.slices.read("general", "message_timestamps")
+        )
+        turn_id = command.turn_id
+        observer = None if turn_id is None else MessageEvents(turn_id, output.send)
+        return HarnessRuntime(
+            self.spec,
+            clock=self.clock,
+            catalog=self.catalog,
+            slices=self.slices,
+            llm=self.model.llm,
+            provider_keys=self.model.provider_keys,
+            rng=self.rng,
+            first=command.first,
+            claim_provider=claim,
+            questions_provider=lambda: command.questions,
+            stop_authority=command.stop,
+            observe_message=None if observer is None else observer.observe,
+        )
+
+
+def _prepare(
+    spec: HarnessLaunchSpec, clock: Clock, rng: random.Random, bind_model: ModelBinder
+) -> _Resources:
+    slices = build_slices(spec.settings)
+    catalog = build_model_catalog(home=spec.meiva_home)
+    model = bind_model(spec, slices, catalog)
     if not spec.workspace.is_dir():
-        frames.send(
-            ErrorFrame(
-                phase="before_accept",
-                detail=f"Meiva harness workspace is missing: {spec.workspace}",
-            )
+        raise ValueError(f"Meiva harness workspace is missing: {spec.workspace}")
+    with write_transaction(spec.database, darwin=spec.darwin, timeout_s=_SQLITE_TIMEOUT_S) as conn:
+        ensure_harness_schema(conn)
+    return _Resources(spec, clock, rng, model, slices, catalog)
+
+
+async def _graph_result(runtime: HarnessRuntime) -> HarnessOutcome | Exception:
+    try:
+        return await runtime.run()
+    except Exception as error:
+        return error
+
+
+async def _run_command(
+    connection: _Connection, resources: _Resources, command: _Command, output: _FrameOutput
+) -> HarnessOutcome:
+    if command.turn_id is not None:
+        output.send(StartedFrame(turn_id=command.turn_id))
+    async with asyncio.TaskGroup() as tasks:
+        graph = tasks.create_task(
+            _graph_result(resources.runtime(command, output)), name="meiva-harness-graph"
         )
-        return None
-    try:
-        with write_transaction(
-            spec.database, darwin=spec.darwin, timeout_s=_SQLITE_TIMEOUT_S
-        ) as conn:
-            ensure_harness_schema(conn)
-    except (OSError, ValueError) as error:
-        frames.send(ErrorFrame(phase="before_accept", detail=f"harness database: {error}"))
-        return None
-    stop = LocalStopAuthority(spec.thread_id, frame.claimed_at, clock)
-    pending.stop = stop
-    if pending.interrupt_before_start:
-        stop.request_interrupt()
-    if pending.eof_interrupt:
-        stop.request_interrupt(reason=InterruptReason.SYSTEM, source="system:stdin_eof")
-
-    def claim() -> list[DeliveredInput]:
-        batch: list[DeliveredInput] = []
-        while pending.frames:
-            item = pending.frames.popleft()
-            batch.append(DeliveredInput(item, _claimed(item, spec)))
-        return batch
-
-    return HarnessRuntime(
-        spec,
-        clock=clock,
-        catalog=catalog,
-        slices=slices,
-        llm=bound.llm,
-        provider_keys=bound.provider_keys,
-        rng=rng,
-        first=frame,
-        claim_provider=claim,
-        questions_provider=lambda: pending.questions,
-        stop_authority=stop,
-    )
+        done, _ = await asyncio.wait({graph, connection.error}, return_when=asyncio.FIRST_COMPLETED)
+        protocol_error = connection.error.result() if connection.error in done else None
+        if protocol_error is not None:
+            _ = graph.cancel()
+    if protocol_error is not None:
+        raise protocol_error
+    result = graph.result()
+    if isinstance(result, Exception):
+        raise result
+    return result
 
 
-async def _captured_outcome(
-    runtime: HarnessRuntime,
-) -> tuple[HarnessOutcome | None, BaseException | None]:
-    try:
-        return await runtime.run(), None
-    except asyncio.CancelledError:
-        raise
-    except BaseException as error:
-        return None, error
-
-
-async def _run_runtime(
-    runtime: HarnessRuntime,
-    frames: _FrameOutput,
-    protocol_error: asyncio.Future[Exception],
+async def _serve_commands(
+    connection: _Connection, prepare: Callable[[], _Resources], output: _FrameOutput
 ) -> int:
-    protocol_failure: Exception | None = None
-    outcome: HarnessOutcome | None = None
-    runtime_failure: BaseException | None = None
-    async with asyncio.TaskGroup() as group:
-        run_task = group.create_task(_captured_outcome(runtime))
-        done, _pending = await asyncio.wait(
-            {run_task, protocol_error}, return_when=asyncio.FIRST_COMPLETED
-        )
-        if protocol_error in done:
-            protocol_failure = protocol_error.result()
-            _ = run_task.cancel()
-        else:
-            outcome, runtime_failure = run_task.result()
-    if protocol_failure is not None:
-        frames.send(ErrorFrame(phase="after_accept", detail=_detail(protocol_failure)))
-        return _PROTOCOL_EXIT_CODE
-    if runtime_failure is not None:
-        logger.opt(exception=runtime_failure).error("Meiva harness turn failed")
-        frames.send(ErrorFrame(phase="after_accept", detail=_detail(runtime_failure)))
-        return 1
-    if outcome is None:
-        raise RuntimeError("Meiva harness runtime returned no outcome")
-    _send_outcome(frames, outcome)
-    return 0
+    resources: _Resources | None = None
+    while True:
+        _ = await connection.wake.wait()
+        connection.wake.clear()
+        command = connection.active
+        if connection.error.done():
+            output.send(
+                ErrorFrame(phase="before_accept", detail=_detail(connection.error.result()))
+            )
+            return 2
+        if command is None:
+            return 0
+        if resources is None:
+            try:
+                resources = prepare()
+            except Exception as error:
+                output.send(ErrorFrame(phase="before_accept", detail=str(error) or _detail(error)))
+                return 1
+        if isinstance(command.first, InputFrame):
+            output.send(AcceptedFrame(input_keys=(command.first.input_key,)))
+        try:
+            result = await _run_command(connection, resources, command, output)
+        except Exception as error:
+            logger.opt(exception=True).error("Meiva Harness session failed")
+            output.send(ErrorFrame(phase="after_accept", detail=_detail(error)))
+            return 2 if connection.error.done() else 1
+        connection.active = None
+        _send_outcome(output, command, result)
+        if connection.eof:
+            return 0
 
 
 async def run_harness(
@@ -258,72 +293,79 @@ async def run_harness(
     output: BinaryIO,
     bind_model: ModelBinder | None = None,
 ) -> int:
-    """Serve one launch spec over the given frame reader and output stream."""
+    """Serve a resident session over the given frame reader and output stream."""
     frames = _FrameOutput(output)
-    loop = asyncio.get_running_loop()
-    first: asyncio.Future[InputFrame | None] = loop.create_future()
-    protocol_error: asyncio.Future[Exception] = loop.create_future()
-    pending = _Pending()
-    state = _ReaderState(first, pending, protocol_error)
-    code = 0
+
+    def prepare() -> _Resources:
+        return _prepare(spec, clock, rng, bind_model or bind_harness_model)
+
+    frames.send(ReadyFrame(thread_id=spec.thread_id))
+    connection = _Connection(spec, clock, frames)
     async with asyncio.TaskGroup() as group:
-        reader_task = group.create_task(_read_loop(reader, state), name="meiva-harness-stdin")
+        reader_task = group.create_task(_read_loop(reader, connection), name="meiva-harness-stdin")
         try:
-            try:
-                frame = await first
-            except ValueError as error:
-                frames.send(ErrorFrame(phase="before_accept", detail=_detail(error)))
-                code = _PROTOCOL_EXIT_CODE
-                frame = None
-            if frame is not None:
-                runtime = _prepare_runtime(
-                    spec,
-                    frame,
-                    clock=clock,
-                    rng=rng,
-                    bind_model=bind_model,
-                    pending=pending,
-                    frames=frames,
-                )
-                if runtime is not None:
-                    frames.send(AcceptedFrame(input_keys=(frame.input_key,)))
-                    code = await _run_runtime(runtime, frames, protocol_error)
+            return await _serve_commands(connection, prepare, frames)
         finally:
             _ = reader_task.cancel()
-    return code
 
 
-def _claimed(frame: InputFrame, spec: HarnessLaunchSpec) -> ClaimedInbound:
-    peer = None
-    if frame.peer is not None:
-        peer = InboundPeer(frame.peer.alias, frame.peer.label, frame.peer.schedule_id)
+def _peer(frame: InboundPeerFrame | None) -> InboundPeer | None:
+    return None if frame is None else InboundPeer(frame.alias, frame.label, frame.schedule_id)
+
+
+def _wrapped(member: InputMember, timestamps: TimestampPolicy) -> str:
+    notice = member.attachment_notice
+    body = member.text if notice is None else f"{member.text}\n\n{notice}"
+    return wrap_inbound(
+        body,
+        member.source,
+        inputs=timestamps,
+        created_at=member.created_at,
+        peer=_peer(member.peer),
+    )
+
+
+def _claimed(
+    frame: InputFrame, spec: HarnessLaunchSpec, timestamps: TimestampPolicy
+) -> ClaimedInbound:
+    text = "\n\n".join((frame.text, *(_wrapped(item, timestamps) for item in frame.followers)))
     return ClaimedInbound(
         frame.inbox_id,
         spec.thread_id,
-        frame.text,
-        frame.kind,
+        text,
+        InboundKind.CHAT.value,
         frame.source,
         created_at=frame.created_at,
         claimed_at=frame.claimed_at,
-        peer=peer,
+        peer=_peer(frame.peer),
         attachment_notice=frame.attachment_notice,
     )
 
 
 def _detail(error: BaseException) -> str:
-    text = f"{type(error).__name__}: {error}".strip()
-    return text if text else type(error).__name__
+    return f"{type(error).__name__}: {error}".strip()
 
 
-def _send_outcome(frames: _FrameOutput, outcome: HarnessOutcome) -> None:
-    frames.send(
+def _send_outcome(output: _FrameOutput, command: _Command, outcome: HarnessOutcome) -> None:
+    first = command.first
+    if isinstance(first, CompactFrame):
+        output.send(
+            CompactedFrame(
+                command_id=first.command_id, error=outcome.detail, used_tokens=outcome.used_tokens
+            )
+        )
+        return
+    output.send(
         ResultFrame(
+            turn_id=first.input_key,
             status=outcome.status,
             checkpoint_id=outcome.checkpoint_id,
-            inbox_id=outcome.inbox_id,
+            inbox_id=first.inbox_id,
             turn=outcome.turn,
             input_keys=outcome.input_keys,
+            lost_keys=tuple(key for key in command.offered if key not in outcome.input_keys),
             detail=outcome.detail,
+            used_tokens=outcome.used_tokens,
         )
     )
 

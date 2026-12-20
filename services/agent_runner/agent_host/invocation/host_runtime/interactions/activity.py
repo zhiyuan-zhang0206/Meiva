@@ -8,7 +8,6 @@ from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
-from base.api_contracts.agent_contract import HARNESS_ADAPTER_FACTS, HarnessAdapterKind, is_built_in
 from base.api_contracts.status import (
     HostTurnActivity,
     HostUsageRequest,
@@ -29,7 +28,7 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
     HostScopeCheck,
 )
-from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnRecord
+from services.agent_runner.agent_host.invocation.projected_turn import TurnObservation
 from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
 
 from ..config import HostConfig, ManagedBirthFacts
@@ -51,7 +50,6 @@ from ..host_db import (
     upsert_local_turn_activity_hour,
     upsert_subscription_balance,
 )
-from .runtime_overrides import RuntimeHarnesses
 from .usage_ledger import HostUsageLedgerService
 
 _TIMEOUT_S = 0.25
@@ -216,23 +214,22 @@ class LocalHostActivity:
         except (OSError, SQLiteError, WriteConnectionRejectedError, ValueError):
             logger.warning("Unable to seed host_db turn activity from local index")
 
-    def record(self, agent: UUID, turn: HostTurnRecord) -> None:
+    def record(self, agent: UUID, operation: str, status: str, at: datetime) -> None:
         if not self._available:
             return
-        now = self.clock()
         try:
             with write_transaction(self.database, darwin=self.darwin, timeout_s=_TIMEOUT_S) as conn:
                 _ = conn.execute(
                     "INSERT INTO turn_activity (agent, operation, status, observed_at) "
                     "VALUES (?, ?, ?, ?) ON CONFLICT (agent, operation, status) DO NOTHING",
-                    (str(agent), turn.inbox_operation_id, turn.status.value, _utc(now)),
+                    (str(agent), operation, status, _utc(at)),
                 )
         except (OSError, SQLiteError, WriteConnectionRejectedError):
             self._available = False
             logger.warning("Unable to record observed Host turn activity")
             return
         if self.host_db is not None and self.host_db.is_file():
-            self._sync_hour_to_host_db(now)
+            self._sync_hour_to_host_db(at)
 
     def _sync_hour_to_host_db(self, at: datetime) -> None:
         if self.host_db is None:
@@ -398,7 +395,6 @@ class LocalHostActivity:
 
 
 _USAGE_RETENTION = timedelta(days=30)
-_BACKFILL_STEP_PAUSE_S = 0.05
 
 
 def prepare_host_usage_db(
@@ -629,60 +625,19 @@ class HostUsageSync:
             _ = self.sync_hours(hours)
 
 
-async def run_initial_usage_sync(
-    sync: HostUsageSync,
-    backfill_agent: Callable[[UUID], None],
-) -> None:
+async def run_initial_usage_sync(sync: HostUsageSync) -> None:
     try:
-        for agent in sync.list_agents():
-            await asyncio.to_thread(backfill_agent, agent)
-            await asyncio.sleep(_BACKFILL_STEP_PAUSE_S)
         _ = await asyncio.to_thread(sync.sync_hours, None)
     except (OSError, SQLiteError, WriteConnectionRejectedError, ValueError) as error:
-        logger.warning("Initial host usage backfill failed ({})", type(error).__name__)
+        logger.warning("Initial host usage synchronization failed ({})", type(error).__name__)
 
 
 def build_usage_ledger(
-    config: HostConfig,
-    home: Path,
     writes: HostLocalWrites,
-    harness: RuntimeHarnesses,
     aliases: LegacyAgentAliases | None,
     births: Mapping[UUID, ManagedBirthFacts],
     now: Callable[[], datetime],
-    *,
-    user_home: Path,
-    on_rows_indexed: Callable[[UUID, Sequence[HostUsageRow]], None] | None = None,
 ) -> HostUsageLedgerService:
-    config_by_agent = {entry.agent: entry for entry in config.agents}
-    external = tuple(
-        harness.value
-        for harness, facts in HARNESS_ADAPTER_FACTS.items()
-        if facts.kind is HarnessAdapterKind.EXTERNAL_CLI
-    )
-
-    def resolve_usage_harness(
-        agent: UUID, turn_harness: str
-    ) -> tuple[Path, Path, str | None] | None:
-        settings = harness.settings.get(agent)
-        if settings is not None:
-            provider_home = settings.record_provider_home(turn_harness)
-            if provider_home is None and turn_harness in external:
-                provider_home = config.default_external_provider_home(turn_harness, user_home)
-            if provider_home is not None:
-                return provider_home, settings.workspace, settings.model
-        entry = config_by_agent.get(agent)
-        if entry is not None:
-            if is_built_in(turn_harness):
-                return home, entry.workspace, entry.model
-            if turn_harness in external:
-                return (
-                    config.default_external_provider_home(turn_harness, user_home),
-                    entry.workspace,
-                    entry.model,
-                )
-        return None
-
     def lookup_usage_alias(agent: UUID) -> int | None:
         if (birth := births.get(agent)) is not None:
             return birth.alias
@@ -691,9 +646,7 @@ def build_usage_ledger(
     return HostUsageLedgerService(
         writes=writes,
         now=now,
-        resolve_harness=resolve_usage_harness,
         lookup_alias=lookup_usage_alias,
-        on_rows_indexed=on_rows_indexed,
     )
 
 
@@ -714,17 +667,17 @@ class HostUsageServices:
     births: dict[UUID, ManagedBirthFacts]
     aliases: LegacyAgentAliases | None = None
 
-    def observe_turn(self, agent: UUID, record: HostTurnRecord) -> None:
-        self.activity.record(agent, record)
-        self.usage_ledger.record_turn(agent, record)
-
     def observe_delivery_turn(
         self,
         agent: UUID,
-        record: HostTurnRecord,
+        turn: TurnObservation,
         usage_rows: Sequence[HostUsageRow] = (),
     ) -> None:
-        self.activity.record(agent, record)
+        started = parse_utc_iso(turn.started_at) if turn.started_at is not None else None
+        ended = parse_utc_iso(turn.ended_at) if turn.ended_at is not None else None
+        end = ended or self.activity.clock()
+        self.activity.record(agent, turn.turn_key, "running", started or end)
+        self.activity.record(agent, turn.turn_key, turn.status.value, end)
         if usage_rows:
             self.usage_sync.on_rows_indexed(agent, usage_rows)
 
@@ -760,12 +713,10 @@ def prepare_usage_services(
     config: HostConfig,
     home: Path,
     writes: HostLocalWrites,
-    harness: RuntimeHarnesses,
     aliases: LegacyAgentAliases | None,
     now: Callable[[], datetime],
     *,
     darwin: bool,
-    user_home: Path,
     list_agents: Callable[[], tuple[UUID, ...]],
     mint_span_id: Callable[[], str] | None = None,
     system_timezone: str | tzinfo | None = None,
@@ -781,9 +732,7 @@ def prepare_usage_services(
         system_timezone=system_timezone,
     )
     activity.initialize()
-    usage_ledger = build_usage_ledger(
-        config, home, writes, harness, aliases, births, now, user_home=user_home
-    )
+    usage_ledger = build_usage_ledger(writes, aliases, births, now)
     usage_sync = HostUsageSync(
         writes=writes,
         host_db=balances.host_db,
@@ -793,7 +742,6 @@ def prepare_usage_services(
         list_agents=list_agents,
         darwin=darwin,
     )
-    usage_ledger.on_rows_indexed = usage_sync.on_rows_indexed
     return HostUsageServices(
         balances=balances,
         activity=activity,

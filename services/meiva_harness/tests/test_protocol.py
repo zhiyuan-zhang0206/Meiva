@@ -76,6 +76,7 @@ def test_output_frames_validate_strictly() -> None:
     result = parse_harness_frame(
         dump_frame(
             ResultFrame(
+                turn_id="key",
                 status="completed",
                 checkpoint_id="cp",
                 inbox_id=1,

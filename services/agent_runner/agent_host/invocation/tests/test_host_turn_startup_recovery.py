@@ -23,27 +23,21 @@ from base.cluster.authority.tests.hosting_fixture import record_local
 from base.db.sqlite.write import read_transaction
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
-from base.lm.harness.session import BackgroundItem
 from services.agent_runner.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     startup_external_scan,
 )
 from services.agent_runner.agent_host.invocation.host_local import (
-    HarnessOutcomeStatus,
-    HarnessTurn,
-    HarnessTurnOutcome,
     HostLocalNode,
     HostLocalWrites,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from services.agent_runner.agent_host.invocation.host_runtime.serve.startup import (
     recover_startup,
 )
-from services.agent_runner.agent_host.invocation.host_turn_types import (
+from services.agent_runner.agent_host.invocation.projected_turn import (
     ProjectedTurnStatus,
 )
-from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
-from services.agent_runner.agent_host.invocation.provider.reply_stream import VisibleDraft
+from services.agent_runner.agent_host.invocation.provider.session_config import HostHarnessConfig
 from services.agent_runner.agent_host.invocation.settlement.delivery_projection import RecordProfile
 from services.agent_runner.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
@@ -160,39 +154,6 @@ def _write_turn(
             _ = stream.write(json.dumps(row) + "\n")
 
 
-class _Driver:
-    def __init__(self) -> None:
-        self.calls: list[str] = []
-
-    async def run_turn(
-        self,
-        request: HarnessTurn,
-        *,
-        draft: VisibleDraft | None = None,
-        on_work_step: object = None,
-    ) -> HarnessTurnOutcome:
-        del draft, on_work_step
-        self.calls.append(request.key)
-        return HarnessTurnOutcome(
-            HarnessOutcomeStatus.COMPLETED,
-            "claude_code",
-            session_id=_SESSION,
-            provider_turn_id="redelivered-turn",
-        )
-
-    def interrupt(self, agent: UUID) -> bool:
-        del agent
-        return False
-
-    def stopped_work(self, agent: UUID) -> tuple[str, ...]:
-        del agent
-        return ()
-
-    def schedule_work(self, agent: UUID) -> tuple[BackgroundItem, ...]:
-        del agent
-        return ()
-
-
 def _profiles(config: HostHarnessConfig) -> Callable[[UUID, str], RecordProfile]:
     def profile_for(_agent: UUID, harness: str) -> RecordProfile:
         return RecordProfile(
@@ -203,20 +164,6 @@ def _profiles(config: HostHarnessConfig) -> Callable[[UUID, str], RecordProfile]
         )
 
     return profile_for
-
-
-def _service(
-    writes: HostLocalWrites,
-    driver: _Driver,
-    config: HostHarnessConfig,
-) -> DeliveryService:
-    return DeliveryService(
-        writes,
-        system_clock(),
-        driver,
-        profiles=_profiles(config),
-        sender_lookup=lambda _agent: lambda _uuid: (None, None),
-    )
 
 
 async def _recover(writes: HostLocalWrites, config: HostHarnessConfig) -> None:
@@ -268,8 +215,6 @@ async def test_startup_projects_a_closed_delivered_turn_and_does_not_redeliver(
         record_delivery_batch(conn, key, [inbox_id], created_at=_now().isoformat())
     _write_turn(_record_path(config), key, "Completed before the host crashed")
 
-    driver = _Driver()
-    service = _service(writes, driver, config)
     # Recover after a new host starts: no running worker yet.
     await _recover(writes, config)
     with read_transaction(
@@ -279,11 +224,13 @@ async def test_startup_projects_a_closed_delivered_turn_and_does_not_redeliver(
     assert turn is not None and turn.status is ProjectedTurnStatus.COMPLETED
     assert turn.result.session_id == _SESSION
     assert turn.publication_id is not None
-    assert await service.read_reply(AGENT, inbox_id) == "Completed before the host crashed reply"
-    assert driver.calls == []
+    await _recover(writes, config)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert read_projected_turn_for_inbox(conn, inbox_id) == turn
+        assert conn.execute("SELECT COUNT(*) FROM agent_publications").fetchone() == (1,)
 
 
-async def test_startup_leaves_an_open_turn_unprojected_so_delivery_redelivers_it(
+async def test_startup_projects_consumed_open_input_as_interrupted(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
@@ -296,30 +243,11 @@ async def test_startup_leaves_an_open_turn_unprojected_so_delivery_redelivers_it
         record_delivery_batch(conn, key, [inbox_id], created_at=_now().isoformat())
     _write_turn(_record_path(config), key, "Crashed mid-turn", closed=False)
 
-    driver = _Driver()
-    service = _service(writes, driver, config)
     await _recover(writes, config)
     with read_transaction(
         writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
     ) as conn:
-        assert read_projected_turn_for_inbox(conn, inbox_id) is None
-
-    stop = asyncio.Event()
-    wake.event.set()
-    worker = asyncio.create_task(service.run_inbox(AGENT, wake.event, stop))
-    try:
-        turn = None
-        for _ in range(300):
-            with read_transaction(
-                writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
-            ) as conn:
-                turn = read_projected_turn_for_inbox(conn, inbox_id)
-            if turn is not None:
-                break
-            await asyncio.sleep(0.01)
-        assert turn is not None
-    finally:
-        stop.set()
-        wake.event.set()
-        _ = await asyncio.gather(worker, return_exceptions=True)
-    assert driver.calls == [key]
+        turn = read_projected_turn_for_inbox(conn, inbox_id)
+    assert turn is not None
+    assert turn.status is ProjectedTurnStatus.INTERRUPTED
+    assert turn.publication_id is None

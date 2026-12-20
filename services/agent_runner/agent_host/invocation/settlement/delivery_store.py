@@ -17,7 +17,7 @@ from sqlite3 import Connection
 from pydantic import TypeAdapter
 
 from base.host.boundary.untyped import object_of, object_sequence
-from services.agent_runner.agent_host.invocation.host_turn_types import TurnObservation
+from services.agent_runner.agent_host.invocation.projected_turn import TurnObservation
 
 
 def combined_input_key(inbox_ids: Sequence[int]) -> str:
@@ -45,48 +45,48 @@ def expand_members(
         if found is None:
             inbox_id = operations.get(key)
             if inbox_id is None:
-                continue
+                raise ValueError("Projected record input is missing from host_inbox")
             found = (inbox_id,)
         for inbox_id in found:
             if inbox_id not in members:
                 members.append(inbox_id)
+    if observation.origin == "input" and not members:
+        raise ValueError("Projected record input is missing from host_inbox")
+    if not set(members).issubset(operations.values()):
+        raise ValueError("Projected delivery batch has unknown host_inbox members")
     return tuple(members)
 
 
 def record_delivery_interrupt(
-    conn: Connection, reason_inbox_id: int, stopped_inbox_id: int | None
+    conn: Connection,
+    reason_inbox_id: int,
+    stopped_turn_id: str | None,
+    stopped_inbox_id: int | None,
 ) -> None:
     if not conn.in_transaction:
         raise ValueError("A delivery interrupt result requires the current transaction")
     _ = conn.execute(
-        "INSERT INTO host_delivery_interrupt_result (reason_inbox_id, stopped_inbox_id) "
-        "VALUES (?, ?)",
-        (reason_inbox_id, stopped_inbox_id),
+        "INSERT INTO host_delivery_interrupt_result "
+        "(reason_inbox_id, stopped_turn_id, stopped_inbox_id) VALUES (?, ?, ?)",
+        (reason_inbox_id, stopped_turn_id, stopped_inbox_id),
     )
 
 
-def read_delivery_interrupt(conn: Connection, reason_inbox_id: int) -> tuple[bool, int | None]:
-    if (
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' "
-            "AND name = 'host_delivery_interrupt_result'"
-        ).fetchone()
-        is None
-    ):
-        return False, None
+def read_delivery_interrupt(
+    conn: Connection, reason_inbox_id: int
+) -> tuple[bool, str | None, int | None]:
     row = object_of(
         conn.execute(
-            "SELECT stopped_inbox_id FROM host_delivery_interrupt_result WHERE reason_inbox_id = ?",
+            "SELECT stopped_turn_id, stopped_inbox_id FROM host_delivery_interrupt_result "
+            "WHERE reason_inbox_id = ?",
             (reason_inbox_id,),
         ).fetchone
     )
-    if row is None:
-        return False, None
     match row:
-        case (None,):
-            return True, None
-        case (int() as stopped,):
-            return True, stopped
+        case None:
+            return False, None, None
+        case ((None | str()) as turn_id, (None | int()) as inbox_id):
+            return True, turn_id, inbox_id
         case _:
             raise ValueError("Malformed delivery interrupt result")
 
@@ -115,24 +115,6 @@ def record_delivery_batch(
     )
 
 
-def read_delivery_batch(conn: Connection, input_key: str) -> tuple[int, ...] | None:
-    if (
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_delivery_batch'"
-        ).fetchone()
-        is None
-    ):
-        return None
-    row = object_of(
-        conn.execute(
-            "SELECT inbox_ids FROM host_delivery_batch WHERE input_key = ?", (input_key,)
-        ).fetchone
-    )
-    if row is None:
-        return None
-    return _decode_members(row)
-
-
 def read_delivery_batches(conn: Connection) -> dict[str, tuple[int, ...]]:
     if (
         conn.execute(
@@ -152,11 +134,6 @@ def read_delivery_batches(conn: Connection) -> dict[str, tuple[int, ...]]:
             case _:
                 raise ValueError("Malformed delivery batch row")
     return batches
-
-
-def read_delivery_input_keys(conn: Connection) -> dict[str, int]:
-    """The combined keys of all recorded batches, mapped to their first member's inbox id."""
-    return {key: members[0] for key, members in read_delivery_batches(conn).items() if members}
 
 
 def _decode_members(row: object) -> tuple[int, ...]:

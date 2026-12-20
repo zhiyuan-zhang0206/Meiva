@@ -21,7 +21,7 @@ from base.agents.messages.quote import HostChatQuote
 from base.agents.upload_delivery.host_attachments import AttachmentInfo
 from base.api_contracts.idempotency import BROWSER_SEND_ID_PATTERN
 from base.api_contracts.inbox_delivery import StrictInboxDelivery
-from base.api_contracts.live_chat import AttachedRunStatus
+from base.api_contracts.live_chat import AttachedRunStatus, LiveTurnID
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
 
 UtcInstant = Annotated[
@@ -124,6 +124,7 @@ class LiveTimelinePage(_Row):
 
     entries: tuple[LiveTimelineEntry | LiveCliTurn, ...]
     next_cursor: LiveCursor | None
+    active_turn_id: LiveTurnID | None = Field(default=None, exclude_if=_omitted)
     attached_run_status: AttachedRunStatus | None = Field(default=None, exclude_if=_omitted)
     server_now: UtcInstant | None = Field(default=None, exclude_if=_omitted)
     prior_messages: tuple[LivePriorMessage, ...] | None = Field(default=None, exclude_if=_omitted)

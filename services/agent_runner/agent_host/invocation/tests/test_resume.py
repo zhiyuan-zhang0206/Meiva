@@ -38,7 +38,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.runti
     RuntimeConflictError,
     RuntimeStore,
 )
-from services.agent_runner.agent_host.invocation.host_turn_types import (
+from services.agent_runner.agent_host.invocation.projected_turn import (
     ProjectedTurn,
     ProjectedTurnResult,
     ProjectedTurnStatus,
@@ -124,7 +124,7 @@ async def test_runtime_store_resumes_and_switches_from_projected_turns(
     home = tmp_path.resolve()
     writes = fixture_host(home)
     inbox_id = submit_chat(writes, "completed turn")
-    _project(writes, inbox_id, "codex", "codex-session", "codex-turn")
+    _ = _project(writes, inbox_id, "codex", "codex-session", "codex-turn")
     entry = _entry(home)
     config = _config(home, entry)
     store = RuntimeStore(writes, config)
@@ -140,7 +140,7 @@ async def test_runtime_store_resumes_and_switches_from_projected_turns(
 
     # previous_in reads the latest completed turn for the requested harness.
     claude_inbox = submit_chat(writes, "later claude turn")
-    _project(writes, claude_inbox, "claude_code", "claude-session", "claude-turn")
+    _ = _project(writes, claude_inbox, "claude_code", "claude-session", "claude-turn")
     claude = store.previous_in(AGENT, Harness.CLAUDE_CODE)
     assert claude is not None and claude.session_id == "claude-session"
     codex = store.previous_in(AGENT, Harness.CODEX)
@@ -148,27 +148,21 @@ async def test_runtime_store_resumes_and_switches_from_projected_turns(
     assert store.previous_in(AGENT, Harness.ANTIGRAVITY) is None
 
 
-def test_runtime_store_check_idle_uses_live_running_state_not_host_turns(
+def test_runtime_store_blocks_a_switch_while_a_live_turn_is_running(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
     writes = fixture_host(home)
     inbox_id = submit_chat(writes, "completed turn")
-    _project(writes, inbox_id, "claude_code", "claude-session", "claude-turn")
+    _ = _project(writes, inbox_id, "claude_code", "claude-session", "claude-turn")
     entry = _entry(home)
     store = RuntimeStore(writes, _config(home, entry))
     store.check_idle(AGENT)
-    store.running = lambda _agent: 1
+    store.running = lambda _agent: True
     with pytest.raises(RuntimeConflictError, match="running"):
         store.check_idle(AGENT)
     store.running = None
-    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute(
-            "CREATE TABLE host_provider_writer (singleton INTEGER PRIMARY KEY, writer TEXT NOT NULL)"
-        )
-        _ = conn.execute("INSERT INTO host_provider_writer VALUES (1, ?)", (str(AGENT),))
-    with pytest.raises(RuntimeConflictError, match="writer"):
-        store.check_idle(AGENT, check_writer=True)
+    store.check_idle(AGENT)
 
 
 def _write_claude_turn(path: Path, input_key: str, text: str) -> None:
@@ -253,7 +247,7 @@ async def test_verify_startup_session_checks_the_external_handoff_anchor(
 ) -> None:
     home = tmp_path.resolve()
     writes = fixture_host(home)
-    submit_chat(writes, "old request")
+    _ = submit_chat(writes, "old request")
     old_home = home / "codex-home"
     old_home.mkdir()
     _ = await complete_codex(old_home, writes)

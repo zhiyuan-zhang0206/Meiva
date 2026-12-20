@@ -16,12 +16,10 @@ import pytest
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from base.agents.inbox.host_write import OperationKey, OriginPrincipal
-from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.to_user.steps.host_store import write_agent_steps
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import RosterAgent
 from base.api_contracts.ask import AskBatch, AskQuestion
-from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.question import QuestionType, TextQuestion
 from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
 from base.api_contracts.web.commands import CommandsResponse
@@ -95,10 +93,20 @@ def _no_schedules(_agent: UUID) -> tuple[()]:
 
 
 class _NoDelivery:
+    def __init__(self) -> None:
+        self.compactions: list[tuple[UUID, str]] = []
+
+    def running_turn_id(self, agent: UUID) -> str | None:
+        del agent
+        return None
+
+    def queue_compact(self, agent: UUID, operation_key: str) -> None:
+        self.compactions.append((agent, operation_key))
+
     def request_cancel(
-        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
-    ) -> Never:
-        del agent, inbox_id, authorize
+        self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
+    ) -> bool:
+        del agent, turn_id, authorize
         raise AssertionError("this relay test does not cancel turns")
 
     async def read_reply(
@@ -187,7 +195,6 @@ def _build_remote_host_relay(
     usage_b = HostUsageLedgerService(
         writes=writes_b,
         now=lambda: _NOW,
-        resolve_harness=lambda _agent, _harness: None,
         lookup_alias=lambda _agent: 405,
     )
     routes_b = LocalRoutes(
@@ -212,7 +219,7 @@ def _build_remote_host_relay(
         {},
         lambda _: 0,
         context_usage=context_usage,
-        running_inbox=lambda _agent: None,
+        running_turn_id=lambda _agent: None,
     )
     return routes_b, UserRelay(
         writes_b,
@@ -312,7 +319,7 @@ async def _relay_http(
             {},
             lambda _: 0,
             context_usage=context_usage,
-            running_inbox=lambda _agent: None,
+            running_turn_id=lambda _agent: None,
         )
         directory = PeerDirectory(exchange, "air", frozenset({"mini"}))
         if stale_home is not None:
@@ -658,7 +665,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         {},
         {},
         lambda _: 0,
-        running_inbox=lambda _agent: None,
+        running_turn_id=lambda _agent: None,
     )
     relay_b = UserRelay(
         writes_b,
@@ -704,7 +711,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
             {},
             {},
             lambda _: 0,
-            running_inbox=lambda _agent: None,
+            running_turn_id=lambda _agent: None,
         )
         relay_a = UserRelay(
             writes_a,
@@ -791,9 +798,10 @@ async def test_live_roster_carries_the_agent_context_meter(tmp_path: Path) -> No
 
 async def test_user_compact_command_is_queued_for_an_external_agent(tmp_path: Path) -> None:
     writes = _build_node(tmp_path / "node", "mini", host_node="mini")
+    delivery = _NoDelivery()
     routes = LocalRoutes(
         writes,
-        _NoDelivery(),
+        delivery,
         {_RELAY_AGENT: Harness.CODEX},
         OriginPrincipal(f"user:{writes.node.cluster_id}"),
         projection=ProjectionReader(writes, now=lambda: _NOW),
@@ -802,14 +810,12 @@ async def test_user_compact_command_is_queued_for_an_external_agent(tmp_path: Pa
         agent=_RELAY_AGENT, operation_key="compact", content="/compact", delivery=None
     )
     status, raw, _ = await routes.submit(submission.model_dump_json().encode())
-    assert status == 200
+    assert status == 202
     receipt = _JSON_OBJ.validate_json(raw)
-    assert receipt["inserted"] is True
-    inbox_id = receipt["inbox_id"]
-    assert isinstance(inbox_id, int)
+    assert receipt["kind"] == "compact_queued"
+    assert delivery.compactions == [(_RELAY_AGENT, receipt["operation_key"])]
     with writes.local_turn_transaction(_RELAY_AGENT, write=False) as (conn, _):
-        fact = read_inbound_fact(conn, _RELAY_AGENT, inbox_id)
-    assert fact is not None and fact.delivery is InboxDelivery.QUEUE
+        assert conn.execute("SELECT count(*) FROM host_inbox").fetchone() == (0,)
 
 
 async def test_attached_activity_omits_stop_and_attachment_controls(tmp_path: Path) -> None:

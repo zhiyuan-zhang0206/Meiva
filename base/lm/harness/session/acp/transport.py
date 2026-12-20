@@ -3,21 +3,34 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import signal
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from io import IOBase
 from pathlib import Path
 
+import psutil
+
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from base.host.env.harness.owned_session import (
+    OwnedSession,
+    capture_owned_session,
+    stop_owned_session,
+)
+from base.host.env.lifecycle import StopOutcome, stop_process
+from base.host.env.process_lifecycle import (
+    ProcessKind,
+    StopRequest,
+    StopTarget,
+    spawn_plan,
+    stop_plan,
+)
 from base.lm.harness.events import StreamEnd, StreamEndReason
 from base.lm.harness.process import (
     READ_CHUNK_BYTES,
     ProcessFamily,
     PsutilChildProbe,
-    WaitClock,
     apply_process_oom_score_adj,
     drain_pipe,
     iter_lines,
@@ -25,12 +38,12 @@ from base.lm.harness.process import (
 )
 from base.lm.harness.session import ResumeIdentityMismatchError, SessionClosedError
 from base.lm.harness.session.acp.frames import validate_envelope
+from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 
 # meiva:link base/lm/harness/session/acp/README.md
 MAX_FRAME_BYTES = 256 * 1024 * 1024
 
 
-CANCEL_POLL_SECONDS = 0.02
 STDERR_TAIL_LINES = 40
 
 
@@ -129,10 +142,8 @@ class AcpTransport:
         environ: Mapping[str, str],
         owner_uid: int,
         process_marker: tuple[str, str],
-        clock: WaitClock,
         settle_seconds: float,
         request_seconds: float,
-        harness: str,
         executable_label: str,
         max_frame_bytes: int = MAX_FRAME_BYTES,
         oom_score_adj: int | None = None,
@@ -141,10 +152,9 @@ class AcpTransport:
         self._environ = dict(environ)
         self._owner_uid = owner_uid
         self._process_marker = process_marker
-        self._clock = clock
+        self._owned: OwnedSession | None = None
         self._settle_seconds = settle_seconds
         self._request_seconds = request_seconds
-        self._harness = harness
         self._label = executable_label
         self._max_frame_bytes = max_frame_bytes
         self._oom_score_adj = oom_score_adj
@@ -210,11 +220,15 @@ class AcpTransport:
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
+            start_new_session=spawn_plan(
+                ProcessKind.EXTERNAL_CLI, harness="antigravity"
+            ).start_new_session,
         )
         process = asyncio.subprocess.Process(io, protocol, loop)
         self._process = process
         self._stdio = io
+        with contextlib.suppress(ProcessLookupError, psutil.NoSuchProcess):
+            self._owned = capture_owned_session(process.pid, process_control=SYSTEM_PROCESS_CONTROL)
         probe = PsutilChildProbe()
         _ = apply_process_oom_score_adj(process.pid, self._oom_score_adj, probe=probe)
         self._family = ProcessFamily(
@@ -357,52 +371,56 @@ class AcpTransport:
         if self._family is not None:
             self._family.observe()
 
-    async def close(self, *, broken: bool = False, agent_id: int | None = None) -> None:
+    async def close(self, *, broken: bool = False) -> None:
         async with self._close_lock:
-            await self._close_process(broken=broken, agent_id=agent_id)
+            await self._close_process(broken=broken)
 
-    async def _close_process(self, *, broken: bool, agent_id: int | None) -> None:
+    async def _close_process(self, *, broken: bool) -> None:
         process, io, family = self._process, self._stdio, self._family
+        if process is None or io is None:
+            return
+        loop = asyncio.get_running_loop()
+        plan = stop_plan(ProcessKind.EXTERNAL_CLI, harness="antigravity")
+
+        def eof() -> None:
+            if process.stdin is not None:
+                _ = loop.call_soon_threadsafe(process.stdin.close)
+
         try:
-            if process is not None and io is not None:
-                try:
-                    if family is not None:
-                        family.observe()
-                    if not broken:
-                        await self._request_exit(process)
-                finally:
-                    stdin = io.get_pipe_transport(0)
-                    if isinstance(stdin, asyncio.WriteTransport) and not stdin.is_closing():
-                        stdin.abort()
-                    io.close()
-                    try:
-                        if family is not None:
-                            family.observe_session(include_marked=broken)
-                            family.kill()
-                    finally:
-                        await self._close_streams(process)
+            if family is not None:
+                family.observe()
+            if self._owned is not None:
+                await asyncio.to_thread(
+                    stop_owned_session,
+                    self._owned,
+                    plan=plan,
+                    request=eof,
+                    process_control=SYSTEM_PROCESS_CONTROL,
+                )
+            if family is not None:
+                family.observe_session(include_marked=broken)
+                await self._stop_observed(family, process.pid)
         finally:
             if family is not None:
-                observed_root = await family.settle(
-                    harness=self._harness,
-                    include_marked=broken,
-                    agent_id=agent_id,
-                    timeout=self._settle_seconds,
-                    clock=self._clock,
-                    poll_seconds=CANCEL_POLL_SECONDS,
-                )
-                self.close_isolated = (
-                    True if observed_root and self._returncode is not None else None
-                )
                 family.close()
                 self._family = None
+            io.close()
+            await self._close_streams(process)
+        self.close_isolated = self._owned is not None and self._returncode is not None
 
-    async def _request_exit(self, process: asyncio.subprocess.Process) -> None:
-        if process.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                process.send_signal(signal.SIGINT)
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(process.wait(), timeout=self._settle_seconds)
+    @staticmethod
+    async def _stop_observed(family: ProcessFamily, pid: int) -> None:
+        members = family.owned()
+        if not members:
+            return
+        plan = replace(
+            stop_plan(ProcessKind.EXTERNAL_CLI, harness="antigravity"),
+            request=StopRequest.NONE,
+            target=StopTarget.OBSERVED_TREE,
+        )
+        result = await asyncio.to_thread(stop_process, pid, plan=plan, observed=members)
+        if result.outcome is StopOutcome.SURVIVED:
+            raise RuntimeError(f"Antigravity descendants did not stop: {result.survivors}")
 
     async def _close_streams(self, process: asyncio.subprocess.Process) -> None:
         try:

@@ -14,7 +14,7 @@ from typing import Protocol
 from base.agents.history.timeline_item import TimelineItem
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_sequence
-from services.agent_runner.agent_host.invocation.host_turn_types import (
+from services.agent_runner.agent_host.invocation.projected_turn import (
     ProjectedTurn,
     ProjectedTurnStatus,
 )
@@ -35,8 +35,8 @@ __all__ = [
 @dataclass(frozen=True, slots=True)
 class ProjectedTurnQuery:
     turn: ProjectedTurn
-    inbox_id: int
-    inbox_operation_id: str
+    inbox_id: int | None
+    inbox_operation_id: str | None
     inputs: tuple[tuple[int, str], ...]
 
 

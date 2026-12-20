@@ -36,12 +36,11 @@ from base.host.boundary.untyped import object_of
 from base.native_process.ownership import OwnedProcess
 from base.native_process.unix_peer import UnixPeerError, UnixPeerSocket, peer_pid
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
-from services.agent_runner.agent_host.invocation.host_local import HarnessTurn, HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnInput
-from services.agent_runner.agent_host.invocation.provider.host_turn import (
+from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
+from services.agent_runner.agent_host.invocation.provider.session_config import (
     HostHarnessConfig,
 )
-from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 
 from ..birth import ManagedBirthService
 from ..capabilities import sdk_routes
@@ -111,16 +110,16 @@ class HostSDKServer:
             yield
 
     # meiva:note
-    # The launch's `register` is bound to the agent of `turn`, not to the turn: a provider enters
+    # The launch's `register` is bound to the agent: a provider enters
     # it once, when its process opens, and leaves it when the process closes.
-    def tools(self, turn: HarnessTurn | HostTurnInput, config: HostHarnessConfig) -> HostToolLaunch:
-        births, parent = self._births, turn.inbound.receipt.agent
-        register = partial(self._register, parent, config.workspace, disabled=())
+    def tools(self, agent: UUID, config: HostHarnessConfig) -> HostToolLaunch:
+        births = self._births
+        register = partial(self._register, agent, config.workspace, disabled=())
         return HostToolLaunch(
             self.path,
             self.interpreter,
             register,
-            may_spawn=births is not None and births.allows_parent(parent),
+            may_spawn=births is not None and births.allows_parent(agent),
             may_send=self._delivery is not None,
             peer_tools=self._provider_peer_tools(),
             may_ask=self._questions_available,

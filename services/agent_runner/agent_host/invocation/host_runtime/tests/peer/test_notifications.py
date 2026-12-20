@@ -62,17 +62,21 @@ from services.agent_runner.agent_host.invocation.host_runtime.routes import (
     LocalRoutes,
     local_user_routes,
 )
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnRecord,
-    HostTurnResult,
+from services.agent_runner.agent_host.invocation.host_turn_projection import ProjectedTurnQuery
+from services.agent_runner.agent_host.invocation.projected_turn import (
+    ProjectedTurnResult,
+    ProjectedTurnStatus,
+    TurnObservation,
 )
-from services.agent_runner.agent_host.invocation.settlement.cli_turns import record_cli_turn
+from services.agent_runner.agent_host.invocation.settlement.delivery_projection import (
+    RecordProfile,
+    write_projection,
+)
 from services.agent_runner.browser_http.app import create_browser_app
 from services.agent_runner.browser_http.server import local_route_caller
 
 from ..host_fixture import (
     fixed_now,
-    fixed_reply,
 )
 
 _USER = OriginPrincipal("user:fixture")
@@ -149,10 +153,16 @@ class _World:
 
 
 class _NoDelivery:
+    def running_turn_id(self, agent: UUID) -> str | None:
+        return None
+
+    def queue_compact(self, agent: UUID, operation_key: str) -> None:
+        raise AssertionError("notification routes do not queue compaction")
+
     def request_cancel(
-        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
-    ) -> HostTurnRecord:
-        del agent, inbox_id, authorize
+        self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
+    ) -> bool:
+        del agent, turn_id, authorize
         raise AssertionError("notification routes do not cancel turns")
 
     async def read_reply(
@@ -190,7 +200,23 @@ def _publish_inline(world: _World, agent: UUID, content: str, key: str) -> None:
 
 def _publish_cli(world: _World, agent: UUID, key: str, text: str) -> None:
     with world.writes.local_turn_transaction(agent, write=True) as (conn, _):
-        assert record_cli_turn(conn, key, fixed_reply(text), now=fixed_now()) is not None
+        turn = TurnObservation(
+            ProjectedTurnResult(
+                harness="claude_code",
+                session_id="test-session",
+                provider_turn_id=text,
+            ),
+            ProjectedTurnStatus.COMPLETED,
+            origin="harness",
+        )
+        published = write_projection(
+            conn,
+            turn,
+            profile=RecordProfile("claude_code"),
+            now=fixed_now(),
+            has_reply=True,
+        )
+        assert published is not None and published.publication_id is not None
 
 
 def _chat_view(world: _World, agent: UUID, command: object) -> None:
@@ -549,14 +575,23 @@ async def test_preview_cache_caches_resolved_text_and_retries_none(
         "Meiva agent to user: second",
     ]
 
-    async def cli_reply(_agent: UUID, result: HostTurnResult) -> str:
-        calls.append(result.provider_turn_id)
-        value = responses[len(calls) - 1]
-        if value == "fail":
-            raise ValueError("provisional")
-        return value
+    class _Evidence:
+        def read_reply(self, query: ProjectedTurnQuery) -> str | None:
+            calls.append(query.turn.result.provider_turn_id)
+            value = responses[len(calls) - 1]
+            if value == "fail":
+                raise ValueError("provisional")
+            return value
 
-    world.projection = ProjectionReader(world.writes, cli_reply=cli_reply, now=fixed_now)
+        def read_work(self, query: ProjectedTurnQuery) -> None:
+            return None
+
+        def read_input_timestamp(self, query: ProjectedTurnQuery) -> None:
+            return None
+
+    world.projection = ProjectionReader(
+        world.writes, evidence=lambda _agent, _: _Evidence(), now=fixed_now
+    )
     world.notifications = world._notifications(world.projection)
     _publish_cli(world, AGENT, "cli-1", "first")
 

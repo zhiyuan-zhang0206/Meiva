@@ -14,7 +14,7 @@ from .work_steps import bounded_work_item, work_chat_visibility, work_item_id
 
 def project_work_record(
     harness: str,
-    input_key: str,
+    input_key: str | None,
     rows: Sequence[RecordRow],
     *,
     offset: int = 0,
@@ -24,7 +24,7 @@ def project_work_record(
     for row in rows:
         _ = scrub(row.fields)
     files = tuple(FileRow(offset + row.offset, offset + row.end, row.fields) for row in rows)
-    keys = tuple(dict.fromkeys((input_key, *input_keys)))
+    keys = tuple(dict.fromkeys(input_keys if input_key is None else (input_key, *input_keys)))
     inbound = TimelineItem(item_id="input", kind="inbound_chat", payload="")
     projected = project_record_rows(
         files,
@@ -35,7 +35,7 @@ def project_work_record(
         unread=UnreadRows(),
     )
     attributed = {turn for turn, key in projected.input_turns if key in keys}
-    observed = tuple(row for row in projected.items if row.turn in attributed)
+    observed = tuple(row for row in projected.items if input_key is None or row.turn in attributed)
     launches = _agy_tool_launches(files) if harness == "antigravity" else {}
     return _work_items(observed, settled_tools_only=settled_tools_only, launches=launches)
 

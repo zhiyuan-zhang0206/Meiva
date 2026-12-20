@@ -67,7 +67,9 @@ CREATE TABLE IF NOT EXISTS host_delivery_batch (
 _DELIVERY_INTERRUPT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS host_delivery_interrupt_result (
     reason_inbox_id INTEGER PRIMARY KEY REFERENCES host_inbox (id),
-    stopped_inbox_id INTEGER
+    stopped_inbox_id INTEGER,
+    stopped_turn_id TEXT,
+    CHECK (stopped_turn_id IS NULL OR length(stopped_turn_id) > 0)
 ) STRICT
 """
 

@@ -131,8 +131,7 @@ export interface components {
         };
         CancelTurnReceipt: {
             agent: string;
-            inbox_id_decimal: string;
-            status: "running" | "completed" | "failed" | "reconciliation_required";
+            turn_id: components["schemas"]["LiveTurnID"];
             cancel_requested: boolean;
         };
         ChatViewReceipt: {
@@ -183,6 +182,11 @@ export interface components {
         };
         CommandsResponse: {
             commands: components["schemas"]["CommandItem"][];
+        };
+        CompactQueuedReceipt: {
+            kind: "compact_queued";
+            agent: string;
+            operation_key: string;
         };
         ConfigFieldWriteResult: {
             ok: boolean;
@@ -492,11 +496,13 @@ export interface components {
         LiveTimelinePage: {
             entries: (components["schemas"]["LiveTimelineEntry"] | components["schemas"]["LiveCliTurn"])[];
             next_cursor: string | null;
+            active_turn_id?: components["schemas"]["LiveTurnID"] | null;
             attached_run_status?: ("running" | "idle" | "unavailable") | null;
             server_now?: string | null;
             prior_messages?: components["schemas"]["LivePriorMessage"][] | null;
             next_before_prior_id?: string | null;
         };
+        LiveTurnID: string;
         LiveUserAgent: {
             agent: string;
             harness: components["schemas"]["Harness"];

@@ -1,5 +1,5 @@
 import {
-  validateAgentRoster, validateAttachedSendReceipt, validateCancelTurnReceipt,
+  validateAgentRoster, validateAttachedSendReceipt, validateCancelTurnReceipt, validateCompactQueuedReceipt,
   validateLiveRosterAgent, validateLiveCliTurn, validateLivePriorMessage,
   validateLiveTimelineEntry, validateLiveTimelinePage, validateSendReceipt,
   validateWorkspaceDocumentResponse, validateAttachmentInfo, type Validator,
@@ -43,6 +43,7 @@ export interface LiveTimelinePage {
   readonly entries: LiveTurn[];
   readonly server_now?: string;
   readonly next_cursor: string | null;
+  readonly active_turn_id?: string;
   readonly attached_run_status?: "running" | "idle" | "unavailable";
   readonly prior_messages?: readonly PriorChatMessage[];
   readonly next_before_prior_id?: string | null;
@@ -240,6 +241,7 @@ export function readLiveTimeline(value: unknown, before: string | null, report: 
   return {
     entries,
     ...(value.server_now == null ? {} : { server_now: value.server_now }),
+    ...(value.active_turn_id == null ? {} : { active_turn_id: value.active_turn_id }),
     next_cursor: cursor,
     ...(value.attached_run_status == null ? {} : { attached_run_status: value.attached_run_status }),
     ...(prior === undefined ? {} : { prior_messages: prior }),
@@ -261,6 +263,12 @@ export function readEarlierChatTimeline(
 
 export function checkLiveSubmission(value: unknown, agent: LiveChatAgent, operationKey: string) {
   if (!record(value)) throw new Error("Invalid live Chat delivery receipt.");
+  if (validateCompactQueuedReceipt(value)) {
+    if (value.agent !== agent.agent || value.operation_key !== operationKey) {
+      throw new Error("Invalid live Chat compaction receipt.");
+    }
+    return { kind: value.kind };
+  }
   if ("attachment_payload" in value) {
     if (!validateAttachedSendReceipt(value) || value.agent !== agent.agent ||
         value.operation_key !== operationKey) {
@@ -285,9 +293,9 @@ export function checkLiveSubmission(value: unknown, agent: LiveChatAgent, operat
   return { inboxId: value.inbox_id, inserted: value.inserted, attachments: undefined };
 }
 
-export function readLiveCancellation(value: unknown, agent: LiveChatAgent, inbox: string) {
-  if (!validateCancelTurnReceipt(value) || value.agent !== agent.agent || value.inbox_id_decimal !== inbox) {
+export function readLiveCancellation(value: unknown, agent: LiveChatAgent, turnId: string) {
+  if (!validateCancelTurnReceipt(value) || value.agent !== agent.agent || value.turn_id !== turnId) {
     throw new Error("Invalid live Chat cancellation receipt.");
   }
-  return { status: value.status, cancel_requested: value.cancel_requested };
+  return { cancel_requested: value.cancel_requested };
 }

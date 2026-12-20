@@ -34,15 +34,19 @@ from services.agent_runner.agent_host.invocation.external.host_projection import
     collect_external_work,
     follow_external_record,
     scan_external_record,
+    startup_external_scan,
 )
 from services.agent_runner.agent_host.invocation.host_turn_projection import (
     read_projected_input_timestamp,
     read_projected_reply,
     read_projected_work,
 )
-from services.agent_runner.agent_host.invocation.host_turn_types import (
+from services.agent_runner.agent_host.invocation.projected_turn import (
     ProjectedTurnFailure,
     ProjectedTurnStatus,
+)
+from services.agent_runner.agent_host.invocation.projected_turn_schema import (
+    ensure_projection_schema,
 )
 from services.agent_runner.agent_host.invocation.provider.claude_record import cli_turn_id
 from services.agent_runner.agent_host.invocation.settlement.delivery_store import (
@@ -51,7 +55,6 @@ from services.agent_runner.agent_host.invocation.settlement.delivery_store impor
 )
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
     attach_projected_reply_publication,
-    ensure_projection_schema,
     persist_record_scan,
     read_inbox_operation_ids,
     read_projected_turn,
@@ -199,8 +202,7 @@ def test_claude_record_follow_and_read_api(tmp_path: Path) -> None:
 
     _ = attach_projected_reply_publication(
         conn,
-        stored.turn_key,
-        inbox_operation_id=operation_id,
+        stored,
         mode="prefix",
         created_at=_NOW,
     )
@@ -216,7 +218,7 @@ def test_follow_external_record_projects_a_combined_delivery_batch(tmp_path: Pat
     home.mkdir()
     workspace.mkdir()
     conn = _database()
-    first, first_key = _fact(conn, "batch-first", "first")
+    first, _first_key = _fact(conn, "batch-first", "first")
     second, _ = _fact(conn, "batch-second", "second")
     key = combined_input_key([first, second])
     record_delivery_batch(conn, key, [first, second], created_at="2026-12-19T11:00:00+00:00")
@@ -252,8 +254,7 @@ def test_follow_external_record_projects_a_combined_delivery_batch(tmp_path: Pat
     assert read_projected_turn_inputs(conn, turn_key) == (first, second)
     _ = attach_projected_reply_publication(
         conn,
-        turn_key,
-        inbox_operation_id=first_key,
+        first_turn,
         mode="prefix",
         created_at=_NOW,
     )
@@ -342,8 +343,7 @@ def test_claude_merged_inputs_share_the_answering_turn(tmp_path: Path) -> None:
     assert first_turn.turn_key == second_turn.turn_key
     _ = attach_projected_reply_publication(
         conn,
-        first_turn.turn_key,
-        inbox_operation_id=first_key,
+        first_turn,
         mode="prefix",
         created_at=_NOW,
     )
@@ -357,7 +357,7 @@ def test_claude_merged_inputs_share_the_answering_turn(tmp_path: Path) -> None:
     assert read_projected_input_timestamp(conn, second, reader) == "2026-12-17T00:00:00Z"
 
 
-def test_claude_cli_origin_turn_stays_out_of_the_projected_store(tmp_path: Path) -> None:
+def test_claude_harness_origin_turn_is_projected_without_inputs(tmp_path: Path) -> None:
     home, workspace = tmp_path / ".claude", tmp_path / "work"
     home.mkdir()
     workspace.mkdir()
@@ -389,13 +389,73 @@ def test_claude_cli_origin_turn_stays_out_of_the_projected_store(tmp_path: Path)
     assert len(scan.turns) == 1
     cli = scan.turns[0]
     assert (cli.origin, cli.status, cli.input_keys) == (
-        "cli",
+        "harness",
         ProjectedTurnStatus.COMPLETED,
         (),
     )
     assert cli.result.provider_turn_id == cli_turn_id(_CLAUDE_SESSION, "own-prompt")
-    follow = follow_external_record(_database(), source, _CLAUDE_SESSION, now=_NOW)
-    assert follow.written == ()
+    conn = _database()
+    follow = follow_external_record(conn, source, _CLAUDE_SESSION, now=_NOW)
+    assert follow.written == (cli.turn_key,)
+    stored = read_projected_turn(conn, cli.turn_key)
+    assert stored is not None and stored.origin == "harness"
+    assert read_projected_turn_inputs(conn, cli.turn_key) == ()
+    assert follow_external_record(conn, source, _CLAUDE_SESSION, now=_NOW).written == ()
+
+
+def test_startup_projects_autonomous_turns_from_the_session_linked_by_an_input(
+    tmp_path: Path,
+) -> None:
+    home, workspace = tmp_path / ".claude", tmp_path / "work"
+    home.mkdir()
+    workspace.mkdir()
+    conn = _database()
+    _, key = _fact(conn, "first-link", "hello")
+    own_opening = {
+        **_claude_row(
+            "user",
+            "own",
+            None,
+            [{"type": "text", "text": "<task-notification>done</task-notification>"}],
+            message_id="",
+        ),
+        "promptId": "own",
+        "origin": {"kind": "task-notification"},
+    }
+    own_reply = _claude_row(
+        "assistant",
+        "own-close",
+        "own",
+        [{"type": "text", "text": "done"}],
+        message_id="own-message",
+        stop_reason="end_turn",
+    )
+    first = _claude_row(
+        "user",
+        key_uuid(key),
+        None,
+        [{"type": "text", "text": "hello"}],
+        message_id="",
+    )
+    _ = _claude_record(home, workspace, [own_opening, own_reply, first])
+    foreign_session = str(UUID(int=9))
+    foreign = project_record_path(home, workspace, foreign_session)
+    _ = foreign.write_text(
+        "".join(
+            json.dumps({**row, "sessionId": foreign_session}) + "\n"
+            for row in (own_opening, own_reply)
+        ),
+        encoding="utf-8",
+    )
+
+    source = ExternalRecordSource("claude_code", home, workspace)
+    scan = startup_external_scan(conn, source, now=_NOW)
+    assert not scan.gaps
+    autonomous, opening = scan.turns
+    assert autonomous.origin == "harness" and autonomous.input_keys == ()
+    assert opening.origin == "input" and opening.input_keys == (key,)
+    assert opening.status is ProjectedTurnStatus.INTERRUPTED
+    assert all(turn.result.session_id == _CLAUDE_SESSION for turn in scan.turns)
 
 
 def _codex_row(kind: str, **payload: object) -> dict[str, object]:
@@ -492,8 +552,7 @@ def test_codex_record_follow_read_api_and_failure(tmp_path: Path) -> None:
     assert stored is not None and stored.status is ProjectedTurnStatus.COMPLETED
     _ = attach_projected_reply_publication(
         conn,
-        stored.turn_key,
-        inbox_operation_id=operation_id,
+        stored,
         mode="prefix",
         created_at=_NOW,
     )
@@ -590,8 +649,7 @@ def test_agy_record_follow_read_api_and_cli_origin_turn(tmp_path: Path) -> None:
     assert stored is not None and stored.status is ProjectedTurnStatus.COMPLETED
     _ = attach_projected_reply_publication(
         conn,
-        stored.turn_key,
-        inbox_operation_id=operation_id,
+        stored,
         mode="prefix",
         created_at=_NOW,
     )
@@ -617,9 +675,9 @@ def test_agy_record_follow_read_api_and_cli_origin_turn(tmp_path: Path) -> None:
         for row in background:
             _ = stream.write(json.dumps(row) + "\n")
     again = follow_external_record(conn, source, _AGY_SESSION, now=_NOW)
-    assert again.written == ()
+    assert len(again.written) == 1 and "agy-background:" in again.written[0]
     scan = scan_external_record(source, _AGY_SESSION, (operation_id,), now=_NOW)
-    cli_turns = [turn for turn in scan.turns if turn.origin == "cli"]
+    cli_turns = [turn for turn in scan.turns if turn.origin == "harness"]
     assert len(cli_turns) == 1 and cli_turns[0].input_keys == ()
     assert cli_turns[0].result.provider_turn_id.startswith("agy-background:")
 
@@ -663,8 +721,7 @@ def test_claude_late_close_replaces_the_interrupted_projection(tmp_path: Path) -
     assert closed.failure_reason is None and closed.failure_detail is None
     _ = attach_projected_reply_publication(
         conn,
-        closed.turn_key,
-        inbox_operation_id=operation_id,
+        closed,
         mode="prefix",
         created_at=_NOW,
     )
@@ -695,8 +752,7 @@ def test_codex_late_close_replaces_the_interrupted_projection(tmp_path: Path) ->
     assert closed.failure_reason is None
     _ = attach_projected_reply_publication(
         conn,
-        closed.turn_key,
-        inbox_operation_id=operation_id,
+        closed,
         mode="prefix",
         created_at=_NOW,
     )
@@ -737,8 +793,7 @@ def test_agy_late_close_replaces_the_interrupted_projection_with_a_stable_identi
     assert closed.failure_reason is None
     _ = attach_projected_reply_publication(
         conn,
-        closed.turn_key,
-        inbox_operation_id=operation_id,
+        closed,
         mode="prefix",
         created_at=_NOW,
     )
@@ -780,8 +835,7 @@ def test_agy_record_provider_status_maps_to_the_closed_projection_field(
     assert stored.provider_status == status
     _ = attach_projected_reply_publication(
         conn,
-        stored.turn_key,
-        inbox_operation_id=operation_id,
+        stored,
         mode="prefix",
         created_at=_NOW,
     )

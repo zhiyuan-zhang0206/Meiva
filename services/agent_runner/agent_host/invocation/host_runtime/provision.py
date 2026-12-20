@@ -14,6 +14,10 @@ from base.cluster.authority.peer_contract.legacy_aliases import (
 )
 from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.db.sqlite.write import read_transaction
+from services.agent_runner.agent_host.invocation.external.harness_process import (
+    HarnessProcessRecord,
+)
+from services.agent_runner.agent_host.invocation.harness_process_store import read_harness_process
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
     read_client_binding,
@@ -108,6 +112,15 @@ def _open_local_placement(
     user_home: Path,
     prepare_agent: Callable[[AgentConfig], None] | None,
 ) -> Literal["managed", "attached", "record_free"] | None:
+    try:
+        _reap_harness_process(writes, entry.agent)
+    except (OSError, RuntimeError, ValueError) as exc:
+        _log.error(
+            "Agent %s stays inactive because its harness process could not be reaped: %s",
+            entry.agent,
+            exc,
+        )
+        return None
     with _agent_snapshot(writes, entry.agent) as conn:
         already_active = conn is not None and _has_tables(conn, *_ACTIVE_TABLES)
         try:
@@ -139,6 +152,15 @@ def _open_local_placement(
     if not already_active:
         writes.activate(entry.agent)
     return "managed"
+
+
+def _reap_harness_process(writes: HostLocalWrites, agent: UUID) -> None:
+    with _agent_snapshot(writes, agent) as conn:
+        if conn is None or not _has_tables(conn, *_ACTIVE_TABLES):
+            return
+        process = read_harness_process(conn)
+    if process is not None:
+        HarnessProcessRecord(writes).reap(agent)
 
 
 def _selected_client(

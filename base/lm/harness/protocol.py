@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, Sequence
 from typing import Protocol
 
 from base.lm.harness.cancel import CancelReport
@@ -26,7 +26,7 @@ class HarnessSession(Protocol):
 
     async def close(self, *, reason: str = "closed") -> None: ...
 
-    def events(self) -> AsyncIterator[BridgeEvent]: ...
+    def events(self) -> AsyncGenerator[BridgeEvent, None]: ...
 
     async def deliver(self, inputs: Sequence[HarnessInput]) -> None: ...
 

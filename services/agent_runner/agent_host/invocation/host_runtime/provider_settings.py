@@ -25,7 +25,7 @@ from base.lm.providers.registry import build_model_catalog
 from base.paths import workspaces_path
 from meiva.input_composer.startup import ComposerSettings
 from services.agent_runner.agent_host.invocation.host_local import ExternalHarnessHandoff
-from services.agent_runner.agent_host.invocation.provider.host_turn import (
+from services.agent_runner.agent_host.invocation.provider.session_config import (
     ClaudeRateLimitObserver,
     HostHarnessConfig,
 )

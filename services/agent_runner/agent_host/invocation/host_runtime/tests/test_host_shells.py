@@ -4,7 +4,7 @@ import asyncio
 import json
 import os
 import sys
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from itertools import count
@@ -14,7 +14,6 @@ from uuid import UUID
 
 import pytest
 
-from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.incarnation.host_sdk import (
     AllocateShellSession,
     CompleteBackgroundShell,
@@ -36,6 +35,9 @@ from services.agent_runner.agent_host.invocation.host_local import HostLocalNode
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.lifecycle_capability import (
     LifecycleAccess,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    RecordedTurns,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.host_shells import (
     HostShells,
 )
@@ -53,14 +55,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk_socke
     host_sdk_socket_path,
     serve_host_sdk,
 )
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
-    HostTurnResult,
-    HostTurnStatus,
-)
-from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
-from services.agent_runner.agent_host.invocation.provider.sdk_tools import ProcessSDKRegistration
 
 
 def _wire(request: HostSDKRequest) -> bytes:
@@ -101,33 +95,6 @@ async def _wire_caller(path: Path) -> AsyncGenerator[asyncio.subprocess.Process]
             _ = await asyncio.wait_for(process.wait(), 5)
 
 
-async def _settled_agent(
-    writes: HostLocalWrites,
-    sdk: HostSDKServer,
-    pid: int,
-    home: Path,
-    now: Callable[[], datetime],
-) -> ProcessSDKRegistration:
-    config = HostHarnessConfig(
-        Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
-    )
-    registration = ProcessSDKRegistration()
-
-    async def execute(turn: HostTurnInput) -> HostTurnResult:
-        registration.follow(sdk.tools(turn, config), pid)
-        return HostTurnResult(
-            harness="claude_code",
-            session_id="fixture-session",
-            provider_turn_id="fixture-turn",
-            evidence_ref="sealed:fixture",
-        )
-
-    executor = HostTurnExecutor(writes, execute, now)
-    record = await executor.run_next(AGENT)
-    assert record is not None and record.status is HostTurnStatus.COMPLETED
-    return registration
-
-
 class _Clock:
     def __init__(self, current: datetime) -> None:
         self.current = current
@@ -156,40 +123,7 @@ def _host(home: Path, waker: _WakeRecorder) -> HostLocalWrites:
     writes = HostLocalWrites(node, lambda _origin, agent: agent == AGENT, waker)
     writes.activate(AGENT)
     record_local(writes.node.host_db, writes.node.local_node, AGENT)
-    _ = writes.accept(
-        InboundRequest(
-            AGENT,
-            OriginPrincipal("user:fixture"),
-            OperationKey("node-send-v2:0190a000-0000-4a2f-8180-4641140eeb2e"),
-            "chat",
-            "initial turn",
-        )
-    )
     return writes
-
-
-@asynccontextmanager
-async def _running_turn(writes: HostLocalWrites, clock: _Clock) -> AsyncGenerator[HostTurnInput]:
-    entered: asyncio.Queue[HostTurnInput] = asyncio.Queue()
-    release = asyncio.Event()
-
-    async def execute(turn: HostTurnInput) -> HostTurnResult:
-        entered.put_nowait(turn)
-        _ = await release.wait()
-        return HostTurnResult(
-            harness="meiva",
-            session_id="sess-1",
-            provider_turn_id="turn-1",
-            evidence_ref="ev-1",
-        )
-
-    turns = HostTurnExecutor(writes, execute, clock.now)
-    runner = asyncio.create_task(turns.run_next(AGENT))
-    try:
-        yield await asyncio.wait_for(entered.get(), timeout=5.0)
-    finally:
-        release.set()
-        _ = await asyncio.wait_for(runner, timeout=5.0)
 
 
 @asynccontextmanager
@@ -228,9 +162,8 @@ async def _pty_service(home: Path) -> AsyncGenerator[PtySessionBackend]:
             _ = await asyncio.wait_for(proc.wait(), timeout=2.0)
 
 
-async def _run_codeact_in_turn(
+async def _run_codeact(
     sdk: HostSDKServer,
-    turn: HostTurnInput,
     workspace: Path,
     action: str,
     *,
@@ -253,9 +186,7 @@ async def _run_codeact_in_turn(
         env=env,
     )
     assert proc.pid is not None
-    with sdk.register_harness_process(
-        turn.inbound.receipt.agent, workspace, proc.pid, disabled=disabled
-    ):
+    with sdk.register_harness_process(AGENT, workspace, proc.pid, disabled=disabled):
         out, err = await asyncio.wait_for(proc.communicate(), timeout=20.0)
     assert proc.returncode == 0, f"codeact failed ({proc.returncode}): {err.decode()}"
     return json.loads(out.decode())
@@ -285,9 +216,6 @@ def _wire_shell_capabilities(
         capability_bridge,
     )
 
-    async def no_turn(_turn: HostTurnInput) -> HostTurnResult:
-        raise AssertionError("shell capability tests run no turn")
-
     sdk.register_external_bridge(
         capability_bridge(
             state_dir=home / "state",
@@ -295,7 +223,7 @@ def _wire_shell_capabilities(
             writes=writes,
             provider_roster={AGENT: Harness.MEIVA},
             aliases=None,
-            turns=HostTurnExecutor(writes, no_turn, clock.now),
+            turns=RecordedTurns(),
             clock=clock.now,
             allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000901"),
             lifecycle=LifecycleAccess(shells=shells),
@@ -342,11 +270,10 @@ async def test_codeact_shells_lifecycle_and_active_counts(short_tmp: Path) -> No
             )
         },
         shells.active_count,
-        running_inbox=lambda _agent: None,
+        running_turn_id=lambda _agent: None,
     )
 
     async with (
-        _running_turn(writes, clock) as turn,
         _pty_service(home) as backend,
         AsyncExitStack() as stack,
     ):
@@ -363,7 +290,7 @@ async def test_codeact_shells_lifecycle_and_active_counts(short_tmp: Path) -> No
         assert shells.active_count(AGENT) == 0
         await _assert_activity_shell_count(activity, 0)
 
-        res = await _run_codeact_in_turn(sdk, turn, workspace, "lifecycle-create")
+        res = await _run_codeact(sdk, workspace, "lifecycle-create")
         assert res["rc"] == 0
         assert Path(str(res["pwd"])).resolve() == workspace
         assert res["sid"] == 0
@@ -373,7 +300,7 @@ async def test_codeact_shells_lifecycle_and_active_counts(short_tmp: Path) -> No
         assert (shells.db_path.stat().st_mode & 0o777) == 0o600
         await _assert_activity_shell_count(activity, 1)
 
-        killed = await _run_codeact_in_turn(sdk, turn, workspace, "lifecycle-kill")
+        killed = await _run_codeact(sdk, workspace, "lifecycle-kill")
         assert killed["listed"] == {}
         assert shells.active_count(AGENT) == 0
         assert backend.list_sessions() == []
@@ -391,7 +318,6 @@ async def test_ttl_reaper_kills_expired_pty_session(short_tmp: Path) -> None:
     shells = _make_shells(writes, home, clock)
 
     async with (
-        _running_turn(writes, clock) as turn,
         _pty_service(home) as backend,
         AsyncExitStack() as stack,
     ):
@@ -405,7 +331,7 @@ async def test_ttl_reaper_kills_expired_pty_session(short_tmp: Path) -> None:
         _wire_shell_capabilities(sdk, writes, home, clock, shells)
         _ = await stack.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
 
-        res = await _run_codeact_in_turn(sdk, turn, workspace, "ttl-create")
+        res = await _run_codeact(sdk, workspace, "ttl-create")
         assert res["sid"] == 0
         assert shells.active_count(AGENT) == 1
         assert len(backend.list_sessions()) == 1
@@ -427,7 +353,7 @@ async def test_run_background_delivers_completion_inbox_and_wakes(short_tmp: Pat
     writes = _host(home, waker)
     shells = _make_shells(writes, home, clock)
 
-    async with _running_turn(writes, clock) as turn, _pty_service(home), AsyncExitStack() as stack:
+    async with _pty_service(home), AsyncExitStack() as stack:
         sdk = HostSDKServer(
             host_sdk_socket_path(home, stack),
             Path(sys.executable),
@@ -439,7 +365,7 @@ async def test_run_background_delivers_completion_inbox_and_wakes(short_tmp: Pat
         _ = await stack.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
 
         waker.woken.clear()
-        res = await _run_codeact_in_turn(sdk, turn, workspace, "bg-start")
+        res = await _run_codeact(sdk, workspace, "bg-start")
         assert res["sid"] == 0
         log_path = Path(str(res["log"]))
         assert log_path.parent == workspace / ".shell_logs"
@@ -540,10 +466,6 @@ async def test_socket_shell_errors_and_detached_completion_tokens_use_the_real_s
     tokens = iter([proof])
     shells = HostShells(writes, home, lambda: now[0], token_factory=lambda: next(tokens))
 
-    async def no_turn(_turn: HostTurnInput) -> HostTurnResult:
-        raise AssertionError("shell capability tests run no turn")
-
-    executor = HostTurnExecutor(writes, no_turn, lambda: now[0])
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
@@ -554,7 +476,7 @@ async def test_socket_shell_errors_and_detached_completion_tokens_use_the_real_s
                 writes=writes,
                 provider_roster={AGENT: Harness.CLAUDE_CODE},
                 aliases=None,
-                turns=executor,
+                turns=RecordedTurns(),
                 clock=lambda: now[0],
                 allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000994"),
                 lifecycle=LifecycleAccess(shells=shells),
@@ -563,7 +485,9 @@ async def test_socket_shell_errors_and_detached_completion_tokens_use_the_real_s
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_wire_caller(path))
         outsider = await lifetime.enter_async_context(_wire_caller(path))
-        _ = await _settled_agent(writes, sdk, caller.pid, home, lambda: now[0])
+        _ = lifetime.enter_context(
+            sdk.register_harness_process(AGENT, home, caller.pid, disabled=())
+        )
         assert _reply_object(
             await _request(caller, _wire(RenewShellSession(session_id=42, ttl_seconds=60)))
         ) == {"result": "refused", "reason": "shell_not_found"}

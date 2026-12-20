@@ -36,6 +36,9 @@ from services.agent_runner.agent_host.invocation.host_local import (
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindings import (
     OPERATIONS,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    RecordedTurns,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.capability import (
     UserAccess,
 )
@@ -64,9 +67,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.listener impo
 from services.agent_runner.agent_host.invocation.host_runtime.routes import (
     LocalRoutes,
     local_user_routes,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.tests.host_fixture import (
-    InertUserDelivery,
 )
 from services.agent_runner.agent_host.lifecycle.instance import take_instance_lock
 from services.agent_runner.host_deploy import (
@@ -249,7 +249,7 @@ async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Pa
     user = OriginPrincipal(f"user:{CLUSTER}")
     writes = _compat_writes(tmp_path)
 
-    turns = InertUserDelivery()
+    turns = RecordedTurns()
     local_routes = LocalRoutes(
         writes,
         turns,
@@ -303,7 +303,7 @@ async def test_user_submit_accepts_queue_delivery_and_rejects_unknown(tmp_path: 
     user = OriginPrincipal(f"user:{CLUSTER}")
     writes = _compat_writes(tmp_path)
 
-    turns = InertUserDelivery()
+    turns = RecordedTurns()
     routes = local_user_routes(
         LocalRoutes(
             writes,
@@ -381,7 +381,7 @@ def _mounted_status_routes(
     async def focus(_request: AttentionFocusIn) -> tuple[int, bytes, str]:
         return 202, b'{"accepted":true}', "application/json"
 
-    turns = InertUserDelivery()
+    turns = RecordedTurns()
     access = UserAccess(
         status=status_svc.read,
         balances=status_svc.read_balances,

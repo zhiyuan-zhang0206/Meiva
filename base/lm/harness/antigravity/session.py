@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -94,10 +94,12 @@ class AgySession(SessionOperations):
         home: Path | None = None,
         timing_refresh_interval: float = TIMING_REFRESH_MIN_INTERVAL_SECONDS,
         count_prefix: PrefixReader = TranscriptSnapshot.count_prefix,
+        on_process: Callable[[int], Awaitable[None]] | None = None,
     ) -> None:
         super().__init__(
             config, binding=binding, probe=probe, totals=SessionTotals(cost_usd=None), clock=clock
         )
+        self._on_process = on_process
         self._environ = dict(environ) if environ else None
         has_home = home is not None or bool(environ and environ.get("HOME"))
         self._home = agy_home(home, environ) if has_home else None
@@ -180,6 +182,10 @@ class AgySession(SessionOperations):
     ) -> None:
         if self.config.require_output_attribution and self._resume_projection and prefix is None:
             raise RuntimeError("Antigravity cannot verify the resumed provider record prefix")
+        if self._on_process is not None:
+            if transport.pid is None:
+                raise RuntimeError("Antigravity did not start an ACP process")
+            await self._on_process(transport.pid)
         previous_session = self._session_id
         self._transport_failed, self._retirement, self._session_id = False, None, session_id
         if previous_session != session_id:
@@ -224,7 +230,7 @@ class AgySession(SessionOperations):
 
     async def _close_transport(self, transport: AgyTransport, *, broken: bool = False) -> None:
         try:
-            await transport.close(broken=broken, agent_id=self.agent_id)
+            await transport.close(broken=broken)
         finally:
             self._exit_code, self._close_isolated = transport.returncode, transport.close_isolated
 
@@ -237,6 +243,25 @@ class AgySession(SessionOperations):
 
     async def deliver(self, inputs: Sequence[HarnessInput]) -> None:
         await self.deliver_with_opening(inputs)
+
+    async def steer(self, entry: HarnessInput, turn_id: str, generation: int) -> bool:
+        turn, transport = self._prompt_turn, self._live_transport()
+        if (
+            turn is None
+            or transport is None
+            or self.generation != generation
+            or turn.ticket.turn_id != turn_id
+            or turn.ticket.interrupt_requested
+        ):
+            return False
+        self._ledger = self._ledger.sent(entry.key)
+        try:
+            self._send_prompt(transport, turn, entry)
+        except (TransportClosedError, OSError) as exc:
+            self._retire_transport(transport, exc)
+        else:
+            await self._flush_prompt(transport)
+        return True
 
     async def deliver_with_opening(
         self, inputs: Sequence[HarnessInput], prepare: InputPreparation | None = None
@@ -327,12 +352,12 @@ class AgySession(SessionOperations):
             turn = PromptTurn(
                 ticket,
                 len(transcript.rows),
-                capture_record_projection=self.config.require_output_attribution,
+                record_input_links=self.config.require_output_attribution,
             )
             if self._projection is None:
                 required = self._resume_projection or self._subagents.has_children(self._session_id)
                 self._projection = OutputProjection(turn.transcript_offset, fences_replay=True)
-                turn.requires_output_attribution = required or turn.capture_record_projection
+                turn.requires_output_attribution = required or turn.record_input_links
             elif self._resume_projection:
                 self._projection.fences_replay = True
             self._resume_projection = False

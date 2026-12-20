@@ -1,6 +1,6 @@
 """SQLite cache for the step 9 projected-turn projection.
 
-One row per closed input-bearing turn in `agent.db`, keyed by record identity, plus input
+One row per closed turn in `agent.db`, keyed by record identity, plus input
 attribution, work steps and projection gaps. An interrupted row is provisional: when the record
 later closes its turn, the row is replaced in place. The store is rebuilt from the record; resume,
 runtime switch and handoff verification read it. Reply publications go through
@@ -19,14 +19,11 @@ from sqlite3 import Connection
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.to_user.delivery.sqlite_store import (
     PublicationMode,
-    StoredPublication,
     append_publication_reference,
-    ensure_publication_schema,
 )
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
-from services.agent_runner.agent_host.invocation.host_turn_store import REPLY_PUBLICATION_DOMAIN
-from services.agent_runner.agent_host.invocation.host_turn_types import (
+from services.agent_runner.agent_host.invocation.projected_turn import (
     ProjectedHarness,
     ProjectedTurn,
     ProjectedTurnFailure,
@@ -39,55 +36,14 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     normalize_projected_timestamp,
     projection_gap,
 )
+from services.agent_runner.agent_host.invocation.projected_turn_schema import (
+    ensure_projection_schema,
+)
 from services.agent_runner.agent_host.invocation.settlement.delivery_store import (
     expand_members,
     read_delivery_batches,
 )
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS host_projected_turns (
-    turn_key TEXT PRIMARY KEY CHECK (length(turn_key) > 0),
-    status TEXT NOT NULL CHECK (status IN ('completed', 'failed', 'interrupted')),
-    result_json TEXT NOT NULL,
-    publication_id INTEGER UNIQUE REFERENCES agent_publications (id),
-    failure_reason TEXT,
-    failure_detail TEXT,
-    started_at TEXT,
-    ended_at TEXT,
-    projection_version INTEGER NOT NULL CHECK (projection_version > 0),
-    CHECK (publication_id IS NULL OR status = 'completed'),
-    CHECK (failure_reason IS NULL OR failure_reason IN ('interrupted', 'provider_failed')),
-    CHECK (status <> 'completed' OR (failure_reason IS NULL AND failure_detail IS NULL)),
-    CHECK (status <> 'failed' OR failure_reason IS NOT NULL),
-    CHECK (failure_detail IS NULL OR failure_reason IS NOT NULL),
-    CHECK (failure_detail IS NULL OR length(failure_detail) > 0)
-) STRICT
-"""
-_SCHEMA_STATEMENTS = (
-    _SCHEMA,
-    """CREATE TABLE IF NOT EXISTS host_projected_turn_inputs (
-    inbox_id INTEGER PRIMARY KEY REFERENCES host_inbox (id),
-    turn_key TEXT NOT NULL REFERENCES host_projected_turns (turn_key),
-    ordinal INTEGER NOT NULL DEFAULT 0 CHECK (ordinal >= 0)
-) STRICT""",
-    """CREATE INDEX IF NOT EXISTS idx_host_projected_turn_inputs_turn
-    ON host_projected_turn_inputs (turn_key, ordinal)""",
-    """CREATE TABLE IF NOT EXISTS host_projected_work_steps (
-    turn_key TEXT NOT NULL REFERENCES host_projected_turns (turn_key),
-    item_id TEXT NOT NULL,
-    item_json TEXT NOT NULL,
-    ordinal INTEGER,
-    UNIQUE (turn_key, item_id)
-) STRICT""",
-    """CREATE TABLE IF NOT EXISTS host_projection_gaps (
-    gap_key TEXT PRIMARY KEY CHECK (length(gap_key) = 64),
-    harness TEXT NOT NULL,
-    session_id TEXT,
-    source_ref TEXT NOT NULL CHECK (length(source_ref) > 0),
-    detail TEXT NOT NULL CHECK (length(detail) > 0),
-    observed_at TEXT NOT NULL
-) STRICT""",
-)
 _PROJECTION_TABLES = (
     "host_projected_turns",
     "host_projected_turn_inputs",
@@ -108,12 +64,6 @@ def _table_exists(conn: Connection, name: str) -> bool:
 def _require_transaction(conn: Connection, operation: str) -> None:
     if not conn.in_transaction:
         raise ValueError(f"{operation} requires the current transaction")
-
-
-def ensure_projection_schema(conn: Connection) -> None:
-    ensure_publication_schema(conn)
-    for statement in _SCHEMA_STATEMENTS:
-        _ = conn.execute(statement)
 
 
 def has_projection_schema(conn: Connection) -> bool:
@@ -149,11 +99,12 @@ def _validate_inputs(conn: Connection, turn_key: str, inbox_ids: Sequence[int]) 
 def _insert_turn(conn: Connection, stored: ProjectedTurn) -> None:
     _ = conn.execute(
         """INSERT INTO host_projected_turns (
-            turn_key, status, result_json, publication_id, failure_reason,
+            turn_key, origin, status, result_json, publication_id, failure_reason,
             failure_detail, started_at, ended_at, projection_version
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             stored.turn_key,
+            stored.origin,
             stored.status.value,
             stored.result.model_dump_json(),
             stored.publication_id,
@@ -177,11 +128,12 @@ def _replace_interrupted(
     _ = conn.execute(
         """
         UPDATE host_projected_turns
-        SET status = ?, result_json = ?, publication_id = ?, failure_reason = ?,
+        SET origin = ?, status = ?, result_json = ?, publication_id = ?, failure_reason = ?,
             failure_detail = ?, started_at = ?, ended_at = ?, projection_version = ?
         WHERE turn_key = ?
         """,
         (
+            stored.origin,
             stored.status.value,
             stored.result.model_dump_json(),
             publication_id,
@@ -194,8 +146,8 @@ def _replace_interrupted(
         ),
     )
     _ = conn.execute(
-        "DELETE FROM host_projection_gaps WHERE source_ref IN (?, ?)",
-        (f"input:{stored.turn_key}", f"work:{stored.turn_key}"),
+        "DELETE FROM host_projection_gaps WHERE source_ref IN (?, ?, ?)",
+        (f"input:{stored.turn_key}", f"work:{stored.turn_key}", f"record:{stored.turn_key}"),
     )
     return replace(stored, publication_id=publication_id)
 
@@ -229,14 +181,26 @@ def write_projected_turn(
     _require_transaction(conn, "A projected turn")
     stored = _normalized_turn(turn)
     ensure_projection_schema(conn)
+    if stored.origin == "input" and not inbox_ids:
+        raise ValueError("An input-origin turn needs at least one inbox input")
     _validate_inputs(conn, stored.turn_key, inbox_ids)
     existing = read_projected_turn(conn, stored.turn_key)
     if existing is None:
         _insert_turn(conn, stored)
     elif existing.status is ProjectedTurnStatus.INTERRUPTED:
+        if not set(read_projected_turn_inputs(conn, stored.turn_key)).issubset(inbox_ids):
+            raise ValueError("A closing turn lost previously observed inputs")
         stored = _replace_interrupted(conn, stored, existing)
+        _ = conn.execute(
+            "DELETE FROM host_projected_turn_inputs WHERE turn_key = ?", (stored.turn_key,)
+        )
+        _ = conn.execute(
+            "DELETE FROM host_projected_work_steps WHERE turn_key = ?", (stored.turn_key,)
+        )
     else:
-        stored = _accept_closed(conn, stored, existing)
+        if tuple(inbox_ids) != read_projected_turn_inputs(conn, stored.turn_key):
+            raise ValueError("A closed turn's ordered input membership is immutable")
+        return _accept_closed(conn, stored, existing)
     for ordinal, inbox_id in enumerate(inbox_ids):
         _ = conn.execute(
             "INSERT INTO host_projected_turn_inputs (inbox_id, turn_key, ordinal) VALUES (?, ?, ?) "
@@ -245,49 +209,7 @@ def write_projected_turn(
         )
     for ordinal, item in enumerate(work_steps):
         _ = write_projected_work_step(conn, stored.turn_key, item, ordinal=ordinal)
-    if (
-        stored.publication_id is None
-        and stored.status is ProjectedTurnStatus.COMPLETED
-        and inbox_ids
-    ):
-        stored = _bind_existing_reply_publication(conn, stored, inbox_ids[0])
     return stored
-
-
-def _bind_existing_reply_publication(
-    conn: Connection, turn: ProjectedTurn, primary_inbox_id: int
-) -> ProjectedTurn:
-    row = object_of(
-        conn.execute(
-            "SELECT inbox_operation_id FROM host_inbox WHERE id = ?", (primary_inbox_id,)
-        ).fetchone
-    )
-    if not isinstance(row, tuple) or not isinstance(row[0], str):
-        return turn
-    publication_id = object_of(
-        conn.execute(
-            """
-            SELECT id FROM agent_publications
-            WHERE source_key = ? AND runtime_source_key = ? AND content IS NULL
-            """,
-            (
-                projected_publication_source_key(row[0]),
-                projected_publication_key(row[0]),
-            ),
-        ).fetchone
-    )
-    if publication_id is None:
-        return turn
-    if not isinstance(publication_id, tuple) or not isinstance(publication_id[0], int):
-        raise TypeError("Malformed publication row")
-    updated = conn.execute(
-        "UPDATE host_projected_turns SET publication_id = ? "
-        "WHERE turn_key = ? AND publication_id IS NULL",
-        (publication_id[0], turn.turn_key),
-    )
-    if updated.rowcount != 1:
-        raise ValueError("A projected turn's publication is immutable")
-    return replace(turn, publication_id=publication_id[0])
 
 
 def write_projected_work_step(
@@ -311,77 +233,30 @@ def write_projected_work_step(
     return cursor.rowcount == 1
 
 
-def projected_publication_key(inbox_operation_id: str) -> bytes:
-    return sha256(
-        REPLY_PUBLICATION_DOMAIN.encode() + b"\0" + bytes.fromhex(inbox_operation_id)
-    ).digest()
-
-
-def projected_publication_source_key(inbox_operation_id: str) -> str:
-    return f"{REPLY_PUBLICATION_DOMAIN}:{inbox_operation_id}"
-
-
-def write_projected_reply_publication(
-    conn: Connection,
-    *,
-    inbox_operation_id: str,
-    mode: PublicationMode,
-    created_at: datetime,
-) -> StoredPublication:
-    """Create or replay an automatic reply publication and its stored sequence row."""
-    _require_transaction(conn, "A projected reply publication")
-    ensure_projection_schema(conn)
-    return append_publication_reference(
-        conn,
-        projected_publication_source_key(inbox_operation_id),
-        projected_publication_key(inbox_operation_id),
-        mode=mode,
-        created_at=created_at,
-    )
-
-
 def attach_projected_reply_publication(
-    conn: Connection,
-    turn_key: str,
-    *,
-    inbox_operation_id: str,
-    mode: PublicationMode,
-    created_at: datetime,
-) -> StoredPublication:
-    """Create or replay a completed turn's automatic reply publication and bind it once."""
+    conn: Connection, turn: ProjectedTurn, *, mode: PublicationMode, created_at: datetime
+) -> ProjectedTurn:
+    """Bind a completed turn's reply to its timeline position in the current transaction."""
     _require_transaction(conn, "A projected reply publication")
-    ensure_projection_schema(conn)
-    turn = read_projected_turn(conn, turn_key)
-    if turn is None:
-        raise ValueError("A projected reply needs its projected turn")
     if turn.status is not ProjectedTurnStatus.COMPLETED:
         raise ValueError("Only a completed projected turn can publish a reply")
-    primary = primary_projected_input(conn, turn_key)
-    if primary is None:
-        raise ValueError("A projected reply needs its turn's primary inbox input")
-    if inbox_operation_id != primary[1]:
-        raise ValueError("A projected reply publication must name the turn's primary input")
-    source_key = projected_publication_source_key(inbox_operation_id)
-    if turn.publication_id is not None:
-        existing = object_of(
-            conn.execute(
-                "SELECT source_key FROM agent_publications WHERE id = ?",
-                (turn.publication_id,),
-            ).fetchone
-        )
-        if existing != (source_key,):
-            raise ValueError("A projected turn's publication is immutable")
-    publication = write_projected_reply_publication(
-        conn, inbox_operation_id=inbox_operation_id, mode=mode, created_at=created_at
+    current = read_projected_turn(conn, turn.turn_key)
+    if current is None or current.status is not ProjectedTurnStatus.COMPLETED:
+        raise ValueError("A projected reply needs its completed turn")
+    if current.publication_id is not None:
+        return current
+    source_key = f"meiva.projected-turn-reply.v1:{turn.turn_key}"
+    publication = append_publication_reference(
+        conn, source_key, sha256(source_key.encode()).digest(), mode=mode, created_at=created_at
     )
     updated = conn.execute(
         "UPDATE host_projected_turns SET publication_id = ? "
-        "WHERE turn_key = ? AND (publication_id IS NULL OR publication_id = ?)",
-        (publication.id, turn_key, publication.id),
+        "WHERE turn_key = ? AND publication_id IS NULL",
+        (publication.id, turn.turn_key),
     )
     if updated.rowcount != 1:
-        raise ValueError("A projected turn's publication is immutable")
-    return publication
+        raise ValueError("A projected reply needs an unbound projected turn")
+    return replace(current, publication_id=publication.id)
 
 
 def record_projection_gap(conn: Connection, gap: ProjectionGap) -> None:
@@ -417,7 +292,10 @@ def _projected_turn(row: object) -> ProjectedTurn:
             (str() | None) as started_at,
             (str() | None) as ended_at,
             int() as version,
+            str() as origin,
         ):
+            if origin not in ("input", "harness"):
+                raise ValueError("Malformed projected turn origin")
             return ProjectedTurn(
                 turn_key,
                 ProjectedTurnStatus(raw_status),
@@ -428,6 +306,7 @@ def _projected_turn(row: object) -> ProjectedTurn:
                 started_at,
                 ended_at,
                 version,
+                origin,
             )
         case _:
             raise ValueError("Malformed projected turn row")
@@ -439,7 +318,7 @@ def read_projected_turn(conn: Connection, turn_key: str) -> ProjectedTurn | None
     row = object_of(
         conn.execute(
             """SELECT turn_key, status, result_json, publication_id, failure_reason,
-                      failure_detail, started_at, ended_at, projection_version
+                      failure_detail, started_at, ended_at, projection_version, origin
                FROM host_projected_turns WHERE turn_key = ?""",
             (turn_key,),
         ).fetchone
@@ -453,7 +332,7 @@ def read_projected_turn_for_inbox(conn: Connection, inbox_id: int) -> ProjectedT
     row = object_of(
         conn.execute(
             """SELECT t.turn_key, t.status, t.result_json, t.publication_id, t.failure_reason,
-                      t.failure_detail, t.started_at, t.ended_at, t.projection_version
+                      t.failure_detail, t.started_at, t.ended_at, t.projection_version, t.origin
                FROM host_projected_turn_inputs AS i
                JOIN host_projected_turns AS t ON t.turn_key = i.turn_key
                WHERE i.inbox_id = ?""",
@@ -471,7 +350,7 @@ def read_projected_turn_for_publication(
     row = object_of(
         conn.execute(
             """SELECT turn_key, status, result_json, publication_id, failure_reason,
-                      failure_detail, started_at, ended_at, projection_version
+                      failure_detail, started_at, ended_at, projection_version, origin
                FROM host_projected_turns WHERE publication_id = ?""",
             (publication_id,),
         ).fetchone
@@ -499,11 +378,9 @@ def latest_projected_turn(conn: Connection, *, harness: str | None = None) -> Pr
             """
             SELECT t.turn_key
             FROM host_projected_turns AS t
-            JOIN host_projected_turn_inputs AS i ON i.turn_key = t.turn_key
             WHERE t.status = 'completed'
               AND (? IS NULL OR json_extract(t.result_json, '$.harness') = ?)
-            GROUP BY t.turn_key
-            ORDER BY MAX(i.inbox_id) DESC
+            ORDER BY t.rowid DESC
             LIMIT 1
             """,
             (harness, harness),
@@ -630,21 +507,10 @@ def read_projection_gaps(
 def projected_reply_created_at(conn: Connection, turn: ProjectedTurn) -> str | None:
     if turn.status is not ProjectedTurnStatus.COMPLETED or turn.publication_id is None:
         return None
-    primary = primary_projected_input(conn, turn.turn_key)
-    if primary is None:
-        return None
-    operation = primary[1]
     row = object_of(
         conn.execute(
-            """
-            SELECT created_at FROM agent_publications
-            WHERE id = ? AND source_key = ? AND runtime_source_key = ? AND content IS NULL
-            """,
-            (
-                turn.publication_id,
-                projected_publication_source_key(operation),
-                projected_publication_key(operation),
-            ),
+            "SELECT created_at FROM agent_publications WHERE id = ?",
+            (turn.publication_id,),
         ).fetchone
     )
     return row[0] if isinstance(row, tuple) and isinstance(row[0], str) else None
@@ -667,6 +533,11 @@ def read_inbox_operation_ids(conn: Connection) -> dict[str, int]:
             case _:
                 raise ValueError("Malformed inbox operation row")
     return result
+
+
+def record_input_keys(conn: Connection) -> tuple[str, ...]:
+    """The submitted input keys that the record can attribute to host inbox members."""
+    return tuple(dict.fromkeys((*read_inbox_operation_ids(conn), *read_delivery_batches(conn))))
 
 
 def clear_projected_session(conn: Connection, harness: ProjectedHarness, session_id: str) -> None:
@@ -704,19 +575,6 @@ def _turn_key(row: object) -> str:
             raise ValueError("Malformed projected turn key")
 
 
-def _mapped_inputs(
-    observed: TurnObservation,
-    operations: Mapping[str, int],
-    batches: Mapping[str, tuple[int, ...]],
-) -> tuple[int, ...]:
-    if any(key not in operations and key not in batches for key in observed.input_keys):
-        raise ValueError("Projected record input is missing from host_inbox")
-    mapped = expand_members(observed, batches, operations)
-    if not mapped:
-        raise ValueError("Projected record input is missing from host_inbox")
-    return mapped
-
-
 def _clear_rebuild_sessions(
     conn: Connection, scan: RecordScan, session: tuple[ProjectedHarness, str] | None
 ) -> None:
@@ -739,19 +597,21 @@ def _persist_observed(
     batches: Mapping[str, tuple[int, ...]],
     work: Mapping[str, tuple[TimelineItem, ...]],
     now: datetime | None,
+    publication_id: int | None,
 ) -> tuple[str | None, ProjectionGap | None]:
     turn = ProjectedTurn(
         observed.turn_key,
         observed.status,
         observed.result,
-        None,
+        publication_id,
         observed.failure_reason,
         observed.failure_detail,
         observed.started_at,
         observed.ended_at,
+        origin=observed.origin,
     )
     try:
-        mapped = _mapped_inputs(observed, operations, batches)
+        mapped = expand_members(observed, batches, operations)
         previous = read_projected_turn(conn, turn.turn_key)
         updated = write_projected_turn(
             conn, turn, inbox_ids=mapped, work_steps=work.get(turn.turn_key, ())
@@ -783,7 +643,14 @@ def persist_record_scan(
     """Write a scanned record into the projected-turn store in the caller's transaction."""
     _require_transaction(conn, "Persisting a record scan")
     ensure_projection_schema(conn)
+    publications: dict[str, int] = {}
     if rebuild:
+        for observed in scan.turns:
+            previous = read_projected_turn(conn, observed.turn_key)
+            if previous is not None and previous.publication_id is not None:
+                if observed.status is not ProjectedTurnStatus.COMPLETED:
+                    raise ValueError("A recorded publication requires its completed turn")
+                publications[observed.turn_key] = previous.publication_id
         _clear_rebuild_sessions(conn, scan, session)
     operations = read_inbox_operation_ids(conn) if inbox_ids is None else dict(inbox_ids)
     batches = read_delivery_batches(conn)
@@ -791,9 +658,9 @@ def persist_record_scan(
     written: list[str] = []
     gaps: list[ProjectionGap] = []
     for observed in scan.turns:
-        if observed.origin == "cli" and not observed.input_keys:
-            continue
-        key, gap = _persist_observed(conn, observed, operations, batches, work, now)
+        key, gap = _persist_observed(
+            conn, observed, operations, batches, work, now, publications.get(observed.turn_key)
+        )
         if key is not None:
             written.append(key)
         if gap is not None:

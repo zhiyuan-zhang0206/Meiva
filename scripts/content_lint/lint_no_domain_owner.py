@@ -135,8 +135,6 @@ _FROZEN_PATH_PREFIXES = (
 _MARKER_PATHS = frozenset(
     {
         "services/agent_runner/agent_host/invocation/host_runtime/host_db/tests/test_migration.py",
-        # The reply publication key prefix is stored in agent_publications.
-        "services/agent_runner/agent_host/invocation/host_turn_store.py",
         # A dormant agent.db may still hold the legacy forward-resume table as session evidence.
         "services/agent_runner/agent_host/invocation/host_runtime/resume.py",
         # The public meiva.schedules field names the host capability service mirrors.

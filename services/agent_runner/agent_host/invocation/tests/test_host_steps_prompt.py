@@ -28,18 +28,18 @@ from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.providers.registry import build_model_catalog
 from meiva.input_composer.startup import ComposerSettings
 from meiva_builtins.features.registry import builtin_registry
-from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from services.agent_runner.agent_host.invocation.external.host_input import ExternalInputComposer
 from services.agent_runner.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalNode,
     HostLocalWrites,
 )
-from services.agent_runner.agent_host.invocation.provider.host_turn import (
-    HostHarnessConfig,
+from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
+from services.agent_runner.agent_host.invocation.provider.session_config import HostHarnessConfig
+from services.agent_runner.agent_host.invocation.provider.session_open import (
     open_host_codex_session,
     provider_instructions,
 )
-from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 
 _T0 = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
 
@@ -194,7 +194,7 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
         display_to_user=True,
         input_settings=settings,
     )
-    adapter = HostHarnessAdapter({AGENT: visible_cfg}, writes, clock=system_clock())
+    adapter = ExternalInputComposer(writes, system_clock(), None, None)
 
     user_delivery = writes.accept(
         InboundRequest(
@@ -210,7 +210,7 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
             user_delivery.receipt, "chat", "Please ship this", None, InboxDelivery.STEER
         )
     )
-    prompt_fresh = await adapter._prepare_input(user_req, visible_cfg, fresh_session=True)
+    prompt_fresh = await adapter.prepare(user_req, visible_cfg, fresh_session=True)
     assert USER_MESSAGE_STEPS_REMINDER not in prompt_fresh.text
     assert ("# Responding to the user" in prompt_fresh.text) == with_startup_guidelines
     assert prompt_fresh.text.count(REPLY_VISIBILITY_RULE) == 1
@@ -255,7 +255,7 @@ async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) ->
         tools=tools,
         display_to_user=False,
     )
-    adapter = HostHarnessAdapter({AGENT: visible_cfg}, writes, clock=system_clock())
+    adapter = ExternalInputComposer(writes, system_clock(), None, None)
     user_delivery = writes.accept(
         InboundRequest(
             AGENT,
@@ -270,7 +270,7 @@ async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) ->
             user_delivery.receipt, "chat", "Please ship this", None, InboxDelivery.STEER
         )
     )
-    prompt_hidden = await adapter._prepare_input(user_req, hidden_cfg, fresh_session=True)
+    prompt_hidden = await adapter.prepare(user_req, hidden_cfg, fresh_session=True)
     assert USER_MESSAGE_STEPS_REMINDER not in prompt_hidden.text
     assert "Audit the routes and get review sign-off" not in prompt_hidden.text
     assert "Audit routes" not in prompt_hidden.text
@@ -287,7 +287,7 @@ async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) ->
     peer_req = _turn(
         HostInboundFact(peer_delivery.receipt, "chat", "Peer ping", None, InboxDelivery.STEER)
     )
-    prompt_peer = await adapter._prepare_input(peer_req, visible_cfg, fresh_session=False)
+    prompt_peer = await adapter.prepare(peer_req, visible_cfg, fresh_session=False)
     assert USER_MESSAGE_STEPS_REMINDER not in prompt_peer.text
     assert STEPS_COMPACT_REMINDER not in prompt_peer.text
     await _assert_session_guidance_is_not_repeated(adapter, visible_cfg, user_req, prompt_peer.text)
@@ -304,20 +304,20 @@ async def test_host_harness_prepare_input_hides_steps_context(tmp_path: Path) ->
         tools=disabled_tools,
         display_to_user=True,
     )
-    prompt_disabled = await adapter._prepare_input(user_req, disabled_cfg, fresh_session=True)
+    prompt_disabled = await adapter.prepare(user_req, disabled_cfg, fresh_session=True)
     assert "Audit the routes and get review sign-off" not in prompt_disabled.text
     assert "Audit routes" not in prompt_disabled.text
     assert STEPS_COMPACT_REMINDER not in prompt_disabled.text
 
 
 async def _assert_session_guidance_is_not_repeated(
-    adapter: HostHarnessAdapter, config: HostHarnessConfig, request: HarnessTurn, resume: str
+    adapter: ExternalInputComposer, config: HostHarnessConfig, request: HarnessTurn, resume: str
 ) -> None:
     assert REPLY_VISIBILITY_RULE not in resume
     correction = replace(
         request, members=(replace(request.inbound, content=REPLY_VISIBILITY_RESEND),)
     )
-    prompt_correction = await adapter._prepare_input(correction, config)
+    prompt_correction = await adapter.prepare(correction, config)
     assert REPLY_VISIBILITY_RESEND in prompt_correction.text
     assert REPLY_VISIBILITY_RULE not in prompt_correction.text
 
@@ -353,7 +353,7 @@ async def test_external_startup_delivers_ranked_meiva_memory(
         meiva_home=home,
         input_settings=settings,
     )
-    host = HostHarnessAdapter({AGENT: config}, writes, clock=system_clock())
+    host = ExternalInputComposer(writes, system_clock(), None, None)
     delivery = writes.accept(
         InboundRequest(
             AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey("task"), "chat", "Continue"
@@ -370,7 +370,7 @@ async def test_external_startup_delivers_ranked_meiva_memory(
         HostInboundFact(delivery.receipt, "chat", "Continue", None, InboxDelivery.STEER),
         hosted_context=standing,
     )
-    prompt = (await host._prepare_input(turn, config, fresh_session=True)).text
+    prompt = (await host.prepare(turn, config, fresh_session=True)).text
     markers = (
         "Use Meiva memory",
         "meiva.memory.SHARED_PATH",
@@ -385,5 +385,5 @@ async def test_external_startup_delivers_ranked_meiva_memory(
     )
     assert str(shared) in prompt and str(workspace / "memory") in prompt
     assert prompt.count(REPLY_VISIBILITY_RULE) == 1
-    resumed = (await host._prepare_input(turn, config)).text
+    resumed = (await host.prepare(turn, config)).text
     assert not any(marker in resumed for marker in (*markers, REPLY_VISIBILITY_RULE))

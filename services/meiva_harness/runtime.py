@@ -13,16 +13,26 @@ from sqlite3 import Connection
 from typing import Literal
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import (
+    AIMessage,
+    AIMessageChunk,
+    BaseMessage,
+    HumanMessage,
+    ToolMessage,
+)
 from langchain_core.runnables import RunnableConfig
 
 from agent.checkpoint import AgentGraph
 from agent.execution.parent_facts import HostExecAttachment, ParentFacts
 from agent.graph import build_graph
 from agent.graph.node_log import flush_node_exit_aggregate
+from agent.runtime.meiva_harness.checkpoint_messages import as_messages
 from agent.runtime.meiva_harness.graph_hooks import CompleteAbort
 from agent.runtime.meiva_harness.session import TurnCheckpoints
-from agent.runtime.meiva_harness.sqlite_checkpoint import InvalidMeivaHarnessCheckpointError
+from agent.runtime.meiva_harness.sqlite_checkpoint import (
+    InvalidMeivaHarnessCheckpointError,
+    read_meiva_harness_checkpoint,
+)
 from agent.runtime.meiva_harness.sqlite_saver import SQLiteCheckpointAccess, SQLiteMeivaHarnessSaver
 from agent.runtime.meiva_harness.turn import meiva_harness_checkpoint_config
 from agent.runtime.meiva_harness_contract import StallTiming
@@ -33,13 +43,16 @@ from base.agents.context.clients import ClientSet
 from base.agents.context.extensions import EMPTY
 from base.agents.context.identity import AgentIdentity
 from base.agents.incarnation.host_capability_wire import BornAncestor
-from base.agents.messages.inbound import ClaimedInbound
+from base.agents.messages.inbound import ClaimedInbound, InboundKind
+from base.agents.messages.kwargs import NoteTag, read_meiva_kwargs
 from base.agents.questions.model import OpenQuestion
 from base.clock import Clock
 from base.clock.ids import new_uuid
 from base.db.sqlite.write import read_transaction, write_transaction
+from base.host.boundary.untyped import object_mapping
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from base.host.env.agent_slices import AgentSlices
+from base.lm.attach.context_budget import latest_input_tokens
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.native_process.runtime_incarnation import (
@@ -60,7 +73,7 @@ from base.toolchain.editable_install import current_interpreter_source_root
 from meiva import skills as meiva_skills
 from meiva_builtins.features.registry import builtin_registry, meiva_harness_memory_context
 from services.meiva_harness.launch_spec import HarnessLaunchSpec
-from services.meiva_harness.protocol import AncestorFrame, InputFrame
+from services.meiva_harness.protocol import AncestorFrame, CompactFrame, InputFrame
 from services.meiva_harness.record import (
     ConsumedInput,
     record_consumed_inputs,
@@ -69,6 +82,7 @@ from services.meiva_harness.record import (
 from services.meiva_harness.stop import LocalStopAuthority
 
 _SQLITE_TIMEOUT_S = 5.0
+_COMPACT_CLAIM_ID = -1
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,10 +95,10 @@ class DeliveredInput:
 class HarnessOutcome:
     status: Literal["completed", "interrupted"]
     checkpoint_id: str
-    inbox_id: int
     turn: int
     input_keys: tuple[str, ...]
     detail: str | None = None
+    used_tokens: int | None = None
 
 
 class _GraphHooks:
@@ -138,7 +152,7 @@ def _born_ancestor(item: AncestorFrame) -> BornAncestor:
     return BornAncestor(agent_id=item.agent_id, label=item.label, host=item.host, depth=item.depth)
 
 
-def _hosted_context(frame: InputFrame) -> HostedContext | None:
+def _hosted_context(frame: InputFrame | CompactFrame) -> HostedContext | None:
     hosted = frame.hosted_context
     if hosted is None:
         return None
@@ -176,10 +190,11 @@ class HarnessRuntime:
         llm: BaseChatModel,
         provider_keys: ProviderKeys,
         rng: random.Random,
-        first: InputFrame,
+        first: InputFrame | CompactFrame,
         claim_provider: Callable[[], list[DeliveredInput]],
         questions_provider: Callable[[], Sequence[OpenQuestion]],
         stop_authority: LocalStopAuthority,
+        observe_message: Callable[[str, AIMessageChunk | AIMessage | ToolMessage], None] | None,
     ) -> None:
         self._spec = spec
         self._clock = clock
@@ -189,9 +204,11 @@ class HarnessRuntime:
         self._provider_keys = provider_keys
         self._rng = rng
         self._first = first
+        self._compact_claimed = False
         self._claim_provider = claim_provider
         self._questions_provider = questions_provider
         self._stops = stop_authority
+        self._observe_message = observe_message
         self._inputs: dict[int, DeliveredInput] = {}
         self._order: list[DeliveredInput] = []
         self._final: tuple[str, CheckpointSeal, tuple[str, ...]] | None = None
@@ -219,6 +236,11 @@ class HarnessRuntime:
         for verdict in seal.verdicts:
             if verdict.disposition is not RowDisposition.CONSUME:
                 continue
+            if (
+                isinstance(self._first, CompactFrame)
+                and verdict.attempt.row_id == _COMPACT_CLAIM_ID
+            ):
+                continue
             item = self._inputs.get(verdict.attempt.row_id)
             if item is None or item.claimed.claimed_at != verdict.attempt.claimed_at:
                 raise ValueError("Meiva harness checkpoint seals an unknown input verdict")
@@ -240,6 +262,21 @@ class HarnessRuntime:
             self._final = (checkpoint_id, seal, keys)
 
     async def _claim(self) -> list[ClaimedInbound]:
+        first = self._first
+        if isinstance(first, CompactFrame):
+            if self._compact_claimed:
+                return []
+            self._compact_claimed = True
+            return [
+                ClaimedInbound(
+                    _COMPACT_CLAIM_ID,
+                    self._spec.thread_id,
+                    "",
+                    InboundKind.COMPACT_REQUEST.value,
+                    "user",
+                    claimed_at=first.claimed_at,
+                )
+            ]
         batch = self._claim_provider()
         for item in batch:
             self._inputs[item.claimed.id] = item
@@ -285,7 +322,9 @@ class HarnessRuntime:
                 spec.workspace,
                 self._first.label,
                 self._open_questions,
-                inbound_notes=_opening_notes(self._first),
+                inbound_notes=(
+                    _opening_notes(self._first) if isinstance(self._first, InputFrame) else ()
+                ),
                 agent_uuid=spec.agent,
             ),
             agent=self._slices,
@@ -306,6 +345,7 @@ class HarnessRuntime:
             environ=environment,
             rng=self._rng,
             llm=self._llm,
+            observe_message=self._observe_message,
         )
 
     def _parent(self) -> ParentFacts:
@@ -331,6 +371,9 @@ class HarnessRuntime:
 
     async def run(self) -> HarnessOutcome:
         spec = self._spec
+        prior_notes: set[str | None] = (
+            self._compact_failure_notes() if isinstance(self._first, CompactFrame) else set()
+        )
         resources = HostedServiceResources()
         scope = await resources.turn()
         saver = SQLiteMeivaHarnessSaver(
@@ -375,14 +418,32 @@ class HarnessRuntime:
             )
         checkpoint_id, seal, keys = self._final
         interrupted = stop_seal_interrupted(seal)
+        messages = self._checkpoint_messages(checkpoint_id)
+        detail = "The turn was interrupted" if interrupted else None
+        if isinstance(self._first, CompactFrame) and detail is None:
+            failed = _compact_failure_messages(messages)
+            detail = next((str(msg.content) for msg in failed if msg.id not in prior_notes), None)
         return HarnessOutcome(
             "interrupted" if interrupted else "completed",
             checkpoint_id,
-            self._first.inbox_id,
             seal.turn,
             keys,
-            detail="The turn was interrupted" if interrupted else None,
+            detail=detail,
+            used_tokens=latest_input_tokens(messages),
         )
+
+    def _checkpoint_messages(self, checkpoint_id: str | None = None) -> list[BaseMessage]:
+        with self._read() as conn:
+            checkpoint = read_meiva_harness_checkpoint(
+                conn, thread_id=str(self._spec.thread_id), checkpoint_id=checkpoint_id
+            )
+        if checkpoint is None:
+            return []
+        values = object_mapping(checkpoint.checkpoint.get("channel_values"))
+        return as_messages(values["messages"]) if "messages" in values else []
+
+    def _compact_failure_notes(self) -> set[str | None]:
+        return {message.id for message in _compact_failure_messages(self._checkpoint_messages())}
 
     async def _seal_stall_checkpoint(
         self,
@@ -409,6 +470,14 @@ class HarnessRuntime:
                 "messages": [],
             },
         )
+
+
+def _compact_failure_messages(messages: Sequence[BaseMessage]) -> list[BaseMessage]:
+    return [
+        msg
+        for msg in messages
+        if read_meiva_kwargs(msg).get("meiva_note_tag") == NoteTag.COMPACT_FAILED
+    ]
 
 
 def _no_skills() -> Sequence[Skill]:

@@ -1,0 +1,218 @@
+"""Durable turn identities and observations read from harness records."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from enum import StrEnum
+from hashlib import sha256
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from base.agents.history.runtime_locators import RecordHarness
+from base.api_contracts.runtime_event import MAX_SEQ
+from base.lm.harness.session.transcript.projection import LedgerStatus
+
+
+def _omit_unset_mode(value: object) -> bool:
+    return value is None
+
+
+PROJECTION_VERSION = 2
+
+
+class ProjectedTurnStatus(StrEnum):
+    COMPLETED = "completed"
+    FAILED = "failed"
+    INTERRUPTED = "interrupted"
+
+
+class ProjectedTurnFailure(StrEnum):
+    INTERRUPTED = "interrupted"
+    PROVIDER_FAILED = "provider_failed"
+
+
+type ProjectedHarness = RecordHarness | Literal["meiva"]
+type HostProviderStatus = Literal["refused", "permission_denied", "limit_reached"]
+
+
+class ProjectedTurnResult(BaseModel):
+    """The record or checkpoint identity of a projected turn; it carries no proof digest."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+
+    harness: ProjectedHarness
+    session_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,255}$")
+    provider_turn_id: str = Field(min_length=1, max_length=256, pattern=r"\S")
+    checkpoint_id: str | None = Field(
+        default=None, min_length=1, max_length=256, pattern=r"\S", exclude_if=_omit_unset_mode
+    )
+    provider_status: HostProviderStatus | None = None
+
+    @model_validator(mode="after")
+    def check_checkpoint_identity(self) -> ProjectedTurnResult:
+        if (self.harness == "meiva") != (self.checkpoint_id is not None):
+            raise ValueError(
+                "A Meiva harness projected turn requires a checkpoint id; an external record turn has none"
+            )
+        return self
+
+
+def result_turn_key(result: ProjectedTurnResult) -> str:
+    if result.harness == "meiva":
+        return f"meiva:{result.session_id}:{result.provider_turn_id}:{result.checkpoint_id}"
+    return f"{result.harness}:{result.session_id}:{result.provider_turn_id}"
+
+
+def projected_turn_status(status: LedgerStatus) -> ProjectedTurnStatus | None:
+    match status:
+        case LedgerStatus.COMPLETED:
+            return ProjectedTurnStatus.COMPLETED
+        case LedgerStatus.FAILED:
+            return ProjectedTurnStatus.FAILED
+        case LedgerStatus.INTERRUPTED:
+            return ProjectedTurnStatus.INTERRUPTED
+        case LedgerStatus.OPEN:
+            return None
+
+
+def _check_turn_fields(
+    status: ProjectedTurnStatus,
+    publication_id: int | None,
+    reason: object,
+    detail: str | None,
+) -> None:
+    if publication_id is not None and (
+        status is not ProjectedTurnStatus.COMPLETED or not 0 < publication_id <= MAX_SEQ
+    ):
+        raise ValueError("Only a completed projected turn can carry a valid publication")
+    if reason is not None and not isinstance(reason, ProjectedTurnFailure):
+        raise ValueError("Unknown projected turn failure reason")
+    if status is ProjectedTurnStatus.COMPLETED and (reason is not None or detail is not None):
+        raise ValueError("A completed projected turn cannot carry failure data")
+    if status is ProjectedTurnStatus.FAILED and reason is None:
+        raise ValueError("A failed projected turn needs a failure reason")
+    if detail is not None and (reason is None or not detail):
+        raise ValueError("Projected failure detail needs a nonempty reason and detail")
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectedTurn:
+    turn_key: str
+    status: ProjectedTurnStatus
+    result: ProjectedTurnResult
+    publication_id: int | None = None
+    failure_reason: ProjectedTurnFailure | None = None
+    failure_detail: str | None = None
+    started_at: str | None = None
+    ended_at: str | None = None
+    projection_version: int = PROJECTION_VERSION
+    origin: Literal["input", "harness"] = "input"
+
+    def __post_init__(self) -> None:
+        if self.turn_key != result_turn_key(self.result):
+            raise ValueError("A projected turn key must match its record identity")
+        if self.origin not in ("input", "harness"):
+            raise ValueError("Unknown projected turn origin")
+        _check_turn_fields(
+            self.status, self.publication_id, self.failure_reason, self.failure_detail
+        )
+        if type(self.projection_version) is not int or self.projection_version < 1:
+            raise ValueError("Invalid projected turn version")
+        _ = normalize_projected_timestamp(self.started_at, "started_at")
+        _ = normalize_projected_timestamp(self.ended_at, "ended_at")
+
+    @property
+    def provider_status(self) -> HostProviderStatus | None:
+        return self.result.provider_status
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectionGap:
+    """A record range the projector could not read, recorded without blocking."""
+
+    harness: ProjectedHarness
+    session_id: str | None
+    source_ref: str
+    detail: str
+    observed_at: str
+
+    def __post_init__(self) -> None:
+        if not self.source_ref or not self.detail:
+            raise ValueError("A projection gap needs its raw-record reference and detail")
+        _ = normalize_projected_timestamp(self.observed_at, "observed_at")
+
+    @property
+    def gap_key(self) -> str:
+        identity = json.dumps(
+            [self.harness, self.session_id, self.source_ref, self.detail], separators=(",", ":")
+        )
+        return sha256(identity.encode()).hexdigest()
+
+
+def projection_gap(
+    harness: ProjectedHarness,
+    session_id: str | None,
+    source_ref: str,
+    detail: str,
+    now: datetime,
+) -> ProjectionGap:
+    observed = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
+    return ProjectionGap(
+        harness, session_id, source_ref, detail or "unreadable record", observed.isoformat()
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class TurnObservation:
+    """One closed (or, once its writer is gone, interrupted) record turn."""
+
+    result: ProjectedTurnResult
+    status: ProjectedTurnStatus
+    input_keys: tuple[str, ...] = ()
+    origin: Literal["input", "harness"] = "input"
+    started_at: str | None = None
+    ended_at: str | None = None
+    failure_reason: ProjectedTurnFailure | None = None
+    failure_detail: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.origin not in ("input", "harness"):
+            raise ValueError("Unknown projected turn origin")
+        if self.origin == "input" and not self.input_keys:
+            raise ValueError("An input-origin turn needs at least one inbox input")
+        _check_turn_fields(self.status, None, self.failure_reason, self.failure_detail)
+        _ = normalize_projected_timestamp(self.started_at, "started_at")
+        _ = normalize_projected_timestamp(self.ended_at, "ended_at")
+
+    @property
+    def turn_key(self) -> str:
+        return result_turn_key(self.result)
+
+
+@dataclass(frozen=True, slots=True)
+class RecordScan:
+    turns: tuple[TurnObservation, ...] = ()
+    gaps: tuple[ProjectionGap, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectionFollow:
+    written: tuple[str, ...] = ()
+    gaps: tuple[ProjectionGap, ...] = ()
+
+
+def normalize_projected_timestamp(value: str | None, name: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"Invalid projected turn {name}")
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as error:
+        raise ValueError(f"Invalid projected turn {name}") from error
+    if parsed.utcoffset() is None:
+        raise ValueError(f"Projected turn {name} must be timezone-aware")
+    return parsed.astimezone(UTC).isoformat()

@@ -1,12 +1,9 @@
 from __future__ import annotations
 
-import asyncio
 import sqlite3
-import sys
 from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
-from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -20,23 +17,13 @@ from base.agents.inbox.host_write import (
 )
 from base.agents.inbox.sqlite_store import insert_inbound, install_inbox_schema
 from base.agents.to_user.delivery.sqlite_store import ensure_publication_schema
-from base.api_contracts.agent_contract import Harness
-from base.clock.tests.fakes import system_clock
-from base.host.boundary.untyped import object_of
-from base.lm.harness.delivery import HarnessInput
-from services.agent_runner.agent_host.invocation.external.host_projection import (
-    ExternalRecordReader,
-    ExternalRecordSource,
-    follow_external_record,
-)
 from services.agent_runner.agent_host.invocation.host_turn_projection import (
     ProjectedTurnQuery,
     read_projected_input_timestamp,
     read_projected_reply,
     read_projected_work,
 )
-from services.agent_runner.agent_host.invocation.host_turn_store import REPLY_PUBLICATION_DOMAIN
-from services.agent_runner.agent_host.invocation.host_turn_types import (
+from services.agent_runner.agent_host.invocation.projected_turn import (
     PROJECTION_VERSION,
     ProjectedTurn,
     ProjectedTurnFailure,
@@ -47,22 +34,14 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     TurnObservation,
     result_turn_key,
 )
-from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
-    AgyBackgroundRecord,
-)
-from services.agent_runner.agent_host.invocation.provider.agy_record import AgyTerminalReason
-from services.agent_runner.agent_host.invocation.provider.host_turn import (
-    HostAgyResident,
-    HostHarnessConfig,
+from services.agent_runner.agent_host.invocation.projected_turn_schema import (
+    ensure_projection_schema,
 )
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
     attach_projected_reply_publication,
-    ensure_projection_schema,
     has_projected_reply,
     has_projection_schema,
     persist_record_scan,
-    projected_publication_key,
-    projected_publication_source_key,
     projected_reply_created_at,
     read_inbox_operation_ids,
     read_projected_turn,
@@ -73,7 +52,6 @@ from services.agent_runner.agent_host.invocation.settlement.projection_store imp
     read_projected_work_steps,
     read_projection_gaps,
     record_projection_gap,
-    write_projected_reply_publication,
     write_projected_turn,
     write_projected_work_step,
 )
@@ -153,7 +131,7 @@ def test_projected_turn_roundtrip_is_immutable_and_attributes_merged_inputs() ->
         _ = write_projected_turn(
             conn,
             ProjectedTurn(
-                "other:turn",
+                result_turn_key(_result("other")),
                 ProjectedTurnStatus.FAILED,
                 _result("other"),
                 failure_reason=ProjectedTurnFailure.PROVIDER_FAILED,
@@ -184,51 +162,27 @@ def test_work_step_requires_its_transaction_and_updates_by_ordinal() -> None:
     assert steps[0].activity_pending is None
 
 
-def test_reply_publication_keeps_the_domain_key_and_binds_once() -> None:
+def test_reply_publication_uses_turn_identity_and_binds_once() -> None:
     conn = _database()
-    inbox_id, operation_id = _fact(conn, "reply")
+    inbox_id, _ = _fact(conn, "reply")
     result = _result("reply-turn")
-    turn = ProjectedTurn(result_turn_key(result), ProjectedTurnStatus.COMPLETED, result)
-    _ = write_projected_turn(conn, turn, inbox_ids=(inbox_id,))
-    assert projected_publication_source_key(operation_id) == (
-        f"{REPLY_PUBLICATION_DOMAIN}:{operation_id}"
-    )
-    assert (
-        projected_publication_key(operation_id)
-        == sha256(REPLY_PUBLICATION_DOMAIN.encode() + b"\0" + bytes.fromhex(operation_id)).digest()
-    )
-    publication = attach_projected_reply_publication(
+    turn = write_projected_turn(
         conn,
-        turn.turn_key,
-        inbox_operation_id=operation_id,
-        mode="prefix",
-        created_at=_NOW,
+        ProjectedTurn(result_turn_key(result), ProjectedTurnStatus.COMPLETED, result),
+        inbox_ids=(inbox_id,),
     )
-    assert publication.source_key == projected_publication_source_key(operation_id)
-    assert publication.runtime_source_key == projected_publication_key(operation_id)
-    updated = read_projected_turn(conn, turn.turn_key)
-    assert updated is not None and updated.publication_id == publication.id
-    assert read_projected_turn_for_publication(conn, publication.id) == updated
+    updated = attach_projected_reply_publication(conn, turn, mode="prefix", created_at=_NOW)
+    assert updated.publication_id is not None
+    source_key = f"meiva.projected-turn-reply.v1:{turn.turn_key}"
+    assert conn.execute(
+        "SELECT source_key, runtime_source_key FROM agent_publications WHERE id = ?",
+        (updated.publication_id,),
+    ).fetchone() == (source_key, sha256(source_key.encode()).digest())
+    assert read_projected_turn_for_publication(conn, updated.publication_id) == updated
     assert projected_reply_created_at(conn, updated) == _NOW.isoformat()
     assert has_projected_reply(conn, inbox_id)
-    replayed = attach_projected_reply_publication(
-        conn,
-        turn.turn_key,
-        inbox_operation_id=operation_id,
-        mode="prefix",
-        created_at=_NOW,
-    )
-    assert replayed.id == publication.id and replayed.replayed
-    other_operation = "f" * 64
-    with pytest.raises(ValueError, match="primary input"):
-        _ = attach_projected_reply_publication(
-            conn,
-            turn.turn_key,
-            inbox_operation_id=other_operation,
-            mode="prefix",
-            created_at=_NOW,
-        )
-    assert len(conn.execute("SELECT id FROM agent_publications").fetchall()) == 1
+    assert attach_projected_reply_publication(conn, turn, mode="prefix", created_at=_NOW) == updated
+    assert conn.execute("SELECT count(*) FROM agent_publications").fetchone() == (1,)
 
 
 def test_projection_gap_is_idempotent_and_filterable() -> None:
@@ -278,16 +232,7 @@ def test_read_api_resolves_identity_and_gates_reply_on_publication() -> None:
     with pytest.raises(ValueError, match="inbox cursor"):
         _ = read_projected_reply(conn, 0, evidence)
 
-    publication = write_projected_reply_publication(
-        conn,
-        inbox_operation_id=operation_id,
-        mode="prefix",
-        created_at=_NOW,
-    )
-    _ = conn.execute(
-        "UPDATE host_projected_turns SET publication_id = ? WHERE turn_key = ?",
-        (publication.id, turn.turn_key),
-    )
+    _ = attach_projected_reply_publication(conn, turn, mode="prefix", created_at=_NOW)
     assert read_projected_reply(conn, inbox_id, evidence) == f"reply:{operation_id}"
     replay = read_projected_work(conn, inbox_id, evidence)
     assert replay is not None and replay[0] == "reply"
@@ -302,12 +247,12 @@ def test_persist_record_scan_maps_inputs_skips_cli_turns_and_rebuilds_session() 
     inbox_id, operation_id = _fact(conn, "scan")
     other_id, _ = _fact(conn, "other")
     result = _result("scan-turn")
-    cli_result = _result("cli-turn")
+    harness_result = _result("cli-turn")
     gap = ProjectionGap("claude_code", _SESSION, "ref", "detail", _TIMESTAMP)
     scan = RecordScan(
         (
             TurnObservation(result, ProjectedTurnStatus.COMPLETED, (operation_id,)),
-            TurnObservation(cli_result, ProjectedTurnStatus.COMPLETED, origin="cli"),
+            TurnObservation(harness_result, ProjectedTurnStatus.COMPLETED, origin="harness"),
         ),
         (gap,),
     )
@@ -318,8 +263,9 @@ def test_persist_record_scan_maps_inputs_skips_cli_turns_and_rebuilds_session() 
         work_steps=work,
         inbox_ids=read_inbox_operation_ids(conn),
     )
-    assert follow.written == (result_turn_key(result),)
-    assert read_projected_turn(conn, result_turn_key(cli_result)) is None
+    assert follow.written == (result_turn_key(result), result_turn_key(harness_result))
+    own = read_projected_turn(conn, result_turn_key(harness_result))
+    assert own is not None and own.origin == "harness"
     assert follow.gaps == (gap,)
     stored = read_projected_turn_for_inbox(conn, inbox_id)
     assert stored is not None and stored.result == result
@@ -361,7 +307,7 @@ def test_persist_record_scan_rejects_a_record_input_missing_from_the_inbox() -> 
 
 def test_writers_require_a_transaction_and_rollback_leaves_no_orphan_publications() -> None:
     conn = _database()
-    inbox_id, operation_id = _fact(conn, "transaction")
+    inbox_id, _operation_id = _fact(conn, "transaction")
     result = _result("transaction-turn")
     turn = ProjectedTurn(result_turn_key(result), ProjectedTurnStatus.COMPLETED, result)
     conn.commit()
@@ -371,8 +317,7 @@ def test_writers_require_a_transaction_and_rollback_leaves_no_orphan_publication
     with pytest.raises(ValueError, match="transaction"):
         _ = attach_projected_reply_publication(
             conn,
-            turn.turn_key,
-            inbox_operation_id=operation_id,
+            turn,
             mode="prefix",
             created_at=_NOW,
         )
@@ -381,14 +326,13 @@ def test_writers_require_a_transaction_and_rollback_leaves_no_orphan_publication
     stored = write_projected_turn(conn, turn, inbox_ids=(inbox_id,))
     publication = attach_projected_reply_publication(
         conn,
-        stored.turn_key,
-        inbox_operation_id=operation_id,
+        stored,
         mode="prefix",
         created_at=_NOW,
     )
     assert conn.execute(
         "SELECT count(*) FROM agent_timeline_row WHERE publication_id = ?",
-        (publication.id,),
+        (publication.publication_id,),
     ).fetchone() == (1,)
     conn.rollback()
     assert read_projected_turn(conn, turn.turn_key) is None
@@ -398,67 +342,26 @@ def test_writers_require_a_transaction_and_rollback_leaves_no_orphan_publication
     ).fetchone() == (0,)
 
 
-def test_attach_binds_the_primary_input_once_and_creates_one_reply_sequence_row() -> None:
+def test_reply_without_inputs_gets_one_timeline_position() -> None:
     conn = _database()
-    first, first_key = _fact(conn, "primary")
-    second, second_key = _fact(conn, "secondary")
-    result = _result("sequence-turn")
-    turn = ProjectedTurn(result_turn_key(result), ProjectedTurnStatus.COMPLETED, result)
-    stored = write_projected_turn(conn, turn, inbox_ids=(first, second))
-    match object_of(
-        conn.execute("SELECT seq FROM agent_timeline_row WHERE inbox_id = ?", (first,)).fetchone
-    ):
-        case (int() as inbox_seq,):
-            pass
-        case _:
-            raise AssertionError("inbox has no stored sequence")
-    with pytest.raises(ValueError, match="primary input"):
-        _ = attach_projected_reply_publication(
-            conn,
-            stored.turn_key,
-            inbox_operation_id=second_key,
-            mode="prefix",
-            created_at=_NOW,
-        )
-    with pytest.raises(ValueError, match="primary input"):
-        _ = attach_projected_reply_publication(
-            conn,
-            stored.turn_key,
-            inbox_operation_id="f" * 64,
-            mode="prefix",
-            created_at=_NOW,
-        )
-    assert conn.execute("SELECT count(*) FROM agent_publications").fetchone() == (0,)
-    publication = attach_projected_reply_publication(
-        conn,
-        stored.turn_key,
-        inbox_operation_id=first_key,
-        mode="prefix",
-        created_at=_NOW,
+    first, _ = _fact(conn, "preceding input")
+    result = _result("harness-turn")
+    turn = ProjectedTurn(
+        result_turn_key(result),
+        ProjectedTurnStatus.COMPLETED,
+        result,
+        origin="harness",
     )
-    sequences = conn.execute(
-        "SELECT seq, kind FROM agent_timeline_row WHERE publication_id = ?",
-        (publication.id,),
-    ).fetchall()
-    assert len(sequences) == 1 and sequences[0][1] == "reply"
-    assert sequences[0][0] > inbox_seq
-    replay = attach_projected_reply_publication(
-        conn,
-        stored.turn_key,
-        inbox_operation_id=first_key,
-        mode="prefix",
-        created_at=_NOW,
+    stored = write_projected_turn(conn, turn)
+    published = attach_projected_reply_publication(conn, stored, mode="prefix", created_at=_NOW)
+    assert published.publication_id is not None
+    assert (
+        attach_projected_reply_publication(conn, stored, mode="prefix", created_at=_NOW)
+        == published
     )
-    assert replay.id == publication.id and replay.replayed
-    assert conn.execute("SELECT count(*) FROM agent_publications").fetchone() == (1,)
     assert conn.execute(
-        "SELECT count(*) FROM agent_timeline_row WHERE publication_id = ?",
-        (publication.id,),
-    ).fetchone() == (1,)
-    assert has_projected_reply(conn, first)
-    assert has_projected_reply(conn, second)
-    updated = read_projected_turn(conn, stored.turn_key)
-    assert updated is not None and projected_reply_created_at(conn, updated) == _NOW.isoformat()
+        "SELECT kind, inbox_id, publication_id FROM agent_timeline_row ORDER BY seq"
+    ).fetchall() == [("inbox", first, None), ("reply", None, published.publication_id)]
 
 
 def test_rebuild_from_the_record_rebinds_the_existing_publication() -> None:
@@ -469,8 +372,7 @@ def test_rebuild_from_the_record_rebinds_the_existing_publication() -> None:
     stored = write_projected_turn(conn, turn, inbox_ids=(inbox_id,))
     publication = attach_projected_reply_publication(
         conn,
-        stored.turn_key,
-        inbox_operation_id=operation_id,
+        stored,
         mode="prefix",
         created_at=_NOW,
     )
@@ -485,13 +387,13 @@ def test_rebuild_from_the_record_rebinds_the_existing_publication() -> None:
     )
     assert follow.written == (turn.turn_key,)
     rebound = read_projected_turn(conn, turn.turn_key)
-    assert rebound is not None and rebound.publication_id == publication.id
+    assert rebound is not None and rebound.publication_id == publication.publication_id
     assert has_projected_reply(conn, inbox_id)
     assert projected_reply_created_at(conn, rebound) == _NOW.isoformat()
     assert conn.execute("SELECT count(*) FROM agent_publications").fetchone() == (1,)
     assert conn.execute(
         "SELECT count(*) FROM agent_timeline_row WHERE publication_id = ?",
-        (publication.id,),
+        (publication.publication_id,),
     ).fetchone() == (1,)
 
 
@@ -537,7 +439,7 @@ def test_failure_reason_is_strict() -> None:
 
 def test_interrupted_turn_is_replaced_by_its_late_close_and_clears_its_gap() -> None:
     conn = _database()
-    inbox_id, operation_id = _fact(conn, "late-close")
+    inbox_id, _operation_id = _fact(conn, "late-close")
     result = _result("late-turn")
     interrupted = ProjectedTurn(
         result_turn_key(result),
@@ -566,13 +468,12 @@ def test_interrupted_turn_is_replaced_by_its_late_close_and_clears_its_gap() -> 
     assert read_projection_gaps(conn, harness="claude_code", session_id=_SESSION) == ()
     publication = attach_projected_reply_publication(
         conn,
-        stored.turn_key,
-        inbox_operation_id=operation_id,
+        updated,
         mode="prefix",
         created_at=_NOW,
     )
     replayed = write_projected_turn(conn, closed, inbox_ids=(inbox_id,))
-    assert replayed.publication_id == publication.id
+    assert replayed.publication_id == publication.publication_id
 
 
 def test_partial_projection_schema_reads_as_absent() -> None:
@@ -600,70 +501,3 @@ def test_partial_schema_rebuild_clears_stale_rows() -> None:
     assert follow.written == ()
     assert read_projected_turn(conn, turn.turn_key) is None
     assert read_projected_turn_for_inbox(conn, inbox_id) is None
-
-
-def _agy_live_config(root: Path) -> HostHarnessConfig:
-    executable = root / "agy"
-    fixture = (Path(__file__).parent.parent / "provider" / "tests" / "host_agy_cli.py").read_text(
-        encoding="utf-8"
-    )
-    _ = executable.write_text(f"#!{sys.executable}\n{fixture}")
-    executable.chmod(0o700)
-    return HostHarnessConfig(
-        Harness.ANTIGRAVITY,
-        root,
-        {"HOME": str(root)},
-        executable,
-        root,
-        meiva_home=root / "meiva-home",
-    )
-
-
-@pytest.mark.parametrize(
-    ("marker", "stop_reason", "status"),
-    [("refuse", "refusal", "refused"), ("reject-tool", "permission_denied", "permission_denied")],
-)
-async def test_antigravity_live_stop_reason_projects_the_closed_provider_status(
-    tmp_path: Path, marker: str, stop_reason: AgyTerminalReason, status: str
-) -> None:
-    root = tmp_path.resolve()
-    (root / marker).touch()
-    config = _agy_live_config(root)
-    conn = sqlite3.connect(":memory:")
-    _ = conn.execute("BEGIN")
-    install_inbox_schema(conn)
-    ensure_projection_schema(conn)
-    request = InboundRequest(_AGENT, _USER, OperationKey(f"live-{marker}"), "chat", "fixture text")
-    receipt = insert_inbound(conn, request, digest=request_digest(request))
-    operation_id = receipt.inbox_operation_id
-
-    async def publish(_: AgyBackgroundRecord) -> None:
-        pytest.fail("fixture has no detached publication")
-
-    async with asyncio.TaskGroup() as tasks:
-        resident = HostAgyResident(config, None, system_clock(), publish, tasks)
-        try:
-            outcome = await resident.turn(HarnessInput.of(operation_id, "fixture text"))
-        finally:
-            assert await resident.close() is True
-    assert outcome.status == "completed" and outcome.session_id
-    assert outcome.agy_projection is not None
-    assert outcome.agy_stop_reason == stop_reason
-    source = ExternalRecordSource("antigravity", root, root)
-    live: dict[str, AgyTerminalReason] = {f"agy:{outcome.agy_projection.input_row[0]}": stop_reason}
-    follow = follow_external_record(
-        conn, source, outcome.session_id, now=_NOW, live_stop_reasons=live
-    )
-    assert len(follow.written) == 1 and not follow.gaps
-    stored = read_projected_turn_for_inbox(conn, receipt.inbox_id)
-    assert stored is not None and stored.status is ProjectedTurnStatus.COMPLETED
-    assert stored.result.provider_status == status
-    _ = attach_projected_reply_publication(
-        conn,
-        stored.turn_key,
-        inbox_operation_id=operation_id,
-        mode="naive",
-        created_at=_NOW,
-    )
-    reader = ExternalRecordReader(conn, {"antigravity": source})
-    assert read_projected_reply(conn, receipt.inbox_id, reader) == "reply 1: fixture text"

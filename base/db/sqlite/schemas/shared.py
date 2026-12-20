@@ -65,12 +65,3 @@ AGENT_MESSAGE_OUTBOX_DDL: Final[str] = "\n".join(
         AGENT_MESSAGE_OUTBOX_PENDING_INDEX_DDL,
     )
 )
-
-HOST_INTERRUPT_INTENTS_DDL: Final[str] = """
-CREATE TABLE host_interrupt_intents (
-    operation_key TEXT PRIMARY KEY,
-    target TEXT NOT NULL,
-    digest TEXT NOT NULL,
-    inbox_id INTEGER
-) STRICT;
-"""

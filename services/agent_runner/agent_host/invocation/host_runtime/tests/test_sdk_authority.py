@@ -15,7 +15,7 @@ import pytest
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import AttachedRunStatus, StepsUpdated, TimelineHead
-from base.api_contracts.runtime_event import MAX_SEQ
+from base.api_contracts.runtime_event import MAX_SAFE_INTEGER
 from base.cluster.authority.peer_contract.legacy_aliases import (
     LegacyAgentAliases,
     LegacyAliasEntry,
@@ -38,6 +38,9 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostScopeCheck,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.birth import ManagedBirthService
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    RecordedTurns,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     AgentSummaryInput,
     host_db_connection,
@@ -67,15 +70,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk_socke
     host_sdk_socket_path,
     serve_host_sdk,
 )
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
-    HostTurnResult,
-)
-from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
+from services.agent_runner.agent_host.invocation.provider.session_config import HostHarnessConfig
 
 from .birth_fixture import capability_bridge
-from .host_fixture import register_harness_process
 
 
 class _Wake:
@@ -111,20 +108,6 @@ def _host(home: Path, *, pending: bool = True) -> HostLocalWrites:
             )
         )
     return writes
-
-
-async def test_empty_host_turn_scan_leaves_journal_uninitialized(tmp_path: Path) -> None:
-    writes = _host(tmp_path.resolve(), pending=False)
-
-    async def unexpected(_turn: HostTurnInput) -> HostTurnResult:
-        pytest.fail("an empty inbox cannot launch work")
-
-    turns = HostTurnExecutor(writes, unexpected, lambda: datetime(2026, 12, 13, tzinfo=UTC))
-    assert await turns.run_next(AGENT) is None
-    with writes.local_turn_transaction(AGENT, write=False) as (conn, _state):
-        assert (
-            conn.execute("SELECT 1 FROM sqlite_schema WHERE name = 'host_turns'").fetchone() is None
-        )
 
 
 @asynccontextmanager
@@ -172,57 +155,41 @@ async def test_live_sdk_lease_refuses_writes_after_handoff_and_revokes(
 ) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
-    entered: asyncio.Queue[HostTurnInput] = asyncio.Queue()
-
-    async def execute(request: HostTurnInput) -> HostTurnResult:
-        entered.put_nowait(request)
-        _ = await asyncio.Event().wait()
-        raise AssertionError("test provider unexpectedly completed")
-
-    turns = HostTurnExecutor(writes, execute, lambda: datetime(2026, 12, 13, tzinfo=UTC))
-    processing = asyncio.create_task(turns.run_next(AGENT))
-    try:
-        claim = await asyncio.wait_for(entered.get(), 5)
-        configs = HostHarnessConfig(
-            Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
+    turns = RecordedTurns()
+    configs = HostHarnessConfig(
+        Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
+    )
+    delivery = AgentMessageDelivery(writes)
+    aliases = index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),))
+    async with AsyncExitStack() as lifetime:
+        path = host_sdk_socket_path(home, lifetime)
+        sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, delivery)
+        sdk.register_external_bridge(
+            _sdk_test_bridge(home, writes, turns, aliases, delivery=delivery)
         )
-        delivery = AgentMessageDelivery(writes)
-        aliases = index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),))
-        async with AsyncExitStack() as lifetime:
-            path = host_sdk_socket_path(home, lifetime)
-            sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, delivery)
-            sdk.register_external_bridge(
-                _sdk_test_bridge(home, writes, turns, aliases, delivery=delivery)
-            )
-            _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
-            caller = await lifetime.enter_async_context(_tool_process(path))
-            with register_harness_process(
-                sdk, claim, home, caller.pid, disabled=("agents.send_message",)
-            ):
-                assert await _request(caller, b"identity") == str(AGENT)
-                await _reject_unauthorized(caller, b"send")
-            with sdk.tools(claim, configs).register(caller.pid):
-                assert await _request(caller, b"identity") == str(AGENT)
-                record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
-                assert (await _request(caller, b"send")).endswith("unavailable")
-            assert (await _request(caller, b"identity")).endswith("unauthorized")
-        with read_transaction(home / str(AGENT) / "agent.db", timeout_s=3) as conn:
-            assert (
-                conn.execute(
-                    "SELECT 1 FROM sqlite_schema WHERE name='agent_message_outbox'"
-                ).fetchone()
-                is None
-            )
-    finally:
-        _ = processing.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            _ = await processing
+        _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
+        caller = await lifetime.enter_async_context(_tool_process(path))
+        with sdk.register_harness_process(
+            AGENT, home, caller.pid, disabled=("agents.send_message",)
+        ):
+            assert await _request(caller, b"identity") == str(AGENT)
+            await _reject_unauthorized(caller, b"send")
+        with sdk.tools(AGENT, configs).register(caller.pid):
+            assert await _request(caller, b"identity") == str(AGENT)
+            record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
+            assert (await _request(caller, b"send")).endswith("unavailable")
+        assert (await _request(caller, b"identity")).endswith("unauthorized")
+    with read_transaction(home / str(AGENT) / "agent.db", timeout_s=3) as conn:
+        assert (
+            conn.execute("SELECT 1 FROM sqlite_schema WHERE name='agent_message_outbox'").fetchone()
+            is None
+        )
 
 
 def _sdk_test_bridge(
     home: Path,
     writes: HostLocalWrites,
-    turns: HostTurnExecutor,
+    turns: RecordedTurns,
     aliases: LegacyAgentAliases,
     *,
     send_schedule_message: Callable[[UUID, str, str], None] | None = None,
@@ -232,13 +199,7 @@ def _sdk_test_bridge(
 ) -> HostExternalMcpBridge:
     now = datetime(2026, 12, 13, tzinfo=UTC)
 
-    async def live_reply(
-        agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
-    ) -> str | None:
-        del agent, inbox_id, authorize
-        return None
-
-    projection = ProjectionReader(writes, live_reply=live_reply, now=lambda: now)
+    projection = ProjectionReader(writes, now=lambda: now)
     agent_calls = AgentPeerCalls(
         writes,
         turns,
@@ -266,113 +227,98 @@ def _sdk_test_bridge(
 
 async def _assert_peer_read_grants_before_bridge(
     sdk: HostSDKServer,
-    claim: HostTurnInput,
     home: Path,
     caller: asyncio.subprocess.Process,
 ) -> None:
     for grant in ("agents", "agents.list_agents"):
-        with register_harness_process(sdk, claim, home, caller.pid, disabled=(grant,)):
+        with sdk.register_harness_process(AGENT, home, caller.pid, disabled=(grant,)):
             await _reject_unauthorized(caller, b"list")
     for grant, action in (
         ("agents.get_status", b"status"),
         ("agents.get_last_message", b"last"),
     ):
-        with register_harness_process(sdk, claim, home, caller.pid, disabled=(grant,)):
+        with sdk.register_harness_process(AGENT, home, caller.pid, disabled=(grant,)):
             await _reject_unauthorized(caller, action)
 
 
 async def _assert_peer_read_grants_with_bridge(
     sdk: HostSDKServer,
-    claim: HostTurnInput,
     home: Path,
     caller: asyncio.subprocess.Process,
 ) -> None:
-    with register_harness_process(sdk, claim, home, caller.pid, disabled=("agents.get_status",)):
+    with sdk.register_harness_process(AGENT, home, caller.pid, disabled=("agents.get_status",)):
         await _reject_unauthorized(caller, b"status")
         assert await _request(caller, b"last") == "None"
     disabled = ("agents.get_last_message", "agents.interrupt")
-    with register_harness_process(sdk, claim, home, caller.pid, disabled=disabled):
+    with sdk.register_harness_process(AGENT, home, caller.pid, disabled=disabled):
         assert await _request(caller, b"status") == "running"
         await _reject_unauthorized(caller, b"last")
         await _reject_unauthorized(caller, b"interrupt")
 
 
-async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_methods(
+async def test_ordinary_agent_sdk_reads_require_registered_process_and_respect_disabled_methods(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
-    entered: asyncio.Queue[HostTurnInput] = asyncio.Queue()
-
-    async def execute(request: HostTurnInput) -> HostTurnResult:
-        entered.put_nowait(request)
-        _ = await asyncio.Event().wait()
-        raise AssertionError("fixture provider unexpectedly completed")
-
-    turns = HostTurnExecutor(writes, execute, lambda: datetime(2026, 12, 13, tzinfo=UTC))
+    turns = RecordedTurns()
+    turns.active_turns[AGENT] = "background-turn"
     aliases = index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),))
-    processing = asyncio.create_task(turns.run_next(AGENT))
-    try:
-        claim = await asyncio.wait_for(entered.get(), 5)
-        async with AsyncExitStack() as lifetime:
-            path = host_sdk_socket_path(home, lifetime)
-            sdk = HostSDKServer(
-                path,
-                Path(sys.executable),
-                os.getpid(),
-                writes,
-                None,
-                aliases=aliases,
-            )
-            _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
-            caller = await lifetime.enter_async_context(_tool_process(path))
-            await _reject_unauthorized(caller, b"list")
-            await _reject_unauthorized(caller, b"status")
-            configs = HostHarnessConfig(
-                Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
-            )
-            launch = sdk.tools(claim, configs)
-            assert launch.peer_tools == ()
-            with launch.register(caller.pid):
-                assert (await _request(caller, b"list")).endswith("cluster_unavailable")
-                for wire in (
-                    b'{"action":"read_schedules"}',
-                    b'{"action":"read_schedule","schedule_id":1}',
-                ):
-                    assert object_of(json.loads, await _request(caller, b"wire:" + wire)) == {
-                        "result": "refused",
-                        "reason": "unavailable",
-                    }
-                assert (await _request(caller, b"status")).endswith("unavailable")
-                assert (await _request(caller, b"last")).endswith("unavailable")
-            await _assert_peer_read_grants_before_bridge(sdk, claim, home, caller)
-            bridge = _sdk_test_bridge(home, writes, turns, aliases)
-            sdk.register_external_bridge(bridge)
-            launch = sdk.tools(claim, configs)
-            assert launch.peer_tools == (
-                "list_agents",
-                "get_status",
-                "get_last_message",
-                "interrupt",
-            )
-            with launch.register(caller.pid):
-                for wire in (
-                    b'{"action":"schedule_reserve","target":42}',
-                    b'{"action":"schedule_send","target":42,"ordinal":1,"content":"tick"}',
-                ):
-                    assert object_of(json.loads, await _request(caller, b"wire:" + wire)) == {
-                        "result": "refused",
-                        "reason": "unauthorized",
-                    }
-                assert await _request(caller, b"status") == "running"
-                assert await _request(caller, b"last") == "None"
-            await _assert_peer_read_grants_with_bridge(sdk, claim, home, caller)
-            with launch.register(caller.pid):
-                await _assert_mounted_directory(bridge, caller, aliases)
-    finally:
-        _ = processing.cancel()
-        with suppress(asyncio.CancelledError):
-            _ = await processing
+    async with AsyncExitStack() as lifetime:
+        path = host_sdk_socket_path(home, lifetime)
+        sdk = HostSDKServer(
+            path,
+            Path(sys.executable),
+            os.getpid(),
+            writes,
+            None,
+            aliases=aliases,
+        )
+        _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
+        caller = await lifetime.enter_async_context(_tool_process(path))
+        await _reject_unauthorized(caller, b"list")
+        await _reject_unauthorized(caller, b"status")
+        configs = HostHarnessConfig(
+            Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
+        )
+        launch = sdk.tools(AGENT, configs)
+        assert launch.peer_tools == ()
+        with launch.register(caller.pid):
+            assert (await _request(caller, b"list")).endswith("cluster_unavailable")
+            for wire in (
+                b'{"action":"read_schedules"}',
+                b'{"action":"read_schedule","schedule_id":1}',
+            ):
+                assert object_of(json.loads, await _request(caller, b"wire:" + wire)) == {
+                    "result": "refused",
+                    "reason": "unavailable",
+                }
+            assert (await _request(caller, b"status")).endswith("unavailable")
+            assert (await _request(caller, b"last")).endswith("unavailable")
+        await _assert_peer_read_grants_before_bridge(sdk, home, caller)
+        bridge = _sdk_test_bridge(home, writes, turns, aliases)
+        sdk.register_external_bridge(bridge)
+        launch = sdk.tools(AGENT, configs)
+        assert launch.peer_tools == (
+            "list_agents",
+            "get_status",
+            "get_last_message",
+            "interrupt",
+        )
+        with launch.register(caller.pid):
+            for wire in (
+                b'{"action":"schedule_reserve","target":42}',
+                b'{"action":"schedule_send","target":42,"ordinal":1,"content":"tick"}',
+            ):
+                assert object_of(json.loads, await _request(caller, b"wire:" + wire)) == {
+                    "result": "refused",
+                    "reason": "unauthorized",
+                }
+            assert await _request(caller, b"status") == "running"
+            assert await _request(caller, b"last") == "None"
+        await _assert_peer_read_grants_with_bridge(sdk, home, caller)
+        with launch.register(caller.pid):
+            await _assert_mounted_directory(bridge, caller, aliases)
 
 
 def test_client_owned_summary_publishes_metadata_without_status(tmp_path: Path) -> None:
@@ -381,13 +327,10 @@ def test_client_owned_summary_publishes_metadata_without_status(tmp_path: Path) 
     _pair_directory_identity(writes)
     aliases = index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),))
 
-    async def unexpected(_turn: HostTurnInput) -> HostTurnResult:
-        raise AssertionError("summary sync must not execute a turn")
-
     bridge = _sdk_test_bridge(
         home,
         writes,
-        HostTurnExecutor(writes, unexpected, lambda: datetime(2026, 12, 13, tzinfo=UTC)),
+        RecordedTurns(),
         aliases,
     )
     bridge.seed_sync_state()
@@ -466,7 +409,7 @@ async def _assert_directory_socket(caller: asyncio.subprocess.Process) -> None:
     expected = {"uuid": str(AGENT), "alias": 42, "label": None}
     for args in (
         {},
-        {"display_to_user": True, "before_alias": MAX_SEQ, "query": " 42 ", "limit": 200},
+        {"display_to_user": True, "before_alias": MAX_SAFE_INTEGER, "query": " 42 ", "limit": 200},
     ):
         wire = json.dumps({"action": "read_agents", **args}).encode()
         assert object_of(json.loads, await _request(caller, b"wire:" + wire)) == {
@@ -479,7 +422,7 @@ async def _assert_directory_socket(caller: asyncio.subprocess.Process) -> None:
         json.loads, await _request(caller, b'wire:{"action":"read_agents","display_to_user":false}')
     ) == {"result": "agent_directory", "agents": [], "next_cursor": None, "total": 0}
     for args in (
-        {"before_alias": MAX_SEQ + 1},
+        {"before_alias": MAX_SAFE_INTEGER + 1},
         {"before_alias": 0},
         {"query": None},
         {"query": "q" * 201},
@@ -530,10 +473,7 @@ async def test_a_schedule_process_cannot_use_agent_or_schedule_features_even_wit
     aliases = index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),))
     nominal = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
 
-    async def unexpected(_request: HostTurnInput) -> HostTurnResult:
-        raise AssertionError("a schedule process cannot run a host turn")
-
-    turns = HostTurnExecutor(writes, unexpected, lambda: nominal)
+    turns = RecordedTurns()
     bridge = _sdk_test_bridge(home, writes, turns, aliases)
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
@@ -582,10 +522,7 @@ async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_
     slots = _Slots({})
     sent: list[tuple[UUID, str, str]] = []
 
-    async def unexpected(_request: HostTurnInput) -> HostTurnResult:
-        raise AssertionError("a schedule process cannot run a host turn")
-
-    turns = HostTurnExecutor(writes, unexpected, lambda: nominal)
+    turns = RecordedTurns()
     bridge = _sdk_test_bridge(
         home,
         writes,
@@ -680,10 +617,7 @@ async def test_a_schedule_process_send_without_a_sink_is_unavailable(
     nominal = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
     slots = _Slots({})
 
-    async def unexpected(_request: HostTurnInput) -> HostTurnResult:
-        raise AssertionError("a schedule process cannot run a host turn")
-
-    turns = HostTurnExecutor(writes, unexpected, lambda: nominal)
+    turns = RecordedTurns()
     bridge = _sdk_test_bridge(home, writes, turns, aliases)
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
@@ -719,59 +653,45 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
 ) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
-    entered: asyncio.Queue[HostTurnInput] = asyncio.Queue()
-
-    async def execute(request: HostTurnInput) -> HostTurnResult:
-        entered.put_nowait(request)
-        _ = await asyncio.Event().wait()
-        raise AssertionError("fixture provider unexpectedly completed")
-
     now = datetime(2026, 12, 15, 11, 0, tzinfo=UTC)
-    turns = HostTurnExecutor(writes, execute, lambda: now)
+    turns = RecordedTurns()
     watch = LiveChatWatch([AGENT], "b" * 32)
-    processing = asyncio.create_task(turns.run_next(AGENT))
-    try:
-        claim = await asyncio.wait_for(entered.get(), 5)
-        configs = HostHarnessConfig(
-            Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
+    configs = HostHarnessConfig(
+        Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
+    )
+    steps = HostSteps(writes, lambda: now)
+    async with AsyncExitStack() as lifetime:
+        path = host_sdk_socket_path(home, lifetime)
+        sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
+        bridge = _sdk_test_bridge(
+            home,
+            writes,
+            turns,
+            index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),)),
+            steps_notify=lambda a: watch.publish(a, StepsUpdated()),
         )
-        steps = HostSteps(writes, lambda: now)
-        async with AsyncExitStack() as lifetime:
-            path = host_sdk_socket_path(home, lifetime)
-            sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
-            bridge = _sdk_test_bridge(
-                home,
-                writes,
-                turns,
-                index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),)),
-                steps_notify=lambda a: watch.publish(a, StepsUpdated()),
-            )
-            bridge.notify = lambda a: watch.publish(a, TimelineHead())
-            sdk.register_external_bridge(bridge)
-            _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
-            caller = await lifetime.enter_async_context(_tool_process(path))
-            with register_harness_process(sdk, claim, home, caller.pid, disabled=("ui.set_steps",)):
-                await _reject_unauthorized(caller, b"set_steps")
-            enabled = sdk.tools(claim, configs)
-            assert enabled.may_set_steps
-            before = await watch.wait(AGENT, None)
-            listening = asyncio.create_task(watch.wait(AGENT, before.cursor))
-            await asyncio.sleep(0)
-            with enabled.register(caller.pid):
-                assert await _request(caller, b"set_steps") == "1"
-                page = await asyncio.wait_for(listening, timeout=1)
-                assert page.events == (StepsUpdated(),)
-                snap = steps.read(AGENT)
-                assert snap.goal == "Ship phase 1"
-                assert len(snap.steps) == 1
-                assert snap.steps[0].title == "Phase 1"
-                assert snap.steps[0].status == "in_progress"
-                record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
-                assert (await _request(caller, b"set_steps")).endswith("unavailable")
-    finally:
-        _ = processing.cancel()
-        with suppress(asyncio.CancelledError):
-            _ = await processing
+        bridge.notify = lambda a: watch.publish(a, TimelineHead())
+        sdk.register_external_bridge(bridge)
+        _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
+        caller = await lifetime.enter_async_context(_tool_process(path))
+        with sdk.register_harness_process(AGENT, home, caller.pid, disabled=("ui.set_steps",)):
+            await _reject_unauthorized(caller, b"set_steps")
+        enabled = sdk.tools(AGENT, configs)
+        assert enabled.may_set_steps
+        before = await watch.wait(AGENT, None)
+        listening = asyncio.create_task(watch.wait(AGENT, before.cursor))
+        await asyncio.sleep(0)
+        with enabled.register(caller.pid):
+            assert await _request(caller, b"set_steps") == "1"
+            page = await asyncio.wait_for(listening, timeout=1)
+            assert page.events == (StepsUpdated(),)
+            snap = steps.read(AGENT)
+            assert snap.goal == "Ship phase 1"
+            assert len(snap.steps) == 1
+            assert snap.steps[0].title == "Phase 1"
+            assert snap.steps[0].status == "in_progress"
+            record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
+            assert (await _request(caller, b"set_steps")).endswith("unavailable")
 
 
 def _now() -> datetime:

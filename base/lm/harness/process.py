@@ -3,15 +3,19 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
-from collections.abc import AsyncIterator, Coroutine, Iterable, Mapping
+from collections.abc import AsyncIterator, Coroutine, Iterable
 from pathlib import Path
 from typing import Protocol
 
 import psutil
 
-from base.log import logger
 from base.log.redaction import REDACTED
-from base.native_process.ownership import MacOSPipePeers, process_argv, process_environment
+from base.native_process.ownership import (
+    MacOSPipePeers,
+    OwnedProcess,
+    process_argv,
+    process_environment,
+)
 
 SIGTERM = 15
 SIGKILL = 9
@@ -342,47 +346,6 @@ async def wait_gone(
         await clock.asleep(poll_seconds)
 
 
-# meiva:note
-# A session's process tree plus its root, as `{pid: command}`. `descendants` answers a
-# different question — what the process started — and a close has to wait for both, since
-# the root is what holds the transcript.
-# meiva:link base/lm/harness/docs/harness.md
-def watch_tree(probe: ChildProbe, pid: int | None) -> dict[int, str]:
-    watched = snapshot(probe, pid)
-    if pid is not None:
-        watched[pid] = "cli"
-    return watched
-
-
-# meiva:note
-# A close that left processes running names them, together with the probe that saw them, so whoever
-# fences the next session on that agent can ask again later instead of trusting a snapshot taken at
-# the end of the settle window: the fence holds while one of these processes is alive and lifts once
-# none is. Each is remembered as its pid and start time, so a pid the system has since
-# handed to an unrelated process counts as exited rather than holding the fence up.
-# meiva:link base/lm/harness/docs/harness.md
-class CloseResidueError(RuntimeError):
-    def __init__(
-        self,
-        harness: str,
-        agent_id: int | None,
-        remaining: Mapping[int, float | None],
-        probe: ChildProbe,
-    ) -> None:
-        super().__init__(
-            f"{harness} session for agent {agent_id} left {len(remaining)} process(es) running"
-        )
-        self.remaining = dict(remaining)
-        self._probe = probe
-
-    def running(self) -> tuple[int, ...]:
-        return tuple(
-            pid
-            for pid, started in self.remaining.items()
-            if self._probe.is_alive(pid) and self._probe.started_at(pid) == started
-        )
-
-
 class ProcessFamily:
     def __init__(
         self,
@@ -441,38 +404,18 @@ class ProcessFamily:
             if self._started is not None and started is not None and started >= self._started:
                 self._known[pid] = started
 
-    def kill(self) -> None:
-        for pid in self._known:
-            if pid != self._root and self._is_member(pid):
-                with contextlib.suppress(PermissionError):
-                    self._probe.kill(pid, SIGKILL)
-
-    def _is_member(self, pid: int) -> bool:
-        return self._probe.is_alive(pid) and self._probe.started_at(pid) == self._known[pid]
-
-    async def settle(
-        self,
-        *,
-        harness: str,
-        include_marked: bool,
-        agent_id: int | None,
-        timeout: float,
-        clock: WaitClock,
-        poll_seconds: float,
-    ) -> bool:
-        self.observe_session(include_marked=include_marked)
-        self.kill()
-        deadline = clock.monotonic() + timeout
-        remaining = self._remaining()
-        while remaining and clock.monotonic() < deadline:
-            await clock.asleep(poll_seconds)
-            remaining = self._remaining()
-        if remaining:
-            raise CloseResidueError(harness, agent_id, remaining, self._probe)
-        return self._started is not None
-
-    def _remaining(self) -> dict[int, float | None]:
-        return {pid: started for pid, started in self._known.items() if self._is_member(pid)}
+    def owned(self) -> tuple[OwnedProcess, ...]:
+        members: list[OwnedProcess] = []
+        for pid, started in self._known.items():
+            try:
+                if not self._probe.is_alive(pid) or self._probe.started_at(pid) != started:
+                    continue
+                member = OwnedProcess.capture(psutil.Process(pid))
+                if member.live() and self._probe.started_at(pid) == started:
+                    members.append(member)
+            except psutil.NoSuchProcess:
+                continue
+        return tuple(members)
 
 
 def _session_id(pid: int) -> int | None:
@@ -480,67 +423,3 @@ def _session_id(pid: int) -> int | None:
         return os.getsid(pid)
     except OSError:
         return None
-
-
-# meiva:note
-# Closing a session has to answer the question `interrupt()` answers: is the process
-# tree actually gone? The transport's close asks the CLI to exit and the SDK reaps the
-# CLI itself, but a tool's grandchildren can outlive both — and a session that is
-# "closed" while its CLI still holds the transcript is the one state the next session
-# on that agent must not race. The wait is bounded by the adapter's own settle window,
-# and what is left over is reported, never rounded up to success.
-# meiva:link base/lm/harness/docs/harness.md
-async def settle_close(
-    probe: ChildProbe,
-    observed: Mapping[int, str],
-    harness: str,
-    timeout_seconds: float,
-    *,
-    agent_id: int | None,
-    clock: WaitClock,
-    poll_seconds: float = 0.02,
-) -> bool | None:
-    if not observed:
-        # meiva:note
-        # Nothing observed is not nothing running. The pid comes from a provider SDK's
-        # private transport structure, so a shape change leaves it permanently None and
-        # an "all gone" report would be a zero-value fallback dressed up as a total.
-        # `interrupt()` already answers `settled=None` here; a close answers the same.
-        # meiva:link base/lm/harness/docs/harness.md
-        logger.info(
-            "[{label}] {body}",
-            label="harness",
-            event="harness_close_unobserved",
-            body=f"{harness} session closed but its process tree was never observed",
-            harness=harness,
-            agent_id=agent_id,
-        )
-        return None
-    gone, waited_ms = await wait_gone(
-        probe, observed, timeout_seconds=timeout_seconds, poll_seconds=poll_seconds, clock=clock
-    )
-    if gone:
-        logger.info(
-            "[{label}] {body}",
-            label="harness",
-            event="harness_close_settled",
-            body=f"{harness} session closed; {len(observed)} process(es) observed, none left",
-            harness=harness,
-            agent_id=agent_id,
-            waited_ms=round(waited_ms, 1),
-        )
-        return True
-    remaining = [pid for pid in observed if probe.is_alive(pid)]
-    logger.warning(
-        "[{label}] {body}",
-        label="harness",
-        event="harness_close_residue",
-        body=f"{harness} session for agent {agent_id} left {len(remaining)} process(es) running",
-        harness=harness,
-        agent_id=agent_id,
-        remaining=len(remaining),
-        waited_ms=round(waited_ms, 1),
-    )
-    raise CloseResidueError(
-        harness, agent_id, {pid: probe.started_at(pid) for pid in remaining}, probe
-    )

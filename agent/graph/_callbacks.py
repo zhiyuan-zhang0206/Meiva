@@ -68,8 +68,10 @@ class StreamObserver:
         turn_progress: TurnProgress,
         *,
         now_utc: Callable[[], datetime] | None = None,
+        on_chunk: Callable[[AIMessageChunk], None] | None = None,
     ) -> None:
         self._agent_id = agent_id
+        self._on_chunk = on_chunk
         self._turn_progress = turn_progress
         self._now_utc: Callable[[], datetime] | None = now_utc
         self._active_block_idx: int | None = None
@@ -141,6 +143,8 @@ class StreamObserver:
         # budget — no node completes, no LLM step finishes — would read as
         # "no progress" and be aborted by the hosted stall guard mid-stream.
         self._turn_progress.mark(self._agent_id)
+        if self._on_chunk is not None:
+            self._on_chunk(chunk)
         self._process_content(chunk.content, now)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
         self._process_additional_reasoning(chunk.additional_kwargs, now)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
         # tool_call_chunks is list[ToolCallChunk] TypedDict (not list[dict]),

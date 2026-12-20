@@ -17,6 +17,7 @@ from pydantic import TypeAdapter
 
 from base.agents.history.live_timeline import LiveTimelinePage
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.incarnation.host_sdk import (
     AllocateShellSession,
     AskUser,
@@ -57,6 +58,7 @@ from services.agent_runner.agent_host.invocation.external.host_projection_reads 
     ProjectionReader,
 )
 from services.agent_runner.agent_host.invocation.host_local import (
+    HarnessTurn,
     HostLocalNode,
     HostLocalWrites,
     HostScopeCheck,
@@ -67,6 +69,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.calle
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.lifecycle_capability import (
     LifecycleAccess,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    RecordedTurns,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     PendingHarnessRestart,
@@ -100,18 +105,11 @@ from services.agent_runner.agent_host.invocation.host_runtime.serve.quota import
     AccountQuotas,
     QuotaFallback,
 )
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnFailure,
-    HostTurnInput,
-    HostTurnNotSubmittedError,
-    HostTurnResult,
-    HostTurnStatus,
-)
-from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import ProcessSDKRegistration
+from services.agent_runner.agent_host.invocation.provider.session_config import HostHarnessConfig
 
 from .birth_fixture import capability_bridge
+from .host_fixture import complete_codex
 
 _NOW = datetime(2026, 12, 17, tzinfo=UTC)
 _IDS = TypeAdapter(list[int])
@@ -119,10 +117,6 @@ _IDS = TypeAdapter(list[int])
 
 async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> AttachedRunStatus | None:
     return None
-
-
-async def _no_turn(_turn: HostTurnInput) -> HostTurnResult:
-    raise AssertionError("fixture service runs no turn")
 
 
 class _Wake:
@@ -257,31 +251,13 @@ def _config(home: Path) -> HostHarnessConfig:
     )
 
 
-async def _settled_turn(
-    writes: HostLocalWrites,
+def _register_process(
     sdk: HostSDKServer,
     pid: int,
     config: HostHarnessConfig,
-    turns: list[HostTurnInput] | None = None,
 ) -> ProcessSDKRegistration:
-    """Run one host turn whose provider registers `pid` and leaves it open when the turn settles."""
     registration = ProcessSDKRegistration()
-
-    async def execute(turn: HostTurnInput) -> HostTurnResult:
-        if turns is not None:
-            turns.append(turn)
-        registration.follow(sdk.tools(turn, config), pid)
-        return HostTurnResult(
-            harness="claude_code",
-            session_id="fixture-session",
-            provider_turn_id="fixture-turn",
-            evidence_ref="sealed:fixture",
-            reply_ref="reply:fixture",
-        )
-
-    executor = HostTurnExecutor(writes, execute, lambda: _NOW)
-    record = await executor.run_next(AGENT)
-    assert record is not None and record.status is HostTurnStatus.COMPLETED
+    registration.follow(sdk.tools(AGENT, config), pid)
     return registration
 
 
@@ -292,7 +268,7 @@ async def test_sdk_follows_the_provider_process_after_its_turn_settled(tmp_path:
         path = host_sdk_socket_path(home, lifetime)
         delivery = AgentMessageDelivery(writes)
         sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, delivery)
-        turns = HostTurnExecutor(writes, _no_turn, lambda: _NOW)
+        turns = RecordedTurns()
         sdk.register_external_bridge(
             capability_bridge(
                 state_dir=home / "state",
@@ -319,9 +295,11 @@ async def test_sdk_follows_the_provider_process_after_its_turn_settled(tmp_path:
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         cli = await lifetime.enter_async_context(_caller(path, nested=True))
         outsider = await lifetime.enter_async_context(_caller(path, nested=False))
-        registration = await _settled_turn(writes, sdk, cli.pid, _config(home))
+        registration = _register_process(sdk, cli.pid, _config(home))
 
-        # A turn the CLI started by itself, or its background sub-agent, calls after the host turn.
+        _ = await complete_codex(home, writes)
+
+        # The provider's background process keeps the SDK registration past the turn.
         assert await _request(cli, b"identity") == str(AGENT)
         assert await _request(cli, b"set_steps") == "1"
         assert await _request(cli, b"send") == "accepted"
@@ -336,7 +314,7 @@ async def test_sdk_refuses_the_process_once_its_agent_moved(tmp_path: Path) -> N
     writes = _host(home)
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
-        turns = HostTurnExecutor(writes, _no_turn, lambda: _NOW)
+        turns = RecordedTurns()
         sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
         sdk.register_external_bridge(
             capability_bridge(
@@ -352,7 +330,7 @@ async def test_sdk_refuses_the_process_once_its_agent_moved(tmp_path: Path) -> N
         )
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         cli = await lifetime.enter_async_context(_caller(path, nested=True))
-        registration = await _settled_turn(writes, sdk, cli.pid, _config(home))
+        registration = _register_process(sdk, cli.pid, _config(home))
         assert await _request(cli, b"identity") == str(AGENT)
 
         record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
@@ -427,11 +405,10 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
         assert agent == AGENT and request.before is None
         return LiveTimelinePage(entries=(), next_cursor=None)
 
-    executor = HostTurnExecutor(writes, _unexpected_turn, lambda: _NOW)
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
-        executor = HostTurnExecutor(writes, _no_turn, lambda: _NOW)
+        executor = RecordedTurns()
         sdk.register_external_bridge(
             capability_bridge(
                 state_dir=home / "state",
@@ -450,20 +427,18 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
         )
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_caller(path, nested=True))
-        turns: list[HostTurnInput] = []
         profile = (
             _config(home) if origin is Harness.MEIVA else replace(_config(home), harness=origin)
         )
-        registration = await _settled_turn(writes, sdk, caller.pid, profile, turns=turns)
+        registration = _register_process(sdk, caller.pid, profile)
         _ = lifetime.callback(registration.close)
         if origin is Harness.MEIVA:
             registration.close()
             _ = lifetime.enter_context(
-                sdk.register_harness_process(
-                    turns[0].inbound.receipt.agent, home, caller.pid, disabled=()
-                )
+                sdk.register_harness_process(AGENT, home, caller.pid, disabled=())
             )
 
+        _ = await complete_codex(home, writes)
         tables_before = _tables(writes)
         assert await _request(caller, f"restart:{target.value}".encode()) == "queued"
         assert await _request(caller, b"timeline") == "0"
@@ -472,7 +447,7 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
         assert queued == {}
 
     assert _tables(writes) == tables_before
-    await _verify_successor_delivery(writes, pins[AGENT].quota_transition, origin, target)
+    _verify_successor_handoff(writes, pins[AGENT].quota_transition, origin, target)
 
 
 async def test_socket_lifecycle_and_shell_rows_enforce_grants_and_principal_refusals(
@@ -494,7 +469,7 @@ async def test_socket_lifecycle_and_shell_rows_enforce_grants_and_principal_refu
         assert agent == AGENT
         return LiveTimelinePage(entries=(), next_cursor=None)
 
-    executor = HostTurnExecutor(writes, _no_turn, lambda: now)
+    executor = RecordedTurns()
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
@@ -537,23 +512,18 @@ async def test_socket_lifecycle_and_shell_rows_enforce_grants_and_principal_refu
             }, type(request).__name__
 
         config = _config(home)
-        turns: list[HostTurnInput] = []
-        registration = await _settled_turn(writes, sdk, caller.pid, config, turns=turns)
+        registration = _register_process(sdk, caller.pid, config)
         registration.close()
         for grant, request in (
             ("self.restart", restart_request),
             ("self.timeline", ReadSelfTimeline()),
         ):
-            with sdk.register_harness_process(
-                turns[0].inbound.receipt.agent, home, caller.pid, disabled=(grant,)
-            ):
+            with sdk.register_harness_process(AGENT, home, caller.pid, disabled=(grant,)):
                 assert _reply_object(await _request(caller, _wire(request))) == {
                     "result": "refused",
                     "reason": "unauthorized",
                 }, grant
-        with sdk.register_harness_process(
-            turns[0].inbound.receipt.agent, home, caller.pid, disabled=()
-        ):
+        with sdk.register_harness_process(AGENT, home, caller.pid, disabled=()):
             assert _reply_object(await _request(caller, _wire(restart_request))) == {
                 "result": "restart_queued"
             }
@@ -566,7 +536,7 @@ async def test_socket_lifecycle_rows_report_missing_hooks(tmp_path: Path) -> Non
     home = tmp_path.resolve()
     writes = _host(home)
     now = datetime(2026, 12, 17, tzinfo=UTC)
-    executor = HostTurnExecutor(writes, _no_turn, lambda: now)
+    executor = RecordedTurns()
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
@@ -585,7 +555,7 @@ async def test_socket_lifecycle_rows_report_missing_hooks(tmp_path: Path) -> Non
         )
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_caller(path, nested=True))
-        _ = await _settled_turn(writes, sdk, caller.pid, _config(home))
+        _ = _register_process(sdk, caller.pid, _config(home))
         restart = RestartSelf(
             message="m",
             config_overlay=SelfRestartOverlay(harness=Harness.CODEX, llm_model="m"),
@@ -614,7 +584,7 @@ async def test_socket_self_timeline_rechecks_the_live_claim_after_the_read(
         record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
         return LiveTimelinePage(entries=(), next_cursor=None)
 
-    executor = HostTurnExecutor(writes, _no_turn, lambda: now)
+    executor = RecordedTurns()
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
@@ -633,7 +603,7 @@ async def test_socket_self_timeline_rechecks_the_live_claim_after_the_read(
         )
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_caller(path, nested=True))
-        _ = await _settled_turn(writes, sdk, caller.pid, _config(home))
+        _ = _register_process(sdk, caller.pid, _config(home))
         assert _reply_object(await _request(caller, _wire(ReadSelfTimeline()))) == {
             "result": "refused",
             "reason": "unavailable",
@@ -647,7 +617,7 @@ async def test_socket_question_and_steps_writes_recheck_the_live_caller_inside_t
     home = tmp_path.resolve()
     writes = _host(home, timeout_s=5.0)
     now = _NOW
-    executor = HostTurnExecutor(writes, _no_turn, lambda: now)
+    executor = RecordedTurns()
     questions = HostQuestions(writes, lambda: now)
     steps = HostSteps(writes, lambda: now)
     database = home / str(AGENT) / "agent.db"
@@ -670,14 +640,11 @@ async def test_socket_question_and_steps_writes_recheck_the_live_caller_inside_t
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_caller(path, nested=True))
         config = _config(home)
-        turns: list[HostTurnInput] = []
-        _ = await _settled_turn(writes, sdk, caller.pid, config, turns=turns)
+        _ = _register_process(sdk, caller.pid, config)
 
         async def fail_claim_after_death(request: HostSDKRequest) -> None:
             dying = await lifetime.enter_async_context(_caller(path, nested=False))
-            with sdk.register_harness_process(
-                turns[0].inbound.receipt.agent, home, dying.pid, disabled=()
-            ):
+            with sdk.register_harness_process(AGENT, home, dying.pid, disabled=()):
                 lock = sqlite3.connect(database, autocommit=True, timeout=5)
                 _ = lock.execute("BEGIN IMMEDIATE")
                 try:
@@ -727,59 +694,29 @@ async def test_socket_question_and_steps_writes_recheck_the_live_caller_inside_t
         assert steps.read(AGENT).steps == []
 
 
-async def _unexpected_turn(_turn: HostTurnInput) -> HostTurnResult:
-    pytest.fail("The snapshot reader cannot run a turn")
-
-
-async def _verify_successor_delivery(
+def _verify_successor_handoff(
     writes: HostLocalWrites,
     transition: QuotaTransition | None,
     origin: Harness,
     target: Harness,
 ) -> None:
-    delivered: list[tuple[str, ...]] = []
-    tables_before = _tables(writes)
-
-    async def verify_successor(turn: HostTurnInput) -> HostTurnResult:
-        if not delivered:
-            assert _tables(writes) == tables_before
-        notes = compose_handoff(turn)
-        assert all(
-            note.additional_kwargs.get("meiva_note_tag") == "harness_switch" for note in notes
-        )
-        delivered.append(tuple(note.text for note in notes))
-        if len(delivered) == 1:
-            raise HostTurnNotSubmittedError("fixture refused before send")
-        letter, handoff = (unwrap_system_note(note.text) for note in notes)
-        assert letter.partition("\n\n")[2] == " \nGoal: transfer this turn. \u72b6\u6001\r\n" * 800
-        assert f"Previous harness: {origin.value}. Current harness: {target.value}." in handoff
-        assert "the Agent requested a switch at turn end" in handoff
-        return HostTurnResult(
-            harness="claude_code",
-            session_id="fixture-successor",
-            provider_turn_id="fixture-turn",
-            evidence_ref="sealed:successor",
-        )
-
     assert transition is not None and transition.inbox_id is not None
-    handoff = (transition.inbox_id, transition.wake is True)
-    executor = HostTurnExecutor(
-        writes, verify_successor, lambda: _NOW, active_handoff=lambda _: handoff
-    )
-    failure = await executor.run_next(AGENT)
-    assert failure is not None and failure.failure_reason is HostTurnFailure.NOT_SUBMITTED
-    assert await executor.run_next(AGENT) is None
-
-    _ = writes.accept(
+    new_input = writes.accept(
         InboundRequest(AGENT, OriginPrincipal("system"), OperationKey("next"), "chat", "Next input")
-    )
-    assert await executor.run_next(AGENT) is not None
-    assert delivered[0] == delivered[1]
-    assert await executor.run_next(AGENT) is None
+    ).receipt
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        handoff = read_inbound_fact(conn, AGENT, transition.inbox_id)
+        fact = read_inbound_fact(conn, AGENT, new_input.inbox_id)
         assert conn.execute(
             "SELECT count(*) FROM host_inbox WHERE payload_json LIKE '%Goal: transfer this turn.%'"
         ).fetchone() == (1,)
+    assert fact is not None and handoff is not None
+    notes = compose_handoff(HarnessTurn(new_input.inbox_operation_id, (fact,), handoff=handoff))
+    assert all(note.additional_kwargs.get("meiva_note_tag") == "harness_switch" for note in notes)
+    letter, context = (unwrap_system_note(note.text) for note in notes)
+    assert letter.partition("\n\n")[2] == " \nGoal: transfer this turn. \u72b6\u6001\r\n" * 800
+    assert f"Previous harness: {origin.value}. Current harness: {target.value}." in context
+    assert "the Agent requested a switch at turn end" in context
 
 
 def _tables(writes: HostLocalWrites) -> tuple[object, ...]:
@@ -919,10 +856,7 @@ async def test_sdk_self_rows_dispatch_questions_steps_and_identity(tmp_path: Pat
     aliases = index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),))
     now = datetime(2026, 12, 17, tzinfo=UTC)
 
-    async def no_turn(_turn: HostTurnInput) -> HostTurnResult:
-        raise AssertionError("self rows do not run a turn")
-
-    turns = HostTurnExecutor(writes, no_turn, lambda: now)
+    turns = RecordedTurns()
     bridge = capability_bridge(
         state_dir=home / "state",
         local_node="mini",

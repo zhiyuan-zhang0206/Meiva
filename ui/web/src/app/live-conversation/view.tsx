@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { isHostQuote, type AnswerQuestions, type ChatQuote, type InboxDelivery, type PendingChatMessage, type QuestionDisplay } from "@/lib/contracts/types";
 import { INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient } from "@/lib/transport/host/live";
-import type { LiveChatAgent, LiveInboxTurn, LiveTimelinePage, LiveTurn } from "@/lib/transport/host/live-wire";
+import type { LiveChatAgent, LiveTimelinePage, LiveTurn } from "@/lib/transport/host/live-wire";
 import { ApiError, loadPendingSends, type PendingSendIO } from "@/lib/transport/api";
 import { useWallNow } from "@/lib/transport/transport-context";
 
@@ -90,7 +90,7 @@ async function readLivePage(
     page = nextPage;
     if (page.next_cursor !== null && page.next_cursor === cursor) break;
   }
-  return { page: { ...page, entries }, offsetSample, rttMs };
+  return { page: { ...page, entries, active_turn_id: firstPage.active_turn_id }, offsetSample, rttMs };
 }
 
 export function useLiveConversation(
@@ -220,7 +220,7 @@ export function useLiveConversation(
     });
   }, [queryClient, key, row, readPage, scope, refreshSteps]);
   const stop = useMutation({
-    mutationFn: ({ grant, turn }: { grant: LiveChatAgent; turn: LiveInboxTurn }) => client.stop(grant, turn),
+    mutationFn: ({ grant, turnId }: { grant: LiveChatAgent; turnId: string }) => client.stop(grant, turnId),
     onSettled: refresh,
     retry: false,
   });
@@ -255,11 +255,12 @@ export function useLiveConversation(
   const items = useMemo(() => agent === undefined ? [] : currentTimelineItems(scopedData?.pages, entries, unavailable, agent, olderPages),
     [scopedData, entries, agent, unavailable, olderPages]);
   const active = currentLiveTurn(entries);
-  const target = active !== null && stop.variables?.turn.inbox_id === active.inbox_id &&
+  const activeTurnId = scopedData?.pages[0]?.active_turn_id;
+  const target = activeTurnId !== undefined && stop.variables?.turnId === activeTurnId &&
     stop.variables.grant.agent === row?.agent ? stop : null;
   const requested = active?.cancel_requested === true || target?.data?.cancel_requested === true;
-  const canStop = available && row?.capabilities.stop === true && active?.inbox_id_decimal !== undefined &&
-    active.cancel_requested === false && !target?.isPending && !target?.isSuccess;
+  const canStop = available && row?.capabilities.stop === true && activeTurnId !== undefined &&
+    !requested && !target?.isPending;
   const canSend = available && row?.capabilities.submit === true && journal !== null &&
     sendIssue !== "sendJournalUnavailable";
   const latest = entries.findLast((entry): entry is Extract<LiveTurn, { inbox_id: number }> =>
@@ -309,7 +310,7 @@ export function useLiveConversation(
     setInFlightSends((current) => new Map(current).set(scope, browserSendId));
     try {
       const receipt = await send(attempt.key, content, reference, files, delivery);
-      if (receipt.inserted) {
+      if ("inboxId" in receipt && receipt.inserted) {
         const message: PendingChatMessage = {
           id: receipt.inboxId, content, quote, images: null, source: "user", sender: "user",
           browser_send_id: browserSendId,
@@ -360,7 +361,7 @@ export function useLiveConversation(
   return {
     items: resumedItems,
     suggestions,
-    hasActiveWork: runStatus === undefined ? active !== null && active.reply === null : attachedRunning,
+    hasActiveWork: runStatus === undefined ? activeTurnId !== undefined : attachedRunning,
     attachedRunning,
     activeTurnStartedAt: active?.started_at ?? null,
     serverClockOffsetMs: scopedData?.pages[0]?.serverClockOffsetMs,
@@ -398,7 +399,7 @@ export function useLiveConversation(
     refreshQuestions,
     steps: stepsQuery.data ?? undefined,
     stop: () => {
-      if (row && active && canStop) stop.mutate({ grant: row, turn: active });
+      if (row && activeTurnId !== undefined && canStop) stop.mutate({ grant: row, turnId: activeTurnId });
     },
     status: (
       <>

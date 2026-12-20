@@ -621,6 +621,10 @@ async def exec_node_impl(
         return Command[ExecGoto](update=update, goto=CLAIM)
 
     results = [message for message in step.messages if isinstance(message, ToolMessage)]
+    observe = runtime.context.observe_message
+    if observe is not None:
+        for result in results:
+            observe(result.tool_call_id, result)
     notes = merge_exec_notes(
         state.pending_exec_notes,
         [message for message in step.messages if not isinstance(message, ToolMessage)],

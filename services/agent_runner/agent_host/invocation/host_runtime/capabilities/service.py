@@ -586,15 +586,12 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
                 raise TypeError("Agent interruption returned another result")
             return result.interrupted
         resolved, row, peer_host = await asyncio.to_thread(self._peer_details, target)
-        alias = await asyncio.to_thread(self._routing.alias_for, resolved)
         result = await interrupt_external_agent(
             writes=self._peer.writes,
             turns=self._peer.turns,
             cluster_uuid=resolved,
             host_node=peer_host,
             local_node=self._local_node,
-            alias=alias,
-            read_running=self._peer.read_running,
             allocate_op_key=lambda: spawn_op_key(self._peer.allocate_uuid, "ext-int"),
             agent_calls=self._peer.calls,
             message=message,
@@ -605,8 +602,8 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
                 "uuid": row.uuid,
                 "alias": row.alias,
                 "label": row.label,
-                "interrupted": result["interrupted"],
-                "inbox_id": result.get("inbox_id"),
+                "interrupted": result.interrupted,
+                "inbox_id": result.inbox_id,
             }
         )
 

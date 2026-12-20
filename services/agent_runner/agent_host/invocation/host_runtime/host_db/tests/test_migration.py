@@ -61,7 +61,6 @@ EXPECTED_HOST_TABLES = frozenset(
         "host_remote_agent_numbers",
         "agent_message_outbox",
         "mcp_event_subscriptions",
-        "host_interrupt_intents",
     }
 )
 EXPECTED_HOST_INDEXES = frozenset(

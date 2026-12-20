@@ -30,10 +30,10 @@ from base.agents.to_user.host_links import LinkedFilePolicy
 from base.agents.upload_delivery.host_attachments import AttachmentConflictError
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import RosterAgent, read_roster_rows
-from base.api_contracts.inbox_delivery import InboxDelivery, delivery_argument
+from base.api_contracts.inbox_delivery import delivery_argument
 from base.api_contracts.live_chat import TimelineHead
 from base.api_contracts.web.attention import AttentionFocusIn
-from base.api_contracts.web.receipts import CancelTurnReceipt, ChatViewReceipt
+from base.api_contracts.web.receipts import CancelTurnReceipt, ChatViewReceipt, CompactQueuedReceipt
 from base.api_contracts.web.session import BrowserError
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
@@ -52,9 +52,7 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostScopeCheck,
     RosterCache,
     is_compact_composer_command,
-)
-from services.agent_runner.agent_host.invocation.host_turn import (
-    HostTurnNotFoundError,
+    require_managed,
 )
 
 from .capabilities.bindings import OPERATIONS
@@ -148,7 +146,6 @@ _ERROR_RESPONSES: tuple[tuple[type[Exception], int, BrowserError], ...] = (
     ),
     (PriorChatPageUnavailableError, 503, BrowserError(error="prior message page is unavailable")),
     (HistoryUnavailableError, 503, BrowserError(error="agent history is unavailable")),
-    (HostTurnNotFoundError, 404, BrowserError(error="turn has not been claimed")),
     (
         AttachmentConflictError,
         409,
@@ -475,13 +472,19 @@ class LocalRoutes(UserRouteActions):
         agent = self.require_agent(message.agent)
         operation_key = OperationKey(message.operation_key)
         delivery = message.delivery
-        harness = self.agents.get(agent)
-        if (
-            harness is not None
-            and harness is not Harness.MEIVA
-            and is_compact_composer_command(message.content)
-        ):
-            delivery = InboxDelivery.QUEUE
+        if message.quote is None and is_compact_composer_command(message.content):
+            with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+                conn,
+                state,
+            ):
+                if not state.writable:
+                    raise NotCurrentHostError("Compaction requires the agent's current host")
+                require_managed(conn)
+            self.delivery.queue_compact(agent, operation_key.value)
+            receipt = CompactQueuedReceipt(
+                kind="compact_queued", agent=agent, operation_key=operation_key.value
+            )
+            return _json(202, receipt.model_dump(mode="json"))
         if (quote := message.quote) is not None:
             if authorize is None:
                 return _json(400, {"error": "A quote requires the current conversation scope"})
@@ -557,15 +560,6 @@ class LocalRoutes(UserRouteActions):
         if entry is None:
             return _json(404, {"error": "turn not yet claimed"})
         response = await render_read_turn(reader, agent, entry, authorize=None)
-        if (
-            entry.projected is not None
-            and response.get("reply") is None
-            and response.get("reply_unavailable")
-        ):
-            reply = await self.delivery.read_reply(agent, query.inbox_id, authorize=None)
-            if reply is not None:
-                response = {**response, "reply": reply}
-                response.pop("reply_unavailable", None)
         status = 503 if response.get("reply_unavailable") else 200
         return _json(status, response)
 
@@ -576,14 +570,11 @@ class LocalRoutes(UserRouteActions):
         self, query: UserCancelTurn, *, authorize: HostScopeCheck | None = None
     ) -> JSONAnswer:
         agent = self.require_agent(query.agent)
-        record = self.delivery.request_cancel(agent, int(query.inbox_id), authorize=authorize)
+        canceled = self.delivery.request_cancel(agent, turn_id=query.turn_id, authorize=authorize)
         return _json(
             200,
             CancelTurnReceipt(
-                agent=agent,
-                inbox_id_decimal=str(record.inbox_id),
-                status=record.status.value,
-                cancel_requested=record.cancel_requested,
+                agent=agent, turn_id=query.turn_id, cancel_requested=canceled
             ).model_dump(mode="json"),
         )
 
@@ -733,6 +724,8 @@ class LocalRoutes(UserRouteActions):
         }
         if query.before_prior_id == "latest" and query.before is None:
             payload["server_now"] = reader.now().astimezone(UTC).isoformat()
+            if (turn_id := self.delivery.running_turn_id(agent)) is not None:
+                payload["active_turn_id"] = turn_id
         return _json(200, payload)
 
     async def _send_message(self, message: AgentSend, delivery: AgentMessageDelivery) -> JSONAnswer:

@@ -66,7 +66,7 @@ def bind_harness_model(
         delivered = read_spec_credentials(spec).delivered()
     except (OSError, ValueError) as error:
         raise HarnessModelUnavailableError(
-            f"Meiva Harness model profile {spec.model} is unavailable ({type(error).__name__})"
+            f"Meiva Harness could not read host credentials: {error}"
         ) from error
     key = delivered.get(alias)
     if not key:

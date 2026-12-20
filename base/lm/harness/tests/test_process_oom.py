@@ -119,10 +119,8 @@ async def test_acp_transport_raises_real_oom_score_adj_and_descendants_inherit(
         environ=os.environ,
         owner_uid=os.getuid(),
         process_marker=("MEIVA_TEST_OOM_GEN", "acp-oom-1"),
-        clock=system_clock(),
         settle_seconds=2.0,
         request_seconds=2.0,
-        harness="antigravity",
         executable_label="test-agy",
         oom_score_adj=500,
     )

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
@@ -13,6 +14,8 @@ from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITra
 from croniter import croniter
 
 from base.host.boundary.json_values import is_object_dict
+from base.host.env.lifecycle import StopOutcome, observe_process_tree, stop_process
+from base.host.env.process_lifecycle import ProcessKind, StopRequest, stop_plan
 from base.host.env.processes import closed_cli_environment
 from base.lm.harness.base_session import (
     EVENT_STREAM_END,
@@ -86,10 +89,8 @@ from base.lm.harness.process import (
     client_pid,
     client_process,
     process_returncode,
-    settle_close,
     tool_snapshot,
     wait_gone,
-    watch_tree,
 )
 from base.lm.harness.session import (
     BackgroundItem,
@@ -126,6 +127,28 @@ class _HostClaudeTransport(SubprocessCLITransport):
     async def _check_claude_version(self) -> None:
         # The SDK's diagnostic-only version probe spawns with the unfiltered process environment.
         return
+
+    @override
+    async def close(self) -> None:
+        process = self._process
+        if process is None:
+            await super().close()
+            return
+        members = await asyncio.to_thread(observe_process_tree, process.pid)
+        try:
+            await super().close()
+        finally:
+            plan = replace(
+                stop_plan(ProcessKind.EXTERNAL_CLI, harness="claude_code"), request=StopRequest.NONE
+            )
+            result = await asyncio.to_thread(
+                stop_process,
+                process.pid,
+                plan=plan,
+                observed=members,
+            )
+            if result.outcome is StopOutcome.SURVIVED:
+                raise RuntimeError(f"Claude process tree did not stop: {result.survivors}")
 
 
 class ClaudeSession(BaseHarnessSession[BridgeConfig]):
@@ -191,44 +214,27 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         if self._closed:
             return
         self._closed = True
-        pid = self._cli_pid
-        observable = pid is not None and self._probe.started_at(pid) is not None
-        watched = watch_tree(self._probe, pid)
-        # meiva:note
-        # A background task outlives the turn that started it by design, so nothing in
-        # `interrupt()` touches it — and a closing session is the moment nobody will ever
-        # read its report. The CLI dies under its running children when `disconnect()`
-        # runs below, and `settle_close` would then report them as residue; asking the
-        # CLI to stop each one first turns that teardown into a provider-managed stop. A
-        # stop that fails is not the close's failure: the residue check that follows is
-        # what reports whatever kept running.
-        # meiva:link base/lm/harness/claude/docs/claude.md
+        # Background work lives across interrupts. Ask the CLI to stop it on close
+        # while its reader can still receive the control replies.
         client, live = self._client, list(self._background.open_task_ids)
         self._background = BackgroundTasks()
         self._scheduled = ScheduledWork()
         self._open = None
         if self._compact is not None:
             self._compact.fail("Claude session closed during compaction")
-        if client is not None and live:
-            await self._stop_while_read(client, live)
-        await self._close_tasks()
-        if self._client is not None:
-            # meiva:note
-            # The SDK releases its transport inside `disconnect()`, so hold the child
-            # process now and ask it for its exit status afterwards.
-            child = client_process(self._client)
-            await self._client.disconnect()
-            self._exit_code = process_returncode(child)
-        settled = await settle_close(
-            self._probe,
-            watched,
-            "claude_code",
-            self.config.cancel_settle_seconds,
-            agent_id=self.agent_id,
-            clock=self._clock,
-        )
-        self._close_isolated = settled if observable else None
-        self._finish_close(reason)
+        try:
+            if client is not None and live:
+                plan = stop_plan(ProcessKind.EXTERNAL_CLI, harness="claude_code")
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(plan.request_grace_s):
+                        await self._stop_while_read(client, live)
+            await self._close_tasks()
+            if client is not None:
+                child = client_process(client)
+                await client.disconnect()
+                self._exit_code = process_returncode(child)
+        finally:
+            self._finish_close(reason)
 
     # meiva:note
     # The CLI answers a stop on the stream the reader drains, so once the reader has ended (the

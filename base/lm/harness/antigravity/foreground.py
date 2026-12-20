@@ -29,7 +29,6 @@ from base.lm.harness.antigravity.transcript.input_store import (
 )
 from base.lm.harness.antigravity.transcript.snapshot import (
     TranscriptSnapshot,
-    make_record_projection,
     projected_block_key,
 )
 from base.lm.harness.antigravity.transport import prompt_quota_error
@@ -39,7 +38,6 @@ from base.lm.harness.events import (
     AssistantText,
     BridgeEvent,
     HarnessQuotaExhaustedError,
-    ProviderRecordProjection,
     ReasoningDelta,
     ReasoningText,
     TextDelta,
@@ -176,14 +174,13 @@ class PromptTurn:
     text: list[str] = field(default_factory=list[str])
     verified_steps: tuple[Usage, ...] | None = None
     _verified_rows: tuple[PlannerRow, ...] = ()
-    _verified_base: int = 0
     _verified_text: tuple[str, ...] = ()
     _verified_usage_partial: bool = False
     _projection_degraded: bool = False
     _restored_text: bool = False
     _unseen_unkeyed: list[str] = field(default_factory=list[str])
     requires_output_attribution: bool = True
-    capture_record_projection: bool = False
+    record_input_links: bool = False
 
     @property
     def accepts_unbound_output(self) -> bool:
@@ -245,7 +242,7 @@ class PromptTurn:
     ) -> Iterator[tuple[dict[str, object], bool, str | None, bool, str | None]]:
         rows = transcript.rows
         offsets = transcript.offsets[projection.offset :]
-        if self.capture_record_projection:
+        if self.record_input_links:
             transcript.persist_bindings()
         self.prove_projection(projection, rows)
         for item in projection.project(rows):
@@ -254,7 +251,7 @@ class PromptTurn:
                 foreground_record = (
                     self.requires_output_attribution and block is not None and item.direct_reply
                 )
-                record_input_key = item.record_input_key if self.capture_record_projection else None
+                record_input_key = item.record_input_key if self.record_input_links else None
                 yield item.frame, item.text_finished, block, foreground_record, record_input_key
 
     def needs_output_proof(self, projection: OutputProjection, reason: str) -> bool:
@@ -368,7 +365,6 @@ class PromptTurn:
     ) -> None:
         projection.confirm_span(span, excluded)
         self._verified_rows = span
-        self._verified_base = projection.offset
         self.verified_steps = tuple(planner_tokens(step.row) for step in span)
         self._verified_text = tuple(text for _, text in _planner_text(span))
         self._verified_usage_partial = len(span) + len(excluded) < scope_size or not all(
@@ -613,18 +609,4 @@ class PromptTurn:
             permission_denials=tuple(ticket.denials),
             steps=bill.steps,
             generation=generation,
-            record_projection=self._record_projection(transcript),
         )
-
-    def _record_projection(self, transcript: TranscriptSnapshot) -> ProviderRecordProjection | None:
-        span = self._verified_rows
-        if (
-            not self.capture_record_projection
-            or self._projection_degraded
-            or not span
-            or self.stop_reason == "cancelled"
-            or transcript.file_id is None
-        ):
-            return None
-        rows = tuple((step.input_key, step.input_index, step.index) for step in span)
-        return make_record_projection(transcript, self.keys, self._verified_base, rows)

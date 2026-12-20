@@ -6,7 +6,6 @@ from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 from base.agents.inbox.sqlite_store import read_inbound_fact
-from base.agents.runtime_events.host_provider_writer import provider_writer_pending
 from base.clock import utc_now
 from base.db.sqlite.write import read_transaction
 from services.agent_runner.agent_host.invocation.external.host_projection import (
@@ -16,7 +15,7 @@ from services.agent_runner.agent_host.invocation.external.host_projection import
 from services.agent_runner.agent_host.invocation.host_local import (
     ExternalHarnessHandoff,
 )
-from services.agent_runner.agent_host.invocation.host_turn_types import (
+from services.agent_runner.agent_host.invocation.projected_turn import (
     ProjectedTurn,
     ProjectedTurnResult,
     ProjectedTurnStatus,
@@ -111,8 +110,6 @@ def _verify_external_handoff(
     anchor = _verified_handoff_anchor(connection, entry.agent, handoff)
     previous = latest_projected_turn(connection)
     if previous is not None and previous.turn_key == anchor.turn_key:
-        if provider_writer_pending(connection):
-            raise ResumeEvidenceError("The external handoff still has a retained provider writer")
         workspace = require_external_directory(entry.workspace, home=home)
         source = ExternalRecordSource(handoff.from_harness, handoff.from_provider_home, workspace)
         verify_external_turn(

@@ -32,7 +32,7 @@ from services.agent_runner.agent_host.invocation.host_turn_projection import (
     ProjectedTurnEvidence,
     ProjectedTurnQuery,
 )
-from services.agent_runner.agent_host.invocation.host_turn_types import (
+from services.agent_runner.agent_host.invocation.projected_turn import (
     ProjectedTurn,
     ProjectedTurnStatus,
     ProjectionFollow,
@@ -77,6 +77,7 @@ from services.agent_runner.agent_host.invocation.settlement.projection_store imp
     persist_record_scan,
     read_inbox_operation_ids,
     read_projected_sessions,
+    record_input_keys,
 )
 
 __all__ = [
@@ -182,7 +183,7 @@ def scan_external_record(
 def _read_work(
     context: object,
     provider_turn_id: str,
-    input_key: str,
+    input_key: str | None,
     mode: ReplyMode | None,
 ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
     match context:
@@ -224,7 +225,6 @@ def collect_external_work(
     for observed in turns:
         if (
             context is None
-            or not observed.input_keys
             or observed.status is not ProjectedTurnStatus.COMPLETED
             or any(
                 key not in operations and (batches is None or key not in batches)
@@ -234,7 +234,10 @@ def collect_external_work(
             continue
         try:
             replay = read_work(
-                context, observed.result.provider_turn_id, observed.input_keys[0], None
+                context,
+                observed.result.provider_turn_id,
+                next(iter(observed.input_keys), None),
+                None,
             )
         except (OSError, RuntimeError, TypeError, ValueError) as error:
             gaps.append(
@@ -286,14 +289,6 @@ def follow_external_record(
         session=(source.harness, session_id),
         now=now,
     )
-
-
-def _record_keys(conn: Connection) -> tuple[tuple[str, ...], dict[str, int]]:
-    operations = read_inbox_operation_ids(conn)
-    batches = read_delivery_batches(conn)
-    keys = tuple(dict.fromkeys((*operations, *batches)))
-    known = {**operations, **{key: members[0] for key, members in batches.items() if members}}
-    return keys, known
 
 
 def _is_uuid(value: str) -> bool:
@@ -382,31 +377,23 @@ def startup_external_scan(
     source: ExternalRecordSource,
     *,
     now: datetime,
+    bound_sessions: Sequence[str] = (),
 ) -> RecordScan:
-    """Scan the closed turns of the Agent's record sessions at host startup."""
-    keys, _known = _record_keys(conn)
-    sessions = tuple(
-        dict.fromkeys(
-            (
-                *read_projected_sessions(conn, source.harness),
-                *discover_external_sessions(source, keys=keys),
-            )
-        )
-    )
+    """Scan the Agent's known sessions and discover first sends in existing provider records."""
+    keys = record_input_keys(conn)
+    known = dict.fromkeys((*bound_sessions, *read_projected_sessions(conn, source.harness)))
+    sessions = dict.fromkeys((*known, *discover_external_sessions(source, keys=keys)))
     wanted = set(keys)
     turns: list[TurnObservation] = []
     gaps: list[ProjectionGap] = []
-    seen: set[str] = set()
     for session_id in sessions:
-        scan = scan_external_record(source, session_id, keys, now=now, writer_alive=True)
+        scan = scan_external_record(source, session_id, keys, now=now, writer_alive=False)
+        linked = session_id in known or any(
+            wanted.intersection(item.input_keys) for item in scan.turns
+        )
+        if linked:
+            turns.extend(scan.turns)
         gaps.extend(scan.gaps)
-        for observation in scan.turns:
-            if observation.turn_key in seen:
-                continue
-            if not (wanted & set(observation.input_keys)):
-                continue
-            seen.add(observation.turn_key)
-            turns.append(observation)
     return RecordScan(tuple(turns), tuple(gaps))
 
 
@@ -419,7 +406,7 @@ def verify_external_turn(
     now: datetime,
 ) -> None:
     """Verify that the provider record still holds the projected completed turn."""
-    keys, _known = _record_keys(conn)
+    keys = record_input_keys(conn)
     scan = scan_external_record(source, session_id, keys, now=now, writer_alive=True)
     if any(
         observation.turn_key == turn_key and observation.status is ProjectedTurnStatus.COMPLETED
@@ -491,11 +478,7 @@ class ExternalRecordReader(ProjectedTurnEvidence):
         cached = self._cache.get(key, signature)
         if cached is not None:
             return cached
-        keys = tuple(
-            dict.fromkeys(
-                (*read_inbox_operation_ids(self._conn), *read_delivery_batches(self._conn))
-            )
-        )
+        keys = record_input_keys(self._conn)
         context: _Context | None
         match source.harness:
             case "claude_code":
@@ -518,7 +501,7 @@ class ExternalRecordReader(ProjectedTurnEvidence):
     def _input_keys(self, query: ProjectedTurnQuery) -> tuple[str, ...]:
         primary_id = query.inputs[0][0] if query.inputs else query.inbox_id
         primary = query.inputs[0][1] if query.inputs else query.inbox_operation_id
-        keys = [primary]
+        keys = [] if primary is None else [primary]
         for key, ids in read_delivery_batches(self._conn).items():
             if primary_id in ids:
                 keys.append(key)
@@ -554,7 +537,7 @@ class ExternalRecordReader(ProjectedTurnEvidence):
             return None
         mode = self._reply_mode(turn) if turn.publication_id is not None else None
         context = self._context(source, result.session_id)
-        for key in self._input_keys(query):
+        for key in self._input_keys(query) or (None,):
             replay = _read_work(context, result.provider_turn_id, key, mode)
             if replay is not None:
                 return replay

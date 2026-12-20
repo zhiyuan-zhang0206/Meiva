@@ -5,6 +5,7 @@ import random
 import time
 from collections.abc import Sequence
 from datetime import datetime
+from functools import partial
 from typing import Literal, NoReturn, TypeGuard, get_args
 
 from langchain_core.messages import (
@@ -331,6 +332,7 @@ async def _llm_node_impl(
         agent_id,
         turn_progress=ctx.turn_progress,
         now_utc=ctx.require_clock().now,
+        on_chunk=None if ctx.observe_message is None else partial(ctx.observe_message, message_id),
     )
 
     chunks: list[AIMessageChunk] = []
@@ -362,6 +364,8 @@ async def _llm_node_impl(
         )
     final_msg = assemble_final_message(chunks, catalog=ctx.require_catalog())
     final_msg.id = message_id
+    if ctx.observe_message is not None:
+        ctx.observe_message(message_id, final_msg)
 
     text = final_msg.text
     if text:

@@ -1,7 +1,7 @@
 import asyncio
 import os
 from collections.abc import Awaitable, Callable, Mapping
-from contextlib import AbstractContextManager, AsyncExitStack, suppress
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -13,50 +13,35 @@ from uuid import UUID
 from pydantic import TypeAdapter, ValidationError
 
 from base.agents.context import HostedContext
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import InboundRequest, NotCurrentHostError
 from base.agents.messages.timestamp_policy import TimestampSource
-from base.agents.runtime_events.host_provider_writer import provider_writer_pending
 from base.api_contracts.agent_contract import DEFAULT_HARNESS, Harness, is_built_in
 from base.clock import Clock
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_of
 from base.host.private_storage import open_private_file
 from base.lm.harness import HarnessQuotaExhaustedError
-from base.lm.harness.session import BackgroundItem
+from base.lm.harness.protocol import HarnessSession
 from base.log import logger
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
-from services.agent_runner.agent_host.invocation.external.host_harness_proofs import (
-    HostHarnessProofs,
-)
-from services.agent_runner.agent_host.invocation.external.host_record import consumed_record_inputs
-from services.agent_runner.agent_host.invocation.external.host_residents import CliTurnObserver
 from services.agent_runner.agent_host.invocation.host_local import (
-    HarnessOutcomeStatus,
     HarnessTurn,
-    HarnessTurnOutcome,
     HostLocalWrites,
-    HostScopeCheck,
     PreviousTurn,
     QuotaWarningNote,
     SenderLookup,
     TurnResultLike,
     client_owned_home,
 )
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnResult,
-)
 from services.agent_runner.agent_host.invocation.provider.context_window import ContextUsageStore
-from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
-from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
+from services.agent_runner.agent_host.invocation.provider.session_config import HostHarnessConfig
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
     latest_projected_turn,
 )
 
 from ....external.host_projection import ExternalRecordSource
 from ....external.host_projection_reads import (
-    LiveReplyReader,
     projection_sources,
     runtime_projection,
 )
@@ -136,7 +121,7 @@ class RuntimeStore:
         self.database = writes.node.host_db.with_name("runtime-overrides.sqlite3")
         self.entries = {entry.agent: entry for entry in config.agents}
         self.saved: dict[UUID, _Saved] = {}
-        self.running: Callable[[UUID], int | None] | None = None
+        self.running: Callable[[UUID], bool] | None = None
 
     def load(self) -> HostConfig:
         node = self.writes.node
@@ -212,16 +197,14 @@ class RuntimeStore:
         node = self.writes.node
         return write_transaction(self.database, darwin=node.darwin, timeout_s=node.timeout_s)
 
-    def check_idle(self, agent: UUID, *, check_writer: bool = False) -> None:
-        if self.running is not None and self.running(agent) is not None:
+    def check_idle(self, agent: UUID) -> None:
+        if self.running is not None and self.running(agent):
             raise RuntimeConflictError("Agent has a running or unresolved turn")
         with self.writes.local_turn_transaction(agent, write=False) as (conn, state):
             if not state.writable:
                 raise NotCurrentHostError("Agent has no writable local placement")
             if client_owned_home(conn):
                 raise RuntimeConflictError("The current session is owned by the attached client")
-            if check_writer and provider_writer_pending(conn):
-                raise RuntimeConflictError("Agent still has a retained provider writer")
 
     def pin(self, agent: UUID) -> StoredRuntimePin | None:
         saved = self.saved.get(agent)
@@ -270,13 +253,6 @@ class RuntimeStore:
         self.saved[agent] = _Saved(pin, switched, restart)
 
 
-@dataclass(slots=True)
-class _Revision:
-    adapter: HostHarnessAdapter
-    stop: asyncio.Event
-    ready: asyncio.Event
-
-
 class RuntimeQuota(Protocol):
     async def record_fault(self, harness: Harness, error: HarnessQuotaExhaustedError) -> None: ...
 
@@ -297,31 +273,25 @@ class RuntimeHarnesses:
         settings: dict[UUID, HostHarnessConfig],
         make_settings: Callable[[AgentConfig], HostHarnessConfig],
         make_adapter: Callable[[Mapping[UUID, HostHarnessConfig]], HostHarnessAdapter],
-        tasks: asyncio.TaskGroup,
         clock: Clock,
     ) -> None:
         self.store, self.initial, self.settings = store, initial, settings
         self.make_settings, self.make_adapter = make_settings, make_adapter
-        self.tasks = tasks
         self.prepare_meiva_harness: Callable[[AgentConfig], bool] | None = None
         self.clock = clock
-        self.live_turn_reply: LiveReplyReader | None = None
         self.projection = runtime_projection(
             store.writes,
             self._projection_source,
-            self.read_reply,
             clock.now,
-            live_reply=self._live_reply,
             meiva_database=store.meiva_database,
         )
         self.notify_handoff: Callable[[UUID], None] | None = None
         self.sender_lookup: SenderLookup | None = None
         self.standing_context: Callable[[UUID], HostedContext] | None = None
         self.quota: RuntimeQuota | None = None
-        self._warning_claims: dict[UUID, tuple[Harness, int]] = {}
-        self.revisions: dict[UUID, _Revision] = {}
-        # Told of each turn a CLI ran by itself once it is on the timeline (`HostResidents`).
-        self.cli_turn_observers: list[CliTurnObserver] = []
+        self.revisions: dict[UUID, HostHarnessAdapter] = {}
+        self.sessions: dict[HarnessSession, HostHarnessAdapter] = {}
+        self.retire_session: Callable[[UUID], Awaitable[None]] | None = None
         self.locks: dict[UUID, asyncio.Lock] = {}
         self.models = {
             agent: model
@@ -355,7 +325,7 @@ class RuntimeHarnesses:
 
     def _adapter(self, agent: UUID) -> HostHarnessAdapter:
         revision = self.revisions.get(agent)
-        return self.initial if revision is None else revision.adapter
+        return self.initial if revision is None else revision
 
     def record_profile(self, agent: UUID, harness: str) -> HostHarnessConfig | None:
         profile = self.settings.get(agent)
@@ -370,156 +340,44 @@ class RuntimeHarnesses:
         profile = self.record_profile(agent, harness)
         return None if profile is None else projection_sources(profile).get(harness)
 
-    async def _live_reply(
-        self,
-        agent: UUID,
-        inbox_id: int,
-        *,
-        authorize: HostScopeCheck | None = None,
-    ) -> str | None:
-        reader = self.live_turn_reply
-        if reader is None:
-            raise LookupError("Host delivery loop is not bound to the runtime")
-        return await reader(agent, inbox_id, authorize=authorize)
-
-    def _proof_profile(self, agent: UUID, result: HostTurnResult) -> HostHarnessConfig:
-        profile = self.settings.get(agent)
-        saved = self.store.saved.get(agent)
-        if profile is not None and (
-            saved is None or profile.record_provider_home(result.harness) is not None
-        ):
-            return profile
-        base = self.store.entries[agent]
-        return self.make_settings(_entry(self.store.config, base, Harness(result.harness)))
-
-    def _proofs(self, agent: UUID, result: HostTurnResult | None = None) -> HostHarnessProofs:
-        if result is not None:
-            profile = self._proof_profile(agent, result)
-        else:
-            profile = self.settings.get(agent)
-            if profile is None:
-                base = self.store.entries[agent]
-                profile = self.make_settings(base)
-        return HostHarnessProofs({agent: profile}, self.store.writes, clock=self.clock)
-
-    async def read_reply(self, agent: UUID, result: HostTurnResult) -> str:
-        return await self._proofs(agent, result).read_reply(agent, result)
-
-    def read_work_steps(
-        self, agent: UUID, result: HostTurnResult, key: str
-    ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
-        return self._proofs(agent, result).read_work_steps(agent, result, key)
-
-    def read_input_timestamp(self, agent: UUID, result: HostTurnResult, key: str) -> str | None:
-        return self._proofs(agent, result).read_input_timestamp(agent, result, key)
-
-    def schedule_work(self, agent: UUID) -> tuple[BackgroundItem, ...]:
-        return self._adapter(agent).schedule_work(agent)
-
-    def interrupt(self, agent: UUID) -> bool:
-        return self._adapter(agent).interrupt(agent)
-
-    def stopped_work(self, agent: UUID) -> tuple[str, ...]:
-        return self._adapter(agent).stopped_work(agent)
-
     def active_handoff(self, agent: UUID) -> tuple[int | None, bool]:
         # An applied pin cannot change while a claim is running or awaiting reconciliation.
         pin = self.store.pin(agent)
         handoff = None if pin is None else pin.quota_transition
         return (None, False) if handoff is None else (handoff.inbox_id, handoff.wake is True)
 
-    def consumed_inputs(
-        self, agent: UUID, previous: HostTurnResult | None, keys: tuple[str, ...]
-    ) -> frozenset[str] | None:
-        return consumed_record_inputs(self.settings.get(agent), previous, keys)
-
-    async def quiesce_frozen(self, agent: UUID) -> None:
-        await self._adapter(agent).quiesce_frozen(agent)
-
-    async def quiesce_frozen_residents(self) -> None:
-        for adapter in (self.initial, *(rev.adapter for rev in self.revisions.values())):
-            await adapter.quiesce_frozen_residents()
-
-    async def monitor(self, stop: asyncio.Event, *, poll_s: float) -> None:
-        while not stop.is_set():
-            await self.quiesce_frozen_residents()
-            if self.quota is not None:
-                for agent, (harness, inbox_id) in tuple(self._warning_claims.items()):
-                    if self._warning_claims.get(agent) == (harness, inbox_id):
-                        _ = await self.quota.warn(agent, harness, inbox_id)
-            with suppress(TimeoutError):
-                _ = await asyncio.wait_for(stop.wait(), timeout=poll_s)
-
-    async def run_turn(
-        self,
-        request: HarnessTurn,
-        *,
-        draft: Callable[[int, int, str], None] | None = None,
-        on_work_step: Callable[[TimelineItem, int | None], None] | None = None,
-    ) -> HarnessTurnOutcome:
-        agent = request.agent
+    async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
+        adapter = self._adapter(agent)
         saved = self.store.saved.get(agent)
         profile = self.settings[agent]
-        previous_turn = request.previous
-        previous = None if previous_turn is None else previous_turn.result
-        revision = self.revisions.get(agent)
-        if revision is not None:
-            _ = await revision.ready.wait()
-        adapter = self._adapter(agent)
+        previous = None if first is None else first.previous
         if (
-            saved is not None
+            first is not None
+            and saved is not None
             and (
                 saved.switched or (saved.pin is not None and saved.pin.quota_transition is not None)
             )
             and previous is not None
-            and previous.harness != profile.harness.value
+            and previous.result.harness != profile.harness.value
             and (
                 profile.external_handoff is None
-                or not profile.external_handoff.matches_result(previous)
+                or not profile.external_handoff.matches_result(previous.result)
             )
         ):
             switch_previous = await asyncio.to_thread(
                 self.store.previous_in, agent, profile.harness
             )
-            request = replace(
-                request,
+            first = replace(
+                first,
                 previous=None
                 if switch_previous is None
-                else PreviousTurn(switch_previous, previous_turn.reply if previous_turn else None),
+                else PreviousTurn(switch_previous, previous.reply),
             )
             if profile.external_handoff is not None:
                 adapter = self.make_adapter({agent: replace(profile, external_handoff=None)})
-        return await self._run_provider(adapter, profile.harness, request, draft, on_work_step)
-
-    async def _run_provider(
-        self,
-        adapter: HostHarnessAdapter,
-        harness: Harness,
-        request: HarnessTurn,
-        draft: Callable[[int, int, str], None] | None,
-        on_work_step: Callable[[TimelineItem, int | None], None] | None,
-    ) -> HarnessTurnOutcome:
-        quota = self.quota
-        receipt = request.inbound.receipt
-        if quota is not None:
-            warnings = await quota.warn(receipt.agent, harness, receipt.inbox_id)
-            request = replace(request, quota_warnings=warnings)
-            self._warning_claims[receipt.agent] = (harness, receipt.inbox_id)
-        try:
-            outcome = await adapter.run_turn(request, draft=draft, on_work_step=on_work_step)
-        except HarnessQuotaExhaustedError as error:
-            if quota is not None:
-                await quota.record_fault(harness, error)
-            raise
-        finally:
-            _ = self._warning_claims.pop(receipt.agent, None)
-        if outcome.quota is not None and quota is not None:
-            await quota.record_fault(harness, outcome.quota)
-            return replace(
-                outcome,
-                status=HarnessOutcomeStatus.QUOTA_EXHAUSTED,
-            )
-        return outcome
+        session = await adapter.open_session(agent, first)
+        self.sessions[session] = adapter
+        return session
 
     async def _prepare_handoff(
         self, agent: UUID, transition: QuotaTransition, letter: str | None
@@ -581,26 +439,15 @@ class RuntimeHarnesses:
         profile = self.make_settings(self.store.effective(agent, pin))
         new_adapter = self.make_adapter({agent: profile})
         await self._activate_pin(agent, pin, switched=profile.harness != old, letter=letter)
-        old_revision = self.revisions.pop(agent, None)
-        if old_revision is not None:
-            old_revision.stop.set()
-        ready, stop = asyncio.Event(), asyncio.Event()
-
-        async def serve() -> None:
-            async with new_adapter.resident_scope():
-                ready.set()
-                _ = await stop.wait()
-
-        self.revisions[agent] = _Revision(new_adapter, stop, ready)
-        _ = self.tasks.create_task(serve())
+        self.revisions[agent] = new_adapter
         self.settings[agent] = profile
         return profile
 
     async def _retire_for_switch(self, agent: UUID) -> None:
         self.store.check_idle(agent)
-        if not await self._adapter(agent).isolate_writer(agent):
-            raise RuntimeConflictError("The outgoing harness writer is still running")
-        self.store.check_idle(agent, check_writer=True)
+        if self.retire_session is not None:
+            await self.retire_session(agent)
+        self.store.check_idle(agent)
 
     async def _configure(
         self,
@@ -690,8 +537,7 @@ class RuntimeHarnesses:
         if pin.model is None:
             raise ValueError("Meiva requires an explicit model")
         await self._activate_pin(agent, pin, switched=not is_built_in(roster[agent]), letter=letter)
-        if (revision := self.revisions.pop(agent, None)) is not None:
-            revision.stop.set()
+        _ = self.revisions.pop(agent, None)
         roster[agent] = DEFAULT_HARNESS
         model = self.models[agent] = LiveHostModel(
             model=pin.model, reasoning_effort=pin.reasoning_effort
@@ -699,10 +545,6 @@ class RuntimeHarnesses:
         if (worker := workers.get(agent)) is not None:
             workers[agent] = replace(worker, model=pin.model)
         return model
-
-    async def close(self) -> None:
-        for revision in self.revisions.values():
-            revision.stop.set()
 
     async def route(
         self, raw: bytes, roster: dict[UUID, Harness], workers: dict[UUID, WorkerIdentity]
@@ -745,20 +587,14 @@ def _model(profile: HostHarnessConfig) -> LiveHostModel | None:
     return LiveHostModel(model=profile.model, reasoning_effort=profile.reasoning_effort)
 
 
-async def open_runtime_harnesses(
+def open_runtime_harnesses(
     runtime: RuntimeStore,
     configs: dict[UUID, HostHarnessConfig],
     settings: Callable[[AgentConfig], HostHarnessConfig],
     clock: Clock,
-    register_tools: Callable[[HarnessTurn, HostHarnessConfig], HostToolLaunch] | None,
-    serving: AsyncExitStack,
+    register_tools: Callable[[UUID, HostHarnessConfig], HostToolLaunch] | None,
 ) -> RuntimeHarnesses:
     writes, meter = runtime.writes, ContextUsageStore()
-    observers: list[CliTurnObserver] = []
-
-    def observe(agent: UUID, after: int, usage: tuple[HostUsageRow, ...]) -> None:
-        for observer in observers:
-            observer(agent, after, usage)
 
     def adapter(settings: Mapping[UUID, HostHarnessConfig]) -> HostHarnessAdapter:
         return HostHarnessAdapter(
@@ -766,18 +602,11 @@ async def open_runtime_harnesses(
             writes,
             clock=clock,
             register_tools=register_tools,
-            observe_cli_turn=observe,
             timestamps=TimestampSource(clock, timestamps_enabled=False),
             context_usage=meter,
         )
 
-    initial = adapter(configs)
-    _ = await serving.enter_async_context(initial.resident_scope())
-    tasks = await serving.enter_async_context(asyncio.TaskGroup())
-    live = RuntimeHarnesses(runtime, initial, configs, settings, adapter, tasks, clock)
-    live.cli_turn_observers = observers
-    _ = serving.push_async_callback(live.close)
-    return live
+    return RuntimeHarnesses(runtime, adapter(configs), configs, settings, adapter, clock)
 
 
 # meiva:note

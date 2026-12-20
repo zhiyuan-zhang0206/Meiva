@@ -30,6 +30,9 @@ from services.agent_runner.agent_host.invocation.external.host_projection_reads 
     ProjectionReader,
 )
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    RecordedTurns,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.capability import (
     UserAccess,
 )
@@ -45,11 +48,6 @@ from services.agent_runner.agent_host.invocation.host_schedules.contracts import
     HostSchedulesSnapshot,
 )
 from services.agent_runner.agent_host.invocation.host_schedules.plan import ScheduleTrigger
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
-    HostTurnResult,
-)
 
 _T0 = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
 _SCHEDULE_NOW = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
@@ -143,12 +141,9 @@ def schedule_routes(tmp_path: Path) -> tuple[_RouteMap, HostSchedulesService]:
     )
     writes = _writes(tmp_path / "routes-host")
 
-    async def run_turn(_request: HostTurnInput) -> HostTurnResult:
-        raise AssertionError("schedule routes run no turn")
-
     routes = LocalRoutes(
         writes,
-        HostTurnExecutor(writes, run_turn, lambda: _T0),
+        RecordedTurns(),
         {},
         OriginPrincipal("user:fixture"),
         projection=ProjectionReader(writes, now=lambda: _T0),
@@ -175,12 +170,9 @@ def _writes(home: Path) -> HostLocalWrites:
 
 
 def _routes(writes: HostLocalWrites, steps: HostSteps | None) -> LocalRoutes:
-    async def no_turn(_request: HostTurnInput) -> HostTurnResult:
-        raise AssertionError("not executed")
-
     return LocalRoutes(
         writes,
-        HostTurnExecutor(writes, no_turn, lambda: _T0),
+        RecordedTurns(),
         {_AGENT: Harness.CLAUDE_CODE},
         OriginPrincipal(f"user:{CLUSTER}"),
         projection=ProjectionReader(writes, now=lambda: _T0),

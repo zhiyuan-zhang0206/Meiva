@@ -2,12 +2,10 @@ from __future__ import annotations
 
 import json
 import logging
-from asyncio import Event
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
-from enum import StrEnum
 from hashlib import sha256
 from pathlib import Path
 from sqlite3 import Connection
@@ -21,7 +19,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from base.agents.context import HostedContext
 from base.agents.history.runtime_locators import RecordHarness
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox import sqlite_store
 from base.agents.inbox.host_write import (
     EXTERNAL_MCP_PRINCIPAL,
@@ -56,7 +53,6 @@ from base.db.sqlite.schemas.host import HOST_DB
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.lm.harness import HarnessQuotaExhaustedError
 from base.lm.system_note import unwrap_system_note
 from base.log import logger
 from base.packages.skills.names import match_key
@@ -72,7 +68,6 @@ CHAT_INBOUND_KINDS = frozenset({"chat", QUOTA_RETRY_KIND, HARNESS_HANDOFF_KIND})
 COMPACT_PROVIDER_TURN_ID = "compact"
 
 type SenderLookup = Callable[[UUID], tuple[str | None, int | None]]
-type HostProviderStatus = Literal["refused", "permission_denied", "limit_reached"]
 type HostScopeCheck = Callable[[AuthorityState], None]
 
 
@@ -124,13 +119,6 @@ class ExternalHarnessHandoff(BaseModel):
             self.session_id,
             self.provider_turn_id,
         ) and sha256(result.model_dump_json().encode()).hexdigest() == self.result_sha256
-
-
-# meiva:note
-# The inbox kind a turn of the CLI's own was written under before such turns left the inbox
-# (`settlement/cli_turns.py`). A row of this kind that a host turn settled stays on the timeline as
-# history; one that none did is never admitted and is not shown.
-LEGACY_HARNESS_TURN_KIND = "harness_turn"
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,16 +238,6 @@ class PreviousTurn:
 
 
 @dataclass(frozen=True, slots=True)
-class HarnessSteering:
-    """The driver's steering door: reserve ALL pending input as one batch, or wait."""
-
-    wake: Event
-    reserve: Callable[[], HarnessTurn | None]
-    acknowledge: Callable[[str], None]
-    reject: Callable[[str], None]
-
-
-@dataclass(frozen=True, slots=True)
 class HarnessTurn:
     """One delivery batch: its combined key and the ordered inbox rows it carries."""
 
@@ -271,7 +249,6 @@ class HarnessTurn:
     handoff: HostInboundFact | None = None
     quota_warnings: tuple[QuotaWarningNote, ...] = ()
     hosted_context: HostedContext | None = None
-    steering: HarnessSteering | None = None
 
     def __post_init__(self) -> None:
         if not self.key.strip():
@@ -286,33 +263,6 @@ class HarnessTurn:
     @property
     def inbound(self) -> HostInboundFact:
         return self.members[0]
-
-
-class HarnessOutcomeStatus(StrEnum):
-    COMPLETED = "completed"
-    INTERRUPTED = "interrupted"
-    NOT_SUBMITTED = "not_submitted"
-    FAILED = "failed"
-    QUOTA_EXHAUSTED = "quota_exhausted"
-    UNKNOWN = "unknown"
-
-
-@dataclass(frozen=True, slots=True)
-class HarnessTurnOutcome:
-    """What one driver run reports: the terminal status and its record/checkpoint identity."""
-
-    status: HarnessOutcomeStatus
-    harness: RecordHarness | Literal["meiva"]
-    session_id: str | None = None
-    provider_turn_id: str | None = None
-    checkpoint_id: str | None = None
-    input_keys: tuple[str, ...] = ()
-    observations: tuple[object, ...] = ()
-    work_steps: tuple[TimelineItem, ...] = ()
-    detail: str | None = None
-    quota: HarnessQuotaExhaustedError | None = None
-    following: tuple[HarnessTurnOutcome, ...] = ()
-    projection_gaps: tuple[object, ...] = ()
 
 
 _log = logging.getLogger(__name__)
@@ -562,12 +512,21 @@ class HostLocalWrites:
             )
 
     def activate(self, agent: UUID) -> None:
+        from services.agent_runner.agent_host.invocation.harness_process_store import (
+            install_harness_process_schema,
+        )
+        from services.agent_runner.agent_host.invocation.projected_turn_schema import (
+            ensure_projection_schema,
+        )
+
         with self.node.commit_gate, self._transaction(self._agent_database(agent)) as conn:
             authority = self._authority(agent)
             authority.create_schema(conn)
             sqlite_store.install_inbox_schema(conn)
             ensure_publication_schema(conn)
             initialize_read_state(conn)
+            ensure_projection_schema(conn)
+            install_harness_process_schema(conn)
 
     def accept(self, request: InboundRequest) -> DeliveryResult:
         with self._local_agent_transaction(request.agent) as (conn, _):

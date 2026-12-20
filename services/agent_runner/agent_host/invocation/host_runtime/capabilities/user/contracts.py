@@ -26,8 +26,8 @@ from base.agents.upload_delivery.host_attachments import (
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import AnswerQuestions
 from base.api_contracts.inbox_delivery import StrictInboxDelivery
-from base.api_contracts.live_chat import LiveWatch
-from base.api_contracts.runtime_event import ConfirmedSeq, Seq
+from base.api_contracts.live_chat import LiveTurnID, LiveWatch
+from base.api_contracts.runtime_event import Seq
 from base.api_contracts.web.receipts import Receipt, SendReceipt
 from base.api_contracts.web.statistics import StatsWindowHours
 from base.api_contracts.web.submissions import LabelText
@@ -158,7 +158,7 @@ class UserReadTurn(UserAgentTarget):
 
 class UserCancelTurn(StrictJSON):
     agent: UUID
-    inbox_id: ConfirmedSeq
+    turn_id: LiveTurnID
 
 
 class UserTimelineTail(StrictJSON):

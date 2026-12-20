@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -11,10 +11,10 @@ from uuid import UUID
 
 import httpx
 
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import OriginPrincipal
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import AttachedRunStatus
+from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.peer_contract.trust import AgentNumbering
@@ -43,8 +43,8 @@ from services.agent_runner.agent_host.invocation.host_runtime.birth import (
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.lifecycle_capability import (
     LifecycleAccess,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.peer import PeerTurns
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    RecordedTurns,
     recorded_schedule_engine,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
@@ -62,6 +62,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_o
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls import (
     AgentPeerCalls,
+    TurnCancelPort,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.directory import PeerDirectory
 from services.agent_runner.agent_host.invocation.host_runtime.peer.user_activity import (
@@ -89,13 +90,10 @@ from services.agent_runner.agent_host.invocation.host_runtime.registry.host_regi
     route_row,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.registry_store import upsert_rows
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_projection import ProjectedTurnQuery
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
-    HostTurnResult,
-)
+from services.agent_runner.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from services.agent_runner.external_mcp import EventHub
+
+from .managed.session_fixture import FixtureSession, FixtureSessionDriver
 
 CROSS_CHILD_ONE = UUID("0190a000-0000-7000-8000-000000000101")
 CROSS_CHILD_TWO = UUID("0190a000-0000-7000-8000-000000000102")
@@ -113,35 +111,6 @@ async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> Attac
     return None
 
 
-class _FixtureEvidence:
-    def read_reply(self, query: ProjectedTurnQuery) -> str | None:
-        turn = query.turn  # type: ignore[attr-defined]
-        return "reply:" + turn.result.provider_turn_id
-
-    def read_work(
-        self, query: ProjectedTurnQuery
-    ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
-        del query
-        return None
-
-    def read_input_timestamp(self, query: ProjectedTurnQuery) -> str | None:
-        del query
-        return None
-
-
-def _fixture_projection(
-    writes: HostLocalWrites,
-    resolve: Callable[[UUID, HostTurnResult], Awaitable[str]],
-    now_box: list[datetime],
-) -> ProjectionReader:
-    return ProjectionReader(
-        writes,
-        evidence=lambda _agent, _conn: _FixtureEvidence(),
-        cli_reply=resolve,
-        now=lambda: now_box[0],
-    )
-
-
 async def _unavailable_cascade(_cascade: str) -> AttachedRunStatus:
     return "unavailable"
 
@@ -153,7 +122,7 @@ def capability_bridge(
     writes: HostLocalWrites,
     provider_roster: Mapping[UUID, Harness],
     aliases: LegacyAgentAliases | None,
-    turns: PeerTurns,
+    turns: TurnCancelPort,
     clock: Callable[[], datetime],
     allocate_uuid: Callable[[], UUID],
     birth_service: ManagedBirthService | None = None,
@@ -276,7 +245,7 @@ class PeerNodeFixture:
     writes: HostLocalWrites
     delivery: AgentMessageDelivery
     birth: ManagedBirthService
-    turns: HostTurnExecutor
+    turns: RecordedTurns
     activity: UserActivity
     known: set[OriginPrincipal]
     active: set[UUID]
@@ -352,7 +321,6 @@ async def _start_peer_node(
     urls: dict[str, httpx.URL],
     include_parent: bool,
     allocated_ids: tuple[UUID, ...],
-    execute_override: Callable[[HostTurnInput], Awaitable[HostTurnResult]] | None = None,
 ) -> PeerNodeFixture:
     home, config = _make_peer_config(
         tmp_path,
@@ -423,23 +391,7 @@ async def _start_peer_node(
     directory = PeerDirectory(exchange, name, frozenset({peer_name}), retry_after_s=0)
     delivery = AgentMessageDelivery(writes, locator=directory)
 
-    async def default_execute(turn: HostTurnInput) -> HostTurnResult:
-        return HostTurnResult(
-            harness=Harness.CLAUDE_CODE.value,
-            session_id="fixture-session",
-            provider_turn_id=turn.inbound.content,
-            evidence_ref="sealed:" + turn.inbound.content,
-            reply_ref="reply:" + turn.inbound.content,
-        )
-
-    async def resolve(_agent: UUID, result: HostTurnResult) -> str:
-        return "reply:" + result.provider_turn_id
-
-    turns = HostTurnExecutor(
-        writes,
-        execute_override or default_execute,
-        lambda: now_box[0],
-    )
+    turns = RecordedTurns()
     aliases = (
         LegacyAgentAliases({CROSS_PARENT_ALIAS: AGENT}, {AGENT: CROSS_PARENT_ALIAS})
         if include_parent
@@ -452,16 +404,22 @@ async def _start_peer_node(
         lambda _agent: (),
         {},
         identities,
-        running_inbox=turns.running_inbox,
+        running_turn_id=turns.running_turn_id,
     )
 
     def on_remote_child(agent: UUID, alias: int) -> None:
         birth.record_remote_alias(agent, alias)
         known.add(OriginPrincipal(f"agent:{agent}"))
 
+    idle_delivery = DeliveryService(
+        writes,
+        system_clock(),
+        FixtureSessionDriver(FixtureSession()),
+        mint_selection=_peer_nonces(),
+    )
     calls = AgentPeerCalls(
         writes,
-        turns,
+        idle_delivery,
         _peer_nonces(),
         delivery,
         exchange=exchange,
@@ -469,7 +427,7 @@ async def _start_peer_node(
         external_birth=birth.create_external_child,
         on_remote_child=on_remote_child,
         read_attached_status=_no_attached_status,
-        projection=_fixture_projection(writes, resolve, now_box),
+        projection=ProjectionReader(writes, now=lambda: now_box[0]),
     )
     workers_peer = UserWorkersPeer(name, activity, exchange, writes.is_known_host)
 
@@ -524,8 +482,6 @@ async def _start_peer_node(
 @asynccontextmanager
 async def two_node_birth_cluster(
     tmp_path: Path,
-    *,
-    air_execute: Callable[[HostTurnInput], Awaitable[HostTurnResult]] | None = None,
 ) -> AsyncGenerator[tuple[PeerNodeFixture, PeerNodeFixture]]:
     now = datetime(2026, 12, 13, tzinfo=UTC)
     urls: dict[str, httpx.URL] = {}
@@ -553,6 +509,5 @@ async def two_node_birth_cluster(
             urls=urls,
             include_parent=False,
             allocated_ids=(CROSS_CHILD_ONE, CROSS_CHILD_TWO),
-            execute_override=air_execute,
         )
         yield mini, air

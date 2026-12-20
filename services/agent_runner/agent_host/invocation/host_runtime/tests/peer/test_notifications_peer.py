@@ -72,7 +72,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.routes import (
     LocalRoutes,
     local_user_routes,
 )
-from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnRecord
 from services.agent_runner.browser_http.app import create_browser_app
 from services.agent_runner.browser_http.server import local_route_caller
 
@@ -338,10 +337,18 @@ async def _two_hosts(
 
 
 class _NoDelivery:
+    def running_turn_id(self, agent: UUID) -> str | None:
+        del agent
+        return None
+
+    def queue_compact(self, agent: UUID, operation_key: str) -> None:
+        del agent, operation_key
+        raise AssertionError("This route fixture does not compact")
+
     def request_cancel(
-        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
-    ) -> HostTurnRecord:
-        del agent, inbox_id, authorize
+        self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
+    ) -> bool:
+        del agent, turn_id, authorize
         raise AssertionError("notification routes do not cancel turns")
 
     async def read_reply(

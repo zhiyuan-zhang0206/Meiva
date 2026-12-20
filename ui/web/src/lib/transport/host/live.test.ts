@@ -37,7 +37,7 @@ describe("live Chat transport", () => {
       const { api, client, fetch, notify } = await connected(() => Promise.resolve(new Response(null, { status })));
       expect(await client.roster(signalled)).toEqual([]);
       expect(() => client.prepareSubmit(live)).toThrow("unavailable");
-      await expect(client.stop(live, turn)).rejects.toMatchObject({ status: 403 });
+      await expect(client.stop(live, "live-turn")).rejects.toMatchObject({ status: 403 });
       await expect(client.timeline(live.agent, null, signalled)).rejects.toMatchObject({ status: 404 });
       expect(await api.checkAuth()).toEqual({ authenticated: true });
       expect(notify).not.toHaveBeenCalled();
@@ -267,14 +267,14 @@ describe("live Chat transport", () => {
           agent: live.agent, operation_key: "node-send-v2:once", digest: "fixture", inbox_operation_id: "fixture", inbox_id: 37, inserted: true,
         }));
       }
-      if (path === `${base}/turns/37/cancel`) return Promise.resolve(Response.json({ ...turn, agent: live.agent, cancel_requested: true }));
+      if (path === `${base}/turns/live-turn/cancel`) return Promise.resolve(Response.json({ turn_id: "live-turn", agent: live.agent, cancel_requested: true }));
       return Promise.resolve(Response.json({ entries: [turn], next_cursor: "seq1:37" }));
     });
     const [row] = await client.roster(signalled);
     expect(await client.timeline(row.agent, null, signalled)).toEqual({ entries: [turn], next_cursor: "seq1:37" });
     await expect(client.timeline(row.agent, "seq1:37", signalled)).rejects.toThrow("timeline cursor");
     await client.prepareSubmit(row)("node-send-v2:once", "Hello");
-    expect(await client.stop(row, turn)).toEqual({ status: "running", cancel_requested: true });
+    expect(await client.stop(row, "live-turn")).toEqual({ cancel_requested: true });
     expect(fetch.mock.calls.map(([path, request]) => [
       path, request.method, request.body, request.mode, new Headers(request.headers).get("X-Meiva-Browser-Origin"),
     ])).toEqual([
@@ -282,7 +282,7 @@ describe("live Chat transport", () => {
       [`${base}/timeline?order=desc&limit=32`, "GET", undefined, "same-origin", nodeBrowserOrigin()],
       [`${base}/timeline?order=desc&limit=32&before=seq1%3A37`, "GET", undefined, "same-origin", nodeBrowserOrigin()],
       [`${base}/inbox`, "POST", '{"operation_key":"node-send-v2:once","content":"Hello"}', "same-origin", nodeBrowserOrigin()],
-      [`${base}/turns/37/cancel`, "POST", '{}', "same-origin", nodeBrowserOrigin()],
+      [`${base}/turns/live-turn/cancel`, "POST", '{}', "same-origin", nodeBrowserOrigin()],
     ]);
   });
 
@@ -443,7 +443,7 @@ describe("live Chat transport", () => {
     active = { ...live, node: "node-y", capabilities: { submit: true, stop: false } };
     const [second] = await client.roster(signalled);
     await expect(stale("once", "Hello")).rejects.toMatchObject({ status: 403 });
-    await expect(client.stop(second, turn)).rejects.toMatchObject({ status: 403 });
+    await expect(client.stop(second, "live-turn")).rejects.toMatchObject({ status: 403 });
     const previousLogin = client.prepareSubmit(second);
     await api.logout();
     await api.login("fixture");
@@ -481,16 +481,15 @@ describe("live Chat transport", () => {
     }
   });
 
-  it("rejects an unrelated receipt and unsafe cancellation instead of claiming success", async () => {
+  it("rejects an unrelated send or cancellation receipt", async () => {
     const { client, fetch } = await connected((path) =>
       Promise.resolve(Response.json(path === rosterPath ? { agents: [live] } : {
         ...turn, agent: live.agent, operation_key: "different", inserted: false,
       })));
     const [row] = await client.roster(signalled);
     await expect(client.prepareSubmit(row)("once", "Hello")).rejects.toThrow("delivery receipt");
-    await expect(client.stop(row, { ...turn, inbox_id_decimal: "38" })).rejects.toMatchObject({ status: 409 });
-    await expect(client.stop(row, { ...turn, cancel_requested: true })).rejects.toMatchObject({ status: 409 });
-    expect(fetch.mock.calls.filter(([, request]) => request.method === "POST")).toHaveLength(1);
+    await expect(client.stop(row, "live-turn")).rejects.toThrow("cancellation receipt");
+    expect(fetch.mock.calls.filter(([, request]) => request.method === "POST")).toHaveLength(2);
   });
 
   it("distinguishes a marked ingress rejection from unsupported or unconfirmed responses", async () => {

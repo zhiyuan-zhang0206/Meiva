@@ -11,11 +11,6 @@ from uuid import UUID
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from base.agents.inbox.host_write import (
-    InboundRequest,
-    OperationKey,
-    OriginPrincipal,
-)
 from base.agents.incarnation.host_sdk import AllocateShellSession, SpawnAgent
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
@@ -27,6 +22,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.birth import (
     ManagedBirthService,
     ManagedBirthState,
     prepare_managed_birth,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    RecordedTurns,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
@@ -53,13 +51,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk_socke
     host_sdk_socket_path,
     serve_host_sdk,
 )
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
-    HostTurnNotSubmittedError,
-    HostTurnResult,
-)
-from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 
 from ..birth_fixture import birth_fixture, birth_writer, capability_bridge, fixture_registry
 
@@ -138,14 +129,7 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
     )
     work: dict[UUID, tuple[BackgroundItem, ...]] = {}
     aliases = LegacyAgentAliases({42: parent.agent}, {parent.agent: 42})
-    running, finish = asyncio.Event(), asyncio.Event()
-
-    async def execute(_turn: HostTurnInput) -> HostTurnResult:
-        _ = running.set()
-        _ = await finish.wait()
-        raise HostTurnNotSubmittedError("End fixture turn")
-
-    turns = HostTurnExecutor(writes, execute, lambda: now)
+    turns = RecordedTurns()
     activity = UserActivity(
         writes,
         roster,
@@ -153,7 +137,7 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
         lambda agent: work.get(agent, ()),
         {},
         identities,
-        running_inbox=turns.running_inbox,
+        running_turn_id=turns.running_turn_id,
     )
 
     relay = UserRelay(
@@ -183,21 +167,17 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
         "external_id": None,
         "harness": "claude_code",
         "label": "Checks",
-        "last_active_at": "2026-12-13T00:00:00Z",
+        "last_active_at": None,
         "model": "child-model",
         "node": "mini",
         "source": "platform",
         "started_at": None,
     }
-    async with asyncio.TaskGroup() as tasks:
-        _ = tasks.create_task(turns.run_next(_BIRTH_AGENT))
-        try:
-            _ = await asyncio.wait_for(running.wait(), timeout=3)
-            row = await _only_live_row(relay)
-            assert row["active_workers_count"] == 1
-            assert row["subagents"] == [{**expected, "status": "running"}]
-        finally:
-            _ = finish.set()
+    turns.active_turns[_BIRTH_AGENT] = "autonomous-turn"
+    row = await _only_live_row(relay)
+    assert row["active_workers_count"] == 1
+    assert row["subagents"] == [{**expected, "status": "running"}]
+    turns.active_turns.clear()
     await _assert_no_active_workers(relay)
 
     work[_BIRTH_AGENT] = (BackgroundItem(kind, "Pending fixture work"),)
@@ -244,14 +224,7 @@ async def test_user_live_agents_reports_running_and_idling_status(tmp_path: Path
     _ = provision(writes, state.config, home=request.home, user_home=request.home)
     roster = {parent.agent: parent.harness}
     aliases = LegacyAgentAliases({42: parent.agent}, {parent.agent: 42})
-    running, finish = asyncio.Event(), asyncio.Event()
-
-    async def execute(_turn: HostTurnInput) -> HostTurnResult:
-        _ = running.set()
-        _ = await finish.wait()
-        raise HostTurnNotSubmittedError("End fixture turn")
-
-    turns = HostTurnExecutor(writes, execute, lambda: now)
+    turns = RecordedTurns()
     activity = UserActivity(
         writes,
         roster,
@@ -259,7 +232,7 @@ async def test_user_live_agents_reports_running_and_idling_status(tmp_path: Path
         lambda _agent: (),
         {},
         {},
-        running_inbox=turns.running_inbox,
+        running_turn_id=turns.running_turn_id,
     )
 
     async def unused(*_args: object) -> tuple[int, bytes, str]:
@@ -270,25 +243,9 @@ async def test_user_live_agents_reports_running_and_idling_status(tmp_path: Path
     )
     assert (await _only_live_row(relay))["status"] == "idling"
 
-    with writes.local_turn_transaction(parent.agent, write=True) as (conn, _):
-        _ = writes.stage_inbound(
-            conn,
-            InboundRequest(
-                parent.agent,
-                OriginPrincipal(f"agent:{_BIRTH_AGENT}"),
-                OperationKey("parent-active-status"),
-                "chat",
-                "Check live sidebar status",
-            ),
-            target=parent.agent,
-        )
-    async with asyncio.TaskGroup() as tasks:
-        _ = tasks.create_task(turns.run_next(parent.agent))
-        try:
-            _ = await asyncio.wait_for(running.wait(), timeout=3)
-            assert (await _only_live_row(relay))["status"] == "running"
-        finally:
-            _ = finish.set()
+    turns.active_turns[parent.agent] = "autonomous-turn"
+    assert (await _only_live_row(relay))["status"] == "running"
+    turns.active_turns.clear()
     assert (await _only_live_row(relay))["status"] == "idling"
 
 
@@ -305,7 +262,7 @@ async def test_live_rows_carry_the_user_label_over_the_birth_label(tmp_path: Pat
         {},
         {},
         birth_labels=births,
-        running_inbox=lambda _agent: None,
+        running_turn_id=lambda _agent: None,
     )
 
     async def unused(*_args: object) -> tuple[int, bytes, str]:
@@ -336,7 +293,7 @@ async def test_a_live_row_starts_hidden_when_its_agent_was_born_hidden(
         {},
         {},
         birth_displays={parent.agent: displayed}.__getitem__,
-        running_inbox=lambda _agent: None,
+        running_turn_id=lambda _agent: None,
     )
 
     async def unused(*_args: object) -> tuple[int, bytes, str]:
@@ -607,20 +564,18 @@ def test_host_spawn_request_requires_an_explicit_model(fields: dict[str, object]
         _ = SpawnAgent.model_validate(fields)
 
 
-async def _spawn_from_sdk_process(
-    sdk: HostSDKServer, claim: HostTurnInput, profile: HostHarnessConfig
-) -> int:
+async def _spawn_from_sdk_process(sdk: HostSDKServer, agent: UUID, home: Path) -> int:
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         str(Path(__file__).parent.parent / "sdk_tool_child.py"),
         str(sdk.path),
-        str(claim.inbound.receipt.agent),
+        str(agent),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
     try:
-        with sdk.tools(claim, profile).register(process.pid):
+        with sdk.register_harness_process(agent, home, process.pid, disabled=()):
             output, errors = await asyncio.wait_for(process.communicate(b"spawn-flexible\n"), 8)
         assert process.returncode == 0, errors.decode()
         return int(output)
@@ -641,24 +596,7 @@ async def test_live_sdk_process_spawns_new_model_without_static_parent_grant(
     assert state is not None
     writes = birth_writer(request, state.config)
     provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
-    _ = writes.accept(
-        InboundRequest(
-            parent.agent,
-            OriginPrincipal("user:fixture"),
-            OperationKey("node-send-v2:00000000-0000-4000-a000-00000000f024"),
-            "chat",
-            "Spawn",
-        )
-    )
-    entered: asyncio.Queue[HostTurnInput] = asyncio.Queue()
     registered: asyncio.Queue[AgentConfig] = asyncio.Queue()
-    finish = asyncio.Event()
-
-    async def execute(claim: HostTurnInput) -> HostTurnResult:
-        entered.put_nowait(claim)
-        _ = await finish.wait()
-        raise HostTurnNotSubmittedError("End fixture turn")
-
     service = ManagedBirthService(
         state,
         writes,
@@ -669,46 +607,33 @@ async def test_live_sdk_process_spawns_new_model_without_static_parent_grant(
         asyncio.Event(),
         active=provisioned.local_agents,
     )
-    turns = HostTurnExecutor(writes, execute, lambda: now)
-    async with asyncio.TaskGroup() as tasks, AsyncExitStack() as lifetime:
-        _ = tasks.create_task(turns.run_next(parent.agent))
-        try:
-            claim = await asyncio.wait_for(entered.get(), 3)
-            (request.home / "run").mkdir()
-            path = host_sdk_socket_path(request.home, lifetime)
-            sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
-            sdk.register_managed_births(service)
-            sdk.register_external_bridge(
-                capability_bridge(
-                    state_dir=request.home / "state",
-                    local_node="mini",
-                    writes=writes,
-                    provider_roster={parent.agent: parent.harness},
-                    aliases=provisioned.aliases,
-                    turns=turns,
-                    clock=lambda: now,
-                    allocate_uuid=lambda: _BIRTH_AGENT,
-                    birth_service=service,
-                )
+    async with AsyncExitStack() as lifetime:
+        (request.home / "run").mkdir()
+        path = host_sdk_socket_path(request.home, lifetime)
+        sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
+        sdk.register_managed_births(service)
+        sdk.register_external_bridge(
+            capability_bridge(
+                state_dir=request.home / "state",
+                local_node="mini",
+                writes=writes,
+                provider_roster={parent.agent: parent.harness},
+                aliases=provisioned.aliases,
+                turns=RecordedTurns(),
+                clock=lambda: now,
+                allocate_uuid=lambda: _BIRTH_AGENT,
+                birth_service=service,
             )
-            _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
-            profile = HostHarnessConfig(
-                parent.harness,
-                parent.workspace,
-                {"HOME": str(request.home)},
-                Path(sys.executable),
-                request.home,
-            )
-            alias = await _spawn_from_sdk_process(sdk, claim, profile)
-            child = await asyncio.wait_for(registered.get(), 3)
-            assert child.managed_birth is not None and child.managed_birth.alias == alias
-            assert (child.harness, child.model, child.reasoning_effort) == (
-                Harness.CODEX,
-                "gpt-6.3-astra",
-                "xhigh",
-            )
-        finally:
-            finish.set()
+        )
+        _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
+        alias = await _spawn_from_sdk_process(sdk, parent.agent, request.home)
+        child = await asyncio.wait_for(registered.get(), 3)
+        assert child.managed_birth is not None and child.managed_birth.alias == alias
+        assert (child.harness, child.model, child.reasoning_effort) == (
+            Harness.CODEX,
+            "gpt-6.3-astra",
+            "xhigh",
+        )
 
 
 async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
@@ -792,7 +717,7 @@ async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
         identities,
         shells.active_count,
         shells.active_rows,
-        running_inbox=lambda _agent: None,
+        running_turn_id=lambda _agent: None,
     )
 
     async def unused(*_args: object) -> tuple[int, bytes, str]:

@@ -7,7 +7,6 @@ from typing import Final
 from base.db.sqlite.schema import SqliteSchema
 from base.db.sqlite.schemas.shared import (
     AGENT_MESSAGE_OUTBOX_DDL,
-    HOST_INTERRUPT_INTENTS_DDL,
     SCHEDULES_DDL,
 )
 
@@ -245,7 +244,6 @@ CREATE TABLE mcp_event_subscriptions (
 
 {SCHEDULES_DDL}
 {AGENT_MESSAGE_OUTBOX_DDL}
-{HOST_INTERRUPT_INTENTS_DDL}
 """
 
 HOST_DB: Final[SqliteSchema] = SqliteSchema(version=1, ddl=_DDL)

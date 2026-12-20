@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from collections.abc import AsyncGenerator, Callable, Sequence
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Lock
@@ -26,6 +26,9 @@ from base.host.boundary.untyped import object_of
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import ensure_host_db
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.activity import (
@@ -39,14 +42,11 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.usage
 )
 from services.agent_runner.agent_host.invocation.host_runtime.routes import LocalRoutes
 from services.agent_runner.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnRecord,
-    ProjectedTurnFailure,
-    ProjectedTurnStatus,
+from services.agent_runner.agent_host.invocation.host_runtime.tests.host_fixture import (
+    external_driver,
 )
-from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
-from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
-from services.agent_runner.agent_host.invocation.settlement.delivery_projection import RecordProfile
+from services.agent_runner.agent_host.invocation.projected_turn import ProjectedTurnStatus
+from services.agent_runner.agent_host.invocation.provider.session_config import HostHarnessConfig
 from services.agent_runner.agent_host.invocation.settlement.delivery_store import (
     read_delivery_batches,
 )
@@ -99,6 +99,7 @@ class _Host:
         stop: asyncio.Event,
         worker: asyncio.Task[None],
     ) -> None:
+        self.reader: ProjectionReader
         self.root, self.writes, self.config = root, writes, config
         self.adapter, self.delivery = adapter, delivery
         self.wake, self.stop, self.worker = wake, stop, worker
@@ -118,8 +119,7 @@ class _Host:
         self.stop.set()
         self.wake.set()
         self.delivery.cancel_for_shutdown()
-        self.worker.cancel()
-        _ = await asyncio.gather(self.worker, return_exceptions=True)
+        await asyncio.wait_for(self.worker, 5)
 
     def record_text(self) -> str:
         slug = "".join(c if c.isalnum() else "-" for c in str(self.config.workspace))
@@ -153,7 +153,7 @@ async def _hosted(
     clock = system_clock()
     adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
     prices = PriceBook(load_archive(), {})
-    observe_turn: Callable[[UUID, HostTurnRecord, Sequence[HostUsageRow]], None] | None = None
+    observe_turn = None
     if with_usage:
         host_db = ensure_host_db(host_dir)
         activity = LocalHostActivity(
@@ -172,7 +172,6 @@ async def _hosted(
         ledger = HostUsageLedgerService(
             writes=writes,
             now=clock.now,
-            resolve_harness=lambda _agent, _harness: None,
         )
         services = HostUsageServices(
             balances=HostBalanceHandles(
@@ -187,27 +186,24 @@ async def _hosted(
             births={},
         )
         observe_turn = services.observe_delivery_turn
+    driver = external_driver(
+        writes, clock, adapter, config, prices=prices, observe_commit=observe_turn
+    )
     delivery = DeliveryService(
         writes,
         clock,
-        adapter,
-        profiles=lambda _agent, harness: RecordProfile(
-            harness,  # pyright: ignore[reportArgumentType]
-            provider_home=config.provider_home,
-            workspace=config.workspace,
-        ),
+        driver,
+        mint_selection=lambda: UUID(int=123).hex,
         sender_lookup=lambda _agent: lambda _uuid: (None, None),
-        prices=prices,
-        observe_turn=observe_turn,
     )
     stop = asyncio.Event()
-    async with adapter.resident_scope():
-        worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
-        host = _Host(root, writes, config, adapter, delivery, wake, stop, worker)
-        try:
-            yield host
-        finally:
-            await host.close()
+    worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
+    host = _Host(root, writes, config, adapter, delivery, wake, stop, worker)
+    host.reader = driver.harness.projection
+    try:
+        yield host
+    finally:
+        await host.close()
 
 
 async def _wait_turn(
@@ -252,7 +248,10 @@ async def test_steer_while_idle_starts_the_turn(tmp_path: Path) -> None:
             host.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
             assert read_projected_turn_inputs(conn, turn.turn_key) == (only,)
-        assert await host.delivery.read_reply(AGENT, only) == "reply 1: Idle steer"
+        assert (
+            await host.reader.read_latest_reply(AGENT, authorize=lambda _: None)
+            == "reply 1: Idle steer"
+        )
 
 
 async def test_queue_then_steer_batches_both_into_the_running_turn(tmp_path: Path) -> None:
@@ -274,7 +273,7 @@ async def test_queue_then_steer_batches_both_into_the_running_turn(tmp_path: Pat
         assert sorted(batches.values()) == [(root_id,), (queued, steered)]
         record = host.record_text()
         assert record.index("Queued input") < record.index("Steered input")
-        reply = await host.delivery.read_reply(AGENT, root_id)
+        reply = await host.reader.read_latest_reply(AGENT, authorize=lambda _: None)
         assert reply is not None and "reply 1:" in reply
 
 
@@ -330,64 +329,23 @@ async def test_two_queued_rows_start_one_next_turn_in_order(tmp_path: Path) -> N
         assert record.index("First queued") < record.index("Second queued")
 
 
-@pytest.mark.parametrize("order", ["compact-first", "chat-first"])
-async def test_compact_is_never_combined_with_another_pending_row(
-    tmp_path: Path, order: str
-) -> None:
-    async with _hosted(tmp_path) as host:
-        contents = (
-            ("/compact", "render public fixture")
-            if order == "compact-first"
-            else ("render public fixture", "/compact")
-        )
-        first = host.accept(contents[0], InboxDelivery.QUEUE)
-        second = host.accept(contents[1], InboxDelivery.QUEUE)
-        host.wake.set()
-        first_turn = await _wait_turn(host.writes, first)
-        second_turn = await _wait_turn(host.writes, second)
-        assert first_turn.turn_key != second_turn.turn_key
-        with read_transaction(
-            host.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
-        ) as conn:
-            batches = read_delivery_batches(conn)
-            assert set(batches.values()) == {(first,), (second,)}
-            assert read_projected_turn_inputs(conn, first_turn.turn_key) == (first,)
-            assert read_projected_turn_inputs(conn, second_turn.turn_key) == (second,)
-        compact_id = first if contents[0] == "/compact" else second
-        chat_id = second if contents[0] == "/compact" else first
-        compact_turn = await _wait_turn(host.writes, compact_id)
-        chat_turn = await _wait_turn(host.writes, chat_id)
-        assert compact_turn.status is ProjectedTurnStatus.COMPLETED
-        assert compact_turn.result is not None
-        assert compact_turn.result.provider_turn_id == "compact"
-        assert chat_turn.result is not None
-        assert chat_turn.result.provider_turn_id != "compact"
-        assert await host.delivery.read_reply(AGENT, chat_id) == "public fixture reply"
-
-
-async def test_compact_waits_for_a_running_turn_and_starts_its_own_turn(
-    tmp_path: Path,
-) -> None:
+async def test_compact_drains_earlier_chat_only(tmp_path: Path) -> None:
     async with _hosted(tmp_path) as host:
         root_id = host.accept("fixture stream reply", InboxDelivery.STEER)
         await _wait_record(host, "fixture stream reply")
-        compact = host.accept("/compact", InboxDelivery.STEER)
-        queued = host.accept("Queued after compact", InboxDelivery.QUEUE)
-        await asyncio.sleep(0.2)
+        before = host.accept("Queued before compact", InboxDelivery.QUEUE)
+        host.delivery.queue_compact(AGENT, "compact-fixture")
+        after = host.accept("Queued after compact", InboxDelivery.QUEUE)
         host.release("release-stream-fixture")
-        root_turn = await _wait_turn(host.writes, root_id)
-        assert root_turn.status is ProjectedTurnStatus.COMPLETED
-        compact_turn = await _wait_turn(host.writes, compact)
-        queued_turn = await _wait_turn(host.writes, queued)
-        assert compact_turn.turn_key != queued_turn.turn_key
-        assert compact_turn.turn_key != root_turn.turn_key
-        assert compact_turn.result is not None
-        assert compact_turn.result.provider_turn_id == "compact"
-        with read_transaction(
-            host.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
-        ) as conn:
-            assert read_projected_turn_inputs(conn, compact_turn.turn_key) == (compact,)
-            assert read_projected_turn_inputs(conn, queued_turn.turn_key) == (queued,)
+        before_turn = await _wait_turn(host.writes, before)
+        after_turn = await _wait_turn(host.writes, after)
+        assert before_turn.turn_key != after_turn.turn_key
+        with host.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            assert list(read_delivery_batches(conn).values()) == [(root_id,), (before,), (after,)]
+            assert conn.execute("SELECT COUNT(*) FROM host_projected_turns").fetchone() == (3,)
+            assert conn.execute(
+                "SELECT COUNT(*) FROM agent_publications WHERE source_key LIKE 'host-compact:%'"
+            ).fetchone() == (1,)
 
 
 async def test_linked_workspace_reply_runs_through_local_routes(tmp_path: Path) -> None:
@@ -403,6 +361,7 @@ async def test_linked_workspace_reply_runs_through_local_routes(tmp_path: Path) 
             OriginPrincipal("user:fixture"),
             workspaces={AGENT: host.config.workspace},
             linked_files=LinkedFilePolicy(host.root, (), False),
+            projection=host.reader,
         )
         body = (
             HostWorkspaceRead(
@@ -426,17 +385,13 @@ async def test_linked_workspace_reply_runs_through_local_routes(tmp_path: Path) 
 async def test_unreadable_record_fails_the_turn_and_records_a_gap(tmp_path: Path) -> None:
     async with _hosted(tmp_path) as host:
         inbox_id = host.accept("fixture unreadable record")
-        turn = await _wait_turn(host.writes, inbox_id, status=ProjectedTurnStatus.FAILED)
-        assert turn.failure_reason is ProjectedTurnFailure.PROVIDER_FAILED
-        assert turn.failure_detail is not None and "record" in turn.failure_detail.lower()
-        with read_transaction(
-            host.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
-        ) as conn:
-            gaps = read_projection_gaps(
-                conn, harness="claude_code", session_id=turn.result.session_id
-            )
-        assert gaps
-        assert any(gap.source_ref.startswith(("claude:", "record:")) for gap in gaps)
+        for _ in range(250):
+            with host.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+                assert read_projected_turn_for_inbox(conn, inbox_id) is None
+                if read_projection_gaps(conn, harness="claude_code"):
+                    return
+            await asyncio.sleep(0.02)
+        pytest.fail("The unreadable record did not create a projection gap")
 
 
 async def test_delivered_turn_updates_host_usage_and_activity(tmp_path: Path) -> None:

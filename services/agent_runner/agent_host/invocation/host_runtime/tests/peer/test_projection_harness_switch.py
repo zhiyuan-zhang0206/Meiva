@@ -1,4 +1,3 @@
-import asyncio
 import json
 import sys
 from collections.abc import Mapping
@@ -13,9 +12,14 @@ from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from services.agent_runner.agent_host.invocation.external.host_projection import (
+    ExternalRecordSource,
+    scan_external_record,
+)
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectedTimelineEntry,
 )
+from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     StoredRuntimePin,
 )
@@ -30,13 +34,13 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.runti
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.timeline_turn import (
     render_timeline_entry,
 )
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
-    HostTurnResult,
-    HostTurnStatus,
+from services.agent_runner.agent_host.invocation.projected_turn import ProjectedTurnStatus
+from services.agent_runner.agent_host.invocation.provider.session_config import HostHarnessConfig
+from services.agent_runner.agent_host.invocation.settlement.delivery_projection import (
+    RecordProfile,
+    plan_turn_evidence,
+    write_projection,
 )
-from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 
 from ..host_fixture import fixed_now, fixture_host, submit_chat
 
@@ -74,17 +78,12 @@ def _claude_row(
     }
 
 
-async def test_harness_switch_keeps_older_projected_turn_evidence_readable(
-    tmp_path: Path,
+def _publish_claude_record(
+    writes: HostLocalWrites,
+    inbox_id: int,
+    claude_home: Path,
+    workspace: Path,
 ) -> None:
-    home = tmp_path.resolve()
-    writes = fixture_host(home)
-    workspace = home / "work"
-    claude_home = home / ".claude"
-    codex_home = home / ".codex"
-    for directory in (workspace, claude_home, codex_home):
-        directory.mkdir()
-    inbox_id = submit_chat(writes, "old question")
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         fact = read_inbound_fact(conn, AGENT, inbox_id)
     assert fact is not None
@@ -107,19 +106,51 @@ async def test_harness_switch_keeps_older_projected_turn_evidence_readable(
         encoding="utf-8",
     )
 
-    async def execute(_turn: HostTurnInput) -> HostTurnResult:
-        return HostTurnResult(
-            harness="claude_code",
-            session_id=_CLAUDE_SESSION,
-            provider_turn_id=opening,
-            evidence_ref="evidence",
-            reply_ref="reply",
-            reply_mode="prefix",
+    source = ExternalRecordSource("claude_code", claude_home, workspace)
+    scan = scan_external_record(
+        source,
+        _CLAUDE_SESSION,
+        (fact.receipt.inbox_operation_id,),
+        now=fixed_now(),
+    )
+    assert len(scan.turns) == 1 and scan.gaps == ()
+    (observation,) = scan.turns
+    profile = RecordProfile("claude_code", provider_home=claude_home, workspace=workspace)
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        plan = plan_turn_evidence(
+            conn,
+            profile,
+            observation,
+            primary_inbox_id=inbox_id,
+            now=fixed_now(),
         )
-
-    settled = await HostTurnExecutor(writes, execute, fixed_now).run_next(AGENT)
-    assert settled is not None and settled.status is HostTurnStatus.COMPLETED
+        assert plan.has_reply and plan.reply_text == "claude answer"
+        settled = write_projection(
+            conn,
+            observation,
+            profile=profile,
+            now=fixed_now(),
+            work_steps=plan.work_steps,
+            has_reply=plan.has_reply,
+            reply_mode=plan.reply_mode,
+            usage_rows=plan.usage_rows,
+        )
+    assert settled is not None and settled.status is ProjectedTurnStatus.COMPLETED
     assert settled.publication_id is not None
+
+
+async def test_harness_switch_keeps_older_projected_turn_evidence_readable(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes = fixture_host(home)
+    workspace = home / "work"
+    claude_home = home / ".claude"
+    codex_home = home / ".codex"
+    for directory in (workspace, claude_home, codex_home):
+        directory.mkdir()
+    inbox_id = submit_chat(writes, "old question")
+    _publish_claude_record(writes, inbox_id, claude_home, workspace)
 
     config = HostConfig(
         node="mini",
@@ -174,46 +205,42 @@ async def test_harness_switch_keeps_older_projected_turn_evidence_readable(
         return HostHarnessAdapter(mapping, writes, clock=clock)
 
     initial = HostHarnessAdapter({}, writes, clock=clock)
-    async with asyncio.TaskGroup() as tasks:
-        harness = RuntimeHarnesses(
-            store,
-            initial,
-            settings,
-            make_settings,
-            make_adapter,
-            tasks,
-            clock,
-        )
-        reader = harness.projection
-        (entry,) = reader.read_candidates(
-            AGENT,
-            cursor=None,
-            descending=False,
-            limit=10,
-            authorize=None,
-            replay_work=False,
-        )
-        assert isinstance(entry, ProjectedTimelineEntry)
-        assert entry.projected is not None
-        rendered = await render_timeline_entry(
-            reader,
-            AGENT,
-            entry,
-            OriginPrincipal("user:fixture"),
-            None,
-        )
-        assert rendered["reply"] == "claude answer"
-        resolved = await reader.resolve_turn(
-            AGENT,
-            inbox_id,
-            authorize=None,
-            replay_work=True,
-            need_reply=True,
-            need_timestamp=True,
-        )
-        assert resolved.reply == "claude answer"
-        assert resolved.input_timestamp == "2026-12-17T00:00:00Z"
-        assert resolved.work is not None and resolved.work[0] == "claude answer"
-        assert await reader.read_latest_reply(AGENT, authorize=lambda _state: None) == (
-            "claude answer"
-        )
+    harness = RuntimeHarnesses(
+        store,
+        initial,
+        settings,
+        make_settings,
+        make_adapter,
+        clock,
+    )
+    reader = harness.projection
+    (entry,) = reader.read_candidates(
+        AGENT,
+        cursor=None,
+        descending=False,
+        limit=10,
+        authorize=None,
+        replay_work=False,
+    )
+    assert isinstance(entry, ProjectedTimelineEntry)
+    assert entry.projected is not None
+    rendered = await render_timeline_entry(
+        reader,
+        AGENT,
+        entry,
+        OriginPrincipal("user:fixture"),
+        None,
+    )
+    assert rendered["reply"] == "claude answer"
+    resolved = await reader.resolve_turn(
+        AGENT,
+        inbox_id,
+        authorize=None,
+        replay_work=True,
+        need_reply=True,
+        need_timestamp=True,
+    )
+    assert resolved.reply == "claude answer"
+    assert resolved.input_timestamp == "2026-12-17T00:00:00Z"
+    assert resolved.work is not None and resolved.work[0] == "claude answer"
+    assert await reader.read_latest_reply(AGENT, authorize=lambda _state: None) == ("claude answer")

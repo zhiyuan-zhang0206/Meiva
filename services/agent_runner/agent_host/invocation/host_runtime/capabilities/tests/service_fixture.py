@@ -66,16 +66,15 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     ensure_host_db,
     host_db_connection,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_call_wire import (
+    InterruptResult,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.peer.host_deliver import (
     HostDeliverReply,
 )
 from services.agent_runner.agent_host.invocation.host_schedules import (
     HostScheduleEngine,
     ScriptLaunch,
-)
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnRecord,
-    HostTurnStatus,
 )
 
 NOW = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
@@ -172,57 +171,46 @@ class _NoWake:
 @dataclass
 class RecordedTurns:
     replies: dict[UUID, str | None] = field(default_factory=dict[UUID, str | None])
-    interrupts: list[tuple[InboundRequest, int | None]] = field(
-        default_factory=list[tuple[InboundRequest, int | None]]
+    interrupts: list[tuple[InboundRequest, str | None]] = field(
+        default_factory=list[tuple[InboundRequest, str | None]]
     )
+    active_turns: dict[UUID, str] = field(default_factory=dict[UUID, str])
+    active_inboxes: dict[UUID, int] = field(default_factory=dict[UUID, int])
     stopped_inbox: int | None = None
-    interrupted: bool = True
-    signaled: list[UUID] = field(default_factory=list[UUID])
-    canceled: list[tuple[UUID, int]] = field(default_factory=list[tuple[UUID, int]])
-    cancel_records: dict[tuple[UUID, int], HostTurnRecord] = field(
-        default_factory=dict[tuple[UUID, int], HostTurnRecord]
-    )
+    canceled: list[tuple[UUID, str]] = field(default_factory=list[tuple[UUID, str]])
 
     async def read_latest_reply(self, agent: UUID, *, authorize: HostScopeCheck) -> str | None:
         del authorize
         return self.replies.get(agent)
 
+    def queue_compact(self, agent: UUID, operation_key: str) -> None:
+        raise AssertionError(f"Unexpected compact request for {agent}: {operation_key}")
+
+    async def read_reply(
+        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
+    ) -> str | None:
+        del inbox_id, authorize
+        return self.replies.get(agent)
+
     def running_inbox(self, agent: UUID) -> int | None:
-        del agent
-        return None
+        return self.active_inboxes.get(agent)
+
+    def running_turn_id(self, agent: UUID) -> str | None:
+        return self.active_turns.get(agent)
 
     def interrupt_with_reason(
-        self, request: InboundRequest, *, selected: int | None, authorize: HostScopeCheck
-    ) -> tuple[bool, HostTurnRecord | None]:
+        self, request: InboundRequest, *, selected: str | None, authorize: HostScopeCheck
+    ) -> tuple[bool, int | None]:
         del authorize
         self.interrupts.append((request, selected))
-        record = (
-            None
-            if self.stopped_inbox is None
-            else HostTurnRecord(
-                inbox_id=self.stopped_inbox,
-                inbox_operation_id=f"op-{self.stopped_inbox}",
-                receipt_digest="digest",
-                status=HostTurnStatus.RUNNING,
-            )
-        )
-        return self.interrupted, record
+        return selected is not None, self.stopped_inbox
 
-    def signal_cancel(self, agent: UUID, record: HostTurnRecord) -> None:
-        del record
-        self.signaled.append(agent)
-
-    def request_cancel(self, agent: UUID, inbox_id: int) -> HostTurnRecord:
-        self.canceled.append((agent, inbox_id))
-        return self.cancel_records.get(
-            (agent, inbox_id),
-            HostTurnRecord(
-                inbox_id=inbox_id,
-                inbox_operation_id=f"op-{inbox_id}",
-                receipt_digest="digest",
-                status=HostTurnStatus.RUNNING,
-            ),
-        )
+    def request_cancel(
+        self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
+    ) -> bool:
+        del authorize
+        self.canceled.append((agent, turn_id))
+        return turn_id == self.running_turn_id(agent)
 
 
 def _no_claim(_conn: Connection) -> None:
@@ -254,6 +242,10 @@ class RecordedCalls:
         default_factory=list[tuple[UUID | None, UUID, HostAgentCall]]
     )
 
+    interrupt_requests: list[tuple[UUID | None, UUID, str | None, str | None]] = field(
+        default_factory=list[tuple[UUID | None, UUID, str | None, str | None]]
+    )
+
     async def call(
         self,
         source: UUID | None,
@@ -276,6 +268,18 @@ class RecordedCalls:
                 raise self.interrupt_exception
             return AgentInterruptResult(interrupted=self.interrupted)
         assert_never(request)
+
+    async def interrupt_target(
+        self,
+        source: UUID | None,
+        target: UUID,
+        message: str | None,
+        operation_key: str | None,
+        authorize_source: Callable[[Connection], None] = _no_claim,
+    ) -> InterruptResult:
+        _claim(authorize_source)
+        self.interrupt_requests.append((source, target, message, operation_key))
+        return InterruptResult(interrupted=self.interrupted, inbox_id=None)
 
     async def spawn_remote(
         self,
@@ -423,7 +427,6 @@ class RecordedPeerStatus:
 
 @dataclass
 class RecordedPeer:
-    running: dict[UUID, int | None] = field(default_factory=dict[UUID, int | None])
     attached: dict[UUID, AttachedRunStatus] = field(default_factory=dict[UUID, AttachedRunStatus])
     turns: RecordedTurns = field(default_factory=RecordedTurns)
     calls: RecordedCalls | None = None
@@ -433,9 +436,6 @@ class RecordedPeer:
     peer_status: RecordedPeerStatus | None = None
     available_harnesses: tuple[str, ...] = ("meiva",)
     allocate_uuid: Callable[[], UUID] = _default_uuid
-
-    def read_running(self, agent: UUID) -> int | None:
-        return self.running.get(agent)
 
     async def read_attached(self, agent: UUID) -> AttachedRunStatus | None:
         return self.attached.get(agent)
@@ -510,7 +510,7 @@ def capability_host(
         delivery=peer.delivery,
         calls=peer.calls,
         host_deliver=peer.host_deliver,
-        read_running=peer.read_running,
+        read_running=peer.turns.running_turn_id,
         read_attached=peer.read_attached,
         peer_status=peer.peer_status,
         available_harnesses=peer.available_harnesses,

@@ -1,10 +1,11 @@
-exports = ["__init__.py", "__main__.py", "launch_spec.py", "model.py", "process.py", "protocol.py", "record.py", "runtime.py", "stop.py", "tests"]
+exports = ["__init__.py", "__main__.py", "launch_spec.py", "message_events.py", "model.py", "process.py", "protocol.py", "record.py", "runtime.py", "stop.py", "tests"]
 
 [uses]
 "__main__.py" = ["process.py"]
 "launch_spec.py" = []
+"message_events.py" = ["protocol.py"]
 "model.py" = ["launch_spec.py"]
-"process.py" = ["launch_spec.py", "model.py", "protocol.py", "record.py", "runtime.py", "stop.py"]
+"process.py" = ["launch_spec.py", "message_events.py", "model.py", "protocol.py", "record.py", "runtime.py", "stop.py"]
 "protocol.py" = []
 "record.py" = ["protocol.py"]
 "runtime.py" = ["launch_spec.py", "protocol.py", "record.py", "stop.py"]

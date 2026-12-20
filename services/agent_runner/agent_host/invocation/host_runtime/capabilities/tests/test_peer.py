@@ -69,7 +69,7 @@ from .service_fixture import (
 async def test_local_status_prefers_attached_and_falls_back_to_running(tmp_path: Path) -> None:
     host = capability_host(tmp_path)
     assert (await host.service.read_peer_status(405, ExternalCaller(None))).status == "idling"
-    host.peer.running[ROOT] = 1
+    host.peer.turns.active_turns[ROOT] = "autonomous-turn"
     assert (await host.service.read_peer_status(405, ExternalCaller(None))).status == "running"
     host.peer.attached[ROOT] = "idle"
     row = await host.service.read_peer_status(str(ROOT), ExternalCaller(None))
@@ -589,7 +589,7 @@ async def test_external_interrupt_runs_the_local_message_and_cancel_paths(
     tmp_path: Path,
 ) -> None:
     host = capability_host(tmp_path / "message")
-    host.peer.running[ROOT] = 1
+    host.peer.turns.active_turns[ROOT] = "harness-started"
     host.peer.turns.stopped_inbox = 12
     result = await host.service.interrupt_agent(
         405, ExternalCaller(None), message="stop", operation_key="int-1"
@@ -602,14 +602,13 @@ async def test_external_interrupt_runs_the_local_message_and_cancel_paths(
     assert request.agent == ROOT
     assert request.principal == EXTERNAL_MCP_PRINCIPAL
     assert request.operation_key == OperationKey(f"ext-interrupt:{digest}")
-    assert (request.kind, request.content, selected) == ("chat", "stop", 1)
-    assert host.peer.turns.signaled == [ROOT]
+    assert (request.kind, request.content, selected) == ("chat", "stop", "harness-started")
 
     allocated = UUID("0190a000-0000-7000-8000-000000000900")
     generated = capability_host(
         tmp_path / "generated", peer=RecordedPeer(allocate_uuid=lambda: allocated)
     )
-    generated.peer.running[ROOT] = 1
+    generated.peer.turns.active_turns[ROOT] = "local-turn"
     _ = await generated.service.interrupt_agent(
         405, ExternalCaller(None), message="stop", operation_key=None
     )
@@ -629,17 +628,18 @@ async def test_external_interrupt_runs_the_local_message_and_cancel_paths(
     assert idle.peer.turns.interrupts == []
 
     running = capability_host(tmp_path / "running")
-    running.peer.running[ROOT] = 5
+    running.peer.turns.active_turns[ROOT] = "local-turn"
+    running.peer.turns.active_inboxes[ROOT] = 5
     canceled = await running.service.interrupt_agent(
         405, ExternalCaller(None), message=None, operation_key=None
     )
     assert canceled == InterruptAgentResult(
         uuid=str(ROOT), alias=405, label=None, interrupted=True, inbox_id=5
     )
-    assert running.peer.turns.canceled == [(ROOT, 5)]
+    assert running.peer.turns.canceled == [(ROOT, "local-turn")]
 
 
-async def test_external_interrupt_calls_a_remote_peer_with_the_default_reason(
+async def test_external_interrupt_calls_a_remote_peer_without_fabricating_a_reason(
     tmp_path: Path,
 ) -> None:
     calls = RecordedCalls(interrupted=True)
@@ -650,25 +650,11 @@ async def test_external_interrupt_calls_a_remote_peer_with_the_default_reason(
     assert result == InterruptAgentResult(
         uuid=str(GRANDCHILD), alias=407, label=None, interrupted=True, inbox_id=None
     )
-    assert calls.requests == [
-        (
-            None,
-            GRANDCHILD,
-            InterruptAgent(
-                target=407,
-                message="Interrupted by external MCP agent",
-                operation_key=None,
-            ),
-        )
-    ]
+    assert calls.interrupt_requests == [(None, GRANDCHILD, None, None)]
     _ = await host.service.interrupt_agent(
         407, ExternalCaller(None), message="  stop now  ", operation_key="remote-int"
     )
-    assert calls.requests[-1] == (
-        None,
-        GRANDCHILD,
-        InterruptAgent(target=407, message="stop now", operation_key="remote-int"),
-    )
+    assert calls.interrupt_requests[-1] == (None, GRANDCHILD, "stop now", "remote-int")
     with pytest.raises(LookupError, match="Unknown agent: 999"):
         _ = await host.service.interrupt_agent(
             999, ExternalCaller(None), message=None, operation_key=None

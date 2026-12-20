@@ -1,4 +1,0 @@
-exports = ["host_provider_writer.py"]
-
-[purity]
-"__init__.py" = "strict"

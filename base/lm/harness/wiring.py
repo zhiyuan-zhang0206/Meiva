@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime, tzinfo
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -32,6 +32,7 @@ def open_antigravity_session(
     binding: SessionBinding,
     clock: SessionClock,
     mcp_scopes: tuple[StdioMcpToolScope, ...] = (),
+    on_process: Callable[[int], Awaitable[None]] | None = None,
 ) -> AgySession:
     owner_uid = os.getuid()
     return AgySession(
@@ -39,6 +40,7 @@ def open_antigravity_session(
         environ=environ,
         binding=binding,
         clock=clock,
+        on_process=on_process,
         transport_factory=lambda: AgyTransport.create(
             config,
             environ=environ,

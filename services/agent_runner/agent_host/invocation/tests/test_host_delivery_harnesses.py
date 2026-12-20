@@ -25,11 +25,16 @@ from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.codex.tests.fake_app_server import CODEX_PID, FakeAppServer
 from base.lm.harness.codex.tests.support import ScriptedProbe, turn_text
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
-from services.agent_runner.agent_host.invocation.host_turn_types import ProjectedTurnStatus
-from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
-from services.agent_runner.agent_host.invocation.settlement.delivery_projection import RecordProfile
+from services.agent_runner.agent_host.invocation.host_runtime.tests.host_fixture import (
+    external_driver,
+)
+from services.agent_runner.agent_host.invocation.projected_turn import ProjectedTurnStatus
+from services.agent_runner.agent_host.invocation.provider.session_config import HostHarnessConfig
 from services.agent_runner.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
     read_delivery_batches,
@@ -109,17 +114,6 @@ async def _wait_turn(
     raise AssertionError(f"inbox #{inbox_id} was not projected")
 
 
-def _profiles(config: HostHarnessConfig) -> Callable[[UUID, str], RecordProfile | None]:
-    def profile(_agent: UUID, harness: str) -> RecordProfile | None:
-        return RecordProfile(
-            harness,  # pyright: ignore[reportArgumentType]
-            provider_home=config.record_provider_home(harness),
-            workspace=config.workspace,
-        )
-
-    return profile
-
-
 def _row(kind: str, **payload: object) -> dict[str, object]:
     return {"type": kind, "timestamp": _STAMP, "payload": payload}
 
@@ -191,7 +185,7 @@ class _RolloutAppServer(FakeAppServer):
             return result
         return await super().request(method, params, timeout=timeout)
 
-    def complete_turn(self, turn_id: str, answer: str) -> None:
+    def record_completed(self, turn_id: str, answer: str) -> None:
         key, _prompt = self.inputs[turn_id]
         self._append(
             _row(
@@ -258,6 +252,11 @@ class _RolloutAppServer(FakeAppServer):
                 last_agent_message=f"MEIVA_DISPLAY_TO_USER\n{answer}",
             ),
         )
+
+    def complete_turn(self, turn_id: str, answer: str, *, flush: bool = True) -> None:
+        if flush:
+            self.record_completed(turn_id, answer)
+        key, _prompt = self.inputs[turn_id]
         self.emit(
             "item/completed",
             {
@@ -283,7 +282,7 @@ class _RolloutAppServer(FakeAppServer):
 
 def _codex_delivery(
     root: Path, writes: HostLocalWrites, clock: Clock, server: _RolloutAppServer
-) -> tuple[HostHarnessAdapter, DeliveryService]:
+) -> tuple[ProjectionReader, DeliveryService]:
     workspace, provider = root / "work", root / ".codex"
     workspace.mkdir()
     provider.mkdir()
@@ -309,14 +308,15 @@ def _codex_delivery(
         )
 
     adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock, open_codex=open_codex)
+    driver = external_driver(writes, clock, adapter, config)
     delivery = DeliveryService(
         writes,
         clock,
-        adapter,
-        profiles=_profiles(config),
+        driver,
+        mint_selection=lambda: UUID(int=123).hex,
         sender_lookup=lambda _agent: lambda _uuid: (None, None),
     )
-    return adapter, delivery
+    return driver.harness.projection, delivery
 
 
 async def test_codex_delivery_batches_pending_rows(tmp_path: Path) -> None:
@@ -326,35 +326,64 @@ async def test_codex_delivery_batches_pending_rows(tmp_path: Path) -> None:
     provider = root / ".codex"
     server = _RolloutAppServer(provider, _THREAD)
     clock = system_clock()
-    adapter, delivery = _codex_delivery(root, writes, clock, server)
+    reader, delivery = _codex_delivery(root, writes, clock, server)
     first = _accept(writes, "first codex input", InboxDelivery.QUEUE)
     second = _accept(writes, "second codex input", InboxDelivery.QUEUE)
     stop = asyncio.Event()
-    async with adapter.resident_scope():
-        worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
-        try:
-            turn_id, key, prompt = await server.wait_turn(1)
-            assert key == combined_input_key([first, second])
-            assert prompt.index("first codex input") < prompt.index("second codex input")
-            server.complete_turn(turn_id, "codex batched answer")
-            first_turn = await _wait_turn(writes, first)
-            second_turn = await _wait_turn(writes, second)
-            assert first_turn.turn_key == second_turn.turn_key
-            assert first_turn.status is ProjectedTurnStatus.COMPLETED
-            with read_transaction(
-                writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
-            ) as conn:
-                assert read_projected_turn_inputs(conn, first_turn.turn_key) == (
-                    first,
-                    second,
-                )
-            assert await delivery.read_reply(AGENT, second) == "codex batched answer"
-        finally:
-            stop.set()
-            wake.set()
-            delivery.cancel_for_shutdown()
-            worker.cancel()
-            _ = await asyncio.gather(worker, return_exceptions=True)
+    worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
+    try:
+        turn_id, key, prompt = await server.wait_turn(1)
+        assert key == combined_input_key([first, second])
+        assert prompt.index("first codex input") < prompt.index("second codex input")
+        server.complete_turn(turn_id, "codex batched answer")
+        first_turn = await _wait_turn(writes, first)
+        second_turn = await _wait_turn(writes, second)
+        assert first_turn.turn_key == second_turn.turn_key
+        assert first_turn.status is ProjectedTurnStatus.COMPLETED
+        with read_transaction(
+            writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
+        ) as conn:
+            assert read_projected_turn_inputs(conn, first_turn.turn_key) == (
+                first,
+                second,
+            )
+        assert (
+            await reader.read_latest_reply(AGENT, authorize=lambda _: None)
+            == "codex batched answer"
+        )
+    finally:
+        stop.set()
+        wake.set()
+        delivery.cancel_for_shutdown()
+        await asyncio.wait_for(worker, 5)
+
+
+async def test_codex_terminal_waits_for_durable_record(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    wake, stop = asyncio.Event(), asyncio.Event()
+    writes = _writes(root, wake)
+    server = _RolloutAppServer(root / ".codex", _THREAD)
+    reader, delivery = _codex_delivery(root, writes, system_clock(), server)
+    inbox_id = _accept(writes, "Delayed rollout", InboxDelivery.QUEUE)
+    worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
+    try:
+        native_turn, _key, _prompt = await server.wait_turn(1)
+        await _wait_for(lambda: delivery.running_turn_id(AGENT) is not None, "Turn did not open")
+        server.complete_turn(native_turn, "recorded after notification", flush=False)
+        await _wait_for(lambda: delivery.running_turn_id(AGENT) is None, "Turn did not close live")
+        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            assert read_projected_turn_for_inbox(conn, inbox_id) is None
+        server.record_completed(native_turn, "recorded after notification")
+        projected = await _wait_turn(writes, inbox_id)
+        assert projected.publication_id is not None
+        assert (
+            await reader.read_latest_reply(AGENT, authorize=lambda _: None)
+            == "recorded after notification"
+        )
+    finally:
+        stop.set()
+        wake.set()
+        await asyncio.wait_for(worker, 5)
 
 
 async def test_codex_rejected_flush_returns_the_steer_row_to_the_next_turn(
@@ -366,50 +395,48 @@ async def test_codex_rejected_flush_returns_the_steer_row_to_the_next_turn(
     provider = root / ".codex"
     server = _RolloutAppServer(provider, _THREAD)
     clock = system_clock()
-    adapter, delivery = _codex_delivery(root, writes, clock, server)
+    _reader, delivery = _codex_delivery(root, writes, clock, server)
     root_id = _accept(writes, "codex root input", InboxDelivery.STEER)
     stop = asyncio.Event()
-    async with adapter.resident_scope():
-        worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
-        try:
-            first_turn_id, first_key, _ = await server.wait_turn(1)
-            assert first_key == combined_input_key([root_id])
-            server.steer_error = JsonRpcError(-32600, "no active turn to steer")
-            steered = _accept(writes, "codex rejected steer", InboxDelivery.STEER)
-            wake.set()
-            await _wait_for(
-                lambda: "turn/steer" in server.methods(), "Codex did not attempt turn/steer"
-            )
-            await _wait_for(
-                lambda: delivery.running_inboxes(AGENT) == frozenset({root_id}),
-                "Codex rejected steer did not return to pending",
-            )
-            server.complete_turn(first_turn_id, "codex root answer")
-            second_turn_id, second_key, second_prompt = await server.wait_turn(2)
-            assert second_key == combined_input_key([steered])
-            assert "codex rejected steer" in second_prompt
-            assert first_turn_id != second_turn_id
-            server.complete_turn(second_turn_id, "codex steered answer")
-            root_turn = await _wait_turn(writes, root_id)
-            steered_turn = await _wait_turn(writes, steered)
-            assert root_turn.status is ProjectedTurnStatus.COMPLETED
-            assert steered_turn.status is ProjectedTurnStatus.COMPLETED
-            assert root_turn.turn_key != steered_turn.turn_key
-            with read_transaction(
-                writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
-            ) as conn:
-                assert read_projected_turn_inputs(conn, root_turn.turn_key) == (root_id,)
-                assert read_projected_turn_inputs(conn, steered_turn.turn_key) == (steered,)
-                assert set(read_delivery_batches(conn).values()) == {
-                    (root_id,),
-                    (steered,),
-                }
-        finally:
-            stop.set()
-            wake.set()
-            delivery.cancel_for_shutdown()
-            worker.cancel()
-            _ = await asyncio.gather(worker, return_exceptions=True)
+    worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
+    try:
+        first_turn_id, first_key, _ = await server.wait_turn(1)
+        assert first_key == combined_input_key([root_id])
+        server.steer_error = JsonRpcError(-32600, "no active turn to steer")
+        steered = _accept(writes, "codex rejected steer", InboxDelivery.STEER)
+        wake.set()
+        await _wait_for(
+            lambda: "turn/steer" in server.methods(), "Codex did not attempt turn/steer"
+        )
+        await _wait_for(
+            lambda: delivery.running_inboxes(AGENT) == frozenset({root_id}),
+            "Codex rejected steer did not return to pending",
+        )
+        server.complete_turn(first_turn_id, "codex root answer")
+        second_turn_id, second_key, second_prompt = await server.wait_turn(2)
+        assert second_key == combined_input_key([steered])
+        assert "codex rejected steer" in second_prompt
+        assert first_turn_id != second_turn_id
+        server.complete_turn(second_turn_id, "codex steered answer")
+        root_turn = await _wait_turn(writes, root_id)
+        steered_turn = await _wait_turn(writes, steered)
+        assert root_turn.status is ProjectedTurnStatus.COMPLETED
+        assert steered_turn.status is ProjectedTurnStatus.COMPLETED
+        assert root_turn.turn_key != steered_turn.turn_key
+        with read_transaction(
+            writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
+        ) as conn:
+            assert read_projected_turn_inputs(conn, root_turn.turn_key) == (root_id,)
+            assert read_projected_turn_inputs(conn, steered_turn.turn_key) == (steered,)
+            assert set(read_delivery_batches(conn).values()) == {
+                (root_id,),
+                (steered,),
+            }
+    finally:
+        stop.set()
+        wake.set()
+        delivery.cancel_for_shutdown()
+        await asyncio.wait_for(worker, 5)
 
 
 async def test_antigravity_delivery_batches_pending_rows(tmp_path: Path) -> None:
@@ -430,38 +457,37 @@ async def test_antigravity_delivery_batches_pending_rows(tmp_path: Path) -> None
     )
     clock = system_clock()
     adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
+    driver = external_driver(writes, clock, adapter, config)
     delivery = DeliveryService(
         writes,
         clock,
-        adapter,
-        profiles=_profiles(config),
+        driver,
+        mint_selection=lambda: UUID(int=123).hex,
         sender_lookup=lambda _agent: lambda _uuid: (None, None),
     )
     first = _accept(writes, "first agy input", InboxDelivery.QUEUE)
     second = _accept(writes, "second agy input", InboxDelivery.QUEUE)
     stop = asyncio.Event()
-    async with adapter.resident_scope():
-        worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
-        try:
-            first_turn = await _wait_turn(writes, first)
-            second_turn = await _wait_turn(writes, second)
-            assert first_turn.turn_key == second_turn.turn_key
-            assert first_turn.status is ProjectedTurnStatus.COMPLETED
-            with read_transaction(
-                writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
-            ) as conn:
-                assert read_projected_turn_inputs(conn, first_turn.turn_key) == (
-                    first,
-                    second,
-                )
-                assert list(read_delivery_batches(conn).values()) == [(first, second)]
-            reply = await delivery.read_reply(AGENT, second)
-            assert reply is not None
-            assert reply.index("first agy input") < reply.index("second agy input")
-            assert len((root / "launches").read_text(encoding="utf-8").splitlines()) == 1
-        finally:
-            stop.set()
-            wake.set()
-            delivery.cancel_for_shutdown()
-            worker.cancel()
-            _ = await asyncio.gather(worker, return_exceptions=True)
+    worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
+    try:
+        first_turn = await _wait_turn(writes, first)
+        second_turn = await _wait_turn(writes, second)
+        assert first_turn.turn_key == second_turn.turn_key
+        assert first_turn.status is ProjectedTurnStatus.COMPLETED
+        with read_transaction(
+            writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
+        ) as conn:
+            assert read_projected_turn_inputs(conn, first_turn.turn_key) == (
+                first,
+                second,
+            )
+            assert list(read_delivery_batches(conn).values()) == [(first, second)]
+        reply = await driver.harness.projection.read_latest_reply(AGENT, authorize=lambda _: None)
+        assert reply is not None
+        assert reply.index("first agy input") < reply.index("second agy input")
+        assert len((root / "launches").read_text(encoding="utf-8").splitlines()) == 1
+    finally:
+        stop.set()
+        wake.set()
+        delivery.cancel_for_shutdown()
+        await asyncio.wait_for(worker, 5)

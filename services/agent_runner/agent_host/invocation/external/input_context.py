@@ -21,7 +21,7 @@ from services.agent_runner.agent_host.invocation.host_local import (
     ExternalHarnessHandoff,
     HarnessTurn,
 )
-from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
+from services.agent_runner.agent_host.invocation.provider.session_config import HostHarnessConfig
 
 
 async def compose_external_context(

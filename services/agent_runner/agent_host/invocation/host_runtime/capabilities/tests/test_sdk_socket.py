@@ -266,7 +266,7 @@ def test_each_request_names_the_sdk_member_that_grants_it() -> None:
 
 async def test_the_socket_reads_peer_status_and_last_message(tmp_path: Path) -> None:
     async with _serving(tmp_path) as (path, host):
-        host.peer.running[ROOT] = 1
+        host.peer.turns.active_turns[ROOT] = "autonomous-turn"
         host.peer.turns.replies[CHILD] = "latest reply"
         client = HostSDKClient(path)
         status = await asyncio.to_thread(client.agent_status, 405)

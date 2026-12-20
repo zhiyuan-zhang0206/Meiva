@@ -1,6 +1,6 @@
 import json
-from asyncio import Event, create_task
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from pydantic import JsonValue, TypeAdapter
@@ -12,6 +12,7 @@ from base.agents.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
+from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.incarnation.prior_messages import install_prior_chat_schema
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.tests.ids import AGENT
@@ -21,21 +22,64 @@ from services.agent_runner.agent_host.invocation.external.host_projection_reads 
     ProjectionReader,
     read_timeline_entries,
 )
-from services.agent_runner.agent_host.invocation.host_turn import (
-    HostTurnExecutor,
-)
+from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 from services.agent_runner.agent_host.invocation.host_turn_projection import ProjectedTurnQuery
-from services.agent_runner.agent_host.invocation.host_turn_store import write_work_step
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
-    HostTurnResult,
+from services.agent_runner.agent_host.invocation.projected_turn import (
+    ProjectedTurnResult,
+    ProjectedTurnStatus,
+    TurnObservation,
 )
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
+from services.agent_runner.agent_host.invocation.settlement.delivery_projection import (
+    RecordProfile,
+    write_projection,
+)
 
 from ...config import ManagedBirthFacts
 from ...interactions.timeline_turn import render_timeline_entry, timeline_sender_lookup
 from ...routes import LocalRoutes
-from ..host_fixture import fixed_now, fixed_reply, fixture_host, submit_chat
+from ..host_fixture import fixed_now, fixture_host, submit_chat
+
+
+class _ReadOnlyDelivery:
+    def running_turn_id(self, agent: UUID) -> str | None:
+        return None
+
+    def queue_compact(self, agent: UUID, operation_key: str) -> None:
+        raise AssertionError("Reading a timeline cannot queue compaction")
+
+    def request_cancel(
+        self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
+    ) -> bool:
+        raise AssertionError("Reading a timeline cannot cancel a turn")
+
+    async def read_reply(
+        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
+    ) -> str | None:
+        return None
+
+
+def _record_work(writes: HostLocalWrites, inbox_id: int, items: tuple[TimelineItem, ...]) -> None:
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        fact = read_inbound_fact(conn, AGENT, inbox_id)
+        assert fact is not None
+        observation = TurnObservation(
+            ProjectedTurnResult(
+                harness="claude_code",
+                session_id="test-session",
+                provider_turn_id=f"turn-{inbox_id}",
+            ),
+            ProjectedTurnStatus.COMPLETED,
+            (fact.receipt.inbox_operation_id,),
+        )
+        _ = write_projection(
+            conn,
+            observation,
+            profile=RecordProfile("claude_code"),
+            now=fixed_now(),
+            work_steps=items,
+            has_reply=True,
+        )
 
 
 async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns(
@@ -44,20 +88,11 @@ async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns
     writes = fixture_host(tmp_path)
     work_payloads = ("small", "x" * (640 << 10), "\u754c" * 80_000, "x" * (64 << 10))
 
-    async def execute(turn: HostTurnInput) -> HostTurnResult:
-        inbox = turn.inbound.receipt.inbox_id
-        with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-            assert write_work_step(
-                conn,
-                inbox,
-                TimelineItem(item_id="work", kind="code_output", payload=work_payloads[inbox - 1]),
-            )
-        return fixed_reply(f"completed-{inbox}")
-
-    turns = HostTurnExecutor(writes, execute, fixed_now)
-    for inbox in range(1, len(work_payloads) + 1):
+    for inbox, payload in enumerate(work_payloads, 1):
         assert submit_chat(writes, f"input {inbox}") == inbox
-        assert await turns.run_next(AGENT) is not None
+        _record_work(
+            writes, inbox, (TimelineItem(item_id="work", kind="code_output", payload=payload),)
+        )
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         install_prior_chat_schema(conn)
         _ = conn.execute(
@@ -68,7 +103,7 @@ async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns
         )
     routes = LocalRoutes(
         writes,
-        turns,
+        _ReadOnlyDelivery(),
         {AGENT: Harness.CLAUDE_CODE},
         OriginPrincipal("user:fixture"),
         projection=ProjectionReader(writes, now=fixed_now),
@@ -119,31 +154,26 @@ async def test_scoped_timeline_reconnect_recovers_completed_progress_until_settl
 ) -> None:
     writes = fixture_host(tmp_path)
     inbox = submit_chat(writes, "Start")
-    recorded = Event()
-    finish = Event()
+    active: dict[str, TimelineItem] = {}
+    pending = {inbox}
 
     async def publish(step: TimelineItem) -> None:
-        with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-            assert write_work_step(conn, inbox, step)
+        active[step.item_id] = step
 
-    async def execute(_turn: HostTurnInput) -> HostTurnResult:
-        work = ProviderWorkSteps(publish, clock=fixed_now)
-        for block, text, proven in (
-            ("progress", "MEIVA_DISPLAY_TO_USER\nWorking on it.", True),
-            ("note", "MEIVA_HIDE_FROM_USER\nPrivate note", False),
-            ("unknown", "Unmarked", True),
-            ("malformed", "MEIVA_DISPLAY_TO_USERish", True),
-            ("unproven", "MEIVA_DISPLAY_TO_USER\nUnproven", False),
-        ):
-            await work.observe(
-                AssistantText("turn", text, block=block),
-                ("turn", 0),
-                admitted=True,
-                reply_proven=proven,
-            )
-        recorded.set()
-        _ = await finish.wait()
-        return fixed_reply("completed")
+    work = ProviderWorkSteps(publish, clock=fixed_now)
+    for block, text, proven in (
+        ("progress", "MEIVA_DISPLAY_TO_USER\nWorking on it.", True),
+        ("note", "MEIVA_HIDE_FROM_USER\nPrivate note", False),
+        ("unknown", "Unmarked", True),
+        ("malformed", "MEIVA_DISPLAY_TO_USERish", True),
+        ("unproven", "MEIVA_DISPLAY_TO_USER\nUnproven", False),
+    ):
+        await work.observe(
+            AssistantText("turn", text, block=block),
+            ("turn", 0),
+            admitted=True,
+            reply_proven=proven,
+        )
 
     class _Evidence:
         def read_reply(self, query: ProjectedTurnQuery) -> str | None:
@@ -162,12 +192,13 @@ async def test_scoped_timeline_reconnect_recovers_completed_progress_until_settl
     reader = ProjectionReader(
         writes,
         evidence=lambda _agent, _conn: _Evidence(),
+        running_inboxes=lambda _agent: frozenset(pending),
+        running_work=lambda _agent: {inbox: tuple(active.values())},
         now=fixed_now,
     )
-    turns = HostTurnExecutor(writes, execute, fixed_now)
     routes = LocalRoutes(
         writes,
-        turns,
+        _ReadOnlyDelivery(),
         {AGENT: Harness.CLAUDE_CODE},
         OriginPrincipal("user:fixture"),
         projection=reader,
@@ -182,20 +213,17 @@ async def test_scoped_timeline_reconnect_recovers_completed_progress_until_settl
         (entry,) = rows.validate_python(objects.validate_json(raw)["entries"])
         return entry
 
-    active = create_task(turns.run_next(AGENT))
-    _ = await recorded.wait()
-    try:
-        for _ in range(2):
-            current = await read_entry()
-            assert current["status"] == "running" and current["reply"] is None
-            assert [
-                (item["payload"], item["user_facing"])
-                for item in rows.validate_python(current["work_items"])
-            ] == [("Working on it.", True), ("Private note", False)]
-    finally:
-        finish.set()
-        _ = await active
+    for _ in range(2):
+        current = await read_entry()
+        assert current["status"] == "running" and current["reply"] is None
+        assert [
+            (item["payload"], item["user_facing"])
+            for item in rows.validate_python(current["work_items"])
+        ] == [("Working on it.", True), ("Private note", False)]
 
+    _record_work(writes, inbox, tuple(active.values()))
+    pending.clear()
+    active.clear()
     settled = await read_entry()
     assert settled["status"] == "completed" and settled["reply"] == "Working on it.\n\nDone."
     (note,) = rows.validate_python(settled["work_items"])
@@ -208,9 +236,6 @@ async def test_timeline_wire_resolves_queued_agent_sender(
 ) -> None:
     writes = fixture_host(tmp_path)
     sender = OriginPrincipal(f"agent:{AGENT}")
-
-    async def execute(_turn: HostTurnInput) -> HostTurnResult:
-        raise AssertionError("queued sender metadata should not execute the turn")
 
     _ = writes.accept(
         InboundRequest(AGENT, sender, OperationKey("agent-message:fixture"), "chat", "Hello")

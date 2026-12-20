@@ -66,6 +66,7 @@ export type QuestionAnswerReceiptWire = Schemas["QuestionAnswerReceipt"];
 export type SendReceiptWire = Schemas["SendReceipt"];
 export type AttachedSendReceiptWire = Schemas["AttachedSendReceipt"];
 export type CancelTurnReceiptWire = Schemas["CancelTurnReceipt"];
+export type CompactQueuedReceiptWire = Schemas["CompactQueuedReceipt"];
 export type ChatViewStateWire = Schemas["ChatViewState"];
 export type ChatViewReceiptWire = Schemas["ChatViewReceipt"];
 

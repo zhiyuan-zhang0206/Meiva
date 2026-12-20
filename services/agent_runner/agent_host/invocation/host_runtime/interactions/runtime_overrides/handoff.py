@@ -36,10 +36,6 @@ from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
     inbound_source,
 )
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
-    HostTurnStatus,
-)
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
     has_projection_schema,
 )
@@ -128,7 +124,7 @@ async def _recent_exchanges(reader: ProjectionReader, agent: UUID) -> tuple[Huma
         turn = row.turn
         if turn is None:
             continue
-        if row.live is not None and row.live.status is HostTurnStatus.RUNNING:
+        if row.live:
             continue
         human = row.fact.content if sender_class(inbound_source(row.fact)) == "user" else None
         reply = None
@@ -171,7 +167,7 @@ async def prepare_handoff(
     )
 
 
-def compose_handoff(request: HarnessTurn | HostTurnInput) -> tuple[HumanMessage, ...]:
+def compose_handoff(request: HarnessTurn) -> tuple[HumanMessage, ...]:
     fact = request.handoff
     if fact is None or fact.payload_json is None:
         return ()

@@ -7,60 +7,57 @@ work steps and usage) and writes the projected turn in the caller's transaction.
 
 from __future__ import annotations
 
-import json
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
-from typing import Literal
+from typing import TypedDict
 
-from base.agents.history.runtime_locators import RecordHarness
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.to_user.delivery.sqlite_store import PublicationMode
-from base.host.boundary.untyped import object_of, object_sequence
+from base.db.sqlite.write import read_transaction
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
 from base.log import logger
 from meiva.input_composer.reply_visibility import invalid_reply_text
+from services.agent_runner.agent_host.invocation.directory_activity import (
+    record_directory_activity,
+)
 from services.agent_runner.agent_host.invocation.host_local import (
-    COMPACT_PROVIDER_TURN_ID,
     public_reply,
     public_reply_blocks,
 )
-from services.agent_runner.agent_host.invocation.host_turn_store import (
-    record_directory_activity,
-)
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnResult,
+from services.agent_runner.agent_host.invocation.projected_turn import (
     ProjectedHarness,
     ProjectedTurn,
+    ProjectedTurnResult,
     ProjectedTurnStatus,
     TurnObservation,
 )
 from services.agent_runner.agent_host.invocation.provider.agy_record import (
-    agy_turn_for_identity,
     analyze_agy_record,
+    read_agy_turn_call_rows,
     read_agy_turn_reply_blocks,
     read_agy_turn_reply_with_work,
 )
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
-    claude_turn_for_identity,
     load_claude_context,
-    prove_host_turn,
+    read_claude_turn_call_rows,
     read_claude_turn_reply,
     read_claude_turn_reply_with_work,
 )
 from services.agent_runner.agent_host.invocation.provider.codex_record import (
     analyze_codex_record,
-    prove_codex_host_turn,
+    read_codex_turn_call_rows,
     read_codex_turn_reply,
     read_codex_turn_reply_with_work,
 )
 from services.agent_runner.agent_host.invocation.provider.usage_record import (
     HostUsageRow,
     extract_agy_planner_usage,
-    extract_provider_turn_usage,
+    extract_claude_call_usage,
+    extract_codex_call_usage,
 )
 from services.agent_runner.agent_host.invocation.settlement.delivery_store import (
     expand_members,
@@ -68,11 +65,14 @@ from services.agent_runner.agent_host.invocation.settlement.delivery_store impor
 )
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
     attach_projected_reply_publication,
+    read_inbox_operation_ids,
+    record_input_keys,
     write_projected_turn,
 )
 from services.agent_runner.agent_host.invocation.settlement.usage_rows import upsert_usage_rows
+from services.meiva_harness.record import CheckpointReference, read_harness_result
 
-type ReplyMode = Literal["naive", "prefix"]
+type ReplyMode = PublicationMode
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,66 +100,19 @@ def _default_prices() -> PriceBook:
     return PriceBook(load_archive(), {})
 
 
-def inbox_operations(conn: Connection) -> dict[str, int]:
-    rows = object_sequence(conn.execute("SELECT id, inbox_operation_id FROM host_inbox").fetchall())
-    result: dict[str, int] = {}
-    for row in rows:
-        match row:
-            case (int() as inbox_id, str() as operation):
-                result[operation] = inbox_id
-            case _:
-                raise ValueError("Malformed inbox operation row")
-    return result
+def resolve_members(conn: Connection, observation: TurnObservation) -> tuple[int, ...]:
+    return expand_members(observation, read_delivery_batches(conn), read_inbox_operation_ids(conn))
 
 
-def record_keys(conn: Connection, batches: Mapping[str, tuple[int, ...]]) -> tuple[str, ...]:
-    keys = list(batches)
-    keys.extend(inbox_operations(conn))
-    return tuple(dict.fromkeys(keys))
+class _UsageContext(TypedDict):
+    session_id: str
+    inbox_id: int
+    fallback_model: str | None
+    fallback_time: datetime
+    prices: PriceBook
 
 
-def resolve_members(conn: Connection, observation: TurnObservation) -> tuple[tuple[int, str], ...]:
-    batches = read_delivery_batches(conn)
-    operations = inbox_operations(conn)
-    ids = expand_members(observation, batches, operations)
-    if not ids:
-        return ()
-    rows = object_sequence(
-        conn.execute(
-            "SELECT id, inbox_operation_id FROM host_inbox "
-            "WHERE id IN (SELECT value FROM json_each(?))",
-            (json.dumps(list(ids)),),
-        ).fetchall()
-    )
-    by_id: dict[int, str] = {}
-    for row in rows:
-        match row:
-            case (int() as inbox_id, str() as operation):
-                by_id[inbox_id] = operation
-            case _:
-                raise ValueError("Malformed inbox operation row")
-    return tuple((inbox_id, by_id[inbox_id]) for inbox_id in ids if inbox_id in by_id)
-
-
-def _proof_result(
-    harness: RecordHarness | Literal["meiva"],
-    session_id: str,
-    provider_turn_id: str,
-    evidence_ref: str,
-    *,
-    has_reply: bool,
-) -> HostTurnResult:
-    return HostTurnResult(
-        harness=harness,
-        session_id=session_id,
-        provider_turn_id=provider_turn_id,
-        evidence_ref=evidence_ref,
-        reply_ref=evidence_ref if has_reply else None,
-        reply_mode="prefix",
-    )
-
-
-def _claude_plan(
+def _external_plan(
     profile: RecordProfile,
     observation: TurnObservation,
     keys: Sequence[str],
@@ -168,177 +121,78 @@ def _claude_plan(
     now: datetime,
     prices: PriceBook,
 ) -> TurnEvidencePlan:
-    if profile.provider_home is None or profile.workspace is None:
-        raise ValueError("Claude record source is unavailable")
-    home, workspace = profile.provider_home, profile.workspace
-    result = observation.result
-    context = load_claude_context(home, workspace, result.session_id, keys)
-    if context is None:
-        raise ValueError("Claude session record is missing")
-    turn = claude_turn_for_identity(context, result.provider_turn_id)
-    raw = read_claude_turn_reply(context, result.provider_turn_id)
-    reply = public_reply(raw, "prefix")
-    root = turn.inputs[0] if turn.inputs else observation.input_keys[0]
-    replayed = read_claude_turn_reply_with_work(
-        context, result.provider_turn_id, root, public_text=lambda t: public_reply(t, "prefix")
-    )
-    work = () if replayed is None else replayed[1]
-    usage: tuple[HostUsageRow, ...] = ()
-    try:
-        evidence = prove_host_turn(
-            home,
-            workspace,
-            result.session_id,
-            root,
-            input_keys=tuple(turn.inputs),
-        )
-        model = _proof_result(
-            "claude_code",
-            result.session_id,
-            result.provider_turn_id,
-            evidence.model_dump_json(),
-            has_reply=reply is not None,
-        )
-        usage = extract_provider_turn_usage(
-            home=home,
-            workspace=workspace,
-            result=model,  # pyright: ignore[reportArgumentType]
-            inbox_id=primary_inbox_id,
-            fallback_model=profile.fallback_model,
-            fallback_time=now,
-            prices=prices,
-        )
-    except (OSError, RuntimeError, TypeError, ValueError) as error:
-        logger.opt(exception=error).warning("Claude turn usage evidence unavailable")
-        usage = ()
-    return TurnEvidencePlan(
-        work,
-        reply is not None,
-        "prefix",
-        usage,
-        reply,
-        observation.result.provider_status is None and invalid_reply_text(raw),
-    )
-
-
-def _codex_plan(
-    profile: RecordProfile,
-    observation: TurnObservation,
-    keys: Sequence[str],
-    *,
-    primary_inbox_id: int,
-    now: datetime,
-    prices: PriceBook,
-) -> TurnEvidencePlan:
-    if profile.provider_home is None:
-        raise ValueError("Codex record source is unavailable")
     home = profile.provider_home
     result = observation.result
-    analysis = analyze_codex_record(home, result.session_id, keys)
-    if analysis is None:
-        raise ValueError("Codex rollout is missing")
-    turn = next(
-        (item for item in analysis.ledger.turns if item.turn == result.provider_turn_id), None
-    )
-    inputs = () if turn is None else tuple(turn.inputs)
-    raw = read_codex_turn_reply(analysis, result.provider_turn_id)
-    reply = public_reply(raw, "prefix")
-    root = inputs[0] if inputs else observation.input_keys[0]
-    replayed = read_codex_turn_reply_with_work(
-        analysis,
-        result.provider_turn_id,
-        root,
-        public_text=lambda t: public_reply(t, "prefix"),
-    )
-    work = () if replayed is None else replayed[1]
-    usage: tuple[HostUsageRow, ...] = ()
-    try:
-        evidence = prove_codex_host_turn(
-            home,
-            result.session_id,
+    if home is None:
+        raise ValueError(f"{profile.harness} record source is unavailable")
+    primary_key = observation.input_keys[0] if observation.input_keys else None
+    usage_args: _UsageContext = {
+        "session_id": result.session_id,
+        "inbox_id": primary_inbox_id,
+        "fallback_model": profile.fallback_model,
+        "fallback_time": now,
+        "prices": prices,
+    }
+
+    def project(text: str) -> str | None:
+        return public_reply(text, "prefix")
+
+    if profile.harness == "claude_code":
+        if profile.workspace is None:
+            raise ValueError("Claude workspace is missing")
+        context = load_claude_context(home, profile.workspace, result.session_id, keys)
+        if context is None:
+            raise ValueError("Claude session record is missing")
+        raw = (read_claude_turn_reply(context, result.provider_turn_id),)
+        replay = read_claude_turn_reply_with_work(
+            context, result.provider_turn_id, primary_key, public_text=project
+        )
+        usage = extract_claude_call_usage(
+            read_claude_turn_call_rows(context, result.provider_turn_id),
+            start=0,
+            **usage_args,
+        )
+    elif profile.harness == "codex":
+        analysis = analyze_codex_record(home, result.session_id, keys)
+        if analysis is None:
+            raise ValueError("Codex rollout is missing")
+        raw = (read_codex_turn_reply(analysis, result.provider_turn_id),)
+        replay = read_codex_turn_reply_with_work(
+            analysis, result.provider_turn_id, primary_key, public_text=project
+        )
+        usage = extract_codex_call_usage(
+            read_codex_turn_call_rows(analysis, result.provider_turn_id),
+            turn_id=result.provider_turn_id,
+            **usage_args,
+        )
+    elif profile.harness == "antigravity":
+        agy = analyze_agy_record(home, result.session_id, keys)
+        if agy is None:
+            raise ValueError("Antigravity record is missing")
+        raw = read_agy_turn_reply_blocks(agy, result.provider_turn_id)
+        replay = read_agy_turn_reply_with_work(
+            agy,
             result.provider_turn_id,
-            root,
-            input_keys=inputs,
+            primary_key,
+            project_reply=lambda blocks: public_reply_blocks(blocks, "prefix"),
         )
-        model = _proof_result(
-            "codex",
-            result.session_id,
-            result.provider_turn_id,
-            evidence.model_dump_json(),
-            has_reply=reply is not None,
+        usage = extract_agy_planner_usage(
+            read_agy_turn_call_rows(agy, result.provider_turn_id),
+            start=0,
+            **usage_args,
         )
-        usage = extract_provider_turn_usage(
-            home=home,
-            workspace=Path(),
-            result=model,  # pyright: ignore[reportArgumentType]
-            inbox_id=primary_inbox_id,
-            fallback_model=profile.fallback_model,
-            fallback_time=now,
-            prices=prices,
-        )
-    except (OSError, RuntimeError, TypeError, ValueError) as error:
-        logger.opt(exception=error).warning("Claude turn usage evidence unavailable")
-        usage = ()
+    else:
+        raise ValueError(f"Unsupported external projection profile {profile.harness!r}")
+    if replay is None:
+        raise ValueError("Projected turn no longer contains the observed input")
+    reply, work = replay
     return TurnEvidencePlan(
         work,
         reply is not None,
         "prefix",
         usage,
         reply,
-        observation.result.provider_status is None and invalid_reply_text(raw),
-    )
-
-
-def _agy_plan(
-    profile: RecordProfile,
-    observation: TurnObservation,
-    keys: Sequence[str],
-    *,
-    primary_inbox_id: int,
-    now: datetime,
-    prices: PriceBook,
-) -> TurnEvidencePlan:
-    if profile.provider_home is None:
-        raise ValueError("Antigravity record source is unavailable")
-    home = profile.provider_home
-    result = observation.result
-    analysis = analyze_agy_record(home, result.session_id, keys)
-    if analysis is None:
-        raise ValueError("Antigravity record is missing")
-    turn = agy_turn_for_identity(analysis, result.provider_turn_id)
-    blocks = read_agy_turn_reply_blocks(analysis, result.provider_turn_id)
-    reply = public_reply_blocks(blocks, "prefix")
-    root = turn.turn.inputs[0] if turn.turn.inputs else observation.input_keys[0]
-    replayed = read_agy_turn_reply_with_work(
-        analysis,
-        result.provider_turn_id,
-        root,
-        project_reply=lambda items: public_reply_blocks(items, "prefix"),
-    )
-    work = () if replayed is None else replayed[1]
-    from base.lm.harness.session.evidence.record import RecordRow
-
-    rows = tuple(
-        RecordRow(row.offset, row.end, row.row)
-        for row in analysis.rows
-        if row.offset in turn.planner_offsets
-    )
-    usage = extract_agy_planner_usage(
-        rows,
-        session_id=result.session_id,
-        start=turn.start,
-        inbox_id=primary_inbox_id,
-        fallback_model=profile.fallback_model,
-        fallback_time=now,
-        prices=prices,
-    )
-    return TurnEvidencePlan(
-        work,
-        reply is not None,
-        "prefix",
-        usage,
-        reply,
-        observation.result.provider_status is None and any(map(invalid_reply_text, blocks)),
+        observation.result.provider_status is None and any(map(invalid_reply_text, raw)),
     )
 
 
@@ -351,31 +205,12 @@ def plan_turn_evidence(
     now: datetime,
     prices: PriceBook | None = None,
 ) -> TurnEvidencePlan:
-    if observation.result.provider_turn_id == COMPACT_PROVIDER_TURN_ID:
-        return TurnEvidencePlan(
-            work_steps=(), has_reply=False, reply_mode="prefix", usage_rows=(), reply_text=None
-        )
-    if profile.harness == "meiva":
-        return TurnEvidencePlan(
-            work_steps=(), has_reply=False, reply_mode="naive", usage_rows=(), reply_text=None
-        )
-    batches = read_delivery_batches(conn)
-    keys = record_keys(conn, batches)
+    if observation.status is not ProjectedTurnStatus.COMPLETED:
+        return TurnEvidencePlan(work_steps=(), has_reply=False, reply_mode="prefix", usage_rows=())
+    keys = record_input_keys(conn)
     book = _default_prices() if prices is None else prices
-    if profile.harness not in ("claude_code", "codex", "antigravity"):
-        return TurnEvidencePlan(
-            work_steps=(), has_reply=False, reply_mode="prefix", usage_rows=(), reply_text=None
-        )
     try:
-        if profile.harness == "claude_code":
-            return _claude_plan(
-                profile, observation, keys, primary_inbox_id=primary_inbox_id, now=now, prices=book
-            )
-        if profile.harness == "codex":
-            return _codex_plan(
-                profile, observation, keys, primary_inbox_id=primary_inbox_id, now=now, prices=book
-            )
-        return _agy_plan(
+        return _external_plan(
             profile, observation, keys, primary_inbox_id=primary_inbox_id, now=now, prices=book
         )
     except (OSError, RuntimeError, TypeError, ValueError) as error:
@@ -407,65 +242,55 @@ def write_projection(
     reply_mode: ReplyMode | None = None,
     usage_rows: Sequence[HostUsageRow] = (),
 ) -> ProjectedTurn | None:
-    batches = read_delivery_batches(conn)
-    operations = inbox_operations(conn)
-    member_ids = expand_members(observation, batches, operations)
-    if not member_ids:
-        return None
-    primary = member_ids[0]
+    member_ids = resolve_members(conn, observation)
     turn = ProjectedTurn(
         observation.turn_key,
         observation.status,
         observation.result,
-        None,
-        observation.failure_reason,
-        observation.failure_detail,
-        observation.started_at,
-        observation.ended_at,
+        failure_reason=observation.failure_reason,
+        failure_detail=observation.failure_detail,
+        started_at=observation.started_at,
+        ended_at=observation.ended_at,
+        origin=observation.origin,
     )
     stored = write_projected_turn(conn, turn, inbox_ids=member_ids, work_steps=work_steps)
     mode: PublicationMode = reply_mode or ("prefix" if profile.harness != "meiva" else "naive")
-    if (
-        stored.status is ProjectedTurnStatus.COMPLETED
-        and has_reply
-        and stored.publication_id is None
-    ):
-        primary_row = object_of(
-            conn.execute(
-                "SELECT i.inbox_id, inbox.inbox_operation_id "
-                "FROM host_projected_turn_inputs AS i "
-                "JOIN host_inbox AS inbox ON inbox.id = i.inbox_id "
-                "WHERE i.turn_key = ? ORDER BY i.ordinal, i.inbox_id LIMIT 1",
-                (stored.turn_key,),
-            ).fetchone
-        )
-        match primary_row:
-            case (int() as _inbox_id, str() as primary_operation):
-                pass
-            case None:
-                raise ValueError("A projected reply has no primary inbox input")
-            case _:
-                raise ValueError("Malformed projected primary input row")
-        _ = attach_projected_reply_publication(
-            conn,
-            stored.turn_key,
-            inbox_operation_id=primary_operation,
-            mode=mode,
-            created_at=now,
-        )
+    if has_reply and stored.status is ProjectedTurnStatus.COMPLETED:
+        stored = attach_projected_reply_publication(conn, stored, mode=mode, created_at=now)
     if usage_rows:
-        _ = upsert_usage_rows(conn, [replace(row, turn_inbox_id=primary) for row in usage_rows])
+        _ = upsert_usage_rows(conn, usage_rows)
     record_directory_activity(conn, now)
     return stored
+
+
+def meiva_reply(
+    database: Path, result: ProjectedTurnResult, inbox_ids: Sequence[int]
+) -> str | None:
+    if not database.is_file() or result.checkpoint_id is None:
+        return None
+    for inbox_id in reversed(tuple(inbox_ids)):
+        reference = CheckpointReference(checkpoint_id=result.checkpoint_id, inbox_id=inbox_id)
+        try:
+            with read_transaction(database, timeout_s=5.0) as harness:
+                _, reply = read_harness_result(
+                    harness,
+                    session_id=result.session_id,
+                    provider_turn_id=result.provider_turn_id,
+                    evidence_ref=reference.model_dump_json(),
+                )
+        except (OSError, RuntimeError, ValueError) as error:
+            logger.warning("Meiva checkpoint reply unavailable: {}", type(error).__name__)
+        else:
+            return reply
+    return None
 
 
 __all__ = [
     "RecordProfile",
     "TurnEvidencePlan",
     "expand_members",
-    "inbox_operations",
+    "meiva_reply",
     "plan_turn_evidence",
-    "record_keys",
     "resolve_members",
     "write_projection",
 ]

@@ -35,7 +35,6 @@ import {
   readLiveTimeline,
   readLiveWorkspaceDocument,
   type LiveChatAgent,
-  type LiveInboxTurn,
 } from "./live-wire";
 
 import { checkChatViewReceipt } from "./view-wire";
@@ -329,15 +328,10 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       requireScope(session, row);
       return checkChatViewReceipt(reply, row);
     },
-    async stop(row: LiveChatAgent, turn: LiveInboxTurn) {
+    async stop(row: LiveChatAgent, turnId: string) {
       const current = requireGrant(row, "stop");
-      const inbox = turn.inbox_id_decimal;
-      if (turn.status !== "running" || turn.cancel_requested !== false ||
-          !Number.isSafeInteger(turn.inbox_id) || turn.inbox_id <= 0 || inbox !== String(turn.inbox_id)) {
-        throw new ApiError(409, "The live turn cannot be stopped.");
-      }
-      const reply = await request(resource(current, AGENT_CANCEL, new URLSearchParams(), { inbox_id: inbox }), undefined, {});
-      return readLiveCancellation(reply, current, inbox);
+      const reply = await request(resource(current, AGENT_CANCEL, new URLSearchParams(), { turn_id: turnId }), undefined, {});
+      return readLiveCancellation(reply, current, turnId);
     },
   };
 }

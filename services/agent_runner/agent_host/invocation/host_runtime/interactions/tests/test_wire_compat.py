@@ -20,13 +20,16 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.quote
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.timeline_turn import (
     input_origin,
 )
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
-    HostTurnResult,
+from services.agent_runner.agent_host.invocation.projected_turn import (
+    ProjectedTurn,
+    ProjectedTurnResult,
+    ProjectedTurnStatus,
+    result_turn_key,
 )
 from services.agent_runner.agent_host.invocation.settlement.projection_store import (
+    attach_projected_reply_publication,
     read_projected_turn_for_inbox,
+    write_projected_turn,
     write_projected_work_step,
 )
 
@@ -91,18 +94,17 @@ async def _seed_prior_and_live(tmp_path: Path) -> tuple[HostLocalWrites, Path, i
     )
     inbox_id = accepted.receipt.inbox_id
 
-    async def execute_turn(_request: HostTurnInput) -> HostTurnResult:
-        return HostTurnResult(
-            harness="claude_code",
-            session_id="sess-1",
-            provider_turn_id="turn-1",
-            evidence_ref="ev-1",
-            reply_ref="assistant live reply",
+    result = ProjectedTurnResult(
+        harness="claude_code", session_id="sess-1", provider_turn_id="turn-1"
+    )
+    turn_key = result_turn_key(result)
+    with writes.local_turn_transaction(AGENT, write=True, authorize=_authorize) as (conn, _):
+        turn = write_projected_turn(
+            conn,
+            ProjectedTurn(turn_key, ProjectedTurnStatus.COMPLETED, result),
+            inbox_ids=(inbox_id,),
         )
-
-    turns = HostTurnExecutor(writes, execute_turn, lambda: _NOW)
-    ran = await turns.run_next(AGENT)
-    assert ran is not None
+        _ = attach_projected_reply_publication(conn, turn, mode="naive", created_at=_NOW)
     return writes, workspace, inbox_id
 
 

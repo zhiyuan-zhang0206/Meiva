@@ -3,9 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from base.lm.harness.codex.frames import (
-    INVALID_PARAMS,
     INVALID_REQUEST,
-    METHOD_NOT_FOUND,
     RequestParams,
     as_object,
     as_text,
@@ -38,14 +36,8 @@ def observed_interrupt_target(
     return name
 
 
-# meiva:note
-# Which refusals of a `turn/steer` or `turn/start` are a verdict on the input rather than a fault of
-# the server: the protocol says the turn is not there to steer (`-32600`, "no active turn to
-# steer"), has no such method, or did not accept the params. Each comes back as the reason an
-# `InputRejected` carries, so the caller can put the input back in its queue. Any other code is the
-# server failing and stays an error: nothing says the input was not taken.
-# meiva:link base/lm/harness/codex/docs/codex.md
+# Codex's explicit no-active-turn refusal establishes that it did not take the steer.
 def rejection_reason(code: int, message: str) -> str | None:
-    if code in (INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS):
+    if code == INVALID_REQUEST and message == "no active turn to steer":
         return f"{code}: {message}"
     return None

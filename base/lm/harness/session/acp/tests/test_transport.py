@@ -5,7 +5,6 @@ import os
 import sys
 from pathlib import Path
 
-from base.clock.tests.fakes import system_clock
 from base.lm.harness.events import StreamEndReason
 from base.lm.harness.session.acp.frames import session_update
 from base.lm.harness.session.acp.transport import AcpTransport
@@ -18,10 +17,8 @@ async def test_load_response_separates_history_and_live_in_the_same_read(tmp_pat
         environ=dict([marker]),
         owner_uid=os.getuid(),
         process_marker=marker,
-        clock=system_clock(),
         settle_seconds=1,
         request_seconds=5,
-        harness="acp-test",
         executable_label="fixture",
     )
     stderr: list[str] = []

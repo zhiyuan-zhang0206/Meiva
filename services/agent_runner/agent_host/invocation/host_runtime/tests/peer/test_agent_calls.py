@@ -1,7 +1,6 @@
 import asyncio
 import json
 import os
-import sqlite3
 import sys
 from base64 import b64encode
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -17,13 +16,10 @@ import httpx
 import pytest
 from pydantic import TypeAdapter
 
-from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import (
     EXTERNAL_MCP_PRINCIPAL,
-    InboundRequest,
     OperationKey,
     OperationKeyConflictError,
-    OriginPrincipal,
 )
 from base.agents.inbox.sqlite_store import read_inbound_facts
 from base.agents.incarnation.host_sdk import (
@@ -37,8 +33,10 @@ from base.agents.incarnation.host_sdk import (
     ReadAgentStatus,
     SpawnAgent,
 )
+from base.agents.to_user.delivery.sqlite_store import append_inline_publication
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import AttachedRunStatus
+from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_host, record_hosts
@@ -60,8 +58,12 @@ from services.agent_runner.agent_host.invocation.agent_message_wire import Agent
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
 )
-from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import (
+    HostLocalNode,
+    HostLocalWrites,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    RecordedTurns,
     recorded_schedule_engine,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import ensure_host_db
@@ -79,6 +81,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_call_wi
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls import (
     NODE_CALLER,
     AgentPeerCalls,
+    TurnCancelPort,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.user_relay import (
     UserRelay,
@@ -93,11 +96,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk_socke
     host_sdk_socket_path,
     serve_host_sdk,
 )
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_projection import ProjectedTurnQuery
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
-    HostTurnResult,
+from services.agent_runner.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
+from services.agent_runner.agent_host.invocation.settlement.delivery_store import (
+    read_delivery_interrupt,
 )
 from services.agent_runner.external_mcp import EventHub
 
@@ -112,6 +113,7 @@ from ..birth_fixture import (
 from ..birth_fixture import (
     two_node_birth_cluster as _two_node_cluster,
 )
+from ..managed.session_fixture import FixtureSession, FixtureSessionDriver
 
 
 class _AirHostsTarget:
@@ -193,26 +195,10 @@ def _nonce_factory() -> Callable[[], str]:
     return lambda: f"operation-{next(sequence)}"
 
 
-def _submit(writes: HostLocalWrites, key: str) -> None:
-    _ = writes.accept(
-        InboundRequest(
-            OTHER_AGENT,
-            OriginPrincipal(f"agent:{AGENT}"),
-            OperationKey(key),
-            "chat",
-            key,
-        )
-    )
-
-
-async def _unexpected(_turn: HostTurnInput) -> HostTurnResult:
-    raise AssertionError("the source must not execute a target turn")
-
-
 @asynccontextmanager
 async def _wire(
     host: HostLocalWrites,
-    turns: HostTurnExecutor,
+    turns: TurnCancelPort,
     *,
     lose_ack: bool,
     read_attached_status: Callable[
@@ -222,25 +208,7 @@ async def _wire(
 ) -> AsyncGenerator[tuple[PeerMessageExchange, asyncio.Server]]:
     receiver = AgentMessageDelivery(host)
 
-    class _Evidence:
-        def read_reply(self, query: ProjectedTurnQuery) -> str | None:
-            turn = query.turn  # type: ignore[attr-defined]
-            return "verified " + turn.result.provider_turn_id
-
-        def read_work(
-            self, query: ProjectedTurnQuery
-        ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
-            del query
-            return None
-
-        def read_input_timestamp(self, query: ProjectedTurnQuery) -> str | None:
-            return None
-
-    projection = ProjectionReader(
-        host,
-        evidence=lambda _agent, _conn: _Evidence(),
-        now=_now,
-    )
+    projection = ProjectionReader(host, now=_now)
     service = AgentPeerCalls(
         host,
         turns,
@@ -285,134 +253,75 @@ def require_claim(_conn: Connection) -> None:
     return None
 
 
-async def _check_replay(
-    host: HostLocalWrites,
-    turns: HostTurnExecutor,
-    calls: AgentPeerCalls,
-    entered: asyncio.Queue[str],
-    finish: asyncio.Event,
-    request: InterruptAgent,
-) -> None:
-    next_turn = asyncio.create_task(turns.run_next(OTHER_AGENT))
-    assert await asyncio.wait_for(entered.get(), 3) == "next"
-    assert await calls.call(AGENT, OTHER_AGENT, request, require_claim) == AgentInterruptResult(
-        interrupted=True
-    )
-    with pytest.raises(OperationKeyConflictError):
-        _ = await calls.call(
-            AGENT,
-            OTHER_AGENT,
-            request.model_copy(update={"message": "other reason"}),
-            require_claim,
-        )
-    with pytest.raises(OperationKeyConflictError):
-        _ = await calls.call(AGENT, AGENT, request, require_claim)
-    finish.set()
-    completed = await asyncio.wait_for(next_turn, 3)
-    assert completed is not None and not completed.cancel_requested
-    idle = InterruptAgent(target=42, message="now idle", operation_key="different-operation")
-    assert await calls.call(AGENT, OTHER_AGENT, idle, require_claim) == AgentInterruptResult(
-        interrupted=False
-    )
-    assert await calls.call(AGENT, OTHER_AGENT, idle, require_claim) == AgentInterruptResult(
-        interrupted=False
-    )
-    with host.local_turn_transaction(OTHER_AGENT, write=False) as (conn, _state):
-        facts = read_inbound_facts(conn, OTHER_AGENT, after_id=0, limit=20)
-    assert [fact.content for fact in facts] == ["first", "next", "stop this work", "now idle"]
+def _assert_interrupt_receipt(host: HostLocalWrites, stopped_id: str, message: str) -> None:
+    with host.local_turn_transaction(OTHER_AGENT, write=False) as (conn, _):
+        facts = read_inbound_facts(conn, OTHER_AGENT, after_id=0, limit=10)
+        (reason,) = facts
+        assert reason.content == message
+        assert read_delivery_interrupt(conn, reason.receipt.inbox_id) == (True, stopped_id, None)
 
 
 @pytest.mark.parametrize("remote", [False, True])
-async def test_agent_peer_reads_and_interrupt_replay_leave_the_next_turn_running(
+async def test_agent_peer_interrupt_replay_leaves_a_new_harness_turn_running(
     tmp_path: Path, remote: bool
 ) -> None:
     target_host = "air" if remote else "mini"
     ingress = _node(tmp_path / "source", "mini", target_host)
     host = _node(tmp_path / "target", "air", target_host) if remote else ingress
-    entered: asyncio.Queue[str] = asyncio.Queue()
-    finish = asyncio.Event()
-
-    async def execute(turn: HostTurnInput) -> HostTurnResult:
-        text = turn.inbound.content
-        entered.put_nowait(text)
-        try:
-            _ = await finish.wait()
-        except asyncio.CancelledError:
-            assert text == "first"
-        return HostTurnResult(
-            harness="claude_code",
-            session_id="fixture-session",
-            provider_turn_id=text,
-            evidence_ref="sealed:" + text,
-            reply_ref="reply:" + text,
-        )
-
-    class _Evidence:
-        def read_reply(self, query: ProjectedTurnQuery) -> str | None:
-            turn = query.turn  # type: ignore[attr-defined]
-            return "verified " + turn.result.provider_turn_id
-
-        def read_work(
-            self, query: ProjectedTurnQuery
-        ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
-            del query
-            return None
-
-        def read_input_timestamp(self, query: ProjectedTurnQuery) -> str | None:
-            return None
-
-    turns = HostTurnExecutor(host, execute, _now)
-    ingress_projection = ProjectionReader(
-        ingress, evidence=lambda _agent, _conn: _Evidence(), now=_now
+    session = FixtureSession()
+    turns = DeliveryService(
+        host, system_clock(), FixtureSessionDriver(session), mint_selection=_nonce_factory()
     )
-    async with _wire(host, turns, lose_ack=remote) as (exchange, server):
-        calls = AgentPeerCalls(
-            ingress,
-            turns if not remote else HostTurnExecutor(ingress, _unexpected, _now),
-            _nonce_factory(),
-            AgentMessageDelivery(ingress, locator=_AirHostsTarget()),
-            exchange,
-            read_attached_status=_no_attached_status,
-            projection=ingress_projection,
-        )
-        status = ReadAgentStatus(target=42)
-        last = ReadAgentLastMessage(target=42)
-        request = InterruptAgent(
-            target=42, message="stop this work", operation_key="same-operation"
-        )
-        assert await calls.call(AGENT, OTHER_AGENT, status, require_claim) == AgentStatusRead(
-            status="idling"
-        )
-        assert await calls.call(AGENT, OTHER_AGENT, last, require_claim) == AgentLastMessageRead(
-            text=None
-        )
-        _submit(host, "first")
-        _submit(host, "next")
-        first = asyncio.create_task(turns.run_next(OTHER_AGENT))
-        assert await asyncio.wait_for(entered.get(), 3) == "first"
-        assert await calls.call(AGENT, OTHER_AGENT, status, require_claim) == AgentStatusRead(
-            status="running"
-        )
-        if remote:
-            with pytest.raises(ConnectionError, match="lost acknowledgement"):
-                _ = await calls.call(AGENT, OTHER_AGENT, request, require_claim)
-        else:
+    wake, stop = asyncio.Event(), asyncio.Event()
+    task = asyncio.create_task(turns.run_inbox(OTHER_AGENT, wake, stop))
+    try:
+        turns.queue_compact(OTHER_AGENT, "test-open-session")
+        assert await asyncio.wait_for(session.started.get(), 3) == "background-first"
+        stopped_id = turns.running_turn_id(OTHER_AGENT)
+        assert stopped_id is not None and turns.running_inbox(OTHER_AGENT) is None
+        async with _wire(host, turns, lose_ack=remote) as (exchange, _server):
+            calls = AgentPeerCalls(
+                ingress,
+                RecordedTurns() if remote else turns,
+                _nonce_factory(),
+                AgentMessageDelivery(ingress, locator=_AirHostsTarget()),
+                exchange,
+                read_attached_status=_no_attached_status,
+            )
+            status = ReadAgentStatus(target=42)
+            request = InterruptAgent(
+                target=42, message="stop background work", operation_key="same-operation"
+            )
+            assert await calls.call(AGENT, OTHER_AGENT, status, require_claim) == AgentStatusRead(
+                status="running"
+            )
+            if remote:
+                with pytest.raises(ConnectionError, match="lost acknowledgement"):
+                    _ = await calls.call(AGENT, OTHER_AGENT, request, require_claim)
+            else:
+                assert await calls.call(
+                    AGENT, OTHER_AGENT, request, require_claim
+                ) == AgentInterruptResult(interrupted=True)
+            assert await asyncio.wait_for(session.started.get(), 3) == "background-next"
+            next_id = turns.running_turn_id(OTHER_AGENT)
+            assert next_id is not None and next_id != stopped_id
             assert await calls.call(
                 AGENT, OTHER_AGENT, request, require_claim
             ) == AgentInterruptResult(interrupted=True)
-        completed = await asyncio.wait_for(first, 3)
-        assert completed is not None and completed.cancel_requested
-        assert await calls.call(AGENT, OTHER_AGENT, last, require_claim) == AgentLastMessageRead(
-            text="verified first"
-        )
-        await _check_replay(host, turns, calls, entered, finish, request)
-        if remote:
-            server.close()
-            await server.wait_closed()
-            with pytest.raises(ConnectionError):
-                _ = await calls.call(AGENT, OTHER_AGENT, status, require_claim)
-            with pytest.raises(ConnectionError):
-                _ = await calls.call(AGENT, OTHER_AGENT, last, require_claim)
+            with pytest.raises(OperationKeyConflictError):
+                _ = await calls.call(
+                    AGENT,
+                    OTHER_AGENT,
+                    request.model_copy(update={"message": "other reason"}),
+                    require_claim,
+                )
+            _assert_interrupt_receipt(host, stopped_id, request.message)
+            assert turns.running_turn_id(OTHER_AGENT) == next_id
+            assert session.interrupted == ["background-first"]
+    finally:
+        stop.set()
+        wake.set()
+        await asyncio.wait_for(task, 3)
 
 
 def test_resolve_target_machine_aliases_and_refusals() -> None:
@@ -464,14 +373,9 @@ async def test_cross_machine_spawn_creates_a_distinct_child_per_call(tmp_path: P
 _EXTERNAL_SPAWNER = UUID("0190a000-0000-7000-8000-000000000998")
 
 
-def _has_interrupt_intents(database: Path) -> bool:
-    with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as conn:
-        found = object_of(
-            conn.execute(
-                "SELECT 1 FROM sqlite_schema WHERE name = 'host_interrupt_intents'"
-            ).fetchone
-        )
-    return found is not None
+def _publish_reply(writes: HostLocalWrites, agent: UUID, text: str) -> None:
+    with writes.local_turn_transaction(agent, write=True) as (conn, _):
+        _ = append_inline_publication(conn, "fixture:reply", text, created_at=_now())
 
 
 async def test_a_node_call_reaches_a_remote_agent_without_borrowing_a_local_one(
@@ -495,7 +399,7 @@ async def test_a_node_call_reaches_a_remote_agent_without_borrowing_a_local_one(
         assert await mini.calls.call(NODE_CALLER, _CHILD_ONE, status) == AgentStatusRead(
             status="idling"
         )
-        assert await air.turns.run_next(_CHILD_ONE) is not None
+        _publish_reply(air.writes, _CHILD_ONE, "reply:External task")
         assert await mini.calls.call(
             NODE_CALLER, _CHILD_ONE, ReadAgentLastMessage(target=alias)
         ) == AgentLastMessageRead(text="reply:External task")
@@ -503,9 +407,11 @@ async def test_a_node_call_reaches_a_remote_agent_without_borrowing_a_local_one(
         assert await mini.calls.call(NODE_CALLER, _CHILD_ONE, interrupt) == AgentInterruptResult(
             interrupted=False
         )
-        node = mini.writes.node
-        assert _has_interrupt_intents(node.host_db)
-        assert not _has_interrupt_intents(node.agent_state_dir / str(AGENT) / "agent.db")
+        with air.writes.local_turn_transaction(_CHILD_ONE, write=False) as (conn, _):
+            facts = read_inbound_facts(conn, _CHILD_ONE, after_id=0, limit=10)
+            reason = facts[-1]
+            assert reason.content == "stop"
+            assert read_delivery_interrupt(conn, reason.receipt.inbox_id) == (True, None, None)
 
 
 async def test_cross_machine_spawn_bidirectional_messaging(tmp_path: Path) -> None:
@@ -524,7 +430,7 @@ async def test_cross_machine_spawn_bidirectional_messaging(tmp_path: Path) -> No
         assert await mini.calls.call(
             AGENT, _CHILD_ONE, ReadAgentStatus(target=alias), require_claim
         ) == AgentStatusRead(status="idling")
-        assert await air.turns.run_next(_CHILD_ONE) is not None
+        _publish_reply(air.writes, _CHILD_ONE, "reply:Initial task")
         assert await mini.calls.call(
             AGENT, _CHILD_ONE, ReadAgentLastMessage(target=alias), require_claim
         ) == AgentLastMessageRead(text="reply:Initial task")
@@ -546,20 +452,7 @@ async def test_cross_machine_spawn_bidirectional_messaging(tmp_path: Path) -> No
 async def test_cross_machine_user_relay_rolls_up_remote_hidden_worker(
     tmp_path: Path,
 ) -> None:
-    running, finish = asyncio.Event(), asyncio.Event()
-
-    async def blocking_execute(turn: HostTurnInput) -> HostTurnResult:
-        running.set()
-        _ = await finish.wait()
-        return HostTurnResult(
-            harness=Harness.CLAUDE_CODE.value,
-            session_id="fixture-session",
-            provider_turn_id=turn.inbound.content,
-            evidence_ref="sealed:" + turn.inbound.content,
-            reply_ref="reply:" + turn.inbound.content,
-        )
-
-    async with _two_node_cluster(tmp_path, air_execute=blocking_execute) as (mini, air):
+    async with _two_node_cluster(tmp_path) as (mini, air):
         alias = await mini.calls.spawn_remote(
             AGENT,
             _PARENT_ALIAS,
@@ -598,22 +491,16 @@ async def test_cross_machine_user_relay_rolls_up_remote_hidden_worker(
             return rows[0]
 
         assert (await parent_row()).get("active_workers_count", 0) == 0
-        async with asyncio.TaskGroup() as tasks:
-            _ = tasks.create_task(air.turns.run_next(_CHILD_ONE))
-            try:
-                _ = await asyncio.wait_for(running.wait(), timeout=3)
-                active_row = await parent_row()
-                assert active_row["active_workers_count"] == 1
-                subagents = TypeAdapter(list[dict[str, object]]).validate_python(
-                    active_row["subagents"]
-                )
-                assert len(subagents) == 1
-                assert subagents[0]["agent"] == str(_CHILD_ONE)
-                assert subagents[0]["alias"] == str(alias)
-                assert subagents[0]["node"] == "air"
-                assert subagents[0]["status"] == "running"
-            finally:
-                finish.set()
+        air.turns.active_turns[_CHILD_ONE] = "active-child"
+        active_row = await parent_row()
+        assert active_row["active_workers_count"] == 1
+        subagents = TypeAdapter(list[dict[str, object]]).validate_python(active_row["subagents"])
+        assert len(subagents) == 1
+        assert subagents[0]["agent"] == str(_CHILD_ONE)
+        assert subagents[0]["alias"] == str(alias)
+        assert subagents[0]["node"] == "air"
+        assert subagents[0]["status"] == "running"
+        air.turns.active_turns.clear()
         assert (await parent_row()).get("active_workers_count", 0) == 0
 
 
@@ -633,34 +520,8 @@ async def test_host_sdk_enforces_local_and_target_permits_and_unknown_machine(
         sdk_server.register_managed_births(mini.birth)
         sdk_server.register_external_bridge(_sdk_bridge(mini, aliases))
         sdk = await stack.enter_async_context(serve_host_sdk(sdk_server, euid=os.geteuid()))
-        _ = mini.writes.accept(
-            InboundRequest(
-                AGENT,
-                OriginPrincipal(f"agent:{AGENT}"),
-                OperationKey("turn-1"),
-                "chat",
-                "go",
-            )
-        )
-        entered, release = asyncio.Event(), asyncio.Event()
         client = HostSDKClient(sdk.path)
-
-        async def run_parent_turn(turn: HostTurnInput) -> HostTurnResult:
-            with sdk.register_harness_process(AGENT, mini.home, os.getpid(), disabled=()):
-                entered.set()
-                _ = await release.wait()
-            return HostTurnResult(
-                harness="claude_code",
-                session_id="s1",
-                provider_turn_id="p1",
-                evidence_ref="e1",
-                reply_ref="r1",
-            )
-
-        parent_turns = HostTurnExecutor(mini.writes, run_parent_turn, lambda: mini.now_box[0])
-        turn_task = asyncio.create_task(parent_turns.run_next(AGENT))
-        _ = await asyncio.wait_for(entered.wait(), timeout=3)
-        try:
+        with sdk.register_harness_process(AGENT, mini.home, os.getpid(), disabled=()):
             with pytest.raises(HostSDKError, match="invalid_request"):
                 _ = await asyncio.to_thread(
                     client.spawn, SpawnAgent(model="child-model", machine="no-such-machine")
@@ -676,9 +537,6 @@ async def test_host_sdk_enforces_local_and_target_permits_and_unknown_machine(
                 ),
             )
             assert alias > 1000 and _CHILD_ONE in air.active
-        finally:
-            release.set()
-            _ = await asyncio.wait_for(turn_task, timeout=3)
 
 
 def _raw(packet: AgentMessagePacket) -> bytes:
@@ -718,7 +576,7 @@ async def test_agent_call_names_its_home(
     host = _node(tmp_path / "air", "air", "air")
     service = AgentPeerCalls(
         host,
-        HostTurnExecutor(host, _unexpected, _now),
+        RecordedTurns(),
         _nonce_factory(),
         AgentMessageDelivery(host),
         projection=ProjectionReader(host, now=_now),
@@ -744,7 +602,7 @@ async def test_agent_call_names_its_home(
 async def test_a_not_home_answer_refreshes_the_directory_once(tmp_path: Path) -> None:
     ingress = _node(tmp_path / "mini", "mini", "air")
     host = _node(tmp_path / "air", "air", "air")
-    turns = HostTurnExecutor(host, _unexpected, _now)
+    turns = RecordedTurns()
     locator = _MovingLocator()
     addressed: list[str] = []
     async with _wire(host, turns, lose_ack=False) as (forward, _server):
@@ -757,7 +615,7 @@ async def test_a_not_home_answer_refreshes_the_directory_once(tmp_path: Path) ->
 
         calls = AgentPeerCalls(
             ingress,
-            HostTurnExecutor(ingress, _unexpected, _now),
+            RecordedTurns(),
             _nonce_factory(),
             AgentMessageDelivery(ingress, locator=locator),
             exchange,

@@ -25,10 +25,8 @@ from services.agent_runner.agent_host.invocation.host_local import (
     RosterCache,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.__main__ import build_arg_parser
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
-    HostTurnResult,
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    RecordedTurns,
 )
 
 from ..capabilities.user.capability import UserLabels
@@ -37,7 +35,7 @@ from ..interactions.timeline_turn import timeline_sender_lookup
 from ..interactions.user_routing.agent_ref import with_agent_refs
 from ..peer.agent_label import ShownLabels, birth_displays
 from ..routes import LocalRoutes
-from .host_fixture import fixed_now, fixed_reply, fixture_host, submit_chat
+from .host_fixture import fixed_now, fixture_host, submit_chat
 
 _ROSTER_SIZE = 1000
 _OBJECT = TypeAdapter(dict[str, JsonValue])
@@ -235,18 +233,14 @@ def test_meiva_harness_children_carry_the_system_timezone_not_a_fixed_utc() -> N
     assert child_timezone_name(timezone(timedelta(hours=8))) == "UTC"
 
 
-def _hidden_codex_routes(tmp_path: Path) -> tuple[LocalRoutes, HostTurnExecutor]:
+def _hidden_codex_routes(tmp_path: Path) -> LocalRoutes:
     writes = fixture_host(tmp_path)
 
-    async def execute(_turn: HostTurnInput) -> HostTurnResult:
-        return fixed_reply("done")
-
-    turns = HostTurnExecutor(writes, execute, fixed_now)
     # Production births allocate the number in the host's number store, which `lookup_number` reads.
     worker = ManagedBirthFacts(alias=9759, display_to_user=False)
-    routes = LocalRoutes(
+    return LocalRoutes(
         writes,
-        turns,
+        RecordedTurns(),
         {AGENT: Harness.CODEX},
         OriginPrincipal("user:fixture"),
         managed_births={AGENT: worker},
@@ -254,11 +248,10 @@ def _hidden_codex_routes(tmp_path: Path) -> tuple[LocalRoutes, HostTurnExecutor]
         lookup_number={9759: AGENT}.get,
         projection=ProjectionReader(writes, now=fixed_now),
     )
-    return routes, turns
 
 
 async def test_roster_lists_a_hidden_codex_worker_with_its_number(tmp_path: Path) -> None:
-    routes, _ = _hidden_codex_routes(tmp_path)
+    routes = _hidden_codex_routes(tmp_path)
     status, body = (await routes.build(None)["POST", "/host-local/roster"](b"{}"))[:2]
     assert status == 200
     (row,) = _ROWS.validate_json(body)["agents"]
@@ -275,7 +268,7 @@ async def test_roster_lists_a_hidden_codex_worker_with_its_number(tmp_path: Path
 async def test_local_roster_logs_and_skips_a_row_with_an_invalid_alias(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    routes, _ = _hidden_codex_routes(tmp_path)
+    routes = _hidden_codex_routes(tmp_path)
     home = tmp_path / "roster"
     home.mkdir()
     agents = [_agent(index) for index in range(3)]
@@ -314,7 +307,7 @@ def _directory_import(tmp_path: Path, *, display_to_user: bool) -> AgentConfig:
 async def test_roster_shows_the_visibility_a_directory_import_was_born_with(
     tmp_path: Path, display_to_user: bool
 ) -> None:
-    routes, _ = _hidden_codex_routes(tmp_path)
+    routes = _hidden_codex_routes(tmp_path)
     entry = _directory_import(tmp_path, display_to_user=display_to_user)
     assert entry.birth_display_to_user() is display_to_user
     routes = replace(routes, managed_births={}, birth_displays=birth_displays([entry], {}))
@@ -325,9 +318,8 @@ async def test_roster_shows_the_visibility_a_directory_import_was_born_with(
 
 
 async def test_a_hidden_codex_worker_number_reads_its_timeline(tmp_path: Path) -> None:
-    routes, turns = _hidden_codex_routes(tmp_path)
+    routes = _hidden_codex_routes(tmp_path)
     assert submit_chat(routes.writes, "hello worker") == 1
-    assert await turns.run_next(AGENT) is not None
     route_map = with_agent_refs(routes.build(None), routes.agent_by_alias)
     timeline = route_map["POST", "/host-local/timeline"]
     by_number = await timeline(b'{"agent": 9759}')
@@ -338,7 +330,7 @@ async def test_a_hidden_codex_worker_number_reads_its_timeline(tmp_path: Path) -
 
 
 async def test_user_label_overrides_the_birth_label_in_the_roster(tmp_path: Path) -> None:
-    routes, _ = _hidden_codex_routes(tmp_path)
+    routes = _hidden_codex_routes(tmp_path)
     published: list[UUID] = []
     routes = replace(routes, labels=UserLabels({AGENT: "Born"}.get, published.append))
     route_map = with_agent_refs(routes.build(None), routes.agent_by_alias)

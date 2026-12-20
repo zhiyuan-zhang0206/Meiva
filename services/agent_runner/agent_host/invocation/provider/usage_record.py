@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Literal
 
 from base.agents.model.harness_models import resolve_harness_catalog_model
@@ -12,11 +11,6 @@ from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.session.evidence.record import RecordRow
 from base.lm.pricing import CacheTokens, PriceBook, quote
 from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
-from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnResult
-
-from .agy_record import AGY_BACKGROUND_TURN, AgyHostRecord, read_agy_sealed_planners
-from .claude_record import ClaudeHostRecord, read_claude_sealed_rows
-from .codex_record import CodexHostRecord, read_codex_sealed_rows
 
 type BillingMode = Literal["subscription", "api"]
 
@@ -38,57 +32,6 @@ class HostUsageRow:
     cache_write_30m: int
     cost_usd: float | None
     priced: bool
-
-
-def extract_provider_turn_usage(
-    *,
-    home: Path,
-    workspace: Path,
-    result: HostTurnResult,
-    inbox_id: int,
-    fallback_model: str | None,
-    fallback_time: datetime,
-    prices: PriceBook,
-) -> tuple[HostUsageRow, ...]:
-    if result.harness == "claude_code":
-        evidence = ClaudeHostRecord.model_validate_json(result.evidence_ref)
-        rows = read_claude_sealed_rows(home, workspace, evidence)
-        return _extract_claude_rows(
-            rows,
-            session_id=evidence.session_id,
-            start=evidence.start,
-            inbox_id=inbox_id,
-            fallback_model=fallback_model,
-            fallback_time=fallback_time,
-            prices=prices,
-        )
-    if result.harness == "codex":
-        evidence = CodexHostRecord.model_validate_json(result.evidence_ref)
-        rows = read_codex_sealed_rows(home, evidence)
-        return _extract_codex_rows(
-            rows,
-            session_id=evidence.session_id,
-            turn_id=evidence.turn_id,
-            inbox_id=inbox_id,
-            fallback_model=fallback_model,
-            fallback_time=fallback_time,
-            prices=prices,
-        )
-    if result.harness == "antigravity" and result.provider_turn_id.startswith(AGY_BACKGROUND_TURN):
-        return ()  # the proof of Antigravity's own turn names no planner rows to price
-    if result.harness == "antigravity":
-        evidence = AgyHostRecord.model_validate_json(result.evidence_ref)
-        planners = read_agy_sealed_planners(home, evidence)
-        return _extract_agy_planners(
-            planners,
-            session_id=evidence.session_id,
-            start=evidence.start,
-            inbox_id=inbox_id,
-            fallback_model=fallback_model,
-            fallback_time=fallback_time,
-            prices=prices,
-        )
-    return ()
 
 
 def price_usage_row(
@@ -177,7 +120,7 @@ def _collect_claude_messages(
     return by_message
 
 
-def _extract_claude_rows(
+def extract_claude_call_usage(
     rows: tuple[RecordRow, ...],
     *,
     session_id: str,
@@ -243,7 +186,7 @@ def _claude_cache_writes(
     return cache_write_tokens({"cache_creation": cache_creation_total}, default_ttl=ttl)
 
 
-def _extract_codex_rows(
+def extract_codex_call_usage(
     rows: tuple[RecordRow, ...],
     *,
     session_id: str,

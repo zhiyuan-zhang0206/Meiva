@@ -251,3 +251,31 @@ async def test_several_text_blocks_without_images_stay_separate_items(tmp_path: 
         assert [e.key for e in await seen(harness, InputInContext)] == ["rec-cid-2"]
     finally:
         await harness.stop()
+
+
+async def test_steer_addresses_a_provider_owned_turn_and_reports_native_refusal_once(
+    tmp_path: Path,
+) -> None:
+    harness = await start(tmp_path)
+    try:
+        harness.server.emit(
+            "turn/started",
+            {
+                "threadId": harness.server.thread_id,
+                "turn": {"id": "native-turn", "status": "inProgress", "items": []},
+            },
+        )
+        opened = await harness.wait_for(lambda event: isinstance(event, TurnStarted))
+        assert isinstance(opened, TurnStarted) and opened.origin is TurnOrigin.HARNESS
+        native = HarnessInput.of("native-steer", "also do this")
+        assert await harness.session.steer(native, opened.turn_id, opened.generation)
+        sent = harness.server.params_for("turn/steer")
+        assert sent[-1]["expectedTurnId"] == "native-turn"
+        assert sent[-1]["clientUserMessageId"] == "native-steer"
+
+        harness.server.steer_error = JsonRpcError(INVALID_REQUEST, "no active turn to steer")
+        refused = HarnessInput.of("refused-steer", "send after it ends")
+        assert await harness.session.steer(refused, opened.turn_id, opened.generation)
+        assert [event.key for event in await seen(harness, InputRejected)] == ["refused-steer"]
+    finally:
+        await harness.stop()

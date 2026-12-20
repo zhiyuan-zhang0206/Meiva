@@ -50,6 +50,7 @@ __all__ = [
     "apply_fd_limit",
     "child_environment",
     "host_death_watch",
+    "observe_process_tree",
     "run_bounded",
     "signal_target",
     "spawn",
@@ -259,7 +260,8 @@ def signal_target(
     return delivered
 
 
-def _capture_tree_members(pid: int) -> tuple[OwnedProcess, ...]:
+def observe_process_tree(pid: int) -> tuple[OwnedProcess, ...]:
+    """Record process births before a protocol owner requests graceful close."""
     try:
         root = OwnedProcess.capture(psutil.Process(pid))
     except psutil.Error:
@@ -279,9 +281,9 @@ def _capture_root(pid: int) -> tuple[OwnedProcess, ...]:
 
 def _initial_members(target: StopTarget, pid: int) -> tuple[OwnedProcess, ...]:
     if target is StopTarget.OBSERVED_TREE:
-        return _capture_tree_members(pid)
+        return observe_process_tree(pid)
     if target is StopTarget.GROUP:
-        return _capture_tree_members(pid)
+        return observe_process_tree(pid)
     return _capture_root(pid)
 
 
@@ -373,6 +375,28 @@ def _process_target(
     return target, process
 
 
+def _request_stop(
+    plan: StopPlan,
+    process: SyncProcess | None,
+    *,
+    alive: Callable[[], bool],
+    timers: Timers,
+    request: Callable[[], None] | None,
+    request_pending: Callable[[], bool] | None,
+) -> None:
+    if request is not None:
+        request()
+    elif (
+        plan.request is StopRequest.STDIN_EOF and process is not None and process.stdin is not None
+    ):
+        with contextlib.suppress(OSError, ValueError):
+            process.stdin.close()
+    else:
+        raise ValueError(f"{plan.request.value} stop requires the owning adapter's request hook")
+    waiting = alive if request_pending is None else lambda: alive() and request_pending()
+    _ = wait_until_exited(waiting, plan.request_grace_s, timers)
+
+
 def stop_process(
     target: int | SyncProcess,
     *,
@@ -381,6 +405,8 @@ def stop_process(
     process_control: ProcessControl = SYSTEM_PROCESS_CONTROL,
     process: SyncProcess | None = None,
     request: Callable[[], None] | None = None,
+    observed: Sequence[OwnedProcess] | None = None,
+    request_pending: Callable[[], bool] | None = None,
 ) -> StopResult:
     """Execute one pure stop plan against a real process/target.
 
@@ -392,7 +418,9 @@ def stop_process(
     """
     pid, process = _process_target(target, process)
     stop_target = plan.target
-    members = _initial_members(stop_target, pid)
+    members = _initial_members(stop_target, pid) if observed is None else observed
+    if observed is not None and stop_target is not StopTarget.OBSERVED_TREE:
+        raise ValueError("Explicit process births require the observed-tree stop plan")
 
     def alive() -> bool:
         return _target_alive(
@@ -404,21 +432,14 @@ def stop_process(
         )
 
     if plan.request is not StopRequest.NONE:
-        if request is not None:
-            request()
-        elif (
-            plan.request is StopRequest.STDIN_EOF
-            and process is not None
-            and process.stdin is not None
-        ):
-            with contextlib.suppress(OSError, ValueError):
-                process.stdin.close()
-        else:
-            raise ValueError(
-                f"{plan.request.value} stop requires the owning adapter's request hook"
-            )
-        if wait_until_exited(alive, plan.request_grace_s, timers):
-            return StopResult(StopOutcome.GRACEFUL, _reap(process, plan.kill_wait_s))
+        _request_stop(
+            plan,
+            process,
+            alive=alive,
+            timers=timers,
+            request=request,
+            request_pending=request_pending,
+        )
 
     if not alive():
         return StopResult(StopOutcome.GRACEFUL, _reap(process, plan.kill_wait_s))

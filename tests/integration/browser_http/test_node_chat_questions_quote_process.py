@@ -1,6 +1,7 @@
 import json
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from uuid import UUID
@@ -12,8 +13,14 @@ from pydantic import JsonValue, TypeAdapter
 from base.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_of
-from services.agent_runner.agent_host.invocation.host_turn_types import ProjectedTurnResult
-from services.agent_runner.agent_host.invocation.provider.codex_record import prove_codex_host_turn
+from services.agent_runner.agent_host.invocation.external.host_projection import (
+    ExternalRecordSource,
+    scan_external_record,
+)
+from services.agent_runner.agent_host.invocation.projected_turn import (
+    ProjectedTurnResult,
+    result_turn_key,
+)
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     get_when,
@@ -317,8 +324,15 @@ def _codex_fixture_head(home: Path, key: str) -> ProjectedTurnResult:
             )
         )
     )
-    _ = prove_codex_host_turn(home, session, turn, key)
-    return ProjectedTurnResult(harness="codex", session_id=session, provider_turn_id=turn)
+    scan = scan_external_record(
+        ExternalRecordSource("codex", home, home),
+        session,
+        (key,),
+        now=datetime(2026, 12, 12, tzinfo=UTC),
+    )
+    (observed,) = scan.turns
+    assert not scan.gaps and observed.input_keys == (key,)
+    return observed.result
 
 
 def _switch_to_codex(target: Path, host: Path, newest: int) -> None:
@@ -340,13 +354,28 @@ def _switch_to_codex(target: Path, host: Path, newest: int) -> None:
     (operation,) = TypeAdapter(tuple[str]).validate_python(key)
     result = _codex_fixture_head(directory, operation)
     with write_transaction(database, darwin=False, timeout_s=3) as conn:
+        old = TypeAdapter(tuple[str]).validate_python(
+            object_of(
+                conn.execute(
+                    "SELECT turn_key FROM host_projected_turn_inputs WHERE inbox_id = ?", (newest,)
+                ).fetchone
+            )
+        )[0]
+        canonical = result_turn_key(result)
+        _ = conn.execute("PRAGMA defer_foreign_keys = ON")
         updated = conn.execute(
-            "UPDATE host_projected_turns SET result_json = ? "
-            "WHERE publication_id IS NULL AND turn_key IN ("
-            "SELECT turn_key FROM host_projected_turn_inputs WHERE inbox_id = ?)",
-            (result.model_dump_json(), newest),
+            "UPDATE host_projected_turns SET result_json = ?, turn_key = ? "
+            "WHERE publication_id IS NULL AND turn_key = ?",
+            (result.model_dump_json(), canonical, old),
         )
         assert updated.rowcount == 1
+        _ = conn.execute(
+            "UPDATE host_projected_turn_inputs SET turn_key = ? WHERE turn_key = ?",
+            (canonical, old),
+        )
+        _ = conn.execute(
+            "UPDATE host_projected_work_steps SET turn_key = ? WHERE turn_key = ?", (canonical, old)
+        )
     save_node_config(target, host, config)
 
 

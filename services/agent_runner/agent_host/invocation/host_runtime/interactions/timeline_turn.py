@@ -28,6 +28,7 @@ from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectedReplyEntry,
     ProjectedTimelineEntry,
     ProjectionReader,
     ResolvedTurnEvidence,
@@ -40,14 +41,9 @@ from services.agent_runner.agent_host.invocation.host_local import (
     SenderLookup,
     inbound_content,
 )
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnRecord,
-    HostTurnStatus,
+from services.agent_runner.agent_host.invocation.projected_turn import (
     ProjectedTurn,
     ProjectedTurnStatus,
-)
-from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
-    CliTurn,
 )
 
 from ..capabilities.user.contracts import (
@@ -153,7 +149,7 @@ def read_timeline_candidates(
     limit: int,
     authorize: HostScopeCheck | None,
     replay_work: bool,
-) -> tuple[ProjectedTimelineEntry | CliTurn, ...]:
+) -> tuple[ProjectedTimelineEntry | ProjectedReplyEntry, ...]:
     """Read inbox and CLI-turn candidates for one page in stored sequence order."""
     return reader.read_candidates(
         agent,
@@ -166,21 +162,21 @@ def read_timeline_candidates(
     )
 
 
-async def render_cli_turn(
-    reader: ProjectionReader, agent: UUID, turn: CliTurn
+async def render_projected_reply(
+    reader: ProjectionReader, agent: UUID, turn: ProjectedReplyEntry
 ) -> dict[str, object]:
     reply: str | None = None
     try:
-        reply = await reader.resolve_cli_reply(agent, turn) or None
+        reply = await reader.resolve_projected_reply(agent, turn) or None
     except (LookupError, ValueError, OSError, RuntimeError) as error:
         _log.warning("CLI turn reply unavailable for agent %s: %s", agent, type(error).__name__)
     return {
-        "timeline_key": f"cli:{turn.after_inbox_id}:{turn.publication_id}",
+        "timeline_key": f"reply:{turn.publication_id}",
         "timeline_seq": str(turn.timeline_seq),
         "entry_kind": "cli_turn",
         "publication_id": turn.publication_id,
         "publication_id_decimal": str(turn.publication_id),
-        "result": turn.result.model_dump(mode="json"),
+        "result": turn.turn.result.model_dump(mode="json"),
         "reply": reply,
         "reply_created_at": turn.created_at,
         **({"reply_unavailable": True} if reply is None else {}),
@@ -196,7 +192,7 @@ class RenderedTimeline:
 async def render_timeline_entries(
     reader: ProjectionReader,
     agent: UUID,
-    candidates: Sequence[ProjectedTimelineEntry | CliTurn],
+    candidates: Sequence[ProjectedTimelineEntry | ProjectedReplyEntry],
     user: OriginPrincipal,
     authorize: HostScopeCheck | None,
     *,
@@ -211,8 +207,8 @@ async def render_timeline_entries(
     for item in candidates:
         if accepted >= limit:
             break
-        if isinstance(item, CliTurn):
-            rendered = await render_cli_turn(reader, agent, item)
+        if isinstance(item, ProjectedReplyEntry):
+            rendered = await render_projected_reply(reader, agent, item)
             check_live_row(LiveCliTurn, rendered)
         else:
             rendered = await render_timeline_entry(
@@ -242,17 +238,11 @@ def _entry_needs_timestamp(
     return derive or (user_chat and item.received_at is None)
 
 
-def _entry_needs_reply(projected: ProjectedTurn | None, live: HostTurnRecord | None) -> bool:
-    if projected is None:
-        return (
-            live is not None
-            and live.status is HostTurnStatus.COMPLETED
-            and live.publication_id is not None
-            and live.result is not None
-            and live.result.reply_ref is not None
-        )
+def _entry_needs_reply(projected: ProjectedTurn | None) -> bool:
     return (
-        projected.status is ProjectedTurnStatus.COMPLETED and projected.publication_id is not None
+        projected is not None
+        and projected.status is ProjectedTurnStatus.COMPLETED
+        and projected.publication_id is not None
     )
 
 
@@ -268,22 +258,13 @@ async def _entry_evidence(
 ) -> ResolvedTurnEvidence | None:
     projected = item.projected
     if projected is None:
-        if not _entry_needs_reply(projected, item.live):
-            return None
-        return await reader.resolve_turn(
-            agent,
-            item.fact.receipt.inbox_id,
-            authorize=authorize,
-            replay_work=False,
-            need_reply=True,
-            need_timestamp=False,
-        )
+        return None
     return await reader.resolve_turn(
         agent,
         item.fact.receipt.inbox_id,
         authorize=authorize,
         replay_work=replay_scope is not None,
-        need_reply=_entry_needs_reply(projected, item.live),
+        need_reply=_entry_needs_reply(projected),
         need_timestamp=_entry_needs_timestamp(item, projected, derive=derive, user_chat=user_chat),
     )
 
@@ -328,7 +309,7 @@ def _entry_work_reply(
         unavailable = resolved.reply_unavailable
     completed = (
         item.projected is not None and item.projected.status is ProjectedTurnStatus.COMPLETED
-    ) or (item.live is not None and item.live.status is HostTurnStatus.COMPLETED)
+    )
     if completed and reply is not None:
         work_steps = _filter_public_reply_work(work_steps)
     return work_steps, reply, unavailable
@@ -344,16 +325,16 @@ def _turn_response(
     replayed_input: str | None,
 ) -> dict[str, object]:
     fact, projected, live = item.fact, item.projected, item.live
-    status, failure_reason, failure_detail = wire_turn_status(projected, live)
+    status, failure_reason, failure_detail = wire_turn_status(projected, live=live)
     publication_id = item.publication_id
-    active = live is not None and live.status is HostTurnStatus.RUNNING
+    active = live
     legacy_span = (replayed_input, item.reply_created_at) if derive else None
     response: dict[str, object] = {
         "inbox_id": fact.receipt.inbox_id,
         "inbox_id_decimal": str(fact.receipt.inbox_id),
-        "cancel_requested": False if live is None else live.cancel_requested,
+        "cancel_requested": False,
         "status": status,
-        "result": projected_turn_result(projected, live),
+        "result": projected_turn_result(projected),
         "publication_id": publication_id,
         "publication_id_decimal": None if publication_id is None else str(publication_id),
         "failure_reason": failure_reason,
@@ -382,7 +363,7 @@ async def render_projected_turn(
     filter_private_work: bool,
 ) -> tuple[dict[str, object], str | None]:
     fact, projected, live = item.fact, item.projected, item.live
-    if projected is None and live is None:
+    if projected is None and not live:
         return (
             {
                 "inbox_id": fact.receipt.inbox_id,
@@ -395,7 +376,7 @@ async def render_projected_turn(
             },
             None,
         )
-    status_value = entry_status_value(projected, live)
+    status_value = entry_status_value(projected, live=live)
     derive = projected is not None and item.timing is None and status_value != "running"
     resolved = await _entry_evidence(
         reader,

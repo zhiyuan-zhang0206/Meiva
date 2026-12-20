@@ -1,4 +1,4 @@
-"""CLI-origin turns are top-level live timeline rows under one key and one cursor."""
+"""Autonomous turns use the same projected publication sequence as inbox turns."""
 
 import json
 import os
@@ -13,6 +13,7 @@ from base.agents.history.live_cursor import AttachedCursor, TimelineCursor
 from base.agents.history.live_timeline import LiveCliTurn, LiveTimelineEntry, LiveTimelinePage
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.to_user.delivery.sqlite_store import latest_publication_id
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ
@@ -21,24 +22,26 @@ from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
 )
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 from services.agent_runner.agent_host.invocation.host_turn_projection import ProjectedTurnQuery
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
-    HostTurnResult,
+from services.agent_runner.agent_host.invocation.projected_turn import (
+    ProjectedTurnResult,
+    ProjectedTurnStatus,
+    TurnObservation,
 )
 from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
-from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
-    CliTurn,
-    latest_cli_turn,
-    read_cli_turn,
-    record_cli_turn,
+from services.agent_runner.agent_host.invocation.settlement.delivery_projection import (
+    RecordProfile,
+    write_projection,
+)
+from services.agent_runner.agent_host.invocation.settlement.projection_store import (
+    read_projected_turn_for_publication,
+    read_projected_turn_inputs,
 )
 
 from ...peer.chat_view import read_chat_view
 from ...routes import LocalRoutes
-from ..host_fixture import fixed_now, fixed_reply, fixture_host, submit_chat
+from ..host_fixture import fixed_now, fixture_host, submit_chat
 
 _OBJECT = TypeAdapter(dict[str, JsonValue])
 WEB_FIXTURE = (
@@ -50,24 +53,51 @@ _ROWS = TypeAdapter(list[dict[str, JsonValue]])
 PEER = UUID("0190a000-0000-7484-873b-dc20576b7fed")
 
 
-def _peer_says(writes: HostLocalWrites, content: str) -> None:
+def _peer_says(writes: HostLocalWrites, content: str) -> int:
     origin = OriginPrincipal(f"agent:{PEER}")
     key = OperationKey(f"node-send-v2:{UUID(int=len(content), version=4)}")
-    _ = writes.accept(InboundRequest(AGENT, origin, key, "chat", content))
+    return writes.accept(InboundRequest(AGENT, origin, key, "chat", content)).receipt.inbox_id
 
 
-def _legacy_harness_turn(writes: HostLocalWrites, name: str) -> int:
-    key = OperationKey(f"legacy-harness:{name}")
-    result = writes.accept(
-        InboundRequest(AGENT, OriginPrincipal("user:fixture"), key, "harness_turn", name)
+def _observation(name: str, key: str | None = None) -> TurnObservation:
+    return TurnObservation(
+        ProjectedTurnResult(
+            harness="claude_code", session_id="test-session", provider_turn_id=name
+        ),
+        ProjectedTurnStatus.COMPLETED,
+        () if key is None else (key,),
+        origin="harness" if key is None else "input",
+        started_at=fixed_now().isoformat(),
+        ended_at=fixed_now().isoformat(),
     )
-    return result.receipt.inbox_id
+
+
+def _commit_inbox(writes: HostLocalWrites, inbox_id: int) -> None:
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        fact = read_inbound_fact(conn, AGENT, inbox_id)
+        assert fact is not None
+        short = len(fact.content) < 255
+        identity = fact.content if short else f"inbox-{inbox_id}"
+        _ = write_projection(
+            conn,
+            _observation(identity, fact.receipt.inbox_operation_id),
+            profile=RecordProfile("claude_code"),
+            now=fixed_now(),
+            has_reply=short,
+        )
 
 
 def _cli_turn(writes: HostLocalWrites, name: str) -> int:
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        assert record_cli_turn(conn, f"cli:{name}", fixed_reply(name), now=fixed_now()) is not None
-        return latest_publication_id(conn)
+        stored = write_projection(
+            conn,
+            _observation(name),
+            profile=RecordProfile("claude_code"),
+            now=fixed_now(),
+            has_reply=True,
+        )
+        assert stored is not None and stored.publication_id is not None
+        return stored.publication_id
 
 
 def _attach_home(
@@ -105,10 +135,6 @@ def _record_row(kind: str, body: str, offset: int) -> bytes:
     return (json.dumps(row) + "\n").encode()
 
 
-async def _reply(_agent: object, result: HostTurnResult) -> str:
-    return f"answer {result.provider_turn_id}"
-
-
 class _Evidence:
     def read_reply(self, query: ProjectedTurnQuery) -> str | None:
         turn = query.turn  # type: ignore[attr-defined]
@@ -129,27 +155,39 @@ def _projection(writes: HostLocalWrites) -> ProjectionReader:
     return ProjectionReader(
         writes,
         evidence=lambda _agent, _conn: _Evidence(),
-        cli_reply=_reply,
         now=fixed_now,
     )
 
 
-async def _host(tmp_path: Path) -> tuple[HostLocalWrites, HostTurnExecutor, LocalRoutes]:
+class _IdleDelivery:
+    def running_turn_id(self, agent: UUID) -> str | None:
+        return None
+
+    def queue_compact(self, agent: UUID, operation_key: str) -> None:
+        raise AssertionError("Timeline reads never queue controls")
+
+    def request_cancel(
+        self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
+    ) -> bool:
+        raise AssertionError("Timeline reads never interrupt sessions")
+
+    async def read_reply(
+        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
+    ) -> str | None:
+        raise AssertionError("Timeline reads resolve the stored publication")
+
+
+async def _host(tmp_path: Path) -> tuple[HostLocalWrites, LocalRoutes]:
     writes = fixture_host(tmp_path)
-
-    async def execute(turn: HostTurnInput) -> HostTurnResult:
-        return fixed_reply(turn.inbound.content)
-
-    turns = HostTurnExecutor(writes, execute, fixed_now)
     routes = LocalRoutes(
         writes,
-        turns,
+        _IdleDelivery(),
         {AGENT: Harness.CLAUDE_CODE},
         OriginPrincipal("o:f"),
         sender_lookup=lambda sender: ("Peer" if sender == PEER else None, None),
         projection=_projection(writes),
     )
-    return writes, turns, routes
+    return writes, routes
 
 
 async def _response(
@@ -232,14 +270,11 @@ async def _timeline(tmp_path: Path) -> LocalRoutes:
 
     Row two comes from a peer agent that has a label and no number.
     """
-    writes, turns, routes = await _host(tmp_path)
+    writes, routes = await _host(tmp_path)
     _cli_turn(writes, "before any input")
     for name in ("one", "two", "three"):
-        if name == "two":
-            _peer_says(writes, name)
-        else:
-            _ = submit_chat(writes, name)
-        assert await turns.run_next(AGENT) is not None
+        inbox_id = _peer_says(writes, name) if name == "two" else submit_chat(writes, name)
+        _commit_inbox(writes, inbox_id)
         if name != "two":
             _cli_turn(writes, f"after {name}")
     return routes
@@ -268,12 +303,12 @@ async def test_each_cli_turn_is_top_level_with_stable_keys_in_both_directions(
     assert ascending_names == _EXPECTED
     assert descending_names == _EXPECTED[::-1]
     assert ascending_keys == [
-        "cli:0:1",
+        "reply:1",
         "inbox:1",
-        "cli:1:3",
+        "reply:3",
         "inbox:2",
         "inbox:3",
-        "cli:3:6",
+        "reply:6",
     ]
     assert descending_keys == ascending_keys[::-1]
     assert len(set(ascending_keys)) == len(ascending_keys)
@@ -282,20 +317,18 @@ async def test_each_cli_turn_is_top_level_with_stable_keys_in_both_directions(
 
 
 async def test_multiple_cli_turns_after_one_row_are_ordered_by_publication(tmp_path: Path) -> None:
-    writes, turns, routes = await _host(tmp_path)
-    _ = submit_chat(writes, "one")
-    assert await turns.run_next(AGENT) is not None
+    writes, routes = await _host(tmp_path)
+    _commit_inbox(writes, submit_chat(writes, "one"))
     first = _cli_turn(writes, "first")
     second = _cli_turn(writes, "second")
-    _ = submit_chat(writes, "two")
-    assert await turns.run_next(AGENT) is not None
+    _commit_inbox(writes, submit_chat(writes, "two"))
 
     asc = await _page(routes, 10, order="asc")
     assert _names(asc) == ["one", "answer first", "answer second", "two"]
     assert _keys(asc) == [
         "inbox:1",
-        f"cli:1:{first}",
-        f"cli:1:{second}",
+        f"reply:{first}",
+        f"reply:{second}",
         "inbox:2",
     ]
     desc = await _page(routes, 10, order="desc", before_prior_id="latest")
@@ -303,83 +336,25 @@ async def test_multiple_cli_turns_after_one_row_are_ordered_by_publication(tmp_p
 
 
 async def test_a_cli_turn_before_every_inbox_row_sorts_first(tmp_path: Path) -> None:
-    writes, turns, routes = await _host(tmp_path)
+    writes, routes = await _host(tmp_path)
     publication = _cli_turn(writes, "before every row")
-    _ = submit_chat(writes, "one")
-    assert await turns.run_next(AGENT) is not None
+    _commit_inbox(writes, submit_chat(writes, "one"))
 
     asc = await _page(routes, 10, order="asc")
-    assert _keys(asc)[0] == f"cli:0:{publication}"
-    assert _keys(asc) == [f"cli:0:{publication}", "inbox:1"]
+    assert _keys(asc)[0] == f"reply:{publication}"
+    assert _keys(asc) == [f"reply:{publication}", "inbox:1"]
     desc = await _page(routes, 10, order="desc", before_prior_id="latest")
     assert _names(desc) == ["one", "answer before every row"]
     assert desc["next_cursor"] is None
 
 
-async def test_hidden_legacy_harness_turns_are_skipped_before_counting(tmp_path: Path) -> None:
-    writes, turns, routes = await _host(tmp_path)
-    _ = submit_chat(writes, "one")
-    assert await turns.run_next(AGENT) is not None
-    hidden_one = _legacy_harness_turn(writes, "hidden one")
-    hidden_two = _legacy_harness_turn(writes, "hidden two")
-    assert hidden_two > hidden_one > 1
-    _ = submit_chat(writes, "four")
-    assert await turns.run_next(AGENT) is not None
-
-    names: list[str] = []
-    keys: list[str] = []
-    cursor: JsonValue = None
-    while True:
-        query: dict[str, JsonValue] = {"order": "asc"}
-        if cursor is not None:
-            query["after"] = cursor
-        page = await _page(routes, 1, **query)
-        assert _entries(page), "a hidden legacy row must not consume the page"
-        names.extend(_names(page))
-        keys.extend(_keys(page))
-        if (cursor := page["next_cursor"]) is None:
-            break
-    assert names == ["one", "four"]
-    assert keys == ["inbox:1", f"inbox:{hidden_two + 1}"]
-
-
-async def test_hidden_legacy_harness_turns_are_skipped_descending_across_a_page_boundary(
-    tmp_path: Path,
-) -> None:
-    writes, turns, routes = await _host(tmp_path)
-    _ = submit_chat(writes, "one")
-    assert await turns.run_next(AGENT) is not None
-    hidden_one = _legacy_harness_turn(writes, "hidden one")
-    hidden_two = _legacy_harness_turn(writes, "hidden two")
-    assert hidden_two > hidden_one > 1
-    _ = submit_chat(writes, "four")
-    assert await turns.run_next(AGENT) is not None
-
-    names: list[str] = []
-    keys: list[str] = []
-    cursor: JsonValue = None
-    while True:
-        query: dict[str, object] = {"order": "desc", "before_prior_id": "latest"}
-        if cursor is not None:
-            query["before"] = cursor
-        page = await _page(routes, 1, **query)
-        assert _entries(page), "a hidden legacy row must not consume the page"
-        names.extend(_names(page))
-        keys.extend(_keys(page))
-        if (cursor := page["next_cursor"]) is None:
-            break
-    assert names == ["four", "one"]
-    assert keys == [f"inbox:{hidden_two + 1}", "inbox:1"]
-
-
 async def test_a_byte_cut_resumes_after_the_last_accepted_row_even_if_it_is_a_cli_turn(
     tmp_path: Path,
 ) -> None:
-    writes, turns, routes = await _host(tmp_path)
-    _ = submit_chat(writes, "a" * (600 << 10))
-    assert await turns.run_next(AGENT) is not None
+    writes, routes = await _host(tmp_path)
+    _commit_inbox(writes, submit_chat(writes, "a" * (600 << 10)))
     publication = _cli_turn(writes, "newer")
-    cli_key = f"cli:1:{publication}"
+    cli_key = f"reply:{publication}"
 
     first = await _page(routes, 32, order="desc", before_prior_id="latest")
     assert _keys(first) == [cli_key]
@@ -435,7 +410,7 @@ async def test_malformed_wrong_direction_and_foreign_cursors_are_rejected(
 async def test_managed_cursor_on_attached_home_is_rejected(
     tmp_path: Path, record_free: bool
 ) -> None:
-    writes, _turns, routes = await _host(tmp_path)
+    writes, routes = await _host(tmp_path)
     record = tmp_path / "record.jsonl"
     _attach_home(writes, record_path=record, record_free=record_free)
     status, page = await _response(
@@ -453,7 +428,7 @@ async def test_managed_cursor_on_attached_home_is_rejected(
     ["attached:", "attached:bad", "attached:a:s:0:0:0", "attached:" + "a" * 300],
 )
 async def test_malformed_attached_cursor_is_rejected(tmp_path: Path, before: str) -> None:
-    writes, _turns, routes = await _host(tmp_path)
+    writes, routes = await _host(tmp_path)
     record = tmp_path / "record.jsonl"
     _ = record.write_bytes(b"")
     _attach_home(writes, record_path=record)
@@ -464,7 +439,7 @@ async def test_malformed_attached_cursor_is_rejected(tmp_path: Path, before: str
 async def test_attached_route_rejects_replaced_record_and_binding_cursors(
     tmp_path: Path,
 ) -> None:
-    writes, _turns, routes = await _host(tmp_path)
+    writes, routes = await _host(tmp_path)
     record = tmp_path / "record.jsonl"
     _ = record.write_bytes(_record_row("USER_INPUT", "Native input", 1))
     _attach_home(writes, record_path=record)
@@ -499,7 +474,7 @@ async def test_attached_route_rejects_replaced_record_and_binding_cursors(
 async def test_attached_first_page_from_incomplete_record_pages_through_rows(
     tmp_path: Path, record_bytes: bytes
 ) -> None:
-    writes, _turns, routes = await _host(tmp_path)
+    writes, routes = await _host(tmp_path)
     record = tmp_path / "record.jsonl"
     _ = record.write_bytes(record_bytes)
     _attach_home(writes, record_path=record)
@@ -523,7 +498,7 @@ async def test_attached_first_page_from_incomplete_record_pages_through_rows(
 
 
 async def test_stored_sequence_orders_cli_turn_rows(tmp_path: Path) -> None:
-    writes, _turns, _routes = await _host(tmp_path)
+    writes, _routes = await _host(tmp_path)
     publication = _cli_turn(writes, "only")
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         match object_of(
@@ -535,22 +510,17 @@ async def test_stored_sequence_orders_cli_turn_rows(tmp_path: Path) -> None:
                 pass
             case _:
                 raise ValueError("CLI turn has no stored timeline sequence")
-        turn = read_cli_turn(conn, publication, timeline_seq=seq)
-        assert isinstance(turn, CliTurn)
-        assert turn.timeline_seq == seq and turn.publication_id == publication
-        assert latest_cli_turn(conn) == turn
+        turn = read_projected_turn_for_publication(conn, publication)
+        assert turn is not None and turn.origin == "harness"
+        assert read_projected_turn_inputs(conn, turn.turn_key) == ()
+        assert seq >= 1
 
 
 async def test_a_cli_turn_sorts_by_write_time_after_a_pending_inbox_row(tmp_path: Path) -> None:
-    writes, turns, routes = await _host(tmp_path)
-    _ = submit_chat(writes, "done")
-    assert await turns.run_next(AGENT) is not None
+    writes, routes = await _host(tmp_path)
+    _commit_inbox(writes, submit_chat(writes, "done"))
     _ = submit_chat(writes, "pending")
-    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        after = record_cli_turn(
-            conn, "cli:after-pending", fixed_reply("answer after pending"), now=fixed_now()
-        )
-    assert after == 1, "after_inbox_id still names the inbox row the turn follows"
+    _ = _cli_turn(writes, "answer after pending")
 
     asc = await _page(routes, 10, order="asc")
     assert _names(asc) == ["done", "pending", "answer answer after pending"]
@@ -594,9 +564,8 @@ async def test_the_web_fixture_is_the_real_producer_output_and_keeps_its_contrac
 
 
 async def test_a_cli_turn_is_unread_and_the_last_message(tmp_path: Path) -> None:
-    writes, turns, _ = await _host(tmp_path)
-    _ = submit_chat(writes, "one")
-    assert await turns.run_next(AGENT) is not None
+    writes, _ = await _host(tmp_path)
+    _commit_inbox(writes, submit_chat(writes, "one"))
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         seen = read_chat_view(conn, born_displayed=True).seen_seq
     _cli_turn(writes, "later")
@@ -619,29 +588,37 @@ def _ledger(writes: HostLocalWrites) -> list[tuple[object, ...]]:
         return list(conn.execute("SELECT call_id, turn_inbox_id FROM host_llm_usage_ledger"))
 
 
-async def test_a_cli_turn_and_its_usage_are_one_write(tmp_path: Path) -> None:
-    writes, turns, _ = await _host(tmp_path)
+async def test_a_harness_turn_and_its_usage_are_one_write(tmp_path: Path) -> None:
+    writes, _ = await _host(tmp_path)
     first = submit_chat(writes, "one")
-    assert await turns.run_next(AGENT) is not None
+    _commit_inbox(writes, first)
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         published = latest_publication_id(conn)
     with (
         pytest.raises(IntegrityError),
         writes.local_turn_transaction(AGENT, write=True) as (conn, _),
     ):
-        _ = record_cli_turn(
-            conn, "cli:broken", fixed_reply("lost"), now=fixed_now(), usage=(_call("x", calls=0),)
+        _ = write_projection(
+            conn,
+            _observation("lost"),
+            profile=RecordProfile("claude_code"),
+            now=fixed_now(),
+            has_reply=True,
+            usage_rows=(_call("x", calls=0),),
         )
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        assert latest_cli_turn(conn) is None
+        assert latest_publication_id(conn) == published
         assert conn.execute(
-            "SELECT count(*) FROM agent_timeline_row WHERE kind = 'cli_turn'"
+            "SELECT COUNT(*) FROM host_projected_turns WHERE origin = 'harness'"
         ).fetchone() == (0,)
-        assert latest_publication_id(conn) == published, "the failed write published nothing"
 
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        after = record_cli_turn(
-            conn, "cli:kept", fixed_reply("kept"), now=fixed_now(), usage=(_call("y"),)
+        _ = write_projection(
+            conn,
+            _observation("kept"),
+            profile=RecordProfile("claude_code"),
+            now=fixed_now(),
+            has_reply=True,
+            usage_rows=(_call("y"),),
         )
-    assert after == first
-    assert _ledger(writes) == [("y", first)]
+    assert _ledger(writes) == [("y", 0)]

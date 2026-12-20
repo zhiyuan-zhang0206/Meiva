@@ -4,8 +4,8 @@ from typing import Annotated, Literal
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field
 
-from ..live_chat import ChatViewState
-from ..runtime_event import MAX_SEQ, ConfirmedSeq
+from ..live_chat import ChatViewState, LiveTurnID
+from ..runtime_event import MAX_SEQ
 
 type InboxId = Annotated[int, Field(gt=0, le=MAX_SEQ)]
 
@@ -26,6 +26,12 @@ class SendReceipt(Receipt):
     inserted: bool
 
 
+class CompactQueuedReceipt(_ReceiptWire):
+    kind: Literal["compact_queued"]
+    agent: UUID7
+    operation_key: str
+
+
 class AttachedSendReceipt(SendReceipt):
     attachment_payload: str
 
@@ -43,6 +49,5 @@ class ChatViewReceipt(_ReceiptWire):
 
 class CancelTurnReceipt(_ReceiptWire):
     agent: UUID7
-    inbox_id_decimal: ConfirmedSeq
-    status: Literal["running", "completed", "failed", "reconciliation_required"]
+    turn_id: LiveTurnID
     cancel_requested: bool

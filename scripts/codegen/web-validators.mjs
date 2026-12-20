@@ -34,6 +34,7 @@ export const VALIDATORS = {
   validateQuestionAnswerReceipt: { schema: 'QuestionAnswerReceipt', rows: [] },
   validateSendReceipt: { schema: 'SendReceipt', rows: [] },
   validateAttachedSendReceipt: { schema: 'AttachedSendReceipt', rows: [] },
+  validateCompactQueuedReceipt: { schema: 'CompactQueuedReceipt', rows: [], closed: true },
   validateCancelTurnReceipt: { schema: 'CancelTurnReceipt', rows: [] },
   validateChatViewState: { schema: 'ChatViewState', rows: [] },
   validateChatViewReceipt: { schema: 'ChatViewReceipt', rows: [] },

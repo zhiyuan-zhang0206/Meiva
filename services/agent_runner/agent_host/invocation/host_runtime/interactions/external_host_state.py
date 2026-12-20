@@ -216,7 +216,7 @@ class HostSyncMixin:
     def open_db(self, *, read_only: bool = False) -> AbstractContextManager[Connection]: ...
     def now_iso(self) -> str: ...
     def _cluster_alias_for(self, agent: UUID) -> int | None: ...
-    def _read_cluster_running_inbox(self, agent: UUID) -> int | None: ...
+    def _read_cluster_turn_id(self, agent: UUID) -> str | None: ...
 
     def list_targets_for(self, agent_uuid: str) -> tuple[SubscriptionTarget, ...]:
         target_uuid = canonical_agent_uuid(agent_uuid)
@@ -275,11 +275,7 @@ class HostSyncMixin:
             status = (
                 None
                 if self.writes.client_owned(agent_uuid)
-                else (
-                    "running"
-                    if self._read_cluster_running_inbox(agent_uuid) is not None
-                    else "idle"
-                )
+                else ("running" if self._read_cluster_turn_id(agent_uuid) is not None else "idle")
             )
             items.append(
                 AgentSummaryInput(

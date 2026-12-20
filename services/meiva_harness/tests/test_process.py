@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import signal
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
 
+import psutil
 import pytest
 
 from agent.runtime.meiva_harness.sqlite_checkpoint import read_meiva_harness_checkpoint
@@ -34,10 +36,21 @@ from services.meiva_harness.model import BoundModel, bind_harness_model
 from services.meiva_harness.process import run_harness
 from services.meiva_harness.protocol import (
     AcceptedFrame,
+    ClaimedFrame,
+    CompactedFrame,
+    CompactFrame,
     ErrorFrame,
     InputFrame,
     InterruptFrame,
+    MessageBlockEndedFrame,
+    MessageDeltaFrame,
+    ReadyFrame,
+    RejectedFrame,
     ResultFrame,
+    StartedFrame,
+    SteerFrame,
+    ToolEndedFrame,
+    ToolStartedFrame,
     dump_frame,
     input_uuid,
     parse_harness_frame,
@@ -86,11 +99,22 @@ def _binder(_spec: object, _slices: object, _catalog: object) -> BoundModel:
     return BoundModel(make_model("claude-haiku-4-5-20251001"), ProviderKeys({}))
 
 
+class _SessionOutput(io.BytesIO):
+    def __init__(self, reader: asyncio.StreamReader) -> None:
+        super().__init__()
+        self._reader = reader
+
+    def write(self, buffer: object) -> int:
+        if isinstance(buffer, bytes) and isinstance(parse_harness_frame(buffer), ResultFrame):
+            self._reader.feed_eof()
+        return super().write(buffer)  # pyright: ignore[reportArgumentType]
+
+
 async def test_process_completes_a_turn_and_records_consumed_inputs(tmp_path: Path) -> None:
     spec = make_launch_spec(tmp_path)
     key = "d" * 64
     reader = _reader(dump_frame(_input_frame(key)), eof=False)
-    output = io.BytesIO()
+    output = _SessionOutput(reader)
     code = await run_harness(
         spec,
         clock=_clock(),
@@ -101,9 +125,10 @@ async def test_process_completes_a_turn_and_records_consumed_inputs(tmp_path: Pa
     )
     assert code == 0
     frames = [parse_harness_frame(line) for line in output.getvalue().splitlines()]
-    assert len(frames) == 2
-    assert frames[0].type == "accepted" and frames[0].input_keys == (key,)
-    result = frames[1]
+    assert [frame.type for frame in frames[:4]] == ["ready", "accepted", "started", "claimed"]
+    assert any(isinstance(frame, MessageDeltaFrame) and frame.turn_id == key for frame in frames)
+    assert isinstance(frames[1], AcceptedFrame) and frames[1].input_keys == (key,)
+    result = frames[-1]
     assert isinstance(result, ResultFrame)
     assert result.status == "completed"
     assert result.inbox_id == 1 and result.turn == 1
@@ -147,10 +172,11 @@ async def test_process_reports_unavailable_model_before_accepting(tmp_path: Path
         reader=_reader(dump_frame(_input_frame("e" * 64))),
         output=output,
     )
-    assert code == 0
+    assert code == 1
     frames = [parse_harness_frame(line) for line in output.getvalue().splitlines()]
-    assert len(frames) == 1
-    error = frames[0]
+    assert len(frames) == 2
+    assert isinstance(frames[0], ReadyFrame)
+    error = frames[1]
     assert isinstance(error, ErrorFrame)
     assert (error.phase, error.detail) == ("before_accept", reason)
 
@@ -165,9 +191,9 @@ async def test_process_interrupts_a_running_turn_and_exits_after_drain(tmp_path:
 
     async def interrupt() -> None:
         await asyncio.sleep(0.2)
-        reader.feed_data(dump_frame(InterruptFrame()))
+        reader.feed_data(dump_frame(InterruptFrame(turn_id=key)))
 
-    output = io.BytesIO()
+    output = _SessionOutput(reader)
     running = asyncio.create_task(
         run_harness(
             spec,
@@ -182,7 +208,7 @@ async def test_process_interrupts_a_running_turn_and_exits_after_drain(tmp_path:
     code = await asyncio.wait_for(running, timeout=10)
     assert code == 0
     frames = [parse_harness_frame(line) for line in output.getvalue().splitlines()]
-    assert frames[0].type == "accepted"
+    assert frames[1].type == "accepted"
     result = frames[-1]
     assert isinstance(result, ResultFrame)
     assert result.status == "interrupted"
@@ -200,7 +226,7 @@ async def test_process_exits_without_work_on_empty_stdin(tmp_path: Path) -> None
         output=output,
     )
     assert code == 0
-    assert output.getvalue() == b""
+    assert parse_harness_frame(output.getvalue()) == ReadyFrame(thread_id=THREAD)
 
 
 def _real_spec(
@@ -242,11 +268,27 @@ async def _spawn_real(spec: HarnessLaunchSpec, spec_path: Path) -> asyncio.subpr
     )
 
 
-async def _read_real_frame(process: asyncio.subprocess.Process, *, timeout: float = 15.0):
+async def _read_real_frame(
+    process: asyncio.subprocess.Process, *, timeout: float = 15.0, all_events: bool = False
+):
     assert process.stdout is not None
-    line = await asyncio.wait_for(process.stdout.readline(), timeout=timeout)
-    assert line, await _stderr(process)
-    return parse_harness_frame(line)
+    while True:
+        line = await asyncio.wait_for(process.stdout.readline(), timeout=timeout)
+        assert line, await _stderr(process)
+        frame = parse_harness_frame(line)
+        if all_events or not isinstance(
+            frame,
+            (
+                ReadyFrame,
+                StartedFrame,
+                ClaimedFrame,
+                MessageBlockEndedFrame,
+                MessageDeltaFrame,
+                ToolStartedFrame,
+                ToolEndedFrame,
+            ),
+        ):
+            return frame
 
 
 async def _stderr(process: asyncio.subprocess.Process) -> str:
@@ -256,6 +298,8 @@ async def _stderr(process: asyncio.subprocess.Process) -> str:
 
 
 async def _wait_real_exit(process: asyncio.subprocess.Process, timeout: float = 10.0) -> int:
+    if process.stdin is not None:
+        process.stdin.close()
     try:
         return await asyncio.wait_for(process.wait(), timeout=timeout)
     finally:
@@ -403,7 +447,9 @@ async def test_real_harness_reads_its_credentials_file_only_when_a_turn_arrives(
     try:
         assert idle.stdin is not None and idle.stdout is not None
         idle.stdin.close()
-        assert await asyncio.wait_for(idle.stdout.read(), timeout=15) == b""
+        assert parse_harness_frame(
+            await asyncio.wait_for(idle.stdout.read(), timeout=15)
+        ) == ReadyFrame(thread_id=THREAD)
         assert await _wait_real_exit(idle) == 0
     finally:
         await _stop_real(idle)
@@ -585,7 +631,11 @@ async def test_real_process_records_consumed_inputs_for_a_steered_mid_turn_check
                 break
             await asyncio.sleep(0.02)
         assert first_seen, "the first input was not recorded as consumed"
-        await _write_frame(process, _input_frame(second, inbox_id=2))
+        await _write_frame(
+            process, SteerFrame(turn_id=first, input=_input_frame(second, inbox_id=2))
+        )
+        accepted = await _read_real_frame(process)
+        assert isinstance(accepted, AcceptedFrame) and accepted.input_keys == (second,)
         Path(f"{gate}.0").touch()
         seen_both = False
         for _ in range(300):
@@ -606,3 +656,110 @@ async def test_real_process_records_consumed_inputs_for_a_steered_mid_turn_check
         assert not Path(f"{gate}.1").exists()
     finally:
         await _stop_real(process)
+
+
+async def _assert_real_turn_started(
+    process: asyncio.subprocess.Process, key: str, *, inbox_id: int
+) -> None:
+    await _write_frame(process, _input_frame(key, inbox_id=inbox_id))
+    assert await _read_real_frame(process) == AcceptedFrame(input_keys=(key,))
+    assert await _read_real_frame(process, all_events=True) == StartedFrame(turn_id=key)
+    assert await _read_real_frame(process, all_events=True) == ClaimedFrame(
+        turn_id=key, input_keys=(key,)
+    )
+
+
+async def _run_real_turn(
+    process: asyncio.subprocess.Process, key: str, *, inbox_id: int
+) -> ResultFrame:
+    await _assert_real_turn_started(process, key, inbox_id=inbox_id)
+    result = await _read_real_frame(process)
+    assert isinstance(result, ResultFrame)
+    assert (result.turn_id, result.status, result.input_keys) == (key, "completed", (key,))
+    assert process.returncode is None
+    return result
+
+
+async def test_real_session_keeps_one_child_across_turns_and_compact(tmp_path: Path) -> None:
+    spec = _real_spec(tmp_path.resolve() / "resident")
+    process = await _spawn_real(spec, tmp_path.resolve() / "resident.json")
+    first, second, stale = "1" * 64, "2" * 64, "3" * 64
+    started_at = datetime(2026, 1, 1, tzinfo=UTC)
+    try:
+        assert await _read_real_frame(process, all_events=True) == ReadyFrame(thread_id=THREAD)
+        result = await _run_real_turn(process, first, inbox_id=1)
+
+        await _write_frame(process, InterruptFrame(turn_id=first))
+        await _write_frame(
+            process, SteerFrame(turn_id=first, input=_input_frame(stale, inbox_id=3))
+        )
+        assert isinstance(await _read_real_frame(process), RejectedFrame)
+        await _write_frame(process, CompactFrame(command_id=1, claimed_at=started_at))
+        compacted = await _read_real_frame(process)
+        assert isinstance(compacted, CompactedFrame) and compacted.error is None
+        assert process.returncode is None
+
+        later = await _run_real_turn(process, second, inbox_id=2)
+        assert later.checkpoint_id != result.checkpoint_id
+        assert await _wait_real_exit(process) == 0
+        with read_transaction(spec.database, timeout_s=2) as conn:
+            assert consumed_input_keys(conn, (first, second, stale)) == {first, second}
+            assert find_final_checkpoint_for_key(conn, session_id=str(THREAD), input_key=first)
+            assert find_final_checkpoint_for_key(conn, session_id=str(THREAD), input_key=second)
+    finally:
+        await _stop_real(process)
+
+
+async def _host_child_identity(host: asyncio.subprocess.Process) -> psutil.Process:
+    assert host.stdout is not None
+    line = await asyncio.wait_for(host.stdout.readline(), 10)
+    if line.startswith(b"{"):
+        assert parse_harness_frame(line) == ReadyFrame(thread_id=THREAD)
+        line = await asyncio.wait_for(host.stdout.readline(), 10)
+    pid, group, host_group = map(int, line.split())
+    assert group == host_group == host.pid
+    return psutil.Process(pid)
+
+
+async def _wait_child_exit(child: psutil.Process) -> None:
+    async with asyncio.timeout(12):
+        while child.is_running():
+            try:
+                if child.status() == psutil.STATUS_ZOMBIE:
+                    return
+            except psutil.NoSuchProcess:
+                return
+            await asyncio.sleep(0.02)
+
+
+async def test_real_session_seals_work_after_its_host_is_killed(tmp_path: Path) -> None:
+    root = tmp_path.resolve() / "host-death"
+    spec = _real_spec(root, llm_override=_SLOW)
+    spec_path = root / "launch.json"
+    _ = spec_path.write_bytes(dump_launch_spec(spec))
+    host = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-I",
+        str(Path(__file__).with_name("host_death_parent.py")),
+        str(spec_path),
+        cwd=str(spec.workspace),
+        env=dict(spec.environment),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        start_new_session=True,
+    )
+    child: psutil.Process | None = None
+    try:
+        child = await _host_child_identity(host)
+        await _assert_real_turn_started(host, "9" * 64, inbox_id=1)
+        host.kill()
+        assert await _wait_real_exit(host) == -signal.SIGKILL
+        await _wait_child_exit(child)
+        assert _seal(spec).final and _seal(spec).stop_receipts
+    finally:
+        await _stop_real(host)
+        if child is not None:
+            try:
+                child.kill()
+            except psutil.NoSuchProcess:
+                assert not child.is_running()

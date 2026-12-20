@@ -1,8 +1,7 @@
 exports = ["agent_call_wire.py", "agent_calls.py", "agent_label.py", "chat_view.py", "directory.py", "endpoint.py", "host_deliver.py", "listener.py", "live_chat.py", "user_activity.py", "user_attachments.py", "user_relay.py", "user_roster.py", "user_wire.py", "host_status.py", "peer_worker.py", "queue_workers.py", "subscription_balances.py"]
 
 [uses]
-"agent_calls.py" = ["agent_call_wire.py", "agent_interrupt.py"]
-"agent_interrupt.py" = ["agent_call_wire.py"]
+"agent_calls.py" = ["agent_call_wire.py"]
 "directory.py" = ["user_wire.py"]
 "host_deliver.py" = ["listener.py"]
 "user_activity.py" = ["agent_label.py", "chat_view.py", "user_wire.py"]

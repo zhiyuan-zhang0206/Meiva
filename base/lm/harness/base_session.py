@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass, replace
 from types import TracebackType
 from typing import ClassVar, Self, TypeVar
@@ -22,8 +22,6 @@ from base.lm.harness.events import (
     SessionClosed,
     SessionFailed,
     TurnFaulted,
-    TurnOrigin,
-    TurnStarted,
     UnsolicitedOutput,
     UnsolicitedSink,
     is_droppable,
@@ -187,7 +185,6 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         self._unsolicited_sink = binding.unsolicited
         self._dispatch_held = False
         self._release_timer: asyncio.Task[None] | None = None
-        self._unconsumed_events = 0
         self._ledger = DeliveryLedger()
         self._observed: set[str] = set()
         self._context_usage: ContextUsage | None = None
@@ -297,7 +294,6 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
             prepare=prepare,
             accepted_input_watermark=entry.accepted_input_watermark,
         )
-        self._discard_unconsumed_events()
         self._active = turn
         _ = self._spawn(self._begin(turn))
         return turn
@@ -366,15 +362,7 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
     def dropped_events(self) -> int:
         return self._dropped_deltas
 
-    # meiva:note
-    # Events dropped because no turn was running when they arrived: the counter a
-    # session's owner reads to see whether an idle provider said something nobody took.
-    # meiva:link base/lm/harness/docs/attribution.md
-    @property
-    def unconsumed_events(self) -> int:
-        return self._unconsumed_events
-
-    async def events(self) -> AsyncIterator[BridgeEvent]:
+    async def events(self) -> AsyncGenerator[BridgeEvent, None]:
         while True:
             event = await self._events.get()
             if event is EVENT_STREAM_END or not isinstance(event, BridgeEvent):
@@ -498,35 +486,6 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         timer, self._release_timer = self._release_timer, None
         if timer is not None and timer is not asyncio.current_task():
             timer.cancel()
-
-    # meiva:note
-    # A turn sees only what happened during it. Whatever nobody consumed while the
-    # session was idle is dropped here, at the one instant that is atomic with the
-    # ticket becoming active. Left in the queue, an event that belonged to no turn —
-    # a provider's report about its own turn, a leftover completion — is read by the
-    # next turn as its own outcome, which is how an idle session poisoned a turn it
-    # had nothing to do with. Provider-started turns carry their own identity and must reach
-    # the event pump even when new input is dispatched before it drains the queue.
-    # meiva:link base/lm/harness/docs/harness.md
-    def _discard_unconsumed_events(self) -> None:
-        keep: list[object] = []
-        observed: set[str] = set()
-        while True:
-            try:
-                event = self._events.get_nowait()
-            except asyncio.QueueEmpty:
-                break
-            if not isinstance(event, BridgeEvent):
-                keep.append(event)
-                break
-            if isinstance(event, TurnStarted) and event.origin is TurnOrigin.HARNESS:
-                observed.add(event.turn_id)
-            if getattr(event, "turn_id", None) in observed:
-                keep.append(event)
-            else:
-                self._unconsumed_events += 1
-        for event in keep:
-            self._events.put_nowait(event)
 
     def _fail_turn(self, turn: ActiveTurn, exc: BaseException) -> None:
         turn.interrupt_ready.set()

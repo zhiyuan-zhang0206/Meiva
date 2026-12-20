@@ -9,8 +9,14 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from base.host.env.harness_binaries import resolve_harness_binary
-from base.host.env.lifecycle import stop_process
-from base.host.env.process_lifecycle import ProcessKind, StopPlan, spawn_plan
+from base.host.env.lifecycle import StopOutcome, stop_process
+from base.host.env.process_lifecycle import (
+    ProcessKind,
+    StopPlan,
+    StopRequest,
+    spawn_plan,
+    stop_plan,
+)
 from base.host.env.processes import agent_auth_env_names
 from base.lm.harness.codex.config import CodexConfig
 from base.lm.harness.codex.frames import (
@@ -110,16 +116,6 @@ async def _iter_frames(
             buffer.extend(tail)
 
 
-class _AppServerProtocol(asyncio.subprocess.SubprocessStreamProtocol):
-    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
-        super().__init__(limit=READ_CHUNK_BYTES, loop=loop)
-        self.exited = asyncio.Event()
-
-    def process_exited(self) -> None:
-        super().process_exited()
-        self.exited.set()
-
-
 class AppServerTransport(Protocol):
     @property
     def pid(self) -> int | None: ...
@@ -180,7 +176,6 @@ class StdioAppServer:
         self._probe_stop = probe_stop
         self._process: asyncio.subprocess.Process | None = None
         self._io: asyncio.SubprocessTransport | None = None
-        self._exited: asyncio.Event | None = None
         self._tasks = asyncio.TaskGroup()
         self._children: set[asyncio.Task[None]] = set()
         self._tasks_entered = False
@@ -227,7 +222,7 @@ class StdioAppServer:
         if self._process is not None:
             raise RuntimeError("transport already started")
         loop = asyncio.get_running_loop()
-        protocol = _AppServerProtocol(loop)
+        protocol = asyncio.subprocess.SubprocessStreamProtocol(limit=READ_CHUNK_BYTES, loop=loop)
         kind = ProcessKind.EXTERNAL_CLI if self._probe_stop is None else self._probe_stop.kind
         plan = spawn_plan(kind, harness="codex")
         io, _ = await loop.subprocess_exec(
@@ -241,7 +236,6 @@ class StdioAppServer:
             start_new_session=plan.start_new_session,
         )
         self._io = io
-        self._exited = protocol.exited
         self._process = asyncio.subprocess.Process(io, protocol, loop)
         _ = apply_process_oom_score_adj(
             self._process.pid, self._oom_score_adj, probe=PsutilChildProbe()
@@ -304,43 +298,27 @@ class StdioAppServer:
         self._fail_pending("transport closed")
 
     async def _close_process(self) -> None:
-        process, exited = self._process, self._exited
-        if process is None or exited is None:
+        process = self._process
+        if process is None:
             return
-        plan = self._probe_stop
-        if plan is None:
-            await self._terminate_process(process, exited)
-            return
-        if process.stdin is not None:
-            process.stdin.close()
-        _ = await asyncio.to_thread(stop_process, process.pid, plan=plan)
+        plan = self._probe_stop or stop_plan(ProcessKind.EXTERNAL_CLI, harness="codex")
+        loop = asyncio.get_running_loop()
 
-    # meiva:note
-    # The graceful stop (decision 2026-12-18, rule 5): end stdin first, then terminate and kill
-    # only if the app-server outlives each 5 s grace. Codex app-server 0.166.0 was recorded exiting
-    # with status 0 at once on stdin EOF, ending its `unified_exec` commands with it.
-    # meiva:link base/lm/harness/docs/background-work.md
-    @staticmethod
-    async def _terminate_process(
-        process: asyncio.subprocess.Process, exited: asyncio.Event
-    ) -> None:
-        if process.returncode is not None:
-            return
-        if process.stdin is not None:
-            with contextlib.suppress(OSError, RuntimeError):
-                process.stdin.close()
-            with contextlib.suppress(TimeoutError):
-                _ = await asyncio.wait_for(exited.wait(), 5.0)
-            if exited.is_set():
-                return
-        with contextlib.suppress(ProcessLookupError):
-            process.terminate()
-        try:
-            _ = await asyncio.wait_for(exited.wait(), 5.0)
-        except TimeoutError:
-            with contextlib.suppress(ProcessLookupError):
-                process.kill()
-            _ = await exited.wait()
+        def eof() -> None:
+            if process.stdin is not None:
+                _ = loop.call_soon_threadsafe(process.stdin.close)
+
+        if plan.request is StopRequest.NONE:
+            eof()
+        result = await asyncio.to_thread(
+            stop_process,
+            process.pid,
+            plan=plan,
+            request=eof,
+            request_pending=lambda: process.returncode is None,
+        )
+        if result.outcome is StopOutcome.SURVIVED:
+            raise RuntimeError(f"Codex process tree did not stop: {result.survivors}")
 
     async def _write(self, message: JsonObject) -> None:
         process = self._process

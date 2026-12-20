@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+from collections.abc import Buffer
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
@@ -21,6 +22,7 @@ from base.agents.inbox.host_write import (
 from base.agents.to_user.delivery.sqlite_store import append_inline_publication
 from base.api_contracts.notification import NotificationSnapshot, unread_tag
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
+from base.clock.tests.fakes import clock_at
 from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.authority.peer_contract.tests.ids import CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
@@ -40,6 +42,7 @@ from base.lm.harness.claude.transcript.window import project_record_path
 from services.agent_runner.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     follow_external_record,
+    scan_external_record,
 )
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
@@ -52,13 +55,14 @@ from services.agent_runner.agent_host.invocation.host_local import (
 from services.agent_runner.agent_host.invocation.host_runtime.notifications.snapshot import (
     HostNotifications,
 )
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnResult,
+from services.agent_runner.agent_host.invocation.host_runtime.serve.startup import (
+    record_observations,
+)
+from services.agent_runner.agent_host.invocation.projected_turn import (
     ProjectedTurnResult,
     ProjectedTurnStatus,
     TurnObservation,
 )
-from services.agent_runner.agent_host.invocation.settlement.cli_turns import record_cli_turn
 from services.agent_runner.agent_host.invocation.settlement.delivery_projection import (
     RecordProfile,
     write_projection,
@@ -325,8 +329,7 @@ async def test_preview_resolves_claude_codex_and_antigravity_projected_replies(
             assert stored is not None
             _ = attach_projected_reply_publication(
                 conn,
-                stored.turn_key,
-                inbox_operation_id=receipt.inbox_operation_id,
+                stored,
                 mode="prefix",
                 created_at=_NOW,
             )
@@ -382,7 +385,14 @@ async def test_preview_resolves_a_meiva_harness_checkpoint_reply(tmp_path: Path)
     )
     reader = asyncio.StreamReader()
     reader.feed_data(dump_frame(frame))
-    output = io.BytesIO()
+
+    class _SessionOutput(io.BytesIO):
+        def write(self, data: Buffer, /) -> int:
+            if isinstance(parse_harness_frame(bytes(memoryview(data))), ResultFrame):
+                reader.feed_eof()
+            return super().write(data)
+
+    output = _SessionOutput()
 
     def binder(_spec: object, _slices: object, _catalog: object) -> BoundModel:
         return BoundModel(_model(), ProviderKeys({}))
@@ -428,33 +438,66 @@ async def test_preview_resolves_a_meiva_harness_checkpoint_reply(tmp_path: Path)
     assert unread.body == "Meiva preview"
 
 
-async def test_preview_resolves_cli_inline_and_missing_public_text(tmp_path: Path) -> None:
+async def test_preview_resolves_autonomous_and_replacing_inline_replies(tmp_path: Path) -> None:
     writes = _writes(tmp_path)
-
-    async def cli_reply(_agent: UUID, result: HostTurnResult) -> str:
-        return f"Meiva agent to user: {result.provider_turn_id}"
-
+    home = tmp_path / "provider-home"
+    workspace = tmp_path / "work"
+    home.mkdir()
+    workspace.mkdir()
+    source = ExternalRecordSource("claude_code", home, workspace)
+    profile = RecordProfile("claude_code", provider_home=home, workspace=workspace)
     projection = ProjectionReader(
         writes,
-        cli_reply=cli_reply,
+        evidence=record_evidence_factory(lambda _agent, _harness: source),
         now=_fixed_now,
     )
-    with writes.local_turn_transaction(_AGENT, write=True) as (conn, _):
-        quiet = _fixed_reply("quiet").model_copy(update={"reply_ref": None})
-        assert record_cli_turn(conn, "cli-quiet", quiet, now=_NOW) is not None
-    assert await _snapshot(writes, projection) == NotificationSnapshot(notifications=())
-    with writes.local_turn_transaction(_AGENT, write=True) as (conn, _):
-        assert (
-            record_cli_turn(
-                conn,
-                "cli-1",
-                _fixed_reply("CLI **preview**"),
-                now=_NOW,
-            )
-            is not None
+    clock = clock_at(_NOW)
+    path = project_record_path(home, workspace, _CLAUDE_SESSION)
+    path.parent.mkdir(parents=True)
+
+    def native_turn(prompt: str, reply: str) -> list[dict[str, object]]:
+        return [
+            {
+                **_claude_row(
+                    "user", f"{prompt}-user", None, "<task-notification>done</task-notification>"
+                ),
+                "promptId": prompt,
+                "origin": {"kind": "task-notification"},
+            },
+            _claude_row(
+                "assistant",
+                f"{prompt}-reply",
+                f"{prompt}-user",
+                reply,
+                message_id=f"msg-{prompt}",
+            ),
+        ]
+
+    def project(rows: list[dict[str, object]]) -> int:
+        _ = path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        scan = scan_external_record(source, _CLAUDE_SESSION, (), now=_NOW)
+        assert not scan.gaps
+        result = record_observations(
+            writes,
+            clock,
+            lambda _agent, _: profile,
+            None,
+            _AGENT,
+            scan.turns,
+            scan.gaps,
         )
+        assert not result.gaps
+        return len(result.turns)
+
+    rows = native_turn("quiet", "")
+    assert project(rows) == 1
+    assert await _snapshot(writes, projection) == NotificationSnapshot(notifications=())
+    rows.extend(native_turn("public", "MEIVA_DISPLAY_TO_USER\nCLI **preview**"))
+    assert project(rows) == 1
     (unread,) = (await _snapshot(writes, projection)).notifications
     assert unread.body == "CLI preview"
+    assert project(rows) == 0
+    assert (await _snapshot(writes, projection)).notifications == (unread,)
 
     with writes.local_turn_transaction(_AGENT, write=True) as (conn, _):
         _ = append_inline_publication(
@@ -466,8 +509,9 @@ async def test_preview_resolves_cli_inline_and_missing_public_text(tmp_path: Pat
     (unread,) = (await _snapshot(writes, projection)).notifications
     assert unread.body == "Inline preview"
 
-    root = tmp_path / "missing"
-    root.mkdir()
+
+async def test_preview_reports_a_publication_when_its_record_is_missing(tmp_path: Path) -> None:
+    root = tmp_path
     missing_writes = _writes(root)
     workspace = root / "work"
     workspace.mkdir()
@@ -483,8 +527,7 @@ async def test_preview_resolves_cli_inline_and_missing_public_text(tmp_path: Pat
         assert stored is not None
         _ = attach_projected_reply_publication(
             conn,
-            stored.turn_key,
-            inbox_operation_id=receipt.inbox_operation_id,
+            stored,
             mode="prefix",
             created_at=_NOW,
         )
@@ -497,13 +540,3 @@ async def test_preview_resolves_cli_inline_and_missing_public_text(tmp_path: Pat
     )
     (unread,) = (await _snapshot(missing_writes, missing_projection)).notifications
     assert unread.body is None
-
-
-def _fixed_reply(text: str) -> HostTurnResult:
-    return HostTurnResult(
-        harness="claude_code",
-        session_id="cli-session",
-        provider_turn_id=text,
-        evidence_ref=f"verified-{text}",
-        reply_ref=f"reply-{text}",
-    )

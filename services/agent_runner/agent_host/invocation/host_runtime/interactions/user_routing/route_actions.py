@@ -24,8 +24,10 @@ from base.api_contracts.web.commands import CommandsResponse
 from base.api_contracts.web.receipts import QuestionAnswerReceipt
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from services.agent_runner.agent_host.invocation.external.host_commands import HostCommands
+from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
+    ProjectionReader,
+)
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
-from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnRecord
 
 from ...capabilities.user.capability import FilesAction, user_payload
 from ...capabilities.user.contracts import (
@@ -53,13 +55,13 @@ _json = user_json
 
 
 class UserDelivery(Protocol):
-    def request_cancel(
-        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
-    ) -> HostTurnRecord: ...
+    def running_turn_id(self, agent: UUID) -> str | None: ...
 
-    async def read_reply(
-        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
-    ) -> str | None: ...
+    def queue_compact(self, agent: UUID, operation_key: str) -> None: ...
+
+    def request_cancel(
+        self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
+    ) -> bool: ...
 
 
 class UserRouteActions:
@@ -77,6 +79,9 @@ class UserRouteActions:
     delivery: UserDelivery
     watch: LiveChatWatch | None
     attention_focus: Callable[[AttentionFocusIn], Awaitable[JSONAnswer]] | None
+
+    @property
+    def projection_reader(self) -> ProjectionReader: ...
 
     def require_agent(self, raw: UUID) -> UUID: ...
     def _timeline_changed(self, agent: UUID) -> None: ...
@@ -203,11 +208,24 @@ class UserRouteActions:
             self.workspaces.get(agent),
             authorize,
             self.linked_files,
-            self.delivery.read_reply,
+            self._read_linked_reply,
             alias,
             partial(self._timeline_changed, agent),
         )
         return await files.respond(action, user_payload(query))
+
+    async def _read_linked_reply(
+        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
+    ) -> str | None:
+        content = await self.projection_reader.resolve_turn(
+            agent,
+            inbox_id,
+            authorize=authorize,
+            replay_work=False,
+            need_reply=True,
+            need_timestamp=False,
+        )
+        return content.reply
 
     async def _user_write_view(
         self, _action: str, request: ChatViewSubmission, agent: UUID, authorize: HostScopeCheck

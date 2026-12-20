@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 from uuid import UUID
 
@@ -10,8 +10,7 @@ import jsonschema
 import pytest
 from pydantic import TypeAdapter
 
-from base.agents.history.timeline_item import TimelineItem
-from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.inbox.host_write import OriginPrincipal
 from base.agents.inbox.sqlite_store import read_inbound_facts
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.inbox_delivery import InboxDelivery
@@ -20,12 +19,6 @@ from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_host
-from base.lm.harness.session import BackgroundItem
-from services.agent_runner.agent_host.invocation.host_local import (
-    HarnessOutcomeStatus,
-    HarnessTurn,
-    HarnessTurnOutcome,
-)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.service import (
     ExternalCaller,
 )
@@ -38,12 +31,13 @@ from services.agent_runner.agent_host.invocation.host_runtime.tests.birth_fixtur
     capability_bridge,
     two_node_birth_cluster,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.tests.test_external_mcp_bridge import (
+from services.agent_runner.agent_host.invocation.host_runtime.tests.managed.test_external_mcp_bridge import (
     mcp_client,
     setup_bridge_app,
     tool_call,
 )
-from services.agent_runner.agent_host.invocation.provider.reply_stream import VisibleDraft
+
+from ..managed.session_fixture import FixtureSession, FixtureSessionDriver
 
 _OBJ = TypeAdapter(dict[str, object])
 _ROWS = TypeAdapter(list[dict[str, object]])
@@ -294,55 +288,18 @@ async def test_bridge_peer_effects_reach_a_remote_host_through_peer_calls(
         assert [(fact.content, fact.receipt.principal.value) for fact in facts] == [
             ("remote work", "external:mcp"),
             ("stop remote", "external:mcp"),
-            ("Interrupted by external MCP agent", "external:mcp"),
         ]
 
 
 async def test_bridge_status_and_interrupt_read_the_delivery_loop(tmp_path: Path) -> None:
-    started, release = asyncio.Event(), asyncio.Event()
-
-    class _HeldDriver:
-        interrupted = False
-
-        async def run_turn(
-            self,
-            request: HarnessTurn,
-            *,
-            draft: VisibleDraft | None = None,
-            on_work_step: Callable[[TimelineItem, int | None], None] | None = None,
-        ) -> HarnessTurnOutcome:
-            del request, draft, on_work_step
-            started.set()
-            _ = await release.wait()
-            return HarnessTurnOutcome(
-                HarnessOutcomeStatus.INTERRUPTED
-                if self.interrupted
-                else HarnessOutcomeStatus.COMPLETED,
-                "claude_code",
-                session_id="00000000-0000-4000-8000-000000000001",
-                provider_turn_id="provider-turn",
-            )
-
-        def interrupt(self, agent: UUID) -> bool:
-            del agent
-            self.interrupted = True
-            release.set()
-            return True
-
-        def stopped_work(self, agent: UUID) -> tuple[str, ...]:
-            del agent
-            return ()
-
-        def schedule_work(self, agent: UUID) -> tuple[BackgroundItem, ...]:
-            del agent
-            return ()
-
     async with two_node_birth_cluster(tmp_path) as (mini, _air):
+        session = FixtureSession()
+        selection = iter(("first", "next", "stop-note"))
         delivery = DeliveryService(
             mini.writes,
             system_clock(),
-            _HeldDriver(),
-            sender_lookup=lambda _agent: lambda _uuid: (None, None),
+            FixtureSessionDriver(session),
+            mint_selection=lambda: next(selection),
         )
         bridge = capability_bridge(
             state_dir=mini.home / "state",
@@ -359,17 +316,8 @@ async def test_bridge_status_and_interrupt_read_the_delivery_loop(tmp_path: Path
         wake, stop = asyncio.Event(), asyncio.Event()
         worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
         try:
-            inbox_id = mini.writes.accept(
-                InboundRequest(
-                    AGENT,
-                    OriginPrincipal(f"agent:{AGENT}"),
-                    OperationKey("bridge-delivery-status"),
-                    "chat",
-                    "running",
-                )
-            ).receipt.inbox_id
-            wake.set()
-            _ = await asyncio.wait_for(started.wait(), 3)
+            delivery.queue_compact(AGENT, "test-open-session")
+            assert await asyncio.wait_for(session.started.get(), 3) == "background-first"
             row = await bridge.capabilities.read_peer_status(405, ExternalCaller(None))
             assert row.status == "running"
             result = await bridge.capabilities.interrupt_agent(
@@ -380,15 +328,11 @@ async def test_bridge_status_and_interrupt_read_the_delivery_loop(tmp_path: Path
                 alias=405,
                 label=None,
                 interrupted=True,
-                inbox_id=inbox_id,
+                inbox_id=None,
             )
-            for _ in range(200):
-                if delivery.running_inbox(AGENT) is None:
-                    break
-                await asyncio.sleep(0.02)
-            assert delivery.running_inbox(AGENT) is None
+            assert await asyncio.wait_for(session.started.get(), 3) == "background-next"
+            assert session.interrupted == ["background-first"]
         finally:
-            release.set()
             stop.set()
             wake.set()
-            _ = await asyncio.gather(worker, return_exceptions=True)
+            await asyncio.wait_for(worker, 3)

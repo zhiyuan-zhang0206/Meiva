@@ -80,12 +80,10 @@ from base.lm.harness.events import (
 )
 from base.lm.harness.process import (
     ChildProbe,
-    settle_close,
     snapshot,
     terminate,
     tool_snapshot,
     wait_gone,
-    watch_tree,
 )
 from base.lm.harness.session import (
     EVENT_STREAM_END,
@@ -198,25 +196,15 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         if self._closed:
             return
         self._closed = True
-        pid = self._transport.pid
-        observable = pid is not None and self._probe.started_at(pid) is not None
-        watched = watch_tree(self._probe, pid)
         self._commands = OpenCommands()
         if self._compact is not None:
             self._compact.fail("Codex session closed during compaction")
-        await self._close_tasks()
-        await self._transport.close()
-        self._exit_code = self._transport.returncode
-        settled = await settle_close(
-            self._probe,
-            watched,
-            "codex",
-            self.config.cancel_settle_seconds,
-            agent_id=self.agent_id,
-            clock=self._clock,
-        )
-        self._close_isolated = settled if observable else None
-        self._finish_close(reason)
+        try:
+            await self._close_tasks()
+            await self._transport.close()
+            self._exit_code = self._transport.returncode
+        finally:
+            self._finish_close(reason)
 
     @property
     def opened_rollout_path(self) -> str | None:
@@ -320,10 +308,10 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
                 self._compact = None
 
     def _observed_name(self) -> str | None:
-        for name, local in self._ledger.open_turns.items():
-            if local in self._observed:
-                return name
-        return None
+        return next(
+            (name for name, local in self._ledger.open_turns.items() if local in self._observed),
+            None,
+        )
 
     def _steer_target(self, expected: str | None = None) -> tuple[str, str] | None:
         thread_id = self._session_id
@@ -338,8 +326,13 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             ):
                 return None
             return thread_id, ticket.provider_turn_id
-        name = self._observed_name() if expected is None else None
-        if name is None or name in self._interrupting:
+        name = observed_interrupt_target(
+            expected,
+            open_turns=self._ledger.open_turns,
+            observed=self._observed,
+            interrupting=self._interrupting,
+        )
+        if name is None:
             return None
         return thread_id, name
 
@@ -372,7 +365,8 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             if self.generation != generation or (target := self._steer_target(turn_id)) is None:
                 return False
             self._ledger = self._ledger.sent(entry.key)
-            return await self._steer_input(entry, *target)
+            _ = await self._steer_input(entry, *target)
+            return True
 
     async def _deliver_one(self, item: HarnessInput) -> bool:
         ticket = self._active

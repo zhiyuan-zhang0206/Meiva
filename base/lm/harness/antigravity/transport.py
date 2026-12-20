@@ -130,10 +130,8 @@ class AgyTransport:
             environ=self._environ,
             owner_uid=owner_uid,
             process_marker=self._process_marker,
-            clock=clock,
             settle_seconds=config.cancel_settle_seconds,
             request_seconds=config.startup_request_seconds,
-            harness="antigravity",
             executable_label="agy",
             max_frame_bytes=max_frame_bytes,
             oom_score_adj=config.oom_score_adj,
@@ -464,11 +462,11 @@ class AgyTransport:
     def observe_children(self) -> None:
         self.acp.observe_children()
 
-    async def close(self, *, broken: bool = False, agent_id: int | None = None) -> None:
+    async def close(self, *, broken: bool = False) -> None:
         async with self._close_lock:
             self._closing = True
             try:
-                await self.acp.close(broken=broken, agent_id=agent_id)
+                await self.acp.close(broken=broken)
             finally:
                 client, self._rpc_client = self._rpc_client, None
                 if client is not None:

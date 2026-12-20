@@ -26,6 +26,15 @@ def sleep() -> None:
     time.sleep(300.0)
 
 
+def wait_child() -> None:
+    child = subprocess.Popen(  # noqa: S603 - fixed interpreter and test child script
+        [sys.executable, __file__, "sleep"]
+    )
+    _ = sys.stdout.write(f"{child.pid}\n")
+    sys.stdout.flush()
+    _ = child.wait()
+
+
 def session() -> None:
     sys.stdout.write(f"{os.getpid()} {os.getpgrp()} {os.getsid(0)}\n")
     sys.stdout.flush()
@@ -122,6 +131,8 @@ if __name__ == "__main__":
     name = sys.argv[1]
     if name == "sleep":
         sleep()
+    elif name == "wait_child":
+        wait_child()
     elif name == "session":
         session()
     elif name == "term_grace":

@@ -26,11 +26,9 @@ from services.agent_runner.external_mcp import EventHub
 from ...agent_message_delivery import AgentMessageDelivery
 from ...external.harness_skills import HarnessSkills
 from ...external.host_projection_reads import ProjectionReader
-from ...external.host_residents import CliTurnObserver
 from ...host_local import HostLocalBoot, HostLocalWrites, SenderLookup
 from ...host_schedules import HostScheduleEngine, HostSchedulesService
-from ...provider.host_turn import HostHarnessConfig
-from ...provider.usage_record import HostUsageRow
+from ...provider.session_config import HostHarnessConfig
 from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
 from ..capabilities.lifecycle_capability import LifecycleAccess
 from ..capabilities.memory import API_KEY_ENV, semantic_memory
@@ -157,23 +155,6 @@ async def _reconcile_builtins(
         now=process.clock.now(),
     )
     return builtins
-
-
-def _cli_turn_observer(usage: HostUsageServices, watch: LiveChatWatch | None) -> CliTurnObserver:
-    """Move the live timeline head and the hourly usage roll-up; runs off the event loop.
-
-    The turn and its usage rows were written together (`record_cli_turn`); this only follows them.
-    """
-    loop = asyncio.get_running_loop()
-
-    def observe(agent: UUID, after: int, rows: tuple[HostUsageRow, ...]) -> None:
-        _ = after
-        if rows:
-            usage.usage_sync.on_rows_indexed(agent, rows)
-        if watch is not None:
-            _ = loop.call_soon_threadsafe(watch.publish, agent, TimelineHead())
-
-    return observe
 
 
 def _steps_publisher(watch: LiveChatWatch | None) -> Callable[[UUID], None] | None:
@@ -383,13 +364,12 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             provisioned.aliases,
             delivery,
         )
-        harness = await open_runtime_harnesses(
+        harness = open_runtime_harnesses(
             runtime,
             harness_configs,
             make_settings,
             process.clock,
             sdk.tools if config.enable_sdk else None,
-            serving,
         )
         if process.meiva_harness_fallbacks is not None:
             harness.prepare_meiva_harness = process.meiva_harness_fallbacks.prepare
@@ -399,11 +379,9 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             config,
             home,
             writes,
-            harness,
             provisioned.aliases,
             process.clock.now,
             darwin=process.darwin,
-            user_home=process.user_home,
             list_agents=lambda: tuple(active),
             mint_span_id=lambda: str(fresh_agent(process.clock)),
             system_timezone=process.system_timezone,
@@ -411,7 +389,6 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         delivery_service, provider_roster, quiesce, recover_startup = host_delivery(
             writes, process, home, active - client_owned, harness, sdk, watch, usage
         )
-        harness.cli_turn_observers.append(_cli_turn_observer(usage, watch))
         provider_roster.update(dict.fromkeys(attached, Harness.ANTIGRAVITY))
         provider_roster.update(
             {
@@ -680,7 +657,7 @@ async def _run_live_services(
             writes,
             provider_roster,
             provisioned.aliases,
-            harness.schedule_work,
+            delivery_service.schedule_work,
             harness.models,
             worker_identities,
             shells.active_count,
@@ -688,7 +665,7 @@ async def _run_live_services(
             birth_labels=mcp_bridge.labels.birth,
             birth_displays=displays,
             context_usage=harness.initial.context_usage_store.get,
-            running_inbox=delivery_service.running_inbox,
+            running_turn_id=delivery_service.running_turn_id,
         )
         op_workers, op_relay = await configure_user_peers(
             config,
@@ -740,11 +717,8 @@ async def _run_live_services(
         _ = tasks.create_task(sweep_queues(inbox, outbox, stop))
         _ = tasks.create_task(_warm_rosters(local_routes, op_relay))
         _ = tasks.create_task(shells.sweep_loop(stop))
-        _ = tasks.create_task(harness.monitor(stop, poll_s=config.poll_s))
         _ = tasks.create_task(live_status.sync_loop(stop))
-        _ = tasks.create_task(
-            run_initial_usage_sync(usage.usage_sync, usage.usage_ledger.backfill_agent)
-        )
+        _ = tasks.create_task(run_initial_usage_sync(usage.usage_sync))
         _ = tasks.create_task(mcp_bridge.hub.run_webhook_worker(stop))
         _ = tasks.create_task(run_schedule_engine(engine, stop))
         _start_peer_tasks(

@@ -43,17 +43,15 @@ from services.agent_runner.agent_host.invocation.host_local import (
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.peer import (
     read_peer_status,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    RecordedTurns,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
     AgyProviderStatus,
     AttachedRunStatusReader,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_call_wire import AGENT_CALL
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls import AgentPeerCalls
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
-    HostTurnResult,
-)
 
 
 class _AirHostsTarget:
@@ -105,10 +103,6 @@ def _nonce_factory() -> Callable[[], str]:
     return lambda: f"operation-{next(sequence)}"
 
 
-async def _unexpected(_turn: HostTurnInput) -> HostTurnResult:
-    raise AssertionError("the source must not execute a target turn")
-
-
 async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> AttachedRunStatus | None:
     return None
 
@@ -120,7 +114,7 @@ def require_claim(_conn: object) -> None:
 @asynccontextmanager
 async def _wire(
     host: HostLocalWrites,
-    turns: HostTurnExecutor,
+    turns: RecordedTurns,
     *,
     read_attached_status: Callable[
         [UUID, HostScopeCheck], Awaitable[AttachedRunStatus | None]
@@ -190,12 +184,12 @@ async def test_peer_status_read_uses_injected_attached_status(
 
     async with _wire(
         host,
-        HostTurnExecutor(host, _unexpected, _now),
+        RecordedTurns(),
         read_attached_status=read_attached_status,
     ) as (exchange, _server):
         calls = AgentPeerCalls(
             ingress,
-            HostTurnExecutor(ingress, _unexpected, _now),
+            RecordedTurns(),
             _nonce_factory(),
             AgentMessageDelivery(ingress, locator=_AirHostsTarget()),
             exchange,
@@ -228,13 +222,13 @@ async def test_peer_status_read_stalls_provider_and_returns_unavailable(
         reader = AttachedRunStatusReader(host, provider)
         async with _wire(
             host,
-            HostTurnExecutor(host, _unexpected, _now),
+            RecordedTurns(),
             read_attached_status=reader.read_if_attached,
             http_timeout=5.0,
         ) as (exchange, _server):
             calls = AgentPeerCalls(
                 ingress,
-                HostTurnExecutor(ingress, _unexpected, _now),
+                RecordedTurns(),
                 _nonce_factory(),
                 AgentMessageDelivery(ingress, locator=_AirHostsTarget()),
                 exchange,
@@ -248,7 +242,7 @@ async def test_peer_status_read_stalls_provider_and_returns_unavailable(
     assert elapsed < 5.0
 
 
-def _unexpected_running(_agent: UUID) -> int | None:
+def _unexpected_running(_agent: UUID) -> str | None:
     raise AssertionError("a remote status read must not inspect local turns")
 
 
@@ -280,7 +274,7 @@ async def test_read_peer_status_maps_failed_remote_status_to_unavailable(
 
     calls = AgentPeerCalls(
         ingress,
-        HostTurnExecutor(ingress, _unexpected, _now),
+        RecordedTurns(),
         _nonce_factory(),
         AgentMessageDelivery(ingress, locator=_AirHostsTarget()),
         exchange,

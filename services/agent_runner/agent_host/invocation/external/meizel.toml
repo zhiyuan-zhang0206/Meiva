@@ -1,15 +1,11 @@
-exports = ["harness_skills.py", "host_agy_residents.py", "host_agy_writer.py", "host_commands.py", "host_compact.py", "host_harness.py", "host_harness_proofs.py", "host_projection.py", "host_projection_reads.py", "host_record.py", "host_residents.py", "host_writer_fence.py", "meiva_harness.py", "meiva_harness_config.py", "resident_policy.py"]
+exports = ["harness_process.py", "harness_skills.py", "host_commands.py", "host_harness.py", "host_input.py", "host_projection.py", "host_projection_reads.py", "meiva_harness.py", "meiva_harness_config.py", "meiva_harness_session.py", "resident_policy.py"]
 
 [uses]
-"host_agy_residents.py" = ["host_agy_writer.py", "host_record.py", "host_residents.py", "resident_policy.py"]
-"host_residents.py" = ["host_record.py", "resident_policy.py"]
-"host_compact.py" = ["host_agy_residents.py", "host_residents.py"]
-"host_harness.py" = ["host_agy_writer.py", "host_agy_residents.py", "host_residents.py", "host_commands.py", "host_compact.py", "host_projection.py", "host_writer_fence.py", "resident_policy.py", "input_context.py"]
-"host_record.py" = []
+"host_harness.py" = ["harness_process.py", "host_commands.py", "host_input.py", "host_projection.py", "input_context.py"]
+"host_input.py" = ["host_commands.py", "input_context.py"]
 "host_projection.py" = []
 "host_projection_reads.py" = ["host_projection.py"]
-"host_harness_proofs.py" = ["host_record.py"]
-"meiva_harness.py" = ["host_writer_fence.py", "meiva_harness_config.py"]
+"meiva_harness.py" = ["meiva_harness_config.py", "meiva_harness_session.py"]
 
 [purity]
 "__init__.py" = "strict"

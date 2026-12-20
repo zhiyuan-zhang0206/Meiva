@@ -161,15 +161,6 @@ class Usage:
 
 
 @dataclass(frozen=True, slots=True)
-class ProviderRecordProjection:
-    file_id: tuple[int, int]
-    input_key: str
-    input_row: tuple[int, str]
-    planner_rows: tuple[tuple[int, str], ...]
-    steered_rows: tuple[tuple[str, int, str], ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
 class TurnCompleted:
     turn_id: str
     session_id: str | None
@@ -201,7 +192,6 @@ class TurnCompleted:
     # `subtype="success"`.
     error_code: str | None = None
     usage_uncertain: bool = False
-    record_projection: ProviderRecordProjection | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,6 +245,7 @@ class StreamEndReason(StrEnum):
     UNKNOWN_EOF = "unknown_eof"
     PROTOCOL_ERROR = "protocol_error"
     PROCESS_ERROR = "process_error"
+    CONFIGURATION_ERROR = "configuration_error"
 
 
 @dataclass(frozen=True, slots=True)

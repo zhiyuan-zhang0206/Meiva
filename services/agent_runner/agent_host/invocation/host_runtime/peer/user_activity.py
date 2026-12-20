@@ -24,6 +24,7 @@ from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.lm.harness import ContextUsage
 from base.lm.harness.session import BackgroundItem, BackgroundKind
+from services.agent_runner.agent_host.invocation.directory_activity import read_directory_activity
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
     HostScopeCheck,
@@ -32,9 +33,6 @@ from services.agent_runner.agent_host.invocation.host_local import (
 from services.agent_runner.agent_host.invocation.host_schedules.store import (
     has_schedule_table,
     read_schedules,
-)
-from services.agent_runner.agent_host.invocation.host_turn_store import (
-    read_directory_activity,
 )
 
 from ..config import AgentConfig, DirectoryFacts, ManagedBirthFacts
@@ -141,7 +139,7 @@ class UserActivity:
     birth_labels: Callable[[UUID], str | None] | None = None
     birth_displays: Callable[[UUID], bool] | None = None
     context_usage: Callable[[UUID], ContextUsage | None] | None = None
-    running_inbox: Callable[[UUID], int | None] = field(kw_only=True)
+    running_turn_id: Callable[[UUID], str | None] = field(kw_only=True)
     _worker_cache: dict[UUID, tuple[_WorkerStamp, _CachedWorker]] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
@@ -320,8 +318,10 @@ class UserActivity:
             return worker
         shells = self._platform_shell_count(worker.agent)
         alias = None if identity.alias is None else str(identity.alias)
+        status = "running" if self.running_turn_id(worker.agent) is not None else "idling"
         if (
-            worker.active_shells_count == shells
+            worker.status == status
+            and worker.active_shells_count == shells
             and worker.model == identity.model
             and worker.alias == alias
             and worker.display_to_user == identity.display_to_user
@@ -333,12 +333,12 @@ class UserActivity:
                 "model": identity.model,
                 "display_to_user": identity.display_to_user,
                 "active_shells_count": shells,
+                "status": status,
             }
         )
 
     def _worker(self, agent: UUID, identity: WorkerIdentity, conn: Connection) -> LiveSubagent:
         activity = read_directory_activity(conn)
-        running = self.running_inbox(agent) is not None
         last_active = identity.last_active_at
         if activity is not None:
             last_active = activity[1] if last_active is None else max(last_active, activity[1])
@@ -348,7 +348,7 @@ class UserActivity:
             agent=agent,
             alias=None if identity.alias is None else str(identity.alias),
             label=effective_label(conn, identity.label),
-            status="running" if running else "idling",
+            status="idling",
             harness=self.agents[agent],
             node=node,
             model=identity.model,
@@ -416,7 +416,7 @@ class UserActivity:
         node = self.writes.node.local_node
         if client_owned_home(conn):
             capabilities = capabilities.model_copy(update={"stop": False, "attachments": None})
-        running = self.running_inbox(agent) is not None
+        running = self.running_turn_id(agent) is not None
         platform_shells, shell_count = self._project_shells(agent, include_shells=include_shells)
         chat_view = (
             read_chat_view(

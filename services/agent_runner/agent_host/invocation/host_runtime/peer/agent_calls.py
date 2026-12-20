@@ -13,6 +13,7 @@ from base.agents.inbox.host_write import (
     NotCurrentHostError,
     NotHomeError,
     OperationKey,
+    OperationKeyConflictError,
     OriginPrincipal,
     PrincipalNotAuthorizedError,
 )
@@ -34,14 +35,12 @@ from base.api_contracts.live_chat import (
 )
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.trust import PeerContractError
-from base.db.sqlite.schemas.host import HOST_DB
 from base.host.net.peer_exchange import NOT_HOME_STATUS, PeerHTTPStatusError, PeerNotHomeReply
 
 from ...agent_message_delivery import AgentHome, AgentMessageDelivery, PeerMessageExchange
 from ...agent_message_wire import AgentMessagePacket
 from ...external.host_projection_reads import ProjectionReader
 from ...host_local import HostLocalWrites, HostScopeCheck
-from ...host_turn_types import HostTurnRecord
 from .agent_call_wire import (
     AGENT_CALL,
     AGENT_CALL_NODE,
@@ -58,15 +57,9 @@ from .agent_call_wire import (
     ReadStatus,
     RemoteSpawnCall,
     RemoteSpawnReply,
-    Selection,
     Snapshot,
     StatusResult,
     TurnSnapshot,
-)
-from .agent_interrupt import (
-    has_interrupt_intent_schema,
-    install_interrupt_intent_schema,
-    interrupt_intent,
 )
 
 type _Request = Snapshot | ReadStatus | LastMessage | Interrupt
@@ -74,8 +67,7 @@ type _Reply = TurnSnapshot | StatusResult | LastMessageResult | InterruptResult
 type ReadAttachedStatus = Callable[[UUID, HostScopeCheck], Awaitable[AttachedRunStatus | None]]
 type _SourceClaim = Callable[[Connection], None]
 # Who calls: an Agent hosted here, or `NODE_CALLER`, this node for a caller that is no Agent
-# (an external MCP client). A node call keeps its state in `host.db` and reaches the target as
-# `external:mcp`, the principal the same call has when the target is hosted here.
+# (an external MCP client). A node call reaches the target as `external:mcp`.
 type CallSource = UUID | None
 NODE_CALLER: CallSource = None
 
@@ -101,11 +93,15 @@ class ExternalBirthHandler(Protocol):
 class TurnCancelPort(Protocol):
     def running_inbox(self, agent: UUID) -> int | None: ...
 
-    def interrupt_with_reason(
-        self, request: InboundRequest, *, selected: int | None, authorize: HostScopeCheck
-    ) -> tuple[bool, HostTurnRecord | None]: ...
+    def running_turn_id(self, agent: UUID) -> str | None: ...
 
-    def signal_cancel(self, agent: UUID, record: HostTurnRecord) -> None: ...
+    def interrupt_with_reason(
+        self, request: InboundRequest, *, selected: str | None, authorize: HostScopeCheck
+    ) -> tuple[bool, int | None]: ...
+
+    def request_cancel(
+        self, agent: UUID, *, turn_id: str, authorize: HostScopeCheck | None = None
+    ) -> bool: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,7 +125,10 @@ class AgentPeerCalls:
         authorize_source: _SourceClaim = _no_claim,
     ) -> HostAgentResult:
         if isinstance(request, InterruptAgent):
-            return await self._interrupt(source, target, request, authorize_source)
+            reply = await self.interrupt_target(
+                source, target, request.message, request.operation_key, authorize_source
+            )
+            return AgentInterruptResult(interrupted=reply.interrupted)
         if isinstance(request, ReadAgentStatus):
             reply = await self._call(source, target, ReadStatus(), authorize_source)
             if not isinstance(reply, StatusResult):
@@ -140,59 +139,31 @@ class AgentPeerCalls:
             raise PeerContractError("peer Agent did not return its last message")
         return AgentLastMessageRead(text=reply.text)
 
-    async def _interrupt(
+    async def interrupt_target(
         self,
         source: CallSource,
         target: UUID,
-        request: InterruptAgent,
-        authorize_source: _SourceClaim,
-    ) -> AgentInterruptResult:
-        key = OperationKey(request.operation_key or self.nonce()).value
-
-        def intent(selection: Selection | None = None) -> Selection | None:
-            with self._source(source, authorize_source, write=selection is not None) as conn:
-                if source is not None:
-                    if selection is not None:
-                        install_interrupt_intent_schema(conn)
-                    elif not has_interrupt_intent_schema(conn):
-                        return None
-                return interrupt_intent(conn, key, target, request.message, selection=selection)
-
-        selected = await asyncio.to_thread(intent)
-        if selected is None:
-            snapshot = await self._call(source, target, Snapshot(), authorize_source)
-            if not isinstance(snapshot, TurnSnapshot):
-                raise PeerContractError("Agent interruption requires a current turn snapshot")
-            selected = await asyncio.to_thread(intent, snapshot.selection)
-            if selected is None:
-                raise RuntimeError("Agent interruption did not retain its selected turn")
+        message: str | None,
+        operation_key: str | None,
+        authorize_source: _SourceClaim = _no_claim,
+    ) -> InterruptResult:
+        key = OperationKey(operation_key or self.nonce()).value
+        snapshot = await self._call(source, target, Snapshot(), authorize_source)
+        if not isinstance(snapshot, TurnSnapshot):
+            raise PeerContractError("Agent interruption requires a current turn snapshot")
         reply = await self._call(
             source,
             target,
-            Interrupt(selection=selected, operation_key=key, message=request.message),
+            Interrupt(turn_id=snapshot.turn_id, operation_key=key, message=message),
             authorize_source,
         )
         if not isinstance(reply, InterruptResult):
             raise PeerContractError("peer Agent did not return its interruption result")
-        return AgentInterruptResult(interrupted=reply.interrupted)
+        return reply
 
     @contextmanager
-    def _source(
-        self, source: CallSource, authorize_source: _SourceClaim, *, write: bool
-    ) -> Generator[Connection]:
-        """The caller's own database: its `agent.db`, or `host.db` for this node."""
-        if source is None:
-            node = self.writes.node
-            transaction = (
-                HOST_DB.write(node.host_db, darwin=node.darwin, timeout_s=node.timeout_s)
-                if write
-                else HOST_DB.read(node.host_db, timeout_s=node.timeout_s)
-            )
-            with node.commit_gate, transaction as conn:
-                authorize_source(conn)
-                yield conn
-            return
-        with self.writes.local_turn_transaction(source, write=write) as (conn, state):
+    def _source(self, source: UUID, authorize_source: _SourceClaim) -> Generator[Connection]:
+        with self.writes.local_turn_transaction(source, write=False) as (conn, state):
             if not state.writable:
                 raise NotCurrentHostError("Agent operation requires its active source")
             authorize_source(conn)
@@ -230,7 +201,7 @@ class AgentPeerCalls:
 
         def prepare() -> None:
             if source is not None:
-                with self._source(source, authorize_source, write=False):
+                with self._source(source, authorize_source):
                     pass
             if home.node != local:
                 self.writes.require_known_host(home.node)
@@ -253,6 +224,10 @@ class AgentPeerCalls:
         try:
             reply = await self.exchange(packet)
         except PeerHTTPStatusError as exc:
+            if exc.status == 409 and isinstance(operation, Interrupt):
+                raise OperationKeyConflictError(
+                    "Agent interruption operation key identifies another reason"
+                ) from exc
             self._forget(target)
             if exc.status == NOT_HOME_STATUS:
                 try:
@@ -335,7 +310,7 @@ class AgentPeerCalls:
         def prepare() -> AgentMessagePacket:
             self.writes.require_known_host(target_node)
             if source is not None:
-                with self._source(source, authorize_source, write=False):
+                with self._source(source, authorize_source):
                     pass
             body = RemoteSpawnCall(
                 nonce=self.nonce(),
@@ -459,23 +434,31 @@ class AgentPeerCalls:
                 raise RuntimeError("Agent peer last message requires the Host projection reader")
             text = await self.projection.read_latest_reply(query.target, authorize=authorize)
             return LastMessageResult(text=text)
+        return self._interrupt_selected(query.target, operation, principal, authorize)
+
+    def _interrupt_selected(
+        self,
+        target: UUID,
+        operation: Interrupt,
+        principal: OriginPrincipal,
+        authorize: HostScopeCheck,
+    ) -> InterruptResult:
+        turn_id = operation.turn_id
+        if operation.message is None:
+            if turn_id is None:
+                _ = self._snapshot(target, authorize)
+                return InterruptResult(interrupted=False, inbox_id=None)
+            inbox_id = self.turns.running_inbox(target)
+            stopped = self.turns.request_cancel(target, turn_id=turn_id, authorize=authorize)
+            return InterruptResult(interrupted=stopped, inbox_id=inbox_id if stopped else None)
         key = sha256(operation.operation_key.encode()).hexdigest()
         request = InboundRequest(
-            query.target,
-            principal,
-            OperationKey(f"peer-interrupt:{key}"),
-            "chat",
-            operation.message,
+            target, principal, OperationKey(f"peer-interrupt:{key}"), "chat", operation.message
         )
-        interrupted, record = await asyncio.to_thread(
-            self.turns.interrupt_with_reason,
-            request,
-            selected=operation.selection.inbox_id,
-            authorize=authorize,
+        interrupted, inbox_id = self.turns.interrupt_with_reason(
+            request, selected=turn_id, authorize=authorize
         )
-        if record is not None:
-            self.turns.signal_cancel(query.target, record)
-        return InterruptResult(interrupted=interrupted)
+        return InterruptResult(interrupted=interrupted, inbox_id=inbox_id)
 
     async def _read_target_status(self, target: UUID, authorize: HostScopeCheck) -> StatusResult:
         attached = await self.read_attached_status(target, authorize)
@@ -485,8 +468,8 @@ class AgentPeerCalls:
         return StatusResult(status=status)
 
     def _turn_status(self, target: UUID, authorize: HostScopeCheck) -> AgentRunStatus:
-        selection = self._snapshot(target, authorize).selection
-        return "running" if selection.inbox_id is not None else "idling"
+        snapshot = self._snapshot(target, authorize)
+        return "running" if snapshot.turn_id is not None else "idling"
 
     def _snapshot(self, target: UUID, authorize: HostScopeCheck) -> TurnSnapshot:
         with self.writes.local_turn_transaction(target, write=False, authorize=authorize) as (
@@ -494,4 +477,4 @@ class AgentPeerCalls:
             _,
         ):
             pass
-        return TurnSnapshot(selection=Selection(inbox_id=self.turns.running_inbox(target)))
+        return TurnSnapshot(turn_id=self.turns.running_turn_id(target))

@@ -117,14 +117,13 @@ def append_publication_reference(
     *,
     mode: PublicationMode,
     created_at: datetime,
-    timeline_kind: Literal["reply", "cli_turn"] = "reply",
 ) -> StoredPublication:
     if len(runtime_source_key) != _KEY_BYTES:
         raise ValueError("Expected a canonical automatic reply reference")
     return _append(
         conn,
         StoredPublication(0, business_key, mode, created_at, runtime_source_key=runtime_source_key),
-        timeline_kind=timeline_kind,
+        timeline_kind="reply",
     )
 
 

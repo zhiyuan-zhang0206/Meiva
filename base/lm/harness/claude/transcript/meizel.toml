@@ -1,15 +1,13 @@
-exports = ["ledger.py", "output_evidence.py", "parse.py", "window.py"]
+exports = ["parse.py", "window.py"]
 
 [uses]
-"output_evidence.py" = ["parse.py", "window.py"]
 "__init__.py" = []
 "ledger.py" = ["parse.py"]
 "parse.py" = []
 "window.py" = ["parse.py"]
-"tests" = ["output_evidence.py", "parse.py", "window.py"]
+"tests" = ["parse.py", "window.py"]
 
 [purity]
-"output_evidence.py" = { mode = "off", why = "reads the explicit parent transcript for an input attempt" }
 "." = "strict"
 "__init__.py" = "strict"
 "ledger.py" = "strict"

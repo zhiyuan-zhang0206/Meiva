@@ -23,7 +23,7 @@ from base.agents.upload_delivery.host_attachments import (
     AttachmentChunk,
     AttachmentId,
 )
-from base.api_contracts.runtime_event import ConfirmedSeq
+from base.api_contracts.live_chat import LiveTurnID
 from base.api_contracts.web.attention import AttentionFocusIn
 from base.api_contracts.web.routes import (
     AGENT_ACTIVITY,
@@ -262,8 +262,8 @@ def _agent_routes(
         return await call_host("history", payload)
 
     @router.post(AGENT_CANCEL)
-    async def cancel(agent: AgentRef, inbox_id: ConfirmedSeq) -> Response:
-        return await invoke("cancel", agent, {"inbox_id": inbox_id})
+    async def cancel(agent: AgentRef, turn_id: LiveTurnID) -> Response:
+        return await invoke("cancel", agent, {"turn_id": turn_id})
 
     @router.post(AGENT_LABEL)
     async def label(agent: AgentRef, submission: LabelSubmission) -> Response:

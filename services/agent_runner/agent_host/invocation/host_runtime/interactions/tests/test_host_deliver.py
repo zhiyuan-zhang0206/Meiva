@@ -42,6 +42,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.servi
     ExternalCaller,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    RecordedTurns,
     recorded_schedule_engine,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
@@ -77,11 +78,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.host_deliver 
 from services.agent_runner.agent_host.invocation.host_runtime.peer.peer_worker import (
     serve_peer_worker,
     start_peer_worker,
-)
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
-    HostTurnResult,
 )
 from services.agent_runner.external_mcp import EventHub
 
@@ -474,9 +470,6 @@ async def test_timeline_renders_external_sender_metadata_and_fallback_lookup(
     ext_uuid = UUID("0190a000-0000-7000-8000-000000000901")
     ext_other = UUID("0190a000-0000-7000-8000-000000000902")
 
-    async def execute(_turn: HostTurnInput) -> HostTurnResult:
-        raise AssertionError("queued entries should not run")
-
     _ = writes.accept(
         InboundRequest(
             AGENT,
@@ -498,7 +491,6 @@ async def test_timeline_renders_external_sender_metadata_and_fallback_lookup(
             "Local ext msg",
         )
     )
-    _ = HostTurnExecutor(writes, execute, lambda: datetime(2026, 12, 15, tzinfo=UTC))
     reader = ProjectionReader(writes, now=lambda: datetime(2026, 12, 15, tzinfo=UTC))
     page = reader.read_candidates(
         AGENT,
@@ -543,9 +535,6 @@ async def test_bridge_delivers_from_an_ordinary_identity_to_a_peer(tmp_path: Pat
     remote_uuid = UUID("0190a000-0000-7000-8000-000000000999")
     delivered_calls: list[dict[str, object]] = []
 
-    async def execute(_turn: HostTurnInput) -> HostTurnResult:
-        raise AssertionError("direct host_deliver fixture should not execute turns")
-
     async def fake_host_deliver(
         *,
         target_node: str,
@@ -585,7 +574,7 @@ async def test_bridge_delivers_from_an_ordinary_identity_to_a_peer(tmp_path: Pat
         writes=writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE},
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
-        delivery=HostTurnExecutor(writes, execute, lambda: now),
+        delivery=RecordedTurns(),
         projection=ProjectionReader(writes, now=lambda: now),
         attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
         host_deliver=fake_host_deliver,
@@ -645,9 +634,6 @@ async def test_bridge_syncs_configured_ordinary_labels(tmp_path: Path) -> None:
         ),
     )
 
-    async def execute(_turn: HostTurnInput) -> HostTurnResult:
-        raise AssertionError("sync fixture should not execute turns")
-
     mini_bridge = HostExternalMcpBridge(
         host_db_path=ensure_host_db(tmp_path / "mini" / "state"),
         schedule_engine=recorded_schedule_engine(
@@ -662,7 +648,7 @@ async def test_bridge_syncs_configured_ordinary_labels(tmp_path: Path) -> None:
         writes=writes,
         provider_roster={AGENT: Harness.ANTIGRAVITY},
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
-        delivery=HostTurnExecutor(writes, execute, lambda: now),
+        delivery=RecordedTurns(),
         projection=ProjectionReader(writes, now=lambda: now),
         attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
         configured_agents=(cfg,),
@@ -711,7 +697,7 @@ async def test_bridge_syncs_configured_ordinary_labels(tmp_path: Path) -> None:
         writes=writes,
         provider_roster={},
         aliases=None,
-        delivery=HostTurnExecutor(writes, execute, lambda: now),
+        delivery=RecordedTurns(),
         projection=ProjectionReader(writes, now=lambda: now),
         attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
     )
@@ -746,9 +732,6 @@ async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Pat
     now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
     uuids = iter(UUID(f"0190a000-0000-7000-8000-{i:012d}") for i in range(950, 960))
 
-    async def execute(_turn: HostTurnInput) -> HostTurnResult:
-        raise AssertionError("collision fixture should not execute turns")
-
     bridge = HostExternalMcpBridge(
         host_db_path=ensure_host_db(tmp_path / "state"),
         schedule_engine=recorded_schedule_engine(
@@ -763,7 +746,7 @@ async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Pat
         writes=writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE},
         aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
-        delivery=HostTurnExecutor(writes, execute, lambda: now),
+        delivery=RecordedTurns(),
         projection=ProjectionReader(writes, now=lambda: now),
         attached_run_status=AttachedRunStatusReader(writes, _unavailable_status),
     )

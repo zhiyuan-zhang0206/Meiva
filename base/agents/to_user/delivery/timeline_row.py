@@ -14,19 +14,19 @@ from typing import Final, Literal
 
 from base.host.boundary.untyped import object_of
 
-TimelineRowKind = Literal["inbox", "publication", "reply", "cli_turn"]
-PublicationTimelineKind = Literal["publication", "reply", "cli_turn"]
+TimelineRowKind = Literal["inbox", "publication", "reply"]
+PublicationTimelineKind = Literal["publication", "reply"]
 
 _TABLE: Final = """
 CREATE TABLE IF NOT EXISTS agent_timeline_row (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind TEXT NOT NULL CHECK (kind IN ('inbox', 'publication', 'reply', 'cli_turn')),
+    kind TEXT NOT NULL CHECK (kind IN ('inbox', 'publication', 'reply')),
     inbox_id INTEGER REFERENCES host_inbox (id),
     publication_id INTEGER REFERENCES agent_publications (id),
     CHECK (
         (kind = 'inbox' AND inbox_id IS NOT NULL AND publication_id IS NULL)
         OR (
-            kind IN ('publication', 'reply', 'cli_turn')
+            kind IN ('publication', 'reply')
             AND publication_id IS NOT NULL AND inbox_id IS NULL
         )
     )

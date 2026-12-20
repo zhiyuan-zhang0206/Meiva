@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 from pydantic import UUID7, BaseModel, ConfigDict, Field
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import AgentRunStatus
+from base.api_contracts.live_chat import AgentRunStatus, LiveTurnID
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 
@@ -16,7 +16,6 @@ AGENT_SPAWN = "agent.sdk.spawn"
 AGENT_SPAWN_NODE = "agent.sdk.spawn-node"
 AGENT_SPAWN_REPLY = "agent.sdk.spawn.reply"
 
-type InboxID = Annotated[int, Field(gt=0, le=MAX_SEQ)]
 type Token = Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
 
 
@@ -36,15 +35,11 @@ class LastMessage(_Wire):
     action: Literal["last_message"] = "last_message"
 
 
-class Selection(_Wire):
-    inbox_id: InboxID | None
-
-
 class Interrupt(_Wire):
     action: Literal["interrupt"] = "interrupt"
-    selection: Selection
+    turn_id: LiveTurnID | None
     operation_key: Token
-    message: Annotated[str, Field(min_length=1, max_length=64 * 1024, pattern=r"\S")]
+    message: Annotated[str, Field(min_length=1, max_length=64 * 1024, pattern=r"\S")] | None
 
 
 class AgentCall(_Wire):
@@ -57,7 +52,7 @@ class AgentCall(_Wire):
 
 class TurnSnapshot(_Wire):
     kind: Literal["snapshot"] = "snapshot"
-    selection: Selection
+    turn_id: LiveTurnID | None
 
 
 class LastMessageResult(_Wire):
@@ -73,6 +68,7 @@ class StatusResult(_Wire):
 class InterruptResult(_Wire):
     kind: Literal["interrupt"] = "interrupt"
     interrupted: bool
+    inbox_id: Annotated[int, Field(gt=0, le=MAX_SEQ)] | None
 
 
 class AgentCallReply(_Wire):
