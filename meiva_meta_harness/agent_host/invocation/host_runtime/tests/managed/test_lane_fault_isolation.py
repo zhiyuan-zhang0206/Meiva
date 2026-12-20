@@ -1,0 +1,198 @@
+"""Verify that unexpected harness exceptions are isolated to a single delivery lane."""
+
+import asyncio
+from collections.abc import AsyncGenerator, Sequence
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.harness.arp.commands import SteerCommand
+from base.api_contracts.harness.arp.events import ArpEvent, ContextUsage
+from base.clock.tests.fakes import system_clock
+from base.lm.harness.cancel import CancelReport, unobserved_cancel
+from base.lm.harness.delivery import HarnessInput
+from base.lm.harness.protocol import HarnessSession
+from base.lm.harness.session import BackgroundWork
+from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_session import (
+    RecordDrain,
+    Terminal,
+)
+from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT
+from meiva_meta_harness.domain.inbox.host_write import (
+    InboundRequest,
+    OperationKey,
+    OriginPrincipal,
+)
+
+from ..host_fixture import fixture_host
+
+
+class _VendorSDKError(Exception):
+    """Custom exception not inheriting from OSError, RuntimeError, or ValueError."""
+
+
+class _FailingSession:
+    harness = "claude_code"
+    generation = 1
+
+    def __init__(
+        self,
+        *,
+        deliver_error: Exception | None = None,
+        close_error: Exception | None = None,
+    ) -> None:
+        self.deliver_error = deliver_error
+        self.close_error = close_error
+        self.stream: asyncio.Queue[ArpEvent | None] = asyncio.Queue()
+        self.closed = asyncio.Event()
+        self.delivered = asyncio.Event()
+        self.recovered = asyncio.Event()
+        self.close_reasons: list[str] = []
+
+    async def start(self, *, resume: str | None = None) -> None:
+        pass
+
+    async def close(self, *, reason: str = "closed") -> None:
+        self.close_reasons.append(reason)
+        self.stream.put_nowait(None)
+        self.closed.set()
+        if self.close_error is not None:
+            raise self.close_error
+
+    async def events(self) -> AsyncGenerator[ArpEvent, None]:
+        while (event := await self.stream.get()) is not None:
+            yield event
+
+    async def deliver(self, inputs: Sequence[HarnessInput]) -> None:
+        del inputs
+        self.delivered.set()
+        if self.deliver_error is not None:
+            error, self.deliver_error = self.deliver_error, None
+            raise error
+        self.recovered.set()
+
+    async def steer(self, command: SteerCommand) -> bool:
+        del command
+        return False
+
+    async def interrupt(self, *, turn_id: str | None = None) -> CancelReport:
+        return unobserved_cancel(turn_id=turn_id)
+
+    async def compact(self) -> None:
+        raise AssertionError("This fixture does not compact")
+
+    def context_usage(self) -> ContextUsage | None:
+        return None
+
+    def background_work(self) -> BackgroundWork:
+        return BackgroundWork()
+
+
+class _Driver:
+    def __init__(
+        self,
+        session: _FailingSession,
+        *,
+        open_error: Exception | None = None,
+    ) -> None:
+        self.session = session
+        self.open_error = open_error
+        self.open_attempted = asyncio.Event()
+
+    async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
+        del agent, first
+        self.open_attempted.set()
+        if self.open_error is not None:
+            raise self.open_error
+        await self.session.start()
+        return self.session
+
+    async def prepare_input(
+        self, agent: UUID, session: HarnessSession, batch: HarnessTurn
+    ) -> HarnessInput:
+        del agent, session
+        return HarnessInput.of(batch.key, batch.inbound.content)
+
+    async def observe_event(self, agent: UUID, session: HarnessSession, event: ArpEvent) -> bool:
+        del agent, session, event
+        return False
+
+    async def close_session(self, agent: UUID, session: HarnessSession, *, reason: str) -> None:
+        del agent
+        await session.close(reason=reason)
+
+    async def project(
+        self,
+        agent: UUID,
+        session: HarnessSession,
+        *,
+        writer_alive: bool,
+        terminal: Terminal | None,
+        submitted: tuple[HarnessTurn, ...],
+    ) -> RecordDrain:
+        del agent, session, writer_alive, terminal, submitted
+        return RecordDrain(frozenset())
+
+
+def _request(text: str) -> InboundRequest:
+    return InboundRequest(
+        AGENT,
+        OriginPrincipal("user:fixture"),
+        OperationKey(text),
+        "chat",
+        text,
+        delivery=InboxDelivery.QUEUE,
+    )
+
+
+async def test_run_lane_isolates_custom_exception_from_open_session(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    session = _FailingSession()
+    driver = _Driver(session, open_error=_VendorSDKError("missing session"))
+    delivery = DeliveryService(writes, system_clock(), driver, mint_selection=lambda: "sel")
+    wake, stop = asyncio.Event(), asyncio.Event()
+    _ = writes.accept(_request("hello"))
+    worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
+    try:
+        async with asyncio.timeout(5):
+            _ = await driver.open_attempted.wait()
+            await asyncio.sleep(0.05)
+            assert not worker.done()
+    finally:
+        stop.set()
+        wake.set()
+        await asyncio.wait_for(worker, 5)
+
+
+@pytest.mark.parametrize("close_error", [None, _VendorSDKError("close boom")])
+async def test_run_lane_isolates_custom_exception_from_deliver_and_closes_session(
+    tmp_path: Path, close_error: Exception | None
+) -> None:
+    writes = fixture_host(tmp_path)
+    session = _FailingSession(
+        deliver_error=_VendorSDKError("sdk boom"),
+        close_error=close_error,
+    )
+    driver = _Driver(session)
+    delivery = DeliveryService(writes, system_clock(), driver, mint_selection=lambda: "sel")
+    wake, stop = asyncio.Event(), asyncio.Event()
+    _ = writes.accept(_request("hello"))
+    worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
+    try:
+        async with asyncio.timeout(5):
+            _ = await session.delivered.wait()
+            _ = await session.closed.wait()
+            if close_error is None:
+                _ = await session.recovered.wait()
+            else:
+                await asyncio.sleep(0.05)
+            assert not worker.done()
+            assert session.close_reasons == ["harness command failed"]
+    finally:
+        stop.set()
+        wake.set()
+        await asyncio.wait_for(worker, 5)

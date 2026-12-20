@@ -229,6 +229,9 @@ class FakeClaudeSDKClient:
         self.interrupt_acknowledged = asyncio.Event()
         self.on_query: Callable[[str], None] | None = None
         self.query_error: Exception | None = None
+        self.interrupt_error: Exception | None = None
+        self.disconnect_error: Exception | None = None
+        self.disconnect_calls = 0
         self.sent: list[dict[str, Any]] = []
         self.waiting: list[tuple[str | None, Any]] = []
         # meiva:note
@@ -244,6 +247,8 @@ class FakeClaudeSDKClient:
 
     async def connect(self) -> None:
         self.connected = True
+        if self._sdk.connect_error is not None:
+            raise self._sdk.connect_error
         reported = self.options.session_id or self.options.resume or self._sdk.new_session_id
         if self._sdk.defer_init:
             return
@@ -260,14 +265,19 @@ class FakeClaudeSDKClient:
         )
 
     async def get_server_info(self) -> object:
+        if self._sdk.server_info_error is not None:
+            raise self._sdk.server_info_error
         return self._sdk.server_info
 
     async def disconnect(self) -> None:
+        self.disconnect_calls += 1
         self.disconnected = True
         await self._cancel_turn()
         if self._sdk.probe is not None:
             self._sdk.probe.reap(self._sdk.cli_pid)
         self._queue.put_nowait(_END)
+        if self.disconnect_error is not None:
+            raise self.disconnect_error
 
     def unblock(self) -> None:
         self._blocker.set()
@@ -397,6 +407,8 @@ class FakeClaudeSDKClient:
 
     async def interrupt(self) -> None:
         self.interrupts += 1
+        if self.interrupt_error is not None:
+            raise self.interrupt_error
         await self._cancel_turn()
         if self.on_interrupt is not None:
             self.on_interrupt()
@@ -457,12 +469,18 @@ class FakeSDK:
         cli_pid: int = 4242,
         defer_init: bool = False,
         server_info: object = None,
+        connect_error: Exception | None = None,
+        server_info_error: Exception | None = None,
+        disconnect_error: Exception | None = None,
     ) -> None:
         self.scripts: list[list[Any]] = list(scripts or [])
         self.compact_scripts: list[list[Any]] = list(compact_scripts or [])
         self.cli_pid = cli_pid
         self.defer_init = defer_init
         self.server_info = server_info
+        self.connect_error = connect_error
+        self.server_info_error = server_info_error
+        self.disconnect_error = disconnect_error
         # meiva:note
         # The real SDK terminates its CLI before `disconnect()` returns; a fake that
         # left it alive would make every close test wait out the adapter's settle
@@ -477,6 +495,7 @@ class FakeSDK:
     def ClaudeSDKClient(self, options: ClaudeAgentOptions) -> FakeClaudeSDKClient:
         client = FakeClaudeSDKClient(options, sdk=self)
         client.passive = self.passive
+        client.disconnect_error = self.disconnect_error
         self.clients.append(client)
         return client
 

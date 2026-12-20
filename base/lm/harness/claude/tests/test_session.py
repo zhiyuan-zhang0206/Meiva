@@ -4,12 +4,15 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+import claude_agent_sdk
 import pytest
 
 from base.api_contracts.harness.arp.events import (
     ContextCompacted,
     ContextUsage,
+    InputLost,
     RateLimitObserved,
+    SessionFailed,
     TurnCompleted,
     TurnStarted,
     UnsolicitedOutput,
@@ -397,3 +400,147 @@ def test_context_window_reads_the_result_model_usage() -> None:
         )
         is None
     )
+
+
+async def test_start_connect_result_error_raises_runtime_error_and_cleans_up(
+    tmp_path: Path,
+) -> None:
+    sdk_err = claude_agent_sdk.ResultError(
+        "No conversation found with session ID: missing-123", exit_code=1
+    )
+    sdk = FakeSDK(connect_error=sdk_err)
+    session = ClaudeSession(
+        BridgeConfig(cwd=tmp_path),
+        environ={"HOME": str(tmp_path)},
+        binding=SessionBinding(),
+        sdk=sdk,
+        clock=system_clock(),
+    )
+    with pytest.raises(
+        RuntimeError, match="No conversation found with session ID: missing-123"
+    ) as excinfo:
+        await session.start(resume="missing-123")
+    assert excinfo.value.__cause__ is sdk_err
+    assert session._client is None
+    assert session.cli_pid is None
+    client = sdk.clients[-1]
+    assert client.disconnected is True
+    assert client.disconnect_calls == 1
+    await session.close()
+    assert client.disconnect_calls == 1
+
+
+async def test_start_server_info_sdk_error_raises_runtime_error_and_cleans_up(
+    tmp_path: Path,
+) -> None:
+    sdk_err = claude_agent_sdk.CLIConnectionError("server info failed")
+    sdk = FakeSDK(server_info_error=sdk_err)
+    session = ClaudeSession(
+        BridgeConfig(cwd=tmp_path),
+        environ={"HOME": str(tmp_path)},
+        binding=SessionBinding(),
+        sdk=sdk,
+        clock=system_clock(),
+    )
+    with pytest.raises(RuntimeError, match="server info failed") as excinfo:
+        await session.start()
+    assert excinfo.value.__cause__ is sdk_err
+    assert session._client is None
+    assert session.cli_pid is None
+    assert sdk.clients[-1].disconnected is True
+    await session.close()
+
+
+async def test_start_connect_sdk_error_not_masked_by_disconnect_error(tmp_path: Path) -> None:
+    connect_err = claude_agent_sdk.ResultError("session missing", exit_code=1)
+    cleanup_err = claude_agent_sdk.CLIConnectionError("cleanup failed")
+    sdk = FakeSDK(connect_error=connect_err, disconnect_error=cleanup_err)
+    session = ClaudeSession(
+        BridgeConfig(cwd=tmp_path),
+        environ={"HOME": str(tmp_path)},
+        binding=SessionBinding(),
+        sdk=sdk,
+        clock=system_clock(),
+    )
+    with pytest.raises(RuntimeError, match="session missing") as excinfo:
+        await session.start()
+    assert excinfo.value.__cause__ is connect_err
+    assert session._client is None
+    assert sdk.clients[-1].disconnect_calls == 1
+
+
+async def test_deliver_sdk_error_raises_runtime_error_and_marks_input_lost(
+    tmp_path: Path,
+) -> None:
+    sdk = FakeSDK()
+    session, events, drain = await _started_session(tmp_path, sdk)
+    try:
+        sdk_err = claude_agent_sdk.ClaudeSDKError("query transport broken")
+        sdk.clients[-1].query_error = sdk_err
+        with pytest.raises(RuntimeError, match="query transport broken") as excinfo:
+            await session.deliver([HarnessInput.of(key="k1", text="hello")])
+        assert excinfo.value.__cause__ is sdk_err
+        lost = await _wait_for(events, InputLost)
+        assert lost.key == "k1"
+    finally:
+        await _close(session, drain)
+
+
+async def test_interrupt_sdk_error_raises_runtime_error(tmp_path: Path) -> None:
+    sdk = FakeSDK(scripts=[[Block()]])
+    session, events, drain = await _started_session(tmp_path, sdk)
+    try:
+        await session.deliver([HarnessInput.of(key="k1", text="hello")])
+        await _wait_for(events, TurnStarted)
+        sdk_err = claude_agent_sdk.ProcessError("interrupt failed", exit_code=1)
+        sdk.clients[-1].interrupt_error = sdk_err
+        with pytest.raises(RuntimeError, match="interrupt failed") as excinfo:
+            await session.interrupt()
+        assert excinfo.value.__cause__ is sdk_err
+    finally:
+        await _close(session, drain)
+
+
+async def test_read_loop_sdk_error_emits_session_failed(tmp_path: Path) -> None:
+    sdk = FakeSDK()
+    session, events, drain = await _started_session(tmp_path, sdk)
+    try:
+        sdk_err = claude_agent_sdk.ResultError("stream crashed", exit_code=1)
+        sdk.clients[-1].fail_stream(sdk_err)
+        failed = await _wait_for(events, SessionFailed)
+        assert "stream crashed" in failed.error
+        assert session._reader is not None
+        await asyncio.wait_for(session._reader, 2)
+        assert session._reader.exception() is None
+    finally:
+        await _close(session, drain)
+
+
+async def test_close_disconnect_sdk_error_raises_runtime_error_and_finishes_close(
+    tmp_path: Path,
+) -> None:
+    sdk = FakeSDK()
+    session, _events_list, drain = await _started_session(tmp_path, sdk)
+    sdk_err = claude_agent_sdk.CLIConnectionError("disconnect failed")
+    sdk.clients[-1].disconnect_error = sdk_err
+    try:
+        with pytest.raises(RuntimeError, match="disconnect failed") as excinfo:
+            await session.close()
+        assert excinfo.value.__cause__ is sdk_err
+        assert session._closed is True
+    finally:
+        drain.cancel()
+        await asyncio.gather(drain, return_exceptions=True)
+
+
+async def test_compact_query_sdk_error_raises_harness_compact_error(tmp_path: Path) -> None:
+    sdk = FakeSDK()
+    session, _events_list, drain = await _started_session(tmp_path, sdk)
+    try:
+        sdk_err = claude_agent_sdk.ProcessError("compact failed", exit_code=1)
+        sdk.clients[-1].query_error = sdk_err
+        with pytest.raises(HarnessCompactError, match="compact failed") as excinfo:
+            await session.compact()
+        assert excinfo.value.__cause__ is sdk_err
+    finally:
+        await _close(session, drain)

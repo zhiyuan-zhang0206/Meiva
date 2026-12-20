@@ -109,6 +109,7 @@ from base.lm.harness.session.failure import (
     CompactWhileRunningError,
     HarnessCompactError,
 )
+from base.log import logger
 
 
 async def _one_message(message: dict[str, object]) -> AsyncIterator[dict[str, object]]:
@@ -210,11 +211,15 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         _ = self._begin_generation()
         self._resume_candidate = resume
         client = self._build_client(resume)
-        await client.connect()
+        try:
+            await client.connect()
+            info = await client.get_server_info()
+        except claude_agent_sdk.ClaudeSDKError as exc:
+            self._client = None
+            await _disconnect_quietly(client)
+            raise RuntimeError(str(exc)) from exc
         self._client = client
-        self._subscription_account_key = initialized_subscription_account(
-            await client.get_server_info()
-        )
+        self._subscription_account_key = initialized_subscription_account(info)
         self._cli_pid = client_pid(client)
         _ = apply_process_oom_score_adj(self._cli_pid, self.config.oom_score_adj, probe=self._probe)
         await self._enter_tasks()
@@ -241,7 +246,10 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             await self._close_tasks()
             if client is not None:
                 child = client_process(client)
-                await client.disconnect()
+                try:
+                    await client.disconnect()
+                except claude_agent_sdk.ClaudeSDKError as exc:
+                    raise RuntimeError(str(exc)) from exc
                 self._exit_code = process_returncode(child)
         finally:
             self._finish_close(reason)
@@ -304,6 +312,9 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         self._uuid_keys[wire_id] = entry.key
         try:
             await client.query(_one_message(user_message(entry)))
+        except claude_agent_sdk.ClaudeSDKError as exc:
+            self._apply(self._ledger.lost(entry.key))
+            raise RuntimeError(str(exc)) from exc
         except Exception:
             self._apply(self._ledger.lost(entry.key))
             raise
@@ -436,7 +447,10 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
 
         await asyncio.shield(self._spawn(send()))
         if errors:
-            raise errors[0]
+            error = errors[0]
+            if isinstance(error, claude_agent_sdk.ClaudeSDKError):
+                raise RuntimeError(str(error)) from error
+            raise error
 
     def _build_client(self, resume: str | None) -> ClaudeClientProtocol:
         options = self._sdk.ClaudeAgentOptions
@@ -838,6 +852,13 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         if self._client is None:
             raise SessionClosedError("session is not started")
         return self._client
+
+
+async def _disconnect_quietly(client: ClaudeClientProtocol) -> None:
+    try:
+        await client.disconnect()
+    except Exception:
+        logger.opt(exception=True).warning("Claude client cleanup failed after startup error")
 
 
 # meiva:note

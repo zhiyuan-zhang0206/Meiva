@@ -714,10 +714,15 @@ class DeliveryService:
                 while await self._advance_locked(agent, state):
                     if stop.is_set():
                         break
-            except (OSError, RuntimeError, ValueError):
+            except Exception:
                 logger.opt(exception=True).warning("Harness command failed for agent {}", agent)
                 if state.session is not None and not state.unreaped:
-                    await self._close(agent, state, reason="harness command failed")
+                    try:
+                        await self._close(agent, state, reason="harness command failed")
+                    except Exception:
+                        logger.opt(exception=True).warning(
+                            "Harness close failed after command failure for agent {}", agent
+                        )
 
     async def _stop_lane(self, agent: UUID, state: AgentLane) -> None:
         if state.unreaped:
