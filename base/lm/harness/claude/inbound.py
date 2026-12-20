@@ -11,12 +11,9 @@ from base.lm.harness.session import BackgroundItem, BackgroundKind, describe
 
 
 # meiva:note
-# What one inbound SDK message means to the session, read off the name of the class the
-# injected SDK emitted: a result is a turn boundary, the three task messages are reports
-# about work outside the turn, the session messages are about the session, and everything
-# else arrived inside the running turn. Dispatch is by class name rather than `isinstance`
-# because the SDK is injected and a test fake carries the same class names and fields; a
-# name nobody knows is inside the turn, which is how a newer SDK stays compatible.
+# What one inbound CLI stream-json frame means to the session, dispatched by
+# `(type, subtype)`. Unknown top-level types and unknown `system` subtypes stay
+# `SESSION` no-ops so newer CLI builds cannot open spurious turns.
 # meiva:link base/lm/harness/claude/docs/claude.md
 class MessageKind(StrEnum):
     RESULT = "result"
@@ -27,65 +24,68 @@ class MessageKind(StrEnum):
     TURN = "turn"
 
 
-def message_kind(class_name: str) -> MessageKind:
-    match class_name:
-        case "ResultMessage":
-            return MessageKind.RESULT
-        case "TaskNotificationMessage":
+def message_kind(message: Mapping[str, object]) -> MessageKind:
+    frame_type = message.get("type")
+    if frame_type == "result":
+        return MessageKind.RESULT
+    if frame_type == "system":
+        subtype = message.get("subtype")
+        if subtype == "task_notification":
             return MessageKind.TASK_NOTIFICATION
-        case "TaskStartedMessage":
+        if subtype == "task_started":
             return MessageKind.TASK_STARTED
-        case "TaskUpdatedMessage":
+        if subtype == "task_updated":
             return MessageKind.TASK_UPDATED
         # meiva:note
-        # A hook report (a SessionStart hook in the user's settings runs before the CLI echoes the first
-        # input) is about the session, never content of a turn: read as turn content it opened a turn
-        # that no input and no CLI behaviour had begun, and the real turn then joined it.
+        # Hook reports, task progress, init, compact_boundary and any future
+        # system subtype belong to the session and never open a turn.
         # meiva:link base/lm/harness/claude/docs/claude.md
-        case "RateLimitEvent" | "SystemMessage" | "HookEventMessage" | "TaskProgressMessage":
-            return MessageKind.SESSION
-        case _:
-            return MessageKind.TURN
+        return MessageKind.SESSION
+    if frame_type in ("assistant", "user", "stream_event"):
+        return MessageKind.TURN
+    return MessageKind.SESSION
 
 
 # meiva:note
-# A user message is either the result of a tool the model called (content of the running turn) or the
-# CLI's echo of an input that entered the conversation. Only the first has `ToolResultBlock`s.
+# A user message is either the result of a tool the model called (content of the
+# running turn) or the CLI's echo of an input that entered the conversation.
+# Only the first carries `tool_result` blocks in `message.content`.
 # meiva:link base/lm/harness/claude/docs/claude.md
-def is_tool_result(message: object) -> bool:
-    content: object = getattr(message, "content", None)
+def is_tool_result(message: Mapping[str, object]) -> bool:
+    content = _message_body(message).get("content")
     return is_object_list(content) and any(
-        type(block).__name__ == "ToolResultBlock" for block in content
+        is_object_dict(block) and block.get("type") == "tool_result" for block in content
     )
 
 
 # meiva:note
-# A step is one assistant message that produced text or a tool call: the CLI reports one
-# assistant message per model step, and a turn's step count floors the `num_turns` its result
-# reports, so a turn that ran tools is never read as a single step.
+# A step is one assistant message that produced text or a tool call: the CLI
+# reports one assistant message per model step, and a turn's step count floors
+# the `num_turns` its result reports, so a turn that ran tools is never read as
+# a single step.
 # meiva:link base/lm/harness/claude/docs/claude.md
-def counts_as_step(class_name: str, events: Sequence[ArpEvent]) -> bool:
-    return class_name == "AssistantMessage" and any(
+def counts_as_step(message: Mapping[str, object], events: Sequence[ArpEvent]) -> bool:
+    return message.get("type") == "assistant" and any(
         isinstance(event, (AssistantText, ToolUse)) for event in events
     )
 
 
 # meiva:note
-# What a turn's own text is: the assistant's text blocks, in the order they streamed. A
-# reasoning block is not the reply, and a tool result the CLI echoes back is not either.
+# What a turn's own text is: the assistant's text blocks, in the order they
+# streamed. A reasoning block is not the reply, and a tool result the CLI echoes
+# back is not either.
 # meiva:link base/lm/harness/claude/docs/claude.md
 def assistant_texts(events: Sequence[ArpEvent]) -> tuple[str, ...]:
     return tuple(event.text for event in events if isinstance(event, AssistantText))
 
 
 # meiva:note
-# The tasks the CLI says are running: started and not yet reported terminal. A task's
-# terminal state can arrive only as an update, with no notification — a task stopped through
-# the control request reports `killed` and the notification that would have followed is
-# sometimes suppressed — so both messages clear it. Clearing is what keeps `close()` from
-# asking the CLI to stop work that already ended. These four values are the SDK's own
-# `TERMINAL_TASK_STATUSES`, spelled out here so the adapter's fake carries the same rule the
-# real CLI follows and a bump of the SDK constant shows up as a diff in this file.
+# The tasks the CLI says are running: started and not yet reported terminal. A
+# task's terminal state can arrive only as an update, with no notification — a
+# task stopped through the control request reports `killed` and the notification
+# that would have followed is sometimes suppressed — so both messages clear it.
+# Clearing is what keeps `close()` from asking the CLI to stop work that already
+# ended.
 # meiva:link base/lm/harness/claude/docs/background-tasks.md
 TERMINAL_TASK_STATUSES = frozenset({"completed", "failed", "stopped", "killed"})
 
@@ -93,9 +93,6 @@ TERMINAL_TASK_STATUSES = frozenset({"completed", "failed", "stopped", "killed"})
 @dataclass(frozen=True, slots=True)
 class BackgroundTasks:
     task_ids: frozenset[str] = frozenset()
-    # meiva:note
-    # What each open task is, for the note that tells the agent it was lost: the provider's own
-    # one-line description, and whether it is a sub-agent or a command.
     labels: tuple[tuple[str, BackgroundItem], ...] = ()
 
     @property
@@ -145,23 +142,12 @@ class BackgroundTasks:
         return self.reported(task_id)
 
 
-# meiva:note
-# An idle task notification whose answering turn has not opened yet: the pending item it counts as
-# meanwhile and the moment the wait lapses (see `ClaudeSession._expect_answer`). The item itself has no
-# end time: the record keeps it until it is answered or dropped, so a process lost while it is still
-# unanswered tells the agent once on the next session.
-# meiva:link base/lm/harness/claude/docs/background-tasks.md
 @dataclass(frozen=True, slots=True)
 class AwaitedAnswer:
     item: BackgroundItem
     deadline: float
 
 
-# meiva:note
-# What the CLI's init says about the session it opened, with the fallbacks the stream and the
-# registry read: a message that names no session id or model keeps the one the session already
-# has, so a CLI that reports only part of it cannot blank the identity pair.
-# meiva:link base/lm/harness/claude/docs/claude.md
 @dataclass(frozen=True, slots=True)
 class SessionIdentity:
     session_id: str | None
@@ -174,19 +160,6 @@ def started_identity(
     return SessionIdentity(session_id=event.session_id or session_id, model=event.model or model)
 
 
-# meiva:note
-# The timers a Claude model sets with its own tools, followed from the tool calls and their results in
-# the event stream. The CLI keeps them in memory and fires them as turns of its own while the process
-# lives; they die with it (`durable` has no effect: "gone when this Claude session ends"). Nothing in
-# the stream says a timer fired, so the clock decides the end: a `ScheduleWakeup` is due at the moment
-# its result names (else `delaySeconds` from the result text) and a one-shot cron at the `nextFireAt`
-# its result carries; both stop counting a little after that. A recurring cron lasts until
-# `CronDelete` and is dropped after the CLI's own seven-day expiry. `CronList` is the CLI's own
-# answer to "which jobs exist" and replaces the cron set when its result carries the structured list.
-# The result shapes are the ones recorded from the CLI (CronCreate, CronDelete, CronList,
-# ScheduleWakeup); a shape this does not recognise keeps the call counted as pending, because a timer
-# wrongly forgotten is silent and one wrongly kept only costs a process until the cache bound.
-# meiva:link base/lm/harness/claude/docs/background-tasks.md
 CRON_EXPIRY_SECONDS = 7 * 24 * 3600.0
 AFTER_DUE_MARGIN_SECONDS = 180.0
 _SCHEDULING_TOOLS = frozenset({"CronCreate", "CronDelete", "CronList", "ScheduleWakeup"})
@@ -236,9 +209,6 @@ class ScheduledWork:
             return rest._without_wakeups()
         return rest._woken(tool_use_id, tool_input, content, result, now)
 
-    # meiva:note
-    # The input of a pending call, so the shell can date a one-shot cron whose result carried no fire
-    # time from the cron expression (the shell reads the local zone; this module stays pure).
     def call_input(self, tool_use_id: str, name: str) -> Mapping[str, object] | None:
         found = next((c for c in self.calls if c[0] == tool_use_id and c[1] == name), None)
         return None if found is None else found[2]
@@ -246,13 +216,6 @@ class ScheduledWork:
     def pending_at(self, now: float) -> tuple[BackgroundItem, ...]:
         return tuple(item for _, item in self.jobs if item.pending_at(now))
 
-    # meiva:note
-    # A turn the CLI began with no echo and no task notification, while a wakeup or one-shot cron has
-    # come due, is that timer firing: the stream carries no echo of a fired prompt and no origin on
-    # its result (recorded on CLI 2.1.290), so the due item is the only evidence. The fired items are
-    # removed and the caller names the cause; a recurring cron that is pending also explains such a
-    # turn but stays.
-    # meiva:link base/lm/harness/claude/docs/background-tasks.md
     def fired(self, now: float) -> tuple[ScheduledWork, bool]:
         gone = tuple(job for job in self.jobs if _is_due(job[1], now))
         recurring = any(
@@ -395,3 +358,8 @@ def _number(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     return float(value)
+
+
+def _message_body(message: Mapping[str, object]) -> dict[str, object]:
+    body = message.get("message")
+    return body if is_object_dict(body) else {}

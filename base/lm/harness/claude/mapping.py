@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -19,16 +20,22 @@ from base.api_contracts.harness.arp.events import (
     Usage,
 )
 from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.lm.harness.claude.fields import float_or_none, int_or_none, text
+from base.lm.harness.claude.fields import (
+    float_or_none,
+    int_or_none,
+    int_or_zero,
+    origin_kind,
+    text,
+)
 from base.lm.harness.claude.usage import usage_from
 from base.lm.harness.faults import sanitize_error_text
 
 SYNTHETIC_MODEL = "<synthetic>"
 
 # meiva:note
-# Dispatch is by class name rather than `isinstance`: the SDK is injected, and a
-# test fake carries the same class names and fields. An unknown message maps to
-# nothing, which is how a newer SDK stays compatible.
+# Dispatch reads the raw CLI stream-json `type` (and `subtype` for `system`
+# frames) directly. Unknown frame types and unknown system subtypes map to no
+# events so newer CLI builds remain compatible without throwing parse errors.
 # meiva:link base/lm/harness/claude/docs/claude.md
 
 
@@ -45,17 +52,12 @@ class ResultFields:
     result_text: str | None
     permission_denials: tuple[str, ...]
     # meiva:note
-    # A failed API call arrives as `is_error=True` with `subtype="success"`: `api_error_status`
-    # carries the HTTP status (the SDK documents 429/500/529 and this 400) and `result` carries the
-    # provider's message. `subtype` says "success" on that shape, so it cannot name the failure.
+    # A failed API call arrives as `is_error=True` with `subtype="success"`:
+    # `api_error_status` carries the HTTP status and `result` carries the
+    # provider's message. `subtype` says "success" on that shape, so it cannot
+    # name the failure.
     api_error_status: int | None
     errors: tuple[str, ...]
-    # meiva:note
-    # The CLI names what started the turn a result reports on: `human` for a prompt
-    # this session submitted, `task-notification` for the CLI's own turn over a
-    # background task it finished without us, and nothing at all on a CLI too old to
-    # name it. `_claim` is what decides which of those can be our turn's boundary.
-    # meiva:link base/lm/harness/claude/docs/claude.md
     origin_kind: str | None
     interrupted: bool
 
@@ -100,36 +102,42 @@ class StreamedMessage:
 
 
 def map_message(
-    message: object, *, turn_id: str | None, streamed: StreamedMessage | None = None
+    message: Mapping[str, object],
+    *,
+    turn_id: str | None,
+    streamed: StreamedMessage | None = None,
 ) -> list[ArpEvent]:
-    kind = type(message).__name__
-    if kind != "TaskNotificationMessage" and is_subagent_message(message):
+    frame_type = message.get("type")
+    is_task_notification = frame_type == "system" and message.get("subtype") == "task_notification"
+    if not is_task_notification and is_subagent_message(message):
         return []
-    if kind == "StreamEvent":
+    if frame_type == "stream_event":
         return _stream(message, turn_id, streamed)
-    if kind == "AssistantMessage":
+    if frame_type == "assistant":
         return _assistant(message, turn_id, streamed)
-    handler = _HANDLERS.get(kind)
-    if handler is None:
-        return []
-    return handler(message, turn_id)
+    if frame_type == "system":
+        return _system(message, turn_id)
+    if frame_type == "user":
+        return _user(message, turn_id)
+    if frame_type == "rate_limit_event":
+        return _rate_limit(message, turn_id)
+    return []
 
 
 # meiva:note
-# Claude CLI emits `<synthetic>` `AssistantMessage` frames with `error` (e.g. `authentication_failed`)
-# and `isApiErrorMessage=True` when an API/auth request fails permanently, while the trailing
-# `ResultMessage` often carries `errors=[]` and `subtype="success"`. `claude_agent_sdk` forwards
-# `error` (and `model`/`content`) on `AssistantMessage` while dropping `isApiErrorMessage`, so
-# either signal marks an error frame here; non-error `<synthetic>` rows such as "No response
-# requested." carry neither and are ignored.
-def parse_assistant_error(message: object) -> AssistantError | None:
-    if type(message).__name__ != "AssistantMessage":
+# Claude CLI emits `<synthetic>` `assistant` frames with `error` (e.g.
+# `authentication_failed`) and `isApiErrorMessage=True` when an API/auth request
+# fails permanently, while the trailing `result` often carries `errors=[]` and
+# `subtype="success"`. Reading raw JSON preserves `isApiErrorMessage` directly;
+# either signal marks an error frame here, while non-error `<synthetic>` rows
+# such as "No response requested." carry neither and are ignored.
+def parse_assistant_error(message: Mapping[str, object]) -> AssistantError | None:
+    if message.get("type") != "assistant":
         return None
-    raw_error = text(getattr(message, "error", None))
+    raw_error = text(message.get("error"))
     error = sanitize_error_text(raw_error) if raw_error is not None and raw_error.strip() else None
     is_api_error = (
-        getattr(message, "isApiErrorMessage", None) is True
-        or getattr(message, "is_api_error_message", None) is True
+        message.get("isApiErrorMessage") is True or message.get("is_api_error_message") is True
     )
     if not is_api_error and error is None:
         return None
@@ -140,9 +148,9 @@ def parse_assistant_error(message: object) -> AssistantError | None:
     )
 
 
-def _assistant_error_text(message: object) -> str | None:
+def _assistant_error_text(message: Mapping[str, object]) -> str | None:
     parts: list[str] = []
-    for block in _as_list(getattr(message, "content", None)):
+    for block in _as_list(_message_body(message).get("content")):
         block_text = _block_text(block)
         if block_text:
             parts.append(block_text)
@@ -152,50 +160,41 @@ def _assistant_error_text(message: object) -> str | None:
 
 
 def _block_text(block: object) -> str | None:
-    text: object = None
-    if type(block).__name__ == "TextBlock":
-        text = getattr(block, "text", None)
-    elif is_object_dict(block) and block.get("type") == "text":
-        text = block.get("text")
-    return text.strip() if isinstance(text, str) and text.strip() else None
+    if not is_object_dict(block) or block.get("type") != "text":
+        return None
+    value = block.get("text")
+    return value.strip() if isinstance(value, str) and value.strip() else None
 
 
-def _assistant_api_status(message: object) -> int | None:
-    status = int_or_none(getattr(message, "api_error_status", None))
+def _assistant_api_status(message: Mapping[str, object]) -> int | None:
+    status = int_or_none(message.get("api_error_status"))
     if status is not None:
         return status
-    return int_or_none(getattr(message, "apiErrorStatus", None))
+    return int_or_none(message.get("apiErrorStatus"))
 
 
-def parse_result(message: object) -> ResultFields:
-    result_text = text(getattr(message, "result", None))
-    api_error_status = int_or_none(getattr(message, "api_error_status", None))
-    errors = _messages(getattr(message, "errors", None))
+def parse_result(message: Mapping[str, object]) -> ResultFields:
+    result_text = text(message.get("result"))
+    api_error_status = int_or_none(message.get("api_error_status"))
+    errors = _messages(message.get("errors"))
     return ResultFields(
-        session_id=text(getattr(message, "session_id", None)),
-        subtype=text(getattr(message, "subtype", None)) or "unknown",
-        is_error=bool(getattr(message, "is_error", False)),
-        stop_reason=text(getattr(message, "stop_reason", None)),
-        num_turns=int(getattr(message, "num_turns", 0) or 0),
-        duration_ms=int(getattr(message, "duration_ms", 0) or 0),
-        usage=usage_from(getattr(message, "usage", None)),
-        cost_usd=float_or_none(getattr(message, "total_cost_usd", None)),
+        session_id=text(message.get("session_id")),
+        subtype=text(message.get("subtype")) or "unknown",
+        is_error=bool(message.get("is_error", False)),
+        stop_reason=text(message.get("stop_reason")),
+        num_turns=int_or_zero(message.get("num_turns")),
+        duration_ms=int_or_zero(message.get("duration_ms")),
+        usage=usage_from(message.get("usage")),
+        cost_usd=float_or_none(message.get("total_cost_usd")),
         result_text=result_text,
-        permission_denials=_denials(getattr(message, "permission_denials", None)),
+        permission_denials=_denials(message.get("permission_denials")),
         api_error_status=api_error_status,
         errors=errors or _api_error_sentence(api_error_status, result_text),
-        origin_kind=_origin_kind(getattr(message, "origin", None)),
-        interrupted=getattr(message, "terminal_reason", None)
-        in ("aborted_streaming", "aborted_tools"),
+        origin_kind=origin_kind(message),
+        interrupted=message.get("terminal_reason") in ("aborted_streaming", "aborted_tools"),
     )
 
 
-# meiva:note
-# On the failed-API-call shape the provider's sentence is the whole statement about what went
-# wrong, and the CLI may send it in `result` with no error list beside it. Declared as an error
-# here, it reaches the fault message; left only in `result`, the turn's reply text was what got
-# quoted instead. The status is what marks the shape: without one, `result` may just as
-# well be the assistant's own reply.
 def _api_error_sentence(api_error_status: int | None, result_text: str | None) -> tuple[str, ...]:
     if api_error_status is None or not result_text:
         return ()
@@ -203,28 +202,29 @@ def _api_error_sentence(api_error_status: int | None, result_text: str | None) -
     return (sanitized,) if sanitized else ()
 
 
-def _system(message: object, turn_id: str | None) -> list[ArpEvent]:
-    subtype = getattr(message, "subtype", None)
+def _system(message: Mapping[str, object], turn_id: str | None) -> list[ArpEvent]:
+    subtype = message.get("subtype")
     if subtype == "compact_boundary":
         return [ContextCompacted(turn_id=turn_id)]
+    if subtype == "task_notification":
+        return _task_notification(message)
     if subtype != "init":
         return []
-    data = _as_dict(getattr(message, "data", None))
     return [
         SessionStarted(
-            session_id=str(data.get("session_id", "")),
-            model=text(data.get("model")),
-            cwd=text(data.get("cwd")),
-            api_key_source=text(data.get("apiKeySource")),
+            session_id=str(message.get("session_id", "")),
+            model=text(message.get("model")),
+            cwd=text(message.get("cwd")),
+            api_key_source=text(message.get("apiKeySource")),
             turn_id=turn_id,
         )
     ]
 
 
 def _stream(
-    message: object, turn_id: str | None, streamed: StreamedMessage | None
+    message: Mapping[str, object], turn_id: str | None, streamed: StreamedMessage | None
 ) -> list[ArpEvent]:
-    event = _as_dict(getattr(message, "event", None))
+    event = _as_dict(message.get("event"))
     if event.get("type") == "message_start":
         if streamed is not None:
             streamed.begin(_as_dict(event.get("message")))
@@ -254,9 +254,9 @@ def _delta(delta: dict[str, object], turn_id: str, block: str | None) -> list[Ar
         if isinstance(thinking, str) and thinking:
             return [ReasoningDelta(turn_id=turn_id, text=thinking, block=block)]
     elif delta.get("type") == "text_delta":
-        text = delta.get("text")
-        if isinstance(text, str) and text:
-            return [TextDelta(turn_id=turn_id, text=text, block=block)]
+        value = delta.get("text")
+        if isinstance(value, str) and value:
+            return [TextDelta(turn_id=turn_id, text=value, block=block)]
     return []
 
 
@@ -265,27 +265,30 @@ def _assistant_block_id(message_id: str | None, index: int) -> str | None:
 
 
 def _assistant(
-    message: object, turn_id: str | None, streamed: StreamedMessage | None
+    message: Mapping[str, object], turn_id: str | None, streamed: StreamedMessage | None
 ) -> list[ArpEvent]:
     if turn_id is None:
         return []
     if parse_assistant_error(message) is not None:
         return []
-    if text(getattr(message, "model", None)) == SYNTHETIC_MODEL:
+    body = _message_body(message)
+    if text(body.get("model")) == SYNTHETIC_MODEL:
         return []
     events: list[ArpEvent] = []
-    blocks = _as_list(getattr(message, "content", None))
-    message_id = text(getattr(message, "message_id", None))
+    blocks = _as_list(body.get("content"))
+    message_id = text(body.get("id"))
     covered = streamed.seen if streamed is not None and streamed.message_id == message_id else ()
     for index, block in enumerate(blocks):
+        if not is_object_dict(block):
+            continue
         block_id = _assistant_block_id(message_id, index) if len(blocks) > 1 else None
-        kind = type(block).__name__
-        if kind == "ThinkingBlock":
-            thinking = text(getattr(block, "thinking", None))
+        kind = block.get("type")
+        if kind == "thinking":
+            thinking = text(block.get("thinking"))
             if thinking:
                 events.append(ReasoningText(turn_id, thinking, block_id, "reasoning" in covered))
-        elif kind == "TextBlock":
-            block_text = text(getattr(block, "text", None))
+        elif kind == "text":
+            block_text = text(block.get("text"))
             if block_text:
                 events.append(
                     AssistantText(
@@ -295,56 +298,61 @@ def _assistant(
                         already_streamed="reply" in covered,
                     )
                 )
-        elif kind == "ToolUseBlock":
+        elif kind == "tool_use":
             events.append(
                 ToolUse(
                     turn_id=turn_id,
-                    tool_use_id=str(getattr(block, "id", "")),
-                    name=str(getattr(block, "name", "")),
-                    tool_input=_dict(getattr(block, "input", None)),
+                    tool_use_id=str(block.get("id", "")),
+                    name=str(block.get("name", "")),
+                    tool_input=_dict(block.get("input")),
                 )
             )
     return events
 
 
 # meiva:note
-# A child content frame names the parent call that launched it. The parent session projects
-# only its own conversation, including separately dispatched task notifications.
+# A child content frame names the parent call that launched it. The parent
+# session projects only its own conversation, including separately dispatched
+# task notifications.
 # meiva:link base/lm/harness/claude/docs/claude.md
-def is_subagent_message(message: object) -> bool:
-    value = getattr(message, "parent_tool_use_id", None)
+def is_subagent_message(message: Mapping[str, object]) -> bool:
+    value = message.get("parent_tool_use_id")
     return isinstance(value, str) and bool(value)
 
 
-def _user(message: object, turn_id: str | None) -> list[ArpEvent]:
+def _user(message: Mapping[str, object], turn_id: str | None) -> list[ArpEvent]:
     if turn_id is None:
         return []
     events: list[ArpEvent] = []
-    for block in _as_list(getattr(message, "content", None)):
-        if type(block).__name__ != "ToolResultBlock":
+    for block in _as_list(_message_body(message).get("content")):
+        if not is_object_dict(block) or block.get("type") != "tool_result":
             continue
         events.append(
             ToolResult(
                 turn_id=turn_id,
-                tool_use_id=str(getattr(block, "tool_use_id", "")),
-                is_error=bool(getattr(block, "is_error", False)),
-                content=_render(getattr(block, "content", None)),
+                tool_use_id=str(block.get("tool_use_id", "")),
+                is_error=bool(block.get("is_error", False)),
+                content=_render(block.get("content")),
             )
         )
     return events
 
 
-def _rate_limit(message: object, turn_id: str | None) -> list[ArpEvent]:
-    info: object = getattr(message, "rate_limit_info", None)
-    if info is None:
+def _rate_limit(message: Mapping[str, object], turn_id: str | None) -> list[ArpEvent]:
+    info = message.get("rate_limit_info")
+    if not is_object_dict(info):
         return []
+    resets_at = int_or_none(info.get("resetsAt"))
+    if resets_at is None:
+        resets_at = int_or_none(info.get("resets_at"))
+    rate_limit_type = text(info.get("rateLimitType")) or text(info.get("rate_limit_type"))
     top = RateLimitObserved(
-        status=str(getattr(info, "status", "unknown")),
-        utilization=float_or_none(getattr(info, "utilization", None)),
-        resets_at=int_or_none(getattr(info, "resets_at", None)),
-        rate_limit_type=text(getattr(info, "rate_limit_type", None)),
+        status=text(info.get("status")) or "unknown",
+        utilization=float_or_none(info.get("utilization")),
+        resets_at=resets_at,
+        rate_limit_type=rate_limit_type,
         turn_id=turn_id,
-        session_id=text(getattr(message, "session_id", None)),
+        session_id=text(message.get("session_id")),
     )
     events = _unified_rate_limit_windows(info, top=top)
     seen_types = {event.rate_limit_type for event in events if isinstance(event, RateLimitObserved)}
@@ -353,9 +361,10 @@ def _rate_limit(message: object, turn_id: str | None) -> list[ArpEvent]:
     return events
 
 
-def _unified_rate_limit_windows(info: object, *, top: RateLimitObserved) -> list[ArpEvent]:
-    raw: object = getattr(info, "raw", None)
-    unified = raw.get("unifiedWindows") if is_object_dict(raw) else None
+def _unified_rate_limit_windows(
+    info: Mapping[str, object], *, top: RateLimitObserved
+) -> list[ArpEvent]:
+    unified = info.get("unifiedWindows")
     if not is_object_dict(unified):
         return []
     events: list[ArpEvent] = []
@@ -383,24 +392,14 @@ def _unified_rate_limit_windows(info: object, *, top: RateLimitObserved) -> list
     return events
 
 
-# meiva:note
-# A background task the CLI finished reports itself with a `task_notification`
-# system message, which is a `SystemMessage` subclass whose class name is its own —
-# the `SystemMessage` entry above therefore never sees it. The report is content
-# that belongs to no turn of ours: the CLI either folded it into the turn that was
-# running (that turn's model already read it) or answered it in a turn of its own.
-# The CLI tells the agent itself, so it maps to `UnsolicitedOutput` to be recorded in the event
-# stream only; no sink receives it.
-# meiva:link base/lm/harness/claude/docs/claude.md
-def _task_notification(message: object, turn_id: str | None) -> list[ArpEvent]:
-    del turn_id
-    task_id = text(getattr(message, "task_id", None)) or "unknown"
-    status = text(getattr(message, "status", None)) or "unknown"
+def _task_notification(message: Mapping[str, object]) -> list[ArpEvent]:
+    task_id = text(message.get("task_id")) or "unknown"
+    status = text(message.get("status")) or "unknown"
     lines = [f"Background task {task_id} reported {status}."]
-    summary = text(getattr(message, "summary", None))
+    summary = text(message.get("summary"))
     if summary:
         lines.append(summary)
-    output_file = text(getattr(message, "output_file", None))
+    output_file = text(message.get("output_file"))
     if output_file:
         lines.append(f"Output file: {output_file}")
     return [
@@ -412,33 +411,20 @@ def _task_notification(message: object, turn_id: str | None) -> list[ArpEvent]:
 
 
 # meiva:note
-# The status a `task_updated` message reports, or None when it reports none: the
-# adapter stops tracking the task it names, so a task that never reported `completed`
-# is still stopped by `close()` rather than left running under a dead session.
+# The status a `task_updated` frame reports, or None when it reports none: the
+# adapter stops tracking the task it names only on terminal statuses, so a task
+# that never reported terminal is still stopped by `close()` rather than left
+# running under a dead session.
 # meiva:link base/lm/harness/claude/docs/background-tasks.md
-def task_update_status(message: object) -> str | None:
-    return text(_as_dict(getattr(message, "patch", None)).get("status"))
-
-
-def _origin_kind(raw: object) -> str | None:
-    kind = _as_dict(raw).get("kind")
-    return kind if isinstance(kind, str) else None
-
-
-_HANDLERS = {
-    "SystemMessage": _system,
-    "TaskNotificationMessage": _task_notification,
-    "UserMessage": _user,
-    "RateLimitEvent": _rate_limit,
-}
+def task_update_status(message: Mapping[str, object]) -> str | None:
+    return text(_as_dict(message.get("patch")).get("status"))
 
 
 def _denials(raw: object) -> tuple[str, ...]:
     names: list[str] = []
     for item in _as_list(raw):
         if is_object_dict(item):
-            data = item
-            names.append(str(data.get("tool_name") or data.get("name") or data))
+            names.append(str(item.get("tool_name") or item.get("name") or item))
         else:
             names.append(str(item))
     return tuple(names)
@@ -460,9 +446,10 @@ def _render(content: object) -> str:
         parts: list[str] = []
         for block in blocks:
             if is_object_dict(block):
-                data = block
-                text = data.get("text")
-                parts.append(text if isinstance(text, str) else str(data.get("type", "")))
+                block_text = block.get("text")
+                parts.append(
+                    block_text if isinstance(block_text, str) else str(block.get("type", ""))
+                )
             else:
                 parts.append(str(block))
         return "\n".join(part for part in parts if part)
@@ -483,3 +470,8 @@ def _as_dict(value: object) -> dict[str, object]:
 
 def _as_list(value: object) -> list[object]:
     return value if is_object_list(value) else []
+
+
+def _message_body(message: Mapping[str, object]) -> dict[str, object]:
+    body = message.get("message")
+    return body if is_object_dict(body) else {}

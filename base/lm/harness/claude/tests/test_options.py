@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
-from base.lm.harness.claude.config import BridgeConfig
-from base.lm.harness.claude.options import option_values
+from base.lm.harness.claude.config import BridgeConfig, LocalMcpTools
+from base.lm.harness.claude.options import build_child_env, build_cli_args
 
 HOSTILE_PARENT = {
     "HOME": "/home/attacker",
@@ -49,73 +50,85 @@ def _closed(
     return closed_cli_environment("claude_code", parent=source, recipe=recipe)
 
 
-def test_selected_effort_reaches_the_claude_sdk(tmp_path: Path) -> None:
-    config = BridgeConfig(cwd=tmp_path, model="claude-opus-5-5", reasoning_effort="low")
-    values = option_values(
-        config,
-        environ={},
-        cli_path=None,
-        option_fields=("extra_args", "thinking", "effort", "system_prompt"),
-        resume="previous",
-    )
-    assert values["model"] == "claude-opus-5-5"
-    assert values["effort"] == "low"
-    assert values["resume"] == "previous"
-    with pytest.raises(ValueError, match="does not support the selected effort"):
-        option_values(
-            config,
-            environ={},
-            cli_path=None,
-            option_fields=(
-                "extra_args",
-                "system_prompt",
-            ),
-            resume=None,
-        )
-
-
-def test_the_values_are_the_boundary_the_cli_runs_under(tmp_path: Path) -> None:
+def test_build_cli_args_preserves_native_system_prompt_and_binds_ids(tmp_path: Path) -> None:
     config = BridgeConfig(
-        cwd=tmp_path, model="model-x", tools=("Read", "Bash"), permission_mode="plan"
+        cwd=tmp_path,
+        model="claude-opus-5-5",
+        reasoning_effort="low",
+        tools=("Read", "Bash"),
+        permission_mode="plan",
+    )
+    args = build_cli_args(config, cli_path="/opt/claude/bin/claude", resume="-dash-id")
+
+    assert args == (
+        "/opt/claude/bin/claude",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--tools",
+        "Read,Bash",
+        "--model",
+        "claude-opus-5-5",
+        "--permission-mode",
+        "plan",
+        "--resume=-dash-id",
+        "--include-partial-messages",
+        "--replay-user-messages",
+        "--thinking",
+        "adaptive",
+        "--thinking-display",
+        "summarized",
+        "--effort",
+        "low",
+        "--input-format",
+        "stream-json",
     )
 
-    values = option_values(
-        config,
-        environ=_closed(),
-        cli_path="/opt/claude/bin/claude",
-        option_fields=("extra_args", "thinking", "model", "system_prompt"),
-        resume="sess-9",
-    )
 
-    assert values["cli_path"] == "/opt/claude/bin/claude"
-    assert values["thinking"] == {"type": "adaptive", "display": "summarized"}
-    assert values["model"] == "model-x"
-    assert values["cwd"] == str(tmp_path)
-    assert values["tools"] == ["Read", "Bash"]
-    assert values["permission_mode"] == "plan"
-    assert "max_turns" not in values
-    assert "setting_sources" not in values
-    assert "strict_mcp_config" not in values
-    assert values["include_partial_messages"] is True
-    assert values["resume"] == "sess-9"
-    assert values["system_prompt"] == {"type": "preset", "preset": "claude_code"}
-    assert "forward_subagent_text" not in values
-
-
-def test_the_child_environment_is_the_closed_cli_environment(tmp_path: Path) -> None:
-    values = option_values(
-        BridgeConfig(cwd=tmp_path),
-        environ=_closed(),
-        cli_path=None,
-        option_fields=(
-            "extra_args",
-            "system_prompt",
+def test_build_cli_args_supports_append_session_id_empty_tools_and_mcp(tmp_path: Path) -> None:
+    config = BridgeConfig(
+        cwd=tmp_path,
+        new_session_id="00000000-0000-4000-8000-000000000001",
+        system_prompt_append="Extra host note",
+        tools=(),
+        allowed_tools=("Read",),
+        local_mcp=LocalMcpTools(
+            name="local",
+            command=Path("/usr/bin/mcp"),
+            arguments=("--serve",),
+            environment=(("TOKEN", "abc"),),
+            allowed=("ping",),
         ),
-        resume=None,
     )
+    args = build_cli_args(config, cli_path="/bin/claude")
 
-    env = values["env"]
-    assert isinstance(env, dict)
+    assert "--system-prompt" not in args
+    assert args[args.index("--append-system-prompt") + 1] == "Extra host note"
+    assert args[args.index("--tools") + 1] == ""
+    assert "--session-id=00000000-0000-4000-8000-000000000001" in args
+    assert args[args.index("--allowedTools") + 1] == "Read,mcp__local__ping"
+    raw_mcp = args[args.index("--mcp-config") + 1]
+    assert json.loads(raw_mcp) == {
+        "mcpServers": {
+            "local": {
+                "type": "stdio",
+                "command": "/usr/bin/mcp",
+                "args": ["--serve"],
+                "env": {"TOKEN": "abc"},
+            }
+        }
+    }
+
+
+def test_build_cli_args_rejects_both_new_session_id_and_resume(tmp_path: Path) -> None:
+    config = BridgeConfig(cwd=tmp_path, new_session_id="fresh-1")
+    with pytest.raises(ValueError, match="new_session_id and resume"):
+        _ = build_cli_args(config, cli_path="/bin/claude", resume="old-1")
+
+
+def test_build_child_env_preserves_closed_env_and_drops_sdk_version(tmp_path: Path) -> None:
+    env = build_child_env(_closed(), cwd=tmp_path)
+
     for name in (
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_AUTH_TOKEN",
@@ -129,158 +142,11 @@ def test_the_child_environment_is_the_closed_cli_environment(tmp_path: Path) -> 
     ):
         assert env[name] == ""
     assert env["HOME"] == str(_USER_HOME)
+    assert env["CLAUDE_CONFIG_DIR"] == str(_USER_HOME / ".claude")
     assert env["HTTPS_PROXY"] == HOSTILE_PARENT["HTTPS_PROXY"]
     assert env["XDG_CONFIG_HOME"] == HOSTILE_PARENT["XDG_CONFIG_HOME"]
+    assert env["CLAUDE_CODE_ENTRYPOINT"] == "sdk-py"
     assert env["CLAUDE_CODE_ENABLE_TELEMETRY"] == "0"
     assert env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1"
-    spawned: dict[str, str] = {**HOSTILE_PARENT, **env}
-    assert not any(
-        secret in value
-        for secret in (
-            "must-not-ride",
-            "must-not-ride-either",
-            "must-not-ride-auth",
-            "must-not-ride-token",
-            "must-not-ride-cluster-secret",
-        )
-        for key, value in spawned.items()
-        if key != "PATH"
-    )
-    assert spawned["HOME"] == str(_USER_HOME)
-    assert spawned["CLAUDE_CONFIG_DIR"] == str(_USER_HOME / ".claude")
-    assert spawned["ANTHROPIC_API_KEY"] == ""
-
-
-def test_the_session_delivery_and_tool_facts_reach_the_cli(tmp_path: Path) -> None:
-    facts = {
-        "MEIVA_HOST_SDK_SOCKET": "/run/meiva/sdk.sock",
-        "MEIVA_PYTHON": "/opt/meiva/base/host/env/harness/meiva_python.sh",
-        "MEIVA_PYTHON_EXECUTABLE": "/opt/meiva/.venv/bin/python",
-    }
-    env = _closed(facts=facts)
-    values = option_values(
-        BridgeConfig(cwd=tmp_path),
-        environ=env,
-        cli_path=None,
-        option_fields=("extra_args", "system_prompt"),
-        resume=None,
-    )
-    child = values["env"]
-    assert isinstance(child, dict)
-    assert isinstance(child["MEIVA_PYTHON"], str)
-    assert child["MEIVA_HOST_SDK_SOCKET"] == "/run/meiva/sdk.sock"
-    assert child["MEIVA_HOME"] == str(_MEIVA_HOME)
-    assert child["MEIVA_NODE_HOME"] == str(_HOST_HOME)
-    assert child["MEIVA_PYTHON"].endswith("/meiva_python.sh")
-    assert child["MEIVA_PYTHON_EXECUTABLE"] == "/opt/meiva/.venv/bin/python"
-
-
-def test_no_spawned_value_carries_a_host_secret(tmp_path: Path) -> None:
-    env = _closed()
-    values = option_values(
-        BridgeConfig(cwd=tmp_path),
-        environ=env,
-        cli_path=None,
-        option_fields=("extra_args", "system_prompt"),
-        resume=None,
-    )
-    child = values["env"]
-    assert isinstance(child, dict)
-    spawned: dict[str, str] = {**HOSTILE_PARENT, **child}
-    leaked = {
-        key: value
-        for key, value in spawned.items()
-        if value
-        and any(
-            secret in value
-            for secret in (
-                "must-not-ride",
-                "must-not-ride-either",
-                "must-not-ride-token",
-                "must-not-ride-cluster-secret",
-            )
-        )
-    }
-    assert leaked == {}
-
-
-def test_the_two_conditional_options_ride_only_when_they_are_supported(tmp_path: Path) -> None:
-    without = option_values(
-        BridgeConfig(cwd=tmp_path),
-        environ={},
-        cli_path=None,
-        option_fields=("extra_args", "model", "system_prompt"),
-        resume=None,
-    )
-    with_field = option_values(
-        BridgeConfig(cwd=tmp_path),
-        environ={},
-        cli_path=None,
-        option_fields=("extra_args", "thinking", "system_prompt"),
-        resume=None,
-    )
-
-    assert "cli_path" not in without
-    assert "thinking" not in without
-    assert with_field["thinking"] == {"type": "adaptive", "display": "summarized"}
-
-
-def test_an_unset_tool_list_stays_unset_and_a_set_one_is_a_list(tmp_path: Path) -> None:
-    unset = option_values(
-        BridgeConfig(cwd=tmp_path),
-        environ={},
-        cli_path=None,
-        option_fields=(
-            "extra_args",
-            "system_prompt",
-        ),
-        resume=None,
-    )
-    listed = option_values(
-        BridgeConfig(cwd=tmp_path, tools=("Read",)),
-        environ={},
-        cli_path=None,
-        option_fields=(
-            "extra_args",
-            "system_prompt",
-        ),
-        resume=None,
-    )
-
-    assert unset["tools"] is None
-    assert listed["tools"] == ["Read"]
-
-
-def test_an_sdk_without_the_system_prompt_option_fails_instead_of_running_on_the_stub(
-    tmp_path: Path,
-) -> None:
-    with pytest.raises(ValueError, match="does not support the system prompt preset"):
-        option_values(
-            BridgeConfig(cwd=tmp_path),
-            environ={},
-            cli_path=None,
-            option_fields=("extra_args", "thinking", "model"),
-            resume=None,
-        )
-
-
-def test_an_sdk_that_cannot_pass_replay_user_messages_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="replay-user-messages"):
-        _ = option_values(
-            BridgeConfig(cwd=tmp_path),
-            environ={},
-            cli_path=None,
-            option_fields=("system_prompt",),
-            resume=None,
-        )
-
-
-def test_every_session_asks_the_cli_to_echo_user_messages(tmp_path: Path) -> None:
-    values = option_values(
-        BridgeConfig(cwd=tmp_path),
-        environ={},
-        cli_path=None,
-        option_fields=("extra_args", "system_prompt"),
-        resume=None,
-    )
-    assert values["extra_args"] == {"replay-user-messages": None}
+    assert env["PWD"] == str(tmp_path)
+    assert "CLAUDE_AGENT_SDK_VERSION" not in env

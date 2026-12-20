@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from base.api_contracts.harness.arp.events import TurnCompleted
@@ -19,9 +20,6 @@ from base.lm.harness.session.failure import CompactCompletion
 # meiva:link base/lm/harness/claude/docs/claude.md
 
 
-# meiva:note
-# What the running turn collected before its result arrived: streamed text, model steps, and
-# any API-error assistant frames emitted before the trailing result.
 @dataclass(frozen=True, slots=True)
 class RunningTurn:
     turn_id: str
@@ -37,11 +35,6 @@ class ResultSettlement:
     completed: TurnCompleted
 
 
-# meiva:note
-# The slash-command result of one on-demand compaction: it confirms the operation when the CLI
-# reports success and never settles, opens or bills a harness turn. `CompactCompletion` waits for
-# both this confirmation and the `compact_boundary` event, in either order.
-# meiva:link base/lm/harness/docs/harness.md
 @dataclass(frozen=True, slots=True)
 class PendingCompact:
     completion: CompactCompletion = field(default_factory=CompactCompletion)
@@ -49,7 +42,7 @@ class PendingCompact:
     def fail(self, message: str) -> None:
         self.completion.fail(message)
 
-    def result(self, message: object) -> None:
+    def result(self, message: Mapping[str, object]) -> None:
         fields = parse_result(message)
         if fields.is_error or fields.errors:
             detail = "; ".join(fields.errors) or fields.result_text or fields.subtype
@@ -58,11 +51,6 @@ class PendingCompact:
         self.completion.mark_confirmed()
 
 
-# meiva:note
-# The turn's text is what the assistant streamed, falling back to the result's own text when it
-# streamed none; `num_turns` is the larger of the CLI's count and the steps this session saw,
-# never below one; and the session id a result names wins over the one the init reported.
-# meiva:link base/lm/harness/claude/docs/claude.md
 def settle_result(
     fields: ResultFields,
     *,

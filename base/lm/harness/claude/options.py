@@ -1,91 +1,81 @@
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+import json
+from collections.abc import Mapping
+from pathlib import Path
 
 from base.lm.harness.claude.config import BridgeConfig
 
 
-def _tool_options(config: BridgeConfig, option_fields: Collection[str]) -> dict[str, object]:
-    values: dict[str, object] = {}
+# meiva:note
+# The exact argv handed to the `claude` CLI over bidirectional stream-json stdio.
+# `--system-prompt` is intentionally never passed: leaving it unset preserves the
+# CLI's native `claude_code` prompt, and `system_prompt_append` rides only via
+# `--append-system-prompt`. `--resume=` and `--session-id=` always use the equals
+# form so a dash-leading value cannot be parsed as another flag.
+# `--replay-user-messages` is always on because delivery acknowledgements depend
+# on echoed input uuids.
+# meiva:link base/lm/harness/claude/docs/claude.md
+def build_cli_args(
+    config: BridgeConfig,
+    *,
+    cli_path: str,
+    resume: str | None = None,
+) -> tuple[str, ...]:
+    if config.new_session_id is not None and resume is not None:
+        raise ValueError("cannot set both new_session_id and resume")
+    args: list[str] = [
+        cli_path,
+        "--output-format",
+        "stream-json",
+        "--verbose",
+    ]
+    if config.system_prompt_append is not None:
+        args.extend(["--append-system-prompt", config.system_prompt_append])
+    if config.tools is not None:
+        args.extend(["--tools", ",".join(config.tools)])
     allowed = list(config.allowed_tools)
     if (local := config.local_mcp) is not None:
-        if not {"mcp_servers", "allowed_tools"}.issubset(option_fields):
-            raise ValueError("The installed Claude SDK cannot connect approved local tools")
-        values["mcp_servers"] = {
-            local.name: {
-                "type": "stdio",
-                "command": str(local.command),
-                "args": list(local.arguments),
-                "env": dict(local.environment),
-            },
+        mcp_config = {
+            "mcpServers": {
+                local.name: {
+                    "type": "stdio",
+                    "command": str(local.command),
+                    "args": list(local.arguments),
+                    "env": dict(local.environment),
+                }
+            }
         }
+        args.extend(["--mcp-config", json.dumps(mcp_config)])
         allowed.extend(f"mcp__{local.name}__{tool}" for tool in local.allowed)
-    if allowed or local is not None:
-        if "allowed_tools" not in option_fields:
-            raise ValueError("the installed Claude SDK does not support explicit tool approvals")
-        values["allowed_tools"] = allowed
-    return values
+    if allowed:
+        args.extend(["--allowedTools", ",".join(allowed)])
+    args.extend(["--model", config.model])
+    args.extend(["--permission-mode", config.permission_mode])
+    if resume is not None:
+        args.append(f"--resume={resume}")
+    if config.new_session_id is not None:
+        args.append(f"--session-id={config.new_session_id}")
+    args.append("--include-partial-messages")
+    args.append("--replay-user-messages")
+    args.extend(["--thinking", "adaptive", "--thinking-display", "summarized"])
+    if config.reasoning_effort is not None:
+        args.extend(["--effort", config.reasoning_effort])
+    args.extend(["--input-format", "stream-json"])
+    return tuple(args)
 
 
 # meiva:note
-# The keyword values one session hands the SDK's option class, and the two that ride only when
-# they are real. `cli_path` rides only when the CLI was resolved: a machine without the extra
-# has no path to pin, and an injected SDK is a test double that must not be asked to run the
-# binary. `thinking` rides only when the option class has the field at all — Python's own
-# Claude Code SDK takes it, while a test double that models the older option set would reject
-# it. Everything else is the boundary this adapter promises the CLI: the model's full id, the
-# workspace as the CLI's cwd, the capability list, optional host-approved MCP tools,
-# partial messages on, `replay-user-messages` so every input is echoed with its uuid (the
-# acknowledgement the adapter rests on; an SDK that cannot pass it is refused), and the allowlisted
-# child environment.
-#
-# `system_prompt` is the CLI's own `claude_code` preset, named explicitly. Left unset, the SDK
-# sends `--system-prompt ""` and the model gets a ~485-character stub instead of the harness's
-# default prompt; the preset without `append` sends no flag, so the CLI's prompt stands untouched.
-# An SDK that cannot take the option fails the session rather than quietly running on the stub.
+# Child environment passed straight to `create_subprocess_exec(..., env=env)`
+# after `closed_cli_environment("claude_code", ...)`. Keeps
+# `CLAUDE_CODE_ENTRYPOINT=sdk-py` for protocol parity with the CLI control
+# handshake while dropping SDK-only version metadata.
 # meiva:link base/lm/harness/claude/docs/claude.md
-def option_values(
-    config: BridgeConfig,
-    *,
-    environ: Mapping[str, str],
-    cli_path: str | None,
-    option_fields: Collection[str],
-    resume: str | None,
-) -> dict[str, object]:
-    values: dict[str, object] = {}
-    if cli_path is not None:
-        values["cli_path"] = cli_path
-    if config.new_session_id is not None:
-        if resume is not None or "session_id" not in option_fields:
-            raise ValueError("the installed Claude SDK cannot reserve this fresh session")
-        values["session_id"] = config.new_session_id
-    if "thinking" in option_fields:
-        values["thinking"] = {"type": "adaptive", "display": "summarized"}
-    if "extra_args" not in option_fields:
-        raise ValueError("the installed Claude SDK cannot pass replay-user-messages to the CLI")
-    values["extra_args"] = {"replay-user-messages": None}
-    if config.reasoning_effort is not None:
-        if "effort" not in option_fields:
-            raise ValueError("the installed Claude SDK does not support the selected effort")
-        values["effort"] = config.reasoning_effort
-    if "system_prompt" not in option_fields:
-        raise ValueError("the installed Claude SDK does not support the system prompt preset")
-    values.update(_tool_options(config, option_fields))
+def build_child_env(environ: Mapping[str, str], *, cwd: Path | None = None) -> dict[str, str]:
     env = dict(environ)
+    env["CLAUDE_CODE_ENTRYPOINT"] = "sdk-py"
     env["CLAUDE_CODE_ENABLE_TELEMETRY"] = "0"
     env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
-    system_prompt = {"type": "preset", "preset": "claude_code"}
-    if config.system_prompt_append is not None:
-        system_prompt["append"] = config.system_prompt_append
-    values.update(
-        system_prompt=system_prompt,
-        model=config.model,
-        cwd=str(config.cwd),
-        tools=None if config.tools is None else list(config.tools),
-        permission_mode=config.permission_mode,
-        include_partial_messages=True,
-        max_buffer_size=config.max_buffer_size,
-        env=env,
-        resume=resume,
-    )
-    return values
+    if cwd is not None:
+        env["PWD"] = str(cwd)
+    return env

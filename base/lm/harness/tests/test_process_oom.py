@@ -3,10 +3,8 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
-from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass, field
+from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -147,64 +145,55 @@ async def test_acp_transport_raises_real_oom_score_adj_and_descendants_inherit(
 async def test_claude_session_raises_real_cli_pid_oom_score_adj(tmp_path: Path) -> None:
     proc = await asyncio.create_subprocess_exec(sys.executable, str(SLEEPER), "sleep")
 
-    class _FakeClaudeClient:
-        def __init__(self) -> None:
-            self._transport = SimpleNamespace(_process=proc)
+    class _FakeClaudeTransport:
+        @property
+        def pid(self) -> int | None:
+            return proc.pid
 
-        async def connect(self) -> None:
+        @property
+        def returncode(self) -> int | None:
+            return proc.returncode
+
+        @property
+        def stderr_tail(self) -> str:
+            return ""
+
+        async def start(self) -> None:
             return None
 
-        async def get_server_info(self) -> None:
-            return None
+        async def write(self, message: Mapping[str, object]) -> None:
+            del message
 
-        async def disconnect(self) -> None:
+        async def request(
+            self,
+            subtype: str,
+            payload: Mapping[str, object] | None = None,
+            *,
+            timeout: float | None = None,
+        ) -> dict[str, object]:
+            del subtype, payload, timeout
+            return {}
+
+        async def messages(self) -> AsyncIterator[dict[str, object]]:
+            await asyncio.sleep(30)
+            if proc.returncode is not None:
+                yield {}
+
+        async def close(self) -> None:
             if proc.returncode is None:
                 proc.terminate()
                 _ = await proc.wait()
 
-        async def query(self, prompt: str | AsyncIterator[dict[str, object]]) -> None:
-            del prompt
-
-        async def interrupt(self) -> None:
-            return None
-
-        async def stop_task(self, task_id: str) -> None:
-            del task_id
-
-        async def receive_messages(self) -> AsyncIterator[object]:
-            await asyncio.sleep(30)
-            if proc.returncode is not None:
-                yield None
-
-    @dataclass
-    class _FakeOptions:
-        system_prompt: object = None
-        model: str = ""
-        cwd: str = ""
-        tools: list[str] | None = None
-        permission_mode: str = ""
-        include_partial_messages: bool = False
-        max_buffer_size: int = 0
-        env: dict[str, str] = field(default_factory=dict)
-        resume: str | None = None
-        extra_args: dict[str, object] = field(default_factory=dict)
-        thinking: object = None
-        effort: str | None = None
-        cli_path: str | None = None
-        stderr: object = None
-
-    class _FakeSdk:
-        @property
-        def ClaudeAgentOptions(self) -> type[_FakeOptions]:  # noqa: N802
-            return _FakeOptions
-
-        @property
-        def ClaudeSDKClient(self) -> Callable[..., _FakeClaudeClient]:  # noqa: N802
-            def _make(*, options: object) -> _FakeClaudeClient:
-                del options
-                return _FakeClaudeClient()
-
-            return _make
+    def _make_transport(
+        argv: tuple[str, ...],
+        *,
+        cwd: Path,
+        environ: Mapping[str, str],
+        max_buffer_size: int,
+        oom_score_adj: int | None,
+    ) -> _FakeClaudeTransport:
+        del argv, cwd, environ, max_buffer_size, oom_score_adj
+        return _FakeClaudeTransport()
 
     session = ClaudeSession(
         BridgeConfig(cwd=tmp_path, oom_score_adj=500),
@@ -213,7 +202,7 @@ async def test_claude_session_raises_real_cli_pid_oom_score_adj(tmp_path: Path) 
             agent_id=9296,
             registry=FileSessionRegistry(tmp_path / "sessions"),
         ),
-        sdk=_FakeSdk(),
+        transport_factory=_make_transport,
         clock=system_clock(),
     )
     try:

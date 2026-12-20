@@ -1,46 +1,60 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Mapping
+from pathlib import Path
 from typing import Protocol
 
 from base.api_contracts.host.status import subscription_account_key
 from base.host.boundary.json_values import is_object_dict
 
 # meiva:note
-# The slice of the injected Claude SDK the session drives: one connected client and the option
-# class it is constructed with. The test fake carries the same method and class names.
+# The transport boundary `ClaudeSession` drives over stream-json stdio. Production
+# uses `ClaudeSubprocessTransport`; tests inject a fake factory matching this
+# protocol without monkeypatching.
 # meiva:link base/lm/harness/claude/docs/claude.md
 
 
-class ClaudeClientProtocol(Protocol):
+class ClaudeTransportProtocol(Protocol):
     @property
-    def _transport(self) -> object: ...
-
-    def connect(self) -> Awaitable[None]: ...
-    def get_server_info(self) -> Awaitable[object]: ...
-    def disconnect(self) -> Awaitable[None]: ...
-    def query(self, prompt: str | AsyncIterator[dict[str, object]]) -> Awaitable[None]: ...
-    def interrupt(self) -> Awaitable[None]: ...
-    def stop_task(self, task_id: str) -> Awaitable[None]: ...
-    def receive_messages(self) -> AsyncIterator[object]: ...
-
-
-class ClaudeSdkProtocol(Protocol):
-    @property
-    def ClaudeAgentOptions(self) -> Callable[..., object]:  # noqa: N802
-        # meiva:note
-        # Property name matches the `ClaudeAgentOptions` class exported by `claude_agent_sdk`.
-        ...
+    def pid(self) -> int | None: ...
 
     @property
-    def ClaudeSDKClient(self) -> Callable[..., ClaudeClientProtocol]:  # noqa: N802
-        # meiva:note
-        # Property name matches the `ClaudeSDKClient` class exported by `claude_agent_sdk`.
-        ...
+    def returncode(self) -> int | None: ...
+
+    @property
+    def stderr_tail(self) -> str: ...
+
+    def start(self) -> Awaitable[None]: ...
+
+    def write(self, message: Mapping[str, object]) -> Awaitable[None]: ...
+
+    def request(
+        self,
+        subtype: str,
+        payload: Mapping[str, object] | None = None,
+        *,
+        timeout: float | None = None,
+    ) -> Awaitable[dict[str, object]]: ...
+
+    def messages(self) -> AsyncIterator[dict[str, object]]: ...
+
+    def close(self) -> Awaitable[None]: ...
+
+
+class ClaudeTransportFactory(Protocol):
+    def __call__(
+        self,
+        argv: tuple[str, ...],
+        *,
+        cwd: Path,
+        environ: Mapping[str, str],
+        max_buffer_size: int,
+        oom_score_adj: int | None,
+    ) -> ClaudeTransportProtocol: ...
 
 
 def initialized_subscription_account(info: object) -> str | None:
-    """Read the authenticated account from the SDK's cached initialize response."""
+    """Read the authenticated account from the CLI's initialize response."""
     account = info.get("account") if is_object_dict(info) else None
     email = account.get("email") if is_object_dict(account) else None
     if isinstance(email, str) and email.strip():

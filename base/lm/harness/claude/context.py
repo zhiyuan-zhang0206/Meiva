@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 
 from base.api_contracts.harness.arp.events import ContextUsage
@@ -9,25 +10,27 @@ from base.lm.harness.claude.mapping import SYNTHETIC_MODEL, parse_assistant_erro
 from base.lm.harness.claude.usage import usage_from
 
 # meiva:note
-# What a Claude SDK message reports about context occupancy: assistant messages carry the
-# prompt's usage (the same whole-prompt fold as `mapping.usage_from`), and result messages name
-# each model's context window under `model_usage`.
+# What a Claude CLI stream-json frame reports about context occupancy:
+# `assistant` frames carry the prompt's usage (the same whole-prompt fold as
+# `usage.usage_from`), and `result` frames name each model's context window
+# under `modelUsage`.
 # meiva:link base/lm/harness/claude/docs/claude.md
 
 
 def context_usage_from(
-    message: object,
+    message: Mapping[str, object],
     *,
     turn_id: str | None = None,
     window_tokens: int | None = None,
 ) -> ContextUsage | None:
-    if type(message).__name__ != "AssistantMessage":
+    if message.get("type") != "assistant":
         return None
     if parse_assistant_error(message) is not None:
         return None
-    if getattr(message, "model", None) == SYNTHETIC_MODEL:
+    body = _message_body(message)
+    if body.get("model") == SYNTHETIC_MODEL:
         return None
-    raw = getattr(message, "usage", None)
+    raw = body.get("usage")
     if not is_object_dict(raw):
         return None
     if not any(
@@ -42,10 +45,10 @@ def context_usage_from(
     )
 
 
-def context_window_from(message: object, *, model: str | None = None) -> int | None:
-    if type(message).__name__ != "ResultMessage" or model is None:
+def context_window_from(message: Mapping[str, object], *, model: str | None = None) -> int | None:
+    if message.get("type") != "result" or model is None:
         return None
-    raw = getattr(message, "model_usage", None)
+    raw = message.get("modelUsage")
     if not is_object_dict(raw):
         return None
     entry = raw.get(model)
@@ -60,14 +63,14 @@ class ContextMeter:
         self.window_tokens: int | None = None
 
     def usage_event(
-        self, message: object, *, turn_id: str | None, generation: int
+        self, message: Mapping[str, object], *, turn_id: str | None, generation: int
     ) -> ContextUsage | None:
         event = context_usage_from(message, turn_id=turn_id, window_tokens=self.window_tokens)
         return None if event is None else replace(event, generation=generation)
 
     def note_result(
         self,
-        message: object,
+        message: Mapping[str, object],
         *,
         model: str | None,
         last: ContextUsage | None,
@@ -86,3 +89,8 @@ class ContextMeter:
             turn_id=last.turn_id or turn_id,
             generation=generation,
         )
+
+
+def _message_body(message: Mapping[str, object]) -> dict[str, object]:
+    body = message.get("message")
+    return body if is_object_dict(body) else {}

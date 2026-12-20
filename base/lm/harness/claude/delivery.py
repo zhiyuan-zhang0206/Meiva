@@ -56,7 +56,7 @@ def user_message(item: HarnessInput) -> dict[str, object]:
 # meiva:note
 # The stream-json user message that asks the CLI to compact its own context. It carries no
 # input key or uuid: compaction is a session operation, not a caller input, so its echo must
-# not settle a ledger entry. The SDK's streaming `query()` leaves `client_composed` unset, so
+# not settle a ledger entry. Leaving `client_composed` unset ensures
 # the CLI dispatches the leading slash command instead of treating the text as a prompt.
 # meiva:link base/lm/harness/claude/docs/claude.md
 def compact_message() -> dict[str, object]:

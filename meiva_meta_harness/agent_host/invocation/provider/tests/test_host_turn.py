@@ -188,7 +188,7 @@ async def test_turn_passes_configured_proxy_and_no_ambient_credentials(
     assert observed["CLAUDE_CONFIG_DIR"] == str(config.provider_home)
     assert observed["HTTPS_PROXY"] == "https://fixture.invalid:8443"
     assert observed["MEIVA_NODE_HOME"] == str(config.workspace.parent / "host-home")
-    assert observed["CLAUDE_CODE_SDK_READS_SESSION_STATE"] == "1"
+    assert observed["CLAUDE_CODE_SDK_READS_SESSION_STATE"] is None
     for name in (
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_AUTH_TOKEN",

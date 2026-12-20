@@ -1,4 +1,5 @@
-exports = ["fake_sdk.py"]
+exports = ["fake_transport.py"]
 
 [uses]
-"test_session.py" = ["fake_sdk.py"]
+"test_session.py" = ["fake_transport.py"]
+"test_transport.py" = ["fake_stdio_cli.py"]

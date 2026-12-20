@@ -4,7 +4,6 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
-import claude_agent_sdk
 import pytest
 
 from base.api_contracts.harness.arp.events import (
@@ -23,21 +22,19 @@ from base.clock.tests.fakes import system_clock
 from base.lm.harness.base_session import SessionBinding
 from base.lm.harness.claude.config import BridgeConfig
 from base.lm.harness.claude.context import context_usage_from, context_window_from
+from base.lm.harness.claude.frames import ControlRequestError, TransportClosedError
 from base.lm.harness.claude.session import ClaudeSession
-from base.lm.harness.claude.tests.fake_sdk import (
-    AssistantMessage,
+from base.lm.harness.claude.tests.fake_transport import (
     Block,
     Emit,
     EndStream,
-    FakeSDK,
+    FakeTransportFactory,
     Finish,
-    RateLimitEvent,
-    RateLimitInfo,
-    ResultMessage,
-    SystemMessage,
-    TaskNotificationMessage,
-    TextBlock,
-    UserMessage,
+    assistant_frame,
+    rate_limit_frame,
+    result_frame,
+    system_frame,
+    user_echo_frame,
 )
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.session.failure import (
@@ -67,20 +64,20 @@ async def _wait_for(events: list[Any], kind: type) -> Any:
             await asyncio.sleep(0.002)
 
 
-async def _wait_for_query(client: Any, text: str) -> None:
+async def _wait_for_query(transport: Any, text: str) -> None:
     async with asyncio.timeout(2):
-        while text not in client.queries:
+        while text not in transport.queries:
             await asyncio.sleep(0.002)
 
 
 async def _started_session(
-    tmp_path: Path, sdk: FakeSDK, *, compact_boundary_seconds: float = 0.05
+    tmp_path: Path, factory: FakeTransportFactory, *, compact_boundary_seconds: float = 0.05
 ) -> tuple[ClaudeSession, list[Any], asyncio.Task[None]]:
     session = ClaudeSession(
         BridgeConfig(cwd=tmp_path, compact_boundary_seconds=compact_boundary_seconds),
         environ={"HOME": str(tmp_path)},
         binding=SessionBinding(),
-        sdk=sdk,
+        transport_factory=factory,
         clock=system_clock(),
     )
     events, drain = await _events(session)
@@ -96,11 +93,11 @@ async def _close(session: ClaudeSession, drain: asyncio.Task[None]) -> None:
 
 async def test_rate_limit_window_carries_opaque_initialized_account(tmp_path: Path) -> None:
     email = "Person@Example.com"
-    sdk = FakeSDK(server_info={"account": {"email": email}})
-    session, events, drain = await _started_session(tmp_path, sdk)
+    factory = FakeTransportFactory(server_info={"account": {"email": email}})
+    session, events, drain = await _started_session(tmp_path, factory)
     try:
-        sdk.clients[-1].push(
-            RateLimitEvent(RateLimitInfo("allowed", rate_limit_type="five_hour", utilization=0.5))
+        factory.transports[-1].push(
+            rate_limit_frame(status="allowed", rate_limit_type="five_hour", utilization=0.5)
         )
         window = await _wait_for(events, RateLimitObserved)
         assert window.account_key == subscription_account_key(email, kind="email")
@@ -112,13 +109,13 @@ async def test_rate_limit_window_carries_opaque_initialized_account(tmp_path: Pa
 async def test_compact_sends_the_slash_command_and_waits_for_confirmation(
     tmp_path: Path,
 ) -> None:
-    sdk = FakeSDK()
-    session, events, drain = await _started_session(tmp_path, sdk)
+    factory = FakeTransportFactory()
+    session, events, drain = await _started_session(tmp_path, factory)
     try:
         await session.compact()
-        client = sdk.clients[-1]
+        transport = factory.transports[-1]
         await _wait_for(events, ContextCompacted)
-        assert client.sent == [
+        assert transport.sent == [
             {
                 "type": "user",
                 "message": {"role": "user", "content": "/compact"},
@@ -133,11 +130,11 @@ async def test_compact_sends_the_slash_command_and_waits_for_confirmation(
 
 
 async def test_compact_cli_error_raises_harness_compact_error(tmp_path: Path) -> None:
-    sdk = FakeSDK(
+    factory = FakeTransportFactory(
         compact_scripts=[
             [
                 Finish(
-                    ResultMessage(
+                    result_frame(
                         subtype="error_during_execution",
                         is_error=True,
                         errors=["compaction refused"],
@@ -147,7 +144,7 @@ async def test_compact_cli_error_raises_harness_compact_error(tmp_path: Path) ->
             ]
         ]
     )
-    session, events, drain = await _started_session(tmp_path, sdk)
+    session, events, drain = await _started_session(tmp_path, factory)
     try:
         with pytest.raises(HarnessCompactError, match="compaction refused"):
             await session.compact()
@@ -158,8 +155,8 @@ async def test_compact_cli_error_raises_harness_compact_error(tmp_path: Path) ->
 
 
 async def test_compact_without_a_compact_boundary_raises(tmp_path: Path) -> None:
-    sdk = FakeSDK(compact_scripts=[[Finish(ResultMessage(subtype="success"))]])
-    session, _events_list, drain = await _started_session(tmp_path, sdk)
+    factory = FakeTransportFactory(compact_scripts=[[Finish(result_frame(subtype="success"))]])
+    session, _events_list, drain = await _started_session(tmp_path, factory)
     try:
         with pytest.raises(HarnessCompactError, match="compact_boundary"):
             await session.compact()
@@ -168,21 +165,21 @@ async def test_compact_without_a_compact_boundary_raises(tmp_path: Path) -> None
 
 
 async def test_compact_refuses_while_a_turn_is_running(tmp_path: Path) -> None:
-    sdk = FakeSDK(scripts=[[Block()]])
-    session, events, drain = await _started_session(tmp_path, sdk)
+    factory = FakeTransportFactory(scripts=[[Block()]])
+    session, events, drain = await _started_session(tmp_path, factory)
     try:
         await session.deliver([HarnessInput.of(key="k1", text="hello")])
         await _wait_for(events, TurnStarted)
         with pytest.raises(CompactWhileRunningError):
             await session.compact()
-        assert sdk.clients[-1].queries == ["hello"]
+        assert factory.transports[-1].queries == ["hello"]
     finally:
         await _close(session, drain)
 
 
 async def test_compact_refuses_after_deliver_before_the_echo(tmp_path: Path) -> None:
-    sdk = FakeSDK(scripts=[[Block()]])
-    session, _events_list, drain = await _started_session(tmp_path, sdk)
+    factory = FakeTransportFactory(scripts=[[Block()]])
+    session, _events_list, drain = await _started_session(tmp_path, factory)
     try:
         await session.deliver([HarnessInput.of(key="k1", text="hello")])
         assert session._open is None
@@ -193,13 +190,12 @@ async def test_compact_refuses_after_deliver_before_the_echo(tmp_path: Path) -> 
 
 
 async def test_compact_refuses_while_a_background_answer_is_pending(tmp_path: Path) -> None:
-    sdk = FakeSDK()
-    session, events, drain = await _started_session(tmp_path, sdk)
+    factory = FakeTransportFactory()
+    session, events, drain = await _started_session(tmp_path, factory)
     try:
-        sdk.clients[-1].push(
-            TaskNotificationMessage(
-                subtype="task_notification",
-                data={},
+        factory.transports[-1].push(
+            system_frame(
+                "task_notification",
                 task_id="task-1",
                 status="completed",
                 summary="Background command completed",
@@ -214,17 +210,16 @@ async def test_compact_refuses_while_a_background_answer_is_pending(tmp_path: Pa
 
 
 async def test_compact_waits_for_a_boundary_that_follows_the_result(tmp_path: Path) -> None:
-    sdk = FakeSDK()
-    sdk.passive = True
-    session, events, drain = await _started_session(tmp_path, sdk)
+    factory = FakeTransportFactory(passive=True)
+    session, events, drain = await _started_session(tmp_path, factory)
     try:
         task = asyncio.create_task(session.compact())
-        client = sdk.clients[-1]
-        await _wait_for_query(client, "/compact")
-        client.push(ResultMessage(subtype="success"))
+        transport = factory.transports[-1]
+        await _wait_for_query(transport, "/compact")
+        transport.push(result_frame(subtype="success"))
         await asyncio.sleep(0.01)
         assert not task.done()
-        client.push(SystemMessage(subtype="compact_boundary", data={}))
+        transport.push(system_frame("compact_boundary"))
         await asyncio.wait_for(task, 2)
         await _wait_for(events, ContextCompacted)
     finally:
@@ -232,15 +227,14 @@ async def test_compact_waits_for_a_boundary_that_follows_the_result(tmp_path: Pa
 
 
 async def test_compact_ignores_a_resumed_background_result(tmp_path: Path) -> None:
-    sdk = FakeSDK()
-    sdk.passive = True
-    session, events, drain = await _started_session(tmp_path, sdk)
+    factory = FakeTransportFactory(passive=True)
+    session, events, drain = await _started_session(tmp_path, factory)
     try:
         task = asyncio.create_task(session.compact())
-        client = sdk.clients[-1]
-        await _wait_for_query(client, "/compact")
-        client.push(
-            ResultMessage(
+        transport = factory.transports[-1]
+        await _wait_for_query(transport, "/compact")
+        transport.push(
+            result_frame(
                 subtype="success",
                 num_turns=0,
                 result="",
@@ -251,8 +245,8 @@ async def test_compact_ignores_a_resumed_background_result(tmp_path: Path) -> No
         completed = await _wait_for(events, TurnCompleted)
         assert not task.done()
         assert completed.text == ""
-        client.push(ResultMessage(subtype="success"))
-        client.push(SystemMessage(subtype="compact_boundary", data={}))
+        transport.push(result_frame(subtype="success"))
+        transport.push(system_frame("compact_boundary"))
         await asyncio.wait_for(task, 2)
         await _wait_for(events, ContextCompacted)
     finally:
@@ -260,20 +254,20 @@ async def test_compact_ignores_a_resumed_background_result(tmp_path: Path) -> No
 
 
 async def test_compact_fails_and_clears_when_an_input_turn_opens(tmp_path: Path) -> None:
-    sdk = FakeSDK()
-    sdk.passive = True
-    session, events, drain = await _started_session(tmp_path, sdk)
+    factory = FakeTransportFactory(passive=True)
+    session, events, drain = await _started_session(tmp_path, factory)
     try:
         task = asyncio.create_task(session.compact())
-        client = sdk.clients[-1]
-        await _wait_for_query(client, "/compact")
+        transport = factory.transports[-1]
+        await _wait_for_query(transport, "/compact")
         await session.deliver([HarnessInput.of(key="k2", text="later")])
-        wire_uuid = client.sent[-1]["uuid"]
-        client.push(UserMessage(content="later", uuid=wire_uuid))
+        wire_uuid = transport.sent[-1]["uuid"]
+        assert isinstance(wire_uuid, str)
+        transport.push(user_echo_frame("later", uuid=wire_uuid))
         with pytest.raises(HarnessCompactError, match="input turn opened"):
             await asyncio.wait_for(task, 2)
         await _wait_for(events, TurnStarted)
-        client.push(ResultMessage(subtype="success", result="done"))
+        transport.push(result_frame(subtype="success", result="done"))
         completed = await _wait_for(events, TurnCompleted)
         assert completed.text == "done"
         assert parse_event(dump_event(completed)) == completed
@@ -282,11 +276,10 @@ async def test_compact_fails_and_clears_when_an_input_turn_opens(tmp_path: Path)
 
 
 async def test_close_during_compact_fails_the_pending_compaction(tmp_path: Path) -> None:
-    sdk = FakeSDK()
-    sdk.passive = True
-    session, _events_list, drain = await _started_session(tmp_path, sdk)
+    factory = FakeTransportFactory(passive=True)
+    session, _events_list, drain = await _started_session(tmp_path, factory)
     task = asyncio.create_task(session.compact())
-    await _wait_for_query(sdk.clients[-1], "/compact")
+    await _wait_for_query(factory.transports[-1], "/compact")
     await session.close()
     drain.cancel()
     await asyncio.gather(drain, return_exceptions=True)
@@ -295,10 +288,10 @@ async def test_close_during_compact_fails_the_pending_compaction(tmp_path: Path)
 
 
 async def test_compact_stream_end_before_result_raises(tmp_path: Path) -> None:
-    sdk = FakeSDK(
-        compact_scripts=[[Emit(SystemMessage(subtype="compact_boundary", data={})), EndStream()]]
+    factory = FakeTransportFactory(
+        compact_scripts=[[Emit(system_frame("compact_boundary")), EndStream()]]
     )
-    session, events, drain = await _started_session(tmp_path, sdk)
+    session, events, drain = await _started_session(tmp_path, factory)
     try:
         with pytest.raises(HarnessCompactError, match="ended during compaction"):
             await session.compact()
@@ -308,12 +301,12 @@ async def test_compact_stream_end_before_result_raises(tmp_path: Path) -> None:
 
 
 async def test_context_usage_comes_from_message_usage_and_result_window(tmp_path: Path) -> None:
-    sdk = FakeSDK(
+    factory = FakeTransportFactory(
         scripts=[
             [
                 Emit(
-                    AssistantMessage(
-                        content=[TextBlock(text="hi")],
+                    assistant_frame(
+                        content=[{"type": "text", "text": "hi"}],
                         usage={
                             "input_tokens": 8,
                             "cache_read_input_tokens": 17391,
@@ -323,7 +316,7 @@ async def test_context_usage_comes_from_message_usage_and_result_window(tmp_path
                     )
                 ),
                 Finish(
-                    ResultMessage(
+                    result_frame(
                         model_usage={
                             "claude-sonnet-5-5": {
                                 "contextWindow": 200000,
@@ -345,7 +338,7 @@ async def test_context_usage_comes_from_message_usage_and_result_window(tmp_path
         BridgeConfig(cwd=tmp_path),
         environ={"HOME": str(tmp_path)},
         binding=SessionBinding(),
-        sdk=sdk,
+        transport_factory=factory,
         clock=system_clock(),
     )
     events, drain = await _events(session)
@@ -366,9 +359,9 @@ async def test_context_usage_comes_from_message_usage_and_result_window(tmp_path
 
 
 def test_context_usage_mapping_skips_messages_without_usage() -> None:
-    assert context_usage_from(AssistantMessage(content=[]), turn_id="turn-1") is None
+    assert context_usage_from(assistant_frame(content=[]), turn_id="turn-1") is None
     usage = context_usage_from(
-        AssistantMessage(
+        assistant_frame(
             content=[],
             usage={
                 "input_tokens": 2,
@@ -384,7 +377,7 @@ def test_context_usage_mapping_skips_messages_without_usage() -> None:
 
 
 def test_context_window_reads_the_result_model_usage() -> None:
-    message = ResultMessage(
+    message = result_frame(
         model_usage={
             "model-a": {"contextWindow": 1000},
             "model-b": {"contextWindow": 2000},
@@ -396,117 +389,108 @@ def test_context_window_reads_the_result_model_usage() -> None:
     assert context_window_from(message, model="model-c") is None
     assert (
         context_window_from(
-            ResultMessage(model_usage={"model-a": {"contextWindow": 0}}), model="model-a"
+            result_frame(model_usage={"model-a": {"contextWindow": 0}}), model="model-a"
         )
         is None
     )
 
 
-async def test_start_connect_result_error_raises_runtime_error_and_cleans_up(
-    tmp_path: Path,
-) -> None:
-    sdk_err = claude_agent_sdk.ResultError(
-        "No conversation found with session ID: missing-123", exit_code=1
-    )
-    sdk = FakeSDK(connect_error=sdk_err)
+async def test_start_transport_error_raises_runtime_error_and_cleans_up(tmp_path: Path) -> None:
+    err = TransportClosedError("No conversation found with session ID: missing-123")
+    factory = FakeTransportFactory(start_error=err)
     session = ClaudeSession(
         BridgeConfig(cwd=tmp_path),
         environ={"HOME": str(tmp_path)},
         binding=SessionBinding(),
-        sdk=sdk,
+        transport_factory=factory,
         clock=system_clock(),
     )
     with pytest.raises(
         RuntimeError, match="No conversation found with session ID: missing-123"
     ) as excinfo:
         await session.start(resume="missing-123")
-    assert excinfo.value.__cause__ is sdk_err
-    assert session._client is None
+    assert excinfo.value is err
+    assert session._transport is None
     assert session.cli_pid is None
-    client = sdk.clients[-1]
-    assert client.disconnected is True
-    assert client.disconnect_calls == 1
+    transport = factory.transports[-1]
+    assert transport.closed is True
+    assert transport.close_calls == 1
     await session.close()
-    assert client.disconnect_calls == 1
+    assert transport.close_calls == 1
 
 
-async def test_start_server_info_sdk_error_raises_runtime_error_and_cleans_up(
-    tmp_path: Path,
-) -> None:
-    sdk_err = claude_agent_sdk.CLIConnectionError("server info failed")
-    sdk = FakeSDK(server_info_error=sdk_err)
+async def test_start_initialize_error_raises_runtime_error_and_cleans_up(tmp_path: Path) -> None:
+    err = ControlRequestError("req_1", "initialize failed")
+    factory = FakeTransportFactory(init_error=err)
     session = ClaudeSession(
         BridgeConfig(cwd=tmp_path),
         environ={"HOME": str(tmp_path)},
         binding=SessionBinding(),
-        sdk=sdk,
+        transport_factory=factory,
         clock=system_clock(),
     )
-    with pytest.raises(RuntimeError, match="server info failed") as excinfo:
+    with pytest.raises(RuntimeError, match="initialize failed") as excinfo:
         await session.start()
-    assert excinfo.value.__cause__ is sdk_err
-    assert session._client is None
+    assert excinfo.value is err
+    assert session._transport is None
     assert session.cli_pid is None
-    assert sdk.clients[-1].disconnected is True
+    assert factory.transports[-1].closed is True
     await session.close()
 
 
-async def test_start_connect_sdk_error_not_masked_by_disconnect_error(tmp_path: Path) -> None:
-    connect_err = claude_agent_sdk.ResultError("session missing", exit_code=1)
-    cleanup_err = claude_agent_sdk.CLIConnectionError("cleanup failed")
-    sdk = FakeSDK(connect_error=connect_err, disconnect_error=cleanup_err)
+async def test_start_error_not_masked_by_close_error(tmp_path: Path) -> None:
+    init_err = TransportClosedError("session missing")
+    cleanup_err = OSError("cleanup failed")
+    factory = FakeTransportFactory(init_error=init_err, close_error=cleanup_err)
     session = ClaudeSession(
         BridgeConfig(cwd=tmp_path),
         environ={"HOME": str(tmp_path)},
         binding=SessionBinding(),
-        sdk=sdk,
+        transport_factory=factory,
         clock=system_clock(),
     )
     with pytest.raises(RuntimeError, match="session missing") as excinfo:
         await session.start()
-    assert excinfo.value.__cause__ is connect_err
-    assert session._client is None
-    assert sdk.clients[-1].disconnect_calls == 1
+    assert excinfo.value is init_err
+    assert session._transport is None
+    assert factory.transports[-1].close_calls == 1
 
 
-async def test_deliver_sdk_error_raises_runtime_error_and_marks_input_lost(
-    tmp_path: Path,
-) -> None:
-    sdk = FakeSDK()
-    session, events, drain = await _started_session(tmp_path, sdk)
+async def test_deliver_transport_error_raises_and_marks_input_lost(tmp_path: Path) -> None:
+    factory = FakeTransportFactory()
+    session, events, drain = await _started_session(tmp_path, factory)
     try:
-        sdk_err = claude_agent_sdk.ClaudeSDKError("query transport broken")
-        sdk.clients[-1].query_error = sdk_err
-        with pytest.raises(RuntimeError, match="query transport broken") as excinfo:
+        err = TransportClosedError("write transport broken")
+        factory.transports[-1].write_error = err
+        with pytest.raises(RuntimeError, match="write transport broken") as excinfo:
             await session.deliver([HarnessInput.of(key="k1", text="hello")])
-        assert excinfo.value.__cause__ is sdk_err
+        assert excinfo.value is err
         lost = await _wait_for(events, InputLost)
         assert lost.key == "k1"
     finally:
         await _close(session, drain)
 
 
-async def test_interrupt_sdk_error_raises_runtime_error(tmp_path: Path) -> None:
-    sdk = FakeSDK(scripts=[[Block()]])
-    session, events, drain = await _started_session(tmp_path, sdk)
+async def test_interrupt_transport_error_raises_runtime_error(tmp_path: Path) -> None:
+    factory = FakeTransportFactory(scripts=[[Block()]])
+    session, events, drain = await _started_session(tmp_path, factory)
     try:
         await session.deliver([HarnessInput.of(key="k1", text="hello")])
         await _wait_for(events, TurnStarted)
-        sdk_err = claude_agent_sdk.ProcessError("interrupt failed", exit_code=1)
-        sdk.clients[-1].interrupt_error = sdk_err
+        err = ControlRequestError("req_2", "interrupt failed")
+        factory.transports[-1].interrupt_error = err
         with pytest.raises(RuntimeError, match="interrupt failed") as excinfo:
             await session.interrupt()
-        assert excinfo.value.__cause__ is sdk_err
+        assert excinfo.value is err
     finally:
         await _close(session, drain)
 
 
-async def test_read_loop_sdk_error_emits_session_failed(tmp_path: Path) -> None:
-    sdk = FakeSDK()
-    session, events, drain = await _started_session(tmp_path, sdk)
+async def test_read_loop_transport_error_emits_session_failed(tmp_path: Path) -> None:
+    factory = FakeTransportFactory()
+    session, events, drain = await _started_session(tmp_path, factory)
     try:
-        sdk_err = claude_agent_sdk.ResultError("stream crashed", exit_code=1)
-        sdk.clients[-1].fail_stream(sdk_err)
+        factory.transports[-1].fail_stream(RuntimeError("stream crashed"))
         failed = await _wait_for(events, SessionFailed)
         assert "stream crashed" in failed.error
         assert session._reader is not None
@@ -516,31 +500,28 @@ async def test_read_loop_sdk_error_emits_session_failed(tmp_path: Path) -> None:
         await _close(session, drain)
 
 
-async def test_close_disconnect_sdk_error_raises_runtime_error_and_finishes_close(
-    tmp_path: Path,
-) -> None:
-    sdk = FakeSDK()
-    session, _events_list, drain = await _started_session(tmp_path, sdk)
-    sdk_err = claude_agent_sdk.CLIConnectionError("disconnect failed")
-    sdk.clients[-1].disconnect_error = sdk_err
+async def test_close_transport_error_propagates_and_finishes_close(tmp_path: Path) -> None:
+    err = RuntimeError("disconnect failed")
+    factory = FakeTransportFactory(close_error=err)
+    session, _events_list, drain = await _started_session(tmp_path, factory)
     try:
         with pytest.raises(RuntimeError, match="disconnect failed") as excinfo:
             await session.close()
-        assert excinfo.value.__cause__ is sdk_err
+        assert excinfo.value is err
         assert session._closed is True
     finally:
         drain.cancel()
         await asyncio.gather(drain, return_exceptions=True)
 
 
-async def test_compact_query_sdk_error_raises_harness_compact_error(tmp_path: Path) -> None:
-    sdk = FakeSDK()
-    session, _events_list, drain = await _started_session(tmp_path, sdk)
+async def test_compact_write_error_raises_harness_compact_error(tmp_path: Path) -> None:
+    factory = FakeTransportFactory()
+    session, _events_list, drain = await _started_session(tmp_path, factory)
     try:
-        sdk_err = claude_agent_sdk.ProcessError("compact failed", exit_code=1)
-        sdk.clients[-1].query_error = sdk_err
+        err = TransportClosedError("compact failed")
+        factory.transports[-1].write_error = err
         with pytest.raises(HarnessCompactError, match="compact failed") as excinfo:
             await session.compact()
-        assert excinfo.value.__cause__ is sdk_err
+        assert excinfo.value.__cause__ is err
     finally:
         await _close(session, drain)
