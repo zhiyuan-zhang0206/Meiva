@@ -67,6 +67,7 @@ from base.host.env.process_lifecycle import (
     stop_plan,
     unit_lifecycle,
 )
+from base.host.env.pty_lifecycle import PtyStop, pty_stop_plan
 from base.paths.home import home_from_env
 from base.paths.host_home import HOST_HOME_ENV, host_home
 
@@ -88,6 +89,7 @@ __all__ = [
     "Lifecycle",
     "ProcessHomes",
     "ProcessRecipe",
+    "PtyStop",
     "RestartOwner",
     "SpawnPlan",
     "StdioTarget",
@@ -106,6 +108,7 @@ __all__ = [
     "lifecycle_for",
     "probe_environment",
     "process_environment",
+    "pty_stop_plan",
     "spawn_plan",
     "stop_plan",
     "unit_lifecycle",

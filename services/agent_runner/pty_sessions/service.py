@@ -28,18 +28,25 @@ import signal
 import threading
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from typing import TypeGuard
 
 import psutil
 
 from base.clock import Timers
+from base.host.env.lifecycle import signal_target
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import (
     NETWORK_PROXY_KEYS,
     PROCESS_RECIPES,
     ProcessHomes,
+    PtyStop,
+    StopPlan,
+    StopTarget,
     process_environment,
+    pty_stop_plan,
+    stop_plan,
 )
 from base.log import logger
 from base.native_process.kernel_identity import pid_starttime_ticks
@@ -47,7 +54,7 @@ from base.native_process.os_platform import is_macos
 from base.native_process.ownership import stable_create_time
 from base.native_process.process_control import ProcessControl
 from base.paths import logs_dir, run_dir
-from base.sessions.pty import closure, process_groups, protocol
+from base.sessions.pty import closure, protocol
 from base.sessions.pty.paths import (
     CAPTURE_MAX_LINES,
     DEFAULT_COLS,
@@ -65,10 +72,6 @@ _NAME_RE = re.compile(r"[a-z][a-z0-9-]*")
 
 # Reading one request must not hold a connection forever.
 _REQUEST_READ_TIMEOUT_S = 30.0
-
-# How long `close_all` waits, after the closure, for the event loop to drop the
-# sessions the closure ended from the table.
-_DRAIN_WAIT_S = 3.0
 
 # How often the loop looks for a shell that exited without closing its pty (a
 # background child still holds the slave, so no EOF reaches the master).
@@ -305,14 +308,22 @@ class PtyService:
                 record,
                 transcript_path(logs_dir(home=self._home), name),
             )
-        except BaseException:
-            # The shell exists but no session owns it: end it rather than orphan it.
-            with contextlib.suppress(ProcessLookupError, OSError):
-                os.kill(pid, signal.SIGKILL)
+        except BaseException as exc:
+            # The shell exists but no session owns it yet. The direct child's PID is held
+            # until waitpid reaps it since it has not been registered with the exit watcher.
             with contextlib.suppress(OSError):
                 os.close(master)
-            with contextlib.suppress(ChildProcessError, OSError):
-                os.waitpid(pid, 0)
+            try:
+                session.reap_child(
+                    pid,
+                    lambda signum: signal_target(
+                        StopTarget.PID, pid, signum, process_control=self._process_control
+                    ),
+                    timers=self._timers,
+                    force=True,
+                )
+            except (OSError, RuntimeError) as cleanup_error:
+                exc.add_note(f"PTY child cleanup failed: {cleanup_error}")
             raise
         created.initial_command = cmd
         with self._lock:
@@ -368,11 +379,12 @@ class PtyService:
 
     def _close_all(self, req: dict[str, object]) -> dict[str, object]:
         grace_s, kill_s = _seconds(req, "grace_s"), _seconds(req, "kill_s")
-        return self.close_everything(grace_s=grace_s, kill_s=kill_s).to_wire()
+        plan = replace(pty_stop_plan(PtyStop.SERVICE), grace_s=grace_s, kill_wait_s=kill_s)
+        return self.close_everything(plan=plan).to_wire()
 
     # -- closure -------------------------------------------------------------
 
-    def close_everything(self, *, grace_s: float, kill_s: float) -> closure.Outcome:
+    def close_everything(self, *, plan: StopPlan) -> closure.Outcome:
         """Refuse new sessions, close every live one, wait for the table to drain.
 
         New allocations are refused for the closure's duration; the caller
@@ -392,19 +404,19 @@ class PtyService:
                 self._persist()
             outcome = closure.close_sessions(
                 targets,
-                grace_s=grace_s,
-                kill_s=kill_s,
+                plan=plan,
                 process_control=self._process_control,
                 own_pid=self._pid,
                 timers=self._timers,
             )
             assert self._loop is not None  # noqa: S101
             for s in closing:
-                if not process_groups.live(s.shell):
+                if not s.shell.live():
                     self._loop.call_soon_threadsafe(self._end, s)
-            deadline = self._timers.monotonic() + _DRAIN_WAIT_S
+            # Allow one shared teardown budget for the event loop to release the descriptors.
+            deadline = self._timers.monotonic() + stop_plan(ProcessKind.AGENT_SHELL).kill_wait_s
             for s in closing:
-                if process_groups.live(s.shell):
+                if s.shell.live():
                     # meiva:note
                     # Outcome reports the known shell survivor.
                     continue
@@ -465,7 +477,7 @@ class PtyService:
 
     async def _finish(self, ended: session.PtySession) -> None:
         try:
-            await asyncio.to_thread(session.finish, ended, self._ended)
+            await asyncio.to_thread(session.finish, ended, self._ended, timers=self._timers)
         except Exception:  # one session's teardown must not take the service down
             logger.exception("pty session {name} teardown failed", name=ended.name)
 
@@ -523,7 +535,7 @@ class PtyService:
             with contextlib.suppress(OSError):
                 await writer.wait_closed()
 
-    async def serve(self, path: Path, *, hangup_wait_s: float, kill_s: float) -> None:
+    async def serve(self, path: Path) -> None:
         """Serve on `path` until SIGTERM or SIGINT, then close every session still alive.
 
         The caller holds the home's instance lock, so a socket file already at
@@ -554,7 +566,7 @@ class PtyService:
                 # Never unlink a later occupant's socket: only the inode this process bound.
                 if path.stat().st_ino == bound:
                     path.unlink()
-            await asyncio.to_thread(self.close_everything, grace_s=hangup_wait_s, kill_s=kill_s)
+            await asyncio.to_thread(self.close_everything, plan=pty_stop_plan(PtyStop.SERVICE))
             self._finished = True
 
     def _request_stop(self, signum: int) -> None:

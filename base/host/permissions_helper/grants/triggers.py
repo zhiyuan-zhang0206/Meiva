@@ -12,6 +12,7 @@ from base.host.permissions_helper.grants.probe import (
     Waits,
     read_result,
     spawn_child,
+    stop_child_on_timeout,
 )
 
 FOLDER_CHILD = Path(__file__).with_name("children") / "folder_touch.py"
@@ -45,7 +46,9 @@ def classify_apple_event(text: str) -> str:
     return f"unresolved ({text})"
 
 
-def child_argv(item_id: str, *, home: Path, result_path: Path, python: str) -> list[str] | None:
+def child_argv(
+    item_id: str, *, home: Path, result_path: Path, python: str, timeout_s: float
+) -> list[str] | None:
     if item_id in FOLDER_PATHS:
         return [
             python,
@@ -59,6 +62,7 @@ def child_argv(item_id: str, *, home: Path, result_path: Path, python: str) -> l
             str(APPLE_EVENT_CHILD),
             APPLE_EVENT_SCRIPTS[item_id],
             str(result_path),
+            str(timeout_s),
         ]
     return None
 
@@ -77,13 +81,16 @@ def request_item(
 ) -> str:
     result_path = workdir / f"{item.id}-{run_id}.result"
     result_path.unlink(missing_ok=True)
-    argv = child_argv(item.id, home=home, result_path=result_path, python=python)
+    argv = child_argv(
+        item.id, home=home, result_path=result_path, python=python, timeout_s=timeout_s
+    )
     if argv is None:
         return "unresolved (no trigger method)"
     classify = classify_touch if item.id in FOLDER_PATHS else classify_apple_event
+    name = f"meiva-permissions-{run_id}-{item.id}"
     spawn_child(
         client,
-        name=f"meiva-permissions-{run_id}-{item.id}",
+        name=name,
         argv=argv,
         env=env,
         workdir=workdir,
@@ -95,4 +102,5 @@ def request_item(
         text = read_result(result_path)
         if text is not None:
             return classify(text)
+    stop_child_on_timeout(client, name)
     return "unresolved (timed out)"

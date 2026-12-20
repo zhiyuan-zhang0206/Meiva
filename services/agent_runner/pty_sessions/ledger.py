@@ -21,6 +21,7 @@ from base.clock import Timers
 from base.host.atomic_io import write_text_atomic
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from base.host.env.processes import PtyStop, pty_stop_plan
 from base.log import logger
 from base.native_process.ownership import OwnedProcess
 from base.native_process.process_control import ProcessControl
@@ -28,8 +29,6 @@ from base.sessions.pty import closure
 
 # A crashed service's leftovers are already hung up; the grace only lets a job
 # that handles TERM clean up before the SIGKILL.
-SWEEP_HANGUP_WAIT_S = 1.0
-SWEEP_KILL_S = 2.0
 
 _VERSION = 1
 
@@ -144,8 +143,7 @@ def sweep(
     # an outcome with no budget in it, and `close_sessions` over no targets waits on nothing.
     outcome = closure.close_sessions(
         targets,
-        grace_s=SWEEP_HANGUP_WAIT_S,
-        kill_s=SWEEP_KILL_S,
+        plan=pty_stop_plan(PtyStop.SWEEP),
         process_control=process_control,
         own_pid=own_pid,
         timers=timers,

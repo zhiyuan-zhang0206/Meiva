@@ -16,16 +16,15 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from base.clock import SYSTEM_TIMERS
+from base.host.env.lifecycle import apply_fd_limit
 from base.host.env.process_lifecycle import ProcessKind, SidecarKind
 from base.host.env.processes import ProcessHomes, process_environment
 from base.host.system.hostport import process_account
 from base.log import logger
 from base.log.sinks import add_sink
 from base.native_process.os_platform import (
-    DAEMON_FD_LIMIT,
     LockTimeoutError,
     file_lock,
-    raise_fd_limit,
 )
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.paths import run_dir
@@ -37,7 +36,7 @@ from base.sessions.pty.paths import (
     service_socket_path,
 )
 from base.sessions.pty.socket_dir import UnsafeSocketPathError
-from services.agent_runner.pty_sessions import ledger, shutdown_budget
+from services.agent_runner.pty_sessions import ledger
 from services.agent_runner.pty_sessions.service import PtyService
 
 
@@ -60,7 +59,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         colorize=False,
     )
     # At launchd's 256 open files only about a hundred sessions (two descriptors each) fit.
-    _ = raise_fd_limit(DAEMON_FD_LIMIT)
+    _ = apply_fd_limit(ProcessKind.SIDECAR, sidecar=SidecarKind.PTY_SESSIONS)
     home = ensure_private_dir(homes.host_home.resolve())
     run = run_dir(home)
     run.mkdir(parents=True, exist_ok=True)
@@ -103,13 +102,7 @@ def _run(run: Path, homes: ProcessHomes) -> int:
     except UnsafeSocketPathError as exc:
         logger.error("{error}", error=exc)
         return 1
-    asyncio.run(
-        service.serve(
-            path,
-            hangup_wait_s=shutdown_budget.SHUTDOWN_HANGUP_WAIT_S,
-            kill_s=shutdown_budget.SHUTDOWN_KILL_S,
-        )
-    )
+    asyncio.run(service.serve(path))
     return 0
 
 

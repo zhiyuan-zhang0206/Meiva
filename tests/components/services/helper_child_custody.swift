@@ -20,7 +20,7 @@ func observedWaitpid(_ pid: pid_t, _ status: UnsafeMutablePointer<Int32>?, _ fla
 func pausedSessionSignal(_ pid: pid_t, _ signalValue: Int32) -> Int32 {
     sessionSignalEntered.signal()
     guard sessionSignalRelease.wait(timeout: .now() + 5) == .success else { return -1 }
-    return Darwin.kill(pid, signalValue)
+    return Darwin.killpg(pid, signalValue)
 }
 
 func pausedHelperStopIntent(_ runDir: String) throws {

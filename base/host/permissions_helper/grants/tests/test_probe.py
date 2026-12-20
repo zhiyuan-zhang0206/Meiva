@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import signal
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -20,12 +22,14 @@ from base.host.permissions_helper.grants.catalog import (
     Grant,
 )
 
-
 # meiva:note
 # The waits a probe spends, recorded instead of slept: `sleep` moves the monotonic reading, so a
 # poll loop reaches its deadline, and the test can read what it slept on. `base.host` may not
 # import `base.clock` (that edge would close the cycle `clock -> config -> ... -> host`), so this
 # test keeps its own double of the two verbs.
+from base.paths import repo_root
+
+
 class RecordedWaits:
     def __init__(self, start: float = 0.0) -> None:
         self._now = start
@@ -53,6 +57,7 @@ class FakeHelper:
         self._ax = ax
         self._request_capable = request_capable
         self.spawned: list[list[str]] = []
+        self.signalled: list[tuple[str, int]] = []
 
     def ping(self) -> dict[str, object]:
         return {
@@ -63,6 +68,13 @@ class FakeHelper:
 
     def request_grants(self) -> RequestGrantsResult:
         return {"screen_recording": self._screen, "accessibility": self._ax}
+
+    def session_has(self, name: str) -> bool:
+        return True
+
+    def signal_session(self, *, name: str, sig: int) -> bool:
+        self.signalled.append((name, sig))
+        return True
 
     def spawn_process(
         self,
@@ -82,6 +94,12 @@ class FakeHelper:
 
 
 class DeadHelper:
+    def session_has(self, name: str) -> bool:
+        return False
+
+    def signal_session(self, *, name: str, sig: int) -> bool:
+        raise PermissionsHelperError("socket refused the connection")
+
     def ping(self) -> dict[str, object]:
         raise PermissionsHelperError("socket refused the connection")
 
@@ -237,9 +255,10 @@ def test_a_probe_child_that_never_writes_times_out(tmp_path: Path) -> None:
         def spawn_process(self, *args: object, **kwargs: object) -> Any:
             return {"pid": 1, "reused": False, "create_time": 123.5}
 
-    with pytest.raises(probe.PermissionsProbeError):
+    helper = Silent(codes=_codes(0))
+    with pytest.raises(probe.PermissionsProbeError, match="produced no result"):
         probe.run_preflight(
-            Silent(codes=_codes(0)),
+            helper,
             python=sys.executable,
             workdir=tmp_path,
             run_id="r6",
@@ -248,3 +267,23 @@ def test_a_probe_child_that_never_writes_times_out(tmp_path: Path) -> None:
             wait_s=0.0,
             timers=RecordedWaits(),
         )
+
+    assert helper.signalled == [("tcc-preflight-r6", signal.SIGKILL)]
+
+
+@pytest.mark.requires_host("darwin")
+def test_apple_event_child_bounds_osascript(tmp_path: Path) -> None:
+    result = tmp_path / "apple-event.result"
+    subprocess.run(  # noqa: S603 — local script runs a delay without requesting grants
+        [
+            sys.executable,
+            "base/host/permissions_helper/grants/children/apple_event.py",
+            "delay 60",
+            str(result),
+            "0.2",
+        ],
+        cwd=repo_root(),
+        check=True,
+        timeout=5,
+    )
+    assert result.read_text().startswith("error TimeoutExpired:")

@@ -20,6 +20,8 @@ import pytest
 
 from base.clock import SYSTEM_TIMERS
 from base.host.permissions_helper.client import PermissionsHelperClient
+from base.host.permissions_helper.grants.probe import stop_child_on_timeout
+from base.native_process.ownership import OwnedProcess
 from base.sessions import helperproc
 from base.sessions.record import SessionRecord
 from services.desktop.permissions_helper import lifecycle
@@ -40,7 +42,7 @@ def test_helper_native_reaping_cannot_race_owned_signal_delivery(tmp_path: Path)
     )[0]
     implementation = (children + stop).replace("waitpid(", "observedWaitpid(")
     implementation = implementation.replace(
-        "kill(child.pid, signalValue)", "pausedSessionSignal(child.pid, signalValue)"
+        "killpg(child.pid, signalValue)", "pausedSessionSignal(child.pid, signalValue)"
     )
     implementation = implementation.replace(
         "try StopIntent.store(runDir)", "try pausedHelperStopIntent(runDir)"
@@ -218,6 +220,39 @@ def test_helper_restart_readopts_live_children(restart_daemon: Path) -> None:
             _stop_helper(first_helper)
             _stop_helper(second_helper)
             _stop_process(pid, create_time)
+
+
+@pytest.mark.requires_host("darwin")
+def test_named_helper_timeout_kills_the_child_group(restart_daemon: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="meiva-group-", dir="/tmp") as directory:
+        home = Path(directory).resolve()
+        sock = home / "helper.sock"
+        helper = _start_daemon(restart_daemon, _helper_environment(home, home, sock), sock)
+        name = "timed-out"
+        parent: OwnedProcess | None = None
+        nested: OwnedProcess | None = None
+        try:
+            argv = ["/bin/sh", "-c", '/bin/sleep 60 & echo "$!"; wait']
+            client = PermissionsHelperClient(sock)
+            spawned = _request(sock, "spawn", **_spawn_args(home, name, argv))["result"]
+            parent = OwnedProcess.capture(psutil.Process(spawned["pid"]))
+            deadline = time.monotonic() + 5
+            output = home / f"{name}.out"
+            while not (pid_text := output.read_text().strip()):
+                assert time.monotonic() < deadline, "nested child did not start"
+                time.sleep(0.02)
+            nested = OwnedProcess.capture(psutil.Process(int(pid_text)))
+            assert os.getpgid(nested.pid) == parent.pid
+            stop_child_on_timeout(client, name)
+            _wait_until_gone(sock, name, "named child survived timeout")
+            while nested.live():
+                assert time.monotonic() < deadline, "nested child survived group signal"
+                time.sleep(0.02)
+        finally:
+            for identity in (nested, parent):
+                if identity is not None:
+                    identity.send_signal(9)
+            _stop_helper(helper)
 
 
 @pytest.mark.requires_host("darwin")

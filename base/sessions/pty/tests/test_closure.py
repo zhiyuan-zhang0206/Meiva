@@ -7,12 +7,14 @@ import os
 import signal
 import subprocess
 from collections.abc import Iterator
+from dataclasses import replace
 
 import psutil
 import pytest
 
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.manual_timers import ManualTimers
+from base.host.env.processes import PtyStop, pty_stop_plan
 from base.native_process.ownership import OwnedProcess
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.native_process.tests.fake_process_control import FakeProcessControl, Signalled
@@ -59,8 +61,7 @@ def test_idle_shell_closes_without_claiming_all_descendants_gone(
         patch.setattr(psutil, "pids", no_scan)
         outcome = closure.close_sessions(
             [target],
-            grace_s=0.2,
-            kill_s=0.2,
+            plan=replace(pty_stop_plan(PtyStop.SERVICE), grace_s=0.2, kill_wait_s=0.2),
             process_control=SYSTEM_PROCESS_CONTROL,
             own_pid=OWN_PID,
             timers=SYSTEM_TIMERS,
@@ -76,8 +77,7 @@ def test_unknown_independent_process_is_left_to_operations(
     bystander = _session(leaders)
     outcome = closure.close_sessions(
         [target],
-        grace_s=0.2,
-        kill_s=0.2,
+        plan=replace(pty_stop_plan(PtyStop.SERVICE), grace_s=0.2, kill_wait_s=0.2),
         process_control=SYSTEM_PROCESS_CONTROL,
         own_pid=OWN_PID,
         timers=SYSTEM_TIMERS,
@@ -95,8 +95,7 @@ def test_stale_birth_is_never_signalled(leaders: list[subprocess.Popen[bytes]]) 
     )
     assert closure.close_sessions(
         [closure.Target(target.name, stale)],
-        grace_s=0,
-        kill_s=0,
+        plan=replace(pty_stop_plan(PtyStop.SERVICE), grace_s=0, kill_wait_s=0),
         process_control=SYSTEM_PROCESS_CONTROL,
         own_pid=OWN_PID,
         timers=SYSTEM_TIMERS,
@@ -112,8 +111,7 @@ def test_known_shell_survivor_is_reported_not_closed(
     control = FakeProcessControl(groups={target.shell.pid: target.shell.pid, **OWN_GROUP})
     outcome = closure.close_sessions(
         [target],
-        grace_s=0,
-        kill_s=0,
+        plan=replace(pty_stop_plan(PtyStop.SERVICE), grace_s=0, kill_wait_s=0),
         process_control=control,
         own_pid=OWN_PID,
         timers=SYSTEM_TIMERS,
@@ -135,8 +133,7 @@ def test_known_job_survivor_is_diagnostic_after_shell_closes(
     control = ShellOnlyControl(forward_to=SYSTEM_PROCESS_CONTROL)
     outcome = closure.close_sessions(
         [closure.Target(target.name, target.shell, (job.shell,))],
-        grace_s=0.2,
-        kill_s=0.2,
+        plan=replace(pty_stop_plan(PtyStop.SERVICE), grace_s=0.2, kill_wait_s=0.2),
         process_control=control,
         own_pid=OWN_PID,
         timers=SYSTEM_TIMERS,
@@ -157,8 +154,7 @@ def test_signal_permission_error_is_not_silent_success(
     with pytest.raises(PermissionError, match="known group signal denied"):
         closure.close_sessions(
             [target],
-            grace_s=0,
-            kill_s=0,
+            plan=replace(pty_stop_plan(PtyStop.SERVICE), grace_s=0, kill_wait_s=0),
             process_control=control,
             own_pid=OWN_PID,
             timers=SYSTEM_TIMERS,
@@ -201,8 +197,7 @@ def test_known_group_force_kill_covers_inheriting_child(
     try:
         outcome = closure.close_sessions(
             [closure.Target("known-group", shell)],
-            grace_s=0.05,
-            kill_s=1,
+            plan=replace(pty_stop_plan(PtyStop.SERVICE), grace_s=0.05, kill_wait_s=1),
             process_control=control,
             own_pid=OWN_PID,
             timers=SYSTEM_TIMERS,

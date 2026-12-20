@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import signal
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
@@ -22,6 +21,8 @@ from base.host.boundary.fields import (
     str_field,
 )
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import StopPlan, stop_plan
 from base.native_process.ownership import OwnedProcess
 from base.native_process.process_control import ProcessControl
 from base.sessions.pty import process_groups
@@ -180,19 +181,19 @@ def _known(target: Target) -> tuple[OwnedProcess, ...]:
 
 
 def _present(identities: Iterable[OwnedProcess]) -> list[OwnedProcess]:
-    return [identity for identity in identities if process_groups.live(identity)]
+    return [identity for identity in identities if identity.live()]
 
 
 def _named(identities: Iterable[OwnedProcess]) -> tuple[tuple[int, str], ...]:
     names: list[tuple[int, str]] = []
     for identity in identities:
-        if not process_groups.live(identity):
+        if not identity.live():
             continue
         try:
             name = psutil.Process(identity.pid).name()
         except psutil.NoSuchProcess:
             continue
-        if process_groups.live(identity):
+        if identity.live():
             names.append((identity.pid, name))
     return tuple(names)
 
@@ -200,8 +201,7 @@ def _named(identities: Iterable[OwnedProcess]) -> tuple[tuple[int, str], ...]:
 def close_sessions(
     targets: Iterable[Target],
     *,
-    grace_s: float,
-    kill_s: float,
+    plan: StopPlan,
     process_control: ProcessControl,
     own_pid: int,
     timers: Timers,
@@ -212,32 +212,19 @@ def close_sessions(
     propagate. A known survivor is diagnostic evidence, not a host-wide scan.
     """
     entries = list(targets)
-    known = tuple(dict.fromkeys(identity for target in entries for identity in _known(target)))
-    process_groups.signal(
-        (target.shell for target in entries),
-        signal.SIGHUP,
+    jobs = tuple(
+        member for target in entries for member in target.members if member != target.shell
+    )
+    escalated, _ = process_groups.stop(
+        (
+            (plan.signal, tuple(target.shell for target in entries)),
+            (stop_plan(ProcessKind.AGENT_SHELL).signal, jobs),
+        ),
+        plan=plan,
         process_control=process_control,
         own_pid=own_pid,
         timers=timers,
     )
-    process_groups.signal(
-        (member for target in entries for member in target.members if member != target.shell),
-        signal.SIGTERM,
-        process_control=process_control,
-        own_pid=own_pid,
-        timers=timers,
-    )
-    remaining = process_groups.wait(known, grace_s, timers=timers)
-    escalated = bool(remaining)
-    if remaining:
-        process_groups.signal(
-            remaining,
-            signal.SIGKILL,
-            process_control=process_control,
-            own_pid=own_pid,
-            timers=timers,
-        )
-        process_groups.wait(remaining, kill_s, timers=timers)
     survivors: list[Survivor] = []
     closed: list[ClosedSession] = []
     for target in entries:
@@ -250,10 +237,10 @@ def close_sessions(
             )
             for identity in left
         )
-        if target.members and not process_groups.live(target.shell):
+        if target.members and not target.shell.live():
             closed.append(ClosedSession(target.name, target.shell, _named(left)))
     return Outcome(
-        grace_s,
+        plan.grace_s,
         closed=tuple(closed),
         survivors=tuple(survivors),
         escalated=escalated,

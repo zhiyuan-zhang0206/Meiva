@@ -573,10 +573,11 @@ func signalSession(_ req: [String: Any]) throws -> [String: Any] {
             guard let child = liveChildLocked(name) else {
                 throw OpError.bad("unknown session: \(name)")
             }
-            guard processBirth(child.pid) == child.birth else {
-                throw OpError.bad("session exited or its pid was reused: \(name)")
+            guard getsid(child.pid) == child.pid, getpgid(child.pid) == child.pid,
+                  processBirth(child.pid) == child.birth else {
+                throw OpError.bad("session identity or group changed: \(name)")
             }
-            return ["sent": kill(child.pid, signalValue) == 0]
+            return ["sent": killpg(child.pid, signalValue) == 0]
         }
     }
     guard let requestedPID, requestedPID > 0, let exactPID = pid_t(exactly: requestedPID) else {

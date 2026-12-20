@@ -56,6 +56,7 @@ __all__ = [
     "spawn_logged",
     "stop",
     "stop_process",
+    "wait_until_exited",
 ]
 
 _FORBIDDEN_SPAWN_OPTIONS: frozenset[str] = frozenset(
@@ -322,7 +323,8 @@ def _target_alive(
     return True
 
 
-def _wait_until_exited(alive: Callable[[], bool], timeout_s: float, timers: Timers) -> bool:
+def wait_until_exited(alive: Callable[[], bool], timeout_s: float, timers: Timers) -> bool:
+    """Wait within a shared budget while the adapter reports its target alive."""
     deadline = timers.monotonic() + max(0.0, timeout_s)
     while True:
         if not alive():
@@ -415,7 +417,7 @@ def stop_process(
             raise ValueError(
                 f"{plan.request.value} stop requires the owning adapter's request hook"
             )
-        if _wait_until_exited(alive, plan.request_grace_s, timers):
+        if wait_until_exited(alive, plan.request_grace_s, timers):
             return StopResult(StopOutcome.GRACEFUL, _reap(process, plan.kill_wait_s))
 
     if not alive():
@@ -428,7 +430,7 @@ def stop_process(
         process_control=process_control,
         members=members,
     )
-    if _wait_until_exited(alive, plan.grace_s, timers):
+    if wait_until_exited(alive, plan.grace_s, timers):
         return StopResult(StopOutcome.GRACEFUL, _reap(process, plan.kill_wait_s))
 
     _send(
@@ -438,7 +440,7 @@ def stop_process(
         process_control=process_control,
         members=members,
     )
-    if _wait_until_exited(alive, plan.kill_wait_s, timers):
+    if wait_until_exited(alive, plan.kill_wait_s, timers):
         return StopResult(StopOutcome.FORCED, _reap(process, plan.kill_wait_s))
 
     survivors = tuple(identity.pid for identity in members if identity.live())

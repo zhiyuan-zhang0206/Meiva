@@ -5,7 +5,7 @@ exports = ["catalog.py", "checklist.py", "gate.py", "probe.py", "triggers.py"]
 "gate.py" = ["catalog.py", "probe.py"]
 "probe.py" = ["catalog.py"]
 "triggers.py" = ["catalog.py", "probe.py"]
-"tests" = ["catalog.py", "checklist.py", "gate.py", "probe.py"]
+"tests" = ["catalog.py", "checklist.py", "children", "gate.py", "probe.py"]
 
 [purity]
 "__init__.py" = "strict"

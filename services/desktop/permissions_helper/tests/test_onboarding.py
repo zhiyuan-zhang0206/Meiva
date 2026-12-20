@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import signal
 import subprocess
 import sys
 from dataclasses import replace
@@ -18,8 +19,8 @@ from base.host.permissions_helper.client import (
     PermissionsHelperError,
     SpawnResult,
 )
-from base.host.permissions_helper.grants import gate
-from base.host.permissions_helper.grants.catalog import PREFLIGHT_SERVICES, Grant
+from base.host.permissions_helper.grants import gate, triggers
+from base.host.permissions_helper.grants.catalog import CATALOG, PREFLIGHT_SERVICES, Grant
 from base.host.permissions_helper.grants.triggers import FOLDER_PATHS
 from base.sessions.tests.scripted_helper import serve
 from services.desktop.permissions_helper import onboarding
@@ -61,6 +62,12 @@ class FakeHelper:
             raise PermissionsHelperError("socket went away mid-call")
         return {"screen_recording": self.screen, "accessibility": self.ax}
 
+    def session_has(self, name: str) -> bool:
+        return False
+
+    def signal_session(self, *, name: str, sig: int) -> bool:
+        raise AssertionError(f"unexpected signal {sig} to finished child {name}")
+
     def spawn_process(
         self,
         name: str,
@@ -94,6 +101,12 @@ class FakeHelper:
 
 
 class DeadHelper:
+    def session_has(self, name: str) -> bool:
+        return False
+
+    def signal_session(self, *, name: str, sig: int) -> bool:
+        raise PermissionsHelperError("no socket")
+
     def ping(self) -> Any:
         raise PermissionsHelperError("no socket")
 
@@ -447,3 +460,33 @@ def test_the_service_onboards_on_its_clock_under_run_ids_from_its_generator(
         for stage in ("probe", "verify")
         if (run, stage) != (automatic, "verify")
     }
+
+
+def test_trigger_timeout_signals_the_named_child(tmp_path: Path) -> None:
+    signalled: list[tuple[str, int]] = []
+
+    class Running(FakeHelper):
+        def spawn_process(self, *args: object, **kwargs: object) -> SpawnResult:
+            return {"pid": 1, "reused": False, "create_time": 123.5}
+
+        def session_has(self, name: str) -> bool:
+            return True
+
+        def signal_session(self, *, name: str, sig: int) -> bool:
+            signalled.append((name, sig))
+            return True
+
+    item = next(item for item in CATALOG if item.id == "desktop-folder")
+    verdict = triggers.request_item(
+        Running(_codes(2)),
+        item,
+        workdir=tmp_path,
+        run_id=RUN,
+        env={},
+        python=sys.executable,
+        home=tmp_path,
+        timeout_s=0.5,
+        timers=ManualTimers(),
+    )
+    assert verdict == "unresolved (timed out)"
+    assert signalled == [(f"meiva-permissions-{RUN}-{item.id}", signal.SIGKILL)]

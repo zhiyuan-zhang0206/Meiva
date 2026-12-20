@@ -1,13 +1,12 @@
 exports = ["daemon.py", "ledger.py"]
 
 [uses]
-"daemon.py" = ["ledger.py", "service.py", "shutdown_budget.py"]
+"daemon.py" = ["ledger.py", "service.py"]
 "service.py" = ["ledger.py", "session.py"]
-"tests" = ["daemon.py", "service.py", "session.py"]
+"tests" = ["daemon.py", "ledger.py", "service.py", "session.py"]
 
 [purity]
 "__init__.py" = "strict"
-"shutdown_budget.py" = "strict"
 
 [roots]
 "daemon.py" = { kinds = ["argv", "clock", "environ", "home", "pid"], why = "The pty-sessions process entry composes its service with CLI flags, the system clock, process identity and the home it runs under, and reads its own environment once as the base every shell it starts is given" }

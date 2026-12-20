@@ -6,10 +6,14 @@ OSASCRIPT = "/usr/bin/osascript"
 
 
 def main() -> None:
-    script, result_path = sys.argv[1], Path(sys.argv[2])
+    script, result_path, timeout_s = sys.argv[1], Path(sys.argv[2]), float(sys.argv[3])
     try:
         done = subprocess.run(
-            [OSASCRIPT, "-e", script], capture_output=True, text=True, check=False
+            [OSASCRIPT, "-e", script],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout_s,
         )
         if done.returncode == 0:
             text = "granted " + done.stdout.strip()[:120]

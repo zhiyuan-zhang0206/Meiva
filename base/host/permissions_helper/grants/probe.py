@@ -8,6 +8,8 @@ from typing import Protocol
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import StopReason, stop_plan
 from base.host.permissions_helper.grants.catalog import (
     CATALOG,
     PING_KEYS,
@@ -46,6 +48,10 @@ class HelperChannel(Protocol):
     def ping(self) -> Mapping[str, object]: ...
 
     def request_grants(self) -> RequestGrantsResult: ...
+
+    def session_has(self, name: str) -> bool: ...
+
+    def signal_session(self, *, name: str, sig: int) -> bool: ...
 
     def spawn_process(
         self,
@@ -131,6 +137,28 @@ def spawn_child(
     return pid
 
 
+# meiva:note
+# At timeout, kill the group while the helper can still verify its session leader.
+# A TERM followed by escalation after the leader exits could leave a nested command alive.
+def stop_child_on_timeout(client: HelperChannel, name: str) -> None:
+    from base.host.permissions_helper.client import PermissionsHelperError
+
+    if not client.session_has(name):
+        return
+    plan = stop_plan(ProcessKind.HELPER_CHILD, StopReason.TIMEOUT)
+    try:
+        if client.signal_session(name=name, sig=plan.kill_signal):
+            return
+    except PermissionsHelperError as exc:
+        if client.session_has(name):
+            raise PermissionsProbeError(
+                f"timed-out child {name} could not be stopped: {exc}"
+            ) from exc
+        return
+    if client.session_has(name):
+        raise PermissionsProbeError(f"timed-out child {name} refused the group signal")
+
+
 def read_result(path: Path) -> str | None:
     try:
         return path.read_text().strip()
@@ -170,9 +198,10 @@ def run_preflight(
     workdir.mkdir(parents=True, exist_ok=True)
     result_path = workdir / f"preflight-{run_id}.results.json"
     result_path.unlink(missing_ok=True)
+    name = f"tcc-preflight-{run_id}"
     spawn_child(
         client,
-        name=f"tcc-preflight-{run_id}",
+        name=name,
         argv=[python, str(PREFLIGHT_CHILD), json.dumps(list(services)), str(result_path)],
         env=env,
         workdir=workdir,
@@ -184,6 +213,7 @@ def run_preflight(
         if text is not None:
             return _grants_of(object_of(json.loads, text))
         timers.sleep(POLL_S)
+    stop_child_on_timeout(client, name)
     raise PermissionsProbeError(
         f"preflight probe produced no result within {wait_s:.0f}s"
         f" (see the child logs under {workdir})"

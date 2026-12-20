@@ -44,7 +44,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import signal
 import sys
 import time
 from collections.abc import Mapping
@@ -57,13 +56,14 @@ if str(REPO_ROOT) not in sys.path:
 
 from base.clock import SYSTEM_TIMERS
 from base.host.boundary.options import options
-from base.host.permissions_helper.client import PermissionsHelperClient
+from base.host.permissions_helper.client import PermissionsHelperClient, PermissionsHelperError
 from base.host.permissions_helper.grants import probe as permissions_probe
 from base.host.permissions_helper.grants import triggers
 from base.host.permissions_helper.grants.catalog import Grant
 from base.host.permissions_helper.grants.probe import (
     PermissionsProbeError,
     read_result,
+    stop_child_on_timeout,
 )
 
 _SCRIPT_WORDS = {
@@ -230,22 +230,6 @@ def preflight_matrix(client: PermissionsHelperClient, workdir: Path, run_id: str
     return {service: _SCRIPT_WORDS[grant] for service, grant in grants.items()}
 
 
-def reap_child(client: PermissionsHelperClient, spawn_name: str) -> str:
-    """Kill a child that is still waiting after a timeout (SIGTERM, then
-    SIGKILL as needed) so no dialog is left pending past the run."""
-    try:
-        client.signal_session(name=spawn_name, sig=signal.SIGTERM)
-        time.sleep(1.0)
-        if client.session_has(spawn_name):
-            client.signal_session(name=spawn_name, sig=signal.SIGKILL)
-            time.sleep(0.5)
-            if client.session_has(spawn_name):
-                return "still alive after SIGKILL"
-        return "reaped"
-    except Exception as exc:
-        return f"reap failed: {exc!r}"
-
-
 def wait_for_item(
     client: PermissionsHelperClient,
     workdir: Path,
@@ -274,7 +258,11 @@ def wait_for_item(
             matrix = preflight_matrix(client, workdir, f"{run_id}-r{polls}")
             if matrix.get(recheck_service) == "granted":
                 return "granted"
-    print(f"  [{tag}] timed out after {timeout_s:.0f}s -- child {reap_child(client, spawn_name)}.")
+    print(f"  [{tag}] timed out after {timeout_s:.0f}s.")
+    try:
+        stop_child_on_timeout(client, spawn_name)
+    except (PermissionsHelperError, PermissionsProbeError) as exc:
+        print(f"  [{tag}] child cleanup failed: {exc}")
     return "unresolved"
 
 
@@ -422,6 +410,7 @@ def _folder_grants(
                     home=home,
                     result_path=result_path,
                     python=sys.executable,
+                    timeout_s=args.timeout,
                 )
                 or [],
                 result_path,
@@ -461,6 +450,7 @@ def _apple_event_grants(
                     home=home,
                     result_path=result_path,
                     python=sys.executable,
+                    timeout_s=args.timeout,
                 )
                 or [],
                 result_path,

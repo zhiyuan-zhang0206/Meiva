@@ -616,7 +616,7 @@ class PermissionsHelperClient(StatefulCalls):
         pid: int | None = None,
         sig: int = 15,
     ) -> bool:
-        """Send `sig` to exactly one named session or explicit pid."""
+        """Send `sig` to the named child's process group or to one explicit PID."""
         if (name is None) == (pid is None):
             raise ValueError("exactly one of name or pid is required")
         if name is not None:

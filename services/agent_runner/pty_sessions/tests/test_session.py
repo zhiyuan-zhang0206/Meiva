@@ -26,17 +26,18 @@ import psutil
 import pytest
 
 from base.clock import SYSTEM_TIMERS
-from base.host.env.processes import ProcessHomes
+from base.host.env.processes import ProcessHomes, PtyStop, pty_stop_plan
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.native_process.ownership import OwnedProcess
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.native_process.tests.fake_process_control import FakeProcessControl
 from base.paths import meiva_home
-from base.sessions.pty import client, protocol
+from base.sessions.pty import client, closure, protocol
 from base.sessions.pty.tests.pty_reaper import pty_reaper as pty_reaper
 from base.sessions.pty.tests.pty_service import service_socket
 from base.sessions.record import SessionRecord
+from services.agent_runner.pty_sessions import ledger
 from services.agent_runner.pty_sessions import session as session_module
 from services.agent_runner.pty_sessions.service import PtyService
 from services.agent_runner.pty_sessions.session import PtySession
@@ -235,6 +236,26 @@ def tty_session(tmp_path: Path) -> Iterator[TtySession]:
             os.close(session._log_fd)
 
 
+def test_startup_sweep_closes_recorded_shell_and_foreground_group(
+    tty_session: TtySession, tmp_path: Path
+) -> None:
+    session, foreground_pid = tty_session("meiva-test-sweep")
+    job = OwnedProcess.capture(psutil.Process(foreground_pid))
+    assert job.live()
+    path = tmp_path / "pty-sessions.json"
+    ledger.write(path, [closure.Target(session.name, session.shell, (job,))])
+
+    outcome = ledger.sweep(
+        path, process_control=SYSTEM_PROCESS_CONTROL, own_pid=os.getpid(), timers=SYSTEM_TIMERS
+    )
+
+    assert outcome.closed == (closure.ClosedSession(session.name, session.shell),)
+    assert not outcome.survivors
+    assert not session.shell.live()
+    assert not job.live()
+    assert ledger.read(path) == []
+
+
 def test_a_concrete_group_signal_error_is_not_a_success(live_session: MakeSession) -> None:
     session = live_session("meiva-test-denied", 1024)
     control = FakeProcessControl(groups={session.pid: session.pid, os.getpid(): os.getpgrp()})
@@ -298,7 +319,7 @@ def test_master_close_failure_is_visible_after_the_teardown_claim(
     session.master_fd = _UNOPENED_FD
 
     with pytest.raises(OSError):
-        session_module.finish(session, lambda _session: None)
+        session_module.finish(session, lambda _session: None, timers=SYSTEM_TIMERS)
     with pytest.raises(OSError):
         session.wait_dead(0)
     session.master_fd = master
@@ -317,7 +338,7 @@ def test_a_failed_callback_and_a_failed_close_keep_the_first_failure_and_log_the
         raise RuntimeError("callback failed")
 
     with pytest.raises(RuntimeError, match="callback failed"):
-        session_module.finish(session, failed_callback)
+        session_module.finish(session, failed_callback, timers=SYSTEM_TIMERS)
 
     with pytest.raises(OSError):
         os.fstat(session.master_fd)
@@ -346,7 +367,9 @@ def test_closure_error_clears_the_closing_state(live_session: MakeSession) -> No
     refusing._sessions[session.name] = session
 
     with pytest.raises(PermissionError, match="group signal denied"):
-        refusing.close_everything(grace_s=0, kill_s=0)
+        refusing.close_everything(
+            plan=replace(pty_stop_plan(PtyStop.SERVICE), grace_s=0, kill_wait_s=0)
+        )
 
     assert refusing._closing is False
 
@@ -412,4 +435,4 @@ def test_a_session_transcript_is_opened_in_the_logs_of_the_service_home(tmp_path
         assert not (meiva_home() / "logs" / "meiva-test-home-1.out.log").exists()
     finally:
         os.kill(created.pid, signal.SIGKILL)
-        session_module.finish(created, lambda _ended: None)
+        session_module.finish(created, lambda _ended: None, timers=SYSTEM_TIMERS)

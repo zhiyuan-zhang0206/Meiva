@@ -18,13 +18,15 @@ import signal
 import struct
 import termios
 import threading
-import time
 from collections.abc import Callable
 from pathlib import Path
 
 import psutil
 
 from base.clock import Timers
+from base.host.env.lifecycle import wait_until_exited
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import PtyStop, pty_stop_plan, stop_plan
 from base.log import logger
 from base.native_process.os_platform import is_macos
 from base.native_process.ownership import OwnedProcess, stable_create_time
@@ -37,17 +39,6 @@ from base.sessions.record import SessionRecord
 # A pid is "the same process we launched" only if its start-time matches to
 # within this tolerance when no start tick is recorded (mirrors posixproc).
 _CREATE_TIME_TOLERANCE_S = 2.0
-
-# Graceful kill: TERM to the shell and known foreground group, then a bounded wait.
-_KILL_WAIT_S = 5.0
-
-# After SIGKILL, how long to wait for known targets to exit and for the
-# reader's cleanup before concluding the kill failed.
-_KILL_FORCE_WAIT_S = 3.0
-
-# After a signal, how long to poll waitpid for the child to die into a
-# reapable state before giving up (SIGKILL delivery lags under load).
-_CHILD_EXIT_POLL_S = 2.0
 
 # How many bytes one master read may return (pty buffers are ~4-64 KB). While a
 # live pyte screen is fed on the event loop, a read is small so one chatty session
@@ -353,37 +344,31 @@ class PtySession:
                 os.killpg(self.pid, signal.SIGWINCH)
 
 
-def reap_child(session: PtySession) -> None:
-    """Reap the session's child, killing it if it outlived its session.
+def reap_child(
+    pid: int, send_signal: Callable[[int], bool], *, timers: Timers, force: bool = False
+) -> None:
+    """Reap the direct PTY child, escalating if its slave closed while it still ran."""
+    plan = pty_stop_plan(PtyStop.REAP)
 
-    The reader's EOF path can beat its own reap check (EOF arrives the same pass
-    a kill lands), leaving the child a zombie, which answers ``pid_exists``
-    True. And a child still alive when its session ends (slave fully closed
-    under it) must not survive as an orphan: hang it up, then kill it.
-    """
-    try:
-        pid, _status = os.waitpid(session.pid, os.WNOHANG)
-    except ChildProcessError:
-        return  # already reaped (or the pid was recycled onto a non-child)
-    if pid:
+    def pending() -> bool:
+        try:
+            reaped, _ = os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            return False  # already reaped
+        return reaped == 0
+
+    if not pending():
         return
-    for sig in (signal.SIGHUP, signal.SIGKILL):
-        session.shell.send_signal(sig)
-        # SIGKILL delivery can lag on a loaded box; a single WNOHANG reap right
-        # after can return 0 and leave an UNREAPED zombie. Poll briefly.
-        for _ in range(int(_CHILD_EXIT_POLL_S / 0.02)):
-            try:
-                pid, _status = os.waitpid(session.pid, os.WNOHANG)
-            except ChildProcessError:
-                return
-            if pid:
-                return
-            time.sleep(0.02)
-    if session.shell.live():
-        raise RuntimeError(f"session {session.name}: shell survived teardown")
+    if not force:
+        _ = send_signal(plan.signal)
+        if wait_until_exited(pending, plan.grace_s, timers):
+            return
+    _ = send_signal(plan.kill_signal)
+    if not wait_until_exited(pending, plan.kill_wait_s, timers):
+        raise RuntimeError(f"PTY child {pid} survived teardown")
 
 
-def finish(session: PtySession, on_end: Callable[[PtySession], None]) -> None:
+def finish(session: PtySession, on_end: Callable[[PtySession], None], *, timers: Timers) -> None:
     """End-of-life teardown. Idempotent: one caller runs it.
 
     ORDER MATTERS: `on_end` first, the moment the teardown is claimed. It drops
@@ -397,7 +382,7 @@ def finish(session: PtySession, on_end: Callable[[PtySession], None]) -> None:
     try:
         for operation in (
             lambda: on_end(session),
-            lambda: reap_child(session),
+            lambda: reap_child(session.pid, session.shell.send_signal, timers=timers),
             lambda: os.close(session.master_fd),
             lambda: os.close(session._log_fd),
         ):
@@ -467,36 +452,24 @@ def kill_session(
     gone. Concrete signal failures propagate; only vanished births are noops.
     """
     shell = session.shell
-    if not process_groups.live(shell):
+    if not shell.live():
         return {"mode": "noop", "interrupted": False}
     if interrupted is None:
         interrupted = session.capture_foreground()
     targets = (*session.known_groups, shell)
-    mode = "forced"
-    remaining = targets
-    if graceful:
-        process_groups.signal(
-            targets,
-            signal.SIGTERM,
-            process_control=process_control,
-            own_pid=own_pid,
-            timers=timers,
-        )
-        remaining = process_groups.wait(targets, _KILL_WAIT_S, timers=timers)
-        if not remaining:
-            mode = "graceful"
-    if remaining:
-        process_groups.signal(
-            remaining,
-            signal.SIGKILL,
-            process_control=process_control,
-            own_pid=own_pid,
-            timers=timers,
-        )
-        remaining = process_groups.wait(remaining, _KILL_FORCE_WAIT_S, timers=timers)
-    if process_groups.live(shell):
+    plan = stop_plan(ProcessKind.AGENT_SHELL)
+    escalated, remaining = process_groups.stop(
+        ((plan.signal, targets),),
+        plan=plan,
+        graceful=graceful,
+        process_control=process_control,
+        own_pid=own_pid,
+        timers=timers,
+    )
+    mode = "forced" if escalated else "graceful"
+    if shell.live():
         raise RuntimeError(f"session {session.name}: shell survived the kill")
-    if not session.wait_dead(_KILL_FORCE_WAIT_S):
+    if not session.wait_dead(plan.kill_wait_s):
         raise RuntimeError(f"session {session.name}: PTY teardown did not finish")
     verdict: dict[str, object] = {"mode": mode, "interrupted": interrupted}
     if remaining:
