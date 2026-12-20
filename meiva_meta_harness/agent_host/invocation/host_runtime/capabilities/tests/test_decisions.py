@@ -7,7 +7,7 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.host_capability_wire import CreateSchedule, MemoryHit
+from base.api_contracts.host.host_capability_wire import CreateSchedule, MemoryHit
 from meiva import schedules
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.decisions import (
     ScheduleSpec,

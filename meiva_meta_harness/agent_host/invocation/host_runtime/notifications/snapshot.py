@@ -12,7 +12,7 @@ from threading import Lock
 from uuid import UUID
 
 from base.agents.messages.reply_intent import normalize_last_message_text
-from base.api_contracts.open_question import PendingQuestion
+from base.api_contracts.conversation.open_question import PendingQuestion
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.questions import (

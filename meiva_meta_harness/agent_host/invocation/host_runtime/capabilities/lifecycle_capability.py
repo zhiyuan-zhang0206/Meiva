@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
-from base.api_contracts.live_timeline import LiveTimelinePage
+from base.api_contracts.conversation.live_timeline import LiveTimelinePage
 from meiva.support.host_sdk import (
     AllocateShellSession,
     CompleteBackgroundShell,

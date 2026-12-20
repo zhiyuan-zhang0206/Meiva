@@ -10,7 +10,7 @@ import pytest
 
 from base.agents.messages.timestamp_policy import TimestampSource
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
 from base.packages.skills.tree import Skill

@@ -26,7 +26,7 @@ def test_paths_under_an_include_root_are_kept_and_the_rest_dropped() -> None:
             "scripts/ci/y.py",
             "tests/z.py",
             "schedules/jobs/entry.py",
-            "demos/24-hour-ops/ops_patrol.py",
+            "assets/24-hour-ops/ops_patrol.py",
             "basement/w.py",
         ],
         _PYPROJECT,
@@ -34,7 +34,7 @@ def test_paths_under_an_include_root_are_kept_and_the_rest_dropped() -> None:
     assert kept == ["base/x.py", "scripts/ci/y.py", "tests/z.py"]
     assert skipped == [
         "schedules/jobs/entry.py",
-        "demos/24-hour-ops/ops_patrol.py",
+        "assets/24-hour-ops/ops_patrol.py",
         "basement/w.py",
     ]
 
@@ -73,10 +73,10 @@ def test_an_empty_input_gives_empty_output_and_no_report(
 def test_the_skipped_paths_are_counted_and_listed_on_stderr(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    out, err = _run("base/x.py\nschedules/a.py\ndemos/b.py\n", tmp_path, capsys)
+    out, err = _run("base/x.py\nschedules/a.py\nassets/b.py\n", tmp_path, capsys)
     assert out == "base/x.py\n"
     assert err == (
-        "2 impacted module(s) outside pyright include skipped: schedules/a.py, demos/b.py\n"
+        "2 impacted module(s) outside pyright include skipped: schedules/a.py, assets/b.py\n"
     )
 
 
@@ -102,7 +102,7 @@ def test_the_default_pyproject_is_the_repository_one(
 def test_the_real_pyproject_scope_matches_the_directories_the_full_run_checks() -> None:
     text = (Path(__file__).resolve().parents[4] / "pyproject.toml").read_text(encoding="utf-8")
     kept, skipped = pyright_scope.filter_paths(
-        ["base/db/__init__.py", "schedules/jobs/entry.py", "demos/x.py"], text
+        ["base/db/__init__.py", "schedules/jobs/entry.py", "assets/x.py"], text
     )
     assert kept == ["base/db/__init__.py"]
-    assert skipped == ["schedules/jobs/entry.py", "demos/x.py"]
+    assert skipped == ["schedules/jobs/entry.py", "assets/x.py"]

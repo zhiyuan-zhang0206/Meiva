@@ -16,8 +16,8 @@ from fastapi.routing import iter_route_contexts
 from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_roster import RosterAgent
 from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.clock.tests.fakes import system_clock
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
@@ -61,6 +61,13 @@ from meiva_meta_harness.browser_http.contracts.routes import (
     WEB_PROXY,
     WEB_PROXY_METHODS,
 )
+from meiva_meta_harness.browser_http.external_mcp import (
+    AuthConfig,
+    EventHub,
+    McpAuthService,
+    McpService,
+    create_external_mcp_router,
+)
 from meiva_meta_harness.browser_http.server import (
     build_browser_listener,
     build_browser_listener_app,
@@ -75,13 +82,6 @@ from meiva_meta_harness.cluster.authority.peer_contract.trust import AgentNumber
 from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_hosts, record_local
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal, machine_schedule_principal
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
-from meiva_meta_harness.external_mcp import (
-    AuthConfig,
-    EventHub,
-    McpAuthService,
-    McpService,
-    create_external_mcp_router,
-)
 
 from .session_fixture import FixtureSession, FixtureSessionDriver
 

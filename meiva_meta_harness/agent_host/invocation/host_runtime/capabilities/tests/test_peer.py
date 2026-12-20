@@ -13,9 +13,9 @@ import pytest
 from pydantic import ValidationError
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.harness.values import AttachedRunStatus
-from base.api_contracts.inbox_delivery import InboxDelivery
-from base.api_contracts.peer_capability import (
+from base.api_contracts.host.peer_capability import (
     AgentMessageRow,
     AgentStatusRow,
     InterruptAgentResult,

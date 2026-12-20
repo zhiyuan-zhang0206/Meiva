@@ -119,7 +119,10 @@ def _assert_gitleaks_policy_allowlists() -> None:
     assert allowlists[1] == {
         "description": "Weekly planner demo localStorage key",
         "condition": "AND",
-        "paths": [r"^demos/goal-mode/weekly-planner/store\.js$"],
+        "commits": [
+            "357ce4483f24c7a6fed606079c6543d8a8598675",
+            "40a3e60c3cea5994c402634bde54a5898debe62e",
+        ],
         "regexTarget": "match",
         "regexes": [r"STORAGE_KEY = 'weekly-planner\.v1'"],
     }

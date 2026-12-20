@@ -76,8 +76,7 @@ class ReportingExecProcess(ScriptedExecProcess):
 
 
 # meiva:note
-# This process as a spawning parent, read the way the agent host reads itself at boot
-# (`meiva_meta_harness.agent_host.daemon.read_parent_facts`): the live environment, the working
+# This process as a spawning parent, using the same fields as HarnessRuntime: the live environment, the working
 # directory, the interpreter, the checkout that interpreter belongs to and the extra checkout its
 # editable install may name.
 def live_parent_facts() -> ParentFacts:

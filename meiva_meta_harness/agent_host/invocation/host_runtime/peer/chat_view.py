@@ -1,7 +1,7 @@
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.api_contracts.live_chat import (
+from base.api_contracts.conversation.live_chat import (
     AdvanceChatSeen,
     ChatViewState,
     ChatViewWrite,

@@ -1,0 +1,16 @@
+exports = ["agent_roster.py", "caller_identity.py", "host_capability_wire.py", "peer_capability.py", "schedule_capability.py", "self_capability.py", "status.py"]
+
+[uses]
+"host_capability_wire.py" = ["schedule_capability.py"]
+"peer_capability.py" = ["agent_roster.py", "caller_identity.py"]
+"schedule_capability.py" = ["caller_identity.py"]
+"self_capability.py" = ["caller_identity.py"]
+
+[purity]
+"agent_roster.py" = "strict"
+"caller_identity.py" = "strict"
+"host_capability_wire.py" = "strict"
+"peer_capability.py" = "strict"
+"schedule_capability.py" = "strict"
+"self_capability.py" = "strict"
+"status.py" = "strict"

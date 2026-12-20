@@ -31,7 +31,7 @@ from base.api_contracts.harness.jsonl import (
 )
 from base.api_contracts.harness.launch import HarnessLaunchSpec
 from base.api_contracts.harness.values import NoteTag, OpenQuestion
-from base.api_contracts.host_capability_wire import BornAncestor
+from base.api_contracts.host.host_capability_wire import BornAncestor
 from base.clock import Clock
 from base.clock.ids import new_uuid
 from base.host.boundary.untyped import object_mapping
@@ -76,15 +76,19 @@ from meiva_harness.agent.runtime.meiva_harness.sqlite_saver import (
 from meiva_harness.agent.runtime.meiva_harness.turn import meiva_harness_checkpoint_config
 from meiva_harness.agent.runtime.meiva_harness_contract import StallTiming
 from meiva_harness.agent.runtime.meiva_harness_faults import TurnStallTimeoutError
+from meiva_harness.agent.runtime.stop import LocalStopAuthority
 from meiva_harness.agent.turn.runloop import graph_config
 from meiva_harness.features.registry import builtin_registry, meiva_harness_memory_context
 from meiva_harness.input_composer.message import opening_note_message
 from meiva_harness.lm.attach.context_budget import latest_input_tokens
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.messages.kwargs import read_meiva_kwargs
-from meiva_harness.record import ConsumedInput, record_consumed_inputs, stop_seal_interrupted
 from meiva_harness.record_wire import database_path
-from meiva_harness.stop import LocalStopAuthority
+from meiva_harness.storage.record import (
+    ConsumedInput,
+    record_consumed_inputs,
+    stop_seal_interrupted,
+)
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
 
 _SQLITE_TIMEOUT_S = 5.0

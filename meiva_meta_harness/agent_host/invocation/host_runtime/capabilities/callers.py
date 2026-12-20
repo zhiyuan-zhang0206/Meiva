@@ -15,8 +15,8 @@ from sqlite3 import Connection
 from uuid import UUID
 
 from base.native_process.ownership import OwnedProcess
+from meiva_meta_harness.browser_http.external_mcp.client_inbox import ClientInbox
 from meiva_meta_harness.cluster.authority.peer_contract.authority import AuthorityState
-from meiva_meta_harness.external_mcp.client_inbox import ClientInbox
 
 from .schedule_process import ScheduleProcess
 

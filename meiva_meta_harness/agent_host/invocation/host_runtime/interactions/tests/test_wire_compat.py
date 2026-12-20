@@ -4,8 +4,8 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
+from base.api_contracts.conversation.quote import HostChatQuote
 from base.api_contracts.harness.values import TimelineItem
-from base.api_contracts.quote import HostChatQuote
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.linked_reply import (
     LinkedReply,

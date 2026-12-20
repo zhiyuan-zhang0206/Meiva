@@ -19,7 +19,7 @@ from base.agents.prompt.compose import note
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
 from base.api_contracts.harness.values import NoteTag
-from base.api_contracts.host_capability_wire import BornAncestor
+from base.api_contracts.host.host_capability_wire import BornAncestor
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
@@ -188,7 +188,7 @@ def _config(
 
 
 def _chat(writes: HostLocalWrites, text: str, delivery: object | None = None) -> int:
-    from base.api_contracts.inbox_delivery import InboxDelivery
+    from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 
     return writes.accept(
         InboundRequest(

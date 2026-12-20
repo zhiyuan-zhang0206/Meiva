@@ -133,7 +133,7 @@ repos:
         # A package's own tests/ directory is not scanned by the lint, so it does not trigger it.
         files: |-
           (?x)^(
-            (gateway|ops|
+            (meiva_meta_harness/operations/ops|
               # meizel:roles BEGIN regex-names standalone
               (?!)
               # meizel:roles END
@@ -315,7 +315,7 @@ repos:
 
       # Ban raw CJK characters anywhere in the repo — English-only source
       # (tightening English-primary). There are no
-      # locale trees. Skill bodies, code comments, docs, tests, fixtures, demos
+      # locale trees. Skill bodies, code comments, docs, tests, fixtures
       # all fail on raw CJK; functional CJK data is written as \uXXXX escapes
       # (runtime-identical).
       # Scope: every tracked file; a commit judges the changed ones (--only), `--all-files` all of
@@ -433,9 +433,8 @@ repos:
         files: \.py$
 
       # Hermetic database transactions: forbid external I/O (network/HTTP, LLM,
-      # subprocess, or sleep) while holding a database transaction open.
-      # Holding transactions open during external I/O exhausts connection pools
-      # and causes cluster-wide latency cascades (DDIA §7 & §8).
+      # subprocess, or sleep) while holding a SQLite write transaction open.
+      # External I/O holds the database's single writer lock for its duration.
       - id: lint-hermetic-transactions
         name: lint hermetic db transactions (no external network, llm, subprocess or sleep in tx)
         language: system
@@ -576,7 +575,7 @@ repos:
         # A package's own tests/ directory is never a schema source: the directory
         # sources below exclude it (`(?!(?:.*/)?tests/)`).
         # The model catalog schema comes from base/api_contracts/harness/model/.
-        files: ^(scripts/codegen/|base/api_contracts/|base/host/env/agent_slices\.py$|base/host/resource/reading\.py$|base/agents/(messages|to_user)/|meiva_meta_harness/(browser_http|domain|ops/cluster_status|desktop/permissions_helper)/|ui/web/(openapi\.json|src/lib/contracts/types-generated\.ts|src/lib/transport/host/wire-validators-generated\.(cjs|d\.cts)))
+        files: ^(scripts/codegen/|base/api_contracts/|base/host/env/agent_slices\.py$|base/host/resource/reading\.py$|base/agents/(messages|to_user)/|meiva_meta_harness/(browser_http|domain|operations/ops/cluster_status|desktop/permissions_helper)/|ui/web/(openapi\.json|src/lib/contracts/types-generated\.ts|src/lib/transport/host/wire-validators-generated\.(cjs|d\.cts)))
         pass_filenames: false
       - id: constants-codegen-fresh
         name: "constants-generated.ts in sync with its backend owners (drift: run ./scripts/codegen/dump_frontend_constants.py)"

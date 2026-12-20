@@ -10,8 +10,8 @@ from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
 
+from base.api_contracts.conversation.live_cursor import AttachedCursor
 from base.api_contracts.harness.values import AttachedRunStatus
-from base.api_contracts.live_cursor import AttachedCursor
 from base.host.boundary.untyped import object_sequence
 from meiva_meta_harness.agent_host.invocation.host_local import (
     ClientBinding,

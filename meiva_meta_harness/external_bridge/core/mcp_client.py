@@ -7,8 +7,8 @@ from dataclasses import dataclass, field
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from base.api_contracts.peer_capability import AgentStatusRow, GetStatusQuery
-from base.api_contracts.self_capability import (
+from base.api_contracts.host.peer_capability import AgentStatusRow, GetStatusQuery
+from base.api_contracts.host.self_capability import (
     AckInboxQuery,
     AskQuery,
     AskQuestionsResult,
@@ -27,7 +27,7 @@ from base.api_contracts.self_capability import (
 )
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.external_mcp.client_inbox import PAIRING_HEADER
+from meiva_meta_harness.browser_http.external_mcp.client_inbox import PAIRING_HEADER
 
 
 class McpRpcError(RuntimeError):

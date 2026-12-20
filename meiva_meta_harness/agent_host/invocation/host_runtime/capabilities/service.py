@@ -26,18 +26,17 @@ from uuid import UUID
 import httpx
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_roster import (
+from base.api_contracts.conversation.ask import AskBatch
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.user_delivery import AgentStepsSnapshot, StepItemIn
+from base.api_contracts.host.agent_roster import (
     AgentDirectoryPage,
     AgentDirectoryQuery,
     AgentDirectoryRow,
     RosterAgent,
 )
-from base.api_contracts.ask import AskBatch
-from base.api_contracts.host_capability_wire import BornAncestor
-from base.api_contracts.identity import try_parse_agent_alias
-from base.api_contracts.inbox_delivery import InboxDelivery
-from base.api_contracts.memory_search import MemorySearchPurpose
-from base.api_contracts.peer_capability import (
+from base.api_contracts.host.host_capability_wire import BornAncestor
+from base.api_contracts.host.peer_capability import (
     AgentMessageRow,
     AgentStatusRow,
     InterruptAgentResult,
@@ -45,7 +44,7 @@ from base.api_contracts.peer_capability import (
     SpawnAgentQuery,
     SpawnAgentResult,
 )
-from base.api_contracts.self_capability import (
+from base.api_contracts.host.self_capability import (
     AckInboxQuery,
     AskQuery,
     AskQuestionsResult,
@@ -64,7 +63,8 @@ from base.api_contracts.self_capability import (
     SetStepsQuery,
     StepsResult,
 )
-from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
+from base.api_contracts.identity import try_parse_agent_alias
+from base.api_contracts.memory_search import MemorySearchPurpose
 from base.native_process.ownership import OwnedProcess
 from meiva.support.host_sdk import AgentInterruptResult, InterruptAgent, SpawnAgent
 from meiva_meta_harness.agent_host.invocation.host_schedules import HostScheduleEngine, ScheduleRow

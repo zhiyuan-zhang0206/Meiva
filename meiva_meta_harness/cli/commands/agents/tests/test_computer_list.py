@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from base.api_contracts.status import RemoteBridgeHealth
+from base.api_contracts.host.status import RemoteBridgeHealth
 from base.paths import computer_mcp_socket
 from meiva_meta_harness.cli.commands.agents.computer import cmd_computer_list, cmd_computer_release
 from meiva_meta_harness.host.tests.short_tmp import short_tmp as short_tmp

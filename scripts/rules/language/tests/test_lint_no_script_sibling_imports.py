@@ -213,7 +213,7 @@ def test_uv_script_shebang_is_script_mode(scan_tmp: Path) -> None:
 
 
 # meiva:note
-# `from ops.controllers.respawn import X` with a sibling meiva_meta_harness.ops.py FILE resolves
+# `from ops.controllers.respawn import X` with a sibling ops.py FILE resolves
 #     to the top-level ops package, not the sibling — a file cannot be a package.
 def test_dotted_from_sibling_file_is_not_flagged(scan_tmp: Path) -> None:
     _write(scan_tmp, "health/ops.py", "VALUE = 1\n")

@@ -7,8 +7,8 @@ from uuid import UUID
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field, ValidationError
 
+from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery, delivery_argument
 from base.api_contracts.identity import parse_agent_uuid
-from base.api_contracts.inbox_delivery import StrictInboxDelivery, delivery_argument
 from base.api_contracts.runtime_event import MAX_SEQ
 from meiva_meta_harness.cluster.authority.peer_contract.trust import (
     PeerContractError,

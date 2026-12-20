@@ -17,9 +17,9 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from base.agents.to_user.models import WorkspaceDocumentKind
+from base.api_contracts.conversation.live_chat import LiveTurnID
+from base.api_contracts.conversation.live_cursor import MAX_TIMELINE_CURSOR_LENGTH
 from base.api_contracts.harness.values import AttachmentId
-from base.api_contracts.live_chat import LiveTurnID
-from base.api_contracts.live_cursor import MAX_TIMELINE_CURSOR_LENGTH
 from base.api_contracts.web.statistics import StatsWindowHours
 from base.api_contracts.web.submissions import (
     LabelSubmission,

@@ -1,0 +1,2 @@
+[uses]
+"test_meiva_memory_pool_ops_home.py" = ["child_pool_ops.py"]

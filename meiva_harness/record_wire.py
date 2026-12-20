@@ -36,12 +36,12 @@ from meiva_harness.agent.runtime.meiva_harness.sqlite_checkpoint import (
 from meiva_harness.history.timeline import build_timeline_items
 from meiva_harness.lm.attach.context_budget import latest_input_tokens
 from meiva_harness.lm.content import message_addl_kwargs
-from meiva_harness.record import (
+from meiva_harness.storage.record import (
     HARNESS_DB_FILENAME,
     consumed_inputs_for_checkpoint,
     stop_seal_interrupted,
 )
-from meiva_harness.record_usage import committed_usage
+from meiva_harness.storage.record_usage import committed_usage
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
 
 

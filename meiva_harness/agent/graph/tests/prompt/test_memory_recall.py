@@ -17,7 +17,7 @@ import pytest
 from langchain_core.messages import AnyMessage
 
 import meiva_harness.agent.graph.recall.memory_recall as recall
-from base.api_contracts.host_capability_wire import MemoryHit, MemorySearchRead, SearchMemory
+from base.api_contracts.host.host_capability_wire import MemoryHit, MemorySearchRead, SearchMemory
 from base.api_contracts.memory_search import MEMORY_SEARCH_MAX_EXCLUDE
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.boundary.untyped import object_mapping

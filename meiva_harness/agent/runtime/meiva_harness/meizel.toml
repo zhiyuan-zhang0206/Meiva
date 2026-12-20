@@ -5,6 +5,7 @@ exports = ["checkpoint_messages.py", "execution.py", "graph_hooks.py", "seal.py"
 "session.py" = ["execution.py", "graph_hooks.py"]
 "sqlite_checkpoint.py" = ["checkpoint_messages.py"]
 "sqlite_saver.py" = ["checkpoint_messages.py", "seal.py", "sqlite_checkpoint.py"]
+"tests" = ["checkpoint_messages.py", "seal.py", "sqlite_checkpoint.py", "sqlite_saver.py", "turn.py"]
 "turn.py" = ["seal.py"]
 
 [debt.ambient-read]

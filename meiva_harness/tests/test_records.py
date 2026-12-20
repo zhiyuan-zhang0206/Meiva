@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from base.api_contracts.harness.jsonl import input_uuid
-from meiva_harness.record import ConsumedInput, consumed_input_keys, record_consumed_inputs
+from meiva_harness.storage.record import ConsumedInput, consumed_input_keys, record_consumed_inputs
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
 
 

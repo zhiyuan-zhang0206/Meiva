@@ -17,9 +17,9 @@ from fastapi import FastAPI
 from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.ask import AnswerQuestions
+from base.api_contracts.conversation.ask import AnswerQuestions
+from base.api_contracts.conversation.live_timeline import LiveTimelineEntry, LiveTimelinePage
 from base.api_contracts.harness.values import AttachedRunStatus
-from base.api_contracts.live_timeline import LiveTimelineEntry, LiveTimelinePage
 from base.clock.tests.fakes import system_clock
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
     AgentHome,
@@ -63,6 +63,13 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.session
     FixtureSession,
     FixtureSessionDriver,
 )
+from meiva_meta_harness.browser_http.external_mcp import (
+    AuthConfig,
+    EventHub,
+    McpAuthService,
+    McpService,
+    create_external_mcp_router,
+)
 from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
     AGENT,
@@ -76,13 +83,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
-from meiva_meta_harness.external_mcp import (
-    AuthConfig,
-    EventHub,
-    McpAuthService,
-    McpService,
-    create_external_mcp_router,
-)
 from meiva_meta_harness.harness.antigravity.rpc import AntigravityServer, HttpAgyConversationPort
 
 _OBJ = TypeAdapter(dict[str, object])

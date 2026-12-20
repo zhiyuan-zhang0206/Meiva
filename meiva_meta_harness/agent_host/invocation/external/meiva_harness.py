@@ -10,6 +10,7 @@ from typing import Protocol
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.quote import host_chat_quote, quoted_context
 from base.api_contracts.harness.jsonl import (
     RECORD_BATCH_LIMIT,
     AncestorFrame,
@@ -22,7 +23,6 @@ from base.api_contracts.harness.jsonl import (
 )
 from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
 from base.api_contracts.harness.values import OpenQuestion
-from base.api_contracts.quote import host_chat_quote, quoted_context
 from base.clock import Clock
 from base.host.private_storage import write_private_bytes
 from meiva.support.context import HostedContext

@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from base import telemetry
-from meiva_meta_harness.daemon.schedules.inputs import ScheduleInputs
+from meiva_meta_harness.agent_host.daemon.schedules.inputs import ScheduleInputs
 from base.host.env.lifecycle import run_bounded
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment

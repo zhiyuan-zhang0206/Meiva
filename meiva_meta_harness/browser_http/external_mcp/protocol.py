@@ -1,0 +1,387 @@
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, timedelta
+from functools import partial
+from typing import Final, Protocol
+
+from pydantic import BaseModel, ValidationError
+
+from base.api_contracts.host.caller_identity import CALLER_IDENTITY_RECOVERY
+from base.api_contracts.host.self_capability import (
+    INBOX_MESSAGE_RECEIVED_EVENT_NAME,
+    canonical_agent_uuid,
+)
+from base.host.boundary.json_values import is_object_dict
+
+from ._tool_schemas import IDENTITY_INSTRUCTIONS, MCP_EVENTS
+from ._validation import McpArgs, McpEventParams
+from .client_inbox import ClientInbox
+from .webhooks import CallbackEndpointError, EventHub, safe_url_host, validate_webhook_url
+
+_log = logging.getLogger(__name__)
+_PROTOCOL_VERSION: Final[str] = "2025-03-26"
+_SUPPORTED_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = (
+    "2026-07-28",
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+)
+
+
+class ClusterMcpBackend(Protocol):
+    async def caller_exists(self, agent_uuid: str) -> bool: ...
+
+    async def has_mcp_inbox(self, agent_uuid: str) -> bool: ...
+
+    async def create_subscription(
+        self,
+        agent_uuid: str,
+        event_types: tuple[str, ...],
+        delivery_mode: str,
+        webhook_url: str | None,
+        hmac_secret: str | None,
+        *,
+        subscription_id: str | None = None,
+        expires_at: str | None = None,
+        prev_secret_until: str | None = None,
+    ) -> dict[str, object]: ...
+
+    async def delete_subscription(self, subscription_id: str) -> bool: ...
+
+
+def _rpc_error(
+    rpc_id: object, code: int, message: str, *, data: Mapping[str, object] | None = None
+) -> dict[str, object]:
+    err: dict[str, object] = {"code": code, "message": message}
+    if data is not None:
+        err["data"] = dict(data)
+    return {"jsonrpc": "2.0", "id": rpc_id, "error": err}
+
+
+def _rpc_ok(rpc_id: object, result: object) -> dict[str, object]:
+    return {"jsonrpc": "2.0", "id": rpc_id, "result": result}
+
+
+@dataclass(frozen=True, slots=True)
+class _CallerContext:
+    principal: str | None = None
+    caller_header: str | None = None
+    client_pairing: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class McpToolContext:
+    principal: str | None
+    require_caller: Callable[[str], Awaitable[str]]
+    client_pairing: str | None = None
+    client_inbox: ClientInbox | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class McpTool:
+    name: str
+    descriptor: dict[str, object]
+    call: Callable[[object, McpToolContext], Awaitable[dict[str, object]]]
+
+    @classmethod
+    def bind[Input: BaseModel, Output: BaseModel](
+        cls,
+        name: str,
+        description: str,
+        query: type[Input],
+        result: type[Output],
+        handler: Callable[[Input, McpToolContext], Awaitable[Output]],
+    ) -> McpTool:
+        async def call(args: object, context: McpToolContext) -> dict[str, object]:
+            if not is_object_dict(args):
+                raise ValueError("tools/call arguments must be an object")
+            try:
+                validated = query.model_validate(args)
+            except ValidationError as exc:
+                caller = query.model_fields.get("caller")
+                if caller is not None and caller.is_required() and "caller" not in args:
+                    raise ValueError(f"caller is required. {CALLER_IDENTITY_RECOVERY}") from exc
+                raise
+            page = await handler(validated, context)
+            return page.model_dump(mode="json")
+
+        return cls(
+            name,
+            {
+                "name": name,
+                "description": description,
+                "inputSchema": query.model_json_schema(),
+                "outputSchema": result.model_json_schema(mode="serialization"),
+            },
+            call,
+        )
+
+
+@dataclass(slots=True)
+class McpService:
+    backend: ClusterMcpBackend
+    tools: tuple[McpTool, ...] = field(kw_only=True)
+    _bound_tools: dict[str, McpTool] = field(init=False, repr=False)
+    hub: EventHub | None = None
+    allow_loopback_webhooks: bool = False
+    allow_fake_ip_webhooks: bool = False
+    resolve_host: Callable[[str], Sequence[str]] | None = None
+
+    client_inbox: ClientInbox | None = None
+
+    def __post_init__(self) -> None:
+        self._bound_tools = {}
+        for tool in self.tools:
+            if tool.name in self._bound_tools:
+                raise ValueError(f"Duplicate MCP tool: {tool.name}")
+            self._bound_tools[tool.name] = tool
+
+    async def _verify_caller(self, caller: str, *, ctx: _CallerContext) -> str:
+        if not caller.strip():
+            raise ValueError(f"caller is required. {CALLER_IDENTITY_RECOVERY}")
+        if ctx.caller_header is not None and ctx.caller_header.strip() != caller:
+            raise ValueError(
+                f"X-Meiva-Agent-UUID disagrees with caller. {CALLER_IDENTITY_RECOVERY}"
+            )
+        if not await self.backend.caller_exists(caller):
+            raise ValueError(f"Unknown caller UUID {caller!r}. {CALLER_IDENTITY_RECOVERY}")
+        return caller
+
+    async def handle_jsonrpc(
+        self,
+        payload: Mapping[str, object],
+        *,
+        principal: str | None = None,
+        caller_header: str | None = None,
+        client_pairing: str | None = None,
+    ) -> dict[str, object] | None:
+        ctx = _CallerContext(
+            principal=principal,
+            caller_header=caller_header,
+            client_pairing=client_pairing,
+        )
+        method = payload.get("method")
+        rpc_id = payload.get("id")
+        raw_params = payload.get("params")
+        params: Mapping[str, object] = raw_params if is_object_dict(raw_params) else {}
+        if not isinstance(method, str):
+            return _rpc_error(rpc_id, -32600, "Invalid JSON-RPC request method")
+        if rpc_id is None:
+            return None
+
+        if method == "initialize":
+            requested = params.get("protocolVersion")
+            version = (
+                requested
+                if isinstance(requested, str) and requested in _SUPPORTED_PROTOCOL_VERSIONS
+                else _PROTOCOL_VERSION
+            )
+            return _rpc_ok(
+                rpc_id,
+                {
+                    "protocolVersion": version,
+                    "instructions": IDENTITY_INSTRUCTIONS,
+                    "serverInfo": {"name": "meiva-agent-network", "version": "1.0.0"},
+                    "capabilities": {
+                        "tools": {"listChanged": False},
+                        "events": {},
+                    },
+                },
+            )
+        if method == "server/discover":
+            return _rpc_ok(
+                rpc_id,
+                {
+                    "resultType": "complete",
+                    "supportedVersions": ["2026-07-28"],
+                    "instructions": IDENTITY_INSTRUCTIONS,
+                    "capabilities": {"tools": {}, "events": {}},
+                },
+            )
+        if method == "ping":
+            return _rpc_ok(rpc_id, {})
+        if method == "tools/list":
+            return _rpc_ok(
+                rpc_id,
+                {"tools": [tool.descriptor for tool in self._bound_tools.values()]},
+            )
+        if method == "tools/call":
+            return await self._handle_tool_call(rpc_id, params, ctx)
+        if method in {"events/list", "events/subscribe", "events/unsubscribe"}:
+            return await self._handle_events(rpc_id, method, params, ctx)
+        return _rpc_error(rpc_id, -32601, f"Unknown MCP method: {method}")
+
+    def _tool(self, name: str) -> McpTool:
+        tool = self._bound_tools.get(name)
+        if tool is None:
+            raise ValueError(f"Unknown tool: {name}")
+        return tool
+
+    async def _handle_tool_call(
+        self, rpc_id: object, params: Mapping[str, object], ctx: _CallerContext
+    ) -> dict[str, object]:
+        name = params.get("name")
+        if not isinstance(name, str):
+            return _rpc_error(rpc_id, -32602, "tools/call requires string tool name")
+        try:
+            tool = self._tool(name)
+            context = McpToolContext(
+                principal=ctx.principal,
+                require_caller=partial(self._verify_caller, ctx=ctx),
+                client_pairing=ctx.client_pairing,
+                client_inbox=self.client_inbox,
+            )
+            data = await tool.call(params.get("arguments", {}), context)
+        except (
+            TypeError,
+            ValueError,
+            KeyError,
+            LookupError,
+            RuntimeError,
+            PermissionError,
+            ConnectionError,
+        ) as exc:
+            return _rpc_ok(
+                rpc_id,
+                {"content": [{"type": "text", "text": str(exc)}], "isError": True},
+            )
+        return _rpc_ok(
+            rpc_id,
+            {
+                "content": [{"type": "text", "text": json.dumps(data, sort_keys=True)}],
+                "structuredContent": data,
+                "isError": False,
+            },
+        )
+
+    async def _resolve_event_target_uuid(self, ctx: _CallerContext, raw_args: object) -> str:
+        target = McpEventParams.parse_arguments(raw_args)
+        if target is None:
+            raise ValueError(
+                "Provide the agent UUID as arguments.agent_uuid. " + CALLER_IDENTITY_RECOVERY
+            )
+        if ctx.caller_header is not None and canonical_agent_uuid(ctx.caller_header) != target:
+            raise ValueError("X-Meiva-Agent-UUID disagrees with arguments.agent_uuid")
+        if not await self.backend.has_mcp_inbox(target):
+            raise ValueError(f"Unknown agent UUID {target!r}. {CALLER_IDENTITY_RECOVERY}")
+        return target
+
+    async def _subscribe_event(
+        self, ctx: _CallerContext, params: Mapping[str, object]
+    ) -> dict[str, object]:
+        name = McpArgs.req_str(params, "name")
+        if name != INBOX_MESSAGE_RECEIVED_EVENT_NAME:
+            raise ValueError(f"Unsupported event name: {name!r}")
+        target_uuid = await self._resolve_event_target_uuid(ctx, params.get("arguments"))
+        raw_url, secret = McpEventParams.parse_delivery(params.get("delivery"), require_secret=True)
+        if secret is None:
+            raise ValueError("delivery.secret is required")
+        validated_url = validate_webhook_url(
+            raw_url,
+            allow_loopback=self.allow_loopback_webhooks,
+            allow_fake_ip=self.allow_fake_ip_webhooks,
+            resolve_host=self.resolve_host,
+        )
+        if self.hub is None:
+            raise RuntimeError("EventHub is not configured on McpService")
+        now = self.hub.clock().astimezone(UTC)
+        expires_at = McpEventParams.parse_ttl(params, now)
+        prev_secret_until = (now + timedelta(minutes=5)).isoformat().replace("+00:00", "Z")
+        principal_key = ctx.principal or ""
+        sub_id = McpEventParams.subscription_id(
+            principal_key, validated_url, name, {"agent_uuid": target_uuid}
+        )
+        await self.hub.verify_webhook_endpoint(
+            principal=principal_key,
+            url=validated_url,
+            secret=secret,
+            subscription_id=sub_id,
+            resolve_host=self.resolve_host,
+        )
+        _ = await self.backend.create_subscription(
+            target_uuid,
+            (INBOX_MESSAGE_RECEIVED_EVENT_NAME,),
+            "webhook",
+            validated_url,
+            secret,
+            subscription_id=sub_id,
+            expires_at=expires_at,
+            prev_secret_until=prev_secret_until,
+        )
+        _log.warning(
+            "MCP events/subscribe ok sub_id=%s agent_uuid=%s host=%s",
+            sub_id,
+            target_uuid,
+            safe_url_host(validated_url),
+        )
+        return {
+            "id": sub_id,
+            "refreshBefore": expires_at,
+            "cursor": None,
+            "truncated": False,
+        }
+
+    async def _unsubscribe_event(
+        self, ctx: _CallerContext, params: Mapping[str, object]
+    ) -> dict[str, object]:
+        name = McpArgs.req_str(params, "name")
+        if name != INBOX_MESSAGE_RECEIVED_EVENT_NAME:
+            raise ValueError(f"Unsupported event name: {name!r}")
+        target_uuid = await self._resolve_event_target_uuid(ctx, params.get("arguments"))
+        raw_url, _ = McpEventParams.parse_delivery(params.get("delivery"), require_secret=False)
+        validated_url = validate_webhook_url(
+            raw_url,
+            allow_loopback=self.allow_loopback_webhooks,
+            allow_fake_ip=self.allow_fake_ip_webhooks,
+            resolve_host=self.resolve_host,
+        )
+        sub_id = McpEventParams.subscription_id(
+            ctx.principal or "", validated_url, name, {"agent_uuid": target_uuid}
+        )
+        _ = await self.backend.delete_subscription(sub_id)
+        _log.warning(
+            "MCP events/unsubscribe ok sub_id=%s agent_uuid=%s host=%s",
+            sub_id,
+            target_uuid,
+            safe_url_host(validated_url),
+        )
+        return {}
+
+    async def _handle_events(
+        self, rpc_id: object, method: str, params: Mapping[str, object], ctx: _CallerContext
+    ) -> dict[str, object]:
+        if method == "events/list":
+            _log.warning("MCP events/list")
+            return _rpc_ok(rpc_id, {"events": list(MCP_EVENTS)})
+        raw_delivery = params.get("delivery")
+        host = (
+            safe_url_host(raw_delivery.get("url")) if is_object_dict(raw_delivery) else "<unknown>"
+        )
+        _log.warning("MCP %s start host=%s", method, host)
+        try:
+            if method == "events/subscribe":
+                return _rpc_ok(rpc_id, await self._subscribe_event(ctx, params))
+            return _rpc_ok(rpc_id, await self._unsubscribe_event(ctx, params))
+        except CallbackEndpointError as exc:
+            _log.warning(
+                "MCP %s callback failed host=%s reason=%s",
+                method,
+                host,
+                exc.reason,
+            )
+            return _rpc_error(
+                rpc_id, -32015, f"CallbackEndpointError: {exc}", data={"reason": exc.reason}
+            )
+        except (TypeError, ValueError, KeyError, LookupError) as exc:
+            _log.warning(
+                "MCP %s rejected host=%s error_type=%s message=%s",
+                method,
+                host,
+                type(exc).__name__,
+                exc,
+            )
+            return _rpc_error(rpc_id, -32602, str(exc))

@@ -11,7 +11,7 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.status import (
+from base.api_contracts.host.status import (
     LiveHostPeerObservation,
     LiveHostStatus,
     LiveSubscriptionBalances,

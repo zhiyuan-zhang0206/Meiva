@@ -1,0 +1,3 @@
+"base.cluster.tests.machine_identity" = ["test_meiva_memory_pool_index.py", "test_meiva_memory_pool_ops_home.py", "test_meiva_memory_steward_guard.py"]
+"base.paths.tests.homes" = ["test_meiva_memory_steward_guard.py"]
+"meiva.tests.fixtures.sdk" = ["test_meiva_memory_pool_index.py", "test_meiva_memory_pool_ops_home.py", "test_meiva_memory_steward_guard.py"]

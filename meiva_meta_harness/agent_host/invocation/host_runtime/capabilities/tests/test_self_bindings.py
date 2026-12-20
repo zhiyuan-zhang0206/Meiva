@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from base.api_contracts.self_capability import (
+from base.api_contracts.host.self_capability import (
     AckInboxQuery,
     AskQuery,
     CloseQuestionQuery,

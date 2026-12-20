@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 
-from base.api_contracts.live_timeline import LiveCliTurn, LiveTimelineEntry
+from base.api_contracts.conversation.live_timeline import LiveCliTurn, LiveTimelineEntry
 
 
 def assert_attached_timeline_rows(entries: Sequence[LiveTimelineEntry | LiveCliTurn]) -> None:

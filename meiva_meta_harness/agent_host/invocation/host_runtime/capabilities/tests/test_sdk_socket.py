@@ -17,17 +17,17 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.ask import parse_ask_items
-from base.api_contracts.host_capability_wire import (
+from base.api_contracts.conversation.ask import parse_ask_items
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.user_delivery import parse_set_steps
+from base.api_contracts.host.host_capability_wire import (
     BornAncestor,
     CreateSchedule,
     ManageSchedule,
     ReadBornChain,
     SearchMemory,
 )
-from base.api_contracts.inbox_delivery import InboxDelivery
-from base.api_contracts.peer_capability import AgentMessageRow, AgentStatusRow
-from base.api_contracts.user_delivery import parse_set_steps
+from base.api_contracts.host.peer_capability import AgentMessageRow, AgentStatusRow
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV

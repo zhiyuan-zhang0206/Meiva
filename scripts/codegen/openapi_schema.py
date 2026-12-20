@@ -11,14 +11,13 @@ from base.agents.to_user.models import (
     WorkspaceFileResponse,
 )
 from base.api_contracts.agent_contract import AgentStatus, Harness
-from base.api_contracts.ask import AnswerQuestions, QuestionResult
-from base.api_contracts.context_breakdown import (
+from base.api_contracts.conversation.ask import AnswerQuestions, QuestionResult
+from base.api_contracts.conversation.context_breakdown import (
     ContextBreakdownResponse,
     ContextCategory,
     ContextSection,
 )
-from base.api_contracts.harness.values import AttachmentInfo, QuestionAnswer
-from base.api_contracts.live_chat import (
+from base.api_contracts.conversation.live_chat import (
     ActiveSchedule,
     AgentRoster,
     ChatViewState,
@@ -32,16 +31,15 @@ from base.api_contracts.live_chat import (
     LiveUserAgent,
     WorkerObservation,
 )
-from base.api_contracts.live_timeline import LiveTimelinePage
-from base.api_contracts.open_question import OpenQuestionsFeed, PendingQuestion, QuestionsChanged
-from base.api_contracts.runtime_event import (
-    ImageDimensions,
-    Quote,
-    RuntimeEventV2,
-    SdkCall,
-    TimelineUploadFile,
+from base.api_contracts.conversation.live_timeline import LiveTimelinePage
+from base.api_contracts.conversation.open_question import (
+    OpenQuestionsFeed,
+    PendingQuestion,
+    QuestionsChanged,
 )
-from base.api_contracts.status import (
+from base.api_contracts.conversation.user_delivery import AgentStepsSnapshot
+from base.api_contracts.harness.values import AttachmentInfo, QuestionAnswer
+from base.api_contracts.host.status import (
     AgentMachineRow,
     HostTurnActivity,
     LiveHostPeerObservation,
@@ -55,7 +53,13 @@ from base.api_contracts.status import (
     SubscriptionBalance,
     SubscriptionWindow,
 )
-from base.api_contracts.user_delivery import AgentStepsSnapshot
+from base.api_contracts.runtime_event import (
+    ImageDimensions,
+    Quote,
+    RuntimeEventV2,
+    SdkCall,
+    TimelineUploadFile,
+)
 from base.api_contracts.web.statistics import AgentCost, AgentInspectStatistics, StatsTokens
 from base.api_contracts.web.submissions import (
     LabelSubmission,
@@ -64,7 +68,7 @@ from base.api_contracts.web.submissions import (
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
 from base.host.resource.reading import ResourceSample
-from meiva_harness.observation.snapshot import OpenQuestion
+from meiva_harness.agent.observation.snapshot import OpenQuestion
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
 from meiva_meta_harness.browser_http.contracts.commands import CommandItem, CommandsResponse
 from meiva_meta_harness.browser_http.contracts.config import (
@@ -112,7 +116,7 @@ from meiva_meta_harness.domain.upload_delivery.models import (
     Object,
     StagedFile,
 )
-from meiva_meta_harness.ops.cluster_status import ClusterStatus
+from meiva_meta_harness.operations.ops.cluster_status import ClusterStatus
 
 _RESPONSE_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     Acceptance,

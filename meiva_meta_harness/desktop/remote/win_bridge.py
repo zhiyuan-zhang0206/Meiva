@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx
 
-from base.api_contracts.status import RemoteBridgeHealth
+from base.api_contracts.host.status import RemoteBridgeHealth
 from base.clock import Timers
 from base.host.boundary.fields import optional_float_field, optional_int_field
 from base.host.boundary.json_values import is_object_dict, is_object_list

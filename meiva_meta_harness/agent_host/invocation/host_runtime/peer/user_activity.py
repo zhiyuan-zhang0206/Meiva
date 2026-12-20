@@ -12,7 +12,7 @@ from threading import Lock
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness, parse_spawner_agent_id
-from base.api_contracts.live_chat import (
+from base.api_contracts.conversation.live_chat import (
     LiveAgentParent,
     LiveContextUsage,
     LiveShell,

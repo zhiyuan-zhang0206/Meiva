@@ -15,8 +15,8 @@ from uuid import UUID
 from pydantic import BaseModel
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.open_question import OpenQuestionsFeed, QuestionsChanged
 from base.api_contracts.identity import parse_agent_uuid
-from base.api_contracts.open_question import OpenQuestionsFeed, QuestionsChanged
 from meiva_meta_harness.agent_host.invocation.external.host_commands import HostCommands
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck

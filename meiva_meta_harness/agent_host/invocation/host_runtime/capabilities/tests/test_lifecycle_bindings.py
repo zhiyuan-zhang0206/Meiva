@@ -9,7 +9,7 @@ from pathlib import Path
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_timeline import LiveTimelinePage
+from base.api_contracts.conversation.live_timeline import LiveTimelinePage
 from base.native_process.ownership import OwnedProcess
 from meiva.support.host_sdk import (
     AllocateShellSession,

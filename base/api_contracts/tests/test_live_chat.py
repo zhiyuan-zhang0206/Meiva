@@ -7,7 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import (
+from base.api_contracts.conversation.live_chat import (
     AdvanceChatSeen,
     ChatViewState,
     LiveOperations,

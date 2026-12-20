@@ -4,7 +4,7 @@
 #
 # `[tool.pyright].include` and `exclude` decide what a full `basedpyright` run checks. Files
 # passed on the command line are checked wherever they sit, so the pull-request step that hands
-# `meizel impacted` output to basedpyright would check `schedules/` or `demos/` (not in
+# `meizel impacted` output to basedpyright would check `schedules/` (outside
 # `include`) as soon as the closure reached them, with the same rules as the included tree.
 # This filter reads the two lists from pyproject.toml, keeps the paths the full run would check
 # and reports the rest on stderr:

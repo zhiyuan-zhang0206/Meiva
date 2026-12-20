@@ -8,16 +8,16 @@ from pathlib import Path
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.host_capability_wire import RESTART_REQUEST_LIMIT
+from base.api_contracts.host.host_capability_wire import RESTART_REQUEST_LIMIT
 from base.daemon.health import RouteHandler, start_health_server, stop_health_server
 from base.paths import memory_dir, repo_root
+from meiva_meta_harness.agent_host.daemon.schedules.builtin_schedules import BuiltinSchedule
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
+from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.browser_http.notification_wire import NotificationSnapshot
 from meiva_meta_harness.browser_http.server import maybe_start_browser_server
 from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from meiva_meta_harness.daemon.schedules.builtin_schedules import BuiltinSchedule
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
-from meiva_meta_harness.external_mcp import EventHub
 from meiva_meta_harness.host.net.peer_exchange import HOST_QUIESCE_PATH
 
 from ...agent_message_delivery import AgentMessageDelivery

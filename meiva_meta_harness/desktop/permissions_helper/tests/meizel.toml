@@ -1,12 +1,10 @@
 exports = ["permissions_helper", "refuse_helper.py", "scripted_helper.py"]
 
 [uses]
+"native" = ["support.py"]
 "permissions_helper" = ["refuse_helper.py", "scripted_helper.py", "support.py", "test_permissions_helper.py"]
 "test_ax_tree_wire.py" = ["test_permissions_helper.py"]
 "test_helper_native_effects.py" = ["refuse_helper.py", "support.py"]
 "test_helper_retirement.py" = ["refuse_helper.py", "scripted_helper.py", "support.py", "test_permissions_helper.py"]
-"test_native_drag.py" = ["support.py"]
-"test_native_input.py" = ["support.py"]
-"test_native_mouse_hold.py" = ["support.py"]
 "test_onboarding.py" = ["scripted_helper.py"]
 "test_permissions_helper.py" = ["support.py"]

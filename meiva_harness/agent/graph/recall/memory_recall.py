@@ -32,7 +32,7 @@ from typing import NamedTuple
 from langchain_core.messages import AnyMessage, HumanMessage
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.api_contracts.host_capability_wire import MemoryHit, SearchMemory
+from base.api_contracts.host.host_capability_wire import MemoryHit, SearchMemory
 from base.host.env.agent_slices import AgentSlices
 from base.log import logger
 from meiva.support.context import MeivaContext

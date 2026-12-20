@@ -3,7 +3,7 @@ from sqlite3 import Connection
 from typing import Literal, NamedTuple
 from uuid import UUID
 
-from base.api_contracts.quote import HostChatQuote
+from base.api_contracts.conversation.quote import HostChatQuote
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck

@@ -1,0 +1,1 @@
+"""Shared conversation API contracts."""

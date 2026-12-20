@@ -6,7 +6,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from base.api_contracts.agent_roster import AgentRoster, RosterAgent
+from base.api_contracts.host.agent_roster import AgentRoster, RosterAgent
 from meiva_meta_harness.cli.commands.agents.node_client import (
     LabelOptions,
     ListOptions,

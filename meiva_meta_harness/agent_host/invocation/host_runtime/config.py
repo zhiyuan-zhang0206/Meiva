@@ -24,9 +24,9 @@ from pydantic import (
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.model.reasoning_effort import EFFORT_VOCAB
+from base.api_contracts.host.status import SubscriptionAccount, SubscriptionAccountID
 from base.api_contracts.identity import parse_agent_uuid
 from base.api_contracts.runtime_event import MAX_SEQ
-from base.api_contracts.status import SubscriptionAccount, SubscriptionAccountID
 from meiva.support.credentials import relative_credentials_path
 from meiva_meta_harness.agent_host.invocation.host_local import ExternalHarnessHandoff
 from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import (

@@ -12,8 +12,8 @@ from uuid import UUID
 import httpx
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_roster import RosterAgent
 from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.host.agent_roster import RosterAgent
 from base.clock.tests.fakes import system_clock
 from base.daemon.http_transport import start_daemon_http
 from base.host.boundary.untyped import object_of
@@ -83,12 +83,12 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registr
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import upsert_rows
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
+from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.cluster.authority.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_hosts, record_local
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
-from meiva_meta_harness.external_mcp import EventHub
 
 from .managed.session_fixture import FixtureSession, FixtureSessionDriver
 

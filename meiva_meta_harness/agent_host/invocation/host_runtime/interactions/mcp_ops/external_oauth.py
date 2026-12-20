@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import AbstractContextManager
 from sqlite3 import Connection
 
-from meiva_meta_harness.external_mcp import OAuthClientInfo
+from meiva_meta_harness.browser_http.external_mcp import OAuthClientInfo
 
 from ...host_db import oauth_store
 

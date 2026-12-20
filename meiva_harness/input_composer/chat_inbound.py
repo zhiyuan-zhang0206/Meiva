@@ -29,7 +29,7 @@ from base.agents.messages.inbound_images import (
 )
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.compose import inbox_head, inbox_text
-from base.api_contracts.quote import payload_quote, quoted_context
+from base.api_contracts.conversation.quote import payload_quote, quoted_context
 from base.host.boundary.fields import str_field
 from base.host.boundary.json_values import is_object_dict
 from base.log import logger

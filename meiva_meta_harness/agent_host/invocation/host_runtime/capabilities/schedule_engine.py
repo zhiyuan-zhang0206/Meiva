@@ -19,6 +19,10 @@ from typing import Final
 from uuid import UUID
 
 from base.host.env.processes import ProcessHomes
+from meiva_meta_harness.agent_host.daemon.schedules.builtin_schedules import (
+    BuiltinSchedule,
+    load_manifest,
+)
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_schedules import (
@@ -28,7 +32,6 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import (
     ScriptLaunch,
     reconcile_builtins,
 )
-from meiva_meta_harness.daemon.schedules.builtin_schedules import BuiltinSchedule, load_manifest
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     NotCurrentHostError,

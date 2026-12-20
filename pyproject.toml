@@ -211,7 +211,6 @@ check-typed-exception = true
 # `<pkg>/**/tests/` (tests live beside the code they prove).
 "tests/*" = ["S101", "PLR2004", "SLF001", "ARG001", "ARG002", "ANN", "FBT", "RUF001", "RUF002", "RUF003"]
 "**/tests/*" = ["S101", "PLR2004", "SLF001", "ARG001", "ARG002", "ANN", "FBT", "RUF001", "RUF002", "RUF003"]
-"demos/*" = ["RUF001", "RUF002", "RUF003", "ARG001", "S108"]
 # This demo's deliverable is its terminal report; a log sink would bury it.
 # The fake SDK must expose the SDK's own constructor name, which is a class name
 # used as a method.
@@ -296,10 +295,10 @@ check-typed-exception = true
 # These subprocess probes report the result on stdout.
 "meiva_meta_harness/entrypoints/tests/mcp_server/oauth_connect_child.py" = ["T201"]
 "tests/components/meiva/builtins/memory/tests/child_face_boundary.py" = ["T201"]
-"tests/components/meiva/builtins/memory/tests/child_pool_ops.py" = ["T201"]
+"meiva_builtins/features/memory/tests/child_pool_ops.py" = ["T201"]
 "tests/components/meiva/builtins/memory/tests/scaffolding/child_budget_snapshot.py" = ["T201"]
 "tests/components/meiva/builtins/memory/tests/scaffolding/child_note_cap.py" = ["T201"]
-"tests/components/meiva/sdk/shell/tests/child_sessions_probe.py" = ["T201"]
+"meiva/shell/tests/child_sessions_probe.py" = ["T201"]
 "tests/components/meiva/sdk/tests/bootstrap/child_sdk_disable.py" = ["T201"]
 "tests/components/meiva/sdk/tests/bootstrap/child_sdk_probes.py" = ["T201"]
 "tests/components/meiva/sdk/tests/bootstrap/test_lazy_lm_import.py" = ["T201"]
@@ -333,7 +332,7 @@ check-typed-exception = true
 "meiva/sdk_surface/discovery.py" = ["TID251"]
 # A user CLI: its report on stdout is the contract.
 # tests may import contextvars to exercise the propagation contracts
-"tests/components/meiva/sdk/tests/test_turn_identity_meiva.py" = ["TID251"]
+"meiva/tests/test_turn_identity_meiva.py" = ["TID251"]
 "meiva_harness/agent/graph/tests/test_turn_scoped_retry.py" = ["TID251"]
 
 [tool.ruff.lint.isort]
@@ -603,10 +602,22 @@ root = "meiva/mcps/tests"
 root = "meiva_builtins/features/memory/skills/scripts/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "meiva_builtins/features/memory/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "meiva_builtins/skills/coordination/meiva-chatroom/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_builtins/skills/coordination/meiva-dynamic-workflow/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_builtins/skills/platform/meiva-self-evolution/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/agent_host/daemon/schedules/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/agent_host/daemon/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/tests"
@@ -631,6 +642,9 @@ root = "meiva_meta_harness/agent_host/invocation/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/agent_host/lifecycle/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/browser_http/external_mcp/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/browser_http/tests"
@@ -673,12 +687,6 @@ root = "meiva_meta_harness/cluster/machine/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/cluster/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/daemon/schedules/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/daemon/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/derived/embeddinggemma/tests"
@@ -736,9 +744,6 @@ root = "meiva_meta_harness/entrypoints/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/external_bridge/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/external_mcp/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/harness/antigravity/tests"
@@ -807,10 +812,10 @@ root = "meiva_meta_harness/host/tests"
 root = "meiva_meta_harness/host_deploy/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/ops/cluster_status/tests"
+root = "meiva_meta_harness/operations/ops/cluster_status/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/ops/private_files/tests"
+root = "meiva_meta_harness/operations/ops/private_files/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/pty_sessions/tests"
@@ -957,11 +962,6 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/sessions"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
 root = "base/telemetry"
 reportAny = "error"
 reportExplicitAny = "error"
@@ -972,7 +972,7 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/ops"
+root = "meiva_meta_harness/operations/ops"
 reportAny = "error"
 reportExplicitAny = "error"
 
@@ -1092,11 +1092,6 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/lm/providers/anthropic"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
 root = "meiva_harness/lm/providers/deepseek"
 reportAny = "error"
 reportExplicitAny = "error"
@@ -1108,11 +1103,6 @@ reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_harness/lm/providers/moonshot"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/lm/providers/openai"
 reportAny = "error"
 reportExplicitAny = "error"
 

@@ -2,3 +2,6 @@ exports = ["page_assembly.py", "transcript_timeline"]
 
 [purity]
 "__init__.py" = "strict"
+
+[uses]
+"tests" = ["transcript_timeline"]

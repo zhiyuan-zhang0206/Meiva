@@ -5,8 +5,8 @@ from dataclasses import replace
 
 import pytest
 
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.identity import InvalidAgentIdentityError
-from base.api_contracts.inbox_delivery import InboxDelivery
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     NotCurrentHostError,

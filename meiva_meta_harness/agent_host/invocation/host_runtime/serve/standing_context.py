@@ -3,7 +3,7 @@ from functools import partial
 from pathlib import Path
 from uuid import UUID
 
-from base.api_contracts.host_capability_wire import BornAncestor
+from base.api_contracts.host.host_capability_wire import BornAncestor
 from meiva.support.context import HostedContext
 
 from ..config import AgentConfig

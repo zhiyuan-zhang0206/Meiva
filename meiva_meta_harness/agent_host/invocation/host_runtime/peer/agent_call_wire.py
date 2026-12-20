@@ -3,8 +3,8 @@ from typing import Annotated, Literal
 from pydantic import UUID7, BaseModel, ConfigDict, Field
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.live_chat import LiveTurnID
 from base.api_contracts.harness.values import AgentRunStatus
-from base.api_contracts.live_chat import LiveTurnID
 from base.api_contracts.runtime_event import MAX_SEQ
 from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 

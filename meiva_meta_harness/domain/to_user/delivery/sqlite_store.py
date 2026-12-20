@@ -6,7 +6,7 @@ from typing import Final, Literal
 
 from pydantic import TypeAdapter
 
-from base.api_contracts.user_delivery import PublishMessage
+from base.api_contracts.conversation.user_delivery import PublishMessage
 from base.host.boundary.untyped import object_of, object_sequence
 from meiva_meta_harness.domain.to_user.delivery.timeline_row import (
     PublicationTimelineKind,

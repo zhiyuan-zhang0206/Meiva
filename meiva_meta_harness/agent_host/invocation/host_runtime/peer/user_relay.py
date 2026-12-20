@@ -8,10 +8,10 @@ from uuid import UUID
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
-from base.api_contracts.agent_roster import RosterAgent
-from base.api_contracts.host_capability_wire import RESTART_REQUEST_LIMIT
+from base.api_contracts.conversation.live_chat import AgentRosterPage
+from base.api_contracts.host.agent_roster import RosterAgent
+from base.api_contracts.host.host_capability_wire import RESTART_REQUEST_LIMIT
 from base.api_contracts.identity import parse_agent_uuid
-from base.api_contracts.live_chat import AgentRosterPage
 from meiva_meta_harness.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,

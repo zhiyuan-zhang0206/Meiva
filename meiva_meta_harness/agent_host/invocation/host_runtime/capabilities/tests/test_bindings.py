@@ -11,8 +11,10 @@ import pytest
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.ask import parse_ask_items
-from base.api_contracts.host_capability_wire import (
+from base.api_contracts.conversation.ask import parse_ask_items
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.user_delivery import parse_set_steps
+from base.api_contracts.host.host_capability_wire import (
     HOST_SDK_FRAME_LIMIT,
     HOST_SDK_READ_LIMIT,
     SDK_DEFAULT_TIMEOUT_SECONDS,
@@ -25,9 +27,7 @@ from base.api_contracts.host_capability_wire import (
     SearchMemory,
     SendFromSchedule,
 )
-from base.api_contracts.inbox_delivery import InboxDelivery
-from base.api_contracts.memory_search import MemoryReadQuery, MemorySearchQuery
-from base.api_contracts.peer_capability import (
+from base.api_contracts.host.peer_capability import (
     AgentMessageRow,
     AgentStatusRow,
     GetLastMessageQuery,
@@ -41,13 +41,13 @@ from base.api_contracts.peer_capability import (
     SpawnAgentQuery,
     SpawnAgentResult,
 )
-from base.api_contracts.schedule_capability import (
+from base.api_contracts.host.schedule_capability import (
     CreateScheduleQuery,
     GetScheduleQuery,
     ListSchedulesQuery,
     ManageScheduleQuery,
 )
-from base.api_contracts.self_capability import (
+from base.api_contracts.host.self_capability import (
     AskQuestionsResult,
     CloseQuestionResult,
     DisplayToUserResult,
@@ -58,7 +58,7 @@ from base.api_contracts.self_capability import (
     SetLabelResult,
     StepsResult,
 )
-from base.api_contracts.user_delivery import parse_set_steps
+from base.api_contracts.memory_search import MemoryReadQuery, MemorySearchQuery
 from meiva.support.host_sdk import (
     AskUser,
     CloseUserQuestion,
@@ -91,7 +91,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.service 
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.bindings import (
     USER_BINDINGS,
 )
-from meiva_meta_harness.external_mcp.protocol import McpToolContext
+from meiva_meta_harness.browser_http.external_mcp.protocol import McpToolContext
 
 from .service_fixture import ROOT, capability_host
 

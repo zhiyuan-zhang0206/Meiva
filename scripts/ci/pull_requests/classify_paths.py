@@ -6,13 +6,15 @@ import ast
 import sys
 from pathlib import Path
 
-from meiva_meta_harness.toolchain.git.repo_change import classify_change
+from meiva_meta_harness.operations.toolchain.git.repo_change import classify_change
 
 # A trailing slash includes a directory and all its descendants. All other paths are exact.
 _HIGH_RISK_PATHS = {
     "shared schema and fixtures": (
         "base/api_contracts/",
         "base/db/sqlite/",
+        "meiva_harness/storage/",
+        "meiva_meta_harness/storage/",
         "tests/fixtures/",
         "ui/web/src/app/live-conversation/fixtures/",
         "ui/web/src/components/content/fixtures/",
@@ -25,6 +27,20 @@ _HIGH_RISK_PATHS = {
         "meiva_meta_harness/agent_host/invocation/host_runtime/history/",
         "tests/integration/browser_http/",
         "ui/web/src/lib/transport/host/",
+    ),
+    "harness process and wire contracts": (
+        "meiva_harness/__main__.py",
+        "meiva_harness/cli.py",
+        "meiva_harness/process.py",
+        "meiva_harness/messages/events.py",
+        "meiva_harness/prompt_wire.py",
+        "meiva_harness/record_wire.py",
+        "meiva_harness/runtime.py",
+        "meiva_harness/tests/test_process.py",
+        "meiva_harness/tests/test_protocol.py",
+        "meiva_meta_harness/agent_host/invocation/external/",
+        "meiva_meta_harness/entrypoints/",
+        "meiva_meta_harness/harness/",
     ),
     "host lifecycle": (
         "base/host/",

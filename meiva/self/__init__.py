@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import NamedTuple, NoReturn
 from uuid import UUID
 
+from base.api_contracts.conversation.live_timeline import LiveTimelinePage
 from base.api_contracts.lifecycle_signals import SystemHalt
-from base.api_contracts.live_timeline import LiveTimelinePage
 from meiva.files import workspace_base_for
 from meiva.sdk_surface import attachment_transport, process_context
 from meiva.sdk_surface.attachment_transport import node_host_client as host_client
@@ -160,7 +160,7 @@ def compact(summary: str) -> NoReturn:
     _assert_meiva_harness_self_action("compact")
     agent_identity.assert_self_action("compact")
     from base import telemetry
-    from base.api_contracts.caller_identity import caller_payload
+    from base.api_contracts.host.caller_identity import caller_payload
 
     notice = lifecycle_plans.compact_notice(summary)
     telemetry.emit(

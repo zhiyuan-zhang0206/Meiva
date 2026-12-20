@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from langchain_core.messages import HumanMessage
 
-from base.api_contracts.host_capability_wire import BornAncestor, ReadBornChain
+from base.api_contracts.host.host_capability_wire import BornAncestor, ReadBornChain
 from base.api_contracts.machine_identity import MachineIdentityReader
 from base.clock.tests.fakes import clock_at, system_clock
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV

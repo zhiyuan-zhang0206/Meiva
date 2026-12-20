@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from base.api_contracts.status import SubscriptionBalance, SubscriptionWindow
+from base.api_contracts.host.status import SubscriptionBalance, SubscriptionWindow
 from base.host.private_storage import write_private_bytes
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import (
     ensure_host_db,

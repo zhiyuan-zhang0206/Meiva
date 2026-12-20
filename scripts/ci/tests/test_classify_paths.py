@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from scripts.ci.pull_requests.classify_paths import classify, one_hop_python
 
 
@@ -52,3 +54,22 @@ def test_removed_high_risk_paths_no_longer_force_the_broad_gate() -> None:
     ):
         assert classify([retired])[2] is False, retired
     assert classify(["tests/integration/browser_http/fixtures/fixture.py"]) == (False, True, True)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "meiva_harness/process.py",
+        "meiva_harness/record_wire.py",
+        "meiva_harness/tests/test_protocol.py",
+        "meiva_meta_harness/agent_host/invocation/external/meiva_harness.py",
+        "meiva_meta_harness/harness/codex/transport.py",
+        "meiva_meta_harness/entrypoints/node_entry.py",
+    ],
+)
+def test_harness_contract_and_process_changes_keep_the_broad_gate(path: str) -> None:
+    assert classify([path]) == (False, True, True)
+
+
+def test_ordinary_harness_implementation_keeps_the_fast_lane() -> None:
+    assert classify(["meiva_harness/lm/usage/pricing.py"]) == (False, True, False)

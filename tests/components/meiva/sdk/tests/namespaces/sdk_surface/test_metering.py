@@ -26,7 +26,7 @@ from typing import Any, TypeGuard, cast
 import pytest
 
 import meiva
-from base.api_contracts.caller_identity import CallerIdentity
+from base.api_contracts.host.caller_identity import CallerIdentity
 from base.api_contracts.machine_identity import MachineFacts
 from base.paths import meiva_home
 from base.telemetry.tests.capture.event_capture import EmittedEvents

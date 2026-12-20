@@ -5,7 +5,7 @@ from pathlib import Path
 
 import httpx
 
-from base.api_contracts.status import RemoteBridgeHealth
+from base.api_contracts.host.status import RemoteBridgeHealth
 from meiva_meta_harness.desktop.remote.win_bridge import probe_win_bridge_health
 
 _CASES = json.loads(

@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from uuid import UUID
 
+from base.api_contracts.harness.values import TimelineItem
 from meiva_meta_harness.agent_host.invocation.provider.claude_record import (
     load_claude_context,
     read_claude_turn_reply_with_work,
@@ -112,24 +113,7 @@ def test_sealed_claude_projects_root_tools_and_hidden_notes(tmp_path: Path) -> N
     assert outcome is not None
     text, steps = outcome
     assert text == "MEIVA_HIDE_FROM_USER\nHidden note"
-    assert [step.source for step in steps if step.kind == "agent_code"] == [
-        "WebSearch",
-        "Read",
-        "/private/host-specific-name",
-        "Write",
-    ]
-    (thought,) = [step for step in steps if step.kind == "agent_reasoning"]
-    assert (thought.started_at, thought.ended_at) == (
-        "2026-12-14T03:00:00+00:00",
-        "2026-12-14T03:00:02+00:00",
-    )
-    assert {(step.started_at, step.ended_at) for step in steps if step.kind == "code_output"} == {
-        ("2026-12-14T03:00:02+00:00", "2026-12-14T03:00:05+00:00"),
-    }
-    assert all("private output" in step.payload for step in steps if step.kind == "code_output")
-    assert [(step.payload, step.user_facing) for step in steps if step.kind == "agent_chat"] == [
-        ("Hidden note", False)
-    ]
+    _assert_root_steps(steps)
     assert (
         read_claude_turn_reply_with_work(
             context, input_id, "wrong-key", public_text=lambda body: body
@@ -144,6 +128,28 @@ def test_sealed_claude_projects_root_tools_and_hidden_notes(tmp_path: Path) -> N
         read_claude_turn_reply_with_work(context, input_id, _KEY, public_text=lambda body: body)
         == outcome
     )
+
+
+def _assert_root_steps(steps: tuple[TimelineItem, ...]) -> None:
+    assert [step.source for step in steps if step.kind == "agent_code"] == [
+        "WebSearch",
+        "Read",
+        "/private/host-specific-name",
+        "Write",
+    ]
+    (thought,) = [step for step in steps if step.kind == "agent_reasoning"]
+    assert (thought.started_at, thought.ended_at) == (
+        "2026-12-14T03:00:00+00:00",
+        "2026-12-14T03:00:02+00:00",
+    )
+    outputs = [step for step in steps if step.kind == "code_output"]
+    assert {(step.started_at, step.ended_at) for step in outputs} == {
+        ("2026-12-14T03:00:02+00:00", "2026-12-14T03:00:05+00:00"),
+    }
+    assert all("private output" in step.payload for step in outputs)
+    assert [(step.payload, step.user_facing) for step in steps if step.kind == "agent_chat"] == [
+        ("Hidden note", False)
+    ]
 
 
 def test_a_background_report_absorbed_mid_turn_does_not_unseal_the_turn(tmp_path: Path) -> None:

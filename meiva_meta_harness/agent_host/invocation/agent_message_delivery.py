@@ -10,12 +10,12 @@ from sqlite3 import Connection
 from typing import Protocol
 from uuid import UUID
 
-from base.api_contracts.identity import parse_agent_uuid
-from base.api_contracts.inbox_delivery import (
+from base.api_contracts.conversation.inbox_delivery import (
     InboxDelivery,
     delivery_argument,
     effective_inbox_delivery,
 )
+from base.api_contracts.identity import parse_agent_uuid
 from base.host.boundary.untyped import object_of, object_sequence
 from meiva_meta_harness.cluster.authority.peer_contract.authority import AuthorityStatus
 from meiva_meta_harness.cluster.authority.peer_contract.trust import PeerContractError

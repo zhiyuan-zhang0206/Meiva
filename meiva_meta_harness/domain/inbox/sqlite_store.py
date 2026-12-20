@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.api_contracts.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
 from meiva_meta_harness.domain.inbox.host_write import (

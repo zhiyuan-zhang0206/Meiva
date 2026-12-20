@@ -5,7 +5,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItem, StepItemIn, StepStatus
+from base.api_contracts.conversation.user_delivery import (
+    AgentStepsSnapshot,
+    StepItem,
+    StepItemIn,
+    StepStatus,
+)
 
 
 @dataclass(frozen=True, slots=True)

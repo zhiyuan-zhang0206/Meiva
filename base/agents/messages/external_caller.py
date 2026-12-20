@@ -10,7 +10,7 @@ from __future__ import annotations
 import shlex
 from collections.abc import Mapping
 
-from base.api_contracts.caller_identity import CallerIdentity
+from base.api_contracts.host.caller_identity import CallerIdentity
 
 
 # meiva:note

@@ -17,4 +17,4 @@ exports = ["api.ts", "deploy-state.ts", "host", "gateway-origin.ts", "operation-
 "transport.ts" = "strict"
 
 [roots]
-"system-transport.ts" = { kinds = ["clock", "environ", "random"], why = "the transport capability port's system implementation: the one file that reads the page's wall clock, its document and its cryptography APIs, and hands them to every caller as KeySource/HttpTransport/PagePort values" }
+"system-transport.ts" = { kinds = ["clock", "random"], why = "the transport capability port's system implementation: the one file that reads the page wall clock and its cryptography APIs, and hands them to every caller as KeySource/HttpTransport/PagePort values" }

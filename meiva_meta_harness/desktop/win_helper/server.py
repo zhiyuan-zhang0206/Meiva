@@ -16,7 +16,7 @@ import uvicorn
 from mcp import types
 from mcp.server.mcpserver import MCPServer
 
-from base.api_contracts.status import RemoteBridgeHealth
+from base.api_contracts.host.status import RemoteBridgeHealth
 
 from .auth import BearerAuthMiddleware
 from .constants import CORNER_FAILSAFE_PX, DEFAULT_HOST, DEFAULT_PORT

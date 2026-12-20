@@ -9,7 +9,7 @@ from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from base.api_contracts.status import HostAttentionSummary
+from base.api_contracts.host.status import HostAttentionSummary
 from base.db.sqlite.write import WriteConnectionRejectedError
 from base.log import logger
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn

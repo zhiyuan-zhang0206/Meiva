@@ -51,6 +51,162 @@ BY_DESIGN: dict[str, str] = {
 }
 
 ALLOWED: dict[str, tuple[Category, str]] = {
+    "tests/components/meiva/sdk/tests/namespaces/agents/test_schedule_process_refusals.py": (
+        "integration",
+        "exercises schedule-process SDK calls with the MH model owner and the Host socket fixture",
+    ),
+    "tests/components/meiva/sdk/tests/namespaces/sdk_surface/test_wraps.py": (
+        "integration",
+        "exercises SDK wrapping and activation telemetry against the MH model installation",
+    ),
+    "tests/components/meiva/builtins/memory/tests/scaffolding/test_repositories.py": (
+        "integration",
+        "exercises MMH memory setup and Git ownership with the built-in memory pool scripts",
+    ),
+    "tests/components/meiva/builtins/self_evolution/tests/test_meiva_self_evolution_plugin.py": (
+        "integration",
+        "binds SDK context and built-in records to the MH compaction hook",
+    ),
+    "tests/components/meiva/sdk/support/sessions/pty/tests/test_client_connect_wait.py": (
+        "integration",
+        "exercises the SDK socket client with the MMH socket fixture",
+    ),
+    "tests/components/meiva/sdk/support/sessions/pty/tests/test_socket_dir.py": (
+        "integration",
+        "exercises SDK socket permissions with the MMH short Unix socket fixture",
+    ),
+    "tests/components/meiva/sdk/support/sessions/tests/test_backend.py": (
+        "integration",
+        "runs SDK shell commands through the MMH persistent PTY service",
+    ),
+    "tests/components/meiva/sdk/support/sessions/tests/test_log_prefix.py": (
+        "integration",
+        "compares the SDK session header with the MMH persistent PTY log writer",
+    ),
+    "tests/components/meiva/sdk/support/sessions/tests/test_poll_until.py": (
+        "contract",
+        "proves the shared polling helper under the repository test tree",
+    ),
+    "tests/components/meiva/sdk/support/sessions/tests/test_pty_backend.py": (
+        "integration",
+        "exercises the SDK session backend against the MMH PTY service",
+    ),
+    "tests/components/meiva/sdk/tests/bootstrap/test_external_caller_meiva.py": (
+        "integration",
+        "starts an external SDK caller and checks the installed surface against its process identity",
+    ),
+    "tests/components/meiva/sdk/tests/bootstrap/test_lazy_lm_import.py": (
+        "contract",
+        "inspects a fresh SDK process for imports of the independent harness model stack",
+    ),
+    "tests/components/meiva/sdk/tests/bootstrap/test_mcps_help.py": (
+        "integration",
+        "checks SDK help against the configured MCP catalog as an external caller",
+    ),
+    "tests/components/meiva/sdk/tests/bootstrap/test_sdk_credentials.py": (
+        "integration",
+        "checks SDK installation and first use against Host bootstrap credentials",
+    ),
+    "tests/components/meiva/sdk/tests/bootstrap/test_sdk_disable.py": (
+        "contract",
+        "starts fresh interpreter processes to check the installed SDK namespace against launch settings",
+    ),
+    "tests/components/meiva/sdk/tests/namespaces/sdk_surface/test_help_profile.py": (
+        "integration",
+        "checks SDK help against the MH model catalog and external harness context",
+    ),
+    "tests/components/meiva/sdk/tests/namespaces/sdk_surface/test_help_renderer.py": (
+        "integration",
+        "renders the SDK surface with the MH model owner and real reloadable source files",
+    ),
+    "tests/components/meiva/sdk/tests/namespaces/sdk_surface/test_namespace_surface_pin.py": (
+        "integration",
+        "checks the public SDK after the MH and built-in surfaces are installed",
+    ),
+    "tests/components/meiva/sdk/tests/namespaces/self/test_machine_spec_fresh_process.py": (
+        "contract",
+        "inspects a clean interpreter for forbidden model, plugin and database imports during SDK bootstrap",
+    ),
+    "tests/components/meiva/sdk/tests/namespaces/self/test_self_lifecycle_plans.py": (
+        "integration",
+        "uses the MH model catalog to exercise local and external SDK process identities",
+    ),
+    "tests/components/meiva/sdk/tests/namespaces/shell/test_shell.py": (
+        "integration",
+        "runs the SDK shell API with MH model installation and real subprocesses",
+    ),
+    "tests/components/meiva/sdk/tests/namespaces/shell/test_shell_background.py": (
+        "integration",
+        "validates background shell arguments on the SDK surface installed by the MH owner",
+    ),
+    "tests/components/meiva/sdk/tests/namespaces/shell/test_validation_shell.py": (
+        "integration",
+        "checks public shell validation on the SDK surface installed by the MH owner",
+    ),
+    "tests/components/meiva/sdk/tests/namespaces/understand/test_understand.py": (
+        "integration",
+        "runs SDK media requests against the MH model adapter",
+    ),
+    "tests/components/meiva/sdk/tests/namespaces/understand/test_understand_autosave.py": (
+        "integration",
+        "proves SDK autosave over answers from the MH model adapter",
+    ),
+    "tests/components/meiva/sdk/tests/namespaces/understand/test_understand_batch.py": (
+        "integration",
+        "drives SDK batch concurrency and result ordering through the MH model adapter",
+    ),
+    "tests/components/meiva/sdk/tests/namespaces/web/test_web.py": (
+        "integration",
+        "drives the SDK fetch call through MMH HTTP fixtures and the MH model adapter",
+    ),
+    "tests/components/meiva/sdk/tests/test_generate_sdk_changelog.py": (
+        "contract",
+        "exercises the SDK surface changelog script on temporary Git history",
+    ),
+    "tests/components/meiva/sdk/tests/test_metering_meiva.py": (
+        "integration",
+        "proves SDK install-time accounting through the runtime telemetry configuration",
+    ),
+    "tests/integration/browser_http/test_node_user_schedules_process.py": (
+        "integration",
+        "drives the Host process, its SQLite schedule store and the live browser roster endpoint",
+    ),
+    "tests/integration/mmh_mh/test_connect_backend.py": (
+        "integration",
+        "connects the MH memory indexer to the MMH search service",
+    ),
+    "tests/integration/mmh_mh/test_daemon_shutdown_bound.py": (
+        "integration",
+        "runs fresh MH and MMH sidecar processes to prove bounded teardown",
+    ),
+    "tests/integration/mmh_mh/test_logging_entry.py": (
+        "contract",
+        "executes source and installed entrypoints from both applications in fresh processes",
+    ),
+    "tests/integration/mmh_mh/test_minimal_dispatch.py": (
+        "integration",
+        "loads a built-in skill and uses the installed SDK to drive its Host dispatch protocol",
+    ),
+    "tests/integration/mmh_mh/test_numpy_backend_memory_search.py": (
+        "integration",
+        "exercises the MH NumPy backend over HTTP against the MMH search service",
+    ),
+    "tests/integration/mmh_mh/test_reconcile_embed_error_truncates_and_returns_false.py": (
+        "integration",
+        "checks MH indexer failure against the MMH search service and store fixtures",
+    ),
+    "tests/integration/mmh_mh/test_service_entries_httpx_import.py": (
+        "contract",
+        "checks dependency availability in fresh MH and MMH service entrypoint processes",
+    ),
+    "tests/integration/test_meiva_harness_driver.py": (
+        "integration",
+        "exercises the MMH driver and real MH process over their shared contract",
+    ),
+    "tests/integration/test_secondary_schemas.py": (
+        "contract",
+        "checks the SQLite file owners of both applications against the shared schema policy",
+    ),
     "tests/components/agent/test_compact_contract.py": (
         "contract",
         "the compaction triggers point at the meiva.self.compact contract in meiva_builtins/commands/compact.md",
@@ -277,7 +433,7 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     ),
     "tests/contracts/test_lint_marker_contract.py": (
         "contract",
-        "scans every system-note writer in meiva_harness/agent/, meiva_builtins/ and demos/ for a NoteTag value",
+        "scans every system-note writer in meiva_harness/agent/ and meiva_builtins/ for a NoteTag value",
     ),
     "tests/contracts/test_workflow_trigger_contract.py": (
         "contract",

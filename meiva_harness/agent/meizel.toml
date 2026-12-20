@@ -1,4 +1,4 @@
-exports = ["checkpoint.py", "execution", "graph", "hooks", "llm", "messages", "preparation", "process_boot.py", "runtime", "state.py", "tests", "turn"]
+exports = ["checkpoint.py", "execution", "graph", "hooks", "llm", "messages", "observation", "preparation", "process_boot.py", "runtime", "state.py", "tests", "turn"]
 
 [uses]
 "checkpoint.py" = ["state.py"]

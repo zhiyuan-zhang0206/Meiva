@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 from base.api_contracts.agent_contract import Harness, ProbedHarnessModel
-from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance
+from base.api_contracts.host.status import SubscriptionAccount, SubscriptionBalance
 from base.host.env.agent_slices import AgentSlices, agent_default_reader
 from base.host.env.processes import ProcessHomes, probe_environment
 from base.paths import workspaces_path

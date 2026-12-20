@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Literal
 
-from base.api_contracts.status import HostUsageRequest
+from base.api_contracts.host.status import HostUsageRequest
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
 from meiva_meta_harness.browser_http.contracts.schedules import (
     HostScheduleLogsQuery,

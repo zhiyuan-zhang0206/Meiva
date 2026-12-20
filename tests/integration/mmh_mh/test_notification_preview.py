@@ -26,7 +26,7 @@ from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.fakes import clock_at
 from base.clock.tests.seeded_rng import seeded_rng
 from base.lm.provider_keys import ProviderKeys
-from meiva_harness.model import BoundModel
+from meiva_harness.lm.hosted_model import BoundModel
 from meiva_harness.process import run_harness
 from meiva_harness.tests.spec_fixture import make_launch_spec
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (

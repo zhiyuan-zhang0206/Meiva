@@ -58,7 +58,7 @@ def _dispatch(command: str, raw: bytes) -> BaseModel:
         )
         return asyncio.run(serve_prompt(request, dict(os.environ), clock))
     from base.api_contracts.harness.jsonl import ModelsRequest, SDKModelRequest
-    from meiva_harness.sdk_model import describe_models, run_model
+    from meiva_harness.sdk.model import describe_models, run_model
 
     if command == "models":
         return describe_models(ModelsRequest.model_validate_json(raw))

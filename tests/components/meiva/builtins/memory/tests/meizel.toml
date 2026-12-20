@@ -1,3 +1,2 @@
 [uses]
 "test_memory.py" = ["child_face_boundary.py"]
-"test_meiva_memory_pool_ops_home.py" = ["child_pool_ops.py"]

@@ -1,7 +1,7 @@
 import pytest
 from pydantic import BaseModel
 
-from base.api_contracts.live_cursor import (
+from base.api_contracts.conversation.live_cursor import (
     AttachedCursor,
     LiveCursor,
     TimelineCursor,

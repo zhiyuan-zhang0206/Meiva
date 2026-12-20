@@ -4,8 +4,7 @@ from uuid import UUID
 from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_roster import RosterAgent
-from base.api_contracts.live_chat import (
+from base.api_contracts.conversation.live_chat import (
     ActiveSchedule,
     LiveHostModel,
     LiveOperations,
@@ -14,9 +13,10 @@ from base.api_contracts.live_chat import (
     LiveUserAgent,
     WorkerObservation,
 )
-from base.api_contracts.live_chat import (
+from base.api_contracts.conversation.live_chat import (
     LiveNodeID as NodeID,
 )
+from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.runtime_event import ConfirmedSeq
 from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
 from meiva_meta_harness.browser_http.notification_wire import Notification, NotificationSnapshot

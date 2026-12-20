@@ -14,8 +14,7 @@ from base.agents.to_user.models import (
     WorkspaceDocumentResponse,
     WorkspaceFileResponse,
 )
-from base.api_contracts.harness.values import AttachmentInfo, QuestionType, TextQuestion
-from base.api_contracts.live_chat import (
+from base.api_contracts.conversation.live_chat import (
     AgentRoster,
     ChatViewState,
     ConversationDraft,
@@ -24,9 +23,18 @@ from base.api_contracts.live_chat import (
     LiveOperations,
     LiveRosterAgent,
 )
-from base.api_contracts.live_timeline import LiveTimelineEntry, LiveTimelinePage
-from base.api_contracts.open_question import OpenQuestionsFeed, PendingQuestion, QuestionsChanged
-from base.api_contracts.status import LiveHostUsage, LiveSubscriptionBalances, NodeStatusSnapshot
+from base.api_contracts.conversation.live_timeline import LiveTimelineEntry, LiveTimelinePage
+from base.api_contracts.conversation.open_question import (
+    OpenQuestionsFeed,
+    PendingQuestion,
+    QuestionsChanged,
+)
+from base.api_contracts.harness.values import AttachmentInfo, QuestionType, TextQuestion
+from base.api_contracts.host.status import (
+    LiveHostUsage,
+    LiveSubscriptionBalances,
+    NodeStatusSnapshot,
+)
 from base.api_contracts.web.statistics import AgentCost, AgentInspectStatistics
 from meiva_meta_harness.browser_http.contracts.commands import CommandItem, CommandsResponse
 from meiva_meta_harness.browser_http.contracts.receipts import (

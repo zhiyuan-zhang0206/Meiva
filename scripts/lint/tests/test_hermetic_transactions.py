@@ -34,48 +34,44 @@ def _write(root: Path, rel: str, content: str) -> Path:
     [
         (
             """
-            from base.db.transaction import write_transaction
             import httpx
 
-            with write_transaction(pool) as conn:
+            with HOST_DB.write(database, darwin=False, timeout_s=1) as conn:
                 httpx.get("https://example.com")
             """,
             "Network/HTTP call (httpx.get)",
         ),
         (
             """
-            from base.db.transaction import write_transaction
             from httpx import post
 
-            with write_transaction(pool) as conn:
+            with HOST_DB.write(database, darwin=False, timeout_s=1) as conn:
                 post("https://example.com/api", json={})
             """,
             "Network/HTTP call (httpx.post)",
         ),
         (
             """
-            from base.db.transaction import write_transaction
             import requests
 
-            with write_transaction(pool) as conn:
+            with HOST_DB.write(database, darwin=False, timeout_s=1) as conn:
                 requests.post("https://example.com")
             """,
             "Network/HTTP call (requests.post)",
         ),
         (
             """
-            from base.db.transaction import async_write_transaction
             import aiohttp
 
             async def f():
-                async with async_write_transaction(pool) as conn:
+                with HOST_DB.write(database, darwin=False, timeout_s=1) as conn:
                     session = aiohttp.ClientSession()
             """,
             "Network/HTTP call (aiohttp.ClientSession)",
         ),
         (
             """
-            with conn.transaction():
+            with self._state.registry.write():
                 urllib.request.urlopen("https://example.com")
             """,
             "Network/HTTP call (urllib.request.urlopen)",
@@ -84,42 +80,40 @@ def _write(root: Path, rel: str, content: str) -> Path:
             """
             from urllib.request import urlopen
 
-            with conn.transaction():
+            with self._state.registry.write():
                 urlopen("https://example.com")
             """,
             "Network/HTTP call (urllib.request.urlopen)",
         ),
         (
             """
-            with conn.transaction():
+            with self._state.registry.write():
                 socket.create_connection(("1.1.1.1", 80))
             """,
             "Network/HTTP call (socket.create_connection)",
         ),
         (
             """
-            with conn.transaction():
+            with self._state.registry.write():
                 http_client.get("/health")
             """,
             "HTTP client call (http_client.get)",
         ),
         (
             """
-            from base.db.transaction import write_transaction
             import time
 
-            with write_transaction(pool) as conn:
+            with HOST_DB.write(database, darwin=False, timeout_s=1) as conn:
                 time.sleep(1)
             """,
             "Sleep call (time.sleep)",
         ),
         (
             """
-            from base.db.transaction import async_write_transaction
             import asyncio
 
             async def f():
-                async with async_write_transaction(pool) as conn:
+                with HOST_DB.write(database, darwin=False, timeout_s=1) as conn:
                     await asyncio.sleep(0.5)
             """,
             "Sleep call (asyncio.sleep)",
@@ -128,17 +122,16 @@ def _write(root: Path, rel: str, content: str) -> Path:
             """
             from time import sleep
 
-            with conn.transaction():
+            with self._state.registry.write():
                 sleep(2)
             """,
             "Sleep call (time.sleep)",
         ),
         (
             """
-            from base.db.transaction import write_transaction
             import subprocess
 
-            with write_transaction(pool) as conn:
+            with HOST_DB.write(database, darwin=False, timeout_s=1) as conn:
                 subprocess.run(["echo", "hello"])
             """,
             "Subprocess call (subprocess.run)",
@@ -147,65 +140,62 @@ def _write(root: Path, rel: str, content: str) -> Path:
             """
             from subprocess import Popen
 
-            with conn.transaction():
+            with self._state.registry.write():
                 proc = Popen(["ls"])
             """,
             "Subprocess call (subprocess.Popen)",
         ),
         (
             """
-            from base.db.transaction import async_write_transaction
             import asyncio
 
             async def f():
-                async with async_write_transaction(pool) as conn:
+                with HOST_DB.write(database, darwin=False, timeout_s=1) as conn:
                     proc = await asyncio.create_subprocess_exec("git", "status")
             """,
             "Subprocess call (asyncio.create_subprocess_exec)",
         ),
         (
             """
-            with conn.transaction():
+            with self._state.registry.write():
                 os.system("rm -rf /tmp/foo")
             """,
             "Subprocess call (os.system)",
         ),
         (
             """
-            from base.db.transaction import async_write_transaction
 
             async def f():
-                async with async_write_transaction(pool) as conn:
+                with HOST_DB.write(database, darwin=False, timeout_s=1) as conn:
                     result = await llm.ainvoke([prompt])
             """,
             "LLM / Runnable async invocation (llm.ainvoke)",
         ),
         (
             """
-            from base.db.transaction import write_transaction
 
-            with write_transaction(pool) as conn:
+            with HOST_DB.write(database, darwin=False, timeout_s=1) as conn:
                 result = model.invoke([prompt])
             """,
             "LLM invocation (model.invoke)",
         ),
         (
             """
-            with conn.transaction():
+            with self._state.registry.write():
                 result = chain.invoke({"input": "query"})
             """,
             "LLM invocation (chain.invoke)",
         ),
         (
             """
-            with conn.transaction():
+            with self._state.registry.write():
                 client.chat.completions.create(model="gpt-4", messages=[])
             """,
             "LLM client create call (client.chat.completions.create)",
         ),
         (
             """
-            with conn.transaction():
+            with self._state.registry.write():
                 client.messages.create(model="claude-3-opus", messages=[])
             """,
             "LLM client create call (client.messages.create)",
@@ -214,7 +204,7 @@ def _write(root: Path, rel: str, content: str) -> Path:
             """
             import openai
 
-            with conn.transaction():
+            with self._state.registry.write():
                 openai.chat.completions.create(model="gpt-4o", messages=[])
             """,
             "LLM library client call (openai.chat.completions.create)",
@@ -223,7 +213,7 @@ def _write(root: Path, rel: str, content: str) -> Path:
             """
             from anthropic import Anthropic
 
-            with conn.transaction():
+            with self._state.registry.write():
                 client = Anthropic()
             """,
             "LLM library client call (anthropic.Anthropic)",
@@ -241,14 +231,13 @@ def test_violations_detected(snippet: str, expected_phrase: str) -> None:
     [
         """
         import requests
-        from base.db.transaction import write_transaction
 
         res = requests.get("https://example.com")
-        with write_transaction(pool) as conn:
-            conn.execute("INSERT INTO responses VALUES (%s)", (res.text,))
+        with HOST_DB.write(database, darwin=False, timeout_s=1) as conn:
+            conn.execute("INSERT INTO responses VALUES (?)", (res.text,))
         """,
         """
-        with conn.transaction():
+        with self._state.registry.write():
             conn.execute("UPDATE agents_meta SET status = 'active'")
             cur = conn.cursor()
             rows = cur.fetchall()
@@ -256,16 +245,15 @@ def test_violations_detected(snippet: str, expected_phrase: str) -> None:
         """,
         """
         from langchain_core.messages import SystemMessage, HumanMessage
-        from base.db.transaction import async_write_transaction
 
         async def f():
-            async with async_write_transaction(pool) as conn:
+            with HOST_DB.write(database, darwin=False, timeout_s=1) as conn:
                 msg = SystemMessage(content="system instructions")
                 hmsg = HumanMessage(content="user query")
                 dump = msg.model_dump()
         """,
         """
-        with conn.transaction():
+        with self._state.registry.write():
             data = {"key": 1, "items": [1, 2, 3]}
             length = len(data["items"])
             text = str(length)
@@ -273,13 +261,13 @@ def test_violations_detected(snippet: str, expected_phrase: str) -> None:
         """
         import time
 
-        with conn.transaction():
+        with self._state.registry.write():
             time.sleep(0.01)  # hermetic-tx-ok: deliberate lock contention test
         """,
         """
         import requests
 
-        with conn.transaction():
+        with self._state.registry.write():
             requests.get("https://localhost:8000")  # tx-external-io-ok: bootstrap loopback probe
         """,
     ],
@@ -294,7 +282,7 @@ def test_main_clean_on_clean_target(fake_repo: Path) -> None:
         fake_repo,
         "base/clean.py",
         """
-        with conn.transaction():
+        with self._state.registry.write():
             conn.execute("SELECT 1")
         """,
     )
@@ -308,7 +296,7 @@ def test_main_fails_on_violation(fake_repo: Path, capsys: pytest.CaptureFixture[
         """
         import time
 
-        with conn.transaction():
+        with self._state.registry.write():
             time.sleep(1)
         """,
     )
@@ -316,7 +304,7 @@ def test_main_fails_on_violation(fake_repo: Path, capsys: pytest.CaptureFixture[
     assert ret == 1
     captured = capsys.readouterr()
     assert "base/bad.py:5: Sleep call (time.sleep)" in captured.out
-    assert "DDIA Violation (Cascading Connection Pool Exhaustion)" in captured.err
+    assert "SQLite holds the writer lock" in captured.err
 
 
 def test_main_skips_test_files_by_default(fake_repo: Path) -> None:
@@ -326,7 +314,7 @@ def test_main_skips_test_files_by_default(fake_repo: Path) -> None:
         """
         import time
 
-        with conn.transaction():
+        with self._state.registry.write():
             time.sleep(0.1)
         """,
     )
@@ -336,3 +324,40 @@ def test_main_skips_test_files_by_default(fake_repo: Path) -> None:
 def test_main_rejects_missing_path(capsys: pytest.CaptureFixture[str]) -> None:
     assert _lint.main(["nonexistent_path_xyz.py"]) == 1
     assert "error: target path(s) not found" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        "HOST_DB.write(database, darwin=darwin, timeout_s=timeout)",
+        "self._state.registry.write()",
+        "_write_transaction(database, darwin=darwin, timeout_s=timeout)",
+        "self._access.write()",
+        "writes.local_turn_transaction(agent, write=True)",
+    ],
+)
+def test_sqlite_write_shapes_reject_sleep(context: str) -> None:
+    errors = _lint.scan_source(f"with {context}:\n    time.sleep(1)\n")
+    assert len(errors) == 1
+    assert errors[0][0] == 2
+
+
+@pytest.mark.parametrize(
+    "context",
+    [
+        "HOST_DB.read(database, timeout_s=timeout)",
+        "writes.local_turn_transaction(agent, write=False)",
+        "output.write()",
+        "conn.transaction()",
+    ],
+)
+def test_other_contexts_do_not_hold_the_sqlite_write_lock(context: str) -> None:
+    assert _lint.scan_source(f"with {context}:\n    time.sleep(1)\n") == []
+
+
+def test_following_context_opens_under_write_lock() -> None:
+    errors = _lint.scan_source(
+        "with HOST_DB.write(database, darwin=False, timeout_s=1), requests.get(url):\n    pass\n"
+    )
+    assert len(errors) == 1
+    assert errors[0][0] == 1

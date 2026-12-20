@@ -7,13 +7,13 @@ from uuid import UUID
 from pydantic import TypeAdapter
 
 from base.agents.messages.envelope import REPLY_SOURCE
-from base.api_contracts.ask import AnswerQuestions, AskBatch, AskResult, QuestionResult
+from base.api_contracts.conversation.ask import AnswerQuestions, AskBatch, AskResult, QuestionResult
+from base.api_contracts.conversation.open_question import PendingQuestion
 from base.api_contracts.harness.values import (
     answer_reply,
     parse_numbered_answer,
     validate_answer,
 )
-from base.api_contracts.open_question import PendingQuestion
 from base.host.boundary.untyped import object_of, object_sequence
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 from meiva_meta_harness.cluster.authority.peer_contract.trust import body_digest, canonical_json

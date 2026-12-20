@@ -15,7 +15,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 
-from base.api_contracts.host_capability_wire import MemoryHit
+from base.api_contracts.host.host_capability_wire import MemoryHit
 from base.clock.tests.fakes import system_clock
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home, memory_dir

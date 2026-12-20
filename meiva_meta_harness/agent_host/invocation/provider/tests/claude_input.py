@@ -118,7 +118,7 @@ import os
 import meiva
 from pathlib import Path
 from meiva.support.host_sdk import HostSDKClient
-from base.api_contracts.ask import parse_ask_items
+from base.api_contracts.conversation.ask import parse_ask_items
 
 questions = [
     {"title": "Fixture text question", "note_suggestion": "A suggested answer"},

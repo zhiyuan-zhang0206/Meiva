@@ -1,4 +1,4 @@
-exports = ["attach", "call.py", "catalog", "compat", "content.py", "decision", "errors.py", "factory.py", "provider_api.py", "providers", "reasoning.py", "tests", "usage"]
+exports = ["attach", "call.py", "catalog", "compat", "content.py", "decision", "errors.py", "factory.py", "hosted_model.py", "provider_api.py", "providers", "reasoning.py", "tests", "usage"]
 
 [dynamic-attrs]
 "factory.py" = "resolves the 'module:factory_name' reference in MEIVA_LLM_OVERRIDE; the attribute name is user input"
@@ -11,6 +11,7 @@ exports = ["attach", "call.py", "catalog", "compat", "content.py", "decision", "
 "factory.py" = "imports the module named by MEIVA_LLM_OVERRIDE"
 
 [uses]
+"hosted_model.py" = ["catalog", "factory.py"]
 "attach" = ["catalog"]
 "call.py" = ["catalog", "errors.py", "usage"]
 "catalog" = ["compat"]

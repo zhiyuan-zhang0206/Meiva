@@ -10,7 +10,7 @@ from pathlib import Path
 
 import httpx
 
-from base.api_contracts.self_capability import ClientInboxMessage
+from base.api_contracts.host.self_capability import ClientInboxMessage
 
 from .mcp_client import McpRpcError, McpStreamableClient
 

@@ -16,12 +16,12 @@ _MMH_SERVICES = frozenset(
         "desktop",
         "entrypoints",
         "external_bridge",
-        "external_mcp",
         "host_deploy",
         "pty_sessions",
     }
 )
 _GROUPS = frozenset({"derived", "desktop", "entrypoints"})
+_EXTERNAL_MCP = f"{_MMH}.browser_http.external_mcp"
 _INDEXER = f"{_MH}.derived.memory_indexer"
 
 
@@ -29,6 +29,8 @@ def unit_of(parts: list[str]) -> str:
     """Return the service containing a module, or its application package."""
     if parts[:3] == [_MH, "derived", "memory_indexer"]:
         return _INDEXER
+    if parts[:3] == [_MMH, "browser_http", "external_mcp"]:
+        return _EXTERNAL_MCP
     if parts[0] == _MMH and len(parts) > 1 and parts[1] in _MMH_SERVICES:
         depth = 3 if parts[1] in _GROUPS and len(parts) > 2 else 2
         return ".".join(parts[:depth])
@@ -50,6 +52,8 @@ def build(repo: Path) -> set[str]:
                 continue
             if path.is_dir() or path.suffix == ".py":
                 units.add(f"{_MMH}.{service}.{path.stem}")
+    if (repo / _MMH / "browser_http" / "external_mcp").is_dir():
+        units.add(_EXTERNAL_MCP)
     if (repo / _MH / "derived" / "memory_indexer").is_dir():
         units.add(_INDEXER)
     return units

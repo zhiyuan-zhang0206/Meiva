@@ -17,8 +17,8 @@ from uuid import UUID
 from loguru import logger
 from pydantic import BaseModel
 
-from base.api_contracts.agent_roster import RosterAgent
-from base.api_contracts.status import HostUsageRequest
+from base.api_contracts.host.agent_roster import RosterAgent
+from base.api_contracts.host.status import HostUsageRequest
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
 from meiva_meta_harness.browser_http.contracts.schedules import (

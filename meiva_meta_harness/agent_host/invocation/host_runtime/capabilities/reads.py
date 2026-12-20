@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from base.api_contracts.host_capability_wire import MemoryHit
+from base.api_contracts.host.host_capability_wire import MemoryHit
 
 BORN_CHAIN_MAX_DEPTH = 64
 

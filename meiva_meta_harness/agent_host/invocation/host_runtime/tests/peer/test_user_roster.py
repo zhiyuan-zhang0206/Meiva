@@ -13,7 +13,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import AgentRoster, LiveAgentParent, LiveSubagent
+from base.api_contracts.conversation.live_chat import AgentRoster, LiveAgentParent, LiveSubagent
 from meiva_meta_harness.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.peer.user_activity import UserActivity

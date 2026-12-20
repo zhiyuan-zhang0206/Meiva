@@ -1,1 +1,4 @@
-exports = ["understand", "web"]
+exports = ["model.py", "understand", "web"]
+
+[uses]
+"model.py" = ["understand", "web"]

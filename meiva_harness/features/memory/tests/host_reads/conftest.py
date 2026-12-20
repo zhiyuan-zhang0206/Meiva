@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from base.api_contracts.host_capability_wire import (
+from base.api_contracts.host.host_capability_wire import (
     BornAncestor,
     BornChainRead,
     MemoryHit,

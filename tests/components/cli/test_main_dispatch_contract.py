@@ -29,7 +29,7 @@ def _declares_exempt_gate(node: ast.AST) -> bool:
 # holder is a decision to make in review, not a line to add here.
 def test_no_production_entry_declares_exempt_admission() -> None:
     root = Path(__file__).resolve().parents[3]
-    skipped = {"tests", "ui", "docs", "node_modules", "assets", "demos"}
+    skipped = {"tests", "ui", "docs", "node_modules", "assets"}
     callers: set[str] = set()
     for top in sorted(root.iterdir()):
         if top.name.startswith(".") or top.name in skipped or not top.is_dir():

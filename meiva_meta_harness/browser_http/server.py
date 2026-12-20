@@ -12,7 +12,7 @@ import uvicorn
 from fastapi import APIRouter, FastAPI, HTTPException, Response
 from pydantic import TypeAdapter, ValidationError
 
-from base.api_contracts.open_question import QuestionsChanged
+from base.api_contracts.conversation.open_question import QuestionsChanged
 from base.clock import Clock
 from base.daemon.health import RouteHandler
 from meiva_meta_harness.browser_http.contracts.session import BrowserError

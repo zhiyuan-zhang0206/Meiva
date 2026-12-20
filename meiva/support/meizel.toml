@@ -5,4 +5,4 @@ exports = ["context", "credentials.py", "host_sdk.py", "indexer_launch.py", "lif
 "context" = ["sdk", "turn_progress.py", "turn_resources.py"]
 "indexer_launch.py" = ["credentials.py"]
 "notes" = ["packages"]
-"tests" = ["host_sdk.py"]
+"tests" = ["host_sdk.py", "turn_resources.py"]

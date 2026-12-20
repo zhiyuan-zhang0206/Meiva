@@ -43,7 +43,7 @@ _BOOTS_NOTHING = {
     ),
     "scripts/provision/check_git_hooks.py": (
         "pre-commit runs it under `language: system` (`python3`), and its one application import "
-        "(`meiva_meta_harness.toolchain.git.check_git_hooks`) is stdlib-only: it can never reach the config boot"
+        "(`meiva_meta_harness.operations.toolchain.git.check_git_hooks`) is stdlib-only: it can never reach the config boot"
     ),
 }
 

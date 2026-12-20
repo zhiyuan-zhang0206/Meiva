@@ -13,7 +13,7 @@ from base.paths import meiva_home, vault_dir
 from base.paths.tests.homes import unit_home as unit_home
 from meiva_meta_harness.cli.commands.extensions.memory_setup import MemoryInitFacts, scaffold
 from meiva_meta_harness.cluster.machine import MachineFacts
-from meiva_meta_harness.toolchain.git.memory_repo import (
+from meiva_meta_harness.operations.toolchain.git.memory_repo import (
     MemoryBranchMismatch,
     MemoryRemoteMissing,
     init_local_repo,

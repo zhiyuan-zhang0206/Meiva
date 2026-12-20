@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from meiva_meta_harness.cluster.machine import MachineIdentityReader
-from meiva_meta_harness.daemon.schedules.inputs import ScheduleInputs
+from meiva_meta_harness.agent_host.daemon.schedules.inputs import ScheduleInputs
 from meiva_meta_harness.host.env.harness.catalog import CATALOG
 from meiva_meta_harness.host.env.harness.convergence import (
     CommandResult,

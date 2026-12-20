@@ -14,13 +14,13 @@ import httpx
 import pytest
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.ask import AnswerQuestions, AskBatch
-from base.api_contracts.live_chat import (
+from base.api_contracts.conversation.ask import AnswerQuestions, AskBatch
+from base.api_contracts.conversation.live_chat import (
     AdvanceChatSeen,
     MarkChatUnread,
     SetChatVisibility,
 )
-from base.api_contracts.self_capability import AskQuery, CloseQuestionQuery, DisplayToUserQuery
+from base.api_contracts.host.self_capability import AskQuery, CloseQuestionQuery, DisplayToUserQuery
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import (

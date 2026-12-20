@@ -4,7 +4,7 @@
 import hashlib
 import json
 
-from base.api_contracts.quote import Quote
+from base.api_contracts.conversation.quote import Quote
 from meiva_meta_harness.domain.upload_delivery.models import FrozenMessage, request_hash
 
 

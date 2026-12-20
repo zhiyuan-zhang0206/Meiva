@@ -19,14 +19,14 @@ from typing import Protocol, TypedDict
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_roster import AgentDirectoryRow
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery, delivery_argument
 from base.api_contracts.harness.values import (
     AgentRunStatus,
     AttachedRunStatus,
     agent_run_status_from_attached,
 )
-from base.api_contracts.inbox_delivery import InboxDelivery, delivery_argument
-from base.api_contracts.peer_capability import SpawnAgentResult
+from base.api_contracts.host.agent_roster import AgentDirectoryRow
+from base.api_contracts.host.peer_capability import SpawnAgentResult
 from meiva.support.host_sdk import (
     AgentLastMessageRead,
     AgentStatusRead,

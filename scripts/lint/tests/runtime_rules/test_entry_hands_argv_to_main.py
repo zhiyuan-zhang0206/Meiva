@@ -19,10 +19,10 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 # (file holding the guard, file defining the `main` the guard calls; None when it is the same file)
 _ENTRIES = [
     ("meiva_meta_harness/cluster/frontend_build.py", None),
-    ("meiva_meta_harness/toolchain/git/check_git_hooks.py", None),
+    ("meiva_meta_harness/operations/toolchain/git/check_git_hooks.py", None),
     (
-        "meiva_meta_harness/ops/private_files/__main__.py",
-        "meiva_meta_harness/ops/private_files/__init__.py",
+        "meiva_meta_harness/operations/ops/private_files/__main__.py",
+        "meiva_meta_harness/operations/ops/private_files/__init__.py",
     ),
     ("scripts/audit/branch_protection.py", None),
     ("scripts/audit/call_sites.py", None),
@@ -77,7 +77,7 @@ _ENTRIES = [
     ("scripts/provision/apt_lock.py", None),
     (
         "scripts/provision/check_git_hooks.py",
-        "meiva_meta_harness/toolchain/git/check_git_hooks.py",
+        "meiva_meta_harness/operations/toolchain/git/check_git_hooks.py",
     ),
     ("scripts/structure/cochange.py", None),
     ("scripts/structure/platform_lane_coverage.py", None),

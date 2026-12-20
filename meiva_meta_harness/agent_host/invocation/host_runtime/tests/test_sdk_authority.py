@@ -13,8 +13,8 @@ from uuid import UUID
 import pytest
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_roster import AgentDirectoryQuery, RosterAgent
 from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.host.agent_roster import AgentDirectoryQuery, RosterAgent
 from base.api_contracts.runtime_event import MAX_SAFE_INTEGER
 from base.daemon.http_transport import RouteHandler
 from base.host.boundary.json_values import is_object_dict

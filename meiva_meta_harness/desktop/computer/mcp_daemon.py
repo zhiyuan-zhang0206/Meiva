@@ -25,7 +25,7 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
-from base.api_contracts.status import ComputerDaemonStatus
+from base.api_contracts.host.status import ComputerDaemonStatus
 from base.clock import Clock, Timers
 from base.clock.system_zone import system_clock
 from base.daemon.shutdown import shutdown_event

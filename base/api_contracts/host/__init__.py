@@ -1,0 +1,1 @@
+"""Shared host API contracts."""

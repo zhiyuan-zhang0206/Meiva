@@ -13,9 +13,9 @@ import pytest
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND, REPLY_VISIBILITY_RULE
 from base.agents.to_user.steps.render import STEPS_COMPACT_REMINDER, USER_MESSAGE_STEPS_REMINDER
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.host_capability_wire import BornAncestor
-from base.api_contracts.inbox_delivery import InboxDelivery
-from base.api_contracts.user_delivery import StepItemIn
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.user_delivery import StepItemIn
+from base.api_contracts.host.host_capability_wire import BornAncestor
 from base.clock.tests.fakes import system_clock
 from base.host.env.agent_slices import AgentSlices
 from meiva.support.context import HostedContext

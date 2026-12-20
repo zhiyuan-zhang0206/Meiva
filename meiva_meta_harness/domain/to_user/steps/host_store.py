@@ -13,7 +13,7 @@ from base.agents.to_user.steps.model import (
     AgentSteps,
     merge_step_timestamps,
 )
-from base.api_contracts.user_delivery import (
+from base.api_contracts.conversation.user_delivery import (
     MAX_AGENT_STEPS,
     AgentStepsSnapshot,
     StepItem,

@@ -19,9 +19,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from base.agents.messages.envelope import REPLY_SOURCE, validate_source
 from base.agents.messages.inbound import InboundPeer
 from base.agents.messages.reply_intent import parse_reply_visibility, resolve_agent_reply
+from base.api_contracts.conversation.quote import host_chat_quote
 from base.api_contracts.harness.jsonl import OpeningNote
 from base.api_contracts.identity import parse_agent_uuid
-from base.api_contracts.quote import host_chat_quote
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.api_contracts.runtime_locators import RecordHarness
 from base.daemon.health import RouteHandler

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from base.api_contracts.user_delivery import StepStatus
+from base.api_contracts.conversation.user_delivery import StepStatus
 
 from .model import AgentSteps
 

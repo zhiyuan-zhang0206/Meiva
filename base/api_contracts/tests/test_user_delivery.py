@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from base.api_contracts.user_delivery import (
+from base.api_contracts.conversation.user_delivery import (
     MAX_STEP_GOAL_CHARS,
     MAX_STEP_TITLE_CHARS,
     AgentStepsSnapshot,

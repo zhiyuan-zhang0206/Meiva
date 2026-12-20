@@ -4,7 +4,7 @@ import ast
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_SYSTEM_NOTE_WRITER_DIRS = ("agent", "meiva_builtins", "demos")
+_SYSTEM_NOTE_WRITER_DIRS = ("meiva_harness/agent", "meiva_builtins")
 
 
 def _note_writer_sources() -> list[Path]:

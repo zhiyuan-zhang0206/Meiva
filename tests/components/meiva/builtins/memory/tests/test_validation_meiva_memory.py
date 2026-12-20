@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import pytest
 
-from base.api_contracts.host_capability_wire import MemorySearchRead, SearchMemory
+from base.api_contracts.host.host_capability_wire import MemorySearchRead, SearchMemory
 from meiva import memory as memory_plugin
 from meiva.sdk_surface import process_context
 from meiva.support.host_sdk import HostSDKRequest

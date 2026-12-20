@@ -1,6 +1,6 @@
 import pytest
 
-from base.api_contracts.ask import AnswerQuestions, QuestionResult
+from base.api_contracts.conversation.ask import AnswerQuestions, QuestionResult
 
 
 def test_question_result_skip_flag_is_refused_and_id_only_skips() -> None:

@@ -8,8 +8,8 @@ from uuid import UUID
 
 from pydantic import UUID7, BaseModel, ConfigDict, JsonValue, TypeAdapter
 
-from base.api_contracts.inbox_delivery import StrictInboxDelivery, delivery_argument
-from base.api_contracts.quote import HostChatQuote, host_chat_payload
+from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery, delivery_argument
+from base.api_contracts.conversation.quote import HostChatQuote, host_chat_payload
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 from meiva_meta_harness.domain.inbox.host_write import (
     DeliveryResult,

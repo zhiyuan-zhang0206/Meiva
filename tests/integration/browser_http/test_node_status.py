@@ -5,7 +5,7 @@ from pathlib import Path
 import httpx
 from pydantic import JsonValue, TypeAdapter
 
-from base.api_contracts.status import (
+from base.api_contracts.host.status import (
     LiveHostUsage,
     LiveSubscriptionBalances,
     SubscriptionBalance,

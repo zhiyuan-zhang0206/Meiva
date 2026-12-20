@@ -30,7 +30,7 @@ def ask(questions: list[dict[str, object]], *, operation_key: str | None = None)
     Pass the same operation_key when retrying the same ask across calls. When
     omitted, the runtime supplies one.
     """
-    from base.api_contracts.ask import parse_ask_items
+    from base.api_contracts.conversation.ask import parse_ask_items
 
     body = parse_ask_items(questions)
     host = attachment_transport.require_node_host_client("meiva.ui.ask")
@@ -75,7 +75,7 @@ def set_steps(
     transitions, replans, completion, or cross-turn waits.
     Returns the updated checklist snapshot.
     """
-    from base.api_contracts.user_delivery import parse_set_steps
+    from base.api_contracts.conversation.user_delivery import parse_set_steps
 
     request = parse_set_steps(goal, steps)
     host = attachment_transport.require_node_host_client("meiva.ui.set_steps")

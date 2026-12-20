@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from base.api_contracts.live_chat import (
+from base.api_contracts.conversation.live_chat import (
     MAX_LIVE_FRAME_BYTES,
     ConversationDraft,
     DraftFrame,

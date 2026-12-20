@@ -11,7 +11,7 @@ import inspect
 from enum import Enum, auto
 from types import ModuleType, SimpleNamespace
 
-from base.api_contracts.caller_identity import CallerIdentity
+from base.api_contracts.host.caller_identity import CallerIdentity
 from meiva.sdk_surface.pure.caller.identity_plan import caller_facts
 from meiva.sdk_surface.pure.caller.usage_plan import usage_identity
 from meiva.support.context.identity import AgentIdentity

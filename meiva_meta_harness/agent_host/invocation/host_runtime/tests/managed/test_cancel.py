@@ -5,7 +5,7 @@ from collections.abc import AsyncGenerator, Sequence
 from pathlib import Path
 from uuid import UUID
 
-from base.api_contracts.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.clock.tests.fakes import system_clock
 from meiva_meta_harness.agent_host.invocation.host_local import QUOTA_RETRY_KIND, HarnessTurn
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService

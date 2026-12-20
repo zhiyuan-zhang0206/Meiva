@@ -2,7 +2,7 @@ from collections.abc import Awaitable, Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
-from base.api_contracts.status import (
+from base.api_contracts.host.status import (
     HOST_USAGE_WINDOWS,
     HostUsageRequest,
     LiveHostStatus,
@@ -12,10 +12,10 @@ from base.api_contracts.status import (
     NodeStatusService,
     NodeStatusSnapshot,
 )
-from base.api_contracts.status import (
+from base.api_contracts.host.status import (
     NodeServiceKind as ServiceName,
 )
-from base.api_contracts.status import (
+from base.api_contracts.host.status import (
     NodeServiceState as ReadState,
 )
 from meiva_meta_harness.browser_http.contracts.routes import (

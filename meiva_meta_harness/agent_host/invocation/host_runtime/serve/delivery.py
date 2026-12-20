@@ -11,9 +11,9 @@ from sqlite3 import Connection
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.live_chat import ConversationDraft
 from base.api_contracts.harness.values import TimelineItem
-from base.api_contracts.inbox_delivery import InboxDelivery
-from base.api_contracts.live_chat import ConversationDraft
 from base.clock import Clock
 from base.host.boundary.untyped import object_of
 from base.log import logger

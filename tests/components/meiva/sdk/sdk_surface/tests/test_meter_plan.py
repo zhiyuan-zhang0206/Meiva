@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from types import ModuleType, SimpleNamespace
 
-from base.api_contracts.caller_identity import CallerIdentity
+from base.api_contracts.host.caller_identity import CallerIdentity
 from meiva.sdk_surface.pure.plans.metering.meter_plan import (
     MemberKind,
     call_identity,

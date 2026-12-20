@@ -1,0 +1,2 @@
+[uses]
+"test_shell_sessions_identity.py" = ["child_sessions_probe.py"]

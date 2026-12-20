@@ -1,0 +1,3 @@
+"base.cluster.tests.machine_identity" = ["."]
+"base.paths.tests.homes" = ["."]
+"meiva.tests.fixtures.sdk" = ["."]

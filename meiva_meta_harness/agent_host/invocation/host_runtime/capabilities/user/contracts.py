@@ -16,12 +16,12 @@ from pydantic import Field, RootModel, model_validator
 
 from base.agents.to_user.models import WorkspaceDocumentKind
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.ask import AnswerQuestions
+from base.api_contracts.conversation.ask import AnswerQuestions
+from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery
+from base.api_contracts.conversation.live_chat import LiveTurnID
+from base.api_contracts.conversation.live_cursor import LiveCursor
+from base.api_contracts.conversation.quote import HostChatQuote
 from base.api_contracts.harness.model.reasoning_effort import EFFORT_VOCAB
-from base.api_contracts.inbox_delivery import StrictInboxDelivery
-from base.api_contracts.live_chat import LiveTurnID
-from base.api_contracts.live_cursor import LiveCursor
-from base.api_contracts.quote import HostChatQuote
 from base.api_contracts.runtime_event import Seq
 from base.api_contracts.web.statistics import StatsWindowHours
 from base.api_contracts.web.submissions import LabelText

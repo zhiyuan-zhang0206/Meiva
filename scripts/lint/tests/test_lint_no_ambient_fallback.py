@@ -301,7 +301,10 @@ def test_check_shallow_split_flags_naked_helpers() -> None:
 
 def test_check_shallow_split_exempts_test_paths() -> None:
     assert lcs.check_shallow_split("meiva_harness/agent/tests/test_compact_part2.py") is None
-    assert lcs.check_shallow_split("meiva_meta_harness/daemon/tests/_health_helpers.py") is None
+    assert (
+        lcs.check_shallow_split("meiva_meta_harness/agent_host/daemon/tests/_health_helpers.py")
+        is None
+    )
     assert lcs.check_shallow_split("meiva_meta_harness/tests/services/helpers.py") is None
 
 

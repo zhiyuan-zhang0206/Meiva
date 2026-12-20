@@ -16,7 +16,11 @@ from pathlib import Path
 from typing import Literal
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, SubscriptionWindow
+from base.api_contracts.host.status import (
+    SubscriptionAccount,
+    SubscriptionBalance,
+    SubscriptionWindow,
+)
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.env.lifecycle import run_bounded, spawn, stop

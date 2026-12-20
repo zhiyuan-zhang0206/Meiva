@@ -12,11 +12,11 @@ import httpx
 import pytest
 from pydantic import TypeAdapter
 
+from base.api_contracts.conversation.live_timeline import LiveTimelinePage
 from base.api_contracts.harness.values import (
     AttachedRunStatus,
     agent_run_status_from_attached,
 )
-from base.api_contracts.live_timeline import LiveTimelinePage
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_chat import (
     attached_chat_page,

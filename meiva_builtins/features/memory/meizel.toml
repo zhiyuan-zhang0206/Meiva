@@ -2,6 +2,7 @@ exports = ["pool_ops.py", "preparation", "skills", "template"]
 
 [uses]
 "skills" = ["pool_ops.py", "template"]
+"tests" = ["pool_ops.py", "skills", "template"]
 
 [purity]
 "__init__.py" = "strict"

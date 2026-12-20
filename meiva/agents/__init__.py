@@ -18,14 +18,14 @@ from base.api_contracts.agent_contract import HarnessNotLaunchable as HarnessNot
 from base.api_contracts.agent_contract import InvalidModelConfig as InvalidModelConfig
 from base.api_contracts.agent_contract import MachineNotRegistered as MachineNotRegistered
 from base.api_contracts.agent_contract import SpawnTargetNotAgentRunner as SpawnTargetNotAgentRunner
-from base.api_contracts.agent_roster import DEFAULT_DIRECTORY_LIMIT
-from base.api_contracts.agent_roster import AgentDirectoryRow as AgentRow
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery, parse_inbox_delivery
+from base.api_contracts.host.agent_roster import DEFAULT_DIRECTORY_LIMIT
+from base.api_contracts.host.agent_roster import AgentDirectoryRow as AgentRow
 from base.api_contracts.identity import (
     InvalidAgentIdentityError,
     parse_agent_uuid,
     try_parse_agent_alias,
 )
-from base.api_contracts.inbox_delivery import InboxDelivery, parse_inbox_delivery
 from meiva.agents import schedule_capability
 from meiva.sdk_surface import attachment_transport, process_context
 from meiva.sdk_surface.validation import coerce_str, coerce_typed

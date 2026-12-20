@@ -4,7 +4,10 @@ import sys
 
 from meiva_meta_harness.cli.commands.extensions.memory_setup import MemoryInitFacts, scaffold
 from meiva_meta_harness.cluster.machine import MachineIdentityReader
-from meiva_meta_harness.toolchain.git.memory_repo import MemoryBranchMismatch, MemoryRemoteMissing
+from meiva_meta_harness.operations.toolchain.git.memory_repo import (
+    MemoryBranchMismatch,
+    MemoryRemoteMissing,
+)
 
 
 # meiva:note

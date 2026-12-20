@@ -11,7 +11,7 @@ import httpx
 import pytest
 from pydantic import TypeAdapter
 
-from base.api_contracts.self_capability import ClientInboxMessage
+from base.api_contracts.host.self_capability import ClientInboxMessage
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.test_cross_host_inbox_wake import (

@@ -80,6 +80,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     read_delivery_interrupt,
 )
+from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
     AGENT,
@@ -94,7 +95,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
-from meiva_meta_harness.external_mcp import EventHub
 from meiva_meta_harness.host.net.peer_exchange import PeerHTTPStatusError
 
 from ..birth_fixture import CROSS_CHILD_ONE as _CHILD_ONE

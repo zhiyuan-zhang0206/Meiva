@@ -9,7 +9,10 @@ from uuid import UUID
 import httpx
 from pydantic import UUID7, BaseModel, ConfigDict, ValidationError
 
-from base.api_contracts.live_chat import ConversationDraft, ConversationStreamUnavailableError
+from base.api_contracts.conversation.live_chat import (
+    ConversationDraft,
+    ConversationStreamUnavailableError,
+)
 from base.daemon.http_transport import IteratorBody, RouteAnswer
 from meiva_meta_harness.domain.inbox.host_write import (
     NotCurrentHostError,

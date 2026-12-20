@@ -10,7 +10,7 @@ import pytest
 from pydantic import BaseModel
 
 from base.agents.to_user.models import WorkspaceDirListing, WorkspaceFileResponse
-from base.api_contracts.quote import HostChatQuote
+from base.api_contracts.conversation.quote import HostChatQuote
 from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from meiva_meta_harness.domain.to_user.host_workspace import WorkspaceFileChunk
 from tests.integration.browser_http.node_fixture import (

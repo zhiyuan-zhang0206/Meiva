@@ -11,7 +11,7 @@ from typing import cast
 
 import pytest
 
-from base.api_contracts.status import ComputerDaemonStatus
+from base.api_contracts.host.status import ComputerDaemonStatus
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.env.agent_env import COMPUTER_MCP_SOCKET_ENV
 from meiva_meta_harness.desktop.computer import mcp_daemon, mcp_wrapper

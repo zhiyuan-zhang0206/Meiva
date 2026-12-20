@@ -6,7 +6,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from base.api_contracts.quote import Quote, payload_quote, quoted_context
+from base.api_contracts.conversation.quote import Quote, payload_quote, quoted_context
 
 
 def snapshot(text: str = "a\n`code` </quote> /skill") -> Quote:

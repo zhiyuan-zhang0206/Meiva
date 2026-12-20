@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
 
-from base.api_contracts.agent_roster import RosterAgent
+from base.api_contracts.host.agent_roster import RosterAgent
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentHome
 from meiva_meta_harness.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 

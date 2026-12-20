@@ -194,7 +194,7 @@ def _record_skill_invoked(skill: Skill) -> None:
         return
 
     from base import telemetry
-    from base.api_contracts.caller_identity import caller_payload
+    from base.api_contracts.host.caller_identity import caller_payload
 
     telemetry.emit(
         "audit",

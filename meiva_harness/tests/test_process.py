@@ -38,7 +38,7 @@ from base.api_contracts.harness.jsonl import (
     parse_harness_frame,
 )
 from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
-from base.api_contracts.host_capability_wire import MemoryHit, MemorySearchRead, SearchMemory
+from base.api_contracts.host.host_capability_wire import MemoryHit, MemorySearchRead, SearchMemory
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.seeded_rng import seeded_rng
 from base.db.sqlite.schema import SchemaVersionError
@@ -54,12 +54,12 @@ from meiva.support.tests.host_sdk.host_sdk_stub import host_sdk_stub
 from meiva_harness.agent.runtime.meiva_harness.sqlite_checkpoint import (
     read_meiva_harness_checkpoint,
 )
+from meiva_harness.lm.hosted_model import BoundModel, bind_harness_model
 from meiva_harness.lm.providers.registry import build_model_catalog
-from meiva_harness.model import BoundModel, bind_harness_model
 from meiva_harness.process import run_harness
-from meiva_harness.record import consumed_input_keys
 from meiva_harness.record_wire import database_path, read_records
 from meiva_harness.runtime import build_slices, harness_environment
+from meiva_harness.storage.record import consumed_input_keys
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
 from meiva_harness.tests.fake_model import make_slow_model
 from meiva_harness.tests.spec_fixture import MODEL, THREAD, make_launch_spec

@@ -1,9 +1,10 @@
-exports = ["background.py", "background_plan.py", "log_ring.py", "session_env.py", "session_plan.py", "sessions.py"]
+exports = ["background.py", "session_env.py", "sessions.py"]
 
 [uses]
 "__init__.py" = ["background.py", "session_plan.py", "sessions.py"]
 "background.py" = ["background_plan.py", "log_ring.py", "session_env.py", "session_plan.py"]
 "sessions.py" = ["session_env.py", "session_plan.py"]
+"tests" = ["background.py", "background_plan.py", "log_ring.py", "session_env.py", "session_plan.py", "sessions.py"]
 
 [purity]
 "background_plan.py" = "strict"

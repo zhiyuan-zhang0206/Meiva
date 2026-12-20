@@ -12,6 +12,7 @@ import psutil
 from pydantic import JsonValue, TypeAdapter
 
 from base.native_process.ownership import OwnedProcess
+from meiva_meta_harness.agent_host.daemon.schedules.builtin_schedules import load_manifest
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import ensure_host_db
 from meiva_meta_harness.agent_host.invocation.host_schedules.plan import ScheduleTrigger
 from meiva_meta_harness.agent_host.invocation.host_schedules.store import (
@@ -19,7 +20,6 @@ from meiva_meta_harness.agent_host.invocation.host_schedules.store import (
     insert_schedule,
 )
 from meiva_meta_harness.browser_http.contracts.schedules import ScheduleLogsView, ScheduleRunView
-from meiva_meta_harness.daemon.schedules.builtin_schedules import load_manifest
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,

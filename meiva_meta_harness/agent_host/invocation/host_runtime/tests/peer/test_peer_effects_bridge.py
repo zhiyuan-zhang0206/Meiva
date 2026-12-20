@@ -11,8 +11,8 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.inbox_delivery import InboxDelivery
-from base.api_contracts.peer_capability import InterruptAgentResult, SpawnAgentQuery
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.host.peer_capability import InterruptAgentResult, SpawnAgentQuery
 from base.clock.tests.fakes import system_clock
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.service import (
     ExternalCaller,

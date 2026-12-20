@@ -4,9 +4,9 @@
 # set (base/api_contracts/agent_contract.py), the attention heartbeat the console keeps while
 # the user looks at an agent (meiva_meta_harness/domain/inbox/attention/model.py), the browser route vocabulary
 # (meiva_meta_harness/browser_http/contracts/routes.py), the usage windows (base/api_contracts/web/statistics.py and
-# base/api_contracts/status.py), the user operation-key prefix
+# base/api_contracts/host/status.py), the user operation-key prefix
 # (base/api_contracts/idempotency.py) and the live timeline cursor pattern
-# (base/api_contracts/live_cursor.py).
+# (base/api_contracts/conversation/live_cursor.py).
 # The frontend imports the generated file, so the two sides cannot drift apart. Run it after
 # changing a source, or let pre-commit's `constants-codegen-fresh` hook fail on drift.
 # meiva:link base/agents/messages/docs/metadata-contracts.md
@@ -29,14 +29,14 @@ if __name__ == "__main__":
 
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.live_cursor import LIVE_CURSOR_PATTERN
 from base.api_contracts.harness.values import NoteTag
+from base.api_contracts.host.status import HOST_USAGE_WINDOWS
 from base.api_contracts.idempotency import (
     BROWSER_SEND_PATTERN,
     BROWSER_SEND_PREFIX,
     USER_SEND_OPERATION_PREFIX,
 )
-from base.api_contracts.live_cursor import LIVE_CURSOR_PATTERN
-from base.api_contracts.status import HOST_USAGE_WINDOWS
 from base.api_contracts.web.statistics import StatsWindowHours
 from base.host.boundary.untyped import object_mapping
 from meiva_meta_harness.browser_http.contracts import routes as web_routes
@@ -68,7 +68,7 @@ export const STATS_WINDOW_HOURS = [
 {stats_windows}
 ] as const;
 
-// meiva:link base/api_contracts/status.py
+// meiva:link base/api_contracts/host/status.py
 export const HOST_USAGE_WINDOWS = [
 {host_usage_windows}
 ] as const;
@@ -78,7 +78,7 @@ export const USER_SEND_OPERATION_PREFIX = {operation_prefix};
 export const BROWSER_SEND_PREFIX = {browser_send_prefix};
 export const BROWSER_SEND_PATTERN = {browser_send_pattern};
 
-// meiva:link base/api_contracts/live_cursor.py
+// meiva:link base/api_contracts/conversation/live_cursor.py
 export const LIVE_CURSOR_PATTERN = {live_cursor_pattern};
 """
 

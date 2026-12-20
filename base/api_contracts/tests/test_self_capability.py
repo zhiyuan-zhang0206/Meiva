@@ -3,8 +3,8 @@ from __future__ import annotations
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from base.api_contracts.inbox_delivery import InboxDelivery
-from base.api_contracts.self_capability import (
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.host.self_capability import (
     INBOX_MESSAGE_RECEIVED_EVENT_NAME,
     AckInboxQuery,
     AskQuery,

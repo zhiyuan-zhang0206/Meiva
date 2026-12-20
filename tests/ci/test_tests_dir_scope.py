@@ -233,7 +233,11 @@ def _hook_selects(hook_id: str, path: str) -> bool:
         ("types-codegen-fresh", "gateway/agents/tests/test_x.py", False),
         ("types-codegen-fresh", "meiva_meta_harness/browser_http/contracts/config.py", True),
         ("types-codegen-fresh", "base/api_contracts/tests/test_contracts.py", False),
-        ("types-codegen-fresh", "meiva_meta_harness/ops/cluster_status/tests/test_x.py", False),
+        (
+            "types-codegen-fresh",
+            "meiva_meta_harness/operations/ops/cluster_status/tests/test_x.py",
+            False,
+        ),
         ("lint-pyright-test-environments", "meiva/support/packages/tests/test_x.py", True),
         (
             "lint-pyright-test-environments",

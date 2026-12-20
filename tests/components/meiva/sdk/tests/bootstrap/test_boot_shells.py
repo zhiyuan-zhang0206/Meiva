@@ -1,7 +1,7 @@
 # meiva:note
 # The steps `meiva/boot.py` takes after its plans: the installed-state steps, the missing-name
 # answer, and the launched context. The plans themselves are tables in
-# `tests/components/meiva/sdk/sdk_surface/tests/test_identity_plan.py`; these tests drive the steps over a real slot value.
+# `meiva/sdk_surface/tests/test_identity_plan.py`; these tests drive the steps over a real slot value.
 from __future__ import annotations
 
 import json

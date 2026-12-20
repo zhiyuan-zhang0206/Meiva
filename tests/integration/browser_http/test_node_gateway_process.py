@@ -11,7 +11,7 @@ import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.api_contracts.status import LiveHostUsage
+from base.api_contracts.host.status import LiveHostUsage
 from meiva.support.host_sdk import HostSDKClient, HostSDKError
 from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
     AGENT,

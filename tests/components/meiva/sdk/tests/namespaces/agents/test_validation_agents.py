@@ -8,7 +8,7 @@ from typing import Any, cast
 
 import pytest
 
-from base.api_contracts.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from meiva import agents
 from meiva.sdk_surface import process_context
 from meiva.support.context import MeivaContext

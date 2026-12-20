@@ -17,20 +17,20 @@ from uuid import UUID
 from fastapi import APIRouter
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.self_capability import INBOX_MESSAGE_EVENT_TYPE
+from base.api_contracts.host.self_capability import INBOX_MESSAGE_EVENT_TYPE
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 from meiva_meta_harness.agent_host.invocation.host_schedules import HostScheduleEngine
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
-from meiva_meta_harness.external_mcp import (
+from meiva_meta_harness.browser_http.external_mcp import (
     AuthConfig,
     EventHub,
     McpAuthService,
     McpService,
     create_external_mcp_router,
 )
-from meiva_meta_harness.external_mcp.client_inbox import ClientInbox
+from meiva_meta_harness.browser_http.external_mcp.client_inbox import ClientInbox
+from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
+from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 
 from ..birth import ManagedBirthService
 from ..capabilities.bindings import mcp_tools

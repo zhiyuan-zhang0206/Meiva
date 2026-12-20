@@ -13,9 +13,9 @@ import httpx
 from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_roster import RosterAgent
+from base.api_contracts.conversation.user_delivery import StepItemIn
+from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
-from base.api_contracts.user_delivery import StepItemIn
 from meiva_meta_harness.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites

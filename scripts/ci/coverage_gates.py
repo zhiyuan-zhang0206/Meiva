@@ -61,7 +61,7 @@ CORE_THRESHOLD_DEFAULT = 85.0
 # tightest buffer; services carries the data-durability daemons
 # (backup/watchdog) and meiva_builtins the plugins.
 FLOORS: dict[str, float] = {
-    "meiva_meta_harness/ops": 90.0,
+    "meiva_meta_harness/operations/ops": 90.0,
     "meiva_meta_harness": 70.0,
     "meiva_builtins": 78.0,
 }

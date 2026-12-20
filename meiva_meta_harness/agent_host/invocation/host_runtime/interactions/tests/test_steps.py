@@ -8,7 +8,7 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from base.api_contracts.user_delivery import StepItemIn
+from base.api_contracts.conversation.user_delivery import StepItemIn
 from meiva.support.host_sdk import SetSteps
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.steps import HostSteps

@@ -1,4 +1,5 @@
-exports = ["control", "meiva_harness", "meiva_harness_contract.py", "meiva_harness_faults.py"]
+exports = ["stop.py", "control", "meiva_harness", "meiva_harness_contract.py", "meiva_harness_faults.py"]
 
 [uses]
+"stop.py" = ["meiva_harness_contract.py"]
 "meiva_harness" = ["meiva_harness_contract.py", "meiva_harness_faults.py"]

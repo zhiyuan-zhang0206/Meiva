@@ -15,10 +15,14 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_roster import AgentRoster
+from base.api_contracts.conversation.live_timeline import LiveTimelineEntry, LiveTimelinePage
+from base.api_contracts.host.agent_roster import AgentRoster
+from base.api_contracts.host.status import (
+    SubscriptionAccount,
+    SubscriptionBalance,
+    SubscriptionWindow,
+)
 from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
-from base.api_contracts.live_timeline import LiveTimelineEntry, LiveTimelinePage
-from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, SubscriptionWindow
 from base.clock.tests.fakes import system_clock
 from base.host.private_storage import write_private_bytes
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import read_config

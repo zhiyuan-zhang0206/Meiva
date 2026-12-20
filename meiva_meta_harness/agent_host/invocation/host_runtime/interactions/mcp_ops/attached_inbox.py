@@ -15,8 +15,8 @@ from uuid import UUID
 
 from base.agents.messages.envelope import wrap_inbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.api_contracts.inbox_delivery import InboxDelivery
-from base.api_contracts.quote import host_chat_quote, quoted_context
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.quote import host_chat_quote, quoted_context
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
 from meiva_meta_harness.agent_host.invocation.host_local import (
@@ -29,6 +29,8 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     read_client_binding,
     validate_client_input,
 )
+from meiva_meta_harness.browser_http.external_mcp import EventHub
+from meiva_meta_harness.browser_http.external_mcp.client_inbox import ClientScope, client_stream_key
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     NotCurrentHostError,
@@ -36,8 +38,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact, read_inbound_fact
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import StoredPublication
-from meiva_meta_harness.external_mcp import EventHub
-from meiva_meta_harness.external_mcp.client_inbox import ClientScope, client_stream_key
 
 from .attached_publications import publish_explicit
 from .attached_status import AttachedRunStatusReader

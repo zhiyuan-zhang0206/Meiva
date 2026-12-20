@@ -3,6 +3,5 @@
 "tests.path_scoped.sdk_tests" = [
     "test_shell.py",
     "test_shell_background.py",
-    "test_shell_ttl.py",
     "test_validation_shell.py",
 ]

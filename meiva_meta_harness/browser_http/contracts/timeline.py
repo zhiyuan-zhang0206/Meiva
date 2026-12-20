@@ -4,6 +4,7 @@ from operator import not_
 
 from pydantic import BaseModel, Field
 
+from base.api_contracts.conversation.user_delivery import UserDeliveryMode
 from base.api_contracts.runtime_event import (
     ActiveDraftBlock,
     OpaqueId,
@@ -11,7 +12,6 @@ from base.api_contracts.runtime_event import (
     Seq,
     Timestamp,
 )
-from base.api_contracts.user_delivery import UserDeliveryMode
 
 
 class TimelineTurnOpening(BaseModel):

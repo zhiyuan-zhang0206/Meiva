@@ -97,7 +97,7 @@ def _initialize_authoring(
     # The authoring stage's provisioning inputs are the `facts` the command read; nothing here
     # reads the process settings.
     # meiva:link meiva_builtins/features/memory/docs/memory-pool-scaffold.md
-    from meiva_meta_harness.toolchain.git.memory_repo import (
+    from meiva_meta_harness.operations.toolchain.git.memory_repo import (
         branch_name,
         init,
         init_local_repo,
@@ -124,7 +124,7 @@ def _ensure_memory_repo(
     # meiva:note
     # Keep the outer probe's logging and error boundary separate from init's probe.
     # meiva:link meiva_builtins/features/memory/docs/memory-pool-scaffold.md
-    from meiva_meta_harness.toolchain.git.memory_repo import branch_name, is_initialized
+    from meiva_meta_harness.operations.toolchain.git.memory_repo import branch_name, is_initialized
 
     if is_initialized(root=target):
         _initialize_authoring(machine=machine, facts=facts, target=target)

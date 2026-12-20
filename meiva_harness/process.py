@@ -40,10 +40,11 @@ from base.api_contracts.harness.values import OpenQuestion
 from base.clock import Clock
 from base.host.env.agent_slices import AgentSlices
 from base.log import logger
+from meiva_harness.agent.runtime.stop import LocalStopAuthority
 from meiva_harness.lm.catalog import ModelCatalog
+from meiva_harness.lm.hosted_model import BoundModel, bind_harness_model
 from meiva_harness.lm.providers.registry import build_model_catalog
-from meiva_harness.message_events import MessageEvents
-from meiva_harness.model import BoundModel, bind_harness_model
+from meiva_harness.messages.events import MessageEvents
 from meiva_harness.record_wire import database_path, read_committed_turn
 from meiva_harness.runtime import (
     DeliveredInput,
@@ -52,7 +53,6 @@ from meiva_harness.runtime import (
     build_slices,
     harness_environment,
 )
-from meiva_harness.stop import LocalStopAuthority
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
 
 _SQLITE_TIMEOUT_S = 5.0

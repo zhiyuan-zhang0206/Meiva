@@ -12,7 +12,7 @@ import pytest
 from fastapi import Response
 from pydantic import BaseModel, ValidationError
 
-from base.api_contracts.agent_roster import RosterAgent
+from base.api_contracts.host.agent_roster import RosterAgent
 from base.native_process.ownership import OwnedProcess
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.bindings import OPERATIONS
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.callers import (

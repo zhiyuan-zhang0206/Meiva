@@ -15,8 +15,8 @@ from pydantic import (
     model_validator,
 )
 
+from base.api_contracts.conversation.quote import Quote
 from base.api_contracts.harness.values import MAX_UPLOAD_BYTES
-from base.api_contracts.quote import Quote
 from meiva_meta_harness.domain.upload_delivery.naming import (
     MAX_NAME_BYTES,
     SEND_DIRECTORY_PATTERN,

@@ -3,7 +3,6 @@
 "tests.path_scoped.sdk_tests" = [
     "test_agent_identity.py",
     "test_attachment_transport.py",
-    "test_files.py",
     "test_self_machine_spec.py",
 ]
 "base.paths.tests.homes" = ["."]

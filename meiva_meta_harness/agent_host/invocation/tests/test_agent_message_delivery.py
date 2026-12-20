@@ -12,7 +12,7 @@ import httpx
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from base.api_contracts.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.daemon.http_transport import start_daemon_http
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (

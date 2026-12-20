@@ -5,8 +5,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictStr, model_validator
 
-from base.api_contracts.ask import AnswerQuestions
-from base.api_contracts.inbox_delivery import StrictInboxDelivery
+from base.api_contracts.conversation.ask import AnswerQuestions
+from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery
 
 MAX_LABEL_LENGTH = 256
 

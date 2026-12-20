@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from base.api_contracts.ask_user_port import AskUser
+from base.api_contracts.conversation.ask_user_port import AskUser
 from base.log import logger
 
 from .permission_notice import permission_notice

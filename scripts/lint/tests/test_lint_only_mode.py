@@ -150,7 +150,7 @@ CASES = [
     ),
     Case(
         clock_lattice_cli,
-        "ops/x.py",
+        "meiva_meta_harness/ops_fixture.py",
         "_SOME_REAP_GRACE_S = 100.0\n",
         call=partial(
             clock_lattice_cli.main,
@@ -180,14 +180,14 @@ CASES = [
     ),
     Case(
         async_no_sync_blocking,
-        "ops/x.py",
+        "meiva_meta_harness/operations/ops/fixture.py",
         "import time\n\n\nasync def f():\n    time.sleep(1)\n",
         call=partial(async_no_sync_blocking.main, repo_blocking_helpers=frozenset()),
     ),
     Case(
         hermetic_transactions,
         "base/x.py",
-        "from base.db.transaction import write_transaction\nimport time\n\nwith write_transaction(pool):\n    time.sleep(1)\n",
+        "import time\n\nwith HOST_DB.write(path, darwin=False, timeout_s=1):\n    time.sleep(1)\n",
     ),
     Case(
         time_bomb,

@@ -1,6 +1,6 @@
 """Bind the browser inbox body to the agent's quote and attachment contracts."""
 
-from base.api_contracts.quote import HostChatQuote
+from base.api_contracts.conversation.quote import HostChatQuote
 from base.api_contracts.web.submissions import BrowserInboxBody
 
 from .host_attachments import AttachmentIds

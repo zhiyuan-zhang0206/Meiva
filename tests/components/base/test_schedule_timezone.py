@@ -9,7 +9,10 @@ import pytest
 from croniter import croniter
 
 from base.clock.recurring import next_fire
-from meiva_meta_harness.daemon.schedules.builtin_schedules import BuiltinSchedule, load_manifest
+from meiva_meta_harness.agent_host.daemon.schedules.builtin_schedules import (
+    BuiltinSchedule,
+    load_manifest,
+)
 
 _SCHEDULES = Path(__file__).resolve().parents[3] / "schedules"
 _BUILTINS = load_manifest(_SCHEDULES / "manifest.json")

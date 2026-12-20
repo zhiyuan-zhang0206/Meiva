@@ -8,9 +8,9 @@ from uuid import UUID
 
 from base.agents.messages.envelope import wrap_inbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.api_contracts.quote import HostChatQuote, host_chat_quote, quoted_context
+from base.api_contracts.conversation.quote import HostChatQuote, host_chat_quote, quoted_context
+from base.api_contracts.host.self_capability import InboxMessageEvent
 from base.api_contracts.runtime_event import MAX_SEQ
-from base.api_contracts.self_capability import InboxMessageEvent
 from base.host.boundary.untyped import object_sequence
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,

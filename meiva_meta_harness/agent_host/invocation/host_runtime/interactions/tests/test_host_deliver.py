@@ -15,9 +15,9 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_roster import AgentDirectoryQuery, RosterAgent
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.harness.values import AttachedRunStatus
-from base.api_contracts.inbox_delivery import InboxDelivery
+from base.api_contracts.host.agent_roster import AgentDirectoryQuery, RosterAgent
 from base.host.boundary.untyped import object_of
 from base.native_process.loaded_commit import LoadedCommit
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import (
@@ -63,6 +63,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.peer.peer_worker impo
     serve_peer_worker,
     start_peer_worker,
 )
+from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
     AGENT,
@@ -75,7 +76,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
-from meiva_meta_harness.external_mcp import EventHub
 from meiva_meta_harness.host.net.peer_exchange import PeerHTTPStatusError
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 

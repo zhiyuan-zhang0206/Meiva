@@ -27,7 +27,7 @@ from base.api_contracts.agent_contract import (
     HarnessAdapterKind,
     harness_adapter_facts,
 )
-from base.api_contracts.caller_identity import CallerIdentity
+from base.api_contracts.host.caller_identity import CallerIdentity
 from base.api_contracts.machine_identity import MachineFacts, MachineIdentityReader
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.system_zone import system_clock

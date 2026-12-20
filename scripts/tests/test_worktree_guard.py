@@ -1,4 +1,4 @@
-"""Tests for meiva_meta_harness/toolchain/git/worktree_guard.py — the `git worktree remove` guard."""
+"""Tests for meiva_meta_harness/operations/toolchain/git/worktree_guard.py — the `git worktree remove` guard."""
 
 from __future__ import annotations
 

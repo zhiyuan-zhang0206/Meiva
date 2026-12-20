@@ -16,16 +16,27 @@ from pydantic import (
 )
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_roster import (
+from base.api_contracts.conversation.ask import AskBatch
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery, StrictInboxDelivery
+from base.api_contracts.conversation.live_cursor import LiveCursor
+from base.api_contracts.conversation.live_timeline import LiveTimelinePage, PriorCursor
+from base.api_contracts.conversation.user_delivery import (
+    MAX_AGENT_STEPS,
+    AgentStepsSnapshot,
+    StepGoal,
+    StepItemIn,
+    reject_goal_when_clearing,
+    validate_steps_goal,
+)
+from base.api_contracts.harness.values import AgentRunStatus
+from base.api_contracts.host.agent_roster import (
     DEFAULT_DIRECTORY_LIMIT,
     AgentDirectoryPage,
     AgentDirectoryRow,
     DirectoryLimit,
     DirectorySearch,
 )
-from base.api_contracts.ask import AskBatch
-from base.api_contracts.harness.values import AgentRunStatus
-from base.api_contracts.host_capability_wire import (
+from base.api_contracts.host.host_capability_wire import (
     HOST_SDK_FRAME_LIMIT,
     HOST_SDK_READ_LIMIT,
     MAX_RESTART_LETTER_BYTES,
@@ -48,26 +59,15 @@ from base.api_contracts.host_capability_wire import (
     SearchMemory,
     SendFromSchedule,
 )
-from base.api_contracts.inbox_delivery import InboxDelivery, StrictInboxDelivery
-from base.api_contracts.live_cursor import LiveCursor
-from base.api_contracts.live_timeline import LiveTimelinePage, PriorCursor
-from base.api_contracts.peer_capability import (
+from base.api_contracts.host.peer_capability import (
     AgentMessageRow,
     AgentStatusRow,
     SpawnLabel,
     SpawnModel,
     SpawnPrompt,
 )
+from base.api_contracts.host.schedule_capability import Schedule, ScheduleOperation
 from base.api_contracts.runtime_event import LegacyAgentAlias
-from base.api_contracts.schedule_capability import Schedule, ScheduleOperation
-from base.api_contracts.user_delivery import (
-    MAX_AGENT_STEPS,
-    AgentStepsSnapshot,
-    StepGoal,
-    StepItemIn,
-    reject_goal_when_clearing,
-    validate_steps_goal,
-)
 from base.host.env.agent_env import host_sdk_socket_from
 
 

@@ -13,8 +13,6 @@
 application = ["meiva_meta_harness", "meiva_harness", "meiva", "meiva_builtins", "base"]
 # Version-controlled runnable templates: Python that ships as files, not as packages.
 templates = ["schedules"]
-# Illustrative sources that are tracked but not shipped and not governed like the application.
-examples = ["demos"]
 # The repository's own tooling.
 tooling = ["scripts"]
 tests = ["tests"]

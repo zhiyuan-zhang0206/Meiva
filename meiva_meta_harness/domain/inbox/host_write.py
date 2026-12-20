@@ -9,8 +9,8 @@ import uuid
 from dataclasses import dataclass
 from typing import Protocol
 
+from base.api_contracts.conversation.inbox_delivery import DEFAULT_INBOX_DELIVERY, InboxDelivery
 from base.api_contracts.identity import parse_agent_uuid
-from base.api_contracts.inbox_delivery import DEFAULT_INBOX_DELIVERY, InboxDelivery
 from meiva_meta_harness.cluster.authority.peer_contract.authority import AuthorityStatus
 
 __all__ = [

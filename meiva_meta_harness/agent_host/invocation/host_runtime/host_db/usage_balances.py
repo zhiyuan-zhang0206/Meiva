@@ -11,7 +11,11 @@ from typing import TypeGuard
 
 from pydantic import TypeAdapter, ValidationError
 
-from base.api_contracts.status import SubscriptionBalance, SubscriptionProvider, SubscriptionWindow
+from base.api_contracts.host.status import (
+    SubscriptionBalance,
+    SubscriptionProvider,
+    SubscriptionWindow,
+)
 from base.host.boundary.untyped import object_of, object_sequence
 
 _log = logging.getLogger(__name__)

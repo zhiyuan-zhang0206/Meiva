@@ -78,7 +78,7 @@ if TYPE_CHECKING:
     from langchain_core.runnables import RunnableConfig
 
     from base.api_contracts.harness.values import OpenQuestion
-    from base.api_contracts.host_capability_wire import BornAncestor
+    from base.api_contracts.host.host_capability_wire import BornAncestor
     from base.host.env.agent_slices import AgentSlices
     from base.packages.composer_commands import CommandCatalog
     from meiva.support.context.extensions import ExtensionRegistry

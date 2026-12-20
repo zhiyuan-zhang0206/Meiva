@@ -13,8 +13,8 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.live_timeline import LiveTimelinePage
 from base.api_contracts.harness.values import AttachedRunStatus
-from base.api_contracts.live_timeline import LiveTimelinePage
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,

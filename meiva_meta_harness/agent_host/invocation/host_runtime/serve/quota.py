@@ -18,7 +18,11 @@ from base.api_contracts.agent_contract import (
     HarnessAdapterKind,
     harness_adapter_facts,
 )
-from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, SubscriptionWindow
+from base.api_contracts.host.status import (
+    SubscriptionAccount,
+    SubscriptionBalance,
+    SubscriptionWindow,
+)
 from base.lm.system_note import wrap_system_note
 from base.log import logger
 from meiva.support.host_sdk import RestartSelf

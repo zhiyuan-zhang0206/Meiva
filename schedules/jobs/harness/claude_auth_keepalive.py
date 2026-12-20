@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Protocol
 
 from base import telemetry
-from meiva_meta_harness.daemon.schedules.inputs import ScheduleInputs
+from meiva_meta_harness.agent_host.daemon.schedules.inputs import ScheduleInputs
 
 from meiva_meta_harness.host.env.harness.convergence import CommandResult
 from base.host.env.harness_binaries import locate_harness_binary

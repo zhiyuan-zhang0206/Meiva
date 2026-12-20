@@ -18,8 +18,8 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from base.api_contracts.agent_roster import AgentRosterEnvelope, read_roster_rows
-from base.api_contracts.live_timeline import LiveTimelinePage
+from base.api_contracts.conversation.live_timeline import LiveTimelinePage
+from base.api_contracts.host.agent_roster import AgentRosterEnvelope, read_roster_rows
 from base.api_contracts.web.submissions import LabelSubmission
 from base.host.boundary.options import options
 from base.host.net.auth import bearer_header

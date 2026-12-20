@@ -11,9 +11,9 @@ from base.agents.prompt.compose import inbox_text, note
 from base.agents.to_user.steps.model import EMPTY_STEPS, AgentSteps
 from base.agents.to_user.steps.render import STEPS_COMPACT_REMINDER, steps_context_text
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.quote import host_chat_quote, quoted_context
 from base.api_contracts.harness.jsonl import OpeningNote
 from base.api_contracts.harness.values import AttachmentInfo, NoteTag
-from base.api_contracts.quote import host_chat_quote, quoted_context
 from base.clock import Clock
 from base.host.boundary.image_probe import verified_image_dimensions
 from meiva_meta_harness.agent_host.invocation.host_local import (

@@ -10,7 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from meiva_meta_harness.external_mcp.protocol import McpToolContext
+from meiva_meta_harness.browser_http.external_mcp.protocol import McpToolContext
 
 from .callers import ExternalCaller
 

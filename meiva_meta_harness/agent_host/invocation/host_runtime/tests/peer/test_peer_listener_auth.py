@@ -14,8 +14,8 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.inbox_delivery import InboxDelivery
-from base.api_contracts.status import HostUsageRequest
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.host.status import HostUsageRequest
 from base.daemon.health import RouteHandler
 from base.native_process.loaded_commit import LoadedCommit
 from meiva_meta_harness.agent_host.invocation.agent_message_http import AgentMessagePeerExchange

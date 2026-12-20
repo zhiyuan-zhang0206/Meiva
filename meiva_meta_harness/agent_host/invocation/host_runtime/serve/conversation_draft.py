@@ -4,7 +4,7 @@ import json
 from datetime import datetime
 from typing import get_args
 
-from base.api_contracts.live_chat import (
+from base.api_contracts.conversation.live_chat import (
     MAX_LIVE_DRAFT_ROWS,
     MAX_LIVE_TEXT_BYTES,
     ConversationDraft,

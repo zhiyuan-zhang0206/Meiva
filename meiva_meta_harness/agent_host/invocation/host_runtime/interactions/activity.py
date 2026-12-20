@@ -9,7 +9,7 @@ from sqlite3 import Error as SQLiteError
 from typing import TypedDict
 from uuid import UUID
 
-from base.api_contracts.status import (
+from base.api_contracts.host.status import (
     HostAttentionSummary,
     HostTurnActivity,
     HostUsageRequest,

@@ -1,23 +1,4 @@
-# meiva:note
-# Lint: hermetic database transactions (no external network, LLM, subprocess, or sleep in tx).
-#
-# A database transaction pins a connection from the pool and holds row/table locks
-# until commit or rollback. Executing external I/O (network requests, LLM calls,
-# subprocesses, or sleep) while holding a transaction open causes cascading
-# connection pool exhaustion and cluster-wide latency spikes (DDIA §7 & §8).
-#
-# This lint makes any external I/O directly inside a database transaction block
-# (`with write_transaction(...)`, `async with async_write_transaction(...)`,
-# `with conn.transaction(...)`, etc.) a commit-time failure.
-#
-# Remedy (Read-Execute-Write posture):
-#   1. Query phase: Open transaction, read required data, and close/commit immediately.
-#   2. External I/O phase: Perform HTTP, LLM, or subprocess calls outside the transaction.
-#   3. Commit phase: Open a fresh transaction, verify version/preconditions, and persist results.
-#
-# Exemption:
-#   An intentional, tightly bounded in-process mock or fixture opts out via an inline
-#   comment: `# hermetic-tx-ok: <reason>` or `# tx-external-io-ok: <reason>`.
+"""Forbid direct external I/O while the SQLite owners hold the writer lock."""
 
 from __future__ import annotations
 
@@ -50,7 +31,28 @@ _TEST_PATTERNS = (
     re.compile(r"_test\.py$"),
 )
 
-_TX_FUNCTION_NAMES = frozenset({"write_transaction", "async_write_transaction", "transaction"})
+# SQLite schema writes require both keyword arguments. Registry/checkpoint wrappers
+# also expose write(), so match their receivers and the concrete self callers.
+_WRITE_WRAPPERS = {
+    "self._state.registry.write",
+    "self._access.write",
+    "self._number_write",
+    "_write_transaction",
+    "base.db.sqlite.schema._write_transaction",
+}
+_SELF_WRITES = {
+    "HostRegistry": {"self.write"},
+    "HarnessRuntime": {"self._write"},
+    "RuntimeStore": {"self._write"},
+    "HostLocalWrites": {"self._local_agent_transaction", "self._transaction"},
+    "HostScheduleEngine": {"self._transaction"},
+}
+_WRITE_SWITCHES = {
+    "local_turn_transaction",
+    "host_transaction",
+    "agent_transaction",
+    "_host_transaction",
+}
 
 _NETWORK_MODULE_PREFIXES = (
     "httpx.",
@@ -214,45 +216,49 @@ class _ImportCollector(ast.NodeVisitor):
             self.aliases[name] = target
 
 
+def _is_false(expr: ast.expr | None) -> bool:
+    return isinstance(expr, ast.Constant) and expr.value is False
+
+
 class _HermeticTxVisitor(ast.NodeVisitor):
     def __init__(self, aliases: dict[str, str], lines: Sequence[str]) -> None:
         self.aliases = aliases
         self.lines = lines
         self.errors: list[tuple[int, str]] = []
         self._tx_depth = 0
+        self._owner = ""
 
     def _is_tx_expr(self, expr: ast.expr) -> bool:
-        if isinstance(expr, ast.Call):
-            func = expr.func
-            if isinstance(func, ast.Name):
-                return func.id in _TX_FUNCTION_NAMES
-            if isinstance(func, ast.Attribute):
-                return func.attr in _TX_FUNCTION_NAMES
-        elif isinstance(expr, ast.Attribute):
-            return expr.attr in ("write_transaction", "async_write_transaction")
-        elif isinstance(expr, ast.Name):
-            return expr.id in ("write_transaction", "async_write_transaction")
-        return False
+        if not isinstance(expr, ast.Call):
+            return False
+        name = self._resolve_dotted(expr.func)
+        method = name.rsplit(".", 1)[-1]
+        if name in _WRITE_WRAPPERS or name in _SELF_WRITES.get(self._owner, ()):
+            return True
+        options = {item.arg: item.value for item in expr.keywords}
+        if method == "write":
+            return {"darwin", "timeout_s"} <= options.keys()
+        if method in _WRITE_SWITCHES:
+            return "write" in options and not _is_false(options["write"])
+        return name == "self._source_transaction" and not _is_false(options.get("write"))
 
-    def visit_With(self, node: ast.With) -> None:
-        is_tx = any(self._is_tx_expr(item.context_expr) for item in node.items)
-        if is_tx:
-            self._tx_depth += 1
-            for stmt in node.body:
-                self.visit(stmt)
-            self._tx_depth -= 1
-        else:
-            self.generic_visit(node)
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        previous = self._owner
+        self._owner = node.name
+        self.generic_visit(node)
+        self._owner = previous
+
+    def visit_With(self, node: ast.With | ast.AsyncWith) -> None:
+        previous = self._tx_depth
+        for item in node.items:
+            self.visit(item.context_expr)
+            self._tx_depth += int(self._is_tx_expr(item.context_expr))
+        for stmt in node.body:
+            self.visit(stmt)
+        self._tx_depth = previous
 
     def visit_AsyncWith(self, node: ast.AsyncWith) -> None:
-        is_tx = any(self._is_tx_expr(item.context_expr) for item in node.items)
-        if is_tx:
-            self._tx_depth += 1
-            for stmt in node.body:
-                self.visit(stmt)
-            self._tx_depth -= 1
-        else:
-            self.generic_visit(node)
+        self.visit_With(node)
 
     def visit_Call(self, node: ast.Call) -> None:
         if self._tx_depth > 0:
@@ -356,12 +362,8 @@ def _print_ddia_diagnostic(total_violations: int, files_with_violations: int) ->
     print(
         f"\n{total_violations} non-hermetic transaction violation(s) across "
         f"{files_with_violations} file(s).\n\n"
-        "DDIA Violation (Cascading Connection Pool Exhaustion):\n"
-        "Holding an open database transaction while executing external I/O\n"
-        "(network HTTP, LLM inference, subprocesses, sleep) pins a connection\n"
-        "and locks idle in transaction (DDIA §7 & §8).\n"
-        "Under concurrency or latency spikes, connections remain locked, exhausting\n"
-        "the connection pool and triggering cascading timeouts cluster-wide.\n\n"
+        "SQLite holds the writer lock until the transaction ends.\n"
+        "Move external I/O (HTTP, LLM inference, subprocesses, sleep) outside it.\n\n"
         "Remedy (Read-Execute-Write posture):\n"
         "  1. Query phase: Open transaction, fetch data, and close transaction immediately.\n"
         "  2. External I/O phase: Run HTTP, LLM, or subprocess outside any transaction.\n"

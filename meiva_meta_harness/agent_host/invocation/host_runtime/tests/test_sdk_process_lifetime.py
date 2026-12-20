@@ -16,11 +16,15 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.ask import parse_ask_items
+from base.api_contracts.conversation.ask import parse_ask_items
+from base.api_contracts.conversation.live_timeline import LiveTimelinePage
+from base.api_contracts.conversation.user_delivery import parse_set_steps
 from base.api_contracts.harness.values import AttachedRunStatus
-from base.api_contracts.live_timeline import LiveTimelinePage
-from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, SubscriptionWindow
-from base.api_contracts.user_delivery import parse_set_steps
+from base.api_contracts.host.status import (
+    SubscriptionAccount,
+    SubscriptionBalance,
+    SubscriptionWindow,
+)
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.system_note import unwrap_system_note

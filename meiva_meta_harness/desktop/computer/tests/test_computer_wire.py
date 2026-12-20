@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from base.api_contracts.status import (
+from base.api_contracts.host.status import (
     ComputerDaemonStatus,
     ComputerTargetRow,
     RemoteBridgeHealth,

@@ -13,7 +13,7 @@ from typing import NamedTuple
 import pytest
 
 import meiva
-from base.api_contracts.host_capability_wire import MemoryHit, MemorySearchRead, SearchMemory
+from base.api_contracts.host.host_capability_wire import MemoryHit, MemorySearchRead, SearchMemory
 from base.paths import meiva_home
 from meiva.sdk_surface import install, process_context
 from meiva.sdk_surface.installation import NO_SURFACE

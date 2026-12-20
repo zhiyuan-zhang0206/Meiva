@@ -29,7 +29,7 @@ from meizel.api import (  # noqa: E402
 )
 
 from base.host.boundary.options import options  # noqa: E402
-from meiva_meta_harness.toolchain.git.repo_change import is_doc_path  # noqa: E402
+from meiva_meta_harness.operations.toolchain.git.repo_change import is_doc_path  # noqa: E402
 from scripts.ci.shard_counts import (  # noqa: E402
     estimate_seconds,
     load_durations,
@@ -97,7 +97,6 @@ _TREE_SCAN_ONLY_PREFIXES = (
     ".github/",
     ".agents/",
     ".meiva/",
-    "demos/",
     "tests/e2e/",  # CI runs the whole e2e package for every diff that is not docs-only
     "typings/",
 )

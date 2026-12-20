@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from base.api_contracts.user_delivery import UserDeliveryMode
+from base.api_contracts.conversation.user_delivery import UserDeliveryMode
 
 # meiva:note
 # Explicit user-reply header for background/non-human wakes. `USER_REPLY_PREFIX` is the canonical

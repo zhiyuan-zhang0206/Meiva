@@ -15,9 +15,9 @@ import httpx
 import pytest
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.ask import AnswerQuestions, AskBatch, AskQuestion
+from base.api_contracts.conversation.ask import AnswerQuestions, AskBatch, AskQuestion
+from base.api_contracts.conversation.live_chat import AdvanceChatSeen
 from base.api_contracts.harness.values import QuestionType, TextQuestion
-from base.api_contracts.live_chat import AdvanceChatSeen
 from base.daemon.health import start_health_server, stop_health_server
 from base.native_process.loaded_commit import LoadedCommit
 from meiva_meta_harness.agent_host.invocation.agent_message_http import AgentMessagePeerExchange

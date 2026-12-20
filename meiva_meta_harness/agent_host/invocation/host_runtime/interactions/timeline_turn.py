@@ -12,15 +12,15 @@ from uuid import UUID
 
 from pydantic import BaseModel, ValidationError
 
+from base.api_contracts.conversation.live_cursor import TimelineCursor
+from base.api_contracts.conversation.live_timeline import LiveCliTurn, LiveTimelineEntry
+from base.api_contracts.conversation.quote import host_chat_quote
 from base.api_contracts.harness.values import TimelineItem
 from base.api_contracts.idempotency import (
     BROWSER_SEND_PREFIX,
     USER_SEND_OPERATION_PREFIX,
     browser_send_id,
 )
-from base.api_contracts.live_cursor import TimelineCursor
-from base.api_contracts.live_timeline import LiveCliTurn, LiveTimelineEntry
-from base.api_contracts.quote import host_chat_quote
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import (

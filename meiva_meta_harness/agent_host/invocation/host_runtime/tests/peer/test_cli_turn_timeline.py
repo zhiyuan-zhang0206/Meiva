@@ -10,9 +10,13 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.live_cursor import AttachedCursor, TimelineCursor
+from base.api_contracts.conversation.live_timeline import (
+    LiveCliTurn,
+    LiveTimelineEntry,
+    LiveTimelinePage,
+)
 from base.api_contracts.harness.values import TimelineItem
-from base.api_contracts.live_cursor import AttachedCursor, TimelineCursor
-from base.api_contracts.live_timeline import LiveCliTurn, LiveTimelineEntry, LiveTimelinePage
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader

@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from meiva_meta_harness.cluster.machine import MachineIdentityReader
-from meiva_meta_harness.daemon.schedules.inputs import ScheduleInputs
+from meiva_meta_harness.agent_host.daemon.schedules.inputs import ScheduleInputs
 from meiva_meta_harness.host.env.harness.convergence import CommandResult
 from base.native_process.loaded_commit import LoadedCommit
 from base.telemetry.tests.capture.event_capture import EmittedEvents

@@ -169,7 +169,7 @@ def test_bare_cli_composes_real_workflow_threshold_and_canonical_floors(
     report = tmp_path / "coverage.json"
     classes = {
         **_core_classes(covered=8),
-        "meiva_meta_harness/ops/status.py": (ops_covered, 10),
+        "meiva_meta_harness/operations/ops/status.py": (ops_covered, 10),
         "meiva_meta_harness/agent_host/daemon.py": (10, 10),
         "meiva_builtins": (10, 10),
     }
@@ -187,6 +187,6 @@ def test_bare_cli_composes_real_workflow_threshold_and_canonical_floors(
     )
     assert result.returncode == expected, result.stderr
     assert "threshold 80.0%" in result.stdout
-    assert ("meiva_meta_harness/ops coverage 0.0% below floor 90.0%" in result.stdout) is bool(
-        expected
-    )
+    assert (
+        "meiva_meta_harness/operations/ops coverage 0.0% below floor 90.0%" in result.stdout
+    ) is bool(expected)

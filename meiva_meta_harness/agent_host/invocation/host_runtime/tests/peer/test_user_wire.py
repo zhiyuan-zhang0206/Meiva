@@ -16,10 +16,10 @@ import pytest
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_roster import RosterAgent
-from base.api_contracts.ask import AskBatch, AskQuestion
+from base.api_contracts.conversation.ask import AskBatch, AskQuestion
+from base.api_contracts.conversation.user_delivery import AgentStepsSnapshot, StepItemIn
 from base.api_contracts.harness.values import QuestionType, TextQuestion
-from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
+from base.api_contracts.host.agent_roster import RosterAgent
 from base.daemon.health import RouteHandler
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive

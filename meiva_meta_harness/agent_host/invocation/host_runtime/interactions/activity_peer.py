@@ -8,7 +8,7 @@ from typing import Annotated, Self
 
 from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
-from base.api_contracts.status import HostUsageWindow
+from base.api_contracts.host.status import HostUsageWindow
 from base.db.sqlite.write import WriteConnectionRejectedError
 from meiva_meta_harness.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.domain.inbox.attention.host_store import FocusSpan, UserSendRow

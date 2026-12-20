@@ -405,7 +405,7 @@ def test_host_one_shot_launchers_use_the_lifecycle_owner() -> None:
         "meiva_meta_harness/domain/birth/harness_model_probe.py",
         "base/host/runtime_interpreter.py",
         "base/host/tool_pins.py",
-        "meiva_meta_harness/toolchain/git/memory_repo.py",
+        "meiva_meta_harness/operations/toolchain/git/memory_repo.py",
         "meiva_meta_harness/agent_host/invocation/host_runtime/peer/subscription_balances.py",
         "meiva_meta_harness/host_deploy/fs_ops.py",
         "meiva_meta_harness/deploy_tools/cli.py",

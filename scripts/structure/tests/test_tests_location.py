@@ -33,12 +33,12 @@ _SOURCES = {
     "base/__init__.py": "",
     "base/net/__init__.py": "",
     "base/net/retry.py": "def backoff():\n    return 1\n",
-    "meiva_harness/agent/__init__.py": "",
-    "agent/own/__init__.py": "",
-    "agent/own/hosted.py": "def admit():\n    return 1\n",
-    "meiva_meta_harness/ops/__init__.py": "",
-    "ops/wake/__init__.py": "",
-    "ops/wake/spawn.py": "def spawn():\n    return 1\n",
+    "meiva_harness/__init__.py": "",
+    "meiva_harness/own/__init__.py": "",
+    "meiva_harness/own/hosted.py": "def admit():\n    return 1\n",
+    "meiva_meta_harness/__init__.py": "",
+    "meiva_meta_harness/wake/__init__.py": "",
+    "meiva_meta_harness/wake/spawn.py": "def spawn():\n    return 1\n",
     "tests/components/base/test_x.py": "def test_x():\n    pass\n",
 }
 
@@ -395,19 +395,19 @@ def _suggest_repo(root: pathlib.Path, text: str) -> str:
 
 
 def test_suggest_names_the_lowest_package_that_may_hold_the_test(repo: pathlib.Path) -> None:
-    text = "from agent.own import hosted\nfrom base.net import retry\n\ndef test_a():\n    hosted.admit()\n    retry.backoff()\n"
+    text = "from meiva_harness.own import hosted\nfrom base.net import retry\n\ndef test_a():\n    hosted.admit()\n    retry.backoff()\n"
     message = _suggest_repo(repo, text)
     assert "complete subject LCA is root" in message
-    assert "agent.own.hosted, base.net.retry" in message
+    assert "base.net.retry, meiva_harness.own.hosted" in message
 
 
 def test_suggest_says_why_no_package_can_hold_a_test_across_peer_units(
     repo: pathlib.Path,
 ) -> None:
-    text = "from agent.own import hosted\nfrom ops.wake import spawn\n\ndef test_a():\n    hosted.admit()\n    spawn.spawn()\n"
+    text = "from meiva_harness.own import hosted\nfrom meiva_meta_harness.wake import spawn\n\ndef test_a():\n    hosted.admit()\n    spawn.spawn()\n"
     message = _suggest_repo(repo, text)
     assert "complete subject LCA is root" in message
-    assert "agent.own.hosted, ops.wake.spawn" in message
+    assert "meiva_harness.own.hosted, meiva_meta_harness.wake.spawn" in message
 
 
 # meiva:note
@@ -424,7 +424,7 @@ def test_suggest_a_test_with_no_first_party_reference(repo: pathlib.Path) -> Non
 def test_suggest_refuses_incomplete_evidence_with_the_reason(repo: pathlib.Path) -> None:
     message = _suggest_repo(
         repo,
-        "from agent.own import hosted\nfrom base.net import retry\n"
+        "from meiva_harness.own import hosted\nfrom base.net import retry\n"
         "import importlib\nimportlib.import_module(unknown)\n",
     )
     assert "incomplete subject evidence" in message
@@ -453,8 +453,8 @@ def test_no_frozen_section_exists_any_more() -> None:
 @pytest.mark.parametrize(
     "source",
     [
-        "from agent.own import hosted\nfrom base.net import retry\nhosted.admit()\nretry.backoff()\n",
-        "import agent.own.hosted as subject\nimport base.net.retry as dependency\nsubject.admit()\ndependency.backoff()\n",
+        "from meiva_harness.own import hosted\nfrom base.net import retry\nhosted.admit()\nretry.backoff()\n",
+        "import meiva_harness.own.hosted as subject\nimport base.net.retry as dependency\nsubject.admit()\ndependency.backoff()\n",
     ],
 )
 def test_complete_cross_package_subjects_prove_root_without_registration(
@@ -476,7 +476,7 @@ def test_retired_registration_rechecks_changed_inputs_instead_of_retaining_path_
     repo: pathlib.Path, capsys: pytest.CaptureFixture[str], new_input: str
 ) -> None:
     rel = "tests/components/agent/test_contract.py"
-    source = "from agent.own import hosted\nfrom base.net import retry\nhosted.admit()\nretry.backoff()\n"
+    source = "from meiva_harness.own import hosted\nfrom base.net import retry\nhosted.admit()\nretry.backoff()\n"
     _track(repo, rel, source)
     assert _run(repo, capsys) == (0, "", "")
     _write(repo, rel, source + new_input)
@@ -490,20 +490,20 @@ def test_retired_registration_rechecks_changed_inputs_instead_of_retaining_path_
     [
         ("from base.net import retry\nretry.backoff()\n", "base/net"),
         (
-            "from base.net import retry\nimport agent.own.hosted as mock_target\nfrom unittest.mock import patch\nretry.backoff()\nwith patch.object(mock_target, 'admit'): pass\n",
+            "from base.net import retry\nimport meiva_harness.own.hosted as mock_target\nfrom unittest.mock import patch\nretry.backoff()\nwith patch.object(mock_target, 'admit'): pass\n",
             "base/net",
         ),
         (
-            "from unittest.mock import patch\nwith patch('agent.own.hosted.admit'), patch('base.net.retry.backoff'): pass\n",
+            "from unittest.mock import patch\nwith patch('meiva_harness.own.hosted.admit'), patch('base.net.retry.backoff'): pass\n",
             "no subject",
         ),
-        ("text = 'agent.own.hosted'\nother = 'base.net.retry'\n", "no subject"),
+        ("text = 'meiva_harness.own.hosted'\nother = 'base.net.retry'\n", "no subject"),
         (
-            "from agent.own import hosted\nfrom base.net import retry\nimport importlib\nimportlib.import_module(unknown)\n",
+            "from meiva_harness.own import hosted\nfrom base.net import retry\nimport importlib\nimportlib.import_module(unknown)\n",
             "incomplete",
         ),
         (
-            "from agent.own import hosted\nfrom base.net import retry\nfrom pathlib import Path\nPath(unknown).read_text()\n",
+            "from meiva_harness.own import hosted\nfrom base.net import retry\nfrom pathlib import Path\nPath(unknown).read_text()\n",
             "incomplete",
         ),
     ],

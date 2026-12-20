@@ -11,7 +11,7 @@ from shlex import quote
 import httpx
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.status import (
+from base.api_contracts.host.status import (
     LiveSubscriptionBalances,
     SubscriptionAccount,
     SubscriptionBalance,

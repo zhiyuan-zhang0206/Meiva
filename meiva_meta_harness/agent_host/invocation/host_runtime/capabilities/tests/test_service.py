@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from base.api_contracts.host_capability_wire import BornAncestor
+from base.api_contracts.host.host_capability_wire import BornAncestor
 from base.native_process.ownership import OwnedProcess
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.decisions import (
     ScheduleSpec,

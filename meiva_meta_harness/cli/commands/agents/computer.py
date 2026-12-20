@@ -17,7 +17,7 @@ from pathlib import Path
 
 from pydantic import JsonValue, ValidationError
 
-from base.api_contracts.status import (
+from base.api_contracts.host.status import (
     ComputerDaemonStatus,
     ComputerTargetRow,
     RemoteBridgeHealth,

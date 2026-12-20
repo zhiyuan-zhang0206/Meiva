@@ -15,11 +15,11 @@ from typing import assert_never
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_roster import RosterAgent
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.harness.values import AgentRunStatus, AttachedRunStatus
-from base.api_contracts.inbox_delivery import InboxDelivery
+from base.api_contracts.host.agent_roster import RosterAgent
+from base.api_contracts.host.status import LiveHostState
 from base.api_contracts.runtime_event import MAX_SEQ
-from base.api_contracts.status import LiveHostState
 from base.clock import SYSTEM_TIMERS
 from base.host.env.processes import ProcessHomes
 from meiva.support.host_sdk import (

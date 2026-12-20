@@ -9,7 +9,7 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.agent_roster import AgentDirectoryRow
+from base.api_contracts.host.agent_roster import AgentDirectoryRow
 from meiva.sdk_surface import process_context
 from meiva.support.context import MeivaContext
 from meiva.support.context.identity import AgentIdentity

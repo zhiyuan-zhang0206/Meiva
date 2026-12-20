@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
 
-from base.api_contracts.live_chat import LiveAgentParent, LiveSubagent
+from base.api_contracts.conversation.live_chat import LiveAgentParent, LiveSubagent
 
 from .user_wire import (
     LiveUserAgent,

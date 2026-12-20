@@ -9,8 +9,12 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from base.api_contracts.conversation.inbox_delivery import (
+    InboxDelivery,
+    StrictInboxDelivery,
+    delivery_argument,
+)
 from base.api_contracts.identity import parse_agent_uuid
-from base.api_contracts.inbox_delivery import InboxDelivery, StrictInboxDelivery, delivery_argument
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,

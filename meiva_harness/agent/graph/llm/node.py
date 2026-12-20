@@ -21,10 +21,10 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command
 
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
+from base.api_contracts.conversation.user_delivery import UserDeliveryMode
 from base.api_contracts.ended_with import BUDGET
 from base.api_contracts.harness.values import NoteTag
 from base.api_contracts.runtime_event import format_utc_ms
-from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock.ids import new_uuid
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of

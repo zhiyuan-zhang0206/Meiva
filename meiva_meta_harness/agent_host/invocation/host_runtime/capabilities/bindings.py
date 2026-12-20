@@ -10,8 +10,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
-from base.api_contracts.agent_roster import AgentDirectoryPage, AgentDirectoryQuery
-from base.api_contracts.host_capability_wire import (
+from base.api_contracts.host.agent_roster import AgentDirectoryPage, AgentDirectoryQuery
+from base.api_contracts.host.host_capability_wire import (
     BornChainRead,
     CreateSchedule,
     ManageSchedule,
@@ -23,13 +23,7 @@ from base.api_contracts.host_capability_wire import (
     SearchMemory,
     SendFromSchedule,
 )
-from base.api_contracts.memory_search import (
-    MemoryReadQuery,
-    MemoryReadResult,
-    MemorySearchQuery,
-    MemorySearchResult,
-)
-from base.api_contracts.peer_capability import (
+from base.api_contracts.host.peer_capability import (
     AgentMessageRow,
     AgentStatusRow,
     GetLastMessageQuery,
@@ -42,10 +36,10 @@ from base.api_contracts.peer_capability import (
     SpawnAgentQuery,
     SpawnAgentResult,
 )
-from base.api_contracts.peer_capability import (
+from base.api_contracts.host.peer_capability import (
     ListMachinesQuery as HostInventoryQuery,
 )
-from base.api_contracts.schedule_capability import (
+from base.api_contracts.host.schedule_capability import (
     CapabilityScheduleActionRow,
     CapabilityScheduleRow,
     CreateScheduleQuery,
@@ -54,7 +48,7 @@ from base.api_contracts.schedule_capability import (
     ManageScheduleQuery,
     ScheduleListResult,
 )
-from base.api_contracts.self_capability import (
+from base.api_contracts.host.self_capability import (
     AckInboxQuery,
     AskQuery,
     AskQuestionsResult,
@@ -73,6 +67,12 @@ from base.api_contracts.self_capability import (
     SetLabelResult,
     SetStepsQuery,
     StepsResult,
+)
+from base.api_contracts.memory_search import (
+    MemoryReadQuery,
+    MemoryReadResult,
+    MemorySearchQuery,
+    MemorySearchResult,
 )
 from meiva.support.host_sdk import (
     AgentDirectoryRead,
@@ -113,7 +113,7 @@ from meiva.support.host_sdk import (
     SpawnAgent,
     StepsUpdatedResult,
 )
-from meiva_meta_harness.external_mcp.protocol import McpTool, McpToolContext
+from meiva_meta_harness.browser_http.external_mcp.protocol import McpTool, McpToolContext
 
 from .callers import AgentCaller, DetachedShellCaller, ScheduleProcessCaller
 from .handlers import (

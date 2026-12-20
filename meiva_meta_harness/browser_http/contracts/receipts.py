@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field
 
-from base.api_contracts.live_chat import ChatViewState, LiveTurnID
+from base.api_contracts.conversation.live_chat import ChatViewState, LiveTurnID
 from base.api_contracts.runtime_event import MAX_SEQ
 
 type InboxId = Annotated[int, Field(gt=0, le=MAX_SEQ)]
