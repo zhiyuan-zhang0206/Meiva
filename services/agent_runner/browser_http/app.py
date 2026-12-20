@@ -56,7 +56,7 @@ from base.api_contracts.web.user_capability import HostLocalAction, UserAction
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 
 from .chat_view import node_chat_view_router
-from .live_chat import stream_live_chat
+from .live_chat import OpenConversationStream, stream_live_chat
 from .notifications import node_notifications_router
 from .schedules import node_schedules_router
 from .session import NodeSessions
@@ -123,7 +123,10 @@ def _register_question_and_display_routes(router: APIRouter, invoke: _InvokeFn) 
 
 
 def _agent_routes(
-    sessions: NodeSessions, call_host: CallHost, updating: asyncio.Event
+    sessions: NodeSessions,
+    call_host: CallHost,
+    updating: asyncio.Event,
+    open_conversation: OpenConversationStream | None,
 ) -> APIRouter:
     router = APIRouter(dependencies=[Depends(sessions.authenticate)])
 
@@ -171,7 +174,9 @@ def _agent_routes(
 
     @router.get(AGENT_STREAM)
     async def live_stream(request: Request, agent: AgentRef) -> Response:
-        return await stream_live_chat(request, call_host, agent, sessions.authorized, updating)
+        return await stream_live_chat(
+            request, open_conversation, agent, sessions.authorized, updating
+        )
 
     @router.get(AGENT_WORKSPACE_DOCUMENT)
     async def workspace_document(
@@ -349,6 +354,7 @@ def create_browser_app(
     commit_sha: str | None = None,
     web_upstream_port: int | None = None,
     updating: asyncio.Event | None = None,
+    open_conversation: OpenConversationStream | None = None,
 ) -> ASGIApp:
     app = build_browser_fastapi_app(
         call_host,
@@ -363,6 +369,7 @@ def create_browser_app(
         commit_sha=commit_sha,
         web_upstream_port=web_upstream_port,
         updating=updating,
+        open_conversation=open_conversation,
     )
     return with_release_header(app, f"rel-{commit_sha}" if commit_sha is not None else "unknown")
 
@@ -381,6 +388,7 @@ def build_browser_fastapi_app(
     commit_sha: str | None = None,
     web_upstream_port: int | None = None,
     updating: asyncio.Event | None = None,
+    open_conversation: OpenConversationStream | None = None,
 ) -> FastAPI:
     sessions = NodeSessions(
         gateway_token_digest,
@@ -393,7 +401,12 @@ def build_browser_fastapi_app(
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.include_router(sessions.router())
     app.include_router(
-        _agent_routes(sessions, call_host, updating if updating is not None else asyncio.Event())
+        _agent_routes(
+            sessions,
+            call_host,
+            updating if updating is not None else asyncio.Event(),
+            open_conversation,
+        )
     )
     app.include_router(node_chat_view_router(sessions, call_host))
     app.include_router(node_notifications_router(sessions.authenticate, call_host))

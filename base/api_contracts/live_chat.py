@@ -6,15 +6,12 @@ from typing import Annotated, Literal, Self
 from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from .agent_contract import Harness
-from .runtime_event import MAX_SEQ, ConfirmedSeq, Seq
+from .runtime_event import ConfirmedSeq, Seq
 
-type LiveCursor = Annotated[str, Field(pattern=r"^[0-9a-f]{32}:(0|[1-9][0-9]{0,18})$")]
 type LiveTurnID = Annotated[str, Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")]
 type LiveNodeID = Annotated[str, Field(min_length=1, max_length=128)]
 type _DisplayText = Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
 type _RosterHarness = Annotated[str, Field(min_length=1, max_length=64)]
-MAX_DRAFT_CHARS = 2_048
-MAX_WATCH_EVENTS = 16
 AttachedRunStatus = Literal["running", "idle", "unavailable"]
 AgentRunStatus = Literal["running", "idling", "unavailable"]
 
@@ -152,35 +149,45 @@ class WorkerObservation(_Wire):
     worker: LiveSubagent
 
 
-class LiveWatch(_Wire):
-    cursor: LiveCursor | None
+MAX_LIVE_FRAME_BYTES = 128 << 10
+MAX_LIVE_TEXT_BYTES = 64 << 10
+MAX_LIVE_DRAFT_ROWS = 32
+
+DraftWorkKind = Literal["agent_reasoning", "agent_code", "code_output", "agent_chat"]
+type DraftItemID = Annotated[str, Field(min_length=1, max_length=256)]
+type DraftText = Annotated[str, Field(max_length=MAX_LIVE_TEXT_BYTES)]
 
 
-class RuntimeDraft(_Wire):
-    kind: Literal["runtime_draft"] = "runtime_draft"
-    inbox_id: ConfirmedSeq
-    block: Annotated[int, Field(ge=0, le=63)]
-    index: Annotated[int, Field(ge=0, le=MAX_SEQ)]
-    text: Annotated[str, Field(min_length=1, max_length=MAX_DRAFT_CHARS)]
+class DraftBlock(_Wire):
+    id: DraftItemID
+    text: DraftText
 
 
-class TimelineHead(_Wire):
-    kind: Literal["timeline_head"] = "timeline_head"
+class DraftWork(_Wire):
+    id: DraftItemID
+    kind: DraftWorkKind
+    text: DraftText
+    started_at: AwareDatetime | None
+    ended_at: AwareDatetime | None
 
 
-class StepsUpdated(_Wire):
-    kind: Literal["steps_updated"] = "steps_updated"
+class ConversationDraft(_Wire):
+    turn: LiveTurnID
+    blocks: Annotated[tuple[DraftBlock, ...], Field(max_length=MAX_LIVE_DRAFT_ROWS)]
+    work: Annotated[tuple[DraftWork, ...], Field(max_length=MAX_LIVE_DRAFT_ROWS)]
 
 
-type LiveChatEvent = Annotated[
-    RuntimeDraft | TimelineHead | StepsUpdated, Field(discriminator="kind")
-]
+class DraftFrame(_Wire):
+    kind: Literal["draft"]
+    draft: ConversationDraft | None
 
 
-class LiveWatchPage(_Wire):
-    cursor: LiveCursor
-    reset: bool = False
-    events: Annotated[tuple[LiveChatEvent, ...], Field(max_length=MAX_WATCH_EVENTS)] = ()
+class SnapshotInvalidated(_Wire):
+    kind: Literal["snapshot_invalidated"]
+    version: Annotated[int, Field(ge=0, le=(1 << 53) - 1)]
+
+
+type LiveChatEvent = Annotated[DraftFrame | SnapshotInvalidated, Field(discriminator="kind")]
 
 
 class ChatViewState(BaseModel):
@@ -289,3 +296,9 @@ class AgentRosterPage[Row](_Wire):
 
 class AgentRoster(AgentRosterPage[LiveRosterAgent]):
     """The browser roster and any hosts its read could not reach."""
+
+
+class ConversationStreamUnavailableError(ConnectionError):
+    def __init__(self, status: int) -> None:
+        super().__init__("Live Chat stream is unavailable")
+        self.status = status

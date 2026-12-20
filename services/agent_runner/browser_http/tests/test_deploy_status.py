@@ -1,16 +1,19 @@
 import asyncio
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager
 from hashlib import sha256
 from typing import cast
+from uuid import UUID
 
 import httpx
-from fastapi import HTTPException, Response
+from fastapi import Response
 from starlette.types import Message
 
 from services.agent_runner.browser_http.app import create_browser_app
 
 _BEARER = "test-browser-deploy-bearer"
 _COMMIT = "a" * 40
-_CURSOR = "0" * 32 + ":0"
+_ATTACH = b'event: snapshot_invalidated\ndata: {"kind":"snapshot_invalidated","version":0}\n\n'
 
 
 async def test_api_responses_identify_the_serving_release() -> None:
@@ -44,22 +47,23 @@ async def test_api_responses_identify_the_serving_release() -> None:
 
 
 async def test_open_chat_stream_announces_while_a_read_is_pending() -> None:
-    updating, reading, notice = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    updating, reading, closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
     sent: list[bytes] = []
-    calls = 0
 
     async def call_host(_action: str, _payload: dict[str, object]) -> Response:
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            return Response(f'{{"cursor":"{_CURSOR}","reset":true}}', media_type="application/json")
-        if calls == 2:
+        raise AssertionError("The stream must use its own port")
+
+    @asynccontextmanager
+    async def open_conversation(_agent: UUID | int) -> AsyncGenerator[AsyncIterator[bytes]]:
+        async def frames() -> AsyncIterator[bytes]:
+            yield _ATTACH
             reading.set()
             await asyncio.Future[None]()
-        if calls == 3:
-            assert notice.is_set()
-            return Response(f'{{"cursor":"{_CURSOR}"}}', media_type="application/json")
-        raise HTTPException(503)
+
+        try:
+            yield frames()
+        finally:
+            closed.set()
 
     app = create_browser_app(
         call_host,
@@ -69,6 +73,7 @@ async def test_open_chat_stream_announces_while_a_read_is_pending() -> None:
         mint_session=lambda: "unused",
         commit_sha=_COMMIT,
         updating=updating,
+        open_conversation=open_conversation,
     )
 
     async def receive() -> Message:
@@ -82,8 +87,6 @@ async def test_open_chat_stream_announces_while_a_read_is_pending() -> None:
         if message["type"] == "http.response.body":
             body = cast(bytes, message["body"])
             sent.append(body)
-            if body == b": updating\n\n":
-                notice.set()
 
     async def stream() -> None:
         path = "/api/agents/123/stream"
@@ -105,6 +108,7 @@ async def test_open_chat_stream_announces_while_a_read_is_pending() -> None:
     async with asyncio.timeout(2), asyncio.TaskGroup() as tasks:
         _ = tasks.create_task(stream())
         _ = await reading.wait()
-        assert sent == [b"event: reset\ndata: {}\n\n"]
+        assert sent == [_ATTACH]
         _ = updating.set()
-    assert sent == [b"event: reset\ndata: {}\n\n", b": updating\n\n", b": keepalive\n\n", b""]
+    assert sent == [_ATTACH, b": updating\n\n", b""]
+    assert closed.is_set()

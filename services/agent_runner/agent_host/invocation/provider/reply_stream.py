@@ -5,7 +5,6 @@ from dataclasses import dataclass
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import MAX_DRAFT_CHARS
 from base.lm.harness import AssistantText, BridgeEvent, TextBlockCompleted, TextDelta
 
 REPLY_DRAFT_INSTRUCTION = (
@@ -16,15 +15,13 @@ REPLY_DRAFT_INSTRUCTION = (
 
 _MAX_UNATTRIBUTED_BYTES = 64 << 10
 
-type VisibleDraft = Callable[[int, int, str], None]
+type VisibleDraft = Callable[[str, str], None]
 
 
 @dataclass(slots=True)
 class _Block:
-    number: int
     prefix: str | None = ""
     visible: bool = False
-    index: int = 0
     closed: bool = False
     proven: bool = False
     pending: bytearray | None = None
@@ -75,14 +72,12 @@ class ProviderReplyDrafts:
                 block.pending = None
             return
         if block is None and len(self._blocks) < 64:
-            block = self._blocks[key] = _Block(len(self._blocks))
+            block = self._blocks[key] = _Block()
         if block is None or block.closed:
             return
         text = self._admit(block, event, admitted=admitted)
-        if self._publish is not None:
-            for offset in range(0, len(text), MAX_DRAFT_CHARS):
-                self._publish(block.number, block.index, text[offset : offset + MAX_DRAFT_CHARS])
-                block.index += 1
+        if text and self._publish is not None:
+            self._publish(event.block, text)
 
     def _admit(self, block: _Block, event: TextDelta, *, admitted: bool) -> str:
         if admitted and event.reply_evidence == self._required_evidence:

@@ -143,7 +143,7 @@ export function createHostApi(
     return payload;
   }
 
-  async function watchLive(path: string, signal: AbortSignal, emit: (frame: LiveChatFrame) => void) {
+  async function watchLive(path: string, signal: AbortSignal, emit: (frame: LiveChatFrame) => void, onActivity?: () => void) {
     const current = authorized();
     const response = await transport.fetch(path, {
       method: "GET", signal, headers: { [BROWSER_ORIGIN]: current.origin },
@@ -164,7 +164,7 @@ export function createHostApi(
         if (signal.aborted) return;
         connection.announced = true;
         deploy?.updating();
-      });
+      }, onActivity);
     } finally {
       if (connection.announced || (connection.opened && !signal.aborted)) deploy?.disconnected();
     }

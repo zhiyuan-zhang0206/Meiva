@@ -16,7 +16,7 @@ from base.cluster.authority.peer_contract.tests.ids import AGENT
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.rpc import AgyPreSubmitError
-from services.agent_runner.agent_host.invocation.host_runtime.interactions.tests.test_cross_host_inbox_wake import (
+from services.agent_runner.agent_host.invocation.host_runtime.tests.managed.test_cross_host_inbox_wake import (
     inbound,
     make_bridge,
 )

@@ -16,7 +16,7 @@ _METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 _PARAMS = {
     "agent": _AGENT,
     "attachment": _ATTACHMENT,
-    "inbox_id": "1",
+    "turn_id": "turn-1",
     "kind": "to-user",
     "mode": "list",
 }

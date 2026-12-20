@@ -11,7 +11,13 @@ from pathlib import Path
 
 import pytest
 
-from base.daemon.http_transport import STREAM_CHUNK_BYTES, FileBody, KeepAlive, start_daemon_http
+from base.daemon.http_transport import (
+    STREAM_CHUNK_BYTES,
+    FileBody,
+    IteratorBody,
+    KeepAlive,
+    start_daemon_http,
+)
 
 type Reply = tuple[int, Mapping[str, str], bytes]
 
@@ -488,3 +494,37 @@ async def test_a_gzipped_answer_keeps_the_connection_reusable() -> None:
             assert headers["connection"] == "keep-alive"
             assert gzip.decompress(body) == _JSON_TEXT
         writer.close()
+
+
+async def test_chunked_body_releases_on_disconnect_and_leaves_other_routes_available() -> None:
+    closed = asyncio.Event()
+
+    async def chunks() -> AsyncGenerator[bytes]:
+        yield b"first"
+        await asyncio.Future[None]()
+
+    async def route(_body: bytes) -> tuple[int, IteratorBody, str]:
+        iterator = chunks()
+
+        async def close() -> None:
+            await iterator.aclose()
+            closed.set()
+
+        return 200, IteratorBody(iterator, close), "text/event-stream"
+
+    async with _serving({("POST", "/stream"): route, ("POST", "/echo"): _echo}) as (_, port):
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(_request("/stream"))
+        async with asyncio.timeout(2):
+            head = await reader.readuntil(b"\r\n\r\n")
+            assert b"Transfer-Encoding: chunked" in head and b"Content-Length" not in head
+            assert await reader.readexactly(10) == b"5\r\nfirst\r\n"
+            rpc_reader, rpc_writer = await asyncio.open_connection("127.0.0.1", port)
+            rpc_writer.write(_request("/echo", body=b"rpc", extra="Connection: close\r\n"))
+            status, _, body = await _read_reply(rpc_reader)
+            assert (status, body) == (200, b"echo:rpc")
+            rpc_writer.close()
+            await rpc_writer.wait_closed()
+            writer.close()
+            await writer.wait_closed()
+            _ = await closed.wait()

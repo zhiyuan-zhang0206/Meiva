@@ -221,6 +221,11 @@ export interface components {
             estimated: boolean;
             children?: components["schemas"]["ContextSection"][];
         };
+        ConversationDraft: {
+            turn: components["schemas"]["LiveTurnID"];
+            blocks: components["schemas"]["DraftBlock"][];
+            work: components["schemas"]["DraftWork"][];
+        };
         DeliveryStatus: {
             batch_id: string;
             state: "pending" | "accepted" | "hold";
@@ -234,6 +239,23 @@ export interface components {
             target: components["schemas"]["UnitIdentity"];
             attempts: number;
             next_attempt_at: string | null;
+        };
+        DraftBlock: {
+            id: components["schemas"]["DraftItemID"];
+            text: components["schemas"]["DraftText"];
+        };
+        DraftFrame: {
+            kind: "draft";
+            draft: components["schemas"]["ConversationDraft"] | null;
+        };
+        DraftItemID: string;
+        DraftText: string;
+        DraftWork: {
+            id: components["schemas"]["DraftItemID"];
+            kind: "agent_reasoning" | "agent_code" | "code_output" | "agent_chat";
+            text: components["schemas"]["DraftText"];
+            started_at: string | null;
+            ended_at: string | null;
         };
         FeedbackOutcome: "accepted" | "edited" | "rejected";
         FileRoot: {
@@ -331,7 +353,7 @@ export interface components {
             agent: string;
             alias?: string | null;
         };
-        LiveChatEvent: components["schemas"]["RuntimeDraft"] | components["schemas"]["TimelineHead"] | components["schemas"]["StepsUpdated"];
+        LiveChatEvent: components["schemas"]["DraftFrame"] | components["schemas"]["SnapshotInvalidated"];
         LiveCliTurn: {
             timeline_key: string;
             timeline_seq: string;
@@ -757,13 +779,6 @@ export interface components {
             compact_id?: string | null;
             compact_kind: "summary" | "request";
         };
-        RuntimeDraft: {
-            kind: "runtime_draft";
-            inbox_id: string;
-            block: number;
-            index: number;
-            text: string;
-        };
         RuntimeEventKind: "input" | "prompt" | "standing_note" | "system_return" | "reply" | "reasoning" | "tool_call" | "tool_result" | "attachment" | "timing_amendment" | "compact" | "harness_switch" | "input_ack" | "turn_opened" | "turn_ended" | "context_membership" | "fault" | "history_gap";
         RuntimeEventV2: {
             schema_version: 2;
@@ -917,6 +932,10 @@ export interface components {
         SkillsView: {
             skills: components["schemas"]["SkillView"][];
         };
+        SnapshotInvalidated: {
+            kind: "snapshot_invalidated";
+            version: number;
+        };
         StagedFile: {
             file_id: string;
             name: string;
@@ -935,9 +954,6 @@ export interface components {
             title: string;
             status: "pending" | "in_progress" | "done" | "skipped";
             status_changed_at: string;
-        };
-        StepsUpdated: {
-            kind: "steps_updated";
         };
         SubscriptionAccountID: string;
         SubscriptionBalance: {
@@ -965,9 +981,6 @@ export interface components {
         TextQuestion: {
             note_suggestion?: string | null;
             type: "text";
-        };
-        TimelineHead: {
-            kind: "timeline_head";
         };
         TimelineItem: {
             item_id: string;

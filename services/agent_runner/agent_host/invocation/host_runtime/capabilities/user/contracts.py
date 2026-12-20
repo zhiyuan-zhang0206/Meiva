@@ -26,7 +26,7 @@ from base.agents.upload_delivery.host_attachments import (
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import AnswerQuestions
 from base.api_contracts.inbox_delivery import StrictInboxDelivery
-from base.api_contracts.live_chat import LiveTurnID, LiveWatch
+from base.api_contracts.live_chat import LiveTurnID
 from base.api_contracts.runtime_event import Seq
 from base.api_contracts.web.receipts import Receipt, SendReceipt
 from base.api_contracts.web.statistics import StatsWindowHours
@@ -175,14 +175,6 @@ class UserTimelinePage(UserTimelineTail):
 
 class UserWorkspaceDocument(UserAgentTarget):
     kind: WorkspaceDocumentKind
-
-
-class UserScopedWatch(UserAgentTarget):
-    watch: LiveWatch
-
-
-class UserTimelineRequest(RootModel[UserTimelinePage | UserScopedWatch]):
-    """One scoped timeline call: a page query or a live Chat watch."""
 
 
 class UserHistory(StrictJSON):

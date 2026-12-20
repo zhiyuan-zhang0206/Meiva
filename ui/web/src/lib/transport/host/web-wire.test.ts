@@ -65,7 +65,7 @@ it("validates each attachment in the submitted message receipt", () => {
 
 it("reads the stream event through the SSE reader", async () => {
   const frame = (data: unknown) => new Response(
-    `event: runtime_draft\ndata: ${JSON.stringify(data)}\n\n`,
+    `event: draft\ndata: ${JSON.stringify(data)}\n\n`,
     { headers: { "Content-Type": "text/event-stream" } },
   );
   const emit = vi.fn();

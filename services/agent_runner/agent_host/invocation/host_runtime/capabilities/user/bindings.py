@@ -34,7 +34,6 @@ from .contracts import (
     UserLiveRosterQuery,
     UserSubmit,
     UserTimelinePage,
-    UserTimelineRequest,
     UserWorkspaceDocument,
 )
 from .table import (
@@ -83,7 +82,7 @@ USER_TIMELINE = OperationBinding(
     family="user",
     description="Read an Agent's Chat timeline page at its current placement.",
     user=user_binding(
-        UserTimelineRequest,
+        UserTimelinePage,
         call=UserOperations.user_timeline,
         placement="routed",
         action="timeline",

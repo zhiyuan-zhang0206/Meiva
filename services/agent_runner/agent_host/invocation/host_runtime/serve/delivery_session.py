@@ -66,6 +66,9 @@ class LiveTurn:
     finished: asyncio.Event = field(default_factory=asyncio.Event)
     steps: ProviderWorkSteps | None = None
     drafts: ProviderReplyDrafts | None = None
+    visible_text: dict[str, str] = field(default_factory=dict)
+    visible_bytes: int = 0
+    truncated_blocks: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True, slots=True)

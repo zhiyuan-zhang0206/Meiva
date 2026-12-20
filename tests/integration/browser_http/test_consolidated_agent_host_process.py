@@ -17,7 +17,6 @@ from tests.integration.browser_http.node_fixture import (
     get_when,
     save_node_config,
     serve_fixture,
-    user_key,
     write_cluster_token,
 )
 
@@ -90,21 +89,20 @@ async def _next_event(lines: AsyncIterator[str], target: str) -> str:
 
 
 async def _verify_sse_stream(client: httpx.AsyncClient, browser_port: int) -> None:
-    async with client.stream(
-        "GET",
-        f"http://127.0.0.1:{browser_port}/api/agents/{AGENT}/stream",
-        timeout=10.0,
-    ) as stream:
+    url = f"http://127.0.0.1:{browser_port}/api/agents/{AGENT}"
+    assert (await client.get(f"{url}/stream?cursor=0")).status_code == 400
+    assert (await client.get(f"{url}/stream", headers={"Last-Event-ID": "0"})).status_code == 400
+    async with client.stream("GET", f"{url}/stream", timeout=10.0) as stream:
         assert stream.status_code == 200
         lines = stream.aiter_lines()
-        assert await _next_event(lines, "reset") == "reset"
+        assert await _next_event(lines, "snapshot_invalidated") == "snapshot_invalidated"
         send = await client.post(
-            f"http://127.0.0.1:{browser_port}/api/agents/{AGENT}/inbox",
+            f"{url}/view",
             headers={"Origin": _BROWSER_ORIGIN},
-            json={"operation_key": user_key("consolidated-sse"), "content": "hello"},
+            json={"action": "mark_chat_unread"},
         )
         assert send.status_code == 200
-        assert await _next_event(lines, "timeline_head") == "timeline_head"
+        assert await _next_event(lines, "snapshot_invalidated") == "snapshot_invalidated"
 
 
 async def test_single_process_agent_host_serves_browser_http_sse_and_persists_sessions(

@@ -26,9 +26,11 @@ from base.agents.upload_delivery.host_attachments import (
 from base.api_contracts.live_chat import (
     AgentRoster,
     ChatViewState,
+    ConversationDraft,
+    DraftBlock,
+    DraftFrame,
     LiveOperations,
     LiveRosterAgent,
-    RuntimeDraft,
 )
 from base.api_contracts.question import QuestionType, TextQuestion
 from base.api_contracts.status import LiveHostUsage, LiveSubscriptionBalances, NodeStatusSnapshot
@@ -83,7 +85,18 @@ def _chat_examples(attachment: AttachmentInfo) -> dict[str, Example]:
     return {
         "roster": (AgentRoster(agents=(roster,)), "agents", {}),
         "timeline": (LiveTimelinePage(entries=(entry,), next_cursor=None), "entries", {}),
-        "stream": (RuntimeDraft(inbox_id="1", block=0, index=0, text="Draft"), "block", -1),
+        "stream": (
+            DraftFrame(
+                kind="draft",
+                draft=ConversationDraft(
+                    turn="turn-1",
+                    blocks=(DraftBlock(id="1", text="Draft"),),
+                    work=(),
+                ),
+            ),
+            "draft",
+            {"turn": "turn-1", "blocks": [{"id": 1, "text": "Draft"}], "work": []},
+        ),
         "open_questions_feed": (OpenQuestionsFeed(open=[question]), "open", {}),
         "questions_changed": (
             QuestionsChanged(code="questions_changed", open=[question]),

@@ -1,104 +1,89 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from uuid import UUID
 
 from fastapi import HTTPException, Request
-from fastapi.responses import Response, StreamingResponse
-from pydantic import ValidationError
+from fastapi.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
 
-from base.api_contracts.live_chat import LiveWatchPage
-from base.api_contracts.web.user_capability import HostLocalAction
+from base.api_contracts.live_chat import ConversationStreamUnavailableError
 
-# An SSE comment lets deployed clients ignore the control frame.
-_UPDATING = ": updating\n\n"
-
-type CallHost = Callable[[HostLocalAction, dict[str, object]], Awaitable[Response]]
+type OpenConversationStream = Callable[
+    [UUID | int], AbstractAsyncContextManager[AsyncIterator[bytes]]
+]
 
 _HEADERS = {"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"}
 
 
+class _ConversationResponse(StreamingResponse):
+    def __init__(self, frames: AsyncGenerator[bytes], upstream: AsyncExitStack) -> None:
+        super().__init__(frames, media_type="text/event-stream", headers=_HEADERS)
+        self.upstream = upstream
+        self.frames = frames
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            try:
+                await self.frames.aclose()
+            finally:
+                await self.upstream.aclose()
+
+
 async def stream_live_chat(
     request: Request,
-    call_host: CallHost,
+    opener: OpenConversationStream | None,
     agent: UUID | int,
     authorized: Callable[[Request], bool],
     updating: asyncio.Event,
 ) -> StreamingResponse:
-    async def read(cursor: str | None) -> LiveWatchPage:
-        reply = await call_host(
-            "user-scoped",
-            {
-                "action": "timeline",
-                "agent": str(agent),
-                "values": {"agent": str(agent), "watch": {"cursor": cursor}},
-            },
+    if "last-event-id" in request.headers or request.url.query:
+        raise HTTPException(400, "Live Chat streams do not accept replay parameters")
+    if updating.is_set():
+        return StreamingResponse(
+            iter((b": updating\n\n",)), media_type="text/event-stream", headers=_HEADERS
         )
-        if reply.status_code != 200:
-            raise HTTPException(reply.status_code, "Live Chat stream is unavailable")
+    if opener is None:
+        raise HTTPException(503, "Live Chat stream is unavailable")
+    async with AsyncExitStack() as stack:
         try:
-            return LiveWatchPage.model_validate_json(bytes(reply.body))
-        except ValidationError:
-            raise HTTPException(503, "Live Chat stream is unavailable") from None
+            upstream = await stack.enter_async_context(opener(agent))
+        except ConversationStreamUnavailableError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+        return _ConversationResponse(
+            _frames(upstream, lambda: authorized(request), updating), stack.pop_all()
+        )
 
-    first = await read(None)
-    if not first.reset or first.events:
-        raise HTTPException(503, "Live Chat stream failed to establish a current cursor")
 
-    return StreamingResponse(
-        _frames(request, authorized, first, read, updating),
-        media_type="text/event-stream",
-        headers=_HEADERS,
-    )
+async def _next_frame(frames: AsyncIterator[bytes], updating: asyncio.Event) -> bytes:
+    async def read() -> bytes:
+        try:
+            return await anext(frames, b"")
+        except ConnectionError:
+            return b""
+
+    async with asyncio.TaskGroup() as tasks:
+        pending = tasks.create_task(read())
+        announcement = tasks.create_task(updating.wait())
+        _ = await asyncio.wait((announcement, pending), return_when=asyncio.FIRST_COMPLETED)
+        if announcement.done():
+            _ = pending.cancel()
+            return b": updating\n\n"
+        _ = announcement.cancel()
+        return pending.result()
 
 
 async def _frames(
-    request: Request,
-    authorized: Callable[[Request], bool],
-    first: LiveWatchPage,
-    read: Callable[[str | None], Awaitable[LiveWatchPage]],
-    updating: asyncio.Event,
-) -> AsyncIterator[str]:
-    page: LiveWatchPage | None = first
-    cursor = first.cursor
-    announced = False
-    while authorized(request) and not await request.is_disconnected():
-        if updating.is_set() and not announced:
-            announced = True
-            yield _UPDATING
-        if page is not None:
-            cursor = page.cursor
-            if page.reset:
-                yield "event: reset\ndata: {}\n\n"
-            for item in page.events:
-                yield f"event: {item.kind}\ndata: {item.model_dump_json()}\n\n"
-            if not page.events and not page.reset:
-                yield ": keepalive\n\n"
-        page = await _read_or_update(read, cursor, None if announced else updating)
-        if page is None and (announced or not updating.is_set()):
+    frames: AsyncIterator[bytes], authorized: Callable[[], bool], updating: asyncio.Event
+) -> AsyncGenerator[bytes]:
+    while authorized():
+        frame = await _next_frame(frames, updating)
+        if not frame or not authorized():
             return
-
-
-async def _read_or_update(
-    read: Callable[[str | None], Awaitable[LiveWatchPage]],
-    cursor: str,
-    updating: asyncio.Event | None,
-) -> LiveWatchPage | None:
-    async def next_page() -> LiveWatchPage | None:
-        try:
-            return await read(cursor)
-        except HTTPException:
-            return None
-
-    if updating is None:
-        return await next_page()
-    async with asyncio.TaskGroup() as tasks:
-        pending = tasks.create_task(next_page())
-        announcement = tasks.create_task(updating.wait())
-        _ = await asyncio.wait((pending, announcement), return_when=asyncio.FIRST_COMPLETED)
-        if updating.is_set():
-            _ = pending.cancel()
-            return None
-        _ = announcement.cancel()
-        return pending.result()
+        yield frame
+        if frame == b": updating\n\n":
+            return

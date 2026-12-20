@@ -1,30 +1,50 @@
-from __future__ import annotations
-
-from asyncio import create_task, sleep
+import asyncio
 from uuid import UUID
 
-from base.api_contracts.live_chat import RuntimeDraft, TimelineHead
-from services.agent_runner.agent_host.invocation.host_runtime.peer.live_chat import LiveChatWatch
+import pytest
 
-_AGENT = UUID("01900000-0000-7000-8000-000000000001")
+from base.api_contracts.live_chat import ConversationDraft, DraftBlock
+from services.agent_runner.agent_host.invocation.host_runtime.peer.live_chat import (
+    ConversationStreams,
+)
+
+_AGENT = UUID("0190a000-0000-7000-8000-00000000f006")
 
 
-async def test_watch_delivers_new_events_immediately_and_fences_restarts_and_gaps() -> None:
-    watch = LiveChatWatch((_AGENT,), "a" * 32)
-    start = await watch.wait(_AGENT, None)
-    waiting = create_task(watch.wait(_AGENT, start.cursor))
-    await sleep(0)
-    assert not waiting.done()
-    draft = RuntimeDraft(inbox_id="9", block=0, index=0, text="visible")
-    watch.publish(_AGENT, draft)
-    batch = await waiting
-    assert batch.events == (draft,)
-    assert not batch.reset
+async def test_subscription_attaches_and_coalesces_to_current_state() -> None:
+    streams = ConversationStreams()
+    draft: ConversationDraft | None = None
 
-    for _ in range(34):
-        watch.publish(_AGENT, TimelineHead())
-    gap = await watch.wait(_AGENT, batch.cursor)
-    assert gap.reset and not gap.events
+    async def authorize() -> None:
+        return
 
-    cold = await LiveChatWatch((_AGENT,), "b" * 32).wait(_AGENT, gap.cursor)
-    assert cold.reset and not cold.events
+    async with streams.subscribe(_AGENT, authorize, lambda: draft) as frames:
+        assert b'"version":0' in await anext(frames)
+        assert b'"draft":null' in await anext(frames)
+        for value in ("first", "last"):
+            draft = ConversationDraft(
+                turn="turn", blocks=(DraftBlock(id="0", text=value),), work=()
+            )
+            streams.draft_changed(_AGENT)
+            streams.invalidate(_AGENT)
+        async with asyncio.timeout(1):
+            assert b'"version":2' in await anext(frames)
+            assert b'"text":"last"' in await anext(frames)
+    async with streams.subscribe(_AGENT, authorize, lambda: draft) as reopened:
+        assert b'"version":0' in await anext(reopened)
+        assert b'"text":"last"' in await anext(reopened)
+
+
+async def test_subscription_rechecks_authority_before_emitting() -> None:
+    streams = ConversationStreams()
+    granted = True
+
+    async def authorize() -> None:
+        if not granted:
+            raise PermissionError
+
+    async with streams.subscribe(_AGENT, authorize, lambda: None) as frames:
+        assert b'"version":0' in await anext(frames)
+        granted = False
+        with pytest.raises(PermissionError):
+            _ = await anext(frames)

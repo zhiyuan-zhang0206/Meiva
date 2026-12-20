@@ -93,7 +93,6 @@ it("shows the answer without a separate success status", async () => {
 it.each([
   { history: false, failedRefreshes: 0 },
   { history: true, failedRefreshes: 1 },
-  { history: true, failedRefreshes: 4 },
 ])("updates attached Working after $failedRefreshes failed head refreshes", async ({ history, failedRefreshes }) => {
   const row: LiveChatAgent = { ...agent, harness: "antigravity", capabilities: { submit: true, stop: false } };
   function AttachedTimeline({ client }: { client: LiveChatClient }) {
@@ -128,9 +127,9 @@ it.each([
   if (history) expect(screen.getByText("Worked", { exact: true })).toBeTruthy();
 
   status = "idle";
-  act(() => publish?.({ kind: "timeline_head" }));
+  act(() => publish?.({ kind: "snapshot_invalidated", version: 0 }));
   await waitFor(() => expect(screen.queryByText("Working", { exact: true })).toBeNull(), { timeout: 3_000 });
-  expect(refreshAttempts).toBe(Math.min(failedRefreshes + 1, 4));
+  await waitFor(() => expect(refreshAttempts).toBe(failedRefreshes + 1), { timeout: 3_000 });
   if (history) expect(screen.getByText("Worked", { exact: true })).toBeTruthy();
 });
 
@@ -201,7 +200,7 @@ it("keeps counting Host work across SSE updates and freezes the proven duration"
       { item_id: "note", kind: "agent_chat", payload: "Internal note", user_facing: false },
     ] satisfies NonNullable<LiveInboxTurn["work_items"]>) {
       entry = { ...entry, work_items: [...(entry.work_items ?? []), item] };
-      act(() => publish?.({ kind: "timeline_head" }));
+      act(() => publish?.({ kind: "snapshot_invalidated", version: 0 }));
       await waitFor(() => expect(screen.getByTestId("turn-toggle")).toBeTruthy());
       await waitFor(() => expect(screen.getByTestId("turn-toggle").closest("[data-turn-id]")
         ?.getAttribute("data-turn-member-ids")).toContain(item.item_id));
@@ -211,17 +210,17 @@ it("keeps counting Host work across SSE updates and freezes the proven duration"
     expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 3s");
 
     entry = { ...entry, status: "completed", reply: initial.reply, ended_at: "2026-12-14T03:10:04Z" };
-    act(() => publish?.({ kind: "timeline_head" }));
+    act(() => publish?.({ kind: "snapshot_invalidated", version: 0 }));
     await screen.findByText("Worked for 4s");
     act(() => { vi.advanceTimersByTime(2_000); });
     expect(screen.getByTestId("turn-toggle").textContent).toBe("Worked for 4s");
 
     entry = { ...entry, ended_at: null };
-    act(() => publish?.({ kind: "timeline_head" }));
+    act(() => publish?.({ kind: "snapshot_invalidated", version: 0 }));
     await screen.findByText("Worked", { exact: true });
 
     entry = { ...entry, status: "running", reply: null, started_at: null };
-    act(() => publish?.({ kind: "timeline_head" }));
+    act(() => publish?.({ kind: "snapshot_invalidated", version: 0 }));
     await screen.findByText("Working", { exact: true });
     act(() => { vi.advanceTimersByTime(2_000); });
     expect(screen.getByTestId("turn-toggle").textContent).toBe("Working");
@@ -414,15 +413,15 @@ it("uses a separate opaque cursor after the oldest live page and keeps earlier p
   latestInput = "Refreshed latest question";
   const emit = stream.emit;
   if (!emit) throw new Error("Missing test stream.");
-  act(() => emit({ kind: "timeline_head" }));
+  act(() => emit({ kind: "snapshot_invalidated", version: 0 }));
   await screen.findByText(latestInput);
   expect(screen.getAllByText("Oldest fixture message")).toHaveLength(1);
   expect(queries.slice(3).map((query) => [query.get("before"), query.get("before_prior_id")]))
-    .toEqual([[null, "latest"]]);
-  expect(questionReads).toBe(1);
+    .toEqual([[null, "latest"], ["seq1:2", "latest"]]);
+  expect(questionReads).toBe(2);
 });
 
-it("retains reply text across work updates and drops it on settle, reset or Agent switch", async () => {
+it("replaces drafts and clears them on settlement and Agent switch", async () => {
   const nextAgent: LiveChatAgent = { ...agent, agent: "0190a000-0000-7000-8000-000000000002", alias: "229" };
   const scope = { roster: null, liveAgents: new Map([[agent.agent, agent], [nextAgent.agent, nextAgent]]) };
   let entry: LiveInboxTurn = { ...initial, status: "running", reply: null };
@@ -444,40 +443,38 @@ it("retains reply text across work updates and drops it on settle, reset or Agen
   await screen.findByText(initial.input);
   const emit = listeners.get(agent.agent);
   if (!emit) throw new Error("Missing test stream.");
-  const draft = { kind: "runtime_draft", inbox_id: "1", block: 0, index: 0, text: "One " } as const;
-  act(() => emit(draft));
-  expect(screen.getByText("One")).toBeTruthy();
+  const draft = (text: string): LiveChatFrame => ({
+    kind: "draft", draft: { turn: "turn-1", blocks: [{ id: "0", text }], work: [] },
+  });
+  act(() => {
+    emit({ kind: "snapshot_invalidated", version: 0 });
+    emit(draft("One"));
+  });
+  await screen.findByText("One");
 
   entry = { ...entry, work_items: [{ item_id: "read", kind: "agent_code", payload: "Read file" }] };
-  act(() => emit({ kind: "timeline_head" }));
+  act(() => {
+    emit({ kind: "snapshot_invalidated", version: 1 });
+    emit(draft("One"));
+  });
   await screen.findByText("Read file");
-  expect(screen.getByText("One")).toBeTruthy();
-  act(() => emit({ ...draft, index: 1, text: "two" }));
-  expect(screen.getByText("One two")).toBeTruthy();
+  await screen.findByText("One");
+  act(() => emit(draft("One two")));
+  await screen.findByText("One two");
+  expect(screen.queryByText("One")).toBeNull();
 
-  const progress = { item_id: "progress", kind: "agent_chat", payload: "One two", user_facing: true } as const;
-  entry = { ...entry, work_items: [...(entry.work_items ?? []), progress] };
-  act(() => emit({ kind: "timeline_head" }));
-  await waitFor(() => expect(screen.getAllByText("One two")).toHaveLength(1));
-
-  act(() => emit({ kind: "reset" }));
-  await waitFor(() => expect(screen.getAllByText("One two")).toHaveLength(1));
-  act(() => emit({ ...draft, text: "Before settle" }));
-  expect(screen.getByText("Before settle")).toBeTruthy();
-  entry = { ...initial, work_items: [progress, { item_id: "read", kind: "agent_code", payload: "Read file" }] };
-  act(() => emit({ kind: "timeline_head" }));
+  entry = initial;
+  act(() => {
+    emit({ kind: "snapshot_invalidated", version: 2 });
+    emit({ kind: "draft", draft: null });
+  });
   await screen.findByText("The complete answer");
-  expect(screen.queryByText("Before settle")).toBeNull();
-  expect(screen.queryByText("One two")).toBeNull();
-
-  entry = { ...entry, status: "running", reply: null };
-  act(() => emit({ kind: "timeline_head" }));
-  await waitFor(() => expect(screen.queryByText("The complete answer")).toBeNull());
-  act(() => emit({ ...draft, text: "Before switch" }));
-  expect(screen.getByText("Before switch")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText("One two")).toBeNull());
+  act(() => emit(draft("Before switch")));
+  await screen.findByText("Before switch");
   rerender(<ConversationStatus client={client} row={nextAgent} />);
   expect(screen.queryByText("Before switch")).toBeNull();
-  act(() => emit({ ...draft, text: "Late from old host" }));
+  act(() => emit(draft("Late from old host")));
   expect(screen.queryByText("Late from old host")).toBeNull();
   rerender(<ConversationStatus client={client} />);
   await screen.findByText(initial.input);
@@ -574,7 +571,7 @@ function renderPendingConversation({ upload = false } = {}) {
         { ...message, status: "running" }, { ...running, status: "completed", reply: initial.reply },
       ];
       if (!emitFrame) throw new Error("Missing live stream");
-      emitFrame({ kind: "timeline_head" });
+      emitFrame({ kind: "snapshot_invalidated", version: 0 });
     },
   };
 }
@@ -750,7 +747,7 @@ it("reads through a CLI-only managed head page to the active inbox row", async (
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Stop test turn" }).disabled).toBe(false);
 });
 
-it("fetches fresh /timeline pages on consecutive timeline_head wakeups even with 5-minute default staleTime", async () => {
+it("fetches fresh /timeline pages on consecutive version nudges even with 5-minute default staleTime", async () => {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { staleTime: 5 * 60_000, retry: false } },
   });
@@ -780,7 +777,7 @@ it("fetches fresh /timeline pages on consecutive timeline_head wakeups even with
     ...entry,
     work_items: [{ item_id: "step-1", kind: "agent_reasoning", payload: "First live thought" }],
   };
-  act(() => publish?.({ kind: "timeline_head" }));
+  act(() => publish?.({ kind: "snapshot_invalidated", version: 0 }));
   await screen.findByText("First live thought");
   expect(timelineFetches).toBe(2);
 
@@ -791,12 +788,12 @@ it("fetches fresh /timeline pages on consecutive timeline_head wakeups even with
       { item_id: "step-2", kind: "agent_code", payload: "Read config" },
     ],
   };
-  act(() => publish?.({ kind: "timeline_head" }));
+  act(() => publish?.({ kind: "snapshot_invalidated", version: 0 }));
   await screen.findByText("Read config");
   expect(timelineFetches).toBe(3);
 
   entry = { ...entry, status: "completed", reply: "All live work finished" };
-  act(() => publish?.({ kind: "timeline_head" }));
+  act(() => publish?.({ kind: "snapshot_invalidated", version: 0 }));
   await screen.findByText("All live work finished");
   expect(timelineFetches).toBe(4);
 });
@@ -923,7 +920,7 @@ it("renders at most one active Working block across steered user and agent messa
       reply_created_at: "2026-12-15T00:00:12Z",
     },
   ];
-  act(() => publish?.({ kind: "timeline_head" }));
+  act(() => publish?.({ kind: "snapshot_invalidated", version: 0 }));
   await timeline.findByText("All steered inputs answered");
   expect(timeline.queryByText(/^Working/)).toBeNull();
   expect(timeline.getAllByText(/^Worked/)).toHaveLength(2);
@@ -1121,7 +1118,7 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
           failed={turn.questionsFailed}
           answer={(body, key) => turn.answerQuestions(body, key)}
           onSettled={() => turn.refreshQuestions()}
-          onChanged={(open) => turn.replaceQuestions(open)}
+          onChanged={turn.refreshQuestions}
           answerable={turn.canSend}
         />
         <Composer
@@ -1215,9 +1212,9 @@ it("loads live steps, refreshes them on SSE wakeups, and hides cleanly on 404/40
     updated_at: "2026-12-15T09:02:00Z",
     max_visible_items: 6,
   };
-  act(() => emit?.({ kind: "steps_updated" }));
+  act(() => emit?.({ kind: "snapshot_invalidated", version: 0 }));
   expect(await screen.findByText("Waiting for CI to finish")).toBeTruthy();
-  expect(timelineReads).toBe(initialTimelineReads);
+  expect(timelineReads).toBeGreaterThan(initialTimelineReads);
 
   stepsSnapshot = {
     goal: "Inspect the host and run tests",
@@ -1228,17 +1225,17 @@ it("loads live steps, refreshes them on SSE wakeups, and hides cleanly on 404/40
     updated_at: "2026-12-15T09:03:00Z",
     max_visible_items: 6,
   };
-  act(() => emit?.({ kind: "timeline_head" }));
+  act(() => emit?.({ kind: "snapshot_invalidated", version: 0 }));
   await waitFor(() => expect(screen.queryByText("Waiting for CI to finish")).toBeNull());
   expect(screen.getByText("Run tests")).toBeTruthy();
 
   stepsSnapshot = { status: 404 };
-  act(() => emit?.({ kind: "steps_updated" }));
+  act(() => emit?.({ kind: "snapshot_invalidated", version: 0 }));
   await waitFor(() => expect(screen.queryByTestId("agent-steps")).toBeNull());
   expect(screen.getByTestId("steps-notice").childElementCount).toBe(0);
 
   stepsSnapshot = { status: 405 };
-  act(() => emit?.({ kind: "steps_updated" }));
+  act(() => emit?.({ kind: "snapshot_invalidated", version: 0 }));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
 
@@ -1335,7 +1332,7 @@ it("fetches past steered running head pages to include the cohort root on initia
       created_at: "2026-12-15T00:00:04Z",
     },
   ];
-  act(() => publish?.({ kind: "timeline_head" }));
+  act(() => publish?.({ kind: "snapshot_invalidated", version: 0 }));
   expect(await screen.findByText("Second root reply")).toBeTruthy();
   expect(queries).toEqual([null, "seq1:64", null, "seq1:64"]);
 });

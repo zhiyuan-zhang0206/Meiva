@@ -1,18 +1,18 @@
 "use client";
 
 import { BROWSER_SEND_PREFIX, USER_SEND_OPERATION_PREFIX } from "@/lib/contracts/constants-generated";
-import { type InfiniteData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useMemo, useRef, useState } from "react";
 
-import { isHostQuote, type AnswerQuestions, type ChatQuote, type InboxDelivery, type PendingChatMessage, type QuestionDisplay } from "@/lib/contracts/types";
+import { isHostQuote, type AnswerQuestions, type ChatQuote, type InboxDelivery, type PendingChatMessage } from "@/lib/contracts/types";
 import { INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient } from "@/lib/transport/host/live";
-import type { LiveChatAgent, LiveTimelinePage, LiveTurn } from "@/lib/transport/host/live-wire";
+import type { LiveChatAgent, LiveTurn } from "@/lib/transport/host/live-wire";
 import { ApiError, loadPendingSends, type PendingSendIO } from "@/lib/transport/api";
 import { useWallNow } from "@/lib/transport/transport-context";
 
 import { completeLiveSend, preserveLiveSend, RetryTextMismatch } from "./send";
 import { currentLiveTurn, currentTimelineItems, hostFiles, latestEntrySuggestions, liveEntries, livePendingMessages } from "./timeline";
-import { isInboxTurn, timelineSeq } from "./timeline-keys";
+import { isInboxTurn } from "./timeline-keys";
 import { draftTimelineItems, useLiveStream } from "./use-live-stream";
 
 function savedSend(journal: PendingSendIO | null, agent: string) {
@@ -58,13 +58,6 @@ function needsOlderHeadPage(entries: readonly LiveTurn[], nextCursor: string | n
   );
 }
 
-function isAttachedTimeline(page: LiveTimelinePage): boolean {
-  return page.next_cursor?.startsWith("attached:") === true ||
-    page.entries.some((entry) =>
-      !entry.timeline_key.startsWith("inbox:") && !entry.timeline_key.startsWith("cli:")
-    );
-}
-
 async function readLivePage(
   client: LiveChatClient, row: LiveChatAgent, before: string | null, signal: AbortSignal, wallNow: () => number,
 ) {
@@ -97,6 +90,7 @@ export function useLiveConversation(
   row: LiveChatAgent | undefined,
   client: LiveChatClient,
   journal: PendingSendIO | null,
+  refreshRoster: () => void = () => undefined,
 ) {
   const wallNow = useWallNow();
   const queryClient = useQueryClient();
@@ -158,80 +152,27 @@ export function useLiveConversation(
     },
     retry: false,
   });
-  const refreshSteps = useCallback(async () => {
-    await queryClient.invalidateQueries({ queryKey: stepsKey, exact: true }, { cancelRefetch: false });
-  }, [queryClient, stepsKey]);
   const refresh = useCallback(async () => {
     if (!row) return;
-    void refreshSteps();
-    if (!queryClient.getQueryData(key)) {
-      await queryClient.invalidateQueries({ queryKey: key, exact: true }, { cancelRefetch: false });
-      return;
-    }
-    const head = await queryClient.query({
-      queryKey: [...key, "head"],
-      queryFn: ({ signal }) => readPage(null, signal),
-      staleTime: 0,
-      gcTime: 0,
-      retry: (failures, error) => failures < 3 && (!(error instanceof ApiError) || error.retryable),
-      retryDelay: (attempt) => 250 * 2 ** attempt,
-    }).catch(() => undefined);
-    if (!head) {
-      queryClient.setQueryData<InfiniteData<LiveTimelinePage>>(key, (current) => {
-        if (!current) return current;
-        const [previous, ...older] = current.pages;
-        if (previous.attached_run_status !== "running") return current;
-        return { ...current, pages: [{ ...previous, attached_run_status: "unavailable" }, ...older] };
-      });
-      return;
-    }
     const loadingOlder = olderRead.current;
     if (loadingOlder?.scope === scope) await loadingOlder.done;
-    queryClient.setQueryData<InfiniteData<LiveTimelinePage & { serverClockOffsetMs?: number }>>(key, (current) => {
-      if (!current) return current;
-      const [previous, ...older] = current.pages;
-      if (isAttachedTimeline(head) || isAttachedTimeline(previous)) {
-        const fresh = new Set(head.entries.map((entry) => entry.timeline_key));
-        const overlap = previous.entries.findIndex((entry) => fresh.has(entry.timeline_key));
-        if (older.length === 0 || overlap < 0) {
-          return { ...current, pages: [head], pageParams: [INITIAL_TIMELINE_CURSOR] };
-        }
-        return {
-          ...current,
-          pages: [{ ...head, entries: [...head.entries, ...previous.entries.slice(overlap).filter(
-            (entry) => !fresh.has(entry.timeline_key)
-          )], next_cursor: previous.next_cursor }, ...older],
-        };
-      }
-      const tail = head.entries.at(-1);
-      const tailSeq = tail === undefined ? null : timelineSeq(tail);
-      const bridge = older.length > 0 && tailSeq !== null
-        ? previous.entries.filter((entry) => {
-            const seq = timelineSeq(entry);
-            return seq !== null && seq < tailSeq;
-          })
-        : [];
-      const first = {
-        ...head,
-        entries: [...head.entries, ...bridge],
-        next_cursor: older.length > 0 ? previous.next_cursor : head.next_cursor,
-      };
-      return { ...current, pages: [first, ...older] };
-    });
-  }, [queryClient, key, row, readPage, scope, refreshSteps]);
+    await Promise.all([key, questionKey, stepsKey].map((queryKey) =>
+      queryClient.invalidateQueries({ queryKey, exact: true }, { throwOnError: true })));
+  }, [queryClient, key, questionKey, stepsKey, row, scope]);
+  const refreshAfterAction = useCallback(async () => {
+    refreshRoster();
+    await refresh().catch(() => undefined);
+  }, [refresh, refreshRoster]);
   const stop = useMutation({
     mutationFn: ({ grant, turnId }: { grant: LiveChatAgent; turnId: string }) => client.stop(grant, turnId),
-    onSettled: refresh,
+    onSettled: refreshAfterAction,
     retry: false,
   });
 
   const scopedData = timeline.data;
   const available = !timeline.isError && scopedData !== undefined;
   const entries = useMemo(() => liveEntries(scopedData?.pages ?? []), [scopedData]);
-  const settledInboxes = useMemo(() => new Set(entries.filter(isInboxTurn).flatMap((entry) =>
-    (entry.status === "running" || entry.status === "received") && entry.reply === null ? [] : [String(entry.inbox_id)]
-  )), [entries]);
-  const drafts = useLiveStream(row, client, refresh, settledInboxes, refreshSteps);
+  const drafts = useLiveStream(row, client, refresh, refreshRoster, wallNow);
   const priorStart = scopedData?.pages.at(-1)?.next_before_prior_id;
   const prior = useInfiniteQuery({
     queryKey: ["original-chat", "prior-timeline", agent, node, alias, priorStart],
@@ -266,14 +207,6 @@ export function useLiveConversation(
   const latest = entries.findLast((entry): entry is Extract<LiveTurn, { inbox_id: number }> =>
     isInboxTurn(entry) && entry.status !== "received"
   );
-  const latestTurn = scopedData === undefined ? undefined : latest ? `${latest.inbox_id}:${latest.status}` : null;
-  const lastQuestionTurn = useRef<{ scope: string; turn: typeof latestTurn } | null>(null);
-  useEffect(() => {
-    const previous = lastQuestionTurn.current;
-    lastQuestionTurn.current = { scope, turn: latestTurn };
-    if (previous?.scope === scope && previous.turn !== undefined &&
-      latestTurn !== undefined && previous.turn !== latestTurn) void refreshQuestions();
-  }, [latestTurn, refreshQuestions, scope]);
   const observed = new Set(entries.filter(isInboxTurn).map((entry) => entry.inbox_id));
   const unseenReceipts = receipts.filter(({ scope: target, message }) =>
     target !== scope || !observed.has(message.id));
@@ -329,7 +262,7 @@ export function useLiveConversation(
         } catch { setSendIssue("sendJournalUnavailable"); }
       } else {
         setSendIssue("sendUnconfirmed");
-        void refresh();
+        void refreshAfterAction();
       }
       return false;
     } finally {
@@ -343,25 +276,19 @@ export function useLiveConversation(
       completeLiveSend(journal, row.agent, attempt.key);
       setSendIssue(null);
     } catch { setSendIssue("sendJournalUnavailable"); }
-    void refresh();
+    void refreshAfterAction();
     return true;
   }
 
   const suggestions = useMemo(() => latestEntrySuggestions(entries), [entries]);
-  const activeInbox = active?.reply === null ? active.inbox_id_decimal : undefined;
-  const resumedItems = useMemo(
-    () => [...items, ...draftTimelineItems(drafts, activeInbox, active?.work_items?.flatMap((item) =>
-      item.kind === "agent_chat" && item.user_facing === true ? [item.payload] : []
-    ))],
-    [items, drafts, activeInbox, active?.work_items],
-  );
+  const resumedItems = useMemo(() => [...items, ...draftTimelineItems(drafts, items)], [items, drafts]);
 
   const runStatus = scopedData?.pages[0]?.attached_run_status;
-  const attachedRunning = runStatus === "running";
+  const attachedRunning = available && runStatus === "running";
   return {
     items: resumedItems,
     suggestions,
-    hasActiveWork: runStatus === undefined ? activeTurnId !== undefined : attachedRunning,
+    hasActiveWork: available && (runStatus === undefined ? activeTurnId !== undefined : attachedRunning),
     attachedRunning,
     activeTurnStartedAt: active?.started_at ?? null,
     serverClockOffsetMs: scopedData?.pages[0]?.serverClockOffsetMs,
@@ -385,13 +312,12 @@ export function useLiveConversation(
         void request.done.finally(() => {
           if (olderRead.current === request) olderRead.current = null;
         });
-      } else if (priorChanged) void refresh();
+      } else if (priorChanged) void refreshAfterAction();
       else if (hasOlderPrior) void prior.fetchNextPage({ cancelRefetch: false });
     },
     submit,
     pendingQuestions: questions.isFetchedAfterMount ? questions.data ?? [] : [],
     questionsFailed: questions.isError,
-    replaceQuestions(open: QuestionDisplay[]) { queryClient.setQueryData(questionKey, open); },
     answerQuestions: (body: AnswerQuestions, operationKey: string) => {
       if (!row) throw new Error("Missing live Chat grant.");
       return client.answerQuestions(row, body, operationKey);

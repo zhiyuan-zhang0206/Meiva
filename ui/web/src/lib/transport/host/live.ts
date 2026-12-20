@@ -86,7 +86,7 @@ export function readLiveCommands(payload: unknown): CommandItem[] {
   return payload.commands;
 }
 
-type Stream = (path: string, signal: AbortSignal, emit: (frame: LiveChatFrame) => void) => Promise<void>;
+type Stream = (path: string, signal: AbortSignal, emit: (frame: LiveChatFrame) => void, onActivity?: () => void) => Promise<void>;
 
 export function createLiveChatClient(authorize: () => LiveSession, request: Request, stream: Stream) {
   const incompleteSessions = new WeakSet<LiveSession>();
@@ -296,7 +296,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       }
       return payload;
     },
-    async watch(row: LiveChatAgent, signal: AbortSignal, emit: (frame: LiveChatFrame) => void) {
+    async watch(row: LiveChatAgent, signal: AbortSignal, emit: (frame: LiveChatFrame) => void, onActivity?: () => void) {
       const session = authorize();
       requireScope(session, row);
       const url = resource(row, AGENT_STREAM);
@@ -304,7 +304,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         if (signal.aborted) return;
         requireScope(session, row);
         emit(frame);
-      });
+      }, onActivity);
     },
     prepareSubmit(row: LiveChatAgent) {
       const session = authorize();

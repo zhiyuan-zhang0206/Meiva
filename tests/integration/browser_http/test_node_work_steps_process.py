@@ -53,8 +53,10 @@ def _outputs(row: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
 
 async def _head(lines: AsyncIterator[str]) -> None:
     async for line in lines:
-        if line == "event: timeline_head":
-            assert await anext(lines) == 'data: {"kind":"timeline_head"}'
+        if line == "event: snapshot_invalidated":
+            assert (await anext(lines)).startswith(
+                'data: {"kind":"snapshot_invalidated","version":'
+            )
             return
     raise AssertionError("SSE closed before the timeline invalidation")
 
@@ -74,7 +76,7 @@ async def _live_transition(
     async with client.stream("GET", f"{ingress}{_AGENT}/stream") as stream:
         assert stream.status_code == 200
         lines = stream.aiter_lines()
-        assert await anext(lines) == "event: reset"
+        assert await anext(lines) == "event: snapshot_invalidated"
         await _send(client, ingress, "fixture long work" if long_work else "fixture work step")
         while True:
             await _head(lines)
@@ -105,11 +107,13 @@ def _assert_live_work(response: httpx.Response, row: dict[str, JsonValue]) -> No
 
 def _assert_terminal_work(live: dict[str, JsonValue], terminal: dict[str, JsonValue]) -> None:
     assert terminal["inbox_id"] == live["inbox_id"]
-    assert terminal["started_at"] == live["started_at"]
-    assert isinstance(terminal["ended_at"], str)
-    assert [item["item_id"] for item in _work(terminal)] == [
-        item["item_id"] for item in _work(live)
-    ]
+    started, ended = terminal["started_at"], terminal["ended_at"]
+    assert isinstance(started, str) and isinstance(ended, str)
+    assert datetime.fromisoformat(started) <= datetime.fromisoformat(ended)
+    assert {str(item["item_id"]) for item in _work(terminal)} == {
+        str(item["item_id"]) for item in _work(live)
+    }
+    assert len(_outputs(terminal)) == len(_outputs(live))
     assert "fixture-private-result" in str(_outputs(terminal)[0]["payload"])
 
 
@@ -179,7 +183,7 @@ async def _agy_transition(
     async with client.stream("GET", f"{ingress}{_AGENT}/stream") as stream:
         assert stream.status_code == 200
         lines = stream.aiter_lines()
-        assert await anext(lines) == "event: reset"
+        assert await anext(lines) == "event: snapshot_invalidated"
         await _send(client, ingress, "fixture agy work step")
         if record_delayed:
             await _release_agy_evidence(client, ingress, home)

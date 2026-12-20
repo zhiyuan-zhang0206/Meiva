@@ -31,7 +31,6 @@ from base.agents.upload_delivery.host_attachments import AttachmentConflictError
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import RosterAgent, read_roster_rows
 from base.api_contracts.inbox_delivery import delivery_argument
-from base.api_contracts.live_chat import TimelineHead
 from base.api_contracts.web.attention import AttentionFocusIn
 from base.api_contracts.web.receipts import CancelTurnReceipt, ChatViewReceipt, CompactQueuedReceipt
 from base.api_contracts.web.session import BrowserError
@@ -75,7 +74,6 @@ from .capabilities.user.contracts import (
     UserEmpty,
     UserLiveRosterQuery,
     UserReadTurn,
-    UserScopedWatch,
     UserSubmit,
     UserTimelinePage,
     send_receipt,
@@ -116,7 +114,7 @@ from .interactions.user_routing.route_actions import (
 from .notifications.snapshot import HostNotifications
 from .peer.agent_label import LabelledAgent, agent_alias, birth_displays, labelled_agent
 from .peer.chat_view import ChatViewSubmission, write_chat_view
-from .peer.live_chat import LiveChatWatch
+from .peer.live_chat import ConversationStreams
 from .peer.user_activity import WorkerIdentity, directory_worker, managed_worker
 from .peer.user_relay import UserRelay
 from .peer.user_wire import LiveHostModel, UserAction
@@ -185,7 +183,7 @@ class LocalRoutes(UserRouteActions):
         default_factory=dict[UUID, ManagedBirthFacts]
     )
     lookup_number: Callable[[int], UUID | None] | None = None
-    watch: LiveChatWatch | None = None
+    watch: ConversationStreams | None = None
     workspaces: Mapping[UUID, Path] = field(default_factory=dict[UUID, Path])
     linked_files: LinkedFilePolicy | None = None
     questions: HostQuestions | None = None
@@ -212,7 +210,6 @@ class LocalRoutes(UserRouteActions):
         access.labels = self.labels
         access.roster = self.read_roster
         access.timeline = self._user_timeline
-        access.watch_timeline = self._user_watch_timeline
         access.send_message = self._user_send_message
         access.activity = self._user_activity
         access.history = self._user_history
@@ -252,7 +249,6 @@ class LocalRoutes(UserRouteActions):
         user = None if relay is None else relay.forward
         access = self.user_access
         access.peer_roster = None if relay is None else relay.peer_agent_rows
-        access.watch_timeline = self._user_watch_timeline
         if relay is None:
             access.live_roster = None
         else:
@@ -429,30 +425,11 @@ class LocalRoutes(UserRouteActions):
             _,
         ):
             view = write_chat_view(conn, request.command, born_displayed=born)
+        self._timeline_changed(agent)
         return _json(
             200,
             ChatViewReceipt(agent=agent, chat_view=view).model_dump(mode="json"),
         )
-
-    async def _watch_timeline(
-        self, request: UserScopedWatch, authorize: HostScopeCheck
-    ) -> JSONAnswer:
-        agent = self.require_agent(request.agent)
-        if self.watch is None:
-            return _json(404, {"error": "live Chat watch is unavailable"})
-
-        def check_authority() -> None:
-            with self.writes.local_turn_transaction(agent, write=False, authorize=authorize):
-                pass
-
-        await asyncio.to_thread(check_authority)
-        try:
-            page = await self.watch.wait(agent, request.watch.cursor)
-        except ConnectionError:
-            return _json(503, {"error": "live Chat watch is unavailable"})
-        if page.events:
-            await asyncio.to_thread(check_authority)
-        return 200, page.model_dump_json().encode(), "application/json"
 
     def require_agent(self, raw: UUID) -> UUID:
         agent = parse_agent_uuid(raw)
@@ -548,7 +525,7 @@ class LocalRoutes(UserRouteActions):
 
     def _timeline_changed(self, agent: UUID) -> None:
         if self.watch is not None:
-            self.watch.publish(agent, TimelineHead())
+            self.watch.invalidate(agent)
 
     async def read_turn(self, body: bytes) -> JSONAnswer:
         query = UserReadTurn.model_validate_json(body)

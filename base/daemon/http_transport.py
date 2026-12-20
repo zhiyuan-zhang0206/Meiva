@@ -13,7 +13,7 @@ import json
 import logging
 import math
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import BinaryIO
@@ -30,12 +30,19 @@ class FileBody:
     length: int
 
 
+@dataclass(frozen=True, slots=True)
+class IteratorBody:
+    chunks: AsyncIterator[bytes]
+    close: Callable[[], Awaitable[None]]
+
+
 # meiva:note
 # What the transport serves: a route answers status, body and content type, and may add response
 # headers (a byte-range answer's `Content-Range`) as a fourth element. The body is bytes held in
 # memory or a `FileBody` streamed from disk. Every `RouteHandler` is one.
 RouteAnswer = (
-    tuple[int, bytes | FileBody, str] | tuple[int, bytes | FileBody, str, Mapping[str, str]]
+    tuple[int, bytes | FileBody | IteratorBody, str]
+    | tuple[int, bytes | FileBody | IteratorBody, str, Mapping[str, str]]
 )
 ServedRoute = Callable[[bytes], Awaitable[RouteAnswer]]
 BearerRoute = Callable[[str | None, bytes], Awaitable[RouteAnswer]]
@@ -84,14 +91,16 @@ class KeepAlive:
 @dataclass(frozen=True, slots=True)
 class _Response:
     status: int
-    body: bytes | FileBody
+    body: bytes | FileBody | IteratorBody
     content_type: str
     headers: Mapping[str, str] = field(default_factory=dict[str, str])
     drained: bool = False
 
-    @property
-    def length(self) -> int:
-        return self.body.length if isinstance(self.body, FileBody) else len(self.body)
+    def framing(self) -> bytes:
+        if isinstance(self.body, IteratorBody):
+            return b"Transfer-Encoding: chunked\r\n"
+        length = self.body.length if isinstance(self.body, FileBody) else len(self.body)
+        return f"Content-Length: {length}\r\n".encode("ascii")
 
 
 class _BadFramingError(Exception):
@@ -227,7 +236,10 @@ async def _encoded(request: _Request, response: _Response, served: _Served) -> _
 
 
 def _response(
-    status: int, body: bytes | FileBody, content_type: str, headers: Mapping[str, str] | None = None
+    status: int,
+    body: bytes | FileBody | IteratorBody,
+    content_type: str,
+    headers: Mapping[str, str] | None = None,
 ) -> _Response:
     return _Response(status, body, content_type, headers or {})
 
@@ -243,7 +255,7 @@ def _head(response: _Response, *, keep_alive: bool) -> bytes:
     return (
         f"HTTP/1.1 {response.status} {reason}\r\n".encode("ascii")
         + f"Content-Type: {response.content_type}\r\n".encode("ascii")
-        + f"Content-Length: {response.length}\r\n".encode("ascii")
+        + response.framing()
         + extra.encode("ascii")
         + f"Connection: {connection}\r\n\r\n".encode("ascii")
     )
@@ -315,6 +327,13 @@ async def _send(writer: asyncio.StreamWriter, response: _Response, *, keep_alive
     if isinstance(body, bytes):
         await _write(writer, head + body)
         return True
+    if isinstance(body, IteratorBody):
+        await _write(writer, head)
+        async for chunk in body.chunks:
+            if chunk:
+                await _write(writer, f"{len(chunk):x}\r\n".encode("ascii") + chunk + b"\r\n")
+        await _write(writer, b"0\r\n\r\n")
+        return True
     if body.length == 0:
         await _write(writer, head)
         return True
@@ -357,6 +376,7 @@ def _reusable(request: _Request, response: _Response, served: _Served, *, nth: i
     keep_alive = served.keep_alive
     return (
         keep_alive is not None
+        and not isinstance(response.body, IteratorBody)
         and response.status < 400
         and nth + 1 < keep_alive.max_requests
         and served.serving()
@@ -380,11 +400,33 @@ async def _exchange(
     except _BadFramingError as exc:
         response = _json_response(400, {"error": str(exc)})
         reusable = False
+    if isinstance(response.body, IteratorBody):
+        await _send_iterator(reader, writer, response, response.body)
+        return False
     try:
         return await _send(writer, response, keep_alive=reusable) and reusable
     finally:
         if isinstance(response.body, FileBody):
             response.body.handle.close()
+
+
+async def _send_iterator(
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    response: _Response,
+    body: IteratorBody,
+) -> None:
+    try:
+        async with asyncio.TaskGroup() as tasks:
+            disconnect = tasks.create_task(reader.read(1))
+            send = tasks.create_task(_send(writer, response, keep_alive=False))
+            _ = await asyncio.wait((disconnect, send), return_when=asyncio.FIRST_COMPLETED)
+            _ = disconnect.cancel()
+            _ = send.cancel()
+    except* (ConnectionError, TimeoutError) as error:
+        _log.debug("Stream connection ended: %s", error)
+    finally:
+        await body.close()
 
 
 async def _serve_connection(

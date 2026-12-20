@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 
 import httpx
@@ -18,6 +19,7 @@ from base.host.net.peer_exchange import (
     PeerErrorReply,
     PeerNotHomeReply,
     PeerReplyTooLargeError,
+    open_peer_stream,
     post_peer_bytes,
 )
 
@@ -68,7 +70,7 @@ class AgentMessagePeerExchange:
         )
         return decode_agent_message(raw)
 
-    async def post_peer(self, node: str, path: str, payload: bytes, *, limit: int) -> bytes:
+    async def _url(self, node: str, path: str) -> httpx.URL:
         try:
             endpoint = self.endpoint_for(node)
         except KeyError as exc:
@@ -77,7 +79,17 @@ class AgentMessagePeerExchange:
             raise PeerContractError("invalid peer endpoint")
         if self.resolve_endpoint is not None:
             endpoint = await self.resolve_endpoint(endpoint)
-        url = endpoint.copy_with(path=path, query=None, fragment=None)
+        return endpoint.copy_with(path=path, query=None, fragment=None)
+
+    async def stream_peer(
+        self, node: str, path: str, payload: bytes
+    ) -> AbstractAsyncContextManager[httpx.Response]:
+        return open_peer_stream(
+            self.client, await self._url(node, path), payload, self.bearer_token
+        )
+
+    async def post_peer(self, node: str, path: str, payload: bytes, *, limit: int) -> bytes:
+        url = await self._url(node, path)
         try:
             return await post_peer_bytes(
                 self.client,

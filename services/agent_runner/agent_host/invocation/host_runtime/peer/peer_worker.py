@@ -167,7 +167,7 @@ async def serve_peer_worker(
     user: UserRelay | None,
     workers: UserWorkersPeer | None = None,
     clock: Callable[[], datetime] | None = None,
-    extra_routes: tuple[PeerRoute, ...] = (),
+    extra_routes: tuple[PeerRoute | StreamPeerRoute, ...] = (),
     deploy_context: tuple[HostConfig, Path | None, Path, int] | None = None,
     supervisor: ProcessSupervisor | None = None,
 ) -> None:

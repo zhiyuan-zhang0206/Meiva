@@ -148,7 +148,9 @@ async def _verify_cancel(client: httpx.AsyncClient, timeline: str) -> None:
             for entry in timeline_rows(r)
         ),
     )
-    recent = await client.get(timeline, params={"order": "desc", "limit": 1})
+    recent = await client.get(
+        timeline, params={"order": "desc", "limit": 1, "before_prior_id": "latest"}
+    )
     [latest] = timeline_rows(recent)
     assert latest["inbox_id"] == inbox_id and latest["input_source"] == "user"
     cursor = f"seq1:{latest['timeline_seq']}"
@@ -158,7 +160,9 @@ async def _verify_cancel(client: httpx.AsyncClient, timeline: str) -> None:
     assert prior["input"] == "delivered once" and prior["input_source"] == "user"
     assert _VALUES.validate_json(older.content)["next_cursor"] is None
 
-    stop = f"{_LIVE_TARGET}/turns/{inbox_id}/cancel"
+    turn = _VALUES.validate_json(recent.content)["active_turn_id"]
+    assert isinstance(turn, str)
+    stop = f"{_LIVE_TARGET}/turns/{turn}/cancel"
     cancelled = await client.post(stop)
     assert cancelled.status_code == 200, cancelled.text
     assert _VALUES.validate_json(cancelled.content)["cancel_requested"] is True
@@ -361,23 +365,22 @@ async def _next_event(lines: AsyncIterator[str]) -> tuple[str, dict[str, JsonVal
     raise AssertionError("Live Chat stream closed before the expected event")
 
 
+async def _wait_for_event(lines: AsyncIterator[str], expected: str) -> dict[str, JsonValue]:
+    while True:
+        name, data = await _next_event(lines)
+        if name == expected:
+            return data
+
+
 async def _assert_visible_provider_chunks(lines: AsyncIterator[str]) -> None:
-    name, body = await _next_event(lines)
-    assert name == "timeline_head"
-    for index, text in enumerate(("first ", "second")):
-        while name == "timeline_head":
-            assert body == {"kind": "timeline_head"}
-            name, body = await _next_event(lines)
-        assert name == "runtime_draft"
-        assert body == {
-            "kind": "runtime_draft",
-            "inbox_id": "1",
-            "block": 1,
-            "index": index,
-            "text": text,
-        }
-        if index == 0:
-            name, body = await _next_event(lines)
+    while True:
+        data = await _wait_for_event(lines, "draft")
+        if (draft := data["draft"]) is None:
+            continue
+        blocks = _ROWS.validate_python(_VALUES.validate_python(draft)["blocks"])
+        if [block["text"] for block in blocks] == ["first second"]:
+            assert str(blocks[0]["id"]).startswith("agent_chat:")
+            return
 
 
 async def test_live_chat_stream_forwards_only_scoped_provider_drafts(
@@ -420,10 +423,10 @@ async def _exercise_live_chat(
         assert remote.headers["cache-control"] == "no-store, no-transform"
         assert remote.headers["x-accel-buffering"] == "no"
         remote_lines = remote.aiter_lines()
-        assert (await _next_event(remote_lines))[0] == "reset"
+        _ = await _wait_for_event(remote_lines, "snapshot_invalidated")
         async with client.stream("GET", f"{host}{watch}") as local:
             local_lines = local.aiter_lines()
-            assert (await _next_event(local_lines))[0] == "reset"
+            _ = await _wait_for_event(local_lines, "snapshot_invalidated")
             reply = await client.post(
                 f"{ingress}{_AGENT_ROUTE}/inbox",
                 json={
@@ -461,11 +464,11 @@ async def _release_reconnected_stream(
 ) -> None:
     async with client.stream("GET", f"{host}{watch}") as reconnected:
         local_lines = reconnected.aiter_lines()
-        assert (await _next_event(local_lines))[0] == "reset"
+        _ = await _wait_for_event(local_lines, "snapshot_invalidated")
         (workspace_dir,) = (target / ".claude" / "projects").iterdir()
         (workspace_dir / "release-stream-fixture").touch()
-        assert (await _next_event(local_lines))[0] == "timeline_head"
-    assert (await _next_event(remote_lines))[0] == "timeline_head"
+        _ = await _wait_for_event(local_lines, "snapshot_invalidated")
+    _ = await _wait_for_event(remote_lines, "snapshot_invalidated")
 
 
 async def _assert_queued_live_head(
@@ -481,8 +484,8 @@ async def _assert_queued_live_head(
         json={"operation_key": queued_key, "content": "second tab message"},
     )
     assert queued.status_code == 200, queued.text
-    assert (await _next_event(local_lines))[0] == "timeline_head"
-    assert (await _next_event(remote_lines))[0] == "timeline_head"
+    _ = await _wait_for_event(local_lines, "snapshot_invalidated")
+    _ = await _wait_for_event(remote_lines, "snapshot_invalidated")
     busy = timeline_rows(await client.get(f"{ingress}{_AGENT_ROUTE}/timeline"))
     assert [entry["status"] for entry in busy] == ["running", "received"]
     assert busy[1]["browser_send_id"] == queued_key.replace("node-send-v2:", "web-send:")

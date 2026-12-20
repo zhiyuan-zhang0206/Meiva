@@ -11,7 +11,6 @@ from uuid import UUID
 
 from base.agents.context import HostedContext
 from base.api_contracts.agent_contract import DEFAULT_HARNESS, Harness, is_built_in
-from base.api_contracts.live_chat import RuntimeDraft, StepsUpdated, TimelineHead
 from services.agent_runner.agent_host.invocation.external.meiva_harness import MeivaHarnessSessions
 from services.agent_runner.agent_host.invocation.external.meiva_harness_config import (
     MeivaHarnessConfig,
@@ -33,10 +32,11 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.runti
     compose_handoff,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_label import shown_labels
-from services.agent_runner.agent_host.invocation.host_runtime.peer.live_chat import LiveChatWatch
+from services.agent_runner.agent_host.invocation.host_runtime.peer.live_chat import (
+    ConversationStreams,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.quiesce import QuiesceGate
 from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk import HostSDKServer
-from services.agent_runner.agent_host.invocation.provider.reply_stream import VisibleDraft
 from services.agent_runner.agent_host.invocation.settlement.delivery_projection import RecordProfile
 
 from ...settlement.projection_store import latest_projected_turn
@@ -76,15 +76,6 @@ def _profile(
     )
 
 
-def _draft_sink(watch: LiveChatWatch, agent: UUID, inbox_id: int) -> VisibleDraft:
-    def publish(block: int, index: int, text: str) -> None:
-        watch.publish(
-            agent, RuntimeDraft(inbox_id=str(inbox_id), block=block, index=index, text=text)
-        )
-
-    return publish
-
-
 def host_delivery(
     writes: HostLocalWrites,
     process: HostProcess,
@@ -92,7 +83,7 @@ def host_delivery(
     active: set[UUID],
     harness: RuntimeHarnesses,
     sdk: HostSDKServer | None,
-    watch: LiveChatWatch | None,
+    watch: ConversationStreams,
     usage: HostUsageServices,
 ) -> tuple[DeliveryService, dict[UUID, Harness], QuiesceGate, Callable[[UUID], Awaitable[None]]]:
     del home
@@ -131,8 +122,7 @@ def host_delivery(
         return None if harness.standing_context is None else harness.standing_context(agent)
 
     def timeline_changed(agent: UUID) -> None:
-        if watch is not None:
-            _ = loop.call_soon_threadsafe(watch.publish, agent, TimelineHead())
+        _ = loop.call_soon_threadsafe(watch.invalidate, agent)
 
     async def admit(agent: UUID) -> bool:
         if not await drivers.ready(agent):
@@ -185,9 +175,8 @@ def host_delivery(
         active_handoff=harness.active_handoff,
         opening_notes=opening_notes,
         previous_turn=previous,
-        draft_for=None if watch is None else partial(_draft_sink, watch),
+        draft_changed=watch.draft_changed,
         timeline_changed=timeline_changed,
-        steps_changed=None if watch is None else lambda agent: watch.publish(agent, StepsUpdated()),
         admit=admit,
         steering_allowed=steering_allowed,
         frozen=frozen,

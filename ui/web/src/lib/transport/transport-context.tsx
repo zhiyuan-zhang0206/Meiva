@@ -94,7 +94,6 @@ export interface LiveContinuationView {
   readonly answerQuestions?: (
     body: AnswerQuestions, key: string,
   ) => Promise<{ kind: "settled" } | { kind: "changed"; open: QuestionDisplay[] }>;
-  readonly replaceQuestions?: (open: QuestionDisplay[]) => void;
   readonly refreshQuestions?: () => Promise<void>;
   readonly steps?: AgentStepsSnapshot;
   readonly hasMoreOlder: boolean;

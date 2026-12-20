@@ -47,7 +47,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.
     UserEmpty,
     UserLabel,
     UserLiveRosterQuery,
-    UserTimelineRequest,
+    UserTimelinePage,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.user.table import (
     OperationBinding,
@@ -156,7 +156,7 @@ def test_user_contracts_are_strict() -> None:
     with pytest.raises(ValidationError):
         _ = UserLiveRosterQuery.model_validate_json(b'{"focus":"0"}')
     with pytest.raises(ValidationError):
-        _ = UserTimelineRequest.model_validate_json(b'{"agent":"not-a-uuid"}')
+        _ = UserTimelinePage.model_validate_json(b'{"agent":"not-a-uuid"}')
     with pytest.raises(ValidationError):
         _ = UserAttachmentRequest.model_validate_json(
             b'{"agent":"0190a000-0000-7000-8000-000000000305","mode":"send"}'

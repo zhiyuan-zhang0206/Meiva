@@ -17,6 +17,7 @@ from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_facts
 from base.agents.to_user.delivery.sqlite_store import append_inline_publication
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.inbox_delivery import InboxDelivery
+from base.api_contracts.live_chat import ConversationDraft
 from base.clock import Clock
 from base.host.boundary.untyped import object_of
 from base.lm.harness.events import (
@@ -50,9 +51,11 @@ from services.agent_runner.agent_host.invocation.host_local import (
 )
 from services.agent_runner.agent_host.invocation.provider.reply_stream import (
     ProviderReplyDrafts,
-    VisibleDraft,
 )
-from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
+from services.agent_runner.agent_host.invocation.provider.work_steps import (
+    ProviderWorkSteps,
+    work_item_id,
+)
 from services.agent_runner.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
     read_delivery_interrupt,
@@ -64,6 +67,7 @@ from services.agent_runner.agent_host.invocation.settlement.projection_store imp
 )
 from services.agent_runner.agent_host.invocation.settlement.stop_note import stage_stop_note
 
+from .conversation_draft import append_visible_text, read_draft
 from .delivery_session import AgentLane, Compact, LiveTurn, SessionDriver, Terminal
 
 _PAGE = 128
@@ -84,9 +88,8 @@ class DeliveryService:
         active_handoff: Callable[[UUID], tuple[int | None, bool]] | None = None,
         opening_notes: Callable[[HarnessTurn], tuple[object, ...]] | None = None,
         previous_turn: Callable[[UUID], Awaitable[PreviousTurn | None]] | None = None,
-        draft_for: Callable[[UUID, int], VisibleDraft | None] | None = None,
+        draft_changed: Callable[[UUID], None] | None = None,
         timeline_changed: Callable[[UUID], None] | None = None,
-        steps_changed: Callable[[UUID], None] | None = None,
         admit: Callable[[UUID], Awaitable[bool]] | None = None,
         steering_allowed: Callable[[UUID], bool] | None = None,
         frozen: Callable[[UUID], bool] | None = None,
@@ -99,8 +102,8 @@ class DeliveryService:
         self._mint_selection = mint_selection
         self._sender_lookup, self._hosted_context = sender_lookup, hosted_context
         self._active_handoff, self._opening_notes = active_handoff, opening_notes
-        self._previous_turn, self._draft_for = previous_turn, draft_for
-        self._timeline_changed, self._steps_changed = timeline_changed, steps_changed
+        self._previous_turn, self._draft_changed = previous_turn, draft_changed
+        self._timeline_changed = timeline_changed
         self._admit, self._steering_allowed, self._frozen = admit, steering_allowed, frozen
         self._block_new_claims, self._on_turn_finished = block_new_claims, on_turn_finished
         self._agent_lock, self._policy = agent_lock, policy
@@ -129,6 +132,10 @@ class DeliveryService:
     def _active(self, agent: UUID) -> LiveTurn | None:
         state = self._agents.get(agent)
         return None if state is None else state.active
+
+    def current_draft(self, agent: UUID) -> ConversationDraft | None:
+        active = self._active(agent)
+        return None if active is None else read_draft(active)
 
     def running_turn_id(self, agent: UUID) -> str | None:
         active = self._active(agent)
@@ -284,19 +291,19 @@ class DeliveryService:
 
         async def publish(item: TimelineItem) -> None:
             active.work[item.item_id] = item
-            if self._steps_changed is not None:
-                self._steps_changed(agent)
+            self.notify_timeline(agent)
 
         active.steps = ProviderWorkSteps(publish, clock=self.now)
         session = state.session
         if session is not None:
 
-            def draft(block: int, index: int, text: str) -> None:
-                if self._draft_for is None or not active.members:
-                    return
-                sink = self._draft_for(agent, min(active.members))
-                if sink is not None:
-                    sink(block, index, text)
+            def draft(block: str, text: str) -> None:
+                if (
+                    self._draft_changed is not None
+                    and state.active is active
+                    and append_visible_text(active, work_item_id("agent_chat", block), text)
+                ):
+                    self._draft_changed(agent)
 
             active.drafts = ProviderReplyDrafts(Harness(session.harness), draft)
         self.notify_timeline(agent)

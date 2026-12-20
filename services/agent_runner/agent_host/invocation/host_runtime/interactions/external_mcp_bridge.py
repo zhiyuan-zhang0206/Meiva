@@ -133,7 +133,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
             client_claim=client_claim,
             seed_sync_state=self.seed_sync_state,
             publish_reply=self._publish_agent_reply,
-            notify=lambda agent: self._notify_watch(str(agent)),
+            notify=self._notify_snapshot,
         )
         self.capabilities = HostCapabilityService(
             open_db=self.open_db,
@@ -167,9 +167,9 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin, HostS
     def open_db(self, *, read_only: bool = False) -> AbstractContextManager[Connection]:
         return host_db_connection(self.host_db_path, read_only=read_only, darwin=self.darwin)
 
-    def _notify_watch(self, agent_uuid: str) -> None:
+    def _notify_snapshot(self, agent: UUID) -> None:
         if self.notify is not None:
-            self.notify(UUID(agent_uuid))
+            self.notify(agent)
 
     async def _publish_agent_reply(self, agent_uuid: str, payload: dict[str, object]) -> None:
         targets = await asyncio.to_thread(self.list_targets_for, agent_uuid)

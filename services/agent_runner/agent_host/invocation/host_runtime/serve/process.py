@@ -11,7 +11,6 @@ from uuid import UUID
 from base.agents.inbox.host_write import NotCurrentHostError, OriginPrincipal
 from base.agents.incarnation.host_capability_wire import RESTART_REQUEST_LIMIT
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import StepsUpdated, TimelineHead
 from base.api_contracts.notification import NotificationSnapshot
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.daemon.health import RouteHandler, start_health_server, stop_health_server
@@ -68,9 +67,10 @@ from ..interactions.timeline_turn import timeline_sender_lookup
 from ..notifications.snapshot import HostNotifications
 from ..peer.agent_calls import AgentPeerCalls
 from ..peer.agent_label import agent_alias, birth_displays
+from ..peer.conversation import ConversationEndpoint
 from ..peer.host_status import HostStatusService, host_status
-from ..peer.listener import PeerRoute
-from ..peer.live_chat import LiveChatWatch
+from ..peer.listener import PeerRoute, StreamPeerRoute
+from ..peer.live_chat import ConversationStreams
 from ..peer.peer_worker import PeerWorker, serve_peer_worker, start_peer_worker
 from ..peer.queue_workers import QueueWake, sweep_queues
 from ..peer.user_activity import UserActivity
@@ -157,13 +157,11 @@ async def _reconcile_builtins(
     return builtins
 
 
-def _steps_publisher(watch: LiveChatWatch | None) -> Callable[[UUID], None] | None:
-    if watch is None:
-        return None
+def _steps_publisher(watch: ConversationStreams) -> Callable[[UUID], None]:
     loop = asyncio.get_running_loop()
 
     def publish(agent: UUID) -> None:
-        _ = loop.call_soon_threadsafe(watch.publish, agent, StepsUpdated())
+        _ = loop.call_soon_threadsafe(watch.invalidate, agent)
 
     return publish
 
@@ -352,8 +350,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             if managed is None and not client_owned
             else AgentMessageDelivery(writes, outbox.wake)
         )
-        nonce = process.read_nonce
-        watch = LiveChatWatch(active, nonce()[:32]) if nonce is not None else None
+        watch = ConversationStreams()
         shells = HostShells(writes, home, process.clock.now, token_factory=process.read_nonce)
         lifecycle = LifecycleAccess(shells=shells)
         sdk = await _start_sdk(
@@ -441,13 +438,12 @@ def _bind_client_services(
     provisioned: ProvisionedHost,
     bridge: HostExternalMcpBridge,
     sender_lookup: SenderLookup,
-    watch: LiveChatWatch | None,
+    watch: ConversationStreams,
 ) -> None:
     inbox.sender_lookup = sender_lookup
     inbox.record_free_agents = provisioned.record_free_agents
     inbox.record_free_delivery = bridge.inbox_committed
-    if watch is not None:
-        inbox.notify = bridge.notify = lambda agent: watch.publish(agent, TimelineHead())
+    inbox.notify = bridge.notify = watch.invalidate
 
 
 def _peer_host_deliver(peer: PeerWorker | None) -> HostDeliverFn | None:
@@ -481,7 +477,7 @@ async def _run_live_services(
     delivery_service: DeliveryService,
     provider_roster: dict[UUID, Harness],
     quiesce: QuiesceGate,
-    watch: LiveChatWatch | None,
+    watch: ConversationStreams,
     shells: HostShells,
     lifecycle: LifecycleAccess,
     usage: HostUsageServices,
@@ -707,10 +703,19 @@ async def _run_live_services(
             body_limits={("POST", RUNTIME_CONFIGURE_PATH): RESTART_REQUEST_LIMIT},
         )
         _ = listeners.push_async_callback(stop_health_server, server)
+        conversation = ConversationEndpoint(
+            op_relay, watch, local_routes.agent_by_alias, delivery_service.current_draft
+        )
         browser = process.browser
         browser_cfg = browser and replace(browser, updating=quiesce.updating)
         await maybe_start_browser_server(
-            tasks, listeners, browser_cfg, extra_routes, mcp_router=mcp_router, clock=process.clock
+            tasks,
+            listeners,
+            browser_cfg,
+            extra_routes,
+            mcp_router=mcp_router,
+            clock=process.clock,
+            open_conversation=conversation.open,
         )
         _log.info("Agent Host ready on 127.0.0.1:%s", config.port)
         workers.start_active(provisioned.attached_agents | provisioned.record_free_agents)
@@ -722,7 +727,15 @@ async def _run_live_services(
         _ = tasks.create_task(mcp_bridge.hub.run_webhook_worker(stop))
         _ = tasks.create_task(run_schedule_engine(engine, stop))
         _start_peer_tasks(
-            tasks, peer, home, process, stop, op_relay, op_workers, mcp_bridge, sched_peer
+            tasks,
+            peer,
+            home,
+            process,
+            stop,
+            op_relay,
+            op_workers,
+            mcp_bridge,
+            (*sched_peer, conversation.route()),
         )
         _ = await stop.wait()
         quiesce.shutdown(delivery_service.cancel_for_shutdown)
@@ -740,13 +753,13 @@ def _start_peer_tasks(
     user: UserRelay | None,
     workers: UserWorkersPeer | None,
     mcp_bridge: HostExternalMcpBridge,
-    schedule_peer_routes: tuple[PeerRoute, ...],
+    peer_routes: tuple[PeerRoute | StreamPeerRoute, ...],
 ) -> None:
     if peer is None:
         return
     poll_s = process.config.poll_s
     ctx = process.config, process.config_path, process.user_home, process.euid
-    peer_extra_routes = (mcp_bridge.sync_route(), *schedule_peer_routes)
+    peer_extra_routes = (mcp_bridge.sync_route(), *peer_routes)
     _ = tasks.create_task(
         serve_peer_worker(
             peer,

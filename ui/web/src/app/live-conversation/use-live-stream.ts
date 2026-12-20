@@ -1,144 +1,178 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { ApiError } from "@/lib/transport/api";
 import type { LiveChatClient, LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 
-interface Draft {
-  readonly key: string;
-  readonly inbox: string;
-  readonly index: number;
-  readonly text: string;
-}
-
-type Drafts = ReadonlyMap<string, Draft>;
-const EMPTY: Drafts = new Map();
-const MAX_BLOCK_CHARS = 64_000;
-
-export function foldLiveDraft(drafts: Drafts, frame: LiveChatFrame): Drafts {
-  if (frame.kind === "reset") return EMPTY;
-  if (frame.kind !== "runtime_draft") return drafts;
-  const key = `${frame.inbox_id}:${frame.block}`;
-  const before = drafts.get(key);
-  if (frame.index === 0 && !before && drafts.size < 64) {
-    return new Map(drafts).set(key, { key, inbox: frame.inbox_id, index: 0, text: frame.text });
-  }
-  if (!before) return drafts;
-  const next = new Map(drafts);
-  if (frame.index !== before.index + 1 || before.text.length + frame.text.length > MAX_BLOCK_CHARS) {
-    next.delete(key);
-  } else {
-    next.set(key, { ...before, index: frame.index, text: before.text + frame.text });
-  }
-  return next;
-}
+type Draft = Extract<LiveChatFrame, { kind: "draft" }>["draft"];
 
 export function useLiveStream(
   row: LiveChatAgent | undefined,
   client: LiveChatClient,
   refresh: () => Promise<void>,
-  settledInboxes: ReadonlySet<string>,
-  refreshSteps?: () => Promise<void>,
-) {
-  const [sample, setSample] = useState(() => ({ row, drafts: EMPTY }));
-  const current = sample.row === row ? sample.drafts : EMPTY;
-  const drafts = Array.from(current.values()).some(({ inbox }) => settledInboxes.has(inbox))
-    ? new Map([...current].filter(([, { inbox }]) => !settledInboxes.has(inbox)))
-    : current;
-  if (sample.row !== row || drafts !== current) setSample({ row, drafts });
+  refreshRoster: () => void,
+  wallNow: () => number,
+): Draft {
+  const scope = row && `${row.node}:${row.agent}`;
+  const [sample, setSample] = useState<{ scope: string; client: LiveChatClient; draft: Draft }>();
+  const read = useEffectEvent(refresh);
+  const roster = useEffectEvent(refreshRoster);
+  const watch = useEffectEvent((signal: AbortSignal, emit: (frame: LiveChatFrame) => void, onActivity: () => void) => {
+    if (!row) throw new Error("Missing live Chat grant.");
+    return client.watch(row, signal, emit, onActivity);
+  });
 
   useEffect(() => {
-    if (!row) return;
-    const abort = new AbortController();
-    let failures = 0;
-    let refreshing = false;
-    let refreshQueued = false;
-    async function refreshHead() {
-      refreshQueued = true;
-      if (refreshing) return;
-      refreshing = true;
-      try {
-        while (refreshQueued && !abort.signal.aborted) {
-          refreshQueued = false;
-          await refresh();
-        }
-      } finally {
-        refreshing = false;
-      }
-    }
+    if (scope === undefined) return;
+    const currentScope = scope;
+    let attempt: AbortController | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    async function connect(grant: LiveChatAgent) {
-      let reconnect = true;
-      const connection = { opened: false };
-      try {
-        await client.watch(grant, abort.signal, (frame) => {
-          if (abort.signal.aborted) return;
-          connection.opened = true;
-          failures = 0;
-          if (frame.kind === "steps_updated") {
-            void refreshSteps?.().catch(() => undefined);
-            return;
-          }
-          if (frame.kind !== "runtime_draft") void refreshHead().catch(() => undefined);
-          if (frame.kind === "timeline_head") return;
-          setSample((previous) => {
-            if (previous.row !== grant) return previous;
-            const next = foldLiveDraft(previous.drafts, frame);
-            return next === previous.drafts ? previous : { row: grant, drafts: next };
-          });
-        });
-      } catch (error: unknown) {
-        reconnect = !(error instanceof ApiError && [401, 403, 404, 405, 409].includes(error.status));
-      }
-      if (abort.signal.aborted) return;
-      setSample((previous) => previous.row === grant ? { row: grant, drafts: EMPTY } : previous);
-      if (connection.opened) void refreshHead().catch(() => undefined);
-      if (reconnect) {
-        retry = setTimeout(() => void connect(grant), Math.min(1_000 * 2 ** failures++, 20_000));
-      }
+    let failures = 0;
+    let lastFrame = wallNow();
+    let suspended = document.visibilityState === "hidden";
+    const clear = () => setSample(undefined);
+
+    function reset() {
+      attempt?.abort();
+      attempt = undefined;
+      clearTimeout(retry);
+      clear();
     }
 
-    void connect(row);
-    return () => {
-      abort.abort();
-      clearTimeout(retry);
-    };
-  }, [row, client, refresh, refreshSteps]);
+    async function connect() {
+      reset();
+      if (suspended) return;
+      const controller = new AbortController();
+      attempt = controller;
+      const { signal } = controller;
+      let queued = false;
+      let refreshing = false;
+      let latest: Draft = null;
+      const show = () => setSample({ scope: currentScope, client, draft: latest });
 
-  return drafts;
+      async function refreshSnapshot() {
+        queued = true;
+        if (refreshing) return;
+        refreshing = true;
+        try {
+          while (queued && !signal.aborted) {
+            queued = false;
+            await read();
+          }
+          if (!signal.aborted) {
+            roster();
+            show();
+          }
+        } catch {
+          if (!signal.aborted) reconnect();
+        } finally {
+          refreshing = false;
+        }
+      }
+
+      let attached = false;
+      function onFrame(frame: LiveChatFrame) {
+        if (signal.aborted) return;
+        failures = 0;
+        if (frame.kind === "snapshot_invalidated") {
+          attached = true;
+          latest = null;
+          clear();
+          void refreshSnapshot();
+        } else {
+          latest = frame.draft;
+          if (attached && !refreshing) show();
+        }
+      }
+
+      try {
+        await read();
+        if (signal.aborted) return;
+        lastFrame = wallNow();
+        await watch(signal, onFrame, () => {
+          const now = wallNow();
+          if (now - lastFrame >= 25_000) throw new Error("Live Chat transport paused.");
+          lastFrame = now;
+        });
+        signal.throwIfAborted();
+      } catch (error: unknown) {
+        if (signal.aborted) return;
+        if (error instanceof ApiError && [401, 403, 404, 405, 409].includes(error.status)) {
+          reset();
+          roster();
+          return;
+        }
+      }
+      reconnect();
+    }
+
+    function reconnect() {
+      reset();
+      if (!suspended) retry = setTimeout(() => void connect(), Math.min(1_000 * 2 ** failures++, 20_000));
+    }
+
+    function resume() {
+      suspended = document.visibilityState === "hidden";
+      void connect();
+    }
+
+    function hide() {
+      suspended = true;
+      reset();
+    }
+
+    function focus() {
+      if (!suspended && (attempt === undefined || wallNow() - lastFrame >= 25_000)) resume();
+    }
+
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", resume);
+    window.addEventListener("online", resume);
+    window.addEventListener("focus", focus);
+    void connect();
+    return () => {
+      attempt?.abort();
+      clearTimeout(retry);
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("pageshow", resume);
+      window.removeEventListener("online", resume);
+      window.removeEventListener("focus", focus);
+    };
+  }, [scope, client, wallNow]);
+
+  return sample?.scope === scope && sample?.client === client ? sample.draft : null;
 }
 
-export function draftTimelineItems(
-  drafts: Drafts, activeInbox: string | undefined, durableText: readonly string[] = [],
-): BackendTimelineItem[] {
-  const unmatched = durableText.map((text) => ({
-    body: text.trimEnd().replace(/\n\[Truncated\]$/, ""),
-    truncated: text.endsWith("\n[Truncated]"),
+export function draftTimelineItems(draft: Draft, committed: readonly BackendTimelineItem[]): BackendTimelineItem[] {
+  if (draft === null) return [];
+  const present = new Set(committed.map((item) => item.item_id));
+  return [
+    ...draft.work.filter((item) => !present.has(item.id)).map((item) => ({ ...item, visible: false })),
+    ...draft.blocks.filter((block) => !present.has(block.id)).map((block) => ({
+      id: `host-live-draft:${draft.turn}:${block.id}`,
+      kind: "agent_chat" as const,
+      text: block.text,
+      visible: true,
+      started_at: null,
+      ended_at: null,
+    })),
+  ].map((item) => ({
+    item_id: item.id,
+    kind: item.kind,
+    payload: item.text,
+    source: null,
+    inbound_id: null,
+    created_at: null,
+    started_at: item.started_at,
+    ended_at: item.ended_at,
+    show_timestamp: false,
+    partial: true,
+    user_facing: item.visible,
+    runtimeQuoteEligible: false,
   }));
-  function overlaps(text: string) {
-    const draft = text.trimEnd();
-    const match = unmatched.findIndex(({ body, truncated }) =>
-      body.startsWith(draft) || (truncated && draft.startsWith(body))
-    );
-    if (match === -1) return false;
-    unmatched.splice(match, 1);
-    return true;
-  }
-  return Array.from(drafts.values(), ({ key, inbox, text }): BackendTimelineItem | null =>
-    inbox === activeInbox && !overlaps(text) ? {
-      item_id: `host-live-draft:${key}`,
-      kind: "agent_chat",
-      payload: text,
-      source: null,
-      inbound_id: null,
-      created_at: null,
-      show_timestamp: false,
-      partial: true,
-      user_facing: true,
-      runtimeQuoteEligible: false,
-    } : null,
-  ).filter((item) => item !== null);
 }

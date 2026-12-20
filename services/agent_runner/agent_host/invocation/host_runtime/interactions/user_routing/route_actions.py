@@ -38,14 +38,12 @@ from ...capabilities.user.contracts import (
     UserAnswerQuestions,
     UserCommandsQuery,
     UserHistory,
-    UserScopedWatch,
     UserSubmit,
     UserTimelinePage,
     user_json,
 )
 from ...history import read_history
 from ...peer.chat_view import ChatViewSubmission
-from ...peer.live_chat import LiveChatWatch
 from ..file_routes import UserFiles
 from ..questions import HostQuestions, ResolvedQuestions
 from ..steps import HostSteps
@@ -77,7 +75,6 @@ class UserRouteActions:
     workspaces: Mapping[UUID, Path]
     linked_files: LinkedFilePolicy | None
     delivery: UserDelivery
-    watch: LiveChatWatch | None
     attention_focus: Callable[[AttentionFocusIn], Awaitable[JSONAnswer]] | None
 
     @property
@@ -87,9 +84,6 @@ class UserRouteActions:
     def _timeline_changed(self, agent: UUID) -> None: ...
     async def _query_timeline(
         self, query: UserTimelinePage, *, authorize: HostScopeCheck | None = None
-    ) -> JSONAnswer: ...
-    async def _watch_timeline(
-        self, request: UserScopedWatch, authorize: HostScopeCheck
     ) -> JSONAnswer: ...
     async def _commit_message(
         self, message: UserSubmit, *, authorize: HostScopeCheck | None = None
@@ -102,11 +96,6 @@ class UserRouteActions:
         self, request: UserTimelinePage, authorize: HostScopeCheck | None
     ) -> JSONAnswer:
         return await self._query_timeline(request, authorize=authorize)
-
-    async def _user_watch_timeline(
-        self, request: UserScopedWatch, authorize: HostScopeCheck
-    ) -> JSONAnswer:
-        return await self._watch_timeline(request, authorize)
 
     async def _user_send_message(
         self, request: UserSubmit, authorize: HostScopeCheck | None

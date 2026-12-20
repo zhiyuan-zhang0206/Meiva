@@ -46,10 +46,8 @@ from .contracts import (
     UserHistory,
     UserLabel,
     UserLiveRosterQuery,
-    UserScopedWatch,
     UserSubmit,
     UserTimelinePage,
-    UserTimelineRequest,
     user_json,
 )
 
@@ -107,7 +105,6 @@ class UserAccess:
     timeline: Callable[[UserTimelinePage, UserAuthorize | None], Awaitable[JSONAnswer]] | None = (
         None
     )
-    watch_timeline: Callable[[UserScopedWatch, UserAuthorize], Awaitable[JSONAnswer]] | None = None
     send_message: Callable[[UserSubmit, UserAuthorize | None], Awaitable[JSONAnswer]] | None = None
     activity: Callable[[UserActivityQuery, UserAuthorize | None], Awaitable[JSONAnswer]] | None = (
         None
@@ -196,20 +193,14 @@ class UserCapability:
     async def timeline(
         self,
         caller: UserCaller,
-        request: UserTimelineRequest,
+        request: UserTimelinePage,
         authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         del caller
-        inner = request.root
-        if isinstance(inner, UserScopedWatch):
-            watch = self._access.watch_timeline
-            if watch is None:
-                raise _missing("timeline watch")
-            return await watch(inner, self._require_authorize(authorize))
         timeline = self._access.timeline
         if timeline is None:
             raise _missing("timeline")
-        return await timeline(inner, authorize)
+        return await timeline(request, authorize)
 
     async def send_message(
         self,
@@ -501,7 +492,7 @@ class UserOperations:
     async def user_timeline(
         self,
         caller: UserCaller,
-        request: UserTimelineRequest,
+        request: UserTimelinePage,
         authorize: UserAuthorize | None,
     ) -> JSONAnswer:
         return await self._user.timeline(caller, request, authorize)
@@ -716,7 +707,7 @@ async def invoke_user(
 
 def user_request_agent(request: BaseModel) -> UUID | None:
     inner: BaseModel = request
-    if isinstance(request, (UserTimelineRequest, UserAttachmentRequest)):
+    if isinstance(request, UserAttachmentRequest):
         inner = request.root
     if isinstance(
         inner,
@@ -741,6 +732,6 @@ def user_request_agent(request: BaseModel) -> UUID | None:
 
 def user_payload(request: BaseModel) -> bytes:
     inner: BaseModel = request
-    if isinstance(request, (UserTimelineRequest, UserAttachmentRequest)):
+    if isinstance(request, UserAttachmentRequest):
         inner = request.root
     return inner.model_dump_json(exclude_unset=True).encode()

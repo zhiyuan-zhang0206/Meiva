@@ -184,7 +184,7 @@ afterEach(() => {
   useStore.setState({ toast: null });
 });
 
-it("applies optimistic mark_chat_unread at 0ms while POST is pending and settles on receipt", async () => {
+it("refreshes unread from the roster after mark_chat_unread", async () => {
   const initial = { hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null };
   const harness = setupLiveHarness(initial);
   renderWithProviders(
@@ -200,7 +200,7 @@ it("applies optimistic mark_chat_unread at 0ms while POST is pending and settles
   await waitFor(() => expect(harness.viewCalls).toHaveLength(1));
 
   const view = screen.getByTestId("agent-view");
-  expect(view.getAttribute("data-unread")).toBe("true");
+  expect(view.getAttribute("data-unread")).toBe("false");
   expect(view.getAttribute("data-manual-rev")).toBe("null");
 
   const confirmed = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "1" };
@@ -213,11 +213,11 @@ it("applies optimistic mark_chat_unread at 0ms while POST is pending and settles
     await Promise.resolve();
   });
 
-  expect(view.getAttribute("data-unread")).toBe("true");
+  await waitFor(() => expect(view.getAttribute("data-unread")).toBe("true"));
   expect(view.getAttribute("data-manual-rev")).toBe("1");
 });
 
-it("applies optimistic clear_chat_unread and advance_chat_seen at 0ms while POSTs are pending", async () => {
+it("preserves the roster while clear_chat_unread and advance_chat_seen are pending", async () => {
   useStore.getState().setActiveId(AGENT_ID);
   const initial = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "4" };
   const harness = setupLiveHarness(initial);
@@ -235,9 +235,9 @@ it("applies optimistic clear_chat_unread and advance_chat_seen at 0ms while POST
   await waitFor(() => expect(harness.viewCalls).toHaveLength(2));
 
   const view = screen.getByTestId("agent-view");
-  expect(view.getAttribute("data-unread")).toBe("false");
-  expect(view.getAttribute("data-manual-rev")).toBe("null");
-  expect(view.getAttribute("data-seen-seq")).toBe("11");
+  expect(view.getAttribute("data-unread")).toBe("true");
+  expect(view.getAttribute("data-manual-rev")).toBe("4");
+  expect(view.getAttribute("data-seen-seq")).toBe("5");
 
   const confirmed = { hidden: false, unread: false, seen_seq: "11", manual_unread_revision: null };
   harness.setServerView(confirmed);
@@ -252,11 +252,11 @@ it("applies optimistic clear_chat_unread and advance_chat_seen at 0ms while POST
     await Promise.resolve();
   });
 
-  expect(view.getAttribute("data-unread")).toBe("false");
+  await waitFor(() => expect(view.getAttribute("data-unread")).toBe("false"));
   expect(view.getAttribute("data-seen-seq")).toBe("11");
 });
 
-it("applies optimistic hide and unhide at 0ms while POST is pending", async () => {
+it("refreshes visibility from the roster after hide and unhide", async () => {
   useStore.getState().setActiveId(AGENT_ID);
   const initial = { hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null };
   const harness = setupLiveHarness(initial);
@@ -273,8 +273,8 @@ it("applies optimistic hide and unhide at 0ms while POST is pending", async () =
   await waitFor(() => expect(harness.viewCalls).toHaveLength(1));
 
   const view = screen.getByTestId("agent-view");
-  expect(view.getAttribute("data-hidden")).toBe("true");
-  expect(screen.getByTestId("can-unhide").textContent).toBe("true");
+  expect(view.getAttribute("data-hidden")).toBe("false");
+  expect(screen.getByTestId("can-unhide").textContent).toBe("false");
 
   const hiddenConfirmed = { ...initial, hidden: true };
   harness.setServerView(hiddenConfirmed);
@@ -286,10 +286,11 @@ it("applies optimistic hide and unhide at 0ms while POST is pending", async () =
     await Promise.resolve();
   });
 
+  await waitFor(() => expect(view.getAttribute("data-hidden")).toBe("true"));
   fireEvent.click(screen.getByRole("button", { name: "Unhide chat" }));
   await waitFor(() => expect(harness.viewCalls).toHaveLength(2));
-  expect(view.getAttribute("data-hidden")).toBe("false");
-  expect(screen.getByTestId("can-unhide").textContent).toBe("false");
+  expect(view.getAttribute("data-hidden")).toBe("true");
+  expect(screen.getByTestId("can-unhide").textContent).toBe("true");
 
   harness.setServerView(initial);
   await act(async () => {
@@ -299,10 +300,10 @@ it("applies optimistic hide and unhide at 0ms while POST is pending", async () =
     });
     await Promise.resolve();
   });
-  expect(view.getAttribute("data-hidden")).toBe("false");
+  await waitFor(() => expect(view.getAttribute("data-hidden")).toBe("false"));
 });
 
-it("rolls back cleanly on failure without triggering a useLiveReadState retry loop", async () => {
+it("preserves the roster on failure without triggering a useLiveReadState retry loop", async () => {
   useStore.getState().setActiveId(AGENT_ID);
   const initial = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "4" };
   const harness = setupLiveHarness(initial);
@@ -318,8 +319,8 @@ it("rolls back cleanly on failure without triggering a useLiveReadState retry lo
   await waitFor(() => expect(harness.viewCalls).toHaveLength(2));
 
   const view = screen.getByTestId("agent-view");
-  expect(view.getAttribute("data-unread")).toBe("false");
-  expect(view.getAttribute("data-seen-seq")).toBe("11");
+  expect(view.getAttribute("data-unread")).toBe("true");
+  expect(view.getAttribute("data-seen-seq")).toBe("5");
 
   await act(async () => {
     for (const call of harness.viewCalls) {
@@ -338,7 +339,7 @@ it("rolls back cleanly on failure without triggering a useLiveReadState retry lo
   expect(harness.viewCalls).toHaveLength(2);
 });
 
-it("avoids flicker on stale roster polls while in-flight and after settlement, but accepts genuinely new server state", async () => {
+it("uses successive roster snapshots even when a receipt reports a different view", async () => {
   const baseline = { hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null };
   const confirmed = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "1" };
   const harness = setupLiveHarness(baseline);
@@ -359,14 +360,14 @@ it("avoids flicker on stale roster polls while in-flight and after settlement, b
 
   fireEvent.click(screen.getByRole("button", { name: "Mark unread" }));
   await waitFor(() => expect(harness.viewCalls).toHaveLength(1));
-  expect(view.getAttribute("data-unread")).toBe("true");
+  expect(view.getAttribute("data-unread")).toBe("false");
 
-  // Older poll resolves with baseline while POST is still pending -> stays unread (no flicker).
+  // An uncanceled roster read can finish while the POST is pending.
   await act(async () => {
     harness.rosterQueue[0].resolve([makeAgent(baseline)]);
     await Promise.resolve();
   });
-  expect(view.getAttribute("data-unread")).toBe("true");
+  expect(view.getAttribute("data-unread")).toBe("false");
 
   // 2. POST settles with confirmed; invalidateRoster triggers a new poll that returns stale baseline.
   await act(async () => {
@@ -382,8 +383,8 @@ it("avoids flicker on stale roster polls while in-flight and after settlement, b
     harness.rosterQueue[1].resolve([makeAgent(baseline)]);
     await Promise.resolve();
   });
-  expect(view.getAttribute("data-unread")).toBe("true");
-  expect(view.getAttribute("data-manual-rev")).toBe("1");
+  await waitFor(() => expect(view.getAttribute("data-unread")).toBe("false"));
+  expect(view.getAttribute("data-manual-rev")).toBe("null");
 
   // 3. Next poll returns genuinely new server state (e.g. another client advanced seen_seq / cleared).
   const newerServer = { hidden: false, unread: false, seen_seq: "20", manual_unread_revision: null };
@@ -427,7 +428,7 @@ it("keeps continuation available and omits readDocument/readActivity unless capa
   expect(screen.getByTestId("can-read-activity").textContent).toBe("true");
 });
 
-it("preserves external agent running status even when continuation hasActiveWork is false", async () => {
+it("uses the roster run status for external and managed agents", async () => {
   useStore.getState().setActiveId(AGENT_ID);
   const initial = { hidden: false, unread: false, seen_seq: "11", manual_unread_revision: null };
   const extHarness = setupLiveHarness(initial, { kind: "external", status: "running" });
@@ -451,5 +452,5 @@ it("preserves external agent running status even when continuation hasActiveWork
   );
 
   await waitFor(() => expect(screen.getByTestId("has-continuation").textContent).toBe("true"));
-  expect(screen.getByTestId("agent-view").getAttribute("data-status")).toBe("idling");
+  expect(screen.getByTestId("agent-view").getAttribute("data-status")).toBe("running");
 });

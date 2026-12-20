@@ -19,6 +19,7 @@ from base.clock import Clock
 from base.daemon.health import RouteHandler
 
 from .app import CallHost, build_browser_fastapi_app, with_release_header
+from .live_chat import OpenConversationStream
 
 _log = logging.getLogger(__name__)
 _SHUTDOWN_TIMEOUT_S = 5.0
@@ -144,6 +145,7 @@ def build_browser_listener_app(
     *,
     mcp_router: APIRouter,
     clock: Clock,
+    open_conversation: OpenConversationStream | None = None,
 ) -> FastAPI:
     return build_browser_fastapi_app(
         local_route_caller(routes),
@@ -157,6 +159,7 @@ def build_browser_listener_app(
         commit_sha=browser.commit_sha,
         web_upstream_port=browser.web_upstream_port,
         updating=browser.updating,
+        open_conversation=open_conversation,
     )
 
 
@@ -168,10 +171,13 @@ async def maybe_start_browser_server(
     *,
     mcp_router: APIRouter,
     clock: Clock,
+    open_conversation: OpenConversationStream | None = None,
 ) -> None:
     if browser is None:
         return
-    app = build_browser_listener_app(browser, routes, mcp_router=mcp_router, clock=clock)
+    app = build_browser_listener_app(
+        browser, routes, mcp_router=mcp_router, clock=clock, open_conversation=open_conversation
+    )
     release = f"rel-{browser.commit_sha}" if browser.commit_sha is not None else "unknown"
     config = uvicorn.Config(
         with_release_header(app, release),

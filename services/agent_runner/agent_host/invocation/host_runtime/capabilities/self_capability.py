@@ -201,6 +201,7 @@ class SelfCapability:
                 return write_label(conn, query.label.strip())
 
         shown = await asyncio.to_thread(update)
+        self._notify(agent)
         if self._access.seed_sync_state is not None:
             await asyncio.to_thread(self._access.seed_sync_state, (agent,))
         return SetLabelResult(

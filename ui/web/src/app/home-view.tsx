@@ -402,13 +402,13 @@ function HomeContent({
               />
               <div className="relative">
                 {resumed?.status}
-                {resumed?.answerQuestions && resumed.replaceQuestions && resumed.refreshQuestions && (
+                {resumed?.answerQuestions && resumed.refreshQuestions && (
                   <QuestionPanel
                     key={resumed.agent}
                     agentId={resumed.agent}
                     questions={resumed.pendingQuestions ?? []} failed={resumed.questionsFailed === true}
                     maxWidthCss={contentColumnMaxWidth} answer={resumed.answerQuestions}
-                    onSettled={resumed.refreshQuestions} onChanged={resumed.replaceQuestions}
+                    onSettled={resumed.refreshQuestions} onChanged={resumed.refreshQuestions}
                     answerable={resumed.canSend}
                   />
                 )}

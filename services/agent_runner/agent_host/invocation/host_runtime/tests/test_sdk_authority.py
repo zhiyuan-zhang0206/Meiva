@@ -14,7 +14,7 @@ import pytest
 
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import AttachedRunStatus, StepsUpdated, TimelineHead
+from base.api_contracts.live_chat import AttachedRunStatus
 from base.api_contracts.runtime_event import MAX_SAFE_INTEGER
 from base.cluster.authority.peer_contract.legacy_aliases import (
     LegacyAgentAliases,
@@ -57,7 +57,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls i
     AgentPeerCalls,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.live_chat import (
-    LiveChatWatch,
+    ConversationStreams,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.quiesce import (
     QuiesceGate,
@@ -655,7 +655,7 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
     writes = _host(home)
     now = datetime(2026, 12, 15, 11, 0, tzinfo=UTC)
     turns = RecordedTurns()
-    watch = LiveChatWatch([AGENT], "b" * 32)
+    watch = ConversationStreams()
     configs = HostHarnessConfig(
         Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
     )
@@ -668,9 +668,9 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
             writes,
             turns,
             index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),)),
-            steps_notify=lambda a: watch.publish(a, StepsUpdated()),
+            steps_notify=watch.invalidate,
         )
-        bridge.notify = lambda a: watch.publish(a, TimelineHead())
+        bridge.notify = watch.invalidate
         sdk.register_external_bridge(bridge)
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_tool_process(path))
@@ -678,13 +678,17 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
             await _reject_unauthorized(caller, b"set_steps")
         enabled = sdk.tools(AGENT, configs)
         assert enabled.may_set_steps
-        before = await watch.wait(AGENT, None)
-        listening = asyncio.create_task(watch.wait(AGENT, before.cursor))
-        await asyncio.sleep(0)
+
+        async def authorize() -> None:
+            return
+
+        frames = await lifetime.enter_async_context(watch.subscribe(AGENT, authorize, lambda: None))
+        assert b'"version":0' in await anext(frames)
+        assert b'"draft":null' in await anext(frames)
         with enabled.register(caller.pid):
             assert await _request(caller, b"set_steps") == "1"
-            page = await asyncio.wait_for(listening, timeout=1)
-            assert page.events == (StepsUpdated(),)
+            async with asyncio.timeout(1):
+                assert b'"version":1' in await anext(frames)
             snap = steps.read(AGENT)
             assert snap.goal == "Ship phase 1"
             assert len(snap.steps) == 1

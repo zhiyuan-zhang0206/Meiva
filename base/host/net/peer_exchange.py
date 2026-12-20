@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncGenerator
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Annotated, Final, Literal, Self
 
 import httpx
@@ -141,3 +144,31 @@ def post_peer_bytes_sync(
     except httpx.RequestError as exc:
         raise ConnectionError(str(exc)) from exc
     return bytes(raw)
+
+
+@asynccontextmanager
+async def open_peer_stream(
+    client: httpx.AsyncClient,
+    url: httpx.URL,
+    payload: bytes,
+    bearer_token: str | None,
+) -> AsyncGenerator[httpx.Response]:
+    try:
+        async with AsyncExitStack() as stack:
+            async with asyncio.timeout(5):
+                response = await stack.enter_async_context(
+                    client.stream(
+                        "POST",
+                        url,
+                        content=payload,
+                        headers=peer_headers(bearer_token),
+                        follow_redirects=False,
+                        timeout=httpx.Timeout(5, read=25),
+                    )
+                )
+                if response.status_code != 200:
+                    body = await read_peer_error_body(response, 4096)
+                    raise PeerHTTPStatusError(response.status_code, body)
+            yield response
+    except httpx.RequestError as exc:
+        raise ConnectionError(str(exc)) from exc
