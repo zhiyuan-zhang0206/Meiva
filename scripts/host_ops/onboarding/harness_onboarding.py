@@ -31,7 +31,6 @@ class DoctorOptions:
 class InstallOptions:
     harness: list[str]
     hosts: list[str] | None
-    pin: list[str] | None
     dry_run: bool
 
 
@@ -265,16 +264,6 @@ def cmd_doctor(args: DoctorOptions, *, home: Path) -> int:
     return 1 if failed else 0
 
 
-def parse_pins(values: list[str] | None) -> dict[str, str]:
-    pins: dict[str, str] = {}
-    for item in values or []:
-        if "=" not in item:
-            raise SystemExit(f"--pin expects harness=version, got {item!r}")
-        name, version = item.split("=", 1)
-        pins[name.strip()] = version.strip()
-    return pins
-
-
 def installed_version(host: Host, harness: catalog.HarnessSpec) -> str:
     output = host.run(f"{harness.binary} --version 2>&1 | head -3", timeout=60).stdout
     return parse_version(output)
@@ -339,7 +328,7 @@ def hostfs_source() -> str:
 
 
 def record_install(
-    host: Host, harness: catalog.HarnessSpec, requested: str, installed: str, *, now: datetime
+    host: Host, harness: catalog.HarnessSpec, installed: str, *, now: datetime
 ) -> None:
     host.python(
         hostfs_source(),
@@ -349,7 +338,6 @@ def record_install(
             "record": {
                 "at": now.isoformat(timespec="seconds"),
                 "harness": harness.cli,
-                "requested": requested,
                 "installed": installed,
                 "method": f"{harness.installer.kind}:{harness.installer.target}",
             },
@@ -367,16 +355,14 @@ def install_prefix(host: Host, harness: catalog.HarnessSpec) -> str:
     return '"$HOME/.local"'
 
 
-def install_on(
-    host: Host, harness: catalog.HarnessSpec, wanted: str, prefix: str, *, now: datetime
-) -> bool:
+def install_on(host: Host, harness: catalog.HarnessSpec, prefix: str, *, now: datetime) -> bool:
     # meiva:note
     # One install on one host; True when a service on that host can then run the binary, so
     # a user-local install that no agent search path reaches is a failure, not an "ok".
     # meiva:link scripts/host_ops/docs/harness-onboarding.md
-    command = catalog.install_command(harness, wanted, prefix=prefix)
+    command = catalog.install_command(harness, prefix=prefix)
     print(
-        f"install {host}: {harness.cli} {wanted}"
+        f"install {host}: {harness.cli} (latest)"
         + (" (user-local: the global npm root is not writable)" if prefix else "")
     )
     result = host.run(command, timeout=900)
@@ -388,8 +374,7 @@ def install_on(
         )
         return False
     installed = installed_version(host, harness)
-    record_install(host, harness, wanted, installed, now=now)
-    flag = "" if installed == wanted else f"  (asked {wanted}, got {installed or 'nothing'})"
+    record_install(host, harness, installed, now=now)
     if prefix:
         note, problem = reach_agent_path(host, harness)
         if problem:
@@ -397,17 +382,15 @@ def install_on(
             return False
         if note:
             print(f"  note {host}: {note}")
-    print(f"  ok   {host}: {harness.cli} {installed or 'unknown'}{flag}")
+    print(f"  ok   {host}: {harness.cli} {installed or 'unknown'}")
     return True
 
 
 def cmd_install(args: InstallOptions, *, now: datetime) -> int:
     hosts = transport.parse_hosts(args.hosts)
-    pins = parse_pins(args.pin)
     failures = 0
     for name in args.harness:
         harness = catalog.spec(name)
-        wanted = pins.get(name, harness.pinned_version)
         for host in hosts:
             problem = require_prerequisites(host, harness)
             if problem:
@@ -416,10 +399,10 @@ def cmd_install(args: InstallOptions, *, now: datetime) -> int:
                 continue
             prefix = install_prefix(host, harness)
             if args.dry_run:
-                command = catalog.install_command(harness, wanted, prefix=prefix)
+                command = catalog.install_command(harness, prefix=prefix)
                 print(f"[dry-run] {host}: {command}")
                 continue
-            if not install_on(host, harness, wanted, prefix, now=now):
+            if not install_on(host, harness, prefix, now=now):
                 failures += 1
     return 1 if failures else 0
 
@@ -501,27 +484,26 @@ def match_version(
     if args.skip_install:
         print(f"  warn {target}: runs {current or 'nothing'}, source has {source_version}")
         return True
-    if not harness.installer.pins:
-        print(
-            f"  FAILED {target}: {harness.cli} {harness.installer.target} cannot pin "
-            f"{source_version}; install the same vendor version by hand before syncing",
-            file=sys.stderr,
-        )
-        return False
     if version_key(current) > version_key(source_version):
         print(
             f"  warn {target}: runs {current}, newer than the source's {source_version}; "
             "keeping it, so sync from the newer machine instead"
         )
         return True
-    print(f"  install {target}: {harness.cli} {source_version}")
+    print(f"  install {target}: {harness.cli} (latest; source runs {source_version})")
     if args.dry_run:
         return True
-    result = target.run(catalog.install_command(harness, source_version), timeout=900)
-    if result.ok:
-        return True
-    print(f"  FAILED {target}: {redact(result.stderr.strip())[-400:]}", file=sys.stderr)
-    return False
+    result = target.run(catalog.install_command(harness), timeout=900)
+    if not result.ok:
+        print(f"  FAILED {target}: {redact(result.stderr.strip())[-400:]}", file=sys.stderr)
+        return False
+    installed = installed_version(target, harness)
+    if installed and version_key(installed) < version_key(source_version):
+        print(
+            f"  warn {target}: installed {installed}, still older than the source's "
+            f"{source_version}"
+        )
+    return True
 
 
 def version_key(text: str) -> tuple[int, ...]:
@@ -596,7 +578,6 @@ def build_parser() -> argparse.ArgumentParser:
     install = subcommands.add_parser("install", help="install a harness from its vendor")
     install.add_argument("harness", nargs="+", choices=list(catalog.CLI_NAMES))
     install.add_argument("--hosts", nargs="*")
-    install.add_argument("--pin", nargs="*", metavar="HARNESS=VERSION")
     install.add_argument("--dry-run", action="store_true")
 
     sync = subcommands.add_parser(

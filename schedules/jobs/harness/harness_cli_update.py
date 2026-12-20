@@ -64,6 +64,8 @@ def execute_round(
         environ=base_env,
         homes=ProcessHomes(user_home, host_home(base_env, user_home=user_home), inputs.home),
     )
+    if config_dir := base_env.get("CLAUDE_CONFIG_DIR"):
+        environment = {**environment, "CLAUDE_CONFIG_DIR": config_dir}
     report = converge_local_harness_clis(
         user_home=user_home,
         meiva_home=inputs.home,

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from meiva_meta_harness.host.env.harness.catalog import (
+    AUTO_UPDATE_CLIS,
     CATALOG,
     CLI_NAMES,
     HarnessSpec,
@@ -13,13 +14,15 @@ from meiva_meta_harness.host.env.harness.catalog import (
     Rotation,
     Store,
     install_command,
-    needs_cli_update,
+    is_upgrade_or_equal,
     parse_cli_version,
     spec,
     staged_install_command,
+    version_key,
 )
 
 __all__ = [
+    "AUTO_UPDATE_CLIS",
     "CATALOG",
     "CLI_NAMES",
     "HarnessSpec",
@@ -28,8 +31,9 @@ __all__ = [
     "Rotation",
     "Store",
     "install_command",
-    "needs_cli_update",
+    "is_upgrade_or_equal",
     "parse_cli_version",
     "spec",
     "staged_install_command",
+    "version_key",
 ]

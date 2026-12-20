@@ -24,7 +24,6 @@ class HarnessUpdateOutcome:
     cli: str
     status: OutcomeStatus
     previous_version: str = ""
-    target_version: str = ""
     installed_version: str = ""
     binary_path: str = ""
     detail: str = ""
@@ -58,11 +57,8 @@ class Store:
 class Installer:
     kind: InstallKind
     target: str
-    pin_template: str = ""
-
-    @property
-    def pins(self) -> bool:
-        return bool(self.pin_template)
+    native_update_args: tuple[str, ...] = ()
+    supports_staged_dir: bool = False
 
 
 @dataclass(frozen=True)
@@ -70,12 +66,23 @@ class HarnessSpec:
     cli: str
     runtime: str | None
     binary: str
-    pinned_version: str
     installer: Installer
     config: tuple[str, ...]
     stores: tuple[Store, ...]
     needs_node: bool = False
+    required_flags: tuple[str, ...] = ()
 
+
+CLAUDE_REQUIRED_FLAGS: tuple[str, ...] = (
+    "--output-format",
+    "--input-format",
+    "--replay-user-messages",
+    "--include-partial-messages",
+    "--append-system-prompt",
+    "--permission-mode",
+    "--resume",
+    "--session-id",
+)
 
 # meiva:note
 # One row per harness: the vendor command that installs it, the files that carry
@@ -89,11 +96,10 @@ CATALOG: dict[str, HarnessSpec] = {
         cli="claude",
         runtime="claude_code",
         binary="claude",
-        pinned_version="2.1.346",
         installer=Installer(
             kind="script",
             target="https://claude.ai/install.sh",
-            pin_template="{version}",
+            native_update_args=("update",),
         ),
         config=("~/.claude/settings.json", "~/.claude/CLAUDE.md"),
         stores=(
@@ -108,13 +114,13 @@ CATALOG: dict[str, HarnessSpec] = {
                 ),
             ),
         ),
+        required_flags=CLAUDE_REQUIRED_FLAGS,
     ),
     "codex": HarnessSpec(
         cli="codex",
         runtime="codex",
         binary="codex",
-        pinned_version="0.166.0",
-        installer=Installer(kind="npm", target="@openai/codex", pin_template="{version}"),
+        installer=Installer(kind="npm", target="@openai/codex", native_update_args=("update",)),
         config=("~/.codex/config.toml", "~/.codex/AGENTS.md"),
         stores=(
             Store(
@@ -132,11 +138,11 @@ CATALOG: dict[str, HarnessSpec] = {
         cli="agy",
         runtime="antigravity",
         binary="agy",
-        pinned_version="1.4.2",
         installer=Installer(
             kind="script",
             target="https://antigravity.google/cli/install.sh",
-            pin_template="",
+            native_update_args=("update",),
+            supports_staged_dir=True,
         ),
         config=(
             "~/.gemini/antigravity-cli/settings.json",
@@ -158,8 +164,7 @@ CATALOG: dict[str, HarnessSpec] = {
         cli="dsh",
         runtime=None,
         binary="dsh",
-        pinned_version="0.1.5-rc.3",
-        installer=Installer(kind="npm", target="@deepseek-ai/dsh", pin_template="{version}"),
+        installer=Installer(kind="npm", target="@deepseek-ai/dsh"),
         config=("${DSH_HOME:-~/.dsh}/settings.yaml",),
         stores=(
             Store(
@@ -176,6 +181,7 @@ CATALOG: dict[str, HarnessSpec] = {
 }
 
 CLI_NAMES: tuple[str, ...] = tuple(CATALOG)
+AUTO_UPDATE_CLIS: tuple[str, ...] = ("claude", "codex", "agy")
 
 
 def spec(cli: str) -> HarnessSpec:
@@ -186,20 +192,16 @@ def spec(cli: str) -> HarnessSpec:
         raise ValueError(f"unknown harness {cli!r}; choose one of: {legal}") from None
 
 
-def install_command(harness: HarnessSpec, version: str | None = None, *, prefix: str = "") -> str:
+def install_command(harness: HarnessSpec, *, prefix: str = "") -> str:
     # meiva:note
-    # The shell command that installs `harness` at `version`. `prefix` redirects an npm
+    # The shell command that installs the latest release of `harness`. `prefix` redirects an npm
     # install away from a global root this user cannot write (a system node without sudo);
     # script installers own their own destination.
     # meiva:link base/lm/harness/docs/harness.md
-    wanted = harness.pinned_version if version is None else version
     if harness.installer.kind == "npm":
         where = f" --prefix {prefix}" if prefix else ""
-        return f"npm install -g{where} {harness.installer.target}@{wanted}"
-    if not harness.installer.pin_template:
-        return f"curl -fsSL {harness.installer.target} | bash"
-    args = harness.installer.pin_template.format(version=wanted)
-    return f"curl -fsSL {harness.installer.target} | bash -s -- {args}"
+        return f"npm install -g{where} {harness.installer.target}@latest"
+    return f"curl -fsSL {harness.installer.target} | bash"
 
 
 _VERSION_PATTERN = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?")
@@ -210,7 +212,7 @@ def parse_cli_version(text: str) -> str:
     return match.group(0) if match else ""
 
 
-def _version_key(version: str) -> tuple[tuple[int, ...], int, tuple[int | str, ...]]:
+def version_key(version: str) -> tuple[tuple[int, ...], int, tuple[int | str, ...]]:
     if not version:
         return ((), 0, ())
     if "-" in version:
@@ -222,12 +224,13 @@ def _version_key(version: str) -> tuple[tuple[int, ...], int, tuple[int | str, .
     return (nums, 1, ())
 
 
-def needs_cli_update(harness: HarnessSpec, installed_version: str) -> bool:
-    if not installed_version:
+def is_upgrade_or_equal(previous_version: str, candidate_version: str) -> bool:
+    """Return True iff candidate_version is valid and not older than previous_version."""
+    if not candidate_version:
+        return False
+    if not previous_version:
         return True
-    if harness.installer.pins:
-        return installed_version != harness.pinned_version
-    return _version_key(installed_version) < _version_key(harness.pinned_version)
+    return version_key(candidate_version) >= version_key(previous_version)
 
 
 def staged_install_command(harness: HarnessSpec, staging_dir: str) -> str:
@@ -237,6 +240,6 @@ def staged_install_command(harness: HarnessSpec, staging_dir: str) -> str:
     # on the same filesystem, verify `--version`, and `os.replace` atomically without
     # interrupting running `agy` processes or triggering `ETXTBSY`.
     # meiva:link base/lm/harness/docs/harness.md
-    if harness.installer.kind != "script" or harness.installer.pins:
-        raise ValueError(f"staged install requires unpinned script installer; got {harness.cli}")
+    if not harness.installer.supports_staged_dir:
+        raise ValueError(f"staged install is not supported for {harness.cli}")
     return f"curl -fsSL {harness.installer.target} | bash -s -- --dir {shlex.quote(staging_dir)}"

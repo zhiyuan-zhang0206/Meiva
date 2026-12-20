@@ -7,32 +7,28 @@ import pytest
 from scripts.host_ops.onboarding import catalog, harness_onboarding
 from scripts.host_ops.onboarding.harness_onboarding import (
     Evidence,
+    build_parser,
     format_cell,
-    parse_pins,
     parse_version,
     redact,
 )
 from scripts.host_ops.onboarding.transport import Host, bind_request, parse_hosts
 
 
-def test_install_command_pins_an_npm_package() -> None:
-    command = catalog.install_command(catalog.spec("codex"), "0.163.0")
-    assert command == "npm install -g @openai/codex@0.163.0"
+def test_install_command_installs_latest_npm_package() -> None:
+    command = catalog.install_command(catalog.spec("codex"))
+    assert command == "npm install -g @openai/codex@latest"
 
 
-def test_install_command_passes_the_version_to_a_script_installer() -> None:
-    command = catalog.install_command(catalog.spec("claude"), "2.1.290")
-    assert command == "curl -fsSL https://claude.ai/install.sh | bash -s -- 2.1.290"
-
-
-def test_install_command_omits_the_version_when_the_vendor_cannot_pin() -> None:
-    command = catalog.install_command(catalog.spec("agy"), "1.4.2")
-    assert command == "curl -fsSL https://antigravity.google/cli/install.sh | bash"
-
-
-def test_install_command_defaults_to_the_pinned_version() -> None:
-    harness = catalog.spec("claude")
-    assert harness.pinned_version in catalog.install_command(harness)
+def test_install_command_uses_unpinned_script_installers() -> None:
+    assert (
+        catalog.install_command(catalog.spec("claude"))
+        == "curl -fsSL https://claude.ai/install.sh | bash"
+    )
+    assert (
+        catalog.install_command(catalog.spec("agy"))
+        == "curl -fsSL https://antigravity.google/cli/install.sh | bash"
+    )
 
 
 def test_spec_refuses_an_unknown_name() -> None:
@@ -88,9 +84,9 @@ def test_cell_shortens_overflow_with_an_ellipsis() -> None:
     assert format_cell("a" * 10, 4) == "aaa\u2026 "
 
 
-def test_parse_pins_rejects_a_bare_word() -> None:
+def test_install_parser_rejects_removed_pin_flag() -> None:
     with pytest.raises(SystemExit):
-        parse_pins(["claude"])
+        build_parser().parse_args(["install", "claude", "--pin", "claude=2.1.322"])
 
 
 def test_parse_hosts_defaults_to_this_machine_and_keeps_order() -> None:
@@ -120,8 +116,8 @@ def _write_exec(path: Path, body: str) -> None:
 
 
 def test_install_command_redirects_an_unwritable_npm_root() -> None:
-    command = catalog.install_command(catalog.spec("dsh"), "0.1.5-rc.3", prefix='"$HOME/.local"')
-    assert command == 'npm install -g --prefix "$HOME/.local" @deepseek-ai/dsh@0.1.5-rc.3'
+    command = catalog.install_command(catalog.spec("dsh"), prefix='"$HOME/.local"')
+    assert command == 'npm install -g --prefix "$HOME/.local" @deepseek-ai/dsh@latest'
 
 
 def test_npm_global_root_is_writable_only_when_the_shell_can_write_it(tmp_path: Path) -> None:

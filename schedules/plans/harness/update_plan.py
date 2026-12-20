@@ -23,7 +23,6 @@ def decide_round(report: ConvergenceReport) -> RoundDecision:
             "cli": o.cli,
             "status": o.status,
             "previous": o.previous_version,
-            "target": o.target_version,
             "installed": o.installed_version,
             "detail": o.detail,
         }
