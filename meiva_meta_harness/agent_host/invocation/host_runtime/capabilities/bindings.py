@@ -474,8 +474,8 @@ DISPLAY_TO_USER = OperationBinding(
         "(tracked in DB with unread state). Strictly independent of send_message (which is "
         "agent-to-agent). Use this to deliver updates or final answers to the human user, "
         "optionally with composer suggestions, an inbox_id being answered, or an idempotency "
-        "operation_key. A paired Antigravity caller can claim a proved final by supplying its "
-        "native_key and the corresponding inbox_id."
+        "operation_key. A paired caller can link a proved final by supplying its "
+        "admission receipt and the corresponding inbox_id."
     ),
     mcp=mcp_binding(
         DisplayToUserQuery, DisplayToUserResult, display_to_user_mcp, caller="required"

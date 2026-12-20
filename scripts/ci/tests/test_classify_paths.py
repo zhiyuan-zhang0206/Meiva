@@ -63,7 +63,7 @@ def test_removed_high_risk_paths_no_longer_force_the_broad_gate() -> None:
         "meiva_harness/record_wire.py",
         "meiva_harness/tests/test_protocol.py",
         "meiva_meta_harness/agent_host/invocation/external/meiva_harness.py",
-        "meiva_meta_harness/harness/codex/transport.py",
+        "base/lm/harness/codex/transport.py",
         "meiva_meta_harness/entrypoints/node_entry.py",
     ],
 )

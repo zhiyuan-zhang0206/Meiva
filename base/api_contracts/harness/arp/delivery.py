@@ -22,7 +22,7 @@ from base.api_contracts.harness.version import ARP_CONFIG, Nonempty
 # Two acknowledgements are different facts: `InputReceived` says the harness process has the input;
 # `InputInContext` says it is a message the model can see, attributed to a turn. A turn ending is not a
 # settlement: an input is settled only by `InputInContext`, `InputRejected` or `InputLost`.
-# meiva:link meiva_meta_harness/harness/docs/delivery.md
+# meiva:link base/lm/harness/docs/delivery.md
 class AckSignal(StrEnum):
     STRONG = "strong"
     WEAK = "weak"
@@ -76,7 +76,7 @@ class TurnOrigin(StrEnum):
 # queued-message revival are first-class behaviour, so each such turn is observed in full and named
 # by its cause, never dropped or folded into a neighbouring turn. UNKNOWN is for a turn the
 # adapter can see but cannot explain.
-# meiva:link meiva_meta_harness/harness/docs/delivery.md
+# meiva:link base/lm/harness/docs/delivery.md
 class HarnessCause(StrEnum):
     QUEUED_INPUT_REVIVED = "queued_input_revived"
     BACKGROUND_TASK = "background_task"

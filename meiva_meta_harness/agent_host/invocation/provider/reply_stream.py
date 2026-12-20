@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER
 from base.api_contracts.agent_contract import Harness
-from meiva_meta_harness.harness import ArpEvent, AssistantText, TextBlockCompleted, TextDelta
+from base.lm.harness import ArpEvent, AssistantText, TextBlockCompleted, TextDelta
 
 REPLY_DRAFT_INSTRUCTION = (
     f"For a final answer meant for the user, write {DISPLAY_TO_USER} on the first line "

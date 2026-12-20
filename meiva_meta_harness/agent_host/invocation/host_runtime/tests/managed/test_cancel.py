@@ -15,6 +15,10 @@ from base.api_contracts.harness.arp.events import (
     TurnStarted,
 )
 from base.clock.tests.fakes import system_clock
+from base.lm.harness.cancel import CancelReport, unobserved_cancel
+from base.lm.harness.delivery import HarnessInput
+from base.lm.harness.protocol import HarnessSession
+from base.lm.harness.session import BackgroundWork
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_session import (
@@ -29,10 +33,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact, read_inbound_facts
-from meiva_meta_harness.harness.cancel import CancelReport, unobserved_cancel
-from meiva_meta_harness.harness.delivery import HarnessInput
-from meiva_meta_harness.harness.protocol import HarnessSession
-from meiva_meta_harness.harness.session import BackgroundWork
 
 from ..host_fixture import fixture_host, submit_chat
 

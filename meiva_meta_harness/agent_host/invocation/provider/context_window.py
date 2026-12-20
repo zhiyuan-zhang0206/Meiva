@@ -3,8 +3,7 @@ from dataclasses import dataclass, field
 from uuid import UUID
 
 from base.api_contracts.harness.arp.commands import SteerCommand
-from base.lm.system_note import context_window_key
-from meiva_meta_harness.harness import (
+from base.lm.harness import (
     ArpEvent,
     ContextCompacted,
     ContextUsage,
@@ -15,6 +14,7 @@ from meiva_meta_harness.harness import (
     TurnCompleted,
     TurnStarted,
 )
+from base.lm.system_note import context_window_key
 
 type WindowRenderer = Callable[[int], Awaitable[str]]
 type ReadCompaction = Callable[[], Awaitable[int | None]]

@@ -13,6 +13,7 @@ from uuid import UUID
 import httpx
 
 from base.api_contracts.agent_contract import Harness
+from base.lm.harness.antigravity.rpc import AntigravityServer
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
@@ -39,7 +40,6 @@ from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import (
 )
 from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
-from meiva_meta_harness.harness.antigravity.rpc import AntigravityServer
 
 
 class _Wake:

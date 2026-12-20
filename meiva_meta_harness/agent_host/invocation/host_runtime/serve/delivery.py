@@ -30,6 +30,8 @@ from base.api_contracts.harness.arp.events import (
 from base.api_contracts.harness.values import TimelineItem
 from base.clock import Clock
 from base.host.boundary.untyped import object_of
+from base.lm.harness.protocol import HarnessSession
+from base.lm.harness.session import BackgroundItem, InputsNotWrittenError
 from base.log import logger
 from meiva.support.context import HostedContext
 from meiva_meta_harness.agent_host.invocation.external.resident_policy import ResidentPolicy
@@ -62,8 +64,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.stop_note import stage_
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact, read_inbound_facts
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
-from meiva_meta_harness.harness.protocol import HarnessSession
-from meiva_meta_harness.harness.session import BackgroundItem, InputsNotWrittenError
 
 from .conversation_draft import append_visible_text, read_draft
 from .delivery_session import AgentLane, Compact, LiveTurn, SessionDriver, Terminal

@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from uuid import UUID
 
+from base.host.env.harness.owned_session import (
+    capture_owned_session,
+    stop_owned_session,
+)
 from base.host.env.process_lifecycle import ProcessKind, stop_plan
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from meiva_meta_harness.agent_host.invocation.harness_process_store import read_harness_process
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
-from meiva_meta_harness.host.env.harness.owned_session import (
-    capture_owned_session,
-    stop_owned_session,
-)
 
 
 class HarnessProcessRecord:

@@ -1,32 +1,22 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import hashlib
 import json
-from contextlib import aclosing
-from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
 import pytest
 from pydantic import TypeAdapter
 
-from base.api_contracts.host.self_capability import ClientInboxMessage
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.test_cross_host_inbox_wake import (
-    inbound,
-    make_bridge,
-)
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT
+from base.lm.harness.antigravity.rpc import AgyPreSubmitError
 from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender
 from meiva_meta_harness.external_bridge.core.mcp_client import (
     McpRpcError,
     McpStreamableClient,
 )
-from meiva_meta_harness.harness.antigravity.rpc import AgyPreSubmitError
-from meiva_meta_harness.host.net.tests.local_http import serve_asgi
 
 _TEST_BEARER = "bridge-" + hashlib.sha256(b"bridge-client-test").hexdigest()
 _OBJ = TypeAdapter(dict[str, object])
@@ -233,7 +223,7 @@ class _ClientHome:
         else:
             assert params["name"] == "ack_inbox"
             assert args["inbox_ids"] == [1]
-            self.ack_keys.append(args["native_key"])
+            self.ack_keys.append(_OBJ.validate_python(args["receipt"])["native_key"])
             already = not self.pending
             self.pending = False
             if self.lose_ack:
@@ -335,141 +325,3 @@ async def test_attached_sender_does_not_resend_after_a_lost_ack_response(
         await sender.sweep()
     assert home.sent == [_expected_key()]
     assert home.ack_keys == [_expected_key()]
-
-
-def _event_params(agent: str) -> dict[str, object]:
-    return {
-        "name": "inbox.message_received",
-        "arguments": {"agent_uuid": agent},
-        "delivery": {
-            "mode": "webhook",
-            "url": "https://hooks.example.test/mock",
-            "secret": "whsec_" + base64.b64encode(b"x" * 32).decode(),
-        },
-    }
-
-
-async def _exercise_self_tools(client: McpStreamableClient) -> None:
-    assert "protocolVersion" in await client.initialize()
-    assert client.session_id
-    with pytest.raises(McpRpcError, match="Register this MCP identity"):
-        _ = await client.register_agent("New identity")
-    assert (await client.set_label("Worker")).label == "Worker"
-    assert (await client.get_status(str(AGENT))).uuid == str(AGENT)
-    assert (await client.display_to_user("Ready", operation_key="bridge-ready")).content == "Ready"
-    steps = await client.set_steps([{"title": "Start", "status": "pending"}], goal="Ship")
-    assert steps.goal == "Ship"
-    assert (await client.set_steps([])).steps == []
-    assert (await client.ask([{"title": "Proceed?"}], operation_key="bridge-ask")).question_ids
-
-
-async def test_client_contracts_use_real_capabilities_and_router(tmp_path: Path) -> None:
-    webhooks: asyncio.Queue[dict[str, object]] = asyncio.Queue()
-
-    def webhook(req: httpx.Request) -> httpx.Response:
-        body = _OBJ.validate_json(req.content)
-        if "challenge" in body:
-            return httpx.Response(200, json={"challenge": body["challenge"]})
-        webhooks.put_nowait(body)
-        return httpx.Response(200)
-
-    bridge, app = make_bridge(
-        tmp_path,
-        node="mini",
-        now=datetime(2026, 12, 19, tzinfo=UTC),
-        record_free=True,
-        webhook_transport=httpx.MockTransport(webhook),
-        bearer_token=_TEST_BEARER,
-    )
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
-    ) as http:
-        client = McpStreamableClient("/mcp", lambda: _TEST_BEARER, http, agent_uuid=str(AGENT))
-        await _exercise_self_tools(client)
-        with pytest.raises(McpRpcError, match="UUID"):
-            _ = await client.rpc("events/subscribe", _event_params("not-a-UUID"))
-        result = await client.rpc("events/subscribe", _event_params(str(AGENT).upper()))
-        assert (
-            result["id"] == (await client.rpc("events/subscribe", _event_params(str(AGENT))))["id"]
-        )
-        inbox_id = inbound(bridge.writes, "bridge-contract")
-        stop = asyncio.Event()
-        worker = asyncio.create_task(bridge.hub.run_webhook_worker(stop))
-        try:
-            delivered = await asyncio.wait_for(webhooks.get(), timeout=2)
-        finally:
-            stop.set()
-            await worker
-        assert _OBJ.validate_python(delivered["data"])["agent_uuid"] == str(AGENT)
-        assert inbox_id in [message.id for message in await client.get_inbox()]
-        assert await client.ack_inbox([inbox_id]) == 1
-        assert await client.rpc("events/unsubscribe", _event_params(str(AGENT))) == {}
-        assert not bridge.list_targets_for(str(AGENT))
-        await client.close_session()
-        assert client.session_id is None
-
-
-async def test_client_binding_routes_validate_inbox_and_repeat_ack(tmp_path: Path) -> None:
-    bridge, app = make_bridge(
-        tmp_path,
-        node="mini",
-        now=datetime(2026, 12, 19, tzinfo=UTC),
-        attached=True,
-        bearer_token=_TEST_BEARER,
-    )
-    inbox_id = inbound(bridge.writes, "paired-contract")
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
-    ) as http:
-        client = McpStreamableClient(
-            "/mcp",
-            lambda: _TEST_BEARER,
-            http,
-            agent_uuid=str(AGENT),
-            binding_id="a" * 32,
-            cascade_id="fixture-cascade",
-            client_pairing="isolated-client-pairing-capability",
-        )
-        (message,) = await client.get_inbox()
-        assert isinstance(message, ClientInboxMessage) and message.id == inbox_id
-        await client.ack_client_inbox(inbox_id)
-        await client.ack_client_inbox(inbox_id)
-        assert await client.get_inbox() == []
-
-
-@pytest.mark.parametrize("attached", [False, True])
-async def test_inbox_hint_on_reconnect_reads_messages_committed_while_disconnected(
-    tmp_path: Path, attached: bool
-) -> None:
-    bridge, app = make_bridge(
-        tmp_path,
-        node="mini",
-        now=datetime(2026, 12, 19, tzinfo=UTC),
-        attached=attached,
-        record_free=not attached,
-        bearer_token=_TEST_BEARER,
-    )
-    with serve_asgi(app) as url:
-        async with httpx.AsyncClient(base_url=url) as http:
-            client = McpStreamableClient(
-                "/mcp",
-                lambda: _TEST_BEARER,
-                http,
-                agent_uuid=str(AGENT),
-                binding_id="a" * 32 if attached else None,
-                cascade_id="fixture-cascade" if attached else None,
-                client_pairing="isolated-client-pairing-capability" if attached else None,
-            )
-            async with aclosing(client.watch_inbox(str(AGENT))) as hints:
-                await asyncio.wait_for(anext(hints), timeout=2)
-                assert await client.get_inbox() == []
-
-            inbox_id = inbound(bridge.writes, "arrived between connections")
-
-            async with aclosing(client.watch_inbox(str(AGENT).upper())) as hints:
-                await asyncio.wait_for(anext(hints), timeout=2)
-                (message,) = await client.get_inbox()
-                assert (
-                    message.id == inbox_id
-                    and message.content == "Ledger arrived between connections"
-                )

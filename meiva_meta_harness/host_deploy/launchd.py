@@ -7,9 +7,9 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from stat import S_IMODE
-from typing import Final, Literal, assert_never
+from typing import Final, Literal
 
-from meiva_meta_harness.entrypoints.node_entry import ISOLATED_MODULE_FLAGS
+from base.host.system.launchd import write_launchd_plist
 from meiva_meta_harness.host.system.process_supervisor import (
     PhaseScope,
     ProcessStatus,
@@ -21,7 +21,7 @@ from meiva_meta_harness.host.system.process_supervisor import (
 )
 
 from .contracts import Monotonic, Sleep, SubprocessRunner, UrlProbe, validate_node_name
-from .fs_ops import read_deploy_status, write_bytes_atomic
+from .fs_ops import read_deploy_status
 from .plist import DEPLOY_PLIST_PREFIX
 
 _log = logging.getLogger(__name__)
@@ -138,7 +138,7 @@ class LaunchdSupervisor:
         replace_loaded: bool = True,
     ) -> None:
         if not _unit_is_current(unit):
-            write_bytes_atomic(unit.path, unit.content, mode=unit.mode)
+            write_launchd_plist(unit.path, unit.content, mode=unit.mode)
         if not start:
             return
         target = _target(unit.service)
@@ -370,52 +370,6 @@ def web_serves_release(
         and bool(binds.intersection(output.splitlines()))
         and probe_url(f"http://127.0.0.1:{port}/login", 2.0)
     )
-
-
-def bridge_release_pid(
-    service: ServiceRef,
-    *,
-    supervisor: ProcessSupervisor,
-    release: Path,
-    old_pid: int | None,
-    run_subprocess: SubprocessRunner,
-) -> int | None:
-    """Find a new supervised PID that has exec'd the bridge from the release's interpreter path."""
-    pid = supervisor.status(service).pid
-    if pid is None or pid == old_pid:
-        return None
-    code, output = run_subprocess(["/bin/ps", "-ww", "-p", str(pid), "-o", "command="], None)
-    # Compare the full argv prefix without resolving the interpreter symlink. The Python binary
-    # itself can be shared by several releases, but node_entry passes the release path in argv.
-    flags = " ".join(ISOLATED_MODULE_FLAGS)
-    command = (
-        f"{release.resolve() / '.venv/bin/python'} {flags} meiva_meta_harness.external_bridge "
-    )
-    if code == 0 and output.lstrip().startswith(command):
-        return pid
-    return None
-
-
-def bridge_pid_matches(
-    service: ServiceRef,
-    expected_pid: int,
-    *,
-    supervisor: ProcessSupervisor,
-) -> bool | None:
-    """Sample the loaded process after its release has been checked. None means unavailable."""
-    try:
-        status = supervisor.status(service)
-    except OSError:
-        return None
-    match status.state:
-        case ServiceState.RUNNING:
-            return status.pid == expected_pid
-        case ServiceState.STOPPED | ServiceState.NOT_LOADED:
-            return False
-        case ServiceState.UNKNOWN:
-            return None
-        case _:
-            assert_never(status.state)
 
 
 def reap_stale_deploy_plists(

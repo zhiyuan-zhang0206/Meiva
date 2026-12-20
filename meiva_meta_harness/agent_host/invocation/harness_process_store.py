@@ -3,7 +3,7 @@
 from sqlite3 import Connection
 
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.host.env.harness.owned_session import OwnedSession
+from base.host.env.harness.owned_session import OwnedSession
 
 
 def read_harness_process(conn: Connection) -> OwnedSession | None:

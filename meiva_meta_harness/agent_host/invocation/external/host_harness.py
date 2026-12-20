@@ -10,6 +10,22 @@ from uuid import UUID
 from base.agents.messages.timestamp_policy import TimestampPolicy, TimestampSource
 from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
+from base.lm.harness import (
+    ArpEvent,
+    ContextCompacted,
+    ContextUsage,
+    FileSessionRegistry,
+    HarnessInput,
+    HarnessSession,
+    InputInContext,
+    RateLimitObserved,
+    SessionRecord,
+    SessionStarted,
+)
+from base.lm.harness.antigravity import AgySession
+from base.lm.harness.claude.delivery import key_uuid
+from base.lm.harness.claude.transcript.window import project_record_path
+from base.lm.harness.session import ResumeIdentityMismatchError
 from base.paths import harness_sessions_dir
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.projected_turn import RecordScan
@@ -40,22 +56,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     latest_projected_turn,
     record_input_keys,
 )
-from meiva_meta_harness.harness import (
-    ArpEvent,
-    ContextCompacted,
-    ContextUsage,
-    FileSessionRegistry,
-    HarnessInput,
-    HarnessSession,
-    InputInContext,
-    RateLimitObserved,
-    SessionRecord,
-    SessionStarted,
-)
-from meiva_meta_harness.harness.antigravity import AgySession
-from meiva_meta_harness.harness.claude.delivery import key_uuid
-from meiva_meta_harness.harness.claude.transcript.window import project_record_path
-from meiva_meta_harness.harness.session import ResumeIdentityMismatchError
 
 from .harness_process import HarnessProcessRecord
 from .host_commands import SkillLoader
@@ -66,7 +66,7 @@ from .input_context import (
     render_external_window,
 )
 
-# meiva:link meiva_meta_harness/harness/docs/host-turn.md
+# meiva:link base/lm/harness/docs/host-turn.md
 
 
 @dataclass(slots=True)

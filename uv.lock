@@ -1533,7 +1533,6 @@ name = "meiva-meta-harness"
 version = "1.0.0"
 source = { editable = "packaging/mmh" }
 dependencies = [
-    { name = "claude-agent-sdk" },
     { name = "cryptography" },
     { name = "fastapi" },
     { name = "httpcore" },
@@ -1541,12 +1540,10 @@ dependencies = [
     { name = "starlette" },
     { name = "uvicorn", extra = ["standard"] },
     { name = "websockets" },
-    { name = "zstandard" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "claude-agent-sdk", specifier = ">=0.2.168,<0.3" },
     { name = "cryptography", specifier = ">=42.0.0" },
     { name = "fastapi", specifier = ">=0.120" },
     { name = "httpcore", specifier = ">=1.0.9" },
@@ -1554,7 +1551,6 @@ requires-dist = [
     { name = "starlette", specifier = ">=1.6.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.40" },
     { name = "websockets", specifier = ">=15.0.1" },
-    { name = "zstandard", specifier = ">=0.25.0" },
 ]
 
 [[package]]
@@ -1563,6 +1559,7 @@ version = "1.0.0"
 source = { editable = "packaging/sdk" }
 dependencies = [
     { name = "anyio" },
+    { name = "claude-agent-sdk" },
     { name = "croniter" },
     { name = "httpx", extra = ["socks"] },
     { name = "httpx2" },
@@ -1579,11 +1576,13 @@ dependencies = [
     { name = "python-dotenv" },
     { name = "pyyaml" },
     { name = "requests" },
+    { name = "zstandard" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "anyio", specifier = ">=4.16.0" },
+    { name = "claude-agent-sdk", specifier = ">=0.2.168,<0.3" },
     { name = "croniter", specifier = ">=6.2.2" },
     { name = "httpx", extras = ["socks"], specifier = ">=0.28" },
     { name = "httpx2", specifier = ">=2.3.0" },
@@ -1600,6 +1599,7 @@ requires-dist = [
     { name = "python-dotenv", specifier = ">=1.2.2" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "requests", specifier = ">=2.32.0" },
+    { name = "zstandard", specifier = ">=0.25.0" },
 ]
 
 [[package]]

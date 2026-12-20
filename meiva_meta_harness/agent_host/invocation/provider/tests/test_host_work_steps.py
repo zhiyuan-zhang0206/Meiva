@@ -1,8 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 from base.api_contracts.harness.values import TimelineItem
-from meiva_meta_harness.agent_host.invocation.provider.work_steps import ProviderWorkSteps
-from meiva_meta_harness.harness import (
+from base.lm.harness import (
     AssistantText,
     InputInContext,
     ReasoningDelta,
@@ -13,6 +12,7 @@ from meiva_meta_harness.harness import (
     TurnOrigin,
     TurnStarted,
 )
+from meiva_meta_harness.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 
 
 async def test_work_items_wait_for_input_and_keep_only_parent_activity() -> None:

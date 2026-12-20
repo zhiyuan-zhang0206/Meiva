@@ -4,20 +4,17 @@ from __future__ import annotations
 # Every unit's complete argv and closed environment come from the typed deploy owner
 # (`LocalDeployConfig`) and `base/host/env/processes.py`; lifecycle keys come from
 # `base/host/env/process_lifecycle.py` (`unit_lifecycle`).
-import argparse
-import plistlib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 from urllib.parse import urlsplit
 
-from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.host.boundary.untyped import object_of
 from base.host.env.agent_env import GATEWAY_URL_ENV, HOST_NAME_ENV
 from base.host.env.port_table import DEFAULT_MEMORY_SEARCH_URI
 from base.host.env.process_lifecycle import ProcessKind, SidecarKind, unit_lifecycle
 from base.host.env.processes import ProcessHomes, process_environment
+from base.host.system.launchd import render_unit_plist
 from base.paths.home import home_from_env
 from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
 from meiva_meta_harness.host.system.process_supervisor import ServiceRef, UnitSpec
@@ -35,7 +32,6 @@ from .contracts import validate_node_name, validate_release_id
 
 _HOST_ENTRY_SCRIPT: Final[str] = "node_entry.py"
 DEPLOY_PLIST_PREFIX: str = "io.meiva.deploy."
-BRIDGE_PLIST_PREFIX: Final[str] = "io.meiva.bridge."
 
 
 def host_plist_label(node_name: str) -> str:
@@ -81,49 +77,6 @@ def discover_installed_services(
     return found
 
 
-class _BridgeEntryArgs(argparse.Namespace):
-    home: Path
-
-
-def _bridge_home(plist: Path, *, entry: Path, default_home: Path) -> Path | None:
-    try:
-        doc = object_of(plistlib.loads, plist.read_bytes())
-    except (plistlib.InvalidFileException, ValueError) as exc:
-        raise ValueError(f"Cannot read bridge LaunchAgent plist {plist}") from exc
-    if not is_object_dict(doc) or doc.get("Label") != plist.stem:
-        raise ValueError(f"Bridge LaunchAgent label does not match {plist}")
-    args = doc.get("ProgramArguments")
-    if not is_object_list(args):
-        return None
-    argv = [arg for arg in args if isinstance(arg, str)]
-    if len(argv) != len(args):
-        raise ValueError(f"Invalid bridge LaunchAgent ProgramArguments in {plist}")
-    for index, arg in enumerate(argv[1:], start=1):
-        if arg.startswith("-"):
-            continue
-        if not Path(arg).is_absolute() or Path(arg).resolve() != entry:
-            return None
-        parser = argparse.ArgumentParser(add_help=False, exit_on_error=False, allow_abbrev=False)
-        _ = parser.add_argument("--home", type=Path, default=default_home)
-        options = _BridgeEntryArgs()
-        _ = parser.parse_known_args(argv[index + 1 :], namespace=options)
-        return options.home
-    return None
-
-
-def discover_bridge_labels(
-    agents_dir: Path, host_home: Path, *, default_home: Path
-) -> tuple[str, ...]:
-    """Find installed bridge jobs that launch through this home's release entrypoint."""
-    entry = (host_home / "bin" / _HOST_ENTRY_SCRIPT).resolve()
-    labels: list[str] = []
-    for plist in sorted(agents_dir.glob(f"{BRIDGE_PLIST_PREFIX}*.plist")):
-        home = _bridge_home(plist, entry=entry, default_home=default_home)
-        if home is not None and home.is_absolute() and home.resolve() == host_home.resolve():
-            labels.append(plist.stem)
-    return tuple(labels)
-
-
 def web_plist_label(node_name: str) -> str:
     return f"io.meiva.web.{validate_node_name(node_name)}"
 
@@ -135,39 +88,6 @@ def deploy_plist_label(node_name: str, release_id: str) -> str:
 def _normalize_executable_path(executable: Path) -> Path:
     """Resolve parent directories while preserving the executable symlink (e.g. .venv/bin/python)."""
     return executable.parent.resolve() / executable.name
-
-
-def dump_plist(payload: Mapping[str, object], *, sort_keys: bool = False) -> bytes:
-    """XML plist bytes of `payload`."""
-    return plistlib.dumps(dict(payload), fmt=plistlib.FMT_XML, sort_keys=sort_keys)
-
-
-def render_unit_plist(
-    *,
-    label: str,
-    program_arguments: Sequence[str],
-    working_directory: Path,
-    stdout_path: Path,
-    stderr_path: Path,
-    environment: Mapping[str, str],
-    lifecycle: Mapping[str, object],
-) -> bytes:
-    """The one LaunchAgent plist renderer: every Meiva unit is this shape.
-
-    Keys come in the order `Label`, `ProgramArguments`, the `lifecycle` keys, `WorkingDirectory`,
-    `StandardOutPath`, `StandardErrorPath`, `EnvironmentVariables`.
-    """
-    return dump_plist(
-        {
-            "Label": label,
-            "ProgramArguments": list(program_arguments),
-            **lifecycle,
-            "WorkingDirectory": str(working_directory),
-            "StandardOutPath": str(stdout_path),
-            "StandardErrorPath": str(stderr_path),
-            "EnvironmentVariables": dict(environment),
-        }
-    )
 
 
 @dataclass(frozen=True, slots=True)

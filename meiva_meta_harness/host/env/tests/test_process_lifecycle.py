@@ -224,7 +224,6 @@ def test_unit_lifecycle_yields_canonical_plist_values() -> None:
     service = {"KeepAlive": True, "RunAtLoad": True, "ThrottleInterval": 5, "ExitTimeOut": 30}
     assert unit_lifecycle(ProcessKind.HOST) == service
     assert unit_lifecycle(ProcessKind.WEB) == service
-    assert unit_lifecycle(ProcessKind.EXTERNAL_BRIDGE) == service
     for sidecar in SidecarKind:
         assert unit_lifecycle(ProcessKind.SIDECAR, sidecar=sidecar) == service
     assert unit_lifecycle(ProcessKind.DEPLOY) == {"KeepAlive": False, "RunAtLoad": True}
@@ -243,7 +242,6 @@ def test_unit_lifecycle_yields_canonical_plist_values() -> None:
         ProcessKind.WEB,
         ProcessKind.SIDECAR,
         ProcessKind.PERMISSIONS_HELPER,
-        ProcessKind.EXTERNAL_BRIDGE,
     }
     for kind in (
         set(ProcessKind)

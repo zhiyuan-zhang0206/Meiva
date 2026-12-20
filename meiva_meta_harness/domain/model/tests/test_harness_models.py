@@ -5,13 +5,13 @@ import pytest
 from base.api_contracts.agent_contract import (
     ProbedHarnessModel,
 )
+from base.lm.harness.antigravity import resolve_antigravity_cli_model
 from meiva_meta_harness.domain.model.harness_models import (
     classify_codex_account_probe,
     parse_antigravity_models,
     parse_claude_initialize,
     parse_codex_model_list,
 )
-from meiva_meta_harness.harness.antigravity import resolve_antigravity_cli_model
 
 
 def test_parse_codex_model_list_extracts_live_models_efforts_and_defaults() -> None:

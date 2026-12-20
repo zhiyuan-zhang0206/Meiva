@@ -5,17 +5,17 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from base.api_contracts.harness.values import TimelineItem
-from meiva_meta_harness.agent_host.history.transcript_timeline.identity import record_identity
-from meiva_meta_harness.agent_host.history.transcript_timeline.items import ReplyPolicy, item_of
-from meiva_meta_harness.harness.session.transcript.drafts import (
+from base.lm.harness.session.transcript.drafts import (
     DraftKind,
     InboundPart,
     SentInput,
     TimelineDraft,
     TurnClosed,
 )
-from meiva_meta_harness.harness.session.transcript.entries import AnyEntry
-from meiva_meta_harness.harness.session.transcript.projection import Projector
+from base.lm.harness.session.transcript.entries import AnyEntry
+from base.lm.harness.session.transcript.projection import Projector
+from meiva_meta_harness.agent_host.history.transcript_timeline.identity import record_identity
+from meiva_meta_harness.agent_host.history.transcript_timeline.items import ReplyPolicy, item_of
 
 # meiva:note
 # The timeline of one harness record as a function of its entries: what a record shows is computed from the
@@ -31,7 +31,7 @@ from meiva_meta_harness.harness.session.transcript.projection import Projector
 # it is still open: no later turn has begun and the record has not ended the turn. When its result arrives the
 # same item is projected again without the flag. `RecordProjector` keeps what a read-after-read needs (the
 # open turn, the unanswered calls) in memory only; a new one over the same rows gives the same items.
-# meiva:link meiva_meta_harness/harness/docs/transcript-projection.md
+# meiva:link base/lm/harness/docs/transcript-projection.md
 
 UNMATCHED = "unmatched"
 _STREAMED_KINDS = (DraftKind.AGENT_CHAT, DraftKind.AGENT_REASONING)

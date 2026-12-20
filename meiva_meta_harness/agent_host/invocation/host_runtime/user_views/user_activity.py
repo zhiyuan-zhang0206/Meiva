@@ -23,6 +23,8 @@ from base.api_contracts.conversation.live_chat import (
     LiveUserAgent,
     WorkerObservation,
 )
+from base.lm.harness import ContextUsage
+from base.lm.harness.session import BackgroundItem, BackgroundKind
 from meiva.support.host_sdk import ShellSessionRow
 from meiva_meta_harness.agent_host.invocation.directory_activity import read_directory_activity
 from meiva_meta_harness.agent_host.invocation.host_local import (
@@ -45,8 +47,6 @@ from meiva_meta_harness.agent_host.invocation.host_schedules.store import read_s
 from meiva_meta_harness.cluster.authority.peer_contract.authority import AuthorityState
 from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
-from meiva_meta_harness.harness import ContextUsage
-from meiva_meta_harness.harness.session import BackgroundItem, BackgroundKind
 
 _STATUS_ORDER = {"running": 0, "error": 1, "scheduled": 2, "stopped": 3}
 

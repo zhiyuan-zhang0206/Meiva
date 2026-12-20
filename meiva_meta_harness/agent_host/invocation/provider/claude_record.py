@@ -8,6 +8,29 @@ from typing import Literal
 
 from base.api_contracts.harness.values import TimelineItem
 from base.host.boundary.json_values import is_object_dict
+from base.lm.harness import TurnOrigin
+from base.lm.harness.claude.delivery import key_uuid
+from base.lm.harness.claude.transcript.parse import ParseState, parse_row
+from base.lm.harness.claude.transcript.window import transcript_path
+from base.lm.harness.session.evidence.record import RecordRow
+from base.lm.harness.session.transcript.drafts import InboundPart, SentInput
+from base.lm.harness.session.transcript.entries import (
+    AgentText,
+    AnyEntry,
+    Failure,
+    HumanInput,
+    TurnEnd,
+)
+from base.lm.harness.session.transcript.projection import (
+    LedgerTurn,
+    Projector,
+    TurnLedger,
+)
+from base.lm.harness.session.transcript.record_file import (
+    FileRow,
+    RecordFile,
+    normalized_stamp,
+)
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnFailure,
     ProjectedTurnResult,
@@ -18,33 +41,10 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     projected_turn_status,
     projection_gap,
 )
-from meiva_meta_harness.harness import TurnOrigin
-from meiva_meta_harness.harness.claude.delivery import key_uuid
-from meiva_meta_harness.harness.claude.transcript.parse import ParseState, parse_row
-from meiva_meta_harness.harness.claude.transcript.window import transcript_path
-from meiva_meta_harness.harness.session.evidence.record import RecordRow
-from meiva_meta_harness.harness.session.transcript.drafts import InboundPart, SentInput
-from meiva_meta_harness.harness.session.transcript.entries import (
-    AgentText,
-    AnyEntry,
-    Failure,
-    HumanInput,
-    TurnEnd,
-)
-from meiva_meta_harness.harness.session.transcript.projection import (
-    LedgerTurn,
-    Projector,
-    TurnLedger,
-)
-from meiva_meta_harness.harness.session.transcript.record_file import (
-    FileRow,
-    RecordFile,
-    normalized_stamp,
-)
 
 from .work_record import project_work_record
 
-# meiva:link meiva_meta_harness/harness/docs/host-turn.md
+# meiva:link base/lm/harness/docs/host-turn.md
 
 
 class ClaudeHostRecordError(RuntimeError): ...

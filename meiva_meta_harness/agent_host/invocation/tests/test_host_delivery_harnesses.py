@@ -15,6 +15,11 @@ from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.clock import Clock
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.lm.harness.base_session import SessionBinding, SessionClock
+from base.lm.harness.codex import CodexConfig, JsonRpcError
+from base.lm.harness.codex.session import CodexSession
+from base.lm.harness.codex.tests.fake_app_server import CODEX_PID, FakeAppServer
+from base.lm.harness.codex.tests.support import ScriptedProbe, turn_text
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
@@ -37,11 +42,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
-from meiva_meta_harness.harness.base_session import SessionBinding, SessionClock
-from meiva_meta_harness.harness.codex import CodexConfig, JsonRpcError
-from meiva_meta_harness.harness.codex.session import CodexSession
-from meiva_meta_harness.harness.codex.tests.fake_app_server import CODEX_PID, FakeAppServer
-from meiva_meta_harness.harness.codex.tests.support import ScriptedProbe, turn_text
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 _THREAD = str(UUID(int=7))

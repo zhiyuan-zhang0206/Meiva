@@ -14,6 +14,7 @@ from base.api_contracts.agent_contract import DEFAULT_HARNESS, Harness, is_built
 from base.api_contracts.conversation.live_chat import LiveHostModel
 from base.clock import Clock
 from base.host.boundary.untyped import object_of
+from base.lm.harness.protocol import HarnessSession
 from base.log import logger
 from meiva.support.context import HostedContext
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
@@ -35,7 +36,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     latest_projected_turn,
 )
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest, NotCurrentHostError
-from meiva_meta_harness.harness.protocol import HarnessSession
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
 

@@ -5,13 +5,13 @@ from pathlib import Path
 from typing import Protocol
 
 from base.api_contracts.agent_contract import Harness
-from meiva_meta_harness.harness.antigravity.transcript import window as antigravity
-from meiva_meta_harness.harness.antigravity.transcript.file import AntigravityRecordFile
-from meiva_meta_harness.harness.claude.transcript import window as claude
-from meiva_meta_harness.harness.codex.transcript import window as codex
-from meiva_meta_harness.harness.codex.transcript.window import codex_home
-from meiva_meta_harness.harness.session.transcript.entries import AnyEntry, InputRow
-from meiva_meta_harness.harness.session.transcript.record_file import (
+from base.lm.harness.antigravity.transcript import window as antigravity
+from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
+from base.lm.harness.claude.transcript import window as claude
+from base.lm.harness.codex.transcript import window as codex
+from base.lm.harness.codex.transcript.window import codex_home
+from base.lm.harness.session.transcript.entries import AnyEntry, InputRow
+from base.lm.harness.session.transcript.record_file import (
     MAX_BLOCK_BYTES,
     FileRow,
     RecordFile,
@@ -24,7 +24,7 @@ from meiva_meta_harness.harness.session.transcript.record_file import (
 # entries, and the key a reply is delivered under. Everything after that (the window read, the projection, the inbound
 # mapping, the live sink, the operation, the gateway) is one piece of code for all of them. The dispatch here is the
 # one owner of record-read eligibility: a harness without a CLI record is refused.
-# meiva:link meiva_meta_harness/harness/docs/transcript-projection.md
+# meiva:link base/lm/harness/docs/transcript-projection.md
 
 
 class EntryReader(Protocol):

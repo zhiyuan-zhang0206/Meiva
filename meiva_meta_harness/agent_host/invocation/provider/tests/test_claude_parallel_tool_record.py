@@ -6,14 +6,14 @@ import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 
+from base.lm.harness.claude.delivery import key_uuid
 from meiva_meta_harness.agent_host.invocation.provider.claude_record import scan_claude_record
-from meiva_meta_harness.harness.claude.delivery import key_uuid
 
 SESSION = "0190a000-0000-56f7-8532-e8bf216e989b"
 INPUT_KEY = "0000000000000000000000000000000000000000000000000000000000000000"
 FIXTURE = (
     Path(__file__).parents[5]
-    / "meiva_meta_harness/harness/claude/transcript/tests/fixtures/parallel_tool_results/main.jsonl"
+    / "base/lm/harness/claude/transcript/tests/fixtures/parallel_tool_results/main.jsonl"
 )
 
 

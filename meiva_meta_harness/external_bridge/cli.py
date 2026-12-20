@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,25 +12,22 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, ConfigDict
 
-from base.host.env.process_lifecycle import ProcessKind, unit_lifecycle
-from base.host.env.processes import ProcessHomes, process_environment
-from base.paths.home import home_from_env
-from base.paths.host_home import host_home
-from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender
-from meiva_meta_harness.external_bridge.core.mcp_client import McpStreamableClient
-from meiva_meta_harness.harness.antigravity.rpc import (
+from base.host.env.process_lifecycle import SERVICE_UNIT_LIFECYCLE
+from base.host.env.processes import BASE_OS_KEYS
+from base.host.system.launchd import render_unit_plist, write_launchd_plist
+from base.lm.harness.antigravity.rpc import (
     AntigravityServer,
     HttpAgyConversationPort,
     antigravity_rpc,
     discover_antigravity_server,
     wait_for_antigravity_server,
 )
-from meiva_meta_harness.harness.antigravity.transcript.snapshot import transcript_paths
-from meiva_meta_harness.host.system.cron.mechanics import write_launchd_plist
-from meiva_meta_harness.host_deploy.contracts import validate_node_name
-from meiva_meta_harness.host_deploy.plist import BRIDGE_PLIST_PREFIX, render_unit_plist
+from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
+from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender
+from meiva_meta_harness.external_bridge.core.mcp_client import McpStreamableClient
 
 _log = logging.getLogger(__name__)
+_LABEL_SUFFIX = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +52,6 @@ class _ParsedBridgeArgs(BaseModel):
     state_dir: Path
     csrf_token: str | None = None
     install_launchd: str | None = None
-    host_home: Path | None = None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -91,9 +88,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--install-launchd",
         metavar="SUFFIX",
         help="Write the local Antigravity LaunchAgent with this label suffix, without starting it.",
-    )
-    _ = parser.add_argument(
-        "--host-home", type=Path, help="Deployed host home for the LaunchAgent."
     )
     return parser
 
@@ -195,24 +189,19 @@ def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext, suffix: str
         raise ValueError("--install-launchd requires a bearer token file")
     if args.ls_address is not None or args.csrf_token is not None:
         raise ValueError("The installed LaunchAgent uses automatic endpoint discovery")
-    home = (
-        args.host_home.resolve()
-        if args.host_home is not None
-        else host_home(ctx.environ, user_home=ctx.home_dir).resolve()
-    )
-    entry = home / "bin" / "node_entry.py"
-    if not entry.is_file():
-        raise ValueError(f"Deployed Host entrypoint does not exist: {entry}")
-    label = f"{BRIDGE_PLIST_PREFIX}antigravity.{validate_node_name(suffix)}"
+    if _LABEL_SUFFIX.fullmatch(suffix) is None or ".." in suffix:
+        raise ValueError(f"Invalid bridge label suffix: {suffix!r}")
+    label = f"io.meiva.bridge.antigravity.{suffix}"
     state = args.state_dir.resolve()
     program = [
-        str(ctx.python_executable),
-        str(entry),
-        "--home",
-        str(home),
-        "--module",
+        str(ctx.python_executable.parent.resolve() / ctx.python_executable.name),
+        "-I",
+        "-B",
+        "-u",
+        "-X",
+        "utf8",
+        "-m",
         "meiva_meta_harness.external_bridge",
-        "--",
         "--mcp-url",
         args.mcp_url,
         "--token-file",
@@ -232,21 +221,16 @@ def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext, suffix: str
         program.extend(("--transcript-path", str(args.transcript_path.resolve())))
     logs = state / "logs"
     plist = ctx.home_dir / "Library" / "LaunchAgents" / f"{label}.plist"
-    meiva_home = home_from_env(ctx.environ, user_home=ctx.home_dir)
-    environment = process_environment(
-        ProcessKind.EXTERNAL_BRIDGE,
-        environ=ctx.environ,
-        homes=ProcessHomes(ctx.home_dir.resolve(), home, meiva_home.resolve()),
-        launch_facts={},
-    )
+    environment = {key: value for key, value in ctx.environ.items() if key in BASE_OS_KEYS}
+    environment["HOME"] = str(ctx.home_dir.resolve())
     rendered = render_unit_plist(
         label=label,
         program_arguments=program,
-        working_directory=home,
+        working_directory=state,
         stdout_path=logs / f"{label}.stdout.log",
         stderr_path=logs / f"{label}.stderr.log",
         environment=environment,
-        lifecycle=unit_lifecycle(ProcessKind.EXTERNAL_BRIDGE),
+        lifecycle=SERVICE_UNIT_LIFECYCLE,
     )
     logs.mkdir(parents=True, exist_ok=True)
     write_launchd_plist(plist, rendered)

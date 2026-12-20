@@ -2,7 +2,7 @@
 # Where an external harness CLI lives, and the PATH its child process runs with.
 # The pure PATH rules live in `harness_paths.py`; these wrappers supply the default user home for
 # callers that do not hold it, and add executable lookup/launch helpers.
-# meiva:link meiva_meta_harness/harness/docs/harness.md
+# meiva:link base/lm/harness/docs/harness.md
 
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ def meiva_python_env(executable: str) -> dict[str, str]:
 # meiva:note
 # A miss, carrying the PATH and every directory that was searched: the bare ENOENT from
 # an exec names only the program, which is what made the first real spawn hard to read.
-# meiva:link meiva_meta_harness/harness/docs/harness.md
+# meiva:link base/lm/harness/docs/harness.md
 class HarnessBinaryNotFoundError(FileNotFoundError):
     pass
 
@@ -59,7 +59,7 @@ def resolve_user_home(home: Path | None = None) -> Path:
 
 # meiva:note
 # `HARNESS_BIN_DIRS` (or a caller's list) with the relative entries anchored at `home`.
-# meiva:link meiva_meta_harness/harness/docs/harness.md
+# meiva:link base/lm/harness/docs/harness.md
 def harness_bin_dirs(
     home: Path | None = None, bin_dirs: Sequence[str] | None = None
 ) -> tuple[str, ...]:
@@ -70,7 +70,7 @@ def harness_bin_dirs(
 # `(path, on_path)` for `program`; `on_path` says PATH itself resolved it. A CLI installed
 # as a symlink (Homebrew's `codex` points at its npm entry) comes back as the executable
 # found, not its target: the target is a script the kernel may not be able to exec.
-# meiva:link meiva_meta_harness/harness/docs/harness.md
+# meiva:link base/lm/harness/docs/harness.md
 def locate_harness_binary(
     program: str,
     *,
@@ -92,7 +92,7 @@ def locate_harness_binary(
 # Absolute path of the CLI a harness session runs, or a report of what was tried. An
 # explicit path (one carrying a separator) is used as given: a deployment that pins the
 # binary in configuration must not be steered onto another install.
-# meiva:link meiva_meta_harness/harness/docs/harness.md
+# meiva:link base/lm/harness/docs/harness.md
 def resolve_harness_binary(
     program: str,
     *,
@@ -116,7 +116,7 @@ def resolve_harness_binary(
 # meiva:note
 # PATH for a harness child: what the host has, then every known install dir, then the
 # system dirs, de-duplicated in that order.
-# meiva:link meiva_meta_harness/harness/docs/harness.md
+# meiva:link base/lm/harness/docs/harness.md
 def harness_child_path(*, path_env: str | None = None, home: Path | None = None) -> str:
     return _harness_child_path(path_env=path_env, home=resolve_user_home(home))
 
@@ -125,7 +125,7 @@ def harness_child_path(*, path_env: str | None = None, home: Path | None = None)
 # `environ` plus a PATH the harness and its own children can resolve through. The
 # allowlisted child environment deliberately carries no PATH; a session delivery point is
 # where it is rebuilt, the same rule the daemon's venv activation follows.
-# meiva:link meiva_meta_harness/harness/docs/harness.md
+# meiva:link base/lm/harness/docs/harness.md
 def with_harness_path(environ: Mapping[str, str], *, home: Path | None = None) -> dict[str, str]:
     return {**environ, "PATH": harness_child_path(path_env=environ.get("PATH"), home=home)}
 
@@ -135,7 +135,7 @@ def with_harness_path(environ: Mapping[str, str], *, home: Path | None = None) -
 # where `claude`/`agy` do not exist. Producers compose a unit PATH through this
 # one builder and it refuses a result that omits a harness directory, so the omission
 # fails where the unit is written instead of at the first spawn.
-# meiva:link meiva_meta_harness/harness/docs/harness.md
+# meiva:link base/lm/harness/docs/harness.md
 def require_harness_paths(path_value: str, *, home: Path | None = None, what: str) -> str:
     return _require_harness_paths(path_value, home=resolve_user_home(home), what=what)
 

@@ -17,6 +17,11 @@ from base.api_contracts.harness.values import (
     AttachedRunStatus,
     agent_run_status_from_attached,
 )
+from base.lm.harness.antigravity.rpc import AntigravityServer
+from base.lm.harness.antigravity.trajectory import (
+    AgyInterfaceError,
+    UnknownRunStatusError,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_chat import (
     attached_chat_page,
@@ -29,11 +34,6 @@ from meiva_meta_harness.cluster.authority.peer_contract.authority import Authori
 from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
 from meiva_meta_harness.domain.inbox.host_write import PrincipalNotAuthorizedError
-from meiva_meta_harness.harness.antigravity.rpc import AntigravityServer
-from meiva_meta_harness.harness.antigravity.trajectory import (
-    AgyInterfaceError,
-    UnknownRunStatusError,
-)
 
 _OBJ = TypeAdapter(dict[str, object])
 _BINDING = "a" * 32

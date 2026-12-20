@@ -241,7 +241,9 @@ CREATE TABLE host_client_inbox_ack (
 
 CREATE TABLE host_client_admission (
     inbox_id INTEGER PRIMARY KEY REFERENCES host_client_inbox_ack(inbox_id),
-    native_key TEXT NOT NULL UNIQUE CHECK (length(native_key) = 32)
+    provider TEXT NOT NULL CHECK (provider <> ''),
+    native_key TEXT NOT NULL CHECK (length(native_key) BETWEEN 1 AND 256),
+    UNIQUE (provider, native_key)
 ) STRICT;
 
 CREATE TABLE host_record_free_client (
@@ -253,4 +255,4 @@ CREATE TABLE host_record_free_client (
 {AGENT_MESSAGE_OUTBOX_DDL}
 """
 
-AGENT_DB: Final[SqliteSchema] = SqliteSchema(version=1, ddl=_DDL)
+AGENT_DB: Final[SqliteSchema] = SqliteSchema(version=2, ddl=_DDL)

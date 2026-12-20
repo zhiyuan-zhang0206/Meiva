@@ -5,6 +5,10 @@ from pathlib import Path
 
 import pytest
 
+from base.lm.harness.session.transcript.record_file import (
+    MAX_BLOCK_BYTES,
+    RecordReadBudgetError,
+)
 from meiva_meta_harness.agent_host.history.transcript_timeline.tests.support import (
     fixture_text,
     generation,
@@ -13,10 +17,6 @@ from meiva_meta_harness.agent_host.history.transcript_timeline.tests.support imp
     window,
     with_wire_ids,
     write,
-)
-from meiva_meta_harness.harness.session.transcript.record_file import (
-    MAX_BLOCK_BYTES,
-    RecordReadBudgetError,
 )
 
 

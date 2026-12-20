@@ -1,2 +1,8 @@
+exports = ["model.py", "record.py"]
+
+[uses]
+"record.py" = ["model.py"]
+"tests" = ["model.py", "record.py"]
+
 [purity]
-"." = "strict"
+"record.py" = { mode = "off", why = "reads a bounded stable snapshot from an explicit local path" }

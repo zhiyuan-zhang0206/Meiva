@@ -10,10 +10,10 @@ from pathlib import Path
 import pytest
 
 from base.api_contracts.agent_contract import Harness, ProbedHarnessModel
+from base.lm.harness.codex import CodexConfig
 from meiva_meta_harness.domain.birth.harness import HarnessProbe, probe_local_harnesses
 from meiva_meta_harness.domain.birth.harness_model_probe import probe_cli_models
 from meiva_meta_harness.domain.model.harness_models import CatalogProbeResult
-from meiva_meta_harness.harness.codex import CodexConfig
 
 _BIN_DIRS = (".local/bin", "bin")
 _NOW = datetime(2026, 10, 20, 12, 0, tzinfo=UTC)

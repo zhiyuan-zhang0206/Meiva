@@ -13,6 +13,16 @@ from uuid import UUID
 import httpx
 
 from base.api_contracts.harness.values import AttachedRunStatus
+from base.lm.harness.antigravity.rpc import (
+    AntigravityServer,
+    antigravity_server_from_environment,
+    discover_antigravity_server,
+    read_trajectory,
+)
+from base.lm.harness.antigravity.trajectory import (
+    AgyInterfaceError,
+    UnknownRunStatusError,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     ClientBinding,
     HostLocalWrites,
@@ -21,16 +31,6 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     record_free_home,
 )
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
-from meiva_meta_harness.harness.antigravity.rpc import (
-    AntigravityServer,
-    antigravity_server_from_environment,
-    discover_antigravity_server,
-    read_trajectory,
-)
-from meiva_meta_harness.harness.antigravity.trajectory import (
-    AgyInterfaceError,
-    UnknownRunStatusError,
-)
 
 _log = logging.getLogger(__name__)
 _RUN_STATUS_TIMEOUT_S = 3.0

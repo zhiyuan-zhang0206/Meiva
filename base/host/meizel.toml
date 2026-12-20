@@ -15,5 +15,5 @@ exports = ["atomic_io.py", "boundary", "converge", "env", "exit_codes.py", "net"
 "private_storage.py" = ["atomic_io.py"]
 "remote_hosts" = ["boundary"]
 "runtime_interpreter.py" = ["env"]
-"system" = ["env", "proc.py", "runtime_interpreter.py", "tool_pins.py"]
+"system" = ["atomic_io.py", "env", "proc.py", "runtime_interpreter.py", "tool_pins.py"]
 "tool_pins.py" = ["env"]

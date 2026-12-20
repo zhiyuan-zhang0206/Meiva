@@ -40,7 +40,7 @@ _HIGH_RISK_PATHS = {
         "meiva_harness/tests/test_protocol.py",
         "meiva_meta_harness/agent_host/invocation/external/",
         "meiva_meta_harness/entrypoints/",
-        "meiva_meta_harness/harness/",
+        "base/lm/harness/",
     ),
     "host lifecycle": (
         "base/host/",

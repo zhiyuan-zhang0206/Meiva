@@ -34,6 +34,7 @@ __all__ = [
     "DEPLOY_UV_PNPM_TIMEOUT_S",
     "EXTERNAL_HARNESSES",
     "PROCESS_LIFECYCLES",
+    "SERVICE_UNIT_LIFECYCLE",
     "DeployOperation",
     "DurableRecord",
     "FdLimit",
@@ -81,7 +82,6 @@ class ProcessKind(StrEnum):
     MCP_DAEMON = "mcp_daemon"
     MCP_WRAPPER = "mcp_wrapper"
     MCP_CHILD = "mcp_child"
-    EXTERNAL_BRIDGE = "external_bridge"
     CHROME = "chrome"
     BROWSER_COMPANION = "browser_companion"
     SSH_TUNNEL = "ssh_tunnel"
@@ -607,7 +607,6 @@ def _normalized_table() -> dict[tuple[ProcessKind, str | None], Lifecycle]:
             HostDeath.NONE,
             _Options(stdio=StdioTarget.PIPE),
         ),
-        (ProcessKind.EXTERNAL_BRIDGE, None): _unit(),
         (ProcessKind.CHROME, None): _lifecycle(
             RestartOwner.LAUNCHD,
             Group.OWN_SESSION,
@@ -806,6 +805,11 @@ def fd_limit(
     return lifecycle_for(kind, harness=harness, sidecar=sidecar).fd_limit
 
 
+SERVICE_UNIT_LIFECYCLE: Final[Mapping[str, object]] = MappingProxyType(
+    {"KeepAlive": True, "RunAtLoad": True, "ThrottleInterval": 5, "ExitTimeOut": 30}
+)
+
+
 def unit_lifecycle(
     kind: ProcessKind | str,
     *,
@@ -816,7 +820,7 @@ def unit_lifecycle(
     resolved = _kind_of(kind)
     policy = lifecycle_for(resolved, harness=harness, sidecar=sidecar).unit_policy
     if policy is UnitPolicy.SERVICE:
-        return {"KeepAlive": True, "RunAtLoad": True, "ThrottleInterval": 5, "ExitTimeOut": 30}
+        return dict(SERVICE_UNIT_LIFECYCLE)
     if policy is UnitPolicy.DEPLOY:
         return {"KeepAlive": False, "RunAtLoad": True}
     if policy is UnitPolicy.PERMISSIONS_HELPER:

@@ -16,6 +16,17 @@ from base.api_contracts.harness.arp.jsonl import OpeningNote
 from base.api_contracts.harness.values import AttachmentInfo, NoteTag
 from base.clock import Clock
 from base.host.boundary.image_probe import verified_image_dimensions
+from base.lm.harness.antigravity.transcript.input_store import MAX_SCAN_BYTES
+from base.lm.harness.delivery import (
+    IMAGE_MIME_TYPES,
+    MAX_IMAGE_BYTES,
+    MAX_INPUT_IMAGE_BYTES,
+    HarnessInput,
+    ImageBlock,
+    InputBlock,
+    TextBlock,
+)
+from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from meiva_meta_harness.agent_host.invocation.host_local import (
     CHAT_INBOUND_KINDS,
     HARNESS_HANDOFF_KIND,
@@ -35,17 +46,6 @@ from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     inbound_attachments,
     read_claimed_attachment,
 )
-from meiva_meta_harness.harness.antigravity.transcript.input_store import MAX_SCAN_BYTES
-from meiva_meta_harness.harness.delivery import (
-    IMAGE_MIME_TYPES,
-    MAX_IMAGE_BYTES,
-    MAX_INPUT_IMAGE_BYTES,
-    HarnessInput,
-    ImageBlock,
-    InputBlock,
-    TextBlock,
-)
-from meiva_meta_harness.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 
 from .host_commands import SkillLoader
 from .host_commands import expand_external_slash_input as _expand_slash

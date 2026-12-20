@@ -2,8 +2,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Protocol
 
-PAIRING_HEADER = "X-Meiva-Client-Pairing"
-INBOX_HINT = "inbox_hint"
+from base.api_contracts.external_bridge.wire import AdmissionReceipt
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,7 +22,12 @@ class ClientInbox(Protocol):
     ) -> list[dict[str, object]]: ...
 
     async def ack(
-        self, scope: ClientScope, cascade_id: str, inbox_id: int, *, native_key: str | None = None
+        self,
+        scope: ClientScope,
+        cascade_id: str,
+        inbox_id: int,
+        *,
+        receipt: AdmissionReceipt | None = None,
     ) -> Mapping[str, object]: ...
 
     async def publish(
@@ -35,7 +39,7 @@ class ClientInbox(Protocol):
         operation_key: str | None,
         suggestions: tuple[str, ...],
         inbox_id: int | None,
-        native_key: str | None,
+        receipt: AdmissionReceipt | None,
     ) -> Mapping[str, object]: ...
 
 

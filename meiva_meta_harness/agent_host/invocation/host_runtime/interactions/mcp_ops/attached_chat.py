@@ -13,6 +13,7 @@ from uuid import UUID
 from base.api_contracts.conversation.live_cursor import AttachedCursor
 from base.api_contracts.harness.values import AttachedRunStatus
 from base.host.boundary.untyped import object_sequence
+from base.lm.harness.session.transcript.record_file import UnreadRows
 from meiva_meta_harness.agent_host.history.page_assembly import PageAssembly
 from meiva_meta_harness.agent_host.history.transcript_timeline.items import (
     ReplyPolicy,
@@ -34,7 +35,6 @@ from meiva_meta_harness.domain.inbox.sqlite_store import (
 )
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import publication_by_id
 from meiva_meta_harness.domain.to_user.delivery.timeline_row import latest_timeline_seq
-from meiva_meta_harness.harness.session.transcript.record_file import UnreadRows
 
 from ..timeline_turn import input_metadata_fields
 

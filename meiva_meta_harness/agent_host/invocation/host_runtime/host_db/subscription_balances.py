@@ -26,11 +26,11 @@ from base.host.boundary.untyped import object_of
 from base.host.env.lifecycle import run_bounded
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, probe_environment
+from base.lm.harness import RateLimitObserved
+from base.lm.harness.antigravity import antigravity_usage_command
+from base.lm.harness.codex import JsonRpcError, TransportClosedError
+from base.lm.harness.codex.probe import probe_rate_limits
 from base.log import logger
-from meiva_meta_harness.harness import RateLimitObserved
-from meiva_meta_harness.harness.antigravity import antigravity_usage_command
-from meiva_meta_harness.harness.codex import JsonRpcError, TransportClosedError
-from meiva_meta_harness.harness.codex.probe import probe_rate_limits
 
 _FRESHNESS = timedelta(minutes=30)
 _RETRY_DELAY = timedelta(minutes=1)

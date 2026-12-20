@@ -1,6 +1,6 @@
 from base.api_contracts.agent_contract import Harness
+from base.lm.harness import TextDelta
 from meiva_meta_harness.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
-from meiva_meta_harness.harness import TextDelta
 
 
 def test_draft_requires_the_harness_evidence_and_an_explicitly_public_first_line() -> None:

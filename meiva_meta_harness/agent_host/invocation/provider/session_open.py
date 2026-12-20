@@ -9,20 +9,20 @@ from base.agents.to_user.steps.render import USER_MESSAGE_STEPS_REMINDER
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import closed_cli_environment, with_launch_facts
-from base.lm.system_note import wrap_system_note
-from meiva_meta_harness.harness.antigravity import (
+from base.lm.harness.antigravity import (
     AgySession,
     AntigravityConfig,
     resolve_antigravity_cli_model,
 )
-from meiva_meta_harness.harness.base_session import SessionBinding, SessionClock
-from meiva_meta_harness.harness.claude import BridgeConfig
-from meiva_meta_harness.harness.claude.session import ClaudeSession
-from meiva_meta_harness.harness.codex import CodexConfig
-from meiva_meta_harness.harness.codex.session import CodexSession
-from meiva_meta_harness.harness.delivery import HarnessInput
-from meiva_meta_harness.harness.session import ResumeIdentityMismatchError
-from meiva_meta_harness.harness.wiring import cli_timezone, open_antigravity_session
+from base.lm.harness.base_session import SessionBinding, SessionClock
+from base.lm.harness.claude import BridgeConfig
+from base.lm.harness.claude.session import ClaudeSession
+from base.lm.harness.codex import CodexConfig
+from base.lm.harness.codex.session import CodexSession
+from base.lm.harness.delivery import HarnessInput
+from base.lm.harness.session import ResumeIdentityMismatchError
+from base.lm.harness.wiring import cli_timezone, open_antigravity_session
+from base.lm.system_note import wrap_system_note
 
 from .desktop_mcps import desktop_mcp_environment, desktop_mcp_scopes
 from .reply_stream import REPLY_DRAFT_INSTRUCTION

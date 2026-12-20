@@ -16,6 +16,7 @@ from base.host.atomic_io import write_bytes_atomic
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.processes import ProcessHomes
+from base.host.system.launchd import LAUNCHD_PLIST_MODE, write_launchd_plist
 from base.log import logger
 from base.paths import logs_dir, permissions_helper_socket
 from meiva_meta_harness.desktop.permissions_helper import (
@@ -40,7 +41,6 @@ from meiva_meta_harness.desktop.permissions_helper.launchd_job import (
     require_retired_helper,
 )
 from meiva_meta_harness.host.permissions_helper.client import HelperFactory
-from meiva_meta_harness.host.system.cron.mechanics import LAUNCHD_PLIST_MODE, write_launchd_plist
 
 _SERVICE_DIR = Path(__file__).resolve().parent
 SOURCE = _SERVICE_DIR / "helper" / "main.swift"

@@ -11,7 +11,7 @@ from pathlib import Path
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from threading import Lock
-from typing import Annotated, Literal, Protocol
+from typing import Annotated, ClassVar, Literal, Protocol
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from base.agents.messages.envelope import REPLY_SOURCE, validate_source
 from base.agents.messages.inbound import InboundPeer
 from base.agents.messages.reply_intent import parse_reply_visibility, resolve_agent_reply
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.quote import host_chat_quote
 from base.api_contracts.harness.arp.jsonl import OpeningNote
 from base.api_contracts.identity import parse_agent_uuid
@@ -255,6 +256,8 @@ _log = logging.getLogger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class ClientBinding:
+    provider: ClassVar[Harness] = Harness.ANTIGRAVITY
+
     binding_id: str
     verifier: bytes
     cascade_id: str

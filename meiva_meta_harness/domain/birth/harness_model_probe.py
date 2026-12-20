@@ -11,17 +11,17 @@ from base.api_contracts.agent_contract import Harness
 from base.host.boundary.untyped import object_of
 from base.host.env.lifecycle import run_bounded
 from base.host.env.process_lifecycle import ProcessKind
+from base.lm.harness.codex import JsonRpcError, TransportClosedError
+from base.lm.harness.codex.session import CodexAppServerProbe
+from base.lm.harness.codex.session import (
+    probe_account_and_models as probe_codex_account_and_models,
+)
 from meiva_meta_harness.domain.model.harness_models import (
     CatalogProbeResult,
     classify_codex_account_probe,
     parse_antigravity_models,
     parse_claude_initialize,
     parse_codex_model_list,
-)
-from meiva_meta_harness.harness.codex import JsonRpcError, TransportClosedError
-from meiva_meta_harness.harness.codex.session import CodexAppServerProbe
-from meiva_meta_harness.harness.codex.session import (
-    probe_account_and_models as probe_codex_account_and_models,
 )
 
 CodexSession = Callable[..., Coroutine[object, object, CodexAppServerProbe]]

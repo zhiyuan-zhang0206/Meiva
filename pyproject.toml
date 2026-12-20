@@ -126,7 +126,7 @@ check-typed-exception = true
 # This demo's deliverable is its terminal report; a log sink would bury it.
 # The fake SDK must expose the SDK's own constructor name, which is a class name
 # used as a method.
-"meiva_meta_harness/harness/claude/tests/fake_sdk.py" = ["N802"]
+"base/lm/harness/claude/tests/fake_sdk.py" = ["N802"]
 # Windows UIAutomation COM control protocol methods follow Microsoft's PascalCase ABI.
 "meiva_meta_harness/desktop/win_helper/win32_uia.py" = ["N802"]
 # schedules/* are version-controlled deployment templates (runnable scripts
@@ -507,6 +507,39 @@ root = "base/agents/messages/tests"
 root = "base/host/env/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "base/lm/harness/antigravity/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "base/lm/harness/antigravity/transcript/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "base/lm/harness/claude/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "base/lm/harness/claude/transcript/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "base/lm/harness/codex/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "base/lm/harness/codex/transcript/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "base/lm/harness/delivery/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "base/lm/harness/session/acp/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "base/lm/harness/session/evidence/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "base/lm/harness/session/transcript/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "base/lm/harness/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "base/telemetry/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -667,39 +700,6 @@ root = "meiva_meta_harness/entrypoints/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/external_bridge/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/harness/antigravity/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/harness/antigravity/transcript/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/harness/claude/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/harness/claude/transcript/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/harness/codex/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/harness/codex/transcript/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/harness/delivery/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/harness/session/acp/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/harness/session/evidence/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/harness/session/transcript/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/harness/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/host/converge/tests"

@@ -7,6 +7,23 @@ from datetime import datetime
 
 from base.api_contracts.harness.values import TimelineItem
 from base.api_contracts.runtime_locators import RecordBodyBatch, anchor_digest
+from base.lm.harness.session.transcript.entries import (
+    MAIN_RECORD,
+    AgentText,
+    AnyEntry,
+    HumanInput,
+    InputRow,
+)
+from base.lm.harness.session.transcript.record_file import (
+    BLOCK_BYTES,
+    MAX_BLOCK_BYTES,
+    Block,
+    FileRow,
+    RecordFile,
+    RecordReadBudgetError,
+    UnreadRows,
+    ZstdRecordFile,
+)
 from meiva_meta_harness.agent_host.history.transcript_timeline.items import ReplyPolicy
 from meiva_meta_harness.agent_host.history.transcript_timeline.project import (
     Projected,
@@ -20,23 +37,6 @@ from meiva_meta_harness.agent_host.history.transcript_timeline.record.harness im
     reply_key,
     wire_id,
 )
-from meiva_meta_harness.harness.session.transcript.entries import (
-    MAIN_RECORD,
-    AgentText,
-    AnyEntry,
-    HumanInput,
-    InputRow,
-)
-from meiva_meta_harness.harness.session.transcript.record_file import (
-    BLOCK_BYTES,
-    MAX_BLOCK_BYTES,
-    Block,
-    FileRow,
-    RecordFile,
-    RecordReadBudgetError,
-    UnreadRows,
-    ZstdRecordFile,
-)
 
 # meiva:note
 # One window of a Claude session's timeline, read from the end of the record file: blocks are read backwards from
@@ -46,7 +46,7 @@ from meiva_meta_harness.harness.session.transcript.record_file import (
 # within the read budget: a result's call and the start of the first item's turn. Past the limit a
 # result can stand alone. Plain records have a 16 MiB read budget. A continuation advances through
 # scanned rows even when none rendered. `size` is the exclusive upper bound of every item's offset.
-# meiva:link meiva_meta_harness/harness/docs/transcript-projection.md
+# meiva:link base/lm/harness/docs/transcript-projection.md
 
 MAX_REQUEST_BYTES = MAX_BLOCK_BYTES
 

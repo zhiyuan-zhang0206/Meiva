@@ -1,4 +1,0 @@
-exports = ["mechanics.py"]
-
-[purity]
-"__init__.py" = "strict"

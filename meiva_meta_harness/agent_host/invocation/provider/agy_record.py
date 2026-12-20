@@ -8,6 +8,29 @@ from pathlib import Path
 from typing import Literal
 
 from base.api_contracts.harness.values import TimelineItem
+from base.lm.harness import TurnOrigin
+from base.lm.harness.antigravity import sealed_command_completions
+from base.lm.harness.antigravity.transcript import AgyLedgerTurn, agy_ledger
+from base.lm.harness.antigravity.transcript.input_store import (
+    ROW_KEY,
+    Ledger,
+    SentInput,
+    answers,
+    bind_inputs,
+    input_ledger_signature,
+    input_row_digest,
+    inputs_path,
+    load_ledger,
+)
+from base.lm.harness.antigravity.transcript.snapshot import transcript_path
+from base.lm.harness.session.evidence.record import RecordRow
+from base.lm.harness.session.transcript.projection import TurnLedger
+from base.lm.harness.session.transcript.record_file import (
+    MAX_BLOCK_BYTES,
+    FileRow,
+    RecordFile,
+    normalized_stamp,
+)
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     HostProviderStatus,
     ProjectedTurnFailure,
@@ -19,34 +42,11 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     projected_turn_status,
     projection_gap,
 )
-from meiva_meta_harness.harness import TurnOrigin
-from meiva_meta_harness.harness.antigravity import sealed_command_completions
-from meiva_meta_harness.harness.antigravity.transcript import AgyLedgerTurn, agy_ledger
-from meiva_meta_harness.harness.antigravity.transcript.input_store import (
-    ROW_KEY,
-    Ledger,
-    SentInput,
-    answers,
-    bind_inputs,
-    input_ledger_signature,
-    input_row_digest,
-    inputs_path,
-    load_ledger,
-)
-from meiva_meta_harness.harness.antigravity.transcript.snapshot import transcript_path
-from meiva_meta_harness.harness.session.evidence.record import RecordRow
-from meiva_meta_harness.harness.session.transcript.projection import TurnLedger
-from meiva_meta_harness.harness.session.transcript.record_file import (
-    MAX_BLOCK_BYTES,
-    FileRow,
-    RecordFile,
-    normalized_stamp,
-)
 
 from .agy_background_record import background_planners
 from .work_record import project_work_record
 
-# meiva:link meiva_meta_harness/harness/docs/host-turn.md
+# meiva:link base/lm/harness/docs/host-turn.md
 
 
 class AgyHostRecordError(RuntimeError): ...

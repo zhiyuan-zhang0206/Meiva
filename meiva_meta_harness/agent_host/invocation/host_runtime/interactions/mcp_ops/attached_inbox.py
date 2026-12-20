@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import re
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
@@ -16,6 +15,7 @@ from base.agents.messages.envelope import wrap_inbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.quote import host_chat_quote, quoted_context
+from base.api_contracts.external_bridge.wire import AdmissionReceipt
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
 from meiva_meta_harness.agent_host.invocation.host_local import (
@@ -298,17 +298,34 @@ class AttachedInbox:
         return [_render(fact, self.sender_lookup) for fact in facts]
 
     async def ack(
-        self, scope: ClientScope, cascade_id: str, inbox_id: int, *, native_key: str | None = None
+        self,
+        scope: ClientScope,
+        cascade_id: str,
+        inbox_id: int,
+        *,
+        receipt: AdmissionReceipt | None = None,
     ) -> Mapping[str, object]:
         def commit() -> Mapping[str, object]:
-            with self._scoped(scope, write=True, cascade_id=cascade_id) as (agent, conn, _):
+            with self._scoped(scope, write=True, cascade_id=cascade_id) as (agent, conn, binding):
+                if receipt is not None and receipt.provider != binding.provider:
+                    raise ValueError("Admission receipt provider does not match the binding")
                 prior = object_of(
                     conn.execute(
-                        "SELECT binding_id FROM host_client_inbox_ack WHERE inbox_id=?", (inbox_id,)
+                        "SELECT binding_id, provider, native_key FROM host_client_inbox_ack "
+                        "LEFT JOIN host_client_admission USING (inbox_id) WHERE inbox_id = ?",
+                        (inbox_id,),
                     ).fetchone
                 )
                 if prior is not None:
-                    return {"acked": 0, "already_acked": prior == (scope.binding_id,)}
+                    if prior == (
+                        scope.binding_id,
+                        None if receipt is None else receipt.provider,
+                        None if receipt is None else receipt.native_key,
+                    ):
+                        return {"acked": 0, "already_acked": True}
+                    raise ValueError(
+                        "Inbox item was acknowledged with a different binding or receipt"
+                    )
                 fact = read_inbound_fact(conn, agent, inbox_id)
                 if fact is None:
                     return {"acked": 0, "already_acked": False}
@@ -317,11 +334,11 @@ class AttachedInbox:
                     "INSERT INTO host_client_inbox_ack (inbox_id, binding_id) VALUES (?, ?)",
                     (inbox_id, scope.binding_id),
                 )
-                if native_key is not None:
-                    if re.fullmatch(r"[a-f0-9]{32}", native_key) is None:
-                        raise ValueError("Invalid Antigravity admission ID")
+                if receipt is not None:
                     _ = conn.execute(
-                        "INSERT INTO host_client_admission VALUES (?,?)", (inbox_id, native_key)
+                        "INSERT INTO host_client_admission (inbox_id, provider, native_key) "
+                        "VALUES (?, ?, ?)",
+                        (inbox_id, receipt.provider, receipt.native_key),
                     )
                 return {"acked": 1, "already_acked": False}
 
@@ -338,7 +355,7 @@ class AttachedInbox:
         operation_key: str | None,
         suggestions: tuple[str, ...],
         inbox_id: int | None,
-        native_key: str | None,
+        receipt: AdmissionReceipt | None,
     ) -> Mapping[str, object]:
         def commit() -> StoredPublication:
             with self._scoped(scope, write=True, cascade_id=cascade_id, allow_current=True) as (
@@ -363,7 +380,7 @@ class AttachedInbox:
                     suggestions=suggestions,
                     inbox_id=inbox_id,
                     now=self.hub.clock(),
-                    native_key=native_key,
+                    receipt=receipt,
                 )
 
         stored = await asyncio.to_thread(commit)

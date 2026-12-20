@@ -49,8 +49,8 @@ from base.api_contracts.harness.values import OpenQuestion
 from base.clock import Clock
 from base.host.env.lifecycle import StopOutcome, stop_process
 from base.host.env.process_lifecycle import ProcessKind, spawn_plan, stop_plan
-from meiva_meta_harness.harness.cancel import CancelReport, unobserved_cancel
-from meiva_meta_harness.harness.session import (
+from base.lm.harness.cancel import CancelReport, unobserved_cancel
+from base.lm.harness.session import (
     BackgroundWork,
     InputsNotWrittenError,
     ResumeIdentityMismatchError,

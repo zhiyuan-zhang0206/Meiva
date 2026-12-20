@@ -8,6 +8,7 @@ from typing import Final
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from base.api_contracts.external_bridge.wire import INBOX_HINT, PAIRING_HEADER
 from base.api_contracts.host.caller_identity import CALLER_IDENTITY_RECOVERY
 from base.api_contracts.host.self_capability import canonical_agent_uuid
 from base.host.boundary.json_values import is_object_dict
@@ -15,7 +16,7 @@ from base.host.boundary.untyped import object_of
 from meiva_meta_harness.browser_http.contracts.routes import MCP
 
 from .auth import McpAuthService
-from .client_inbox import INBOX_HINT, PAIRING_HEADER, ClientInbox, ClientScope, client_stream_key
+from .client_inbox import ClientInbox, ClientScope, client_stream_key
 from .protocol import McpService
 from .webhooks import EventHub
 

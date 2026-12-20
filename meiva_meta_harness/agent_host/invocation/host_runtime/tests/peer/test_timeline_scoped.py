@@ -8,6 +8,7 @@ from pydantic import JsonValue, TypeAdapter
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.live_cursor import TimelineCursor
 from base.api_contracts.harness.values import TimelineItem
+from base.lm.harness import AssistantText
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import (
     ProjectedTimelineEntry,
     ProjectionReader,
@@ -32,7 +33,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
-from meiva_meta_harness.harness import AssistantText
 
 from ...config import ManagedBirthFacts
 from ...interactions.timeline_turn import render_timeline_entry, timeline_sender_lookup

@@ -2,7 +2,7 @@
 # Local external harness CLI convergence: verifies and aligns installed harness
 # CLIs with this checkout's pinned versions without interrupting running agent
 # processes.
-# meiva:link meiva_meta_harness/harness/docs/harness.md
+# meiva:link base/lm/harness/docs/harness.md
 
 from __future__ import annotations
 

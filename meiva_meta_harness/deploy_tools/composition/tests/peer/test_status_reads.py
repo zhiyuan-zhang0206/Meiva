@@ -15,6 +15,7 @@ import pytest
 from base.api_contracts.harness.values import AgentRunStatus, AttachedRunStatus
 from base.daemon.http_transport import start_daemon_http
 from base.host.boundary.untyped import object_of
+from base.lm.harness.antigravity.rpc import AntigravityServer
 from meiva.support.host_sdk import AgentStatusRead, ReadAgentStatus
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
     AgentHome,
@@ -49,7 +50,6 @@ from meiva_meta_harness.fleet.agents.agent_message_http import (
     AgentMessagePeerExchange,
     agent_message_peer_route,
 )
-from meiva_meta_harness.harness.antigravity.rpc import AntigravityServer
 from meiva_meta_harness.host.net.peer_exchange import PeerHTTPStatusError
 
 

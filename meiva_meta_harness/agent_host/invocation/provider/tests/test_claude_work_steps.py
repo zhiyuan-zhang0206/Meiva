@@ -3,12 +3,12 @@ from pathlib import Path
 from uuid import UUID
 
 from base.api_contracts.harness.values import TimelineItem
+from base.lm.harness.claude.delivery import key_uuid
+from base.lm.harness.claude.transcript.window import project_record_path
 from meiva_meta_harness.agent_host.invocation.provider.claude_record import (
     load_claude_context,
     read_claude_turn_reply_with_work,
 )
-from meiva_meta_harness.harness.claude.delivery import key_uuid
-from meiva_meta_harness.harness.claude.transcript.window import project_record_path
 
 _SESSION = str(UUID(int=1))
 _KEY = "work-fixture-input"

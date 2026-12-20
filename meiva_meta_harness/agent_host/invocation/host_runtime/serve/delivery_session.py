@@ -9,12 +9,12 @@ from uuid import UUID
 
 from base.api_contracts.harness.arp.events import ArpEvent, TurnCompleted, TurnFaulted, TurnStarted
 from base.api_contracts.harness.values import TimelineItem
+from base.lm.harness.delivery import HarnessInput
+from base.lm.harness.protocol import HarnessSession
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn
 from meiva_meta_harness.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
 from meiva_meta_harness.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact
-from meiva_meta_harness.harness.delivery import HarnessInput
-from meiva_meta_harness.harness.protocol import HarnessSession
 
 
 @dataclass(frozen=True, slots=True)

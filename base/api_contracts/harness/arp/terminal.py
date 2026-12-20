@@ -19,7 +19,7 @@ from base.api_contracts.harness.version import ARP_CONFIG, Nonempty
 # reports the uncached remainder, OpenAI already totals — so each adapter folds
 # its provider's numbers into this shape at its mapping boundary, and every
 # consumer downstream can add them up without asking which harness produced them.
-# meiva:link meiva_meta_harness/harness/docs/harness.md
+# meiva:link base/lm/harness/docs/harness.md
 @with_config(ARP_CONFIG)
 @dataclass(frozen=True, slots=True)
 class Usage:

@@ -2,9 +2,9 @@
 
 from collections.abc import Sequence
 
-from meiva_meta_harness.harness.antigravity.mapping import BackgroundNotice
-from meiva_meta_harness.harness.session.evidence.record import RecordRow
-from meiva_meta_harness.harness.session.transcript.record_file import MAX_BLOCK_BYTES
+from base.lm.harness.antigravity.mapping import BackgroundNotice
+from base.lm.harness.session.evidence.record import RecordRow
+from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 
 
 def background_planners(

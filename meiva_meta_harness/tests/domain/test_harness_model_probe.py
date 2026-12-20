@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from base.lm.harness.codex import TransportClosedError
+from base.lm.harness.codex.session import CodexAppServerProbe
 from meiva_meta_harness.domain.birth.harness_model_probe import probe_codex_status
 from meiva_meta_harness.domain.model.harness_models import CatalogProbeResult
-from meiva_meta_harness.harness.codex import TransportClosedError
-from meiva_meta_harness.harness.codex.session import CodexAppServerProbe
 
 _LIVE_ACCOUNT = CodexAppServerProbe(
     models_page={

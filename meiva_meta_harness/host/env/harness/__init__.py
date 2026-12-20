@@ -1,6 +1,6 @@
 # meiva:note
 # External harness catalog specifications, binary resolution, and convergence engine.
-# meiva:link meiva_meta_harness/harness/docs/cli-convergence.md
+# meiva:link base/lm/harness/docs/cli-convergence.md
 
 from __future__ import annotations
 

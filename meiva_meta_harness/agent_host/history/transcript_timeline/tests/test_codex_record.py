@@ -10,6 +10,13 @@ import zstandard
 
 from base.api_contracts.harness.values import TimelineItem
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.lm.harness.session.transcript.record_file import (
+    BLOCK_BYTES,
+    MAX_BLOCK_BYTES,
+    RecordFile,
+    UnreadRows,
+    ZstdRecordFile,
+)
 from base.log import logger
 from meiva_meta_harness.agent_host.history.transcript_timeline.items import format_tool_use
 from meiva_meta_harness.agent_host.history.transcript_timeline.project import (
@@ -30,13 +37,6 @@ from meiva_meta_harness.agent_host.history.transcript_timeline.tests.support imp
     inbound,
     window,
 )
-from meiva_meta_harness.harness.session.transcript.record_file import (
-    BLOCK_BYTES,
-    MAX_BLOCK_BYTES,
-    RecordFile,
-    UnreadRows,
-    ZstdRecordFile,
-)
 
 # meiva:note
 # The timeline of a Codex thread read from its rollout: sanitized recordings of a real `codex app-server` 0.166.0
@@ -44,7 +44,7 @@ from meiva_meta_harness.harness.session.transcript.record_file import (
 # interrupt, a compaction and a resume; a web search and an image view; a spawned sub-agent), read through
 # the same window and live paths the Claude tests use.
 CODEX = "codex"
-FIXTURES = Path(__file__).parents[4] / "harness/codex/transcript/tests/fixtures/rollout"
+FIXTURES = Path(__file__).parents[5] / "base/lm/harness/codex/transcript/tests/fixtures/rollout"
 INPUTS = {
     "cid-a1-1": 1,
     "cid-a1-2": 2,

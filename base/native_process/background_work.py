@@ -10,7 +10,7 @@ from enum import StrEnum
 # pending" and the rest of the system only asks whether the answer is empty. A session holding
 # any of it is not idle, whatever its turn state says, because closing its CLI would drop that work
 # silently — see the decision.
-# meiva:link meiva_meta_harness/harness/docs/background-work.md
+# meiva:link base/lm/harness/docs/background-work.md
 
 
 class BackgroundKind(StrEnum):

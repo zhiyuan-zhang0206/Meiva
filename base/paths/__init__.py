@@ -231,7 +231,7 @@ def workspace_path(home: Path, agent_id: int) -> Path:
 # (`FileSessionRegistry`'s one JSON document per agent and harness). It outlives a process on
 # purpose: resurrect resumes the transcript by that id, so the pair has to survive
 # the restart that loses everything else. The writer creates the directory.
-# meiva:link meiva_meta_harness/harness/docs/harness.md
+# meiva:link base/lm/harness/docs/harness.md
 def harness_sessions_dir(*, home: Path) -> Path:
     return _root(home) / "harness" / "sessions"
 

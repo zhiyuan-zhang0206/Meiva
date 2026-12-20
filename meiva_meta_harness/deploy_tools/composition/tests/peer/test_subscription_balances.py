@@ -19,6 +19,7 @@ from base.api_contracts.host.status import (
     SubscriptionWindow,
     subscription_account_key,
 )
+from base.lm.harness import RateLimitObserved
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     read_config,
 )
@@ -45,7 +46,6 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
 )
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.fleet.host_status import HostStatusPeer
-from meiva_meta_harness.harness import RateLimitObserved
 from meiva_meta_harness.host.net.peer_exchange import PeerErrorReply
 from meiva_meta_harness.host.net.read_snapshot import PeerRead
 

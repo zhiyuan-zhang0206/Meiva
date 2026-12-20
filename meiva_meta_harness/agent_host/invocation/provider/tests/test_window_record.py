@@ -4,19 +4,19 @@ from pathlib import Path
 import pytest
 
 from base.api_contracts.harness.arp.commands import SteerCommand
+from base.lm.harness import (
+    ContextCompacted,
+    HarnessInput,
+    InputInContext,
+    InputRejected,
+)
+from base.lm.harness.session.transcript.record_file import RecordFile
 from base.lm.system_note import context_window_note, wrap_system_note
 from meiva_meta_harness.agent_host.invocation.provider.context_window import (
     ContextWindow,
     WindowRequest,
 )
 from meiva_meta_harness.agent_host.invocation.provider.window_record import WindowRecord
-from meiva_meta_harness.harness import (
-    ContextCompacted,
-    HarnessInput,
-    InputInContext,
-    InputRejected,
-)
-from meiva_meta_harness.harness.session.transcript.record_file import RecordFile
 
 
 def _write(path: Path, *rows: dict[str, object]) -> None:

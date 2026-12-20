@@ -7,6 +7,7 @@ import pytest
 import zstandard
 
 from base.api_contracts.harness.values import TimelineItem
+from base.lm.harness.session.transcript.record_file import UnreadRows, ZstdRecordFile
 from base.log import logger
 from meiva_meta_harness.agent_host.history.transcript_timeline.items import format_tool_use
 from meiva_meta_harness.agent_host.history.transcript_timeline.record.read import (
@@ -22,7 +23,6 @@ from meiva_meta_harness.agent_host.history.transcript_timeline.tests.support imp
     with_wire_ids,
     write,
 )
-from meiva_meta_harness.harness.session.transcript.record_file import UnreadRows, ZstdRecordFile
 
 BASIC_KINDS = [
     "inbound_chat",

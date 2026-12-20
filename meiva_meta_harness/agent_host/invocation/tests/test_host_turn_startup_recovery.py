@@ -13,6 +13,8 @@ from uuid import UUID, uuid5
 from base.agents.messages.reply_intent import DISPLAY_TO_USER
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
+from base.lm.harness.claude.delivery import key_uuid
+from base.lm.harness.claude.transcript.window import project_record_path
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     startup_external_scan,
@@ -40,8 +42,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
-from meiva_meta_harness.harness.claude.delivery import key_uuid
-from meiva_meta_harness.harness.claude.transcript.window import project_record_path
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 _SESSION = "00000000-0000-4000-b000-00000000f028"

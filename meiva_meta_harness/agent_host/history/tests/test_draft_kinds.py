@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import get_args
 
 from base.api_contracts.harness.values import TimelineItem
-from meiva_meta_harness.harness.session.transcript.drafts import DraftKind
+from base.lm.harness.session.transcript.drafts import DraftKind
 
 
 def test_every_transcript_draft_kind_is_a_timeline_item_kind() -> None:

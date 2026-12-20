@@ -9,13 +9,13 @@ import psutil
 import pytest
 
 from base.clock import SYSTEM_TIMERS
-from base.host.env.process_lifecycle import ProcessKind, stop_plan
-from base.native_process.ownership import OwnedProcess
-from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
-from meiva_meta_harness.host.env.harness.owned_session import (
+from base.host.env.harness.owned_session import (
     capture_owned_session,
     stop_owned_session,
 )
+from base.host.env.process_lifecycle import ProcessKind, stop_plan
+from base.native_process.ownership import OwnedProcess
+from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 
 _PLAN = stop_plan(ProcessKind.EXTERNAL_CLI, harness="antigravity")
 _CHILD = Path(__file__).with_name("_lifecycle_child.py")

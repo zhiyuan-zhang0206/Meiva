@@ -32,10 +32,10 @@ def cmd_harness_status(rows: Sequence[HarnessProbe]) -> int:
 # `meiva harness verify-sessions`: exit 1, naming each file, while a session record of this
 # home is in a layout the code cannot read; old-layout records are converted by the one-time
 # migration.
-# meiva:link meiva_meta_harness/harness/docs/session-identity.md
+# meiva:link base/lm/harness/docs/session-identity.md
 def cmd_harness_verify_sessions(*, home: Path) -> int:
     from base import paths
-    from meiva_meta_harness.harness.registry import unreadable_records
+    from base.lm.harness.registry import unreadable_records
 
     problems = unreadable_records(paths.harness_sessions_dir(home=home))
     for line in problems:

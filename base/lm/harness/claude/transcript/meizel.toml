@@ -1,2 +1,10 @@
+exports = ["parse.py", "window.py"]
+
+[uses]
+"tests" = ["parse.py", "window.py"]
+"window.py" = ["parse.py"]
+
 [purity]
-"." = "strict"
+"__init__.py" = "strict"
+"parse.py" = "strict"
+"window.py" = { mode = "off", why = "the file shell of a read-time timeline of a Claude session: it finds the main record file and names where its rows are inputs; the strict parse module decides what a row means" }

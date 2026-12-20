@@ -17,7 +17,6 @@ def main() -> int:
     ctx = BridgeCliContext(
         environ=dict(os.environ),
         home_dir=user_home(),
-        # The LaunchAgent outlives the release virtualenv used to install it.
         python_executable=Path(sys.executable),
     )
     return run_cli(sys.argv[1:], ctx=ctx)

@@ -19,7 +19,7 @@ _TURN = str(UUID(int=2))
 _KEY = "host-codex-input"
 _NOW = datetime(2026, 12, 20, tzinfo=UTC)
 _CAPTURE = Path(__file__).resolve().parents[5] / (
-    "meiva_meta_harness/harness/codex/transcript/tests/fixtures/unlisted_developer_context/rollout.jsonl"
+    "base/lm/harness/codex/transcript/tests/fixtures/unlisted_developer_context/rollout.jsonl"
 )
 
 

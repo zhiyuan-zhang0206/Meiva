@@ -6,12 +6,7 @@ from hashlib import sha256
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, parse_reply_visibility
 from base.api_contracts.harness.values import TimelineItem
 from base.clock import utc_now
-from meiva_meta_harness.agent_host.history.transcript_timeline.items import (
-    ReplyPolicy,
-    format_tool_use,
-    item_of,
-)
-from meiva_meta_harness.harness import (
+from base.lm.harness import (
     ArpEvent,
     AssistantText,
     ReasoningDelta,
@@ -22,9 +17,14 @@ from meiva_meta_harness.harness import (
     ToolUse,
     TurnStarted,
 )
-from meiva_meta_harness.harness.session.transcript.drafts import DraftKind, TimelineDraft
-from meiva_meta_harness.harness.session.transcript.entries import Order
-from meiva_meta_harness.harness.session.transcript.record_file import scrub
+from base.lm.harness.session.transcript.drafts import DraftKind, TimelineDraft
+from base.lm.harness.session.transcript.entries import Order
+from base.lm.harness.session.transcript.record_file import scrub
+from meiva_meta_harness.agent_host.history.transcript_timeline.items import (
+    ReplyPolicy,
+    format_tool_use,
+    item_of,
+)
 
 _BODY_LIMIT = 32_768
 

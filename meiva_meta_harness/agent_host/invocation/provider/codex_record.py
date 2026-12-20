@@ -14,6 +14,35 @@ import zstandard
 
 from base.api_contracts.harness.values import TimelineItem
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.lm.harness import TurnOrigin
+from base.lm.harness.codex.transcript.rollout import parse_rollout
+from base.lm.harness.codex.transcript.window import compressed_file, session_file
+from base.lm.harness.session.evidence.model import Indeterminate
+from base.lm.harness.session.evidence.record import (
+    RecordRow,
+    file_signature,
+    jsonl_rows,
+)
+from base.lm.harness.session.transcript.drafts import InboundPart, SentInput
+from base.lm.harness.session.transcript.entries import (
+    MAIN_RECORD,
+    AgentText,
+    AnyEntry,
+    Failure,
+    HumanInput,
+    Reasoning,
+    TokenUsage,
+    ToolCall,
+)
+from base.lm.harness.session.transcript.projection import (
+    LedgerTurn,
+    Projector,
+    TurnLedger,
+)
+from base.lm.harness.session.transcript.record_file import (
+    MAX_BLOCK_BYTES,
+    normalized_stamp,
+)
 from base.lm.system_note import window_note_key
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnFailure,
@@ -25,39 +54,10 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     projected_turn_status,
     projection_gap,
 )
-from meiva_meta_harness.harness import TurnOrigin
-from meiva_meta_harness.harness.codex.transcript.rollout import parse_rollout
-from meiva_meta_harness.harness.codex.transcript.window import compressed_file, session_file
-from meiva_meta_harness.harness.session.evidence.model import Indeterminate
-from meiva_meta_harness.harness.session.evidence.record import (
-    RecordRow,
-    file_signature,
-    jsonl_rows,
-)
-from meiva_meta_harness.harness.session.transcript.drafts import InboundPart, SentInput
-from meiva_meta_harness.harness.session.transcript.entries import (
-    MAIN_RECORD,
-    AgentText,
-    AnyEntry,
-    Failure,
-    HumanInput,
-    Reasoning,
-    TokenUsage,
-    ToolCall,
-)
-from meiva_meta_harness.harness.session.transcript.projection import (
-    LedgerTurn,
-    Projector,
-    TurnLedger,
-)
-from meiva_meta_harness.harness.session.transcript.record_file import (
-    MAX_BLOCK_BYTES,
-    normalized_stamp,
-)
 
 from .work_record import project_work_record
 
-# meiva:link meiva_meta_harness/harness/docs/host-turn.md
+# meiva:link base/lm/harness/docs/host-turn.md
 
 _BOUNDARY_BYTES = 64
 _DISCARD_BYTES = 128 * 1024

@@ -1,7 +1,7 @@
 """The adapter's authentication signal comes from declared provider error fields."""
 
 from base.api_contracts.harness.arp.events import TurnCompleted, Usage
-from meiva_meta_harness.harness.faults import session_recycle_reason
+from base.lm.harness.faults import session_recycle_reason
 
 
 def _terminal(**overrides: object) -> TurnCompleted:

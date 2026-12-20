@@ -25,6 +25,8 @@ from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spe
 from base.api_contracts.harness.values import OpenQuestion
 from base.clock import Clock
 from base.host.private_storage import write_private_bytes
+from base.lm.harness.protocol import HarnessSession
+from base.lm.harness.session import SessionClosedError
 from meiva.support.context import HostedContext
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness_config import (
     MeivaHarnessConfig,
@@ -51,8 +53,6 @@ from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     attachment_notice,
     inbound_attachments,
 )
-from meiva_meta_harness.harness.protocol import HarnessSession
-from meiva_meta_harness.harness.session import SessionClosedError
 
 from .meiva_harness_records import read_records
 

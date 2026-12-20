@@ -8,6 +8,18 @@ from uuid import UUID
 
 import pytest
 
+from base.lm.harness.antigravity.transcript.input_store import (
+    BoundInput,
+    input_row_digest,
+    inputs_path,
+    record_bound_inputs,
+    record_sent_input,
+    request_body,
+    text_sha256,
+)
+from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
+from base.lm.harness.claude.delivery import key_uuid
+from base.lm.harness.claude.transcript.window import project_record_path
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordReader,
     ExternalRecordSource,
@@ -47,18 +59,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     request_digest,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import insert_inbound
-from meiva_meta_harness.harness.antigravity.transcript.input_store import (
-    BoundInput,
-    input_row_digest,
-    inputs_path,
-    record_bound_inputs,
-    record_sent_input,
-    request_body,
-    text_sha256,
-)
-from meiva_meta_harness.harness.antigravity.transcript.snapshot import transcript_paths
-from meiva_meta_harness.harness.claude.delivery import key_uuid
-from meiva_meta_harness.harness.claude.transcript.window import project_record_path
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 _AGENT = UUID("0190a000-0000-7000-8000-000000000305")

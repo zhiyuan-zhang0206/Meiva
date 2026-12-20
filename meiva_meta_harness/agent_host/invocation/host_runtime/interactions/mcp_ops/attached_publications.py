@@ -3,6 +3,7 @@
 from datetime import datetime
 from sqlite3 import Connection
 
+from base.api_contracts.external_bridge.wire import AdmissionReceipt
 from meiva_meta_harness.agent_host.invocation.host_local import ClientBinding
 from meiva_meta_harness.domain.to_user.delivery.inline import visible_inline_content
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import (
@@ -20,17 +21,19 @@ def publish_explicit(
     suggestions: tuple[str, ...],
     inbox_id: int | None,
     now: datetime,
-    native_key: str | None = None,
+    receipt: AdmissionReceipt | None = None,
 ) -> StoredPublication:
     visible = visible_inline_content(content)
     if visible is None:
         raise ValueError("The publication requires visible content")
+    if receipt is not None and receipt.provider != binding.provider:
+        raise ValueError("Admission receipt provider does not match the binding")
     if (
-        native_key is not None
+        receipt is not None
         and conn.execute(
             "SELECT 1 FROM host_client_admission JOIN host_client_inbox_ack USING (inbox_id) "
-            "WHERE inbox_id = ? AND native_key = ? AND binding_id = ?",
-            (inbox_id, native_key, binding.binding_id),
+            "WHERE inbox_id = ? AND provider = ? AND native_key = ? AND binding_id = ?",
+            (inbox_id, receipt.provider, receipt.native_key, binding.binding_id),
         ).fetchone()
         is None
     ):

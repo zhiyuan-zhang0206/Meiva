@@ -446,13 +446,6 @@ PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] =
             host_home_env=HOST_HOME_ENV,
             meiva_home_env=MEIVA_HOME_ENV,
         ),
-        _process_lifecycle.ProcessKind.EXTERNAL_BRIDGE: ProcessRecipe(
-            os_keys=_BASE,
-            path_mode=PathMode.UNIT,
-            host_home_env=HOST_HOME_ENV,
-            meiva_home_env=MEIVA_HOME_ENV,
-            fixed_env=(("PYTHONUNBUFFERED", "1"),),
-        ),
         _process_lifecycle.ProcessKind.TOOL: ProcessRecipe(
             os_keys=_BASE | frozenset({"VIRTUAL_ENV"}),
             path_mode=PathMode.UNCHANGED,

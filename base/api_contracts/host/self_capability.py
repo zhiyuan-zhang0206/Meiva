@@ -22,6 +22,7 @@ from base.api_contracts.conversation.user_delivery import (
     reject_goal_when_clearing,
     validate_steps_goal,
 )
+from base.api_contracts.external_bridge.wire import AdmissionReceipt
 from base.api_contracts.harness.values import (
     ChoiceQuestion,
     NonBlank,
@@ -159,7 +160,7 @@ class AckInboxQuery(_Strict):
     binding_id: str | None = None
     cascade_id: str | None = None
     inbox_ids: list[int]
-    native_key: str | None = None
+    receipt: AdmissionReceipt | None = None
 
 
 class InboxAckResult(_Strict):
@@ -174,7 +175,7 @@ class DisplayToUserQuery(_Strict):
     caller: CallerAgent
     binding_id: str | None = None
     cascade_id: str | None = None
-    native_key: str | None = None
+    receipt: AdmissionReceipt | None = None
     content: Annotated[str, Field(min_length=1, pattern=r"\S")]
     suggestions: list[str] | None = None
     inbox_id: int | None = None

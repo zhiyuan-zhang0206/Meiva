@@ -21,6 +21,18 @@ from base.api_contracts.harness.arp.jsonl import MeivaPrompt, dump_command, pars
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.fakes import clock_at
 from base.clock.tests.seeded_rng import seeded_rng
+from base.lm.harness.antigravity.transcript.input_store import (
+    BoundInput,
+    input_row_digest,
+    inputs_path,
+    record_bound_inputs,
+    record_sent_input,
+    request_body,
+    text_sha256,
+)
+from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
+from base.lm.harness.claude.delivery import key_uuid
+from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.provider_keys import ProviderKeys
 from meiva_harness.lm.hosted_model import BoundModel
 from meiva_harness.process import run_harness
@@ -57,18 +69,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
-from meiva_meta_harness.harness.antigravity.transcript.input_store import (
-    BoundInput,
-    input_row_digest,
-    inputs_path,
-    record_bound_inputs,
-    record_sent_input,
-    request_body,
-    text_sha256,
-)
-from meiva_meta_harness.harness.antigravity.transcript.snapshot import transcript_paths
-from meiva_meta_harness.harness.claude.delivery import key_uuid
-from meiva_meta_harness.harness.claude.transcript.window import project_record_path
 
 _USER = OriginPrincipal("user:fixture")
 _AGENT = UUID("0190a000-0000-7000-8000-000000000101")

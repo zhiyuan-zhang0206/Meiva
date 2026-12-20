@@ -12,6 +12,7 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from base.api_contracts.agent_contract import Harness
+from base.lm.harness.session import BackgroundItem, BackgroundKind
 from meiva.support.host_sdk import AllocateShellSession, SpawnAgent
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
@@ -53,7 +54,6 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
     fixture_registry,
 )
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
-from meiva_meta_harness.harness.session import BackgroundItem, BackgroundKind
 
 _BIRTH_AGENT = UUID("0190a000-0000-7000-8000-000000000003")
 _SECOND_WORKER = UUID("0190a000-0000-7000-8000-000000000004")

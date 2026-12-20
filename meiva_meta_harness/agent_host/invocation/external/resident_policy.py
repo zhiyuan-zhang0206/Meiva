@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
-# meiva:link meiva_meta_harness/harness/docs/background-work.md
+# meiva:link base/lm/harness/docs/background-work.md
 
 EXTERNAL_IDLE_TTL_SECONDS = 30 * 60.0
 INTERRUPT_SETTLE_SECONDS = 15.0
@@ -35,7 +35,7 @@ class ResidentState:
 # A resident is idle when no turn runs in it and its CLI holds no background work (a task, a
 # monitor or a pending timer). Only an idle resident past the TTL is closed; there is no count cap,
 # so a CLI holding work is never taken to make room. The host records each CLI's memory instead.
-# meiva:link meiva_meta_harness/harness/docs/background-work.md
+# meiva:link base/lm/harness/docs/background-work.md
 def evictions(
     residents: Sequence[ResidentState], policy: ResidentPolicy, *, now: float
 ) -> tuple[UUID, ...]:

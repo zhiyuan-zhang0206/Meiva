@@ -1,0 +1,4 @@
+exports = ["wire.py"]
+
+[purity]
+"wire.py" = "strict"

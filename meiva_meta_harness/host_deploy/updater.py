@@ -18,7 +18,6 @@ from typing import Literal, overload
 from pydantic import TypeAdapter, ValidationError
 
 from base.native_process.os_platform import Platform, file_lock
-from base.paths.host_home import host_home
 from meiva.support.credentials import NO_CREDENTIALS, read_credentials_file
 from meiva_meta_harness.host.net.peer_exchange import (
     HOST_QUIESCE_PATH,
@@ -65,8 +64,6 @@ from .fs_ops import (
 from .git_store import diff_release_paths
 from .launchd import (
     LaunchdSupervisor,
-    bridge_pid_matches,
-    bridge_release_pid,
     web_serves_release,
 )
 from .meiva_entry import point_path_entry
@@ -76,10 +73,8 @@ from .node_deploy import (
     read_local_token,
 )
 from .plist import (
-    BRIDGE_PLIST_PREFIX,
     SIDECAR_MODULES,
     UnitSpecContext,
-    discover_bridge_labels,
     discover_installed_services,
     make_unit_context,
     render_unit_spec,
@@ -91,8 +86,6 @@ _log = logging.getLogger(__name__)
 
 DiffFn = Callable[..., tuple[str, ...] | None]
 
-# Bounds the wait before the first bridge PID recheck; two 0.25s retry samples follow.
-_BRIDGE_PID_RECHECK_S = 1.0
 _RELOAD_EXIT_TIMEOUT_S = 60.0
 
 # The stdlib-only launchers every unit plist runs; a release ships them, activation installs them.
@@ -215,18 +208,11 @@ class _Activation:
             else {}
         )
         web_label = spec.web_label if spec.web_label is not None else discovered.get("web")
-        installed = {
+        return {
             "host": spec.host_label,
             **({"web": web_label} if web_label is not None else {}),
             **{kind: discovered[kind] for kind in SIDECAR_MODULES if kind in discovered},
         }
-        bridges = discover_bridge_labels(
-            self.agents_dir(),
-            self.layout.host_home,
-            default_home=host_home(os.environ, user_home=Path(spec.user_home)),
-        )
-        installed.update((label, label) for label in bridges)
-        return installed
 
     def _replace(self, path: Path, data: bytes, *, mode: int) -> None:
         if path.is_file() and path.read_bytes() == data:
@@ -360,64 +346,13 @@ class _Activation:
             self.sleep(0.25)
         return True
 
-    def restart(self, label: str, release: Path) -> None:
-        old_pid = self.supervisor.reload(
+    def restart(self, label: str) -> None:
+        _ = self.supervisor.reload(
             ServiceRef(label, self.spec.uid),
             unit_path=self.agents_dir() / f"{label}.plist",
             timeout_s=_RELOAD_EXIT_TIMEOUT_S,
             phase=self.recorder.stage,
         )
-        if label.startswith(BRIDGE_PLIST_PREFIX):
-            self.wait_bridge_ready(label, release, old_pid)
-
-    def recheck_bridge_pid(self, service: ServiceRef, pid: int) -> bool | None:
-        for delay in (_BRIDGE_PID_RECHECK_S, 0.25, 0.25):
-            self.sleep(delay)
-            result = bridge_pid_matches(service, pid, supervisor=self.supervisor)
-            if result is not None:
-                return result
-        return None
-
-    def wait_bridge_ready(self, label: str, release: Path, old_pid: int | None) -> None:
-        service = ServiceRef(label, self.spec.uid)
-        with self.recorder.stage("bridge_ready") as meta:
-            meta.update({"label": label, "release": release.name})
-            deadline = self.monotonic() + self.spec.health_timeout_s
-            while (
-                pid := bridge_release_pid(
-                    service,
-                    supervisor=self.supervisor,
-                    release=release,
-                    old_pid=old_pid,
-                    run_subprocess=self.run,
-                )
-            ) is None:
-                if self.monotonic() >= deadline:
-                    raise RuntimeError(f"bridge {label} did not start from {release.name}")
-                self.sleep(0.25)
-            # A PID can appear before Python imports the bridge. Check its entry module with the
-            # same release interpreter without calling the CLI or depending on the provider.
-            code, output = self.run(
-                [
-                    str(release / ".venv/bin/python"),
-                    "-I",
-                    "-B",
-                    "-c",
-                    "import meiva_meta_harness.external_bridge.__main__",
-                ],
-                None,
-                cwd=release,
-            )
-            if code != 0:
-                raise RuntimeError(
-                    f"bridge {label} could not import from {release.name}: {output.strip()}"
-                )
-            rechecked = self.recheck_bridge_pid(service, pid)
-            if rechecked is False:
-                raise RuntimeError(f"bridge {label} exited during startup from {release.name}")
-            if rechecked is None:
-                _log.warning("Could not recheck the startup PID of bridge %s", label)
-            meta["pid"] = pid
 
     def wait_sidecar(self, label: str) -> bool:
         service = ServiceRef(label, self.spec.uid)
@@ -437,7 +372,7 @@ class _Activation:
         for kind, label in installed.items():
             started = self.monotonic()
             self.restarted.append(kind)
-            self.restart(label, release)
+            self.restart(label)
             if kind == "host":
                 self.quiesced = False
                 with self.recorder.stage("healthz") as meta:
@@ -458,7 +393,7 @@ class _Activation:
                         raise RuntimeError(
                             f"web did not serve /login from {release.name} with HTTP 200"
                         )
-            elif not label.startswith(BRIDGE_PLIST_PREFIX) and not self.wait_sidecar(label):
+            elif not self.wait_sidecar(label):
                 raise RuntimeError(f"sidecar {kind} is not running after restart")
         return metrics
 

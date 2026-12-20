@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from base.host.system.launchd import LAUNCHD_PLIST_MODE, write_launchd_plist
 from meiva_meta_harness.desktop.permissions_helper import launchd_job as jobs
-from meiva_meta_harness.host.system.cron.mechanics import LAUNCHD_PLIST_MODE, write_launchd_plist
 
 
 # meiva:note

@@ -16,11 +16,17 @@ _SOURCE = Path(__file__).resolve().parents[3]
         (
             "meiva-meta-harness",
             """
+from meiva_meta_harness.external_bridge import __main__
+assert not any(name.startswith((
+    'meiva_meta_harness.agent_host', 'meiva_meta_harness.browser_http',
+    'meiva_meta_harness.host.', 'meiva_meta_harness.host_deploy',
+)) for name in sys.modules)
 from meiva_meta_harness.deploy_tools.composition import host_runtime
 from meiva_meta_harness import browser_http
 from meiva_meta_harness.browser_http.external_mcp import router
 from meiva_meta_harness.deploy_tools import cli
 from importlib.util import find_spec
+assert find_spec('meiva_meta_harness.harness') is None
 assert all(find_spec(package) is None for package in (
     'meiva_harness', 'langgraph', 'langchain_core', 'anthropic', 'openai', 'google',
 ))
@@ -77,6 +83,12 @@ def test_installed_unit_resolves_only_its_payload(tmp_path: Path, unit: str, scr
 from importlib.metadata import distributions as installed
 from pathlib import Path
 from base.native_process.loaded_commit import LoadedCommit
+from base.api_contracts.external_bridge.wire import AdmissionReceipt
+from base.api_contracts.harness.arp import jsonl
+from base.host.env.harness.owned_session import OwnedSession
+from base.lm.harness.antigravity import rpc
+from base.lm.harness.claude import session as claude
+from base.lm.harness.codex import session as codex
 import sys
 distributions = {entry.metadata['Name'].lower() for entry in installed()}
 image = LoadedCommit.capture()

@@ -14,6 +14,7 @@ from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.arp.events import ArpEvent, TurnCompleted
 from base.clock.tests.fakes import system_clock
+from base.lm.harness import FileSessionRegistry, HarnessSession, SessionRecord
 from base.paths import harness_sessions_dir
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.external.host_projection import ExternalRecordSource
@@ -42,7 +43,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
-from meiva_meta_harness.harness import FileSessionRegistry, HarnessSession, SessionRecord
 
 
 class _Wake:

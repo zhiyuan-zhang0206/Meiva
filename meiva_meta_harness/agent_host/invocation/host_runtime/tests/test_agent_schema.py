@@ -84,7 +84,7 @@ def test_activation_installs_exact_schema_and_operations_run_without_ddl(tmp_pat
     database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
     expected = {("table", name) for name in _TABLES} | {("index", name) for name in _INDEXES}
     with AGENT_DB.read(database, timeout_s=0) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (1,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (AGENT_DB.version,)
         assert _objects(conn) == expected
         assert read_directory_activity(conn) is None
 
@@ -140,11 +140,11 @@ def test_activation_and_local_opens_reject_an_unstamped_database(tmp_path: Path)
     database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
     with closing(sqlite3.connect(database)) as conn:
         _ = conn.execute("PRAGMA user_version = 0")
-    with pytest.raises(SchemaVersionError, match="version 0, expected 1"):
+    with pytest.raises(SchemaVersionError, match="version 0, expected 2"):
         writes.activate(AGENT)
     for write in (False, True):
         with (
-            pytest.raises(SchemaVersionError, match="version 0, expected 1"),
+            pytest.raises(SchemaVersionError, match="version 0, expected 2"),
             writes.local_turn_transaction(AGENT, write=write),
         ):
             pytest.fail("An unstamped database reached the caller")

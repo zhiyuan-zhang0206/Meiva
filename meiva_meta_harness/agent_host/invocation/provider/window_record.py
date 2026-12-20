@@ -4,17 +4,17 @@ from collections.abc import Callable
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict
-from base.lm.system_note import has_standing_context
-from meiva_meta_harness.harness.antigravity.transcript.snapshot import transcript_paths
-from meiva_meta_harness.harness.antigravity.transcript.window import standing_context_entry
-from meiva_meta_harness.harness.claude.transcript.parse import ParseState, parse_row
-from meiva_meta_harness.harness.claude.transcript.window import project_record_path
-from meiva_meta_harness.harness.codex.transcript.window import (
+from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
+from base.lm.harness.antigravity.transcript.window import standing_context_entry
+from base.lm.harness.claude.transcript.parse import ParseState, parse_row
+from base.lm.harness.claude.transcript.window import project_record_path
+from base.lm.harness.codex.transcript.window import (
     session_file,
     standing_context_entries,
 )
-from meiva_meta_harness.harness.session.transcript.entries import Compaction, HumanInput
-from meiva_meta_harness.harness.session.transcript.record_file import FileRow, RecordFile
+from base.lm.harness.session.transcript.entries import Compaction, HumanInput
+from base.lm.harness.session.transcript.record_file import FileRow, RecordFile
+from base.lm.system_note import has_standing_context
 
 type _Marker = tuple[int, bool]  # Record position, whether standing context is due.
 type _Classify = Callable[[FileRow], _Marker | None]

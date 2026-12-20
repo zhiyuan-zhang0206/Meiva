@@ -7,14 +7,14 @@ from typing import TypeGuard
 
 from base.agents.messages.reply_intent import resolve_agent_reply
 from base.api_contracts.harness.values import TimelineItem
+from base.lm.harness.session.transcript.drafts import DraftKind, TimelineDraft
 from meiva.support.sdk.tally import SdkCall
-from meiva_meta_harness.harness.session.transcript.drafts import DraftKind, TimelineDraft
 
 # meiva:note
 # What one timeline draft of a harness record becomes as a `TimelineItem`: reply visibility
 # (`resolve_agent_reply`, which lives above `base/lm`) and the rendering of a tool call are applied here, once,
 # so the projection stays free of both. No item id is decided here: the caller numbers the items.
-# meiva:link meiva_meta_harness/harness/docs/transcript-projection.md
+# meiva:link base/lm/harness/docs/transcript-projection.md
 
 
 @dataclass(frozen=True, slots=True)

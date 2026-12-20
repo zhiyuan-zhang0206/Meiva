@@ -64,7 +64,7 @@ class AssistantText:
 # meiva:note
 # A populated `parent_tool_use_id` identifies a child frame at the consumer boundary.
 # The provider adapters emit parent tools with this field unset.
-# meiva:link meiva_meta_harness/harness/docs/subagent-text.md
+# meiva:link base/lm/harness/docs/subagent-text.md
 @with_config(ARP_CONFIG)
 @dataclass(frozen=True, slots=True)
 class ToolUse:

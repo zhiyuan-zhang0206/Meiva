@@ -38,6 +38,7 @@ from base.api_contracts.host.host_capability_wire import BornAncestor
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
+from base.lm.harness.protocol import HarnessSession
 from meiva.support.context import HostedContext
 from meiva.support.context.extensions import EMPTY
 from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
@@ -74,7 +75,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
-from meiva_meta_harness.harness.protocol import HarnessSession
 
 _MODEL = "claude-haiku-4-5-20251001"
 _FAST = "meiva_harness.tests.fake_model:make_model"

@@ -15,12 +15,12 @@ from base.host.env.agent_env import (
 from base.host.env.port_table import FIXED_PORTS
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
+from base.lm.harness.session.acp.transport import StdioMcpServer, StdioMcpToolScope
 from base.paths import (
     chrome_mcp_socket,
     chrome_mcp_socket_candidates,
     computer_mcp_socket,
 )
-from meiva_meta_harness.harness.session.acp.transport import StdioMcpServer, StdioMcpToolScope
 
 
 def resolve_run_dir(socket_path: Path | None, environ: Mapping[str, str]) -> Path | None:

@@ -12,15 +12,15 @@ from base.api_contracts.harness.arp.events import (
     TurnOrigin,
     TurnStarted,
 )
+from base.lm.harness.cancel import CancelReport, unobserved_cancel
+from base.lm.harness.delivery import HarnessInput
+from base.lm.harness.protocol import HarnessSession
+from base.lm.harness.session import BackgroundWork
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_session import (
     RecordDrain,
     Terminal,
 )
-from meiva_meta_harness.harness.cancel import CancelReport, unobserved_cancel
-from meiva_meta_harness.harness.delivery import HarnessInput
-from meiva_meta_harness.harness.protocol import HarnessSession
-from meiva_meta_harness.harness.session import BackgroundWork
 
 
 class FixtureSession:

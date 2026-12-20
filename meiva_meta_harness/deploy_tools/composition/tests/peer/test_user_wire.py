@@ -24,6 +24,7 @@ from base.api_contracts.conversation.user_delivery import AgentStepsSnapshot, St
 from base.api_contracts.harness.values import QuestionType, TextQuestion
 from base.api_contracts.host.agent_roster import RosterAgent
 from base.daemon.health import RouteHandler
+from base.lm.harness import ContextUsage
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
 from meiva_meta_harness.agent_host.invocation.external.host_commands import HostCommands
@@ -70,7 +71,6 @@ from meiva_meta_harness.fleet.user.user_wire import (
     USER_ROSTER_PATH,
     PeerDirectoryRequest,
 )
-from meiva_meta_harness.harness import ContextUsage
 
 _NOW = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
 _RELAY_AGENT = UUID("0190a000-0000-7000-8000-000000000305")

@@ -1,4 +1,4 @@
-exports = ["catalog.py", "convergence.py", "owned_session.py"]
+exports = ["catalog.py", "convergence.py"]
 
 [uses]
 "__init__.py" = ["catalog.py", "convergence.py"]
@@ -6,6 +6,3 @@ exports = ["catalog.py", "convergence.py", "owned_session.py"]
 
 [purity]
 "catalog.py" = "strict"
-
-[roots]
-"owned_session.py" = { kinds = ["clock"], why = "Native process lifecycle binds the monotonic deadline for reaping real own-session children" }

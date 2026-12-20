@@ -17,6 +17,8 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.arp.events import ArpEvent, TurnCompleted
 from base.clock.tests.fakes import system_clock
 from base.host.env.processes import ProcessHomes, external_cli_base_environment
+from base.lm.harness.claude.delivery import key_uuid
+from base.lm.harness.delivery import HarnessInput
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
 from meiva_meta_harness.agent_host.invocation.provider.claude_record import (
     read_claude_turn_reply,
@@ -28,8 +30,6 @@ from meiva_meta_harness.agent_host.invocation.provider.session_open import (
     open_host_claude_session,
     opened_identity,
 )
-from meiva_meta_harness.harness.claude.delivery import key_uuid
-from meiva_meta_harness.harness.delivery import HarnessInput
 
 
 @pytest.fixture

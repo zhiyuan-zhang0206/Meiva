@@ -10,6 +10,8 @@ from pathlib import Path
 
 import httpx
 
+from base.api_contracts.agent_contract import Harness
+from base.api_contracts.external_bridge.wire import AdmissionReceipt
 from base.api_contracts.host.self_capability import ClientInboxMessage
 from meiva_meta_harness.external_bridge.core.mcp_client import (
     McpRpcError,
@@ -47,10 +49,13 @@ class AttachedSender:
     async def _submit(self, item: ClientInboxMessage) -> None:
         # Delimited, local app identity and durable operation distinguish an A-to-B-to-A binding.
         key = sha256(
-            "\0".join(("antigravity", self._cascade(), self._binding(), item.operation_id)).encode()
+            "\0".join(
+                (Harness.ANTIGRAVITY.value, self._cascade(), self._binding(), item.operation_id)
+            ).encode()
         ).hexdigest()[:32]
         _ = await self.send(item.content, key)
-        await self.mcp.ack_client_inbox(item.id, native_key=key)
+        receipt = AdmissionReceipt(provider=Harness.ANTIGRAVITY.value, native_key=key)
+        await self.mcp.ack_client_inbox(item.id, receipt=receipt)
 
     async def sweep(self) -> None:
         after = 0

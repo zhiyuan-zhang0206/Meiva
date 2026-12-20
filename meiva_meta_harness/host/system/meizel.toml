@@ -1,4 +1,4 @@
-exports = ["cron", "macos_firewall.py", "process_supervisor.py", "systemd_supervisor.py", "tests"]
+exports = ["macos_firewall.py", "process_supervisor.py", "systemd_supervisor.py", "tests"]
 
 [uses]
 "systemd_supervisor.py" = ["process_supervisor.py"]

@@ -11,6 +11,8 @@ import pytest
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER
 from base.api_contracts.agent_contract import Harness
+from base.lm.harness.claude.delivery import key_uuid
+from base.lm.harness.claude.transcript.window import project_record_path
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     follow_external_record,
@@ -46,8 +48,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     write_projected_turn,
 )
 from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
-from meiva_meta_harness.harness.claude.delivery import key_uuid
-from meiva_meta_harness.harness.claude.transcript.window import project_record_path
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 from ..host_runtime.tests.host_fixture import (

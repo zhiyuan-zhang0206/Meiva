@@ -10,6 +10,17 @@ from uuid import UUID, uuid4
 
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND
 from base.clock.tests.fakes import clock_at
+from base.lm.harness.antigravity.transcript.input_store import (
+    BoundInput,
+    input_row_digest,
+    inputs_path,
+    record_bound_inputs,
+    record_sent_input,
+    text_sha256,
+)
+from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
+from base.lm.harness.claude.delivery import key_uuid
+from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
@@ -52,17 +63,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
-from meiva_meta_harness.harness.antigravity.transcript.input_store import (
-    BoundInput,
-    input_row_digest,
-    inputs_path,
-    record_bound_inputs,
-    record_sent_input,
-    text_sha256,
-)
-from meiva_meta_harness.harness.antigravity.transcript.snapshot import transcript_paths
-from meiva_meta_harness.harness.claude.delivery import key_uuid
-from meiva_meta_harness.harness.claude.transcript.window import project_record_path
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 _NOW = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)

@@ -1,0 +1,4 @@
+exports = ["owned_session.py"]
+
+[roots]
+"owned_session.py" = { kinds = ["clock"], why = "Native process lifecycle binds the monotonic deadline for reaping real own-session children" }

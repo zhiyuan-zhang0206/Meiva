@@ -19,8 +19,10 @@ from pydantic import TypeAdapter
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.ask import AnswerQuestions
 from base.api_contracts.conversation.live_timeline import LiveTimelineEntry, LiveTimelinePage
+from base.api_contracts.external_bridge.wire import PAIRING_HEADER
 from base.api_contracts.harness.values import AttachedRunStatus
 from base.clock.tests.fakes import system_clock
+from base.lm.harness.antigravity.rpc import AntigravityServer, HttpAgyConversationPort
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
     AgentHome,
     AgentMessageDelivery,
@@ -83,7 +85,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
-from meiva_meta_harness.harness.antigravity.rpc import AntigravityServer, HttpAgyConversationPort
 
 _OBJ = TypeAdapter(dict[str, object])
 OBJ = _OBJ
@@ -248,7 +249,7 @@ class _Homes:
 async def client_call(
     http: httpx.AsyncClient, name: str, args: dict[str, object], *, pairing: str | None = _PAIRING
 ) -> dict[str, object]:
-    headers = {} if pairing is None else {"X-Meiva-Client-Pairing": pairing}
+    headers = {} if pairing is None else {PAIRING_HEADER: pairing}
     result = await http.post(
         "/mcp",
         headers=headers,
@@ -471,10 +472,45 @@ def _publication_count(bridge: HostExternalMcpBridge) -> int:
         )[0]
 
 
+async def test_paired_ack_validates_and_replays_only_the_committed_receipt(tmp_path: Path) -> None:
+    bridge, app = make_bridge(
+        tmp_path, node="mini", now=datetime(2026, 12, 19, tzinfo=UTC), attached=True
+    )
+    receipt = {"provider": "antigravity", "native_key": "Native:Input#42"}
+    inbox = inbound(bridge.writes, "receipt")
+    ack_args: dict[str, object] = {
+        "binding_id": _BINDING,
+        "cascade_id": _CASCADE,
+        "inbox_ids": [inbox],
+        "receipt": receipt,
+    }
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://isolated",
+        headers={"Authorization": f"Bearer {_TOKEN}"},
+    ) as mcp:
+        for invalid in (
+            {**receipt, "provider": "codex"},
+            {**receipt, "native_key": ""},
+            {**receipt, "native_key": "X" * 257},
+            {**receipt, "native_key": "X\n"},
+        ):
+            rejected = await client_call(mcp, "ack_inbox", {**ack_args, "receipt": invalid})
+            assert rejected["isError"] is True
+        ack = await client_call(mcp, "ack_inbox", ack_args)
+        assert ack["isError"] is False
+        replay = await client_call(mcp, "ack_inbox", ack_args)
+        assert _OBJ.validate_python(replay["structuredContent"])["already_acked"] is True
+        different = await client_call(
+            mcp, "ack_inbox", {**ack_args, "receipt": {**receipt, "native_key": "native:Input#42"}}
+        )
+        assert different["isError"] is True
+
+
 async def test_scoped_explicit_publication_replays_by_visible_content(tmp_path: Path) -> None:
     record = tmp_path / "transcript_full.jsonl"
     record.touch()
-    native = "c" * 32
+    receipt = {"provider": "antigravity", "native_key": "Native:Input#42"}
     now = datetime(2026, 12, 19, tzinfo=UTC)
     bridge, app = make_bridge(
         tmp_path / "host", node="mini", now=now, attached=True, record_path=record
@@ -485,7 +521,7 @@ async def test_scoped_explicit_publication_replays_by_visible_content(tmp_path: 
         **scope,
         "inbox_id": inbox,
         "operation_key": "explicit",
-        "native_key": native,
+        "receipt": receipt,
         "content": "Explicit answer",
         "suggestions": ["Continue"],
     }
@@ -495,9 +531,8 @@ async def test_scoped_explicit_publication_replays_by_visible_content(tmp_path: 
         headers={"Authorization": f"Bearer {_TOKEN}"},
     ) as mcp:
         assert (await client_call(mcp, "display_to_user", arguments))["isError"] is True
-        ack = await client_call(
-            mcp, "ack_inbox", {**scope, "inbox_ids": [inbox], "native_key": native}
-        )
+        ack_args = {**scope, "inbox_ids": [inbox], "receipt": receipt}
+        ack = await client_call(mcp, "ack_inbox", ack_args)
         assert ack["isError"] is False
 
         accepted = await client_call(mcp, "display_to_user", arguments)
@@ -516,7 +551,7 @@ async def test_scoped_explicit_publication_replays_by_visible_content(tmp_path: 
         for change in (
             {"content": "Different answer"},
             {"suggestions": ["Different suggestion"]},
-            {"native_key": "e" * 32},
+            {"receipt": {**receipt, "native_key": "native:Input#42"}},
         ):
             conflict = await client_call(mcp, "display_to_user", {**arguments, **change})
             assert conflict["isError"] is True

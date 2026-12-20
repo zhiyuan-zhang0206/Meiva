@@ -258,9 +258,11 @@ class SelfCapability:
                 raise ValueError("Client inbox ACK requires exactly one integer inbox ID")
             scope = ClientScope(caller_uuid, query.binding_id, caller.client_pairing or "")
             result = await inbox.ack(
-                scope, query.cascade_id, query.inbox_ids[0], native_key=query.native_key
+                scope, query.cascade_id, query.inbox_ids[0], receipt=query.receipt
             )
             return InboxAckResult.model_validate({"agent_uuid": caller_uuid, **dict(result)})
+        if query.receipt is not None:
+            raise ValueError("An admission receipt requires a paired inbox")
         scope = self._scope(caller, caller_uuid, query.binding_id)
         await self._require_available(caller_uuid, scope)
         host_inbox = self._access.inbox
@@ -291,9 +293,11 @@ class SelfCapability:
                 operation_key=query.operation_key,
                 suggestions=tuple(query.suggestions or ()),
                 inbox_id=query.inbox_id,
-                native_key=query.native_key,
+                receipt=query.receipt,
             )
             return DisplayToUserResult.model_validate(dict(published))
+        if query.receipt is not None:
+            raise ValueError("An admission receipt requires a paired inbox")
         scope = self._scope(caller, caller_uuid, query.binding_id)
         await self._require_available(caller_uuid, scope)
         host_inbox = self._access.inbox

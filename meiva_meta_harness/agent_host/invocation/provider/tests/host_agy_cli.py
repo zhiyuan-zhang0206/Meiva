@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import cast
 
-from meiva_meta_harness.harness.antigravity import antigravity_usage_command
+from base.lm.harness.antigravity import antigravity_usage_command
 
 SESSION = "00000000-0000-4000-8000-00000000f010"
 STAMP = "2026-12-12T12:00:00Z"

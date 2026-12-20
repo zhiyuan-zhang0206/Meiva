@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 import httpx
 from pydantic import BaseModel, ValidationError
 
+from base.api_contracts.external_bridge.wire import INBOX_HINT, PAIRING_HEADER, AdmissionReceipt
 from base.api_contracts.host.peer_capability import AgentStatusRow, GetStatusQuery
 from base.api_contracts.host.self_capability import (
     AckInboxQuery,
@@ -27,7 +28,6 @@ from base.api_contracts.host.self_capability import (
 )
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.browser_http.external_mcp.client_inbox import INBOX_HINT, PAIRING_HEADER
 
 
 class McpRpcError(RuntimeError):
@@ -214,7 +214,7 @@ class McpStreamableClient:
         )
         return res.acked
 
-    async def ack_client_inbox(self, inbox_id: int, *, native_key: str | None = None) -> None:
+    async def ack_client_inbox(self, inbox_id: int, *, receipt: AdmissionReceipt) -> None:
         binding = self._binding_args()
         if not binding:
             raise McpRpcError("Client inbox ACK requires a binding")
@@ -223,7 +223,7 @@ class McpStreamableClient:
             {
                 "inbox_ids": [inbox_id],
                 **binding,
-                **({"native_key": native_key} if native_key is not None else {}),
+                "receipt": receipt,
             },
             AckInboxQuery,
             InboxAckResult,
@@ -240,11 +240,11 @@ class McpStreamableClient:
         suggestions: Sequence[str] | None = None,
         inbox_id: int | None = None,
         operation_key: str | None = None,
-        native_key: str | None = None,
+        receipt: AdmissionReceipt | None = None,
     ) -> DisplayToUserResult:
         args: dict[str, object] = {"content": content, **self._binding_args()}
-        if native_key is not None:
-            args["native_key"] = native_key
+        if receipt is not None:
+            args["receipt"] = receipt
         if suggestions is not None:
             args["suggestions"] = list(suggestions)
         if inbox_id is not None:

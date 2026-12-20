@@ -1,9 +1,9 @@
 """Verify how the Meta Harness projects harness wake polarity."""
 
+from base.lm.harness import HarnessCause
+from base.lm.harness.session.transcript.entries import AgentText, Notice, Order
 from meiva_meta_harness.agent_host.history.transcript_timeline.items import ReplyPolicy
 from meiva_meta_harness.agent_host.history.transcript_timeline.project import RecordProjector
-from meiva_meta_harness.harness import HarnessCause
-from meiva_meta_harness.harness.session.transcript.entries import AgentText, Notice, Order
 
 
 def test_record_projector_propagates_non_human_wake() -> None:

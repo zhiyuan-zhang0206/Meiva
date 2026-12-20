@@ -41,7 +41,7 @@ class SessionBound:
 # `compact_boundary` system message and Codex as a completed `contextCompaction` item;
 # Antigravity reports it as a completed `CHECKPOINT` transcript row, which the adapter emits
 # live as the file grows.
-# meiva:link meiva_meta_harness/harness/docs/harness.md
+# meiva:link base/lm/harness/docs/harness.md
 @with_config(ARP_CONFIG)
 @dataclass(frozen=True, slots=True)
 class ContextCompacted:
@@ -56,7 +56,7 @@ class ContextCompacted:
 # reports one. Each adapter reads only its provider's own signal — Claude's per-message usage
 # and result `model_usage.contextWindow`, Codex's `thread/tokenUsage/updated` `last.totalTokens`
 # and `modelContextWindow`, and Antigravity's ACP `usage_update` `used`/`size`.
-# meiva:link meiva_meta_harness/harness/docs/harness.md
+# meiva:link base/lm/harness/docs/harness.md
 @with_config(ARP_CONFIG)
 @dataclass(frozen=True, slots=True)
 class ContextUsage:
@@ -98,7 +98,7 @@ class SessionClosed:
 
 # meiva:note
 # The session itself failed. It cannot name a turn, and no reader may infer one.
-# meiva:link meiva_meta_harness/harness/docs/attribution.md
+# meiva:link base/lm/harness/docs/attribution.md
 @with_config(ARP_CONFIG)
 @dataclass(frozen=True, slots=True)
 class SessionFailed:
@@ -116,7 +116,7 @@ class SessionFailed:
 # session hands it to its sink, which delivers it the way any other inbound is
 # delivered. `source` is the provider's own name for it; `text` is what the agent
 # should read.
-# meiva:link meiva_meta_harness/harness/docs/attribution.md
+# meiva:link base/lm/harness/docs/attribution.md
 @with_config(ARP_CONFIG)
 @dataclass(frozen=True, slots=True)
 class UnsolicitedOutput:

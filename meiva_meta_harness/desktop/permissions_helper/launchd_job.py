@@ -25,7 +25,7 @@ import psutil
 
 from base.host.boundary.fields import optional_str_field
 from base.host.system.hostport import Host
-from meiva_meta_harness.host.system.cron.mechanics import LAUNCHD_PLIST_MODE
+from base.host.system.launchd import LAUNCHD_PLIST_MODE
 
 HELPER_BUNDLE_ID = "com.meiva.permissions-helper"
 """Fixed across clusters so one TCC grant covers all (the grant keys on this)."""

@@ -7,10 +7,10 @@ from typing import Literal
 
 from base.api_contracts.agent_contract import harness_billing_of_source
 from base.host.boundary.json_values import is_object_dict
+from base.lm.harness.session.evidence.record import RecordRow
 from base.lm.pricing import CacheTokens, PriceBook, quote
 from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
 from meiva_meta_harness.domain.model.harness_models import resolve_harness_catalog_model
-from meiva_meta_harness.harness.session.evidence.record import RecordRow
 
 type BillingMode = Literal["subscription", "api"]
 
