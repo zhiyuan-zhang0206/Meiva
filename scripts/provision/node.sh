@@ -1,17 +1,14 @@
 #!/usr/bin/env bash
 # Node + pnpm for the frontend (Next.js) build + agent tooling — one source for
 # host preparation / the verification image / CI. Linux: nodesource 22 (Ubuntu 24.04 ships 18)
-# plus global pnpm at the canonical pin. macOS: the linked `node` formula (npx must land on
+# plus global pnpm. macOS: the linked `node` formula (npx must land on
 # PATH for meiva-browser; `node@22` is the force-linked fallback) plus global pnpm. Idempotent.
 #
-# Without sudo: a host that already runs node >= 22.13 (pnpm 11's floor) and the pinned pnpm
+# Without sudo: a host that already runs node >= 22.13 (pnpm 11's floor) and a working pnpm
 # skips apt/npm entirely. A failed install is not silently swallowed: the final check exits
 # non-zero so a caller (`meiva start`'s host-dependency preflight) can refuse instead of
 # letting the frontend session die on a missing binary.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/_lib.sh"
-
-# Canonical pin lives in base/host/tool_pins.py; contract-tested in test_toolchain_uv_pin.py.
-PNPM_VERSION="11.9.0"
 
 OS="$(prov_os)"
 
@@ -29,16 +26,17 @@ node_runtime_ok() {
 
 pnpm_ok() {
   command -v pnpm >/dev/null 2>&1 || return 1
-  [ "$(pnpm --version 2>/dev/null || true)" = "$PNPM_VERSION" ]
+  local out
+  out="$(pnpm --version 2>/dev/null)" && [ -n "$out" ]
 }
 
 install_pnpm() {
   local prefix
   prefix="$(npm config get prefix 2>/dev/null || true)"
   if [ -n "$prefix" ] && [ -w "$prefix" ] && { [ ! -e "$prefix/bin" ] || [ -w "$prefix/bin" ]; }; then
-    npm install -g "pnpm@${PNPM_VERSION}"
+    npm install -g pnpm
   else
-    prov_sudo npm install -g "pnpm@${PNPM_VERSION}"
+    prov_sudo npm install -g pnpm
   fi
 }
 
@@ -54,7 +52,7 @@ case "$OS" in
       prov_apt_install nodejs
     fi
     if node_runtime_ok && ! pnpm_ok; then
-      install_pnpm || prov_log "WARNING pnpm@${PNPM_VERSION} install failed"
+      install_pnpm || prov_log "WARNING pnpm install failed"
     fi
     ;;
   macos)
@@ -71,14 +69,14 @@ case "$OS" in
           || { brew install node@22 2>/dev/null && brew link --force node@22; }
     fi
     if node_runtime_ok && ! pnpm_ok; then
-      install_pnpm || prov_log "WARNING pnpm@${PNPM_VERSION} install failed"
+      install_pnpm || prov_log "WARNING pnpm install failed"
     fi
     ;;
 esac
 if ! node_runtime_ok || ! pnpm_ok; then
-  prov_log "ERROR Node.js >= 22.13 with npm/npx and pnpm ${PNPM_VERSION} is not available after provisioning (node: $(node --version 2>/dev/null || echo 'not on PATH'), pnpm: $(pnpm --version 2>/dev/null || echo 'not on PATH'))"
-  prov_log "  Linux: curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash - && sudo apt-get install -y nodejs && sudo npm install -g pnpm@${PNPM_VERSION}"
-  prov_log "  macOS: brew install node && npm install -g pnpm@${PNPM_VERSION}"
+  prov_log "ERROR Node.js >= 22.13 with npm/npx and pnpm is not available after provisioning (node: $(node --version 2>/dev/null || echo 'not on PATH'), pnpm: $(pnpm --version 2>/dev/null || echo 'not on PATH'))"
+  prov_log "  Linux: curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash - && sudo apt-get install -y nodejs && sudo npm install -g pnpm"
+  prov_log "  macOS: brew install node && npm install -g pnpm"
   exit 1
 fi
 prov_log "node $(node --version), pnpm $(pnpm --version)"

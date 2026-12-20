@@ -3,23 +3,18 @@
 #
 # Eliminates per-job apt-get and binary bootstrap overhead for heavy backend
 # and Playwright E2E shards by pre-installing:
-#   - Pinned uv + CPython (from .python-version) in /opt/uv-python
-#   - Node.js 22 LTS + npm + Corepack + pnpm (COREPACK_HOME=/opt/corepack)
+#   - uv + CPython (from .python-version) in /opt/uv-python
+#   - Node.js 22 LTS + npm + pnpm
 #   - Playwright Chromium Ubuntu 24.04 system shared libraries and fonts
 #   - Non-root `runner` user (UID 1001 / GID 1001) matching GitHub-hosted
 #     ubuntu-24.04 runners so mounted workspaces need no chown.
 
-ARG UV_VERSION="0.13.1"
-ARG PNPM_VERSION="11.9.0"
-
-FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv_bin
+FROM ghcr.io/astral-sh/uv:latest AS uv_bin
 
 FROM ubuntu:24.04
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-ARG UV_VERSION
-ARG PNPM_VERSION
 
 LABEL org.opencontainers.image.source="https://github.com/zhiyuan-zhang0206/Meiva" \
       org.opencontainers.image.description="Pre-baked Ubuntu 24.04 CI runner image for Meiva backend and Playwright E2E jobs"
@@ -29,9 +24,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     LANG=en_US.UTF-8 \
     LC_ALL=en_US.UTF-8 \
     PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-    UV_PYTHON_INSTALL_DIR="/opt/uv-python" \
-    COREPACK_ENABLE_DOWNLOAD_PROMPT="0" \
-    COREPACK_HOME="/opt/corepack"
+    UV_PYTHON_INSTALL_DIR="/opt/uv-python"
 
 # Layer 1: Base CLI, build essentials, locales, and Playwright Chromium Ubuntu
 # 24.04 (noble) OS shared libraries + fonts (exact closure from playwright's
@@ -100,7 +93,7 @@ RUN apt-get update \
     && update-locale LANG=en_US.UTF-8 \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb /var/cache/apt/*.bin
 
-# Layer 2: Node.js 22 LTS (+ npm, Corepack, and pre-warmed pnpm).
+# Layer 2: Node.js 22 LTS (+ npm and pnpm).
 
 RUN set -euo pipefail \
     && install -d -m 0755 /usr/share/keyrings \
@@ -114,24 +107,21 @@ RUN set -euo pipefail \
     && apt-get install -y --no-install-recommends \
         nodejs \
     && node --version | grep -Eq '^v22\.' \
-    && npm install -g --force corepack@latest \
-    && mkdir -p /opt/corepack \
-    && corepack enable --install-directory /usr/local/bin \
-    && corepack prepare "pnpm@${PNPM_VERSION}" --activate \
-    && test "$(pnpm --version)" = "${PNPM_VERSION}" \
+    && npm install -g pnpm \
+    && pnpm --version \
     && npm cache clean --force \
     && rm -rf /root/.npm /root/.cache /var/lib/apt/lists/* /var/cache/apt/archives/*.deb /var/cache/apt/*.bin
 
-# Layer 3: Pinned uv + CPython interpreter from .python-version.
+# Layer 3: uv + CPython interpreter from .python-version.
 COPY --from=uv_bin /uv /uvx /usr/local/bin/
 COPY .python-version /tmp/.python-version
 
 RUN set -euo pipefail \
-    && test "$(uv --version | awk '{print $2}')" = "${UV_VERSION}" \
+    && uv --version | grep -q . \
     && py_ver="$(tr -d '[:space:]' < /tmp/.python-version)" \
     && mkdir -p /opt/uv-python \
     && UV_PYTHON_BIN_DIR=/usr/local/bin uv python install "${py_ver}" --default \
-    && python3 --version | grep -Fq "${py_ver}" \
+    && python3 --version | grep -Eq "^Python ${py_ver//./\\.}(\\.|$)" \
     && rm -f /tmp/.python-version \
     && rm -rf /root/.cache
 
@@ -141,8 +131,8 @@ RUN groupadd --gid 1001 runner \
     && useradd --uid 1001 --gid 1001 --create-home --shell /bin/bash runner \
     && echo "runner ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/runner \
     && chmod 0440 /etc/sudoers.d/runner \
-    && chown -R runner:runner /opt/uv-python /opt/corepack /home/runner \
-    && chmod -R a+rX /opt/uv-python /opt/corepack \
+    && chown -R runner:runner /opt/uv-python /home/runner \
+    && chmod -R a+rX /opt/uv-python \
     && chmod 1777 /tmp /var/tmp
 
 USER runner

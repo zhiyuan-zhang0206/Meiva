@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import sys
 import urllib.error
 from pathlib import Path
@@ -10,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from base.host.proc import run_bounded
-from base.host.tool_pins import UV_VERSION
 from meiva_meta_harness.host.net.tests.fake_url_opener import Answer, FakeUrlOpener
 from meiva_meta_harness.host.system.tests.fake_commands import FakeCommands, Reply
 from scripts.ci import dependency_audit as audit
@@ -199,15 +197,10 @@ def test_pnpm_audit_rejects_missing_advisories_map() -> None:
         audit.pnpm_vulnerabilities({})
 
 
-def test_every_pinned_binary_constant_is_found_in_the_tree() -> None:
-    for name, path, pattern in audit.PINS:
-        assert audit.pinned_version(path, pattern), name
-
-
-def test_report_runs_the_canonical_uv_pin(tmp_path: Path) -> None:
+def test_report_runs_uv_and_pnpm_audits(tmp_path: Path) -> None:
     commands = FakeCommands()
     commands.on(
-        "uvx",
+        "uv",
         Reply(
             stdout=json.dumps(
                 {
@@ -226,15 +219,6 @@ def test_report_runs_the_canonical_uv_pin(tmp_path: Path) -> None:
         ),
     )
     commands.on("pnpm", Reply(stdout='{"advisories": {}}'))
-    pins = {name: audit.pinned_version(path, pattern) for name, path, pattern in audit.PINS}
-    for repo, name in (
-        ("astral-sh/uv", "uv"),
-        ("pnpm/pnpm", "pnpm"),
-    ):
-        commands.on(
-            ["gh", "api", f"repos/{repo}/releases/latest"],
-            Reply(stdout=json.dumps({"tag_name": pins[name]})),
-        )
     opener = FakeUrlOpener()
     opener.on(
         "https://api.osv.dev/", Answer(json.dumps({"database_specific": {"severity": "HIGH"}}))
@@ -242,9 +226,6 @@ def test_report_runs_the_canonical_uv_pin(tmp_path: Path) -> None:
     output = tmp_path / "report.md"
     assert audit.main(["--out", str(output)], run=commands, open_url=opener) == 0
     assert list(commands.argvs[0]) == [
-        "uvx",
-        "--from",
-        f"uv=={UV_VERSION}",
         "uv",
         "audit",
         "--frozen",
@@ -254,10 +235,7 @@ def test_report_runs_the_canonical_uv_pin(tmp_path: Path) -> None:
     report = output.read_text()
     assert report.startswith("Weekly dependency audit")
     assert "| high | sample |" in report
-    for name in pins:
-        assert f"| {name} |" in report
     assert all(call.timeout == 600 for call in commands.calls[:2])
-    assert all(call.timeout == 60 for call in commands.calls[2:])
     assert [call.timeout for call in opener.calls] == [30]
 
 
@@ -314,22 +292,16 @@ def test_bare_stdlib_script_help_requires_no_repository_or_site_imports(tmp_path
     assert "--github-output" in result.stdout
 
 
-def test_github_failure_preserves_command_error_before_report_or_http(tmp_path: Path) -> None:
+def test_report_succeeds_without_calling_gh_when_no_binary_pins_remain(tmp_path: Path) -> None:
     commands = FakeCommands()
-    commands.on("uvx", Reply(stdout='{"vulnerabilities": []}'))
+    commands.on("uv", Reply(stdout='{"vulnerabilities": []}'))
     commands.on("pnpm", Reply(stdout='{"advisories": {}}'))
-    commands.on("gh", Reply(returncode=2, stdout="partial response", stderr="gh refused"))
     opener = FakeUrlOpener()
     output = tmp_path / "report.md"
-    with pytest.raises(subprocess.CalledProcessError) as error:
-        audit.main(["--out", str(output)], run=commands, open_url=opener)
-    assert error.value.returncode == 2
-    assert error.value.stdout == "partial response"
-    assert error.value.stderr == "gh refused"
-    assert error.value.cmd == list(commands.argvs[-1])
-    assert commands.calls[-1].timeout == 60
-    assert not output.exists()
+    assert audit.main(["--out", str(output)], run=commands, open_url=opener) == 0
+    assert [argv[0] for argv in commands.argvs] == ["uv", "pnpm"]
     assert opener.calls == []
+    assert output.is_file()
 
 
 @pytest.mark.parametrize(

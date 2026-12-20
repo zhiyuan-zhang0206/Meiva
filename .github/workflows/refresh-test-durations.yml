@@ -127,7 +127,6 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.1'
           enable-cache: true
 
       - name: Install locked Python environment
@@ -145,7 +144,7 @@ jobs:
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: "11.9.0"
+          version: 11
           cache: true
           cache_dependency_path: ui/web/pnpm-lock.yaml
 
@@ -194,7 +193,6 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.1'
           enable-cache: true
 
       - name: Download shard junit results
@@ -253,7 +251,6 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.1'
           enable-cache: true
 
       - name: Install locked Python environment

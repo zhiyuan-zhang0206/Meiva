@@ -34,8 +34,6 @@ from base.host.boundary.json_values import is_object_dict, is_object_list  # noq
 from base.host.boundary.options import options  # noqa: E402
 from base.host.boundary.untyped import object_of  # noqa: E402
 
-_UV_PIN = ("uv", "base/host/tool_pins.py", r'^UV_VERSION = "([^"]+)"')
-_PNPM_PIN = ("pnpm", "base/host/tool_pins.py", r'^PNPM_VERSION = "([^"]+)"')
 _SEVERITY_RANK = {"critical": 4, "high": 3, "moderate": 2, "low": 1, "unknown": 0}
 _ACTIONABLE_SEVERITIES = frozenset({"critical", "high", "unknown"})
 
@@ -434,7 +432,7 @@ def run_json(argv: list[str], cwd: Path, *, run: AuditProcess) -> dict[str, obje
 
 
 # meiva:link scripts/ci/docs/dependency-audit.md
-PINS: tuple[tuple[str, str, str], ...] = (_UV_PIN, _PNPM_PIN)
+PINS: tuple[tuple[str, str, str], ...] = ()
 
 
 def pinned_version(path: str, pattern: str, root: Path = _REPO_ROOT) -> str:
@@ -456,18 +454,8 @@ def zonky_latest(pinned: str, metadata_xml: str) -> str:
 
 
 def latest_binaries(gh_api: Fetch, root: Path = _REPO_ROOT) -> list[Binary]:
-    pins = {name: pinned_version(path, pattern, root) for name, path, pattern in PINS}
-
-    def release(repo: str) -> str:
-        data = gh_api(f"repos/{repo}/releases/latest")
-        if not is_object_dict(data):
-            raise TypeError(f"{repo} latest release is not an object")
-        return _required_token(data, "tag_name")
-
-    return [
-        Binary("uv", pins["uv"], release("astral-sh/uv"), "astral-sh/uv releases"),
-        Binary("pnpm", pins["pnpm"], release("pnpm/pnpm"), "pnpm/pnpm releases"),
-    ]
+    _ = gh_api, root
+    return []
 
 
 # meiva:note
@@ -558,7 +546,7 @@ def _system_open(
 
 
 # meiva:note
-# A run renders the marker-prefixed three-section report from the audit tools and the canonical pins, and runs `uv audit` with the uv version pinned in base/host/tool_pins.py.
+# A run renders the marker-prefixed three-section report from `uv audit` and `pnpm audit`.
 # meiva:link scripts/ci/docs/dependency-audit.md
 def main(argv: list[str], *, run: AuditProcess, open_url: UrlOpener) -> int:
     parser = argparse.ArgumentParser(description="Weekly dependency audit report")
@@ -571,16 +559,7 @@ def main(argv: list[str], *, run: AuditProcess, open_url: UrlOpener) -> int:
     args = options(parser.parse_args(argv), Options)
 
     uv_json = run_json(
-        [
-            "uvx",
-            "--from",
-            f"uv=={pinned_version(*_UV_PIN[1:])}",
-            "uv",
-            "audit",
-            "--frozen",
-            "--output-format",
-            "json",
-        ],
+        ["uv", "audit", "--frozen", "--output-format", "json"],
         _REPO_ROOT,
         run=run,
     )

@@ -1469,7 +1469,7 @@ dev = [
     { name = "pytest-random-order", specifier = ">=1.2.0" },
     { name = "pytest-split" },
     { name = "pytest-xdist", specifier = ">=3.8" },
-    { name = "radon", specifier = "==6.0.1" },
+    { name = "radon", specifier = ">=6.0.1" },
     { name = "ruff", specifier = ">=0.16.7,<0.17" },
     { name = "time-machine", specifier = ">=3.6" },
 ]

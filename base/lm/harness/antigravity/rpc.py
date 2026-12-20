@@ -38,7 +38,6 @@ from base.lm.harness.antigravity.trajectory import (
 )
 
 __all__ = [
-    "AGY_VERSION_PREMISE",
     "LIVE_SUBMIT_TIMEOUT_SECONDS",
     "AntigravityServer",
     "HttpAgyConversationPort",
@@ -272,12 +271,6 @@ async def find_process_rpc_server(pid: int, csrf_token: str) -> AntigravityServe
             continue
         return candidate
     return None
-
-
-# meiva:note
-# The private trajectory reply is used for live background state.
-# meiva:link base/lm/harness/antigravity/docs/antigravity.md
-AGY_VERSION_PREMISE = "1.5.14"
 
 
 def _read_body(

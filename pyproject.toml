@@ -17,7 +17,7 @@ meiva-harness = { workspace = true }
 [dependency-groups]
 dev = [
     "hatchling>=1.27",  # build hook development and type checking
-    "radon==6.0.1",
+    "radon>=6.0.1",
     "pre-commit>=4.5.1",
     "basedpyright>=1.40.2",
     "pytest>=9.0.3",
@@ -227,7 +227,6 @@ check-typed-exception = true
 "scripts/provision/prepush_frontend.py" = ["S603"]
 # brew_prefix resolves the Homebrew prefix through a fixed argv; the optional
 # formula name is a local literal, not external input.
-"base/host/tool_pins.py" = ["S603"]
 # CJK regex explanation comment — legitimate.
 "scripts/lint/agent_docstrings.py" = ["RUF003"]
 

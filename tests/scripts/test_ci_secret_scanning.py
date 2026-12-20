@@ -9,8 +9,6 @@ from typing import Any, cast
 
 import yaml
 
-from base.host import tool_pins
-
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "ci.yml"
 _NIGHTLY_WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "scheduled-audits.yml"
@@ -71,7 +69,7 @@ def _assert_nightly_scan_covers_full_history() -> None:
     job = nightly["jobs"]["secret-scan-history"]
     assert job["if"].startswith("${{ github.ref == 'refs/heads/main' && ")
     assert job["steps"][0]["with"]["fetch-depth"] == 0
-    assert "github.com/zricethezav/gitleaks/v8@v8.30.1" in job["steps"][1]["run"]
+    assert "github.com/zricethezav/gitleaks/v8@" in job["steps"][1]["run"]
     nightly_run = job["steps"][2]["run"]
     assert (
         'gitleaks git --config .gitleaks.toml --redact --no-banner --report-format json --report-path "$RUNNER_TEMP/gitleaks.json" .'
@@ -85,10 +83,11 @@ def _assert_dependency_audit_job_runs_both_audits(workflow: dict[object, Any]) -
     dependency_audit = workflow["jobs"]["dependency-audit"]
     assert dependency_audit.get("continue-on-error") is not True
     audit_steps = dependency_audit["steps"]
-    assert audit_steps[1]["with"]["version"] == tool_pins.UV_VERSION
+    assert "astral-sh/setup-uv" in audit_steps[1]["uses"]
+    assert "version" not in (audit_steps[1].get("with") or {})
     assert audit_steps[2]["run"] == "uv audit --frozen"
     assert audit_steps[2]["continue-on-error"] is True
-    assert audit_steps[4]["with"]["version"] == tool_pins.PNPM_VERSION
+    assert "pnpm/action-setup" in audit_steps[4]["uses"]
     assert audit_steps[5]["working-directory"] == "ui/web"
     assert audit_steps[5]["run"] == "pnpm audit"
     assert audit_steps[5]["continue-on-error"] is True

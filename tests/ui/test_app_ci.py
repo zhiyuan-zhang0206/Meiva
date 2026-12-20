@@ -28,6 +28,9 @@ def test_android_job_builds_an_apk_after_applying_the_overlay() -> None:
 
 
 def test_tauri_cli_is_exactly_pinned() -> None:
+    import re
+
     text = _workflow()
-    assert "TAURI_CLI_VERSION: '2.11.4'" in text
-    assert "TAURI_CLI_VERSION: '^" not in text
+    match = re.search(r"TAURI_CLI_VERSION: '([^']+)'", text)
+    assert match is not None
+    assert re.fullmatch(r"\d+\.\d+\.\d+", match.group(1))

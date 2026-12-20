@@ -17,14 +17,12 @@ on:
       - '.github/ci-image/**'
       - '.github/workflows/ci-runner-image.yml'
       - '.github/actions/install-playwright-deps/**'
-      - 'base/host/tool_pins.py'
       - '.python-version'
   pull_request:
     paths:
       - '.github/ci-image/**'
       - '.github/workflows/ci-runner-image.yml'
       - '.github/actions/install-playwright-deps/**'
-      - 'base/host/tool_pins.py'
       - '.python-version'
   workflow_dispatch:
 
@@ -107,8 +105,9 @@ jobs:
               sudo -n true
 
               git --version
-              uv --version | grep -Eq "^uv 0\.13\.1(\s|$)"
-              python3 --version | grep -Fq "${EXPECTED_PY}"
+              uv --version | grep -q .
+              python3 --version | grep -Eq "^Python ${EXPECTED_PY//./\\.}(\\.|$)"
+              python3 -c "import sqlite3; assert sqlite3.sqlite_version_info >= (3, 51, 3), sqlite3.sqlite_version"
               node --version | grep -Eq "^v22\."
               npm --version
 

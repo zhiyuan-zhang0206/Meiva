@@ -16,12 +16,31 @@ Design:
 from __future__ import annotations
 
 import abc
+import subprocess
 from pathlib import Path
 
-from base.host.tool_pins import brew_prefix
+from base.host.env.lifecycle import child_environment, run_bounded
+from base.host.env.process_lifecycle import ProcessKind
 from base.native_process.os_platform import is_linux, is_macos
 
 PG_BIN_LINUX = Path("/usr/lib/postgresql/17/bin")
+
+
+def brew_prefix(formula: str = "") -> Path:
+    cmd = ["brew", "--prefix", *([formula] if formula else [])]
+    try:
+        out = run_bounded(
+            ProcessKind.TOOL,
+            cmd,
+            10,
+            capture_output=True,
+            text=True,
+            env=child_environment(ProcessKind.TOOL),
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return Path("/opt/homebrew")
+    return Path(out.stdout.strip() or "/opt/homebrew")
+
 
 # ---------------------------------------------------------------------------
 # Abstract interface
