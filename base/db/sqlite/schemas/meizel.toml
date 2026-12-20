@@ -1,4 +1,4 @@
-exports = ["host.py", "shared.py"]
+exports = ["browser_sessions.py", "computer_audit.py", "host.py", "runtime_overrides.py", "shared.py", "shells.py"]
 
 [uses]
 "host.py" = ["shared.py"]

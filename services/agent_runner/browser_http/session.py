@@ -1,4 +1,3 @@
-import os
 import sqlite3
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -12,7 +11,7 @@ from fastapi.responses import JSONResponse
 
 from base.api_contracts.web.routes import AUTH_CHECK, AUTH_LOGIN, AUTH_LOGOUT
 from base.api_contracts.web.session import AuthAck, AuthCheck
-from base.db.sqlite.write import write_transaction
+from base.db.sqlite.schemas.browser_sessions import BROWSER_SESSIONS_DB
 from base.host.net.auth import verify_bearer_digest
 from base.host.net.browser_origins import parse_node_browser_origin
 
@@ -107,23 +106,8 @@ class _SessionStore:
         self._wall_clock = wall_clock
         self._offset = wall_clock() - monotonic()
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
-        try:
-            os.fchmod(fd, 0o600)
-        finally:
-            os.close(fd)
-        with write_transaction(self._path, darwin=False, timeout_s=3) as conn:
-            _ = conn.execute("""
-                CREATE TABLE IF NOT EXISTS browser_sessions (
-                    browser_origin TEXT NOT NULL,
-                    token_sha256 TEXT NOT NULL,
-                    bearer_digest TEXT NOT NULL,
-                    created_at_wall_s REAL NOT NULL,
-                    expires_at_wall_s REAL NOT NULL,
-                    idle_expires_at_wall_s REAL NOT NULL,
-                    PRIMARY KEY (browser_origin, token_sha256)
-                ) STRICT
-                """)
+        BROWSER_SESSIONS_DB.ensure(path, darwin=False, timeout_s=3)
+        with BROWSER_SESSIONS_DB.write(self._path, darwin=False, timeout_s=3) as conn:
             self._prune(conn, self._now())
 
     def _now(self) -> float:
@@ -140,7 +124,7 @@ class _SessionStore:
         )
 
     def touch(self, key: _SessionKey, bearer_digest: str) -> bool:
-        with write_transaction(self._path, darwin=False, timeout_s=3) as conn:
+        with BROWSER_SESSIONS_DB.write(self._path, darwin=False, timeout_s=3) as conn:
             now = self._now()
             self._prune(conn, now)
             return (
@@ -157,7 +141,7 @@ class _SessionStore:
             )
 
     def revoke(self, key: _SessionKey) -> None:
-        with write_transaction(self._path, darwin=False, timeout_s=3) as conn:
+        with BROWSER_SESSIONS_DB.write(self._path, darwin=False, timeout_s=3) as conn:
             self._prune(conn, self._now())
             self._delete(conn, key)
 
@@ -168,7 +152,7 @@ class _SessionStore:
         )
 
     def issue(self, key: _SessionKey, previous: _SessionKey | None, bearer_digest: str) -> bool:
-        with write_transaction(self._path, darwin=False, timeout_s=3) as conn:
+        with BROWSER_SESSIONS_DB.write(self._path, darwin=False, timeout_s=3) as conn:
             now = self._now()
             self._prune(conn, now)
             if previous is not None:

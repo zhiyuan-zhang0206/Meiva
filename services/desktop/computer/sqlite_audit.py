@@ -1,60 +1,22 @@
 from __future__ import annotations
 
 import json
-import os
 import threading
 from collections.abc import Mapping
-from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
 from base import telemetry
-from base.db.sqlite.write import read_transaction, write_transaction
+from base.db.sqlite.schemas.computer_audit import COMPUTER_AUDIT_DB
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
 from base.log import logger
 
 _DEFAULT_TIMEOUT_S = 5.0
 
-_SCHEMA_STATEMENTS = (
-    """
-    CREATE TABLE IF NOT EXISTS computer_audit_events (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        ts TEXT NOT NULL,
-        event_type TEXT NOT NULL,
-        agent_id INTEGER NOT NULL,
-        source TEXT NOT NULL,
-        payload_json TEXT NOT NULL
-    )
-    """,
-    """
-    CREATE INDEX IF NOT EXISTS idx_computer_audit_events_type_ts
-        ON computer_audit_events (event_type, ts)
-    """,
-    """
-    CREATE INDEX IF NOT EXISTS idx_computer_audit_events_agent_ts
-        ON computer_audit_events (agent_id, ts)
-    """,
-)
-
 
 def audit_db_path(home: Path) -> Path:
     return home / "state" / "computer-audit.sqlite3"
-
-
-def _ensure_private_file(path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
-    os.close(fd)
-    path.chmod(0o600)
-
-
-def _chmod_sidecars(path: Path) -> None:
-    for suffix in ("", "-wal", "-shm"):
-        candidate = Path(f"{path}{suffix}")
-        if candidate.exists():
-            with suppress(OSError):
-                candidate.chmod(0o600)
 
 
 def _iso_utc(dt: datetime) -> str:
@@ -95,11 +57,8 @@ class SqliteAuditStore:
         self._darwin = darwin
         self._timeout_s = timeout_s
         self._lock = threading.Lock()
-        _ensure_private_file(path)
-        with write_transaction(path, darwin=darwin, timeout_s=timeout_s) as conn:
-            for stmt in _SCHEMA_STATEMENTS:
-                _ = conn.execute(stmt)
-        _chmod_sidecars(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        COMPUTER_AUDIT_DB.ensure(path, darwin=darwin, timeout_s=timeout_s)
 
     def record(
         self,
@@ -117,7 +76,9 @@ class SqliteAuditStore:
         payload_json = json.dumps(payload_dict, ensure_ascii=False, default=str)
         with (
             self._lock,
-            write_transaction(self.path, darwin=self._darwin, timeout_s=self._timeout_s) as conn,
+            COMPUTER_AUDIT_DB.write(
+                self.path, darwin=self._darwin, timeout_s=self._timeout_s
+            ) as conn,
         ):
             cur = conn.execute(
                 "INSERT INTO computer_audit_events (ts, event_type, agent_id, source, payload_json) "
@@ -125,7 +86,6 @@ class SqliteAuditStore:
                 (ts, event_type, agent_id, event_source, payload_json),
             )
             row_id = int(cur.lastrowid or 0)
-        _chmod_sidecars(self.path)
         self._emit_telemetry(event_type, agent_id, event_source, payload_dict)
         return row_id
 
@@ -152,7 +112,7 @@ class SqliteAuditStore:
     ) -> list[dict[str, object]]:
         with (
             self._lock,
-            read_transaction(self.path, timeout_s=self._timeout_s) as conn,
+            COMPUTER_AUDIT_DB.read(self.path, timeout_s=self._timeout_s) as conn,
         ):
             cur = conn.execute(
                 "SELECT id, ts, event_type, agent_id, source, payload_json "

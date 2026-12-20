@@ -1,5 +1,4 @@
 import asyncio
-import os
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
@@ -17,9 +16,9 @@ from base.agents.inbox.host_write import InboundRequest, NotCurrentHostError
 from base.agents.messages.timestamp_policy import TimestampSource
 from base.api_contracts.agent_contract import DEFAULT_HARNESS, Harness, is_built_in
 from base.clock import Clock
-from base.db.sqlite.write import read_transaction, write_transaction
+from base.db.sqlite.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
+from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_of
-from base.host.private_storage import open_private_file
 from base.lm.harness import HarnessQuotaExhaustedError
 from base.lm.harness.protocol import HarnessSession
 from base.log import logger
@@ -97,16 +96,6 @@ def _entry(config: HostConfig, base: AgentConfig, harness: Harness) -> AgentConf
     )
 
 
-def _ensure_overrides_schema(conn: Connection) -> None:
-    _ = conn.execute("""
-        CREATE TABLE IF NOT EXISTS host_runtime_overrides (
-            agent TEXT PRIMARY KEY,
-            pin TEXT,
-            switched INTEGER NOT NULL CHECK (switched IN (0, 1))
-        ) STRICT
-    """)
-
-
 class RuntimeStore:
     def __init__(
         self,
@@ -118,16 +107,20 @@ class RuntimeStore:
         self.writes = writes
         self.config = config
         self.meiva_database = meiva_database
-        self.database = writes.node.host_db.with_name("runtime-overrides.sqlite3")
+        node = writes.node
+        self.database = node.host_db.with_name("runtime-overrides.sqlite3")
+        with node.commit_gate:
+            RUNTIME_OVERRIDES_DB.ensure(self.database, darwin=node.darwin, timeout_s=node.timeout_s)
         self.entries = {entry.agent: entry for entry in config.agents}
         self.saved: dict[UUID, _Saved] = {}
         self.running: Callable[[UUID], bool] | None = None
 
     def load(self) -> HostConfig:
         node = self.writes.node
-        os.close(open_private_file(str(self.database), os.O_RDWR | os.O_CREAT))
-        with node.commit_gate, self._write() as conn:
-            _ensure_overrides_schema(conn)
+        with (
+            node.commit_gate,
+            RUNTIME_OVERRIDES_DB.read(self.database, timeout_s=node.timeout_s) as conn,
+        ):
             cursor = conn.execute("SELECT agent, pin, switched FROM host_runtime_overrides")
             rows = TypeAdapter(list[tuple[str, str | None, int]]).validate_python(
                 object_of(cursor.fetchall), strict=True
@@ -195,7 +188,9 @@ class RuntimeStore:
 
     def _write(self) -> AbstractContextManager[Connection]:
         node = self.writes.node
-        return write_transaction(self.database, darwin=node.darwin, timeout_s=node.timeout_s)
+        return RUNTIME_OVERRIDES_DB.write(
+            self.database, darwin=node.darwin, timeout_s=node.timeout_s
+        )
 
     def check_idle(self, agent: UUID) -> None:
         if self.running is not None and self.running(agent):
@@ -237,7 +232,6 @@ class RuntimeStore:
             else pin.model_dump_json()
         )
         with self.writes.node.commit_gate, self._write() as conn:
-            _ensure_overrides_schema(conn)
             if pin is None and not switched and restart is None:
                 _ = conn.execute(
                     "DELETE FROM host_runtime_overrides WHERE agent = ?", (str(agent),)

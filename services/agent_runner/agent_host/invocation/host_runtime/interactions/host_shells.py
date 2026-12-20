@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import re
 import secrets
 from collections.abc import Callable
@@ -35,7 +34,7 @@ from base.agents.incarnation.host_sdk import (
     ShellSessionsListed,
 )
 from base.cluster import session_name
-from base.db.sqlite.write import read_transaction, write_transaction
+from base.db.sqlite.schemas.shells import SHELLS_DB
 from base.host.boundary.untyped import object_of, object_sequence
 from base.paths import run_dir
 from base.sessions.backend import PtySessionBackend, get_shell_backend
@@ -48,33 +47,6 @@ _STARTUP_WINDOW = timedelta(seconds=2)
 _TAIL_READ_BYTES = 4096
 _EXIT_TAIL_BYTES = 256
 _TAIL_LINES = 3
-
-_SHELLS_SCHEMA = """
-CREATE TABLE IF NOT EXISTS agent_shell_counters (
-    agent_uuid TEXT PRIMARY KEY,
-    next_session_index INTEGER NOT NULL CHECK (next_session_index >= 0)
-) STRICT, WITHOUT ROWID;
-
-CREATE TABLE IF NOT EXISTS agent_shells (
-    agent_uuid TEXT NOT NULL,
-    session_id INTEGER NOT NULL CHECK (session_id >= 0),
-    pty_name TEXT NOT NULL,
-    label TEXT,
-    cwd TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    expires_at TEXT NOT NULL,
-    is_background INTEGER NOT NULL DEFAULT 0 CHECK (is_background IN (0, 1)),
-    notify_policy TEXT,
-    log_path TEXT,
-    completion_token TEXT,
-    completed_at TEXT,
-    exit_code INTEGER,
-    completion_delivered_at TEXT,
-    reaped_at TEXT,
-    released_at TEXT,
-    PRIMARY KEY (agent_uuid, session_id)
-) STRICT, WITHOUT ROWID;
-"""
 
 
 class ShellNotFoundError(LookupError): ...
@@ -229,21 +201,6 @@ def _format_completion_message(row: _StoredShell, exit_code: int, *, timed_out: 
     return "\n".join(parts)
 
 
-def _ensure_private_sqlite_file(db_path: Path) -> None:
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    with suppress(OSError):
-        db_path.parent.chmod(0o700)
-    if not db_path.exists():
-        fd = os.open(db_path, os.O_CREAT | os.O_RDWR, 0o600)
-        os.close(fd)
-    with suppress(OSError):
-        db_path.chmod(0o600)
-
-
-def _install_schema(conn: Connection) -> None:
-    _ = conn.executescript(_SHELLS_SCHEMA)
-
-
 _SELECT_ONE = """
 SELECT agent_uuid, session_id, pty_name, label, cwd, created_at, expires_at,
        is_background, notify_policy, log_path, completion_token, completed_at,
@@ -297,6 +254,10 @@ class HostShells:
         self._home = home
         self._now = now
         self._db_path = home / "state" / "shells.sqlite3"
+        self._db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with suppress(OSError):
+            self._db_path.parent.chmod(0o700)
+        SHELLS_DB.ensure(self._db_path, darwin=writes.node.darwin, timeout_s=writes.node.timeout_s)
         self._backend = backend
         self._token_factory = token_factory
 
@@ -317,15 +278,14 @@ class HostShells:
         return backend
 
     def _write_tx(self) -> AbstractContextManager[Connection]:
-        _ensure_private_sqlite_file(self._db_path)
-        return write_transaction(
+        return SHELLS_DB.write(
             self._db_path,
             darwin=self._writes.node.darwin,
             timeout_s=self._writes.node.timeout_s,
         )
 
     def _read_tx(self) -> AbstractContextManager[Connection]:
-        return read_transaction(self._db_path, timeout_s=self._writes.node.timeout_s)
+        return SHELLS_DB.read(self._db_path, timeout_s=self._writes.node.timeout_s)
 
     def allocate(
         self,
@@ -344,7 +304,6 @@ class HostShells:
         )
         agent_str = str(agent)
         with self._write_tx() as conn:
-            _install_schema(conn)
             cursor = conn.execute(
                 "SELECT next_session_index FROM agent_shell_counters WHERE agent_uuid = ?",
                 (agent_str,),
@@ -400,7 +359,6 @@ class HostShells:
         current_time = self._now().astimezone(UTC)
         new_expiry = current_time + timedelta(seconds=request.ttl_seconds)
         with self._write_tx() as conn:
-            _install_schema(conn)
             cursor = conn.execute(_SELECT_ONE, (str(agent), request.session_id))
             raw = object_of(cursor.fetchone)
             if raw is None:
@@ -425,11 +383,8 @@ class HostShells:
         agent: UUID,
         session_id: int,
     ) -> None:
-        if not self._db_path.is_file():
-            return
         now_iso = self._now().astimezone(UTC).isoformat()
         with self._write_tx() as conn:
-            _install_schema(conn)
             _ = conn.execute(
                 """
                 UPDATE agent_shells
@@ -440,8 +395,6 @@ class HostShells:
             )
 
     def list_active(self, agent: UUID) -> ShellSessionsListed:
-        if not self._db_path.is_file():
-            return ShellSessionsListed(sessions=(), pty_socket=self.pty_socket)
         with self._read_tx() as conn:
             rows = object_sequence(conn.execute(_SELECT_ACTIVE_AGENT, (str(agent),)).fetchall())
         return ShellSessionsListed(
@@ -450,8 +403,6 @@ class HostShells:
         )
 
     def active_rows(self, agent: UUID) -> tuple[ShellSessionRow, ...]:
-        if not self._db_path.is_file():
-            return ()
         now_iso = self._now().astimezone(UTC).isoformat()
         try:
             with self._read_tx() as conn:
@@ -478,8 +429,6 @@ class HostShells:
         return tuple(_decode_row(item).to_wire() for item in rows)
 
     def active_count(self, agent: UUID) -> int:
-        if not self._db_path.is_file():
-            return 0
         now_iso = self._now().astimezone(UTC).isoformat()
         try:
             with self._read_tx() as conn:
@@ -509,8 +458,6 @@ class HostShells:
         verify_token: bool = False,
         timed_out: bool = False,
     ) -> bool:
-        if not self._db_path.is_file():
-            raise ShellNotFoundError(f"background shell {session_id} not found")
         now_iso = self._now().astimezone(UTC).isoformat()
         row = self._mark_completed(
             agent,
@@ -541,7 +488,6 @@ class HostShells:
         verify_token: bool,
     ) -> _StoredShell:
         with self._write_tx() as conn:
-            _install_schema(conn)
             cursor = conn.execute(_SELECT_BACKGROUND_ONE, (str(agent), session_id))
             raw = object_of(cursor.fetchone)
             if raw is None:
@@ -595,8 +541,6 @@ class HostShells:
         self._writes.waker.wake(agent)
 
     def _open_rows(self) -> tuple[_StoredShell, ...]:
-        if not self._db_path.is_file():
-            return ()
         with self._read_tx() as conn:
             rows = object_sequence(conn.execute(_SELECT_OPEN).fetchall())
         return tuple(_decode_row(item) for item in rows)
