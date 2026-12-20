@@ -39,7 +39,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import r
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
 )
-from meiva_meta_harness.agent_host.invocation.settlement.quota_retry import stage_quota_retry
 from meiva_meta_harness.domain.birth.harness_cli_login import cli_login
 from meiva_meta_harness.harness.delivery import HarnessInput
 from meiva_meta_harness.harness.faults import session_recycle_reason
@@ -61,7 +60,6 @@ class HostDrivers:
     profile_for: ProfileFor
     auth_halts: dict[UUID, Harness] = field(default_factory=dict)
     config_halts: dict[UUID, MeivaHarnessConfig] = field(default_factory=dict)
-    quota_retries: set[HarnessSession] = field(default_factory=set)
 
     async def ready(self, agent: UUID) -> bool:
         active = self.harness.active_harness(agent)
@@ -97,12 +95,6 @@ class HostDrivers:
     ) -> HarnessInput:
         if session.harness == "meiva":
             return await self.meiva.prepare_input(agent, session, batch)
-        quota = self.harness.quota
-        if quota is not None:
-            warnings = await quota.warn(
-                agent, Harness(session.harness), batch.inbound.receipt.inbox_id
-            )
-            batch = replace(batch, quota_warnings=warnings)
         return await self.harness.sessions[session].prepare_input(agent, session, batch)
 
     async def observe_event(self, agent: UUID, session: HarnessSession, event: ArpEvent) -> bool:
@@ -117,16 +109,11 @@ class HostDrivers:
             ):
                 self.config_halts[agent] = config
             return False
-        quota_fault = await self.harness.sessions[session].observe_event(agent, session, event)
-        if quota_fault is not None and self.harness.quota is not None:
-            provider = Harness(session.harness)
-            await self.harness.quota.record_fault(provider, quota_fault)
-            if quota_fault.replayable and await self.harness.quota.can_retry(agent, provider):
-                self.quota_retries.add(session)
+        await self.harness.sessions[session].observe_event(agent, session, event)
         if isinstance(event, TurnCompleted) and session_recycle_reason(event) is not None:
             self.auth_halts[agent] = Harness(session.harness)
             return True
-        return quota_fault is not None
+        return False
 
     async def close_session(self, agent: UUID, session: HarnessSession, *, reason: str) -> None:
         if session.harness == "meiva":
@@ -192,9 +179,6 @@ class HostDrivers:
         )
         members = {fact.receipt.inbox_id for batch in submitted for fact in batch.members}
         consumed, interrupted = await asyncio.to_thread(self._consumed, agent, members)
-        if session in self.quota_retries and (consumed or not writer_alive):
-            self.quota_retries.discard(session)
-            self._stage_quota_retry(agent, submitted, consumed)
         if not writer_alive and session.harness != "meiva":
             self.harness.sessions.pop(session).forget_session(session)
         return RecordDrain(consumed, ambiguous, interrupted)
@@ -237,21 +221,6 @@ class HostDrivers:
         session_id, scan = await self._scan(agent, session, writer_alive=writer_alive)
         scan = _live_origin(scan, terminal)
         return session_id, scan, await self._commit(agent, scan)
-
-    def _stage_quota_retry(
-        self, agent: UUID, submitted: tuple[HarnessTurn, ...], consumed: frozenset[int]
-    ) -> None:
-        if not consumed:
-            return
-        facts = tuple(
-            fact
-            for batch in submitted
-            for fact in batch.members
-            if fact.receipt.inbox_id in consumed
-        )
-        with self.writes.local_turn_transaction(agent, write=True) as (conn, authority):
-            if authority.writable:
-                stage_quota_retry(conn, agent, facts)
 
     def _startup_scan(self, agent: UUID, keys: tuple[str, ...]) -> RecordScan:
         if is_built_in(self.harness.active_harness(agent)):

@@ -4,7 +4,6 @@ import asyncio
 import json
 import os
 import sys
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -17,6 +16,7 @@ from base.api_contracts.harness.arp.events import (
     ToolResult,
     ToolUse,
     TurnCompleted,
+    TurnFaulted,
     TurnOrigin,
     TurnStarted,
     UnsolicitedOutput,
@@ -37,7 +37,7 @@ from meiva_meta_harness.harness.antigravity.tests.support import (
     start,
 )
 from meiva_meta_harness.harness.antigravity.transcript.snapshot import transcript_path
-from meiva_meta_harness.harness.antigravity.transport import AgyTransport, prompt_quota_error
+from meiva_meta_harness.harness.antigravity.transport import AgyTransport
 from meiva_meta_harness.harness.delivery import HarnessInput
 from meiva_meta_harness.harness.process import PsutilChildProbe
 from meiva_meta_harness.harness.session.acp.transport import MAX_FRAME_BYTES
@@ -797,6 +797,16 @@ async def _assert_native_reply(harness: Harness, *, with_tool: bool) -> None:
         assert completed.usage_uncertain
 
 
+async def test_provider_transcript_error_is_reported_as_a_turn_fault(tmp_path: Path) -> None:
+    harness = await start(tmp_path)
+    try:
+        await harness.session.deliver([HarnessInput.of("first", "transcript-error")])
+        fault = await harness.wait_for_type(TurnFaulted)
+        assert fault.error == "turn failed: Individual quota reached."
+    finally:
+        await harness.stop()
+
+
 @pytest.mark.parametrize("order", ["native-first", "foreground-first"])
 async def test_equal_usage_leaves_both_replies_unassigned(tmp_path: Path, order: str) -> None:
     seed_replay_history(tmp_path)
@@ -821,19 +831,3 @@ async def test_equal_usage_leaves_both_replies_unassigned(tmp_path: Path, order:
         assert sink == [] and harness.session.cli_pid == pid
     finally:
         await harness.stop()
-
-
-def test_individual_acp_quota_error_preserves_the_reported_reset() -> None:
-    now = datetime(2026, 12, 18, tzinfo=UTC)
-    error = {
-        "code": -32603,
-        "message": (
-            "Individual quota reached. Please upgrade your subscription to increase your limits. "
-            "Resets in 1h24m27s."
-        ),
-    }
-    fault = prompt_quota_error(error, now)
-    assert fault is not None
-    assert fault.resets_at == now + timedelta(hours=1, minutes=24, seconds=27)
-    assert prompt_quota_error({"message": "model capacity exhausted"}, now) is None
-    assert prompt_quota_error({"message": "HTTP 429"}, now) is None

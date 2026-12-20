@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { ComponentType } from "react";
 
 import { Spinner } from "@/components/ui/spinner";
+import { SUBSCRIPTION_ACCOUNT_KEY_PREFIXES } from "@/lib/contracts/constants-generated";
 import type { SubscriptionBalance } from "@/lib/contracts/types";
 import { FLEX } from "@/lib/layout/layout";
 import type { StatusCard } from "@/lib/agents/status-card";
@@ -28,7 +29,8 @@ function windowDuration(minutes: number): string {
 function balanceCards(
   row: SubscriptionBalance, now: Date, fetchFailed: boolean, repeated: boolean,
 ): StatusCard[] {
-  const account = repeated ? ` · ${row.account}` : "";
+  const generatedAccount = SUBSCRIPTION_ACCOUNT_KEY_PREFIXES.some((prefix) => row.account.startsWith(prefix));
+  const account = repeated && !generatedAccount ? ` · ${row.account}` : "";
   const title = `${providerLabels[row.provider]}${account}`;
   const groups = row.provider === "antigravity" ? (["gemini", "claude_gpt"] as const) : ["default"] as const;
   return groups.map((group) => {

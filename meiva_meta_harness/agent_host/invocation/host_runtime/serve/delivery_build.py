@@ -126,20 +126,9 @@ def host_delivery(
         _ = loop.call_soon_threadsafe(watch.invalidate, agent)
 
     async def admit(agent: UUID) -> bool:
-        if not await drivers.ready(agent):
+        if harness.admit_restart is not None and not await harness.admit_restart(agent):
             return False
-        quota = harness.quota
-        active_harness = harness.active_harness(agent)
-        if quota is None or active_harness is None:
-            return True
-        return await quota.admit(agent, active_harness)
-
-    async def steering_allowed(agent: UUID) -> bool:
-        quota = harness.quota
-        active_harness = harness.active_harness(agent)
-        return (
-            quota is None or active_harness is None or await quota.can_steer(agent, active_harness)
-        )
+        return await drivers.ready(agent)
 
     def opening_notes(turn: HarnessTurn) -> tuple[object, ...]:
         return tuple(compose_handoff(turn))
@@ -180,7 +169,7 @@ def host_delivery(
         draft_changed=watch.draft_changed,
         timeline_changed=timeline_changed,
         admit=admit,
-        steering_allowed=steering_allowed,
+        pending_restart=lambda agent: harness.store.pending(agent) is not None,
         frozen=frozen,
         block_new_claims=quiesce.is_quiescing,
         on_turn_finished=quiesce.notify_turn_finished,

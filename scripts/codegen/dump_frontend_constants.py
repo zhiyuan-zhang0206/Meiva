@@ -4,7 +4,8 @@
 # set (base/api_contracts/agent_contract.py), the attention heartbeat the console keeps while
 # the user looks at an agent (meiva_meta_harness/domain/inbox/attention/model.py), the browser route vocabulary
 # (meiva_meta_harness/browser_http/contracts/routes.py), the usage windows (base/api_contracts/web/statistics.py and
-# base/api_contracts/host/status.py), the user operation-key prefix
+# base/api_contracts/host/status.py), the subscription account key prefixes
+# (base/api_contracts/host/status.py), the user operation-key prefix
 # (base/api_contracts/idempotency.py) and the live timeline cursor pattern
 # (base/api_contracts/conversation/live_cursor.py).
 # The frontend imports the generated file, so the two sides cannot drift apart. Run it after
@@ -31,7 +32,7 @@ if __name__ == "__main__":
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.live_cursor import LIVE_CURSOR_PATTERN
 from base.api_contracts.harness.values import NoteTag
-from base.api_contracts.host.status import HOST_USAGE_WINDOWS
+from base.api_contracts.host.status import HOST_USAGE_WINDOWS, SUBSCRIPTION_ACCOUNT_KEY_PREFIXES
 from base.api_contracts.idempotency import (
     BROWSER_SEND_PATTERN,
     BROWSER_SEND_PREFIX,
@@ -73,6 +74,10 @@ export const HOST_USAGE_WINDOWS = [
 {host_usage_windows}
 ] as const;
 
+export const SUBSCRIPTION_ACCOUNT_KEY_PREFIXES = [
+{subscription_account_key_prefixes}
+] as const;
+
 // meiva:link base/api_contracts/idempotency.py
 export const USER_SEND_OPERATION_PREFIX = {operation_prefix};
 export const BROWSER_SEND_PREFIX = {browser_send_prefix};
@@ -103,6 +108,9 @@ def main(out_dir: str | None = None) -> None:
             route_constants=_route_constants(),
             stats_windows="\n".join(f"  {int(hours)}," for hours in StatsWindowHours),
             host_usage_windows="\n".join(f"  {hours}," for hours in HOST_USAGE_WINDOWS),
+            subscription_account_key_prefixes="\n".join(
+                f"  {json.dumps(prefix)}," for prefix in SUBSCRIPTION_ACCOUNT_KEY_PREFIXES
+            ),
             operation_prefix=json.dumps(USER_SEND_OPERATION_PREFIX),
             browser_send_prefix=json.dumps(BROWSER_SEND_PREFIX),
             browser_send_pattern=json.dumps(BROWSER_SEND_PATTERN),

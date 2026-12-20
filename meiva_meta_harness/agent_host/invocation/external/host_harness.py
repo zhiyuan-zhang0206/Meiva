@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from uuid import UUID
@@ -47,16 +46,11 @@ from meiva_meta_harness.harness import (
     ContextUsage,
     FileSessionRegistry,
     HarnessInput,
-    HarnessQuotaExhaustedError,
     HarnessSession,
     InputInContext,
     RateLimitObserved,
     SessionRecord,
     SessionStarted,
-    ToolResult,
-    ToolUse,
-    TurnCompleted,
-    TurnFaulted,
 )
 from meiva_meta_harness.harness.antigravity import AgySession
 from meiva_meta_harness.harness.claude.delivery import key_uuid
@@ -88,8 +82,6 @@ class _SessionContext:
     initial: bool = True
     prompted: set[str] = field(default_factory=set[str])
     record: WindowRecord = field(default_factory=WindowRecord)
-    rejected_limit: RateLimitObserved | None = None
-    tooling: set[str] = field(default_factory=set[str])
 
     def compaction_boundary(self) -> int | None:
         home = self.config.provider_home
@@ -347,14 +339,14 @@ class HostHarnessAdapter:
         entry = await context.window.prepare(entry, window, read_compaction=read_compaction)
         if isinstance(context.session, AgySession):
             entry = agy_sdk_input(entry, config.tools, display_to_user=config.display_to_user)
-        return self._input.with_quota_warnings(turn.quota_warnings, entry)
+        return entry
 
     async def observe_event(
         self,
         agent: UUID,
         session: HarnessSession,
         event: ArpEvent,
-    ) -> HarnessQuotaExhaustedError | None:
+    ) -> None:
         context = self._contexts[session]
         if isinstance(event, SessionStarted) and event.session_id != context.identity:
             raise ResumeIdentityMismatchError("Provider reported an unexpected session")
@@ -364,52 +356,12 @@ class HostHarnessAdapter:
             context.initial = False
         if not (isinstance(event, ContextCompacted) and isinstance(session, AgySession)):
             await context.window.observe(event)
-        if isinstance(event, RateLimitObserved):
-            await self._observe_rate_limit(context, event)
-        if isinstance(event, (ToolUse, ToolResult)):
-            context.tooling.add(event.turn_id)
-        if isinstance(event, TurnFaulted):
-            context.tooling.discard(event.turn_id)
-            quota = event.quota
-            if quota is None:
-                return None
-            return HarnessQuotaExhaustedError(
-                quota.detail, resets_at=quota.resets_at, replayable=quota.replayable
-            )
-        if isinstance(event, TurnCompleted):
-            return self._terminal(context, event)
-        return None
-
-    @staticmethod
-    async def _observe_rate_limit(context: _SessionContext, event: RateLimitObserved) -> None:
-        if event.session_id != context.identity:
-            return
-        if event.rate_limit_type in {"five_hour", "seven_day"}:
-            if event.status == "rejected":
-                context.rejected_limit = event
-            elif context.rejected_limit is not None and (
-                context.rejected_limit.rate_limit_type == event.rate_limit_type
-            ):
-                context.rejected_limit = None
-        if context.config.observe_claude_rate_limit is not None:
+        if (
+            isinstance(event, RateLimitObserved)
+            and event.session_id == context.identity
+            and context.config.observe_claude_rate_limit is not None
+        ):
             await context.config.observe_claude_rate_limit(event)
-
-    @staticmethod
-    def _terminal(
-        context: _SessionContext, event: TurnCompleted
-    ) -> HarnessQuotaExhaustedError | None:
-        quota = _terminal_quota(event, context.rejected_limit)
-        tool_ran = event.turn_id in context.tooling
-        context.tooling.discard(event.turn_id)
-        if context.rejected_limit is not None and context.rejected_limit.turn_id == event.turn_id:
-            context.rejected_limit = None
-        if quota is None:
-            return None
-        return HarnessQuotaExhaustedError(
-            str(quota),
-            resets_at=quota.resets_at,
-            replayable=quota.replayable or (not event.steps and not tool_ran),
-        )
 
     async def scan(self, agent: UUID, session_id: str, *, writer_alive: bool) -> RecordScan:
         config = self._configs[agent]
@@ -458,33 +410,3 @@ class HostHarnessAdapter:
     def _record_keys(self, agent: UUID) -> tuple[str, ...]:
         with self._writes.local_turn_transaction(agent, write=False) as (conn, _):
             return record_input_keys(conn)
-
-
-def _terminal_quota(
-    terminal: TurnCompleted, rejected: RateLimitObserved | None
-) -> HarnessQuotaExhaustedError | None:
-    if terminal.error_code == "usageLimitExceeded":
-        return HarnessQuotaExhaustedError(terminal.stop_reason or terminal.error_code)
-    if (
-        rejected is None
-        or rejected.turn_id != terminal.turn_id
-        or rejected.rate_limit_type not in {"five_hour", "seven_day"}
-        or terminal.api_error_status not in (None, 429)
-    ):
-        return None
-    if not (
-        terminal.api_error_status == 429
-        or terminal.error_code in {"rate_limit", "rate_limit_error"}
-        or any(error.startswith("You've hit your limit") for error in terminal.errors)
-    ):
-        return None
-    resets_at = None
-    if rejected.resets_at is not None:
-        try:
-            resets_at = datetime.fromtimestamp(rejected.resets_at, UTC)
-        except (OverflowError, OSError, ValueError):
-            return None
-    return HarnessQuotaExhaustedError(
-        terminal.errors[0] if terminal.errors else "Claude Code usage limit reached",
-        resets_at=resets_at,
-    )

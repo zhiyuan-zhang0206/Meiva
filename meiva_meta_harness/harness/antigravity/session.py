@@ -623,8 +623,8 @@ class AgySession(SessionOperations):
             self._ack_input(turn, key)
         transcript = self.transcript()
         self._observe_transcript_inputs(turn, transcript)
-        if quota := turn.quota_fault(request, error, transcript, self._clock.now()):
-            self._fail_prompt_turn(quota)
+        if latest and (transcript_error := turn.transcript_error(transcript)) is not None:
+            self._fail_prompt_turn(RuntimeError(transcript_error))
             return
         if reason is None:
             self._apply(self._ledger.lost(key))

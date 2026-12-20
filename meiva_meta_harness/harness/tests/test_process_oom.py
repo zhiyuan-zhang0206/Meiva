@@ -154,6 +154,9 @@ async def test_claude_session_raises_real_cli_pid_oom_score_adj(tmp_path: Path) 
         async def connect(self) -> None:
             return None
 
+        async def get_server_info(self) -> None:
+            return None
+
         async def disconnect(self) -> None:
             if proc.returncode is None:
                 proc.terminate()

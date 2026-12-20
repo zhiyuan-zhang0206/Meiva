@@ -18,6 +18,7 @@ from meiva_meta_harness.agent_host.invocation.provider.tests.claude_input import
     fixture_inbox,
     previous_turns,
     sdk_ask,
+    sdk_restart,
     sdk_roundtrip,
 )
 
@@ -380,6 +381,8 @@ def _fixture_answer(
     answer = _reply_with_file_link(prompt) or answer
     if prompt.startswith("sdk send to "):
         answer = sdk_roundtrip(prompt.removeprefix("sdk send to "))
+    if prompt == "fixture self restart":
+        answer = sdk_restart()
     if prompt in {"fixture ask user", "fixture stream reply"}:
         answer = (
             sdk_ask() if prompt == "fixture ask user" else _stream_fixture(record, session, key)

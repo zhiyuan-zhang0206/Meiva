@@ -46,8 +46,4 @@ def add_host_parsers(
             "done and next, and relevant files and IDs"
         ),
     )
-    configure.add_argument(
-        "--quota-fallback",
-        help="ordered JSON array of harness, model and optional reasoning_effort entries",
-    )
     configure.set_defaults(func=_h_agents_configure)

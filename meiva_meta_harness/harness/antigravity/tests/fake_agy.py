@@ -619,6 +619,9 @@ def complete_steer(transcript: Path, request: int) -> None:
 def regular_prompt(transcript: Path, request: int, command: str) -> None:
     if command.startswith("fresh-"):
         fresh_prompt(transcript, request, command)
+    elif command == "transcript-error":
+        record(transcript, {"type": "ERROR_MESSAGE", "error": "Individual quota reached."})
+        result(request)
     else:
         plain_prompt(transcript, request, command)
 

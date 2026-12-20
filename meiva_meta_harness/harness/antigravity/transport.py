@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import re
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import replace
-from datetime import datetime, timedelta
 
 import httpx
 
@@ -36,7 +34,6 @@ from meiva_meta_harness.harness.antigravity.trajectory import DescendantSnapshot
 from meiva_meta_harness.harness.cancel import CancelReport, Sweep, observed_cancel
 from meiva_meta_harness.harness.delivery import HarnessInput, InputBlock, TextBlock
 from meiva_meta_harness.harness.process import ChildProbe, WaitClock, wait_gone
-from meiva_meta_harness.harness.quota_error import HarnessQuotaExhaustedError
 from meiva_meta_harness.harness.session.acp.transport import (
     MAX_FRAME_BYTES,
     AcpTransport,
@@ -445,19 +442,3 @@ class AgyTransport:
 
     async def stream_end(self) -> StreamEndError:
         return await self.acp.stream_end()
-
-
-_QUOTA_RESET = re.compile(r" Resets in (?:(\d{1,3})h)?(?:(\d{1,2})m)?(?:(\d{1,2})s)?\.$")
-
-
-def prompt_quota_error(error: object, now: datetime) -> HarnessQuotaExhaustedError | None:
-    message = error.get("message") if is_object_dict(error) else None
-    if not isinstance(message, str) or not message.startswith("Individual quota reached."):
-        return None
-    reset = _QUOTA_RESET.search(message)
-    if reset is None or not any(reset.groups()):
-        return HarnessQuotaExhaustedError(message)
-    hours, minutes, seconds = (int(part or 0) for part in reset.groups())
-    return HarnessQuotaExhaustedError(
-        message, resets_at=now + timedelta(hours=hours, minutes=minutes, seconds=seconds)
-    )

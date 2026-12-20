@@ -19,6 +19,7 @@ from base.api_contracts.harness.arp.events import (
     ContextCompacted,
     HarnessCause,
     InterruptConfirmed,
+    RateLimitObserved,
     SessionFailed,
     SessionStarted,
     StreamEnd,
@@ -48,7 +49,11 @@ from meiva_meta_harness.harness.cancel import (
     observed_cancel,
     unobserved_cancel,
 )
-from meiva_meta_harness.harness.claude.client import ClaudeClientProtocol, ClaudeSdkProtocol
+from meiva_meta_harness.harness.claude.client import (
+    ClaudeClientProtocol,
+    ClaudeSdkProtocol,
+    initialized_subscription_account,
+)
 from meiva_meta_harness.harness.claude.config import BridgeConfig
 from meiva_meta_harness.harness.claude.context import ContextMeter
 from meiva_meta_harness.harness.claude.delivery import (
@@ -178,6 +183,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         # meiva:link meiva_meta_harness/harness/docs/harness.md
         self._cli_path: str | None = None if sdk is not None else config.cli_path
         self._client: ClaudeClientProtocol | None = None
+        self._subscription_account_key: str | None = None
         self._resume_candidate: str | None = None
         self._cli_pid: int | None = None
         # meiva:note
@@ -206,6 +212,9 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         client = self._build_client(resume)
         await client.connect()
         self._client = client
+        self._subscription_account_key = initialized_subscription_account(
+            await client.get_server_info()
+        )
         self._cli_pid = client_pid(client)
         _ = apply_process_oom_score_adj(self._cli_pid, self.config.oom_score_adj, probe=self._probe)
         await self._enter_tasks()
@@ -519,7 +528,10 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
                 self._emit(event)
                 await self._bind()
                 continue
-            self._emit(event)
+            if isinstance(event, RateLimitObserved):
+                self._emit(replace(event, account_key=self._subscription_account_key))
+            else:
+                self._emit(event)
 
     # meiva:note
     # Parent content belongs to the turn the echoes and results say is open. A user

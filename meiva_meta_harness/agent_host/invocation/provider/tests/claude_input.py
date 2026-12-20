@@ -138,3 +138,26 @@ print("Fixture questions created")
     if result.returncode != 0:
         raise RuntimeError(result.stderr)
     return result.stdout.strip()
+
+
+def sdk_restart() -> str:
+    result = run_sdk_program(
+        """
+import time
+from pathlib import Path
+
+import meiva
+
+message = meiva.self.restart(
+    "Fixture letter for the next harness.",
+    config_overlay={"harness": "antigravity", "llm_model": "gemini-3.1-pro"},
+)
+Path("restart-queued").write_text(message)
+while not Path("release-restart").exists():
+    time.sleep(0.05)
+print(message)
+"""
+    )
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr)
+    return result.stdout.strip()

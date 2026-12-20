@@ -64,12 +64,12 @@ def _as_int(value: object) -> int | None:
     return value if isinstance(value, int) else None
 
 
-def request_frame(request_id: int, method: str, params: RequestParams) -> JsonObject:
+def request_frame(request_id: int, method: str, params: RequestParams | None) -> JsonObject:
     return {
         "jsonrpc": JSONRPC,
         "id": request_id,
         "method": method,
-        "params": dict(params),
+        "params": dict(params) if params is not None else None,
     }
 
 

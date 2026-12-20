@@ -42,7 +42,6 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     PreviousTurn,
     SenderLookup,
     client_owned_home,
-    is_quota_warning,
     require_managed,
 )
 from meiva_meta_harness.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
@@ -90,7 +89,7 @@ class DeliveryService:
         draft_changed: Callable[[UUID], None] | None = None,
         timeline_changed: Callable[[UUID], None] | None = None,
         admit: Callable[[UUID], Awaitable[bool]] | None = None,
-        steering_allowed: Callable[[UUID], Awaitable[bool]] | None = None,
+        pending_restart: Callable[[UUID], bool] | None = None,
         frozen: Callable[[UUID], bool] | None = None,
         block_new_claims: Callable[[], bool] | None = None,
         on_turn_finished: Callable[[], None] | None = None,
@@ -103,7 +102,7 @@ class DeliveryService:
         self._active_handoff, self._opening_notes = active_handoff, opening_notes
         self._previous_turn, self._draft_changed = previous_turn, draft_changed
         self._timeline_changed = timeline_changed
-        self._admit, self._steering_allowed, self._frozen = admit, steering_allowed, frozen
+        self._admit, self._pending_restart, self._frozen = admit, pending_restart, frozen
         self._block_new_claims, self._on_turn_finished = block_new_claims, on_turn_finished
         self._agent_lock, self._policy = agent_lock, policy
         self._agents: dict[UUID, AgentLane] = {}
@@ -195,7 +194,7 @@ class DeliveryService:
             handoff = (None, False) if self._active_handoff is None else self._active_handoff(agent)
             if handoff[0] == inbox_id:
                 state.handoff, state.handoff_wake = fact, handoff[1]
-        elif fact.kind in _DELIVERABLE and not is_quota_warning(fact):
+        elif fact.kind in _DELIVERABLE:
             state.pending[inbox_id] = fact
             if fact.delivery is InboxDelivery.STEER:
                 state.flush = True
@@ -608,6 +607,9 @@ class DeliveryService:
         state = self._agents.get(agent)
         if state is not None:
             await self._close(agent, state, reason="host quiesce")
+            # A queued handoff may already be behind the cursor when the new pin activates it.
+            state.handoff, state.handoff_wake = None, False
+            state.cursor = 0
 
     def cancel_for_shutdown(self) -> None:
         for state in self._agents.values():
@@ -635,17 +637,27 @@ class DeliveryService:
             for fact in batch.members
         )
 
+    async def _retire_expired_session(self, agent: UUID, state: AgentLane) -> None:
+        idle_for = self._clock.monotonic() - state.last_used
+        if (
+            state.session is not None
+            and idle_for >= self._policy.idle_ttl_seconds
+            and not self.schedule_work(agent)
+        ):
+            await self._close(agent, state, reason="idle session")
+
     async def _advance_idle(
-        self, agent: UUID, state: AgentLane, facts: tuple[HostInboundFact, ...]
+        self,
+        agent: UUID,
+        state: AgentLane,
+        facts: tuple[HostInboundFact, ...],
+        *,
+        restart: bool,
     ) -> bool:
-        if not facts and not state.controls:
-            idle_for = self._clock.monotonic() - state.last_used
-            if (
-                state.session is not None
-                and idle_for >= self._policy.idle_ttl_seconds
-                and not self.schedule_work(agent)
-            ):
-                await self._close(agent, state, reason="idle session")
+        if restart and state.projection is not None and not state.projection.done():
+            return False
+        if not restart and not facts and not state.controls:
+            await self._retire_expired_session(agent, state)
             return False
         if self._admit is not None and not await self._admit(agent):
             return False
@@ -666,13 +678,10 @@ class DeliveryService:
         if state.interrupt_target is not None or state.opening is not None:
             return False
         facts = self._eligible(state)
+        restart = self._pending_restart is not None and self._pending_restart(agent)
         if state.active is None:
-            return await self._advance_idle(agent, state, facts)
-        if (
-            facts
-            and state.flush
-            and (self._steering_allowed is None or await self._steering_allowed(agent))
-        ):
+            return await self._advance_idle(agent, state, facts, restart=restart)
+        if facts and state.flush and not restart:
             await self._send(agent, state, facts)
         return False
 

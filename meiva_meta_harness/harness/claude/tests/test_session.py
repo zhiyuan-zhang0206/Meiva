@@ -9,11 +9,13 @@ import pytest
 from base.api_contracts.harness.arp.events import (
     ContextCompacted,
     ContextUsage,
+    RateLimitObserved,
     TurnCompleted,
     TurnStarted,
     UnsolicitedOutput,
 )
 from base.api_contracts.harness.arp.jsonl import dump_event, parse_event
+from base.api_contracts.host.status import subscription_account_key
 from base.clock.tests.fakes import system_clock
 from meiva_meta_harness.harness.base_session import SessionBinding
 from meiva_meta_harness.harness.claude.config import BridgeConfig
@@ -26,6 +28,8 @@ from meiva_meta_harness.harness.claude.tests.fake_sdk import (
     EndStream,
     FakeSDK,
     Finish,
+    RateLimitEvent,
+    RateLimitInfo,
     ResultMessage,
     SystemMessage,
     TaskNotificationMessage,
@@ -85,6 +89,21 @@ async def _close(session: ClaudeSession, drain: asyncio.Task[None]) -> None:
     await session.close()
     drain.cancel()
     await asyncio.gather(drain, return_exceptions=True)
+
+
+async def test_rate_limit_window_carries_opaque_initialized_account(tmp_path: Path) -> None:
+    email = "Person@Example.com"
+    sdk = FakeSDK(server_info={"account": {"email": email}})
+    session, events, drain = await _started_session(tmp_path, sdk)
+    try:
+        sdk.clients[-1].push(
+            RateLimitEvent(RateLimitInfo("allowed", rate_limit_type="five_hour", utilization=0.5))
+        )
+        window = await _wait_for(events, RateLimitObserved)
+        assert window.account_key == subscription_account_key(email, kind="email")
+        assert email.encode() not in dump_event(window)
+    finally:
+        await _close(session, drain)
 
 
 async def test_compact_sends_the_slash_command_and_waits_for_confirmation(

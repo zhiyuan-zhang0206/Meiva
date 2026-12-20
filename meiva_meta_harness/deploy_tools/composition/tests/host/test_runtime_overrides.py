@@ -18,7 +18,6 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.live_timeline import LiveTimelineEntry, LiveTimelinePage
 from base.api_contracts.host.agent_roster import AgentRoster
 from base.api_contracts.host.status import (
-    SubscriptionAccount,
     SubscriptionBalance,
     SubscriptionWindow,
 )
@@ -152,7 +151,7 @@ async def test_host_runtime_changes_live_and_survives_restart(
         )
         assert reply.status_code == 200, reply.text
         await _assert_roster(client, Harness.CODEX, "gpt-6.3-astra", "xhigh")
-        handoff = _inbox_entries(await _read_quota_timeline(client, agent))
+        handoff = _inbox_entries(await _read_timeline(client, agent))
         assert [row.kind for row in handoff] == [HARNESS_HANDOFF_KIND]
         assert "Harness switched from claude_code to codex" in handoff[0].input
         reply = await client.post(
@@ -299,168 +298,116 @@ def _write_subscription_window(home: Path, account: str, remaining: float, reset
     assert balances.persist_balance(reading)
 
 
-async def test_quota_reading_switches_both_agents_on_the_account_and_survives_restart(
-    tmp_path: Path,
-    unused_tcp_port: int,
-) -> None:
-    request, entry = birth_fixture(tmp_path)
-    raw = read_config(request.config, home=request.home)
-    _ = raw.local_token_file.write_text(_TOKEN)
-    raw.local_token_file.chmod(0o600)
-    other_workspace = entry.workspace.with_name("second-agent")
-    other_workspace.mkdir()
-    other = entry.model_copy(
-        update={
-            "agent": OTHER_AGENT,
-            "workspace": other_workspace,
-        }
-    )
-    agy = tmp_path / "agy"
-    _ = agy.write_text(
-        "#!/bin/sh\n"
-        "if [ \"$1\" = models ]; then echo 'gemini-3.1-pro-high  Gemini fixture'; exit 0; fi\n"
-        "exit 7\n"
-    )
-    agy.chmod(0o700)
-    account = "subscription-a"
-    config = raw.model_copy(
-        update={
-            "agents": [entry, other],
-            "port": unused_tcp_port,
-            "antigravity": agy,
-            "subscription_balances": (SubscriptionAccount(provider="claude", account=account),),
-        }
-    )
-    write_host_config(request, config)
-
-    expected = dict.fromkeys((str(entry.agent), str(other.agent)), "antigravity")
-    reset = system_clock().now() + timedelta(hours=1)
-    async with _host(request.home, request.config, config.port) as client:
-        client.headers["Authorization"] = f"Bearer {_TOKEN}"
-        for agent in (entry.agent, other.agent):
-            response = await client.post(
-                _RUNTIME,
-                json={
-                    "agent": str(agent),
-                    "override": {
-                        "model": "claude-fixture",
-                        "quota_fallback": [
-                            {"harness": "codex", "model": "gpt-6.3-astra"},
-                            {
-                                "harness": "antigravity",
-                                "model": "gemini-3.1-pro",
-                                "reasoning_effort": "high",
-                            },
-                        ],
-                    },
-                },
-            )
-            assert response.status_code == 200, response.text
-        assert await _read_quota_roster(client) == dict.fromkeys(expected, "claude_code")
-        _write_subscription_window(request.home, account, 0, reset)
-        for agent in expected:
-            await _send_quota_chat(client, agent, "check the new account window")
-        for _ in range(240):
-            if await _read_quota_roster(client) == expected:
-                break
-            await asyncio.sleep(0.05)
-        assert await _read_quota_roster(client) == expected
-        for agent in expected:
-            await _assert_single_switch(client, agent)
-
-    _write_subscription_window(request.home, account, 100, reset)
-    async with _host(request.home, request.config, config.port) as client:
-        client.headers["Authorization"] = f"Bearer {_TOKEN}"
-        assert await _read_quota_roster(client) == expected
-        for agent in expected:
-            await _assert_single_switch(client, agent)
-
-
-@asynccontextmanager
-async def _quota_host(
-    tmp_path: Path, port: int, remaining: float, reset: datetime
-) -> AsyncGenerator[tuple[httpx.AsyncClient, str, Path]]:
-    request, entry = birth_fixture(tmp_path)
-    raw = read_config(request.config, home=request.home)
-    _ = raw.local_token_file.write_text(_TOKEN)
-    raw.local_token_file.chmod(0o600)
+def _fixture_claude(tmp_path: Path) -> Path:
     fixture = Path(__file__).parents[4] / "agent_host/invocation/provider/tests/host_claude_cli.py"
     executable = tmp_path / "claude"
     _ = executable.write_text(f"#!{sys.executable}\n{fixture.read_text(encoding='utf-8')}")
     executable.chmod(0o700)
-    config = raw.model_copy(update={"agents": [entry], "claude": executable, "port": port})
-    write_host_config(request, config)
-    agent = str(entry.agent)
-    _write_subscription_window(request.home, "claude", remaining, reset)
-    async with _host(request.home, request.config, config.port) as client:
-        client.headers["Authorization"] = f"Bearer {_TOKEN}"
-        if reset <= system_clock().now():
-            # An undelivered synthetic chat from the previous implementation.
-            writes = await asyncio.to_thread(birth_writer, request, config)
-            _ = await asyncio.to_thread(
-                writes.accept,
-                InboundRequest(
-                    entry.agent,
-                    OriginPrincipal("system"),
-                    OperationKey("quota-warning:old"),
-                    "chat",
-                    "Previous window warning",
-                    None,
-                ),
-            )
-        yield client, agent, request.home
+    return executable
 
 
-async def test_quota_warning_at_crossing_reaches_the_next_input_in_a_running_turn(
+def _fixture_agy(tmp_path: Path) -> Path:
+    executable = tmp_path / "agy"
+    _ = executable.write_text(
+        f"#!{sys.executable}\n"
+        """import sys
+from meiva_meta_harness.agent_host.invocation.provider.tests.host_agy_cli import main
+
+if sys.argv[1:] == ["models"]:
+    print("gemini-3.1-pro-high  Gemini fixture")
+else:
+    main()
+"""
+    )
+    executable.chmod(0o700)
+    return executable
+
+
+async def test_sdk_restart_delivers_handoff_without_another_user_input(
     tmp_path: Path, unused_tcp_port: int
 ) -> None:
-    reset = system_clock().now() + timedelta(hours=1)
-    async with _quota_host(tmp_path, unused_tcp_port, 100, reset) as (client, agent, home):
-        await _send_quota_chat(client, agent, "fixture interruptible wait")
-        _ = await _await_quota_entry(client, agent, "fixture interruptible wait", "running")
-        _write_subscription_window(home, "claude", 9, reset)
-        await _send_quota_chat(client, agent, "a follow-up during the running turn")
-        warning = await _await_quota_warning(client, agent)
-        assert warning.status == "received"
-        follow_up = await _await_quota_entry(
-            client, agent, "a follow-up during the running turn", "completed"
+    request, entry = birth_fixture(tmp_path)
+    raw = read_config(request.config, home=request.home)
+    _ = raw.local_token_file.write_text(_TOKEN)
+    raw.local_token_file.chmod(0o600)
+    config = raw.model_copy(
+        update={
+            "claude": _fixture_claude(tmp_path),
+            "antigravity": _fixture_agy(tmp_path),
+            "enable_sdk": True,
+            "port": unused_tcp_port,
+        }
+    )
+    write_host_config(request, config)
+    agent = str(entry.agent)
+    prompt = "fixture self restart"
+    handoff_text = (
+        "Harness switched from claude_code to antigravity because "
+        "the Agent requested a switch at turn end."
+    )
+
+    async with _host(request.home, request.config, config.port) as client:
+        client.headers["Authorization"] = f"Bearer {_TOKEN}"
+        await _send_chat(client, agent, prompt)
+        try:
+            queued = await _wait_for_launch(entry.workspace / "restart-queued")
+            assert "Harness switch queued" in queued
+            assert await _read_roster(client) == {agent: Harness.CLAUDE_CODE}
+            pending = await _await_entry(client, agent, handoff_text, "received")
+            assert pending.kind == HARNESS_HANDOFF_KIND
+        finally:
+            (entry.workspace / "release-restart").touch()
+
+        outgoing = await _await_entry(client, agent, prompt, "completed")
+        assert outgoing.reply == queued
+        successor = await _await_entry(client, agent, handoff_text, "completed")
+        assert successor.kind == HARNESS_HANDOFF_KIND
+        assert await _read_roster(client) == {agent: Harness.ANTIGRAVITY}
+        (transcript,) = (request.home / ".gemini/antigravity-cli/brain").glob(
+            "*/.system_generated/logs/transcript_full.jsonl"
         )
-        assert follow_up.reply is not None and "has used 91%" in follow_up.reply
-        entries = _inbox_entries(await _read_quota_timeline(client, agent))
-        assert len(entries) == 3
+        assert "Fixture letter for the next harness." in transcript.read_text()
 
 
-@pytest.mark.parametrize("when", ["at_start", "after_reset", "exhausted"])
-async def test_quota_warning_waits_for_a_claim_before_reset(
-    tmp_path: Path, unused_tcp_port: int, when: str
+@pytest.mark.parametrize("remaining", [9, 0])
+async def test_subscription_balance_does_not_change_delivery(
+    tmp_path: Path, unused_tcp_port: int, remaining: float
 ) -> None:
-    reset = system_clock().now() + timedelta(hours=-1 if when == "after_reset" else 1)
-    remaining = 0 if when == "exhausted" else 9
-    async with _quota_host(tmp_path, unused_tcp_port, remaining, reset) as (client, agent, _):
-        await asyncio.sleep(1.1)
-        history = await _read_quota_timeline(client, agent)
-        assert all(
-            row.input == "Previous window warning" and row.status == "received"
-            for row in _inbox_entries(history)
-        )
+    request, entry = birth_fixture(tmp_path)
+    raw = read_config(request.config, home=request.home)
+    _ = raw.local_token_file.write_text(_TOKEN)
+    raw.local_token_file.chmod(0o600)
+    account = "subscription-a"
+    config = raw.model_copy(
+        update={
+            "agents": [entry],
+            "claude": _fixture_claude(tmp_path),
+            "port": unused_tcp_port,
+            "subscription_account_aliases": {"claude": account},
+        }
+    )
+    write_host_config(request, config)
+    _write_subscription_window(
+        request.home, account, remaining, system_clock().now() + timedelta(hours=1)
+    )
+    agent = str(entry.agent)
 
-        await _send_quota_chat(client, agent, "first real turn")
-        first = await _await_quota_entry(client, agent, "first real turn", "completed")
-        await _send_quota_chat(client, agent, "next real turn")
-        second = await _await_quota_entry(client, agent, "next real turn", "completed")
-        history = await _read_quota_timeline(client, agent)
-        warnings = [row for row in _inbox_entries(history) if row.kind == "quota_warning"]
-        if when == "at_start":
-            assert len(warnings) == 1 and warnings[0].status == "received"
-            assert first.reply is not None and "has used 91%" in first.reply
-        else:
-            assert not warnings
-            assert first.reply == "reply 1: first real turn"
+    async with _host(request.home, request.config, config.port) as client:
+        client.headers["Authorization"] = f"Bearer {_TOKEN}"
+        await _send_chat(client, agent, "first real turn")
+        first = await _await_entry(client, agent, "first real turn", "completed")
+        await _send_chat(client, agent, "next real turn")
+        second = await _await_entry(client, agent, "next real turn", "completed")
+
+        assert first.reply == "reply 1: first real turn"
         assert second.reply == "reply 2: next real turn"
-        assert await _read_quota_roster(client) == {agent: "claude_code"}
+        entries = _inbox_entries(await _read_timeline(client, agent))
+        assert {row.input for row in entries} == {"first real turn", "next real turn"}
+        assert len(entries) == 2
+        assert await _read_roster(client) == {agent: Harness.CLAUDE_CODE}
 
 
-async def _send_quota_chat(client: httpx.AsyncClient, agent: str, text: str) -> None:
+async def _send_chat(client: httpx.AsyncClient, agent: str, text: str) -> None:
     result = await client.post(
         "/host-local/inbox",
         json={
@@ -472,11 +419,11 @@ async def _send_quota_chat(client: httpx.AsyncClient, agent: str, text: str) -> 
     assert result.is_success, result.text
 
 
-async def _await_quota_entry(
+async def _await_entry(
     client: httpx.AsyncClient, agent: str, text: str, status: str
 ) -> LiveTimelineEntry:
     for _ in range(160):
-        history = await _read_quota_timeline(client, agent)
+        history = await _read_timeline(client, agent)
         for item in _inbox_entries(history):
             if item.input == text and item.status == status:
                 return item
@@ -484,7 +431,7 @@ async def _await_quota_entry(
     pytest.fail(f"Expected {status} fixture chat: {text}")
 
 
-async def _read_quota_roster(client: httpx.AsyncClient) -> dict[str, str]:
+async def _read_roster(client: httpx.AsyncClient) -> dict[str, str]:
     response = await client.post("/host-local/roster", json={})
     assert response.status_code == 200, response.text
     return {
@@ -493,7 +440,7 @@ async def _read_quota_roster(client: httpx.AsyncClient) -> dict[str, str]:
     }
 
 
-async def _read_quota_timeline(client: httpx.AsyncClient, agent: str) -> LiveTimelinePage:
+async def _read_timeline(client: httpx.AsyncClient, agent: str) -> LiveTimelinePage:
     response = await client.post("/host-local/timeline", json={"agent": agent, "order": "desc"})
     assert response.status_code == 200, response.text
     return LiveTimelinePage.model_validate_json(response.content)
@@ -501,25 +448,6 @@ async def _read_quota_timeline(client: httpx.AsyncClient, agent: str) -> LiveTim
 
 def _inbox_entries(page: LiveTimelinePage) -> list[LiveTimelineEntry]:
     return [entry for entry in page.entries if isinstance(entry, LiveTimelineEntry)]
-
-
-async def _await_quota_warning(client: httpx.AsyncClient, agent: str) -> LiveTimelineEntry:
-    for _ in range(240):
-        history = await _read_quota_timeline(client, agent)
-        for item in _inbox_entries(history):
-            if item.kind == "quota_warning" and "has used 91%" in item.input:
-                return item
-        await asyncio.sleep(0.05)
-    pytest.fail("The near-limit warning did not reach the timeline")
-
-
-async def _assert_single_switch(client: httpx.AsyncClient, agent: str) -> None:
-    history = await _read_quota_timeline(client, agent)
-    entries = _inbox_entries(history)
-    assert all(row.status == "received" for row in entries)
-    assert (
-        sum("Harness switched from claude_code to antigravity" in row.input for row in entries) == 1
-    )
 
 
 async def test_attached_home_boot_and_restart_keep_managed_runtime_disabled(

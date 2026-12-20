@@ -63,11 +63,7 @@ from meiva_meta_harness.storage.schemas.host import HOST_DB
 
 HARNESS_HANDOFF_KIND = "harness_handoff"
 HARNESS_HANDOFF_DELIVERED_KIND = "harness_handoff_delivered"
-QUOTA_WARNING_KIND = "quota_warning"
-QUOTA_WARNING_PREFIX = "quota-warning:"
-QUOTA_RETRY_KIND = "quota_retry"
-QUOTA_RETRY_PREFIX = "quota-retry:"
-CHAT_INBOUND_KINDS = frozenset({"chat", QUOTA_RETRY_KIND, HARNESS_HANDOFF_KIND})
+CHAT_INBOUND_KINDS = frozenset({"chat", HARNESS_HANDOFF_KIND})
 COMPACT_PROVIDER_TURN_ID = "compact"
 
 type SenderLookup = Callable[[UUID], tuple[str | None, int | None]]
@@ -122,19 +118,6 @@ class ExternalHarnessHandoff(BaseModel):
             self.session_id,
             self.provider_turn_id,
         ) and sha256(result.model_dump_json().encode()).hexdigest() == self.result_sha256
-
-
-@dataclass(frozen=True, slots=True)
-class QuotaWarningNote:
-    text: str
-    resets_at: datetime
-
-
-def is_quota_warning(fact: HostInboundFact) -> bool:
-    return fact.receipt.principal.value == "system" and (
-        fact.kind == QUOTA_WARNING_KIND
-        or fact.receipt.operation_key.value.startswith(QUOTA_WARNING_PREFIX)
-    )
 
 
 def _user_source(payload_json: str | None) -> str:
@@ -250,7 +233,6 @@ class HarnessTurn:
     sender_lookup: SenderLookup | None = None
     opening_notes: tuple[OpeningNote, ...] = ()
     handoff: HostInboundFact | None = None
-    quota_warnings: tuple[QuotaWarningNote, ...] = ()
     hosted_context: HostedContext | None = None
 
     def __post_init__(self) -> None:

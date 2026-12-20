@@ -13,7 +13,6 @@ from __future__ import annotations
 from base.api_contracts.harness.arp.events import Usage
 from meiva_meta_harness.harness.engine import HarnessTurn
 from meiva_meta_harness.harness.faults import (
-    fault_is_quota_exhaustion,
     fault_is_request_blocked,
     fault_message,
     sanitize_error_text,
@@ -234,31 +233,6 @@ def test_sanitize_error_text_trims_and_truncates() -> None:
     capped = sanitize_error_text(long_error)
     assert len(capped) == 1000
     assert capped.endswith("...")
-
-
-def test_quota_classification_recognizes_each_harness_quota_fault() -> None:
-    agy_text = (
-        "Individual quota reached. Please upgrade your subscription to increase your limits. "
-        "Resets in 1h24m27s."
-    )
-    assert fault_is_quota_exhaustion(outcome=turn(errors=(agy_text,)))
-    assert fault_is_quota_exhaustion(outcome=turn(api_error_status=429, error_code="rate_limit"))
-    assert fault_is_quota_exhaustion(
-        fallback_text="You've hit your usage limit. Try again in 2 hours 30 minutes."
-    )
-    assert fault_is_quota_exhaustion(
-        outcome=turn(errors=("You've hit your limit · resets Nov 23",))
-    )
-
-
-def test_quota_classification_ignores_non_quota_errors() -> None:
-    assert not fault_is_quota_exhaustion(
-        outcome=turn(api_error_status=401, error_code="authentication_failed")
-    )
-    assert not fault_is_quota_exhaustion(
-        outcome=turn(api_error_status=500, errors=("internal server error",))
-    )
-    assert not fault_is_quota_exhaustion(fallback_text="connection reset by peer")
 
 
 BLOCKED = "Please run /login · API Error: 403 Request not allowed"

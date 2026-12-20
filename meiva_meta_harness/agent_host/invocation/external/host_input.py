@@ -21,7 +21,6 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     HARNESS_HANDOFF_KIND,
     HarnessTurn,
     HostLocalWrites,
-    QuotaWarningNote,
     inbound_content,
     inbound_peer_for,
     inbound_received_at,
@@ -252,23 +251,6 @@ class ExternalInputComposer:
                     blocks.append(ImageBlock(file.content_type, base64.b64encode(data).decode()))
                     remaining -= file.size
         return tuple(blocks)
-
-    def with_quota_warnings(
-        self, notes: tuple[QuotaWarningNote, ...], entry: HarnessInput
-    ) -> HarnessInput:
-        now = self._clock.now()
-        active = "\n\n".join(
-            inbox_text(
-                note.text,
-                "system:subscription_quota",
-                inputs=TimestampPolicy.off(),
-                created_at=None,
-                peer=None,
-            )[0]
-            for note in notes
-            if note.resets_at > now
-        )
-        return entry.with_lead_text(lambda text: f"{text}\n\n{active}") if active else entry
 
 
 def _turn_notes(

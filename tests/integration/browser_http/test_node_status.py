@@ -11,7 +11,6 @@ from base.api_contracts.host.status import (
     SubscriptionBalance,
     SubscriptionWindow,
 )
-from base.host.private_storage import write_private_bytes
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity import (
     prepare_host_balances,
 )
@@ -105,22 +104,22 @@ async def test_node_status_reads_the_live_fleet_without_archive_or_agents(tmp_pa
         assert (await client.get("/api/chat/agents")).status_code == 404
 
 
-def _quota_config(config: Path, entries: tuple[tuple[str, str], ...]) -> None:
+def _quota_config(config: Path, **aliases: str) -> None:
     data = _PARAMETERS.validate_json(config.read_bytes())
-    data["subscription_balances"] = [
-        {"account": account, "provider": provider} for account, provider in entries
-    ]
+    data["subscription_account_aliases"] = dict[str, JsonValue](aliases)
     _ = config.write_bytes(_PARAMETERS.dump_json(data))
 
 
 def _balances_ready(response: httpx.Response) -> bool:
-    if response.status_code != 200:
-        return False
-    parsed = LiveSubscriptionBalances.model_validate_json(response.content)
-    return len(parsed.entries) == 4 and not parsed.unavailable_hosts
+    return (
+        response.status_code == 200
+        and not LiveSubscriptionBalances.model_validate_json(response.content).unavailable_hosts
+    )
 
 
-def _assert_balances_payload(result: httpx.Response, fixture: SubscriptionBalance) -> None:
+def _assert_balances_payload(
+    result: httpx.Response, codex: SubscriptionBalance, shared_claude: SubscriptionBalance
+) -> None:
     assert result.headers["cache-control"] == "no-store"
     data = LiveSubscriptionBalances.model_validate_json(result.content)
     by_account = {row.account: row for row in data.entries}
@@ -128,14 +127,33 @@ def _assert_balances_payload(result: httpx.Response, fixture: SubscriptionBalanc
         ("codex", "one"),
         ("claude", "duplicate"),
         ("antigravity", "two"),
-        ("claude", "three"),
     }
-    assert by_account["one"] == fixture
+    assert by_account["one"] == codex
+    assert by_account["duplicate"] == shared_claude
     assert by_account["two"].node == "air"
-    assert by_account["three"].node == "air"
-    assert by_account["duplicate"].node in {"mini", "air"}
-    assert all(not row.windows for row in data.entries if row.account != "one")
+    assert by_account["two"].windows == ()
     assert not data.unavailable_hosts
+
+
+def _seed_shared_claude_balance(mini: Path, air: Path, observed: datetime) -> SubscriptionBalance:
+    newer = SubscriptionBalance(
+        node="air",
+        provider="claude",
+        account="duplicate",
+        observed_at=observed,
+        expires_at=observed + timedelta(minutes=30),
+        windows=(SubscriptionWindow(name="session", remaining_percent=78),),
+    )
+    older = newer.model_copy(
+        update={
+            "node": "mini",
+            "observed_at": observed - timedelta(minutes=1),
+            "expires_at": observed + timedelta(minutes=29),
+        }
+    )
+    assert prepare_host_balances(mini, "mini", darwin=False).persist_balance(older)
+    assert prepare_host_balances(air, "air", darwin=False).persist_balance(newer)
+    return newer
 
 
 async def test_subscription_balances_follow_known_hosts_without_agent_history(
@@ -147,8 +165,8 @@ async def test_subscription_balances_follow_known_hosts_without_agent_history(
     mini_port, mini_peer, air_port, air_peer, mini_gateway, air_gateway = lease_fixture_ports(6)
     mc = _host_profile(mini, "mini", mini_port, mini_peer, {"air": f"http://127.0.0.1:{air_peer}"})
     ac = _host_profile(air, "air", air_port, air_peer, {"mini": f"http://127.0.0.1:{mini_peer}"})
-    _quota_config(mc, (("one", "codex"), ("duplicate", "claude")))
-    _quota_config(ac, (("two", "antigravity"), ("duplicate", "claude"), ("three", "claude")))
+    _quota_config(mc, codex="one", claude="duplicate")
+    _quota_config(ac, antigravity="two", claude="duplicate")
     observed = datetime(2026, 12, 1, tzinfo=UTC)
     fixture = SubscriptionBalance(
         node="mini",
@@ -159,11 +177,7 @@ async def test_subscription_balances_follow_known_hosts_without_agent_history(
         windows=(SubscriptionWindow(name="primary", remaining_percent=0),),
     )
     assert prepare_host_balances(mini, "mini", darwin=False).persist_balance(fixture)
-    wrong_host = fixture.model_copy(update={"provider": "antigravity", "account": "two"})
-    write_private_bytes(
-        air / "subscription-balances" / "antigravity-two.json",
-        wrong_host.model_dump_json().encode(),
-    )
+    shared_claude = _seed_shared_claude_balance(mini, air, observed)
     route = "/api/status/balances"
     async with (
         serve_fixture(mini, "host.log", partial(start_host, mini, mc, browser_port=mini_gateway)),
@@ -176,7 +190,7 @@ async def test_subscription_balances_follow_known_hosts_without_agent_history(
         client.headers["Authorization"] = f"Bearer {GATEWAY_TOKEN}"
         for url in urls:
             result = await get_when(client, url, _balances_ready)
-            _assert_balances_payload(result, fixture)
+            _assert_balances_payload(result, fixture, shared_claude)
             assert (await client.get(url + "?node=air")).status_code == 400
         refused = await client.post(
             f"http://127.0.0.1:{air_peer}/host-local/balances-peer", json={}
@@ -191,7 +205,8 @@ async def test_cluster_usage_and_balances_follow_current_hosts(tmp_path: Path) -
     mini_port, mini_peer, air_port, air_peer, air_gateway = lease_fixture_ports(5)
     mc = _host_profile(mini, "mini", mini_port, mini_peer, {"air": f"http://127.0.0.1:{air_peer}"})
     ac = _host_profile(air, "air", air_port, air_peer, {"mini": f"http://127.0.0.1:{mini_peer}"})
-    _quota_config(ac, (("antigravity-388", "antigravity"),))
+    _quota_config(mc, antigravity="mini-account")
+    _quota_config(ac, antigravity="air-account")
 
     async with (
         serve_fixture(air, "host.log", partial(start_host, air, ac, browser_port=air_gateway)),
@@ -205,15 +220,15 @@ async def test_cluster_usage_and_balances_follow_current_hosts(tmp_path: Path) -
         now = LiveHostUsage.model_validate_json(probe.content).as_of
         assert LiveHostUsage.model_validate_json(probe.content).unavailable_hosts == ("mini",)
 
-        synthetic = SubscriptionBalance(
+        reading = SubscriptionBalance(
             node="mini",
             provider="antigravity",
-            account="antigravity",
+            account="mini-account",
             observed_at=now - timedelta(hours=1),
             expires_at=now - timedelta(minutes=30),
             windows=(SubscriptionWindow(group="gemini", name="session", remaining_percent=62.5),),
         )
-        assert prepare_host_balances(mini, "mini", darwin=False).persist_balance(synthetic)
+        assert prepare_host_balances(mini, "mini", darwin=False).persist_balance(reading)
 
         async with serve_fixture(mini, "host.log", partial(start_host, mini, mc)):
             usage_reply = await get_when(
@@ -232,16 +247,17 @@ async def test_cluster_usage_and_balances_follow_current_hosts(tmp_path: Path) -
                 "/api/status/balances",
                 lambda r: (
                     r.status_code == 200
-                    and any(
-                        e.account == "antigravity-388" and e.node == "mini"
-                        for e in LiveSubscriptionBalances.model_validate_json(r.content).entries
-                    )
+                    and not LiveSubscriptionBalances.model_validate_json(
+                        r.content
+                    ).unavailable_hosts
                 ),
             )
             balances = LiveSubscriptionBalances.model_validate_json(bal_reply.content)
-            [entry] = [e for e in balances.entries if e.account == "antigravity-388"]
-            assert entry.node == "mini"
-            assert entry.windows[0].remaining_percent == 62.5
+            by_account = {entry.account: entry for entry in balances.entries}
+            assert set(by_account) == {"air-account", "mini-account"}
+            assert by_account["mini-account"] == reading
+            assert by_account["air-account"].node == "air"
+            assert by_account["air-account"].windows == ()
 
 
 async def test_attention_focus_is_pulled_into_peer_live_usage(tmp_path: Path) -> None:

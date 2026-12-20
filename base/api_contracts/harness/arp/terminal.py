@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal
 
-from pydantic import AwareDatetime, with_config
+from pydantic import with_config
 
 from base.api_contracts.harness.results import CommittedTurn
 from base.api_contracts.harness.version import ARP_CONFIG, Nonempty
@@ -78,16 +78,7 @@ class TurnCompleted:
 
 @with_config(ARP_CONFIG)
 @dataclass(frozen=True, slots=True)
-class QuotaFault:
-    detail: str
-    resets_at: AwareDatetime | None
-    replayable: bool
-
-
-@with_config(ARP_CONFIG)
-@dataclass(frozen=True, slots=True)
 class TurnFaulted:
     turn_id: Nonempty
     error: Nonempty
-    quota: QuotaFault | None = None
     type: Literal["turn_faulted"] = field(default="turn_faulted", kw_only=True)

@@ -24,7 +24,11 @@ from pydantic import (
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.model.reasoning_effort import EFFORT_VOCAB
-from base.api_contracts.host.status import SubscriptionAccount, SubscriptionAccountID
+from base.api_contracts.host.status import (
+    SUBSCRIPTION_ACCOUNT_KEY_PREFIXES,
+    SubscriptionAccountID,
+    SubscriptionProvider,
+)
 from base.api_contracts.identity import parse_agent_uuid
 from base.api_contracts.runtime_event import MAX_SEQ
 from meiva.support.credentials import relative_credentials_path
@@ -190,11 +194,6 @@ class AgentConfig(_ConfiguredRoute):
             raise ValueError("Meiva Harness requires an explicit prefix profile and model")
 
 
-class ClaudeBalanceSource(StrictJSON):
-    account: SubscriptionAccountID
-    agent: UUID
-
-
 class _AgentNumberingFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -216,8 +215,9 @@ class NodeConfig(StrictJSON):
     claude: Path | None = None
     codex: Path | None = None
     antigravity: Path | None = None
-    subscription_balances: Annotated[tuple[SubscriptionAccount, ...], Field(max_length=16)] = ()
-    claude_balance_source: ClaudeBalanceSource | None = None
+    subscription_account_aliases: dict[SubscriptionProvider, SubscriptionAccountID] = Field(
+        default_factory=dict
+    )
     enable_sdk: bool = False
     harness_skip_permissions: bool = False
     poll_s: PositiveSeconds = 1.0
@@ -246,13 +246,14 @@ class NodeConfig(StrictJSON):
             return None
         return relative_credentials_path(value)
 
-    @model_validator(mode="after")
-    def validate_bootstrap(self) -> Self:
-        if len({(entry.provider, entry.account) for entry in self.subscription_balances}) != len(
-            self.subscription_balances
-        ):
-            raise ValueError("Subscription balance accounts must be unique")
-        return self
+    @field_validator("subscription_account_aliases")
+    @classmethod
+    def _validate_subscription_aliases(
+        cls, aliases: dict[SubscriptionProvider, SubscriptionAccountID]
+    ) -> dict[SubscriptionProvider, SubscriptionAccountID]:
+        if any(alias.startswith(SUBSCRIPTION_ACCOUNT_KEY_PREFIXES) for alias in aliases.values()):
+            raise ValueError("Subscription account aliases cannot start with 'id-' or 'host-'")
+        return aliases
 
     def executable_for(self, harness: Harness) -> Path | None:
         return {
@@ -336,7 +337,6 @@ class HostConfig(NodeConfig):
 
     @model_validator(mode="after")
     def validate_provider_roster(self) -> Self:
-        self._validate_claude_balance_source()
         for agent in self.agents:
             if (
                 agent.activate
@@ -351,20 +351,6 @@ class HostConfig(NodeConfig):
             ):
                 raise ValueError("Meiva Harness fallback requires an executable")
         return self
-
-    def _validate_claude_balance_source(self) -> None:
-        source = self.claude_balance_source
-        if source is None:
-            return
-        if SubscriptionAccount(provider="claude", account=source.account) not in (
-            self.subscription_balances
-        ):
-            raise ValueError("The Claude balance source requires a configured subscription account")
-        if not any(
-            entry.agent == source.agent and entry.activate and entry.harness is Harness.CLAUDE_CODE
-            for entry in self.agents
-        ):
-            raise ValueError("The Claude balance source requires an active local Claude Code Agent")
 
     def provider_for(self, agent: AgentConfig, *, user_home: Path) -> tuple[Path, Path]:
         if agent.harness is Harness.MEIVA:

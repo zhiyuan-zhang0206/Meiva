@@ -113,13 +113,15 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.birth_workers i
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_build import host_delivery
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.harness_restart import (
+    bind_harness_restarts,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_process import HostProcess
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.local_boot import prepare_host
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers import (
     QueueWake,
     sweep_queues,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.quota import bind_quota_fallback
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.standing_context import (
     standing_context,
 )
@@ -459,15 +461,13 @@ async def _run_live_services(
         live_status = _host_status(
             config, None if peer is None else peer.status, balances, writes.node.known_hosts
         )
-        harness.quota = await bind_quota_fallback(
+        bind_harness_restarts(
             process,
-            home,
             harness,
             delivery_service,
             inbox,
             provider_roster,
             worker_identities,
-            live_status.local_balances,
             lifecycle,
         )
         if peer is not None:
@@ -850,5 +850,8 @@ def _host_status(
         balances.clock,
         bound,
         balances.read,
-        balances.refresh_loop,
+        partial(
+            balances.refresh_loop,
+            should_skip=None if bound is None else bound.should_skip_probe,
+        ),
     )

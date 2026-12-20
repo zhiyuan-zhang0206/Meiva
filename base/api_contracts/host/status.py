@@ -7,7 +7,8 @@ Browser-specific usage and statistics rows live in
 `base.api_contracts.web.statistics`.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
+from hashlib import sha256
 from typing import Annotated, Literal, Self
 
 from pydantic import (
@@ -237,6 +238,16 @@ class LiveHostUsage(BaseModel):
 
 type SubscriptionProvider = Literal["codex", "claude", "antigravity"]
 type SubscriptionAccountID = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,39}$")]
+SUBSCRIPTION_ACCOUNT_KEY_PREFIXES = ("id-", "host-")
+SUBSCRIPTION_PROBE_REFRESH_AGE = timedelta(minutes=5)
+
+
+def subscription_account_key(value: str, *, kind: Literal["email", "user", "host"]) -> str:
+    """Turn a provider identity or a Host name into a scoped opaque account key."""
+    identity = value.strip().lower() if kind == "email" else value
+    digest = sha256(f"{kind}:{identity}".encode()).hexdigest()[:32]
+    return f"host-{digest}" if kind == "host" else f"id-{digest}"
+
 
 _SUBSCRIPTION_WINDOWS = {
     "codex": ({"default"}, {"primary", "secondary"}),
@@ -267,6 +278,23 @@ class SubscriptionBalance(SubscriptionAccount):
     observed_at: AwareDatetime | None = None
     expires_at: AwareDatetime | None = None
     windows: Annotated[tuple[SubscriptionWindow, ...], Field(max_length=4)] = ()
+
+    def is_fresh_at(self, now: datetime) -> bool:
+        return (
+            bool(self.windows)
+            and self.observed_at is not None
+            and self.observed_at <= now
+            and self.expires_at is not None
+            and now < self.expires_at
+            and all(window.resets_at is None or now < window.resets_at for window in self.windows)
+        )
+
+    def is_recent_at(self, now: datetime) -> bool:
+        return (
+            self.observed_at is not None
+            and now - self.observed_at < SUBSCRIPTION_PROBE_REFRESH_AGE
+            and self.is_fresh_at(now)
+        )
 
     @model_validator(mode="after")
     def validate_observation(self) -> Self:

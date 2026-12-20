@@ -148,10 +148,11 @@ async def prepare_host(
     )
     balances = LocalSubscriptionBalances(
         config.node,
-        config.subscription_balances,
+        config.subscription_account_aliases,
         process.clock.now,
         balance_db.local_host_balances,
         balance_db.persist_balance,
+        balance_db.discard_prior_accounts,
         antigravity=None if config.antigravity is None else (config.antigravity, process.user_home),
         codex=None if config.codex is None else (config.codex, process.user_home),
         claude=config.claude,

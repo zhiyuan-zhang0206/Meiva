@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime
 
 from base.api_contracts.harness.arp.events import (
     ArpEvent,
@@ -36,10 +35,8 @@ from meiva_meta_harness.harness.antigravity.transcript.snapshot import (
     TranscriptSnapshot,
     projected_block_key,
 )
-from meiva_meta_harness.harness.antigravity.transport import prompt_quota_error
 from meiva_meta_harness.harness.base_session import ActiveTurn
 from meiva_meta_harness.harness.delivery import DeliveryLedger, InputPhase
-from meiva_meta_harness.harness.quota_error import HarnessQuotaExhaustedError
 
 _STOP_REASONS = frozenset({"end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled"})
 
@@ -273,20 +270,15 @@ class PromptTurn:
             else:
                 projection.pending.append(frame)
 
-    def quota_fault(
-        self, request: int, error: object, transcript: TranscriptSnapshot, now: datetime
-    ) -> HarnessQuotaExhaustedError | None:
-        if request != self.latest:
-            return None
-        if fault := prompt_quota_error(error, now):
-            return fault
+    def transcript_error(self, transcript: TranscriptSnapshot) -> str | None:
         rows = transcript.rows[self.transcript_offset :]
         if not rows or rows[-1].get("type") != "ERROR_MESSAGE":
             return None
         for row in reversed(rows[:-1]):
             if row.get("type") in {"USER_INPUT", "SYSTEM_MESSAGE"}:
                 if row_input_key(row, self.keys) == self.keys[-1]:
-                    return prompt_quota_error({"message": rows[-1].get("error")}, now)
+                    error = rows[-1].get("error")
+                    return error if isinstance(error, str) and error.strip() else None
                 break
         return None
 

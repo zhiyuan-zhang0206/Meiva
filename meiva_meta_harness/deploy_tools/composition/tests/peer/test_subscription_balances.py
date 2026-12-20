@@ -6,23 +6,26 @@ import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from shlex import quote
+from textwrap import dedent
+from uuid import UUID
 
 import httpx
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.host.status import (
     LiveSubscriptionBalances,
-    SubscriptionAccount,
     SubscriptionBalance,
+    SubscriptionProvider,
     SubscriptionWindow,
+    subscription_account_key,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
-    HostConfig,
     read_config,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.subscription_balances import (
     LocalSubscriptionBalances,
+    parse_antigravity_usage_json,
+    parse_codex_rate_limits_json,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity import (
     prepare_host_balances,
@@ -50,7 +53,7 @@ from meiva_meta_harness.host.net.read_snapshot import PeerRead
 def _local_balances(
     home: Path,
     node: str,
-    accounts: tuple[SubscriptionAccount, ...],
+    aliases: Mapping[SubscriptionProvider, str],
     clock: Callable[[], datetime],
     *,
     antigravity: tuple[Path, Path] | None = None,
@@ -61,10 +64,11 @@ def _local_balances(
     database = prepare_host_balances(home, node, darwin=False)
     return LocalSubscriptionBalances(
         node,
-        accounts,
+        aliases,
         clock,
         database.local_host_balances,
         database.persist_balance,
+        database.discard_prior_accounts,
         antigravity=antigravity,
         codex=codex,
         claude=claude,
@@ -76,22 +80,19 @@ async def test_claude_balance_retains_original_observation_age_and_drops_spend(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
-    account = SubscriptionAccount(provider="claude", account="fixture")
-    unexpected = SubscriptionAccount(provider="claude", account="different")
     now = datetime(2026, 12, 14, 3, tzinfo=UTC)
     first = now
-    store = _local_balances(home, "mini", (account,), lambda: now)
+    store = _local_balances(home, "mini", {"claude": "fixture"}, lambda: now)
     [empty] = store.read()
     assert not empty.windows and empty.observed_at is None
-    await store.observe_claude(unexpected, RateLimitObserved("allowed", 0.5, None, "seven_day"))
-    await store.observe_claude(account, RateLimitObserved("allowed", 0.5, None, "overage"))
-    await store.observe_claude(account, RateLimitObserved("allowed", 1.3, None, "five_hour"))
+    await store.observe_claude(RateLimitObserved("allowed", 0.5, None, "overage"))
+    await store.observe_claude(RateLimitObserved("allowed", 1.3, None, "five_hour"))
     assert prepare_host_balances(home, "mini", darwin=False).local_host_balances() == ()
 
     reset = int((now + timedelta(hours=2)).timestamp())
-    await store.observe_claude(account, RateLimitObserved("allowed_warning", 1, reset, "five_hour"))
+    await store.observe_claude(RateLimitObserved("allowed_warning", 1, reset, "five_hour"))
     now += timedelta(minutes=5)
-    await store.observe_claude(account, RateLimitObserved("allowed", 0.25, None, "seven_day"))
+    await store.observe_claude(RateLimitObserved("allowed", 0.25, None, "seven_day"))
     [reading] = store.read()
     assert reading.observed_at == first and reading.expires_at == first + timedelta(minutes=30)
     assert [(window.name, window.remaining_percent) for window in reading.windows] == [
@@ -101,7 +102,7 @@ async def test_claude_balance_retains_original_observation_age_and_drops_spend(
     assert reading.windows[0].resets_at == first + timedelta(hours=2)
     assert reading.windows[1].resets_at is None
     now += timedelta(minutes=26)
-    await store.observe_claude(account, RateLimitObserved("allowed", 0.5, None, "seven_day"))
+    await store.observe_claude(RateLimitObserved("allowed", 0.5, None, "seven_day"))
     [fresh] = store.read()
     assert fresh.observed_at == now
     assert [(window.name, window.remaining_percent) for window in fresh.windows] == [("weekly", 50)]
@@ -130,7 +131,7 @@ async def test_antigravity_cli_probe_refreshes_and_replaces_expired_peer_placeho
     store = _local_balances(
         home,
         "main-mini",
-        (),
+        {},
         lambda: now,
         antigravity=(fake_agy, agy_home),
     )
@@ -148,7 +149,8 @@ async def test_antigravity_cli_probe_refreshes_and_replaces_expired_peer_placeho
         stop.set()
     assert len(rows) == 1
     live = rows[0]
-    assert live.provider == "antigravity" and live.account == "antigravity"
+    assert live.provider == "antigravity"
+    assert live.account == subscription_account_key("main-mini", kind="host")
     assert [
         (w.group, w.name, round(w.remaining_percent, 1), w.resets_at is not None)
         for w in live.windows
@@ -170,9 +172,7 @@ async def test_antigravity_cli_probe_refreshes_and_replaces_expired_peer_placeho
         "main-mini", frozenset({"mini", "air", "laptop-air"}), lambda: now, None, lambda: (live,)
     )
     merged = status._merge_balances((live,), _peers(now, stale_laptop_air))
-    assert [(entry.node, entry.account, len(entry.windows)) for entry in merged.entries] == [
-        ("main-mini", "antigravity-388", 4)
-    ]
+    assert merged.entries == (stale_laptop_air, live)
     assert merged.unavailable_hosts == ()
 
 
@@ -208,7 +208,7 @@ async def test_local_read_is_non_blocking_while_antigravity_probe_runs(
     store = _local_balances(
         home,
         "main-mini",
-        (),
+        {},
         lambda: now,
         antigravity=(fake_agy, agy_home),
     )
@@ -236,7 +236,7 @@ async def test_local_read_is_non_blocking_while_antigravity_probe_runs(
     assert not (home / "subscription-balances").exists()
 
 
-def test_antigravity_launcher_parser_accepts_the_balance_probe_argv(tmp_path: Path) -> None:
+async def test_antigravity_launcher_parser_accepts_the_balance_probe_argv(tmp_path: Path) -> None:
     home = tmp_path.resolve() / "home"
     home.mkdir(mode=0o700)
     agy_home = tmp_path.resolve() / "agy-home"
@@ -249,11 +249,11 @@ def test_antigravity_launcher_parser_accepts_the_balance_probe_argv(tmp_path: Pa
     store = _local_balances(
         home,
         "main-mini",
-        (),
+        {},
         lambda: now,
         antigravity=(executable, agy_home),
     )
-    assert store.refresh_antigravity_once() is True
+    assert await store.refresh_antigravity_once() is True
     [reading] = store.read()
     assert [(window.group, window.name) for window in reading.windows] == [
         ("gemini", "session"),
@@ -312,11 +312,18 @@ def test_merge_picks_freshest_and_preserves_unavailable_hosts() -> None:
             ),
         ),
     )
+    ended_codex = fresher_codex.model_copy(
+        update={
+            "node": "laptop-air",
+            "observed_at": now,
+            "windows": (fresher_codex.windows[0].model_copy(update={"resets_at": now}),),
+        }
+    )
     status = HostStatusService(
         "main-mini", frozenset({"mini", "air", "laptop-air"}), lambda: now, None, lambda: (older_codex,)
     )
     merged = status._merge_balances(
-        (older_codex,), _peers(now, fresher_codex, unavailable=("office-mini",))
+        (older_codex,), _peers(now, fresher_codex, ended_codex, unavailable=("office-mini",))
     )
     assert merged.entries == (fresher_codex,)
     assert merged.unavailable_hosts == ("office-mini",)
@@ -391,18 +398,12 @@ async def test_read_balances_has_one_deadline_and_drops_unreachable_peer_data() 
         assert second.unavailable_hosts == ("air", "laptop-air")
 
 
-def test_expired_synthetic_antigravity_persists_and_beats_older_peer_reading(
-    tmp_path: Path,
-) -> None:
-    home = tmp_path.resolve() / "home"
-    home.mkdir(mode=0o700)
-    agy_home = tmp_path.resolve() / "agy-home"
-    agy_home.mkdir(mode=0o755)
+def test_expired_host_only_balance_keeps_its_own_account() -> None:
     now = datetime(2026, 12, 15, 18, 0, tzinfo=UTC)
     synthetic = SubscriptionBalance(
         node="main-mini",
         provider="antigravity",
-        account="antigravity",
+        account="host-0051be041881b11796da2d01dbd15a91",
         observed_at=now - timedelta(hours=2),
         expires_at=now - timedelta(hours=1, minutes=30),
         windows=(
@@ -411,19 +412,6 @@ def test_expired_synthetic_antigravity_persists_and_beats_older_peer_reading(
             ),
         ),
     )
-    store = _local_balances(
-        home,
-        "main-mini",
-        (),
-        lambda: now,
-        antigravity=(agy_home / "agy", agy_home),
-    )
-    assert store.persist(synthetic)
-    rows = store.read()
-    assert len(rows) == 1
-    assert rows[0].observed_at == synthetic.observed_at
-    assert rows[0].windows[0].remaining_percent == 70.0
-
     much_older_air = SubscriptionBalance(
         node="laptop-air",
         provider="antigravity",
@@ -441,54 +429,186 @@ def test_expired_synthetic_antigravity_persists_and_beats_older_peer_reading(
         frozenset({"mini", "air", "laptop-air"}),
         lambda: now,
         None,
-        store.read,
     )
-    merged = status._merge_balances(store.read(), _peers(now, much_older_air))
-    assert [(e.node, e.account, e.windows[0].remaining_percent) for e in merged.entries] == [
-        ("main-mini", "antigravity-388", 70.0)
-    ]
+    merged = status._merge_balances((synthetic,), _peers(now, much_older_air))
+    assert merged.entries == (much_older_air, synthetic)
 
 
-def test_codex_background_probe_persists_to_host_db(tmp_path: Path) -> None:
-    home = tmp_path.resolve() / "home"
-    home.mkdir(mode=0o700)
-    user_home = tmp_path.resolve() / "user-home"
-    user_home.mkdir(mode=0o755)
-    fake_script = tmp_path.resolve() / "fake_codex.py"
-    _ = fake_script.write_text(
-        "import json, os, sys\n"
-        "assert 'CODEX_HOME' not in os.environ\n"
-        "for expected in ('initialize', 'account/rateLimits/read'):\n"
-        "    call = json.loads(sys.stdin.readline())\n"
-        "    assert call['method'] == expected\n"
-        "    res = {'rateLimitsByLimitId': {'codex': {'primary': {'usedPercent': 22, 'windowDurationMins': 300}}}} if expected == 'account/rateLimits/read' else {}\n"
-        "    print(json.dumps({'id': call['id'], 'result': res}), flush=True)\n",
+def _fake_codex(root: Path) -> tuple[Path, Path, Path]:
+    replies = root / "codex-replies.json"
+    calls = root / "codex-calls.txt"
+    executable = root / "codex"
+    _ = executable.write_text(
+        f"#!{sys.executable}\n"
+        + dedent(
+            """
+            import json, os, sys
+            from pathlib import Path
+
+            assert "CODEX_HOME" not in os.environ
+            assert sys.argv[1:] == ["app-server"]
+            home = Path(os.environ["HOME"])
+            replies = home / "codex-replies.json"
+            calls = home / "codex-calls.txt"
+            for line in sys.stdin:
+                call = json.loads(line)
+                method = call["method"]
+                with calls.open("a") as log:
+                    print(method, file=log)
+                if method == "initialized":
+                    continue
+                if method == "account/read":
+                    assert call["params"] == {"refreshToken": False}
+                if method == "account/rateLimits/read":
+                    assert call.get("params") is None
+                result = json.loads(replies.read_text()).get(method, {"result": {}})
+                print(json.dumps({"id": call["id"], **result}), flush=True)
+            """
+        ),
         encoding="utf-8",
     )
-    fake_codex = tmp_path.resolve() / "codex"
-    _ = fake_codex.write_text(
-        f'#!/bin/sh\nexec {quote(sys.executable)} {quote(str(fake_script))} "$@"\n',
+    executable.chmod(stat.S_IRWXU)
+    return executable, replies, calls
+
+
+def _codex_replies(
+    path: Path,
+    *,
+    user_id: str | None = None,
+    email: str | None = None,
+    signed_out: bool = False,
+    rpc_error: bool = False,
+) -> None:
+    account = None if signed_out else {"type": "chatgpt", "email": email}
+    rates = (
+        {"error": {"code": -32603, "message": "upstream failure"}}
+        if rpc_error
+        else {
+            "result": {
+                "rateLimits": {
+                    "primary": {"usedPercent": 22, "windowDurationMins": 300, "resetsAt": 1e100}
+                }
+            }
+        }
+    )
+    _ = path.write_text(
+        json.dumps(
+            {
+                "account/read": {
+                    "result": {
+                        "requiresOpenaiAuth": True,
+                        "account": account,
+                        "userId": user_id,
+                        "workspaceRouting": {"chatgptAccountId": "shared-workspace"},
+                    }
+                },
+                "account/rateLimits/read": rates,
+            }
+        ),
         encoding="utf-8",
     )
-    fake_codex.chmod(stat.S_IRWXU)
+
+
+async def test_codex_account_switch_clears_old_sample_before_deferring_probe(
+    tmp_path: Path,
+) -> None:
+    executable, replies, calls = _fake_codex(tmp_path)
+    home = tmp_path / "home"
+    home.mkdir()
     now = datetime(2026, 12, 15, 18, 0, tzinfo=UTC)
-    account = SubscriptionAccount(provider="codex", account="codex-52")
-    store = _local_balances(
-        home,
-        "laptop-air",
-        (account,),
-        lambda: now,
-        codex=(fake_codex, user_home),
+    aliases: dict[SubscriptionProvider, str] = {"codex": "explicit-alias"}
+    launch = executable, tmp_path
+    store = _local_balances(home, "mini", aliases, lambda: now, codex=launch)
+    assert store.read() == ()
+
+    _codex_replies(replies, user_id="user-one", email="first@example.com")
+    assert await store.refresh_codex_once()
+    [sample] = store.read()
+    assert sample.account == subscription_account_key("user-one", kind="user")
+    assert (sample.windows[0].remaining_percent, sample.windows[0].resets_at) == (78.0, None)
+    assert calls.read_text().splitlines() == [
+        "initialize",
+        "initialized",
+        "account/read",
+        "account/rateLimits/read",
+    ]
+    restarted = _local_balances(home, "mini", aliases, lambda: now, codex=launch)
+    assert restarted.read() == (sample,)
+
+    async def peer_has_sample(provider: SubscriptionProvider, account: str) -> bool:
+        assert provider == "codex"
+        assert account == subscription_account_key("user-two", kind="user")
+        assert restarted.read() == ()
+        return True
+
+    _codex_replies(replies, user_id="user-two", email="first@example.com")
+    assert not await restarted.refresh_codex_once(peer_has_sample)
+    assert "account/rateLimits/read" not in calls.read_text().splitlines()[4:]
+    assert prepare_host_balances(home, "mini", darwin=False).local_host_balances() == ()
+    assert await restarted.refresh_codex_once()
+    _codex_replies(replies, signed_out=True)
+    assert not await restarted.refresh_codex_once()
+    assert restarted.read() == ()
+
+
+async def test_codex_rpc_error_retains_sample_and_cools_down_the_probe(tmp_path: Path) -> None:
+    executable, replies, calls = _fake_codex(tmp_path)
+    home = tmp_path / "home"
+    home.mkdir()
+    now = datetime(2026, 12, 15, 18, 0, tzinfo=UTC)
+    store = _local_balances(home, "mini", {}, lambda: now, codex=(executable, tmp_path))
+    _codex_replies(replies, email=" First@Example.com ")
+    assert await store.refresh_codex_once()
+    [sample] = store.read()
+    assert sample.account == subscription_account_key("first@example.com", kind="email")
+
+    now += timedelta(minutes=5)
+    _codex_replies(replies, email="first@example.com", rpc_error=True)
+    assert not await store.refresh_codex_once()
+    assert store.read() == (sample,)
+    first_failure = calls.read_text()
+    now += timedelta(minutes=1)
+    assert not await store.refresh_codex_once()
+    assert calls.read_text() == first_failure
+    now += timedelta(minutes=4)
+    _codex_replies(replies, email="first@example.com")
+    assert await store.refresh_codex_once()
+    assert store.read()[0].observed_at == now
+
+
+def test_provider_windows_keep_passed_reset_times() -> None:
+    reset = datetime(2026, 12, 15, 18, 0, tzinfo=UTC)
+    [codex] = parse_codex_rate_limits_json(
+        {"rateLimits": {"primary": {"usedPercent": 22, "resetsAt": reset.timestamp()}}}
     )
-    assert store.refresh_codex_once() is True
-    [reading] = store.read()
-    assert reading.account == "codex-52"
-    assert reading.windows[0].remaining_percent == 78.0
-    restarted = _local_balances(home, "laptop-air", (account,), lambda: now)
-    assert restarted.read() == (reading,)
+    [agy] = parse_antigravity_usage_json(
+        json.dumps(
+            {
+                "status": "SUCCESS",
+                "command": {
+                    "name": "usage",
+                    "data": {
+                        "groups": [
+                            {
+                                "name": "Gemini Models",
+                                "buckets": [
+                                    {
+                                        "window": "5h",
+                                        "remaining_fraction": 0.8,
+                                        "reset_time": reset.isoformat(),
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                },
+            }
+        )
+    )
+    assert codex.resets_at == agy.resets_at == reset
 
 
-def test_antigravity_probe_logs_warnings_and_passes_launchd_env(
+async def test_antigravity_probe_logs_warnings_and_passes_launchd_env(
     tmp_path: Path,
 ) -> None:
     from base.log import logger
@@ -518,7 +638,7 @@ def test_antigravity_probe_logs_warnings_and_passes_launchd_env(
     store = _local_balances(
         home,
         "main-mini",
-        (),
+        {},
         lambda: now,
         antigravity=(fake_agy, agy_home),
         environ={"PATH": "/usr/bin:/bin", "TMPDIR": custom_tmp, "LANG": "en_US.UTF-8"},
@@ -526,10 +646,10 @@ def test_antigravity_probe_logs_warnings_and_passes_launchd_env(
     messages: list[str] = []
     sink_id = logger.add(lambda msg: messages.append(str(msg)), level="WARNING")
     try:
-        assert store.refresh_antigravity_once() is False
+        assert await store.refresh_antigravity_once() is False
     finally:
         logger.remove(sink_id)
-    assert any("status 1: auth expired" in entry for entry in messages)
+    assert any("Antigravity balance probe exited with status 1" in entry for entry in messages)
     captured = env_dump.read_text(encoding="utf-8").split("|")
     assert captured[0] == str(agy_home)
     assert "/usr/bin:/bin" in captured[1]
@@ -540,7 +660,7 @@ def test_antigravity_probe_logs_warnings_and_passes_launchd_env(
     past_reset = SubscriptionBalance(
         node="main-mini",
         provider="antigravity",
-        account="antigravity",
+        account=subscription_account_key("main-mini", kind="host"),
         observed_at=now - timedelta(minutes=1),
         expires_at=now + timedelta(minutes=29),
         windows=(
@@ -563,104 +683,72 @@ def test_antigravity_probe_logs_warnings_and_passes_launchd_env(
     store_after_cooldown = _local_balances(
         home,
         "main-mini",
-        (),
+        {},
         lambda: now,
         antigravity=(fake_agy, agy_home),
     )
-    assert store_after_cooldown.refresh_antigravity_once() is True
+    assert await store_after_cooldown.refresh_antigravity_once() is True
     [refreshed] = store_after_cooldown.read()
     assert refreshed.windows[0].remaining_percent == 95.0
 
 
-async def test_synthetic_codex_and_claude_discovery_and_observer_without_managed_creds(
-    tmp_path: Path,
-) -> None:
-    home = tmp_path.resolve() / "home"
-    home.mkdir(mode=0o700)
-    user_home = tmp_path.resolve() / "user-home"
-    user_home.mkdir(mode=0o755)
-    fake_script = tmp_path.resolve() / "fake_codex.py"
-    _ = fake_script.write_text(
-        "import json, os, sys\n"
-        "assert 'CODEX_HOME' not in os.environ\n"
-        "for expected in ('initialize', 'account/rateLimits/read'):\n"
-        "    call = json.loads(sys.stdin.readline())\n"
-        "    res = {'rateLimitsByLimitId': {'codex': {'primary': {'usedPercent': 10, 'windowDurationMins': 300}}}} if expected == 'account/rateLimits/read' else {}\n"
-        "    print(json.dumps({'id': call['id'], 'result': res}), flush=True)\n",
-        encoding="utf-8",
-    )
-    fake_codex = tmp_path.resolve() / "codex"
-    _ = fake_codex.write_text(
-        f'#!/bin/sh\nexec {quote(sys.executable)} {quote(str(fake_script))} "$@"\n',
-        encoding="utf-8",
-    )
-    fake_codex.chmod(stat.S_IRWXU)
-    fake_claude = tmp_path.resolve() / "claude"
-    _ = fake_claude.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    fake_claude.chmod(stat.S_IRWXU)
-
+async def test_unknown_provider_identities_are_scoped_to_the_host(tmp_path: Path) -> None:
+    executable, replies, _calls = _fake_codex(tmp_path)
+    _codex_replies(replies)
     now = datetime(2026, 12, 16, 2, 0, tzinfo=UTC)
-    store = _local_balances(
-        home,
-        "main-mini",
-        (),
-        lambda: now,
-        codex=(fake_codex, user_home),
-        claude=fake_claude,
-    )
-    assert store.refresh_codex_once() is True
-    await store.observe_claude(
-        SubscriptionAccount(provider="claude", account="claude"),
-        RateLimitObserved("allowed", 0.3, None, "five_hour"),
-    )
-    rows = {(row.provider, row.account): row for row in store.read()}
-    assert set(rows) == {("codex", "codex"), ("claude", "claude")}
-    assert rows[("codex", "codex")].windows[0].remaining_percent == 90.0
-    assert rows[("claude", "claude")].windows[0].remaining_percent == 70.0
+    accounts: list[str] = []
+    for node in ("mini", "air"):
+        home = tmp_path / node
+        home.mkdir()
+        store = _local_balances(home, node, {}, lambda: now, codex=(executable, tmp_path))
+        assert await store.refresh_codex_once()
+        rows = store.read()
+        assert len(rows) == 1
+        accounts.append(rows[0].account)
+    assert accounts == [subscription_account_key(node, kind="host") for node in ("mini", "air")]
+    assert accounts[0] != accounts[1]
 
-    birth_dir = tmp_path / "birth"
-    birth_dir.mkdir()
-    request, _agent = birth_fixture(birth_dir)
-    node = read_config(request.config, home=request.home)
-    unpinned_node = HostConfig.model_validate(
-        {
-            **node.model_dump(mode="python"),
-            "claude": fake_claude,
-            "subscription_balances": (),
-            "claude_balance_source": None,
-        }
+
+async def test_any_local_claude_agent_can_supply_observations(tmp_path: Path) -> None:
+    request, agent = birth_fixture(tmp_path)
+    config = read_config(request.config, home=request.home)
+    now = datetime(2026, 12, 16, 2, 0, tzinfo=UTC)
+    store = _local_balances(request.home, config.node, {"claude": "fallback"}, lambda: now)
+    account = subscription_account_key("first@example.com", kind="email")
+    other = agent.model_copy(update={"agent": UUID("0190a000-0000-7000-8000-000000000099")})
+    for entry, window in ((agent, "five_hour"), (other, "seven_day")):
+        harness_cfg = harness_config(
+            config,
+            request.home,
+            entry,
+            {"HOME": str(tmp_path)},
+            parent_environ={"HOME": str(tmp_path)},
+            user_home=tmp_path,
+            meiva_home=tmp_path,
+            balances=store,
+        )
+        assert harness_cfg.harness is Harness.CLAUDE_CODE
+        assert harness_cfg.observe_claude_rate_limit is not None
+        await harness_cfg.observe_claude_rate_limit(
+            RateLimitObserved("allowed", 0.2, None, window, account_key=account)
+        )
+
+    [observed] = prepare_host_balances(
+        request.home, config.node, darwin=False
+    ).local_host_balances()
+    assert observed.account == account
+    assert {window.name for window in observed.windows} == {"session", "weekly"}
+    switched = subscription_account_key("second@example.com", kind="email")
+    await store.observe_claude(
+        RateLimitObserved("allowed", 0.5, None, "seven_day", account_key=switched)
     )
-    observer = _local_balances(
-        request.home, unpinned_node.node, (), lambda: now, claude=fake_claude
-    )
-    harness_cfg = harness_config(
-        unpinned_node,
-        request.home,
-        unpinned_node.agents[0],
-        {"HOME": str(user_home)},
-        parent_environ={"HOME": str(user_home)},
-        user_home=user_home,
-        meiva_home=user_home,
-        balances=observer,
-    )
-    assert harness_cfg.harness is Harness.CLAUDE_CODE
-    assert harness_cfg.observe_claude_rate_limit is not None
-    await harness_cfg.observe_claude_rate_limit(
-        RateLimitObserved("allowed", 0.2, None, "seven_day")
-    )
-    reader = _local_balances(
-        request.home,
-        unpinned_node.node,
-        (),
-        lambda: now,
-        claude=fake_claude,
-    )
-    [observed] = reader.read()
-    assert (observed.provider, observed.account, observed.windows[0].remaining_percent) == (
-        "claude",
-        "claude",
-        80.0,
-    )
+    [observed] = prepare_host_balances(
+        request.home, config.node, darwin=False
+    ).local_host_balances()
+    assert observed.account == switched
+    assert [(window.name, window.remaining_percent) for window in observed.windows] == [
+        ("weekly", 50.0)
+    ]
 
 
 async def test_read_balances_merges_three_models_across_any_host() -> None:

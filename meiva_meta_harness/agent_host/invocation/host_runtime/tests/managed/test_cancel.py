@@ -15,13 +15,12 @@ from base.api_contracts.harness.arp.events import (
     TurnStarted,
 )
 from base.clock.tests.fakes import system_clock
-from meiva_meta_harness.agent_host.invocation.host_local import QUOTA_RETRY_KIND, HarnessTurn
+from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_session import (
     RecordDrain,
     Terminal,
 )
-from meiva_meta_harness.agent_host.invocation.settlement.quota_retry import stage_quota_retry
 from meiva_meta_harness.agent_host.invocation.settlement.stop_note import stage_stop_note
 from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -161,20 +160,6 @@ async def test_interrupt_while_steer_write_is_outstanding(tmp_path: Path) -> Non
         session.release_write.set()
         wake.set()
         await asyncio.wait_for(worker, 5)
-
-
-def test_quota_retry_preserves_delivery_choice(tmp_path: Path) -> None:
-    writes = fixture_host(tmp_path)
-    queued = writes.accept(_request("queued input", InboxDelivery.QUEUE)).receipt.inbox_id
-    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        fact = read_inbound_fact(conn, AGENT, queued)
-        assert fact is not None
-        stage_quota_retry(conn, AGENT, (fact,))
-    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        retried = read_inbound_facts(conn, AGENT, after_id=queued, limit=10)
-    assert [(fact.kind, fact.delivery) for fact in retried] == [
-        (QUOTA_RETRY_KIND, InboxDelivery.QUEUE)
-    ]
 
 
 def test_repeatedly_interrupted_stop_note_is_bounded(tmp_path: Path) -> None:

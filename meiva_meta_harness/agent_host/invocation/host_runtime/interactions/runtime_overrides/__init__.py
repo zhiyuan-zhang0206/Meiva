@@ -5,7 +5,6 @@ from dataclasses import dataclass, replace
 from functools import partial
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
-from typing import Protocol
 from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
@@ -22,7 +21,6 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalWrites,
     PreviousTurn,
-    QuotaWarningNote,
     SenderLookup,
     TurnResultLike,
     client_owned_home,
@@ -37,7 +35,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     latest_projected_turn,
 )
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest, NotCurrentHostError
-from meiva_meta_harness.harness import HarnessQuotaExhaustedError
 from meiva_meta_harness.harness.protocol import HarnessSession
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
@@ -48,9 +45,8 @@ from ....external.host_projection_reads import (
     runtime_projection,
 )
 from ...capabilities.user.contracts import (
+    HarnessTransition,
     PendingHarnessRestart,
-    QuotaFallbackEntry,
-    QuotaTransition,
     StoredRuntimePin,
     UserConfigure,
 )
@@ -245,18 +241,6 @@ class RuntimeStore:
         self.saved[agent] = _Saved(pin, switched, restart)
 
 
-class RuntimeQuota(Protocol):
-    async def record_fault(self, harness: Harness, error: HarnessQuotaExhaustedError) -> None: ...
-
-    async def admit(self, agent: UUID, harness: Harness) -> bool: ...
-    async def warn(
-        self, agent: UUID, harness: Harness, inbox_id: int
-    ) -> tuple[QuotaWarningNote, ...]: ...
-
-    async def can_steer(self, agent: UUID, harness: Harness) -> bool: ...
-    async def can_retry(self, agent: UUID, harness: Harness) -> bool: ...
-
-
 class RuntimeHarnesses:
     def __init__(
         self,
@@ -279,7 +263,7 @@ class RuntimeHarnesses:
         self.notify_handoff: Callable[[UUID], None] | None = None
         self.sender_lookup: SenderLookup | None = None
         self.standing_context: Callable[[UUID], HostedContext] | None = None
-        self.quota: RuntimeQuota | None = None
+        self.admit_restart: Callable[[UUID], Awaitable[bool]] | None = None
         self.revisions: dict[UUID, HostHarnessAdapter] = {}
         self.sessions: dict[HarnessSession, HostHarnessAdapter] = {}
         self.retire_session: Callable[[UUID], Awaitable[None]] | None = None
@@ -334,7 +318,7 @@ class RuntimeHarnesses:
     def active_handoff(self, agent: UUID) -> tuple[int | None, bool]:
         # An applied pin cannot change while a claim is running or awaiting reconciliation.
         pin = self.store.pin(agent)
-        handoff = None if pin is None else pin.quota_transition
+        handoff = None if pin is None else pin.transition
         return (None, False) if handoff is None else (handoff.inbox_id, handoff.wake is True)
 
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
@@ -345,9 +329,7 @@ class RuntimeHarnesses:
         if (
             first is not None
             and saved is not None
-            and (
-                saved.switched or (saved.pin is not None and saved.pin.quota_transition is not None)
-            )
+            and (saved.switched or (saved.pin is not None and saved.pin.transition is not None))
             and previous is not None
             and previous.result.harness != profile.harness.value
             and (
@@ -371,7 +353,7 @@ class RuntimeHarnesses:
         return session
 
     async def _prepare_handoff(
-        self, agent: UUID, transition: QuotaTransition, letter: str | None
+        self, agent: UUID, transition: HarnessTransition, letter: str | None
     ) -> InboundRequest:
         return await prepare_handoff(self.projection, agent, transition, letter)
 
@@ -403,12 +385,10 @@ class RuntimeHarnesses:
         letter: str | None,
     ) -> None:
         pending = self.store.pending(agent)
-        transition = None if pin is None else pin.quota_transition
+        transition = None if pin is None else pin.transition
         request = None
         if switched and transition is not None and transition.inbox_id is None:
-            request = await self._prepare_handoff(
-                agent, transition, transition.letter if letter is None else letter
-            )
+            request = await self._prepare_handoff(agent, transition, letter)
         await self._retire_for_switch(agent)
         if self.store.pending(agent) != pending:
             raise RuntimeConflictError("A harness restart was queued during writer isolation")
@@ -484,22 +464,20 @@ class RuntimeHarnesses:
             workers[agent] = replace(worker, model=profile.model)
         return model
 
-    async def quota_switch(
+    async def apply_restart(
         self,
         agent: UUID,
-        target: QuotaFallbackEntry,
-        transition: QuotaTransition,
+        restart: PendingHarnessRestart,
         *,
         roster: dict[UUID, Harness],
         workers: dict[UUID, WorkerIdentity],
     ) -> bool:
-        previous = self.store.pin(agent)
+        target = restart.target
         pin = StoredRuntimePin(
             harness=target.harness,
             model=target.model,
             reasoning_effort=target.reasoning_effort,
-            quota_fallback=None if previous is None else previous.quota_fallback,
-            quota_transition=transition,
+            transition=restart.transition,
         )
         try:
             if is_built_in(target.harness):
@@ -510,7 +488,9 @@ class RuntimeHarnesses:
             return False
         except (OSError, SQLiteError, ValueError) as error:
             logger.opt(exception=False).debug(
-                "Agent {} quota fallback cannot switch: {}", agent, type(error).__name__
+                "Agent {} could not apply the requested harness restart: {}",
+                agent,
+                type(error).__name__,
             )
             return False
         _ = self._publish(agent, profile, roster, workers)

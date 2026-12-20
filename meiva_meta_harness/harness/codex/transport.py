@@ -251,7 +251,7 @@ class StdioAppServer:
             self._spawn(self._drain_stderr(self._process.stderr, self._agent_id))
 
     async def request(
-        self, method: str, params: RequestParams, *, timeout: float | None = None
+        self, method: str, params: RequestParams | None, *, timeout: float | None = None
     ) -> JsonObject:
         if self._closed:
             raise TransportClosedError(f"transport closed before {method}")

@@ -80,6 +80,7 @@ def upsert_subscription_balance(
     *,
     local_host: str,
 ) -> bool:
+    """Store the Host's current account reading and discard prior account readings."""
     if balance.node != local_host:
         raise ValueError("Subscription balance belongs to another Host")
     if balance.observed_at is None or not balance.windows:
@@ -127,12 +128,35 @@ def upsert_subscription_balance(
                 windows_json,
             ),
         )
+        discard_prior_subscription_accounts(
+            conn, provider=balance.provider, local_host=local_host, account=balance.account
+        )
         return True
 
     if conn.in_transaction:
         return _write()
     with conn:
         return _write()
+
+
+def discard_prior_subscription_accounts(
+    conn: sqlite3.Connection,
+    *,
+    provider: SubscriptionProvider,
+    local_host: str,
+    account: str | None,
+) -> None:
+    """Discard other accounts, or all of this provider's accounts after sign-out."""
+    statement = """
+        DELETE FROM subscription_balances
+        WHERE provider = ? AND source_host = ? AND (? IS NULL OR account <> ?)
+    """
+    args = (provider, local_host, account, account)
+    if conn.in_transaction:
+        _ = conn.execute(statement, args)
+    else:
+        with conn:
+            _ = conn.execute(statement, args)
 
 
 def _is_provider(value: str) -> TypeGuard[SubscriptionProvider]:

@@ -35,7 +35,6 @@ from base.api_contracts.harness.arp.session import StreamEndReason as StreamEndR
 from base.api_contracts.harness.arp.session import UnsolicitedOutput as UnsolicitedOutput
 from base.api_contracts.harness.arp.session import UnsolicitedSink as UnsolicitedSink
 from base.api_contracts.harness.arp.session import eof_reason as eof_reason
-from base.api_contracts.harness.arp.terminal import QuotaFault as QuotaFault
 from base.api_contracts.harness.arp.terminal import TurnCompleted as TurnCompleted
 from base.api_contracts.harness.arp.terminal import TurnFaulted as TurnFaulted
 from base.api_contracts.harness.arp.terminal import Usage as Usage

@@ -5,12 +5,10 @@ import re
 from collections.abc import Callable, Mapping, Set
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from functools import partial
 from pathlib import Path
 from typing import Literal
 
 from base.api_contracts.agent_contract import Harness, ProbedHarnessModel
-from base.api_contracts.host.status import SubscriptionAccount
 from base.host.env.agent_slices import AgentSlices, agent_default_reader
 from base.host.env.processes import ProcessHomes, probe_environment
 from base.paths import workspaces_path
@@ -97,7 +95,7 @@ def harness_config(
         reasoning_effort=entry.reasoning_effort,
         harness_skip_permissions=config.harness_skip_permissions,
         external_handoff=resolved_external_handoff(config, home, entry, user_home=user_home),
-        observe_claude_rate_limit=_claude_observer(config, entry, balances),
+        observe_claude_rate_limit=_claude_observer(entry, balances),
         meiva_home=meiva_home,
         input_settings=None if input_settings is None else input_settings.for_agent(entry),
         label=entry.birth_label(),
@@ -124,25 +122,12 @@ def resolved_external_handoff(
 
 
 def _claude_observer(
-    config: HostConfig,
     entry: AgentConfig,
     balances: LocalSubscriptionBalances | None,
 ) -> ClaudeRateLimitObserver | None:
     if balances is None or entry.harness is not Harness.CLAUDE_CODE:
         return None
-    claude_accounts = [a for a in config.subscription_balances if a.provider == "claude"]
-    source = config.claude_balance_source
-    account: SubscriptionAccount | None = None
-    if source is not None:
-        if source.agent == entry.agent:
-            account = SubscriptionAccount(provider="claude", account=source.account)
-    elif len(claude_accounts) == 1:
-        account = claude_accounts[0]
-    elif not claude_accounts:
-        account = SubscriptionAccount(provider="claude", account="claude")
-    if account is None:
-        return None
-    return partial(balances.observe_claude, account)
+    return balances.observe_claude
 
 
 def linked_file_policy(
@@ -298,10 +283,10 @@ def _model_family_profiles(
     return matched if (matched or family is not None) else profiles
 
 
-_FALLBACK_CATALOGUE_TTL = timedelta(minutes=1)
+_RESTART_CATALOGUE_TTL = timedelta(minutes=1)
 
 
-class FallbackCatalogue:
+class HarnessRestartCatalogue:
     def __init__(
         self,
         config: HostConfig,
@@ -350,7 +335,7 @@ class FallbackCatalogue:
         async with self._lock:
             now = self.clock()
             cached = self._cache.get(harness)
-            if cached is None or now - cached[0] >= _FALLBACK_CATALOGUE_TTL:
+            if cached is None or now - cached[0] >= _RESTART_CATALOGUE_TTL:
                 models = await asyncio.to_thread(self._read, harness)
                 self._cache[harness] = (now, models)
             else:

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveHostUsage, LiveSubscriptionBalances } from "@/lib/contracts/types";
 import { transport } from "@/lib/transport/tests/fake-api";
@@ -182,6 +182,40 @@ describe("current Host Usage popover", () => {
     expect(screen.getByText(/7d · 100% remaining[\s\S]*5h · 100% remaining/)).toBeTruthy();
     expect(screen.queryByText(/Reset time unavailable/)).toBeNull();
     expect(screen.queryByText(/Stale reading/)).toBeNull();
+  });
+
+  it("distinguishes generated accounts by source Host and labels configured aliases", async () => {
+    const now = new Date(SCENARIO_NOW);
+    const expiresAt = new Date(now.getTime() + 30 * 60_000).toISOString();
+    const accounts = [
+      { node: "mini", account: "id-0123456789abcdef0123456789abcdef", remaining: 68 },
+      { node: "air", account: "host-0123456789abcdef0123456789abcdef", remaining: 56 },
+      { node: "studio", account: "work-plan", remaining: 77 },
+    ];
+    const balances = vi.fn<() => Promise<LiveSubscriptionBalances>>().mockResolvedValue({
+      observed_at: now.toISOString(), unavailable_hosts: [],
+      entries: accounts.map(({ node, account, remaining }) => ({
+        node, account, provider: "codex", observed_at: now.toISOString(), expires_at: expiresAt,
+        windows: [{ group: "default", name: "primary", duration_minutes: 300,
+          remaining_percent: remaining, resets_at: expiresAt }],
+      })),
+    });
+    wrap(
+      <ApiProvider api={{ ...transport, nodeStatus: { ...transport.nodeStatus, balances } }}>
+        <WallClockProvider wallNow={() => now.getTime()}>
+          <AgentSidebar {...handlers} />
+        </WallClockProvider>
+      </ApiProvider>,
+    );
+    openStatus();
+    const panel = within(await screen.findByRole("region", { name: "Balances" }));
+    expect(await panel.findAllByText("Codex")).toHaveLength(2);
+    expect(panel.getByText("Codex · work-plan")).toBeTruthy();
+    for (const { node, remaining } of accounts) {
+      expect(panel.getByText(node)).toBeTruthy();
+      expect(panel.getByText(`5h · ${remaining}% remaining`)).toBeTruthy();
+    }
+    expect(panel.queryByText(/(?:id-|host-)0123456789abcdef/)).toBeNull();
   });
 
   it("hides unavailable-node notice when all displayed subscriptions have fresh readings", async () => {

@@ -36,13 +36,11 @@ from base.api_contracts.harness.arp.events import (
 from meiva_meta_harness.harness.delivery import HarnessInput, ImageBlock, InputBlock, TextBlock
 from meiva_meta_harness.harness.engine import HarnessTurn, completed_turn
 from meiva_meta_harness.harness.faults import (
-    fault_is_quota_exhaustion,
     fault_is_request_blocked,
     format_fatal_reason,
     sanitize_error_text,
 )
 from meiva_meta_harness.harness.protocol import HarnessSession
-from meiva_meta_harness.harness.quota_error import HarnessQuotaExhaustedError
 from meiva_meta_harness.harness.registry import FileSessionRegistry, SessionRecord, SessionRegistry
 from meiva_meta_harness.harness.session import BackgroundItem, BackgroundKind, BackgroundWork
 from meiva_meta_harness.harness.session.failure import (
@@ -71,7 +69,6 @@ __all__ = [
     "HarnessCompactError",
     "HarnessInput",
     "HarnessNotDeliveredError",
-    "HarnessQuotaExhaustedError",
     "HarnessSession",
     "HarnessSetupError",
     "HarnessTurn",
@@ -108,7 +105,6 @@ __all__ = [
     "UnsolicitedSink",
     "Usage",
     "completed_turn",
-    "fault_is_quota_exhaustion",
     "fault_is_request_blocked",
     "fault_of_event",
     "format_fatal_reason",

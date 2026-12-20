@@ -115,21 +115,24 @@ def test_external_provider_permissions_follow_the_node_setting(
     assert options.harness_skip_permissions is node_opt_in
 
 
-def test_claude_balance_source_requires_the_configured_local_agent(tmp_path: Path) -> None:
-    request, agent = birth_fixture(tmp_path)
+def test_subscription_account_aliases_are_a_closed_provider_map(tmp_path: Path) -> None:
+    request, _ = birth_fixture(tmp_path)
     node = read_config(request.config, home=request.home)
-    config = {
-        **node.model_dump(mode="python"),
-        "subscription_balances": ({"provider": "claude", "account": "fixture"},),
-        "claude_balance_source": {"agent": agent.agent, "account": "fixture"},
-    }
-    assert HostConfig.model_validate(config).claude_balance_source is not None
-    with pytest.raises(ValueError, match="active local Claude Code Agent"):
-        _ = HostConfig.model_validate(
-            {**config, "claude_balance_source": {"agent": _BIRTH_AGENT, "account": "fixture"}}
+    bootstrap = node.model_dump(mode="python")
+    valid = HostConfig.model_validate(
+        {**bootstrap, "subscription_account_aliases": {"claude": "fixture"}}
+    )
+    assert valid.subscription_account_aliases == {"claude": "fixture"}
+    with pytest.raises(ValidationError, match="Subscription account aliases cannot start"):
+        HostConfig.model_validate(
+            {**bootstrap, "subscription_account_aliases": {"claude": "host-conflict"}}
         )
-    with pytest.raises(ValueError, match="configured subscription account"):
-        _ = HostConfig.model_validate({**config, "subscription_balances": ()})
+    with pytest.raises(ValidationError, match="literal_error"):
+        HostConfig.model_validate(
+            {**bootstrap, "subscription_account_aliases": {"unknown": "fixture"}}
+        )
+    with pytest.raises(ValidationError, match="extra_forbidden"):
+        HostConfig.model_validate({**bootstrap, "claude_balance_source": {"account": "fixture"}})
 
 
 @pytest.mark.parametrize(

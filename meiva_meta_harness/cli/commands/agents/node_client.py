@@ -51,7 +51,6 @@ _AGENTS = "/api/agents"
 # How long a Node gateway call may take before the CLI reports a timeout (not unreachable).
 GATEWAY_TIMEOUT_S = 10.0
 _NODE_ERROR = TypeAdapter(dict[str, object])
-_FALLBACK_JSON = TypeAdapter(list[dict[str, object]])
 
 
 class _Config(BaseModel):
@@ -277,7 +276,6 @@ class _RuntimeOptions:
     harness: str | None
     reasoning_effort: str | None
     clear: bool
-    quota_fallback: str | None = None
     message: str | None = None
 
 
@@ -311,9 +309,7 @@ def _post_host_local(
 
 def run_runtime_command(args: argparse.Namespace) -> int:
     opts = options(args, _RuntimeOptions)
-    if opts.clear and any(
-        value is not None for value in (opts.harness, opts.reasoning_effort, opts.quota_fallback)
-    ):
+    if opts.clear and (opts.harness is not None or opts.reasoning_effort is not None):
         print(
             "meiva agents configure: --clear cannot be combined with runtime settings",
             file=sys.stderr,
@@ -331,15 +327,6 @@ def run_runtime_command(args: argparse.Namespace) -> int:
             "reasoning_effort": opts.reasoning_effort,
         }
     )
-    if pin is not None and opts.quota_fallback is not None:
-        try:
-            pin["quota_fallback"] = _FALLBACK_JSON.validate_json(opts.quota_fallback)
-        except ValidationError:
-            print(
-                "meiva agents configure: --quota-fallback requires a JSON array of objects",
-                file=sys.stderr,
-            )
-            return 1
     agent = str(opts.agent_id) if isinstance(opts.agent_id, UUID) else opts.agent_id
     payload: dict[str, object] = {"agent": agent, "override": pin}
     if opts.message is not None:

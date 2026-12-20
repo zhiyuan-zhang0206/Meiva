@@ -259,6 +259,9 @@ class FakeClaudeSDKClient:
             )
         )
 
+    async def get_server_info(self) -> object:
+        return self._sdk.server_info
+
     async def disconnect(self) -> None:
         self.disconnected = True
         await self._cancel_turn()
@@ -453,11 +456,13 @@ class FakeSDK:
         *,
         cli_pid: int = 4242,
         defer_init: bool = False,
+        server_info: object = None,
     ) -> None:
         self.scripts: list[list[Any]] = list(scripts or [])
         self.compact_scripts: list[list[Any]] = list(compact_scripts or [])
         self.cli_pid = cli_pid
         self.defer_init = defer_init
+        self.server_info = server_info
         # meiva:note
         # The real SDK terminates its CLI before `disconnect()` returns; a fake that
         # left it alive would make every close test wait out the adapter's settle

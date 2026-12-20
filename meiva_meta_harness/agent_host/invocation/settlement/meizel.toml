@@ -1,4 +1,4 @@
-exports = ["delivery_projection.py", "delivery_store.py", "projection_store.py", "quota_retry.py", "stop_note.py", "usage_rows.py"]
+exports = ["delivery_projection.py", "delivery_store.py", "projection_store.py", "stop_note.py", "usage_rows.py"]
 
 [uses]
 "delivery_projection.py" = ["delivery_store.py", "projection_store.py", "usage_rows.py"]

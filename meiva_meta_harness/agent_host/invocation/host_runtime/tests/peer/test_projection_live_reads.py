@@ -19,10 +19,10 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection imp
     write_projection,
 )
 from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT
-from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
+from meiva_meta_harness.domain.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
 
-from ...capabilities.user.contracts import QuotaTransition
+from ...capabilities.user.contracts import HarnessTransition
 from ...interactions.runtime_overrides import prepare_handoff
 from ...routes import LocalRoutes
 from ..host_fixture import fixed_now, fixture_host, submit_chat
@@ -119,6 +119,40 @@ async def test_projection_reads_reply_in_timeline_and_last_message(
     assert await reader.read_latest_reply(AGENT, authorize=lambda _state: None) == "Projected reply"
 
 
+async def test_timeline_preserves_historical_quota_entries(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    warning = InboundRequest(
+        AGENT,
+        OriginPrincipal("system"),
+        OperationKey("quota-warning:old"),
+        "quota_warning",
+        "Previous window warning",
+        None,
+    )
+    retry = InboundRequest(
+        AGENT, _USER, OperationKey("quota-retry:old"), "quota_retry", "Earlier retry", None
+    )
+    _ = writes.accept(warning)
+    inbox_id = writes.accept(retry).receipt.inbox_id
+    _record_turn(writes, "retried", inbox_id)
+    reader = ProjectionReader(writes, evidence=lambda _agent, _: _ReplyEvidence(), now=fixed_now)
+
+    status, raw, _ = await _routes(writes, reader).apply_user(
+        "timeline",
+        AGENT,
+        _OBJECT.dump_json({"agent": str(AGENT), "order": "asc"}),
+        lambda _state: None,
+    )
+
+    assert status == 200
+    warning_row, retry_row = TypeAdapter(list[dict[str, JsonValue]]).validate_python(
+        _OBJECT.validate_json(raw)["entries"]
+    )
+    assert (warning_row["kind"], warning_row["status"]) == ("quota_warning", "received")
+    assert (retry_row["kind"], retry_row["status"]) == ("quota_retry", "completed")
+    assert retry_row["reply"] == "Projected reply"
+
+
 async def test_published_reply_without_record_is_unavailable(tmp_path: Path) -> None:
     writes = fixture_host(tmp_path)
     inbox_id = submit_chat(writes, "hello")
@@ -174,7 +208,7 @@ async def test_handoff_counts_only_pending_inputs_and_excludes_autonomous_replie
     request = await prepare_handoff(
         reader,
         AGENT,
-        QuotaTransition(
+        HarnessTransition(
             from_harness=Harness.CLAUDE_CODE,
             to_harness=Harness.CODEX,
             reason="fixture switch",

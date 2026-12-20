@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import NamedTuple
 
@@ -13,6 +13,37 @@ from meiva_meta_harness.harness.codex.requests import INITIALIZED, initialize_re
 from meiva_meta_harness.harness.codex.transport import StdioAppServer
 
 _PROBE_STDERR_LIMIT_BYTES = 64 * 1024
+
+
+async def probe_rate_limits(
+    binary: str,
+    *,
+    cwd: Path,
+    environ: Mapping[str, str],
+    timeout: float,
+    select_account: Callable[[JsonObject], Awaitable[str | None]],
+) -> tuple[str, JsonObject] | None:
+    """Read limits for the account key selected from the official account response."""
+    server = StdioAppServer(
+        (binary, "app-server"),
+        cwd=cwd,
+        environ=environ,
+        stderr=subprocess.DEVNULL,
+        probe_stop=stop_plan(ProcessKind.EXTERNAL_PROBE, harness="codex"),
+    )
+    try:
+        async with asyncio.timeout(timeout):
+            await server.start()
+            _ = await server.request(*initialize_request())
+            await server.notify(INITIALIZED)
+            account = await server.request("account/read", {"refreshToken": False})
+            key = await select_account(account)
+            if key is None:
+                return None
+            limits = await server.request("account/rateLimits/read", None)
+            return key, limits
+    finally:
+        await server.close()
 
 
 class CodexAppServerProbe(NamedTuple):

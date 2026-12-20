@@ -10,7 +10,6 @@ from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import (
     ArpEvent,
     ContextUsage,
-    QuotaFault,
     SessionBound,
     SessionClosed,
     SessionFailed,
@@ -28,7 +27,6 @@ from meiva_meta_harness.harness.delivery import (
     TextBlock,
 )
 from meiva_meta_harness.harness.process import ChildProbe, ExitStatus, PsutilChildProbe
-from meiva_meta_harness.harness.quota_error import HarnessQuotaExhaustedError
 from meiva_meta_harness.harness.registry import SessionRecord, SessionRegistry
 from meiva_meta_harness.harness.session import (
     EVENT_STREAM_END,
@@ -494,12 +492,7 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
 
     def _fail_turn(self, turn: ActiveTurn, exc: BaseException) -> None:
         turn.interrupt_ready.set()
-        quota = (
-            QuotaFault(str(exc), exc.resets_at, exc.replayable)
-            if isinstance(exc, HarnessQuotaExhaustedError)
-            else None
-        )
-        self._emit(TurnFaulted(turn_id=turn.turn_id, error=f"turn failed: {exc}", quota=quota))
+        self._emit(TurnFaulted(turn_id=turn.turn_id, error=f"turn failed: {exc}"))
         if self._active is turn:
             self._active = None
 

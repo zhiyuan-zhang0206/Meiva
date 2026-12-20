@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.host.status import (
     SubscriptionBalance,
+    SubscriptionProvider,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.host_status import (
     PeerBalances,
@@ -82,6 +83,20 @@ class HostStatusPeer:
             b"{}",
             PeerBalances.model_validate_json,
             limit=_BALANCES_REPLY_MAX,
+        )
+
+    async def should_skip_probe(self, provider: SubscriptionProvider, account: str) -> bool:
+        if provider == "claude":
+            return False
+        preferred = frozenset(node for node in self.endpoints if node < self.node)
+        if not preferred:
+            return False
+        snapshot = await self.balances(preferred)
+        now = self.clock()
+        return any(
+            entry.provider == provider and entry.account == account and entry.is_recent_at(now)
+            for reply in snapshot.replies.values()
+            for entry in reply.entries
         )
 
     async def receive(self, raw: bytes) -> _Answer:

@@ -84,6 +84,7 @@ class RateLimitObserved:
     rate_limit_type: str | None
     turn_id: str | None = None
     session_id: str | None = None
+    account_key: str | None = None
     type: Literal["rate_limit_observed"] = field(default="rate_limit_observed", kw_only=True)
 
 

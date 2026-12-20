@@ -1,9 +1,9 @@
 exports = ["antigravity", "base_session.py", "cancel.py", "claude", "codex", "delivery", "faults.py", "process.py", "protocol.py", "registry.py", "session", "tests", "wiring.py"]
 
 [uses]
-"__init__.py" = ["delivery", "engine.py", "faults.py", "protocol.py", "quota_error.py", "registry.py", "session"]
-"antigravity" = ["base_session.py", "cancel.py", "delivery", "process.py", "quota_error.py", "registry.py", "session"]
-"base_session.py" = ["delivery", "process.py", "quota_error.py", "registry.py", "session"]
+"__init__.py" = ["delivery", "engine.py", "faults.py", "protocol.py", "registry.py", "session"]
+"antigravity" = ["base_session.py", "cancel.py", "delivery", "process.py", "registry.py", "session"]
+"base_session.py" = ["delivery", "process.py", "registry.py", "session"]
 "claude" = ["base_session.py", "cancel.py", "delivery", "faults.py", "process.py", "session"]
 "codex" = ["base_session.py", "cancel.py", "delivery", "process.py", "registry.py", "session"]
 "faults.py" = ["engine.py"]

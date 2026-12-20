@@ -19,14 +19,11 @@
 
 from __future__ import annotations
 
-import re
-
 from base.api_contracts.harness.arp.events import TurnCompleted
 from meiva_meta_harness.harness.engine import HarnessTurn
 
 __all__ = [
     "ERROR_SUMMARY_LIMIT",
-    "fault_is_quota_exhaustion",
     "fault_is_request_blocked",
     "fault_message",
     "format_fatal_reason",
@@ -136,82 +133,6 @@ def format_fatal_reason(exc: BaseException, *, limit: int = ERROR_SUMMARY_LIMIT)
 def _known_status(turn: HarnessTurn) -> str:
     status = (turn.stop_reason or "").strip()
     return f" (status/stop_reason: {status})" if status else ""
-
-
-_QUOTA_ERROR_CODES = frozenset(
-    {
-        "rate_limit",
-        "rate_limit_error",
-        "quota_exceeded",
-        "insufficient_quota",
-        "usage_limit",
-        "usage_limit_reached",
-        "resource_exhausted",
-        "too_many_requests",
-    }
-)
-
-_QUOTA_TEXT_PHRASES = (
-    "individual quota reached",
-    "quota reached",
-    "quota exceeded",
-    "insufficient_quota",
-    "exhausted your capacity",
-    "capacity on this model",
-    "capacity_exhausted",
-    "model_capacity_exhausted",
-    "usage limit",
-    "usage_limit",
-    "rate limit",
-    "rate_limit",
-    "ratelimit",
-    "too many requests",
-    "resource_exhausted",
-    "resource has been exhausted",
-    "hit your limit",
-)
-
-_HTTP_429_RE = re.compile(
-    r"\b(?:http|api|status|error)\s*:?\s*429\b|\b429\s+too\s+many\s+requests\b",
-    re.IGNORECASE,
-)
-
-
-# meiva:note
-# True when declared error text indicates quota exhaustion or HTTP 429 rate limiting.
-def _is_quota_error_text(text: str) -> bool:
-    lowered = text.lower()
-    if any(phrase in lowered for phrase in _QUOTA_TEXT_PHRASES):
-        return True
-    return bool(_HTTP_429_RE.search(text))
-
-
-def _declared_error_candidates(
-    outcome: HarnessTurn | None, fallback_text: str | None
-) -> tuple[int | None, str | None, list[str]]:
-    if outcome is None:
-        return None, None, [fallback_text] if fallback_text else []
-    candidates = [s for s in (*outcome.errors, outcome.stop_reason or "") if s and s.strip()]
-    return outcome.api_error_status, outcome.error_code, candidates
-
-
-# meiva:note
-# Whether a harness abort is a quota exhaustion / rate limit. Only declared error fields
-# (`api_error_status`, `error_code`, `errors`, `stop_reason`, or a transport/setup exception message
-# when no structured outcome exists) are inspected — never assistant reply prose. No reset time is
-# read from them: the agent stops and waits for a new message, whenever the quota returns.
-def fault_is_quota_exhaustion(
-    *,
-    outcome: HarnessTurn | None = None,
-    fallback_text: str | None = None,
-) -> bool:
-    api_error_status, error_code, candidates = _declared_error_candidates(outcome, fallback_text)
-    code_match = error_code is not None and error_code.strip().lower() in _QUOTA_ERROR_CODES
-    return (
-        api_error_status == 429
-        or code_match
-        or any(_is_quota_error_text(text) for text in candidates)
-    )
 
 
 _BLOCKED_REQUEST_PHRASES = ("request not allowed", "blocked before reaching")

@@ -120,6 +120,11 @@ export const HOST_USAGE_WINDOWS = [
   720,
 ] as const;
 
+export const SUBSCRIPTION_ACCOUNT_KEY_PREFIXES = [
+  "id-",
+  "host-",
+] as const;
+
 // meiva:link base/api_contracts/idempotency.py
 export const USER_SEND_OPERATION_PREFIX = "node-send-v2:";
 export const BROWSER_SEND_PREFIX = "web-send:";

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Coroutine, Mapping, Sequence
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from datetime import datetime
 from sqlite3 import Error as SQLiteError
@@ -108,31 +108,20 @@ class HostStatusService:
     ) -> LiveSubscriptionBalances:
         now = self.clock()
         values: dict[tuple[str, str], SubscriptionBalance] = {}
-        synthetic: dict[str, list[SubscriptionBalance]] = {}
         unavailable = set(remote.unavailable_hosts)
-        _collect_node_balances(values, synthetic, local, now)
+        _collect_node_balances(values, local, now)
         for node, reply in remote.replies.items():
             if any(
                 entry.observed_at is not None and entry.observed_at > now for entry in reply.entries
             ):
                 unavailable.add(node)
             else:
-                _collect_node_balances(values, synthetic, reply.entries, now)
-        _apply_synthetic_balances(values, synthetic, now)
+                _collect_node_balances(values, reply.entries, now)
         return LiveSubscriptionBalances(
             observed_at=now,
             entries=tuple(value for _, value in sorted(values.items())),
             unavailable_hosts=tuple(sorted(unavailable)),
         )
-
-
-def _is_fresh_balance(entry: SubscriptionBalance, now: datetime) -> bool:
-    return (
-        bool(entry.windows)
-        and entry.observed_at is not None
-        and entry.expires_at is not None
-        and entry.expires_at > now
-    )
 
 
 def _is_better_balance(
@@ -142,47 +131,22 @@ def _is_better_balance(
         return False
     if existing.observed_at is None:
         return True
-    if candidate.observed_at != existing.observed_at:
-        return candidate.observed_at > existing.observed_at
-    cand_fresh = _is_fresh_balance(candidate, now)
-    exist_fresh = _is_fresh_balance(existing, now)
+    cand_fresh = candidate.is_fresh_at(now)
+    exist_fresh = existing.is_fresh_at(now)
     if cand_fresh != exist_fresh:
         return cand_fresh
+    if candidate.observed_at != existing.observed_at:
+        return candidate.observed_at > existing.observed_at
     return len(candidate.windows) > len(existing.windows)
 
 
 def _collect_node_balances(
     values: dict[tuple[str, str], SubscriptionBalance],
-    synthetic_by_provider: dict[str, list[SubscriptionBalance]],
     entries: tuple[SubscriptionBalance, ...],
     now: datetime,
 ) -> None:
     for entry in entries:
-        if (
-            entry.account == entry.provider
-            and bool(entry.windows)
-            and entry.observed_at is not None
-        ):
-            synthetic_by_provider.setdefault(entry.provider, []).append(entry)
-            continue
         key = entry.provider, entry.account
         existing = values.get(key)
         if existing is None or _is_better_balance(entry, existing, now):
             values[key] = entry
-
-
-def _apply_synthetic_balances(
-    values: dict[tuple[str, str], SubscriptionBalance],
-    synthetic_by_provider: Mapping[str, Sequence[SubscriptionBalance]],
-    now: datetime,
-) -> None:
-    for provider, synthetic in synthetic_by_provider.items():
-        if not synthetic:
-            continue
-        best = max(synthetic, key=lambda entry: entry.observed_at or now)
-        explicit = [key for key in values if key[0] == provider]
-        if not explicit:
-            values[(provider, provider)] = best
-            continue
-        if len(explicit) == 1 and _is_better_balance(best, values[explicit[0]], now):
-            values[explicit[0]] = best.model_copy(update={"account": explicit[0][1]})

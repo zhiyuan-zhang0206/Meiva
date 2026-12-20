@@ -16,7 +16,6 @@ from base.api_contracts.harness.arp.events import (
     AckSignal,
     ContextUsage,
     InputReceived,
-    QuotaFault,
     SessionFailed,
     StreamEnd,
     StreamEndReason,
@@ -103,7 +102,7 @@ def test_arp_events_round_trip_and_validate_strictly() -> None:
         InputReceived("key", AckSignal.STRONG, 1),
         ContextUsage(10, 100),
         terminal,
-        TurnFaulted("key", "Quota exhausted", QuotaFault("Quota exhausted", None, True)),
+        TurnFaulted("key", "Provider rate limit reached"),
         SessionFailed("Missing credential", StreamEnd(StreamEndReason.CONFIGURATION_ERROR, 1)),
     ):
         assert parse_event(dump_event(event)) == event

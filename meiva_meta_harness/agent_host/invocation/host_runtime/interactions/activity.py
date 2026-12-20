@@ -15,6 +15,7 @@ from base.api_contracts.host.status import (
     HostUsageRequest,
     LiveHostUsage,
     SubscriptionBalance,
+    SubscriptionProvider,
 )
 from base.api_contracts.web.statistics import AgentInspectStatistics, StatsTokens
 from base.db.sqlite.write import WriteConnectionRejectedError
@@ -32,6 +33,7 @@ from meiva_meta_harness.storage.schemas.host import HOST_DB
 from ..config import HostConfig, ManagedBirthFacts
 from ..host_db import (
     HostAttentionService,
+    discard_prior_subscription_accounts,
     ensure_host_db,
     host_db_connection,
     hour_utc_str,
@@ -79,6 +81,18 @@ def make_balance_reader(
             return read_subscription_balances(conn, source_host=source_host)
 
     return read
+
+
+def make_balance_discarder(
+    host_db: Path, *, local_node: str, darwin: bool
+) -> Callable[[SubscriptionProvider, str | None], None]:
+    def discard(provider: SubscriptionProvider, account: str | None) -> None:
+        with host_db_connection(host_db, darwin=darwin, timeout_s=_TIMEOUT_S) as conn:
+            discard_prior_subscription_accounts(
+                conn, provider=provider, local_host=local_node, account=account
+            )
+
+    return discard
 
 
 @dataclass(slots=True)
@@ -394,6 +408,7 @@ class HostBalanceHandles:
     host_db: Path
     persist_balance: Callable[[SubscriptionBalance], bool]
     local_host_balances: Callable[[], tuple[SubscriptionBalance, ...]]
+    discard_prior_accounts: Callable[[SubscriptionProvider, str | None], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -424,6 +439,9 @@ def prepare_host_balances(home: Path, local_node: str, *, darwin: bool) -> HostB
         host_db=host_db,
         persist_balance=make_balance_persister(host_db, local_node=local_node, darwin=darwin),
         local_host_balances=make_balance_reader(host_db, source_host=local_node),
+        discard_prior_accounts=make_balance_discarder(
+            host_db, local_node=local_node, darwin=darwin
+        ),
     )
 
 

@@ -65,7 +65,7 @@ class LabelResult(UserAgentTarget):
     label: str | None
 
 
-class QuotaFallbackEntry(StrictJSON):
+class HarnessRestartTarget(StrictJSON):
     harness: Harness
     model: Annotated[str, Field(pattern=r"\S", max_length=256)]
     reasoning_effort: str | None = None
@@ -73,7 +73,7 @@ class QuotaFallbackEntry(StrictJSON):
     @model_validator(mode="after")
     def validate_effort(self) -> Self:
         if self.reasoning_effort is not None and self.reasoning_effort not in EFFORT_VOCAB:
-            raise ValueError("Unknown fallback reasoning effort")
+            raise ValueError("Unknown reasoning effort for harness restart")
         if self.reasoning_effort == "ultra" and self.harness is not Harness.CODEX:
             raise ValueError("Ultra reasoning effort requires Codex")
         return self
@@ -86,39 +86,28 @@ class _RuntimeSettings[Model: str | None](StrictJSON):
     harness: Harness | None = None
     model: Model
     reasoning_effort: str | None = None
-    quota_fallback: Annotated[tuple[QuotaFallbackEntry, ...], Field(max_length=4)] | None = None
-
-    @model_validator(mode="after")
-    def validate_fallback(self) -> Self:
-        harnesses = tuple(entry.harness for entry in self.quota_fallback or ())
-        if len(harnesses) != len(set(harnesses)):
-            raise ValueError("A fallback list can name each harness once")
-        if Harness.MEIVA in harnesses and harnesses[-1] is not Harness.MEIVA:
-            raise ValueError("The API-billed Meiva harness must be last")
-        return self
 
 
 class RuntimePin(_RuntimeSettings[_RuntimeModel]):
     pass
 
 
-class QuotaTransition(StrictJSON):
+class HarnessTransition(StrictJSON):
     from_harness: Harness
     to_harness: Harness
     reason: str
     decided_at: datetime
     inbox_id: InboxID | None = Field(default=None, exclude_if=not_)
     wake: bool | None = Field(default=None, exclude_if=not_)
-    letter: str | None = Field(default=None, exclude=True)
 
 
 class PendingHarnessRestart(StrictJSON):
-    target: QuotaFallbackEntry
-    transition: QuotaTransition
+    target: HarnessRestartTarget
+    transition: HarnessTransition
 
 
 class StoredRuntimePin(_RuntimeSettings[_RuntimeModel | None]):
-    quota_transition: QuotaTransition | None = None
+    transition: HarnessTransition | None = None
 
 
 # `meiva agents configure`: a runtime pin for the Agent's later turns, or `None` to clear it.
