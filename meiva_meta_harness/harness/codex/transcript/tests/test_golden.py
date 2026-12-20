@@ -3,11 +3,9 @@ from __future__ import annotations
 import copy
 
 from base.api_contracts.harness.arp.events import HarnessCause, TurnOrigin, Usage
-from meiva_meta_harness.harness.codex.transcript.parse import (
-    parse_items_page,
+from meiva_meta_harness.harness.codex.transcript.rollout import (
     parse_rollout,
     parse_rollout_line,
-    parse_thread_read,
 )
 from meiva_meta_harness.harness.codex.transcript.tests.support import (
     CHILD_THREAD,
@@ -15,15 +13,11 @@ from meiva_meta_harness.harness.codex.transcript.tests.support import (
     arrival,
     as_list,
     as_obj,
+    completed_items,
     kinds,
-    load_json,
     load_lines,
-    page_rows,
     project,
-    row_item,
     sent,
-    thread_turns,
-    turn_items,
 )
 from meiva_meta_harness.harness.session.transcript.drafts import (
     AnomalyKind,
@@ -56,8 +50,6 @@ TURN_S3_A = "00000000-0000-7000-8000-000000000067"
 TURN_S3_B = "00000000-0000-7000-8000-000000000071"
 TURN_COMPACT = "00000000-0000-7000-8000-000000000120"
 PARENT_TURN = "00000000-0000-7000-8000-000000000088"
-CHILD_TURN = "0190a000-0000-7f12-8d02-6597d3ec7d68"
-SLEPT = "exec-0190a000-0000-44a8-89b0-7b45e625f375"
 
 
 def _of[T](entries: list[AnyEntry], kind: type[T]) -> list[T]:
@@ -69,7 +61,7 @@ def _sorted_by_key(drafts: list[TimelineDraft]) -> list[TimelineDraft]:
 
 
 def test_a_plain_turn_reads_reasoning_a_command_and_the_answer() -> None:
-    entries = parse_items_page(load_json("basic/items.json"))
+    entries = parse_rollout(load_lines("basic/rollout.jsonl"), record=MAIN_RECORD)
     _, projection = project(entries, sent("cid-s1-a", "first"), sent("cid-s1-b", "second"))
     first = [draft for draft in arrival(projection) if draft.turn == TURN_S1_A]
     assert [draft.kind.value for draft in first] == [
@@ -96,18 +88,28 @@ def test_a_plain_turn_reads_reasoning_a_command_and_the_answer() -> None:
     assert not any(draft.kind.value == "agent_reasoning" for draft in projection.drafts)
 
 
-def test_the_history_and_the_rollout_of_one_thread_give_the_same_drafts() -> None:
-    inputs = (sent("cid-s1-a", "first"), sent("cid-s1-b", "second"))
-    _, from_history = project(parse_items_page(load_json("basic/items.json")), *inputs)
-    rollout = parse_rollout(load_lines("basic/rollout.jsonl"), record=MAIN_RECORD)
-    _, from_rollout = project(rollout, *inputs)
-    assert [draft.key for draft in arrival(from_history)] == [
-        draft.key for draft in arrival(from_rollout)
+def test_a_recorded_thread_has_stable_draft_keys_payloads_and_turn_ends() -> None:
+    entries = parse_rollout(load_lines("basic/rollout.jsonl"), record=MAIN_RECORD)
+    _, projection = project(entries, sent("cid-s1-a", "first"), sent("cid-s1-b", "second"))
+    assert [(draft.key, draft.payload) for draft in arrival(projection)] == [
+        ("user:00000000-0000-7000-8000-000000000031#inbound-cid-basic-1", "first"),
+        (
+            "agent:msg_030b903b4ac40dc37fd7b179c90a0b844c7a31bc203a7a62c5",
+            "\u6211\u5148\u8ba1\u7b97\u4e58\u79ef\uff0c\u7136\u540e\u6267\u884c\u6307\u5b9a\u547d\u4ee4\u3002",
+        ),
+        ("call:exec-00000000-0000-7000-8000-000000000037", ""),
+        ("result:exec-00000000-0000-7000-8000-000000000037", "sample-one\n"),
+        (
+            "agent:msg_174fc23d45cad7271bc6c98d80c08c2d4ee4bf98ebaf4cbe70",
+            "17 \u00d7 23 = 391\n\n\u547d\u4ee4\u8f93\u51fa\uff1a`hello-cx`",
+        ),
+        ("user:00000000-0000-7000-8000-000000000044#inbound-cid-basic-2", "second"),
+        ("agent:msg_5fc3295b85ee1609011c3ade3a7e542e0d87e07271fd1fc819", "Red"),
     ]
-    assert [draft.payload for draft in arrival(from_history)] == [
-        draft.payload for draft in arrival(from_rollout)
+    assert [(closed.turn, closed.reason) for closed in projection.turns_closed] == [
+        (TURN_S1_A, "completed"),
+        (TURN_S1_B, "completed"),
     ]
-    assert [closed.turn for closed in from_rollout.turns_closed] == [TURN_S1_A, TURN_S1_B]
 
 
 def test_the_rollout_supplies_usage_per_sample_and_per_turn() -> None:
@@ -128,7 +130,7 @@ def test_the_rollout_supplies_usage_per_sample_and_per_turn() -> None:
 
 
 def test_b_a_text_image_text_input_expands_into_the_messages_it_carried() -> None:
-    entries = parse_items_page(load_json("basic/items.json"))
+    entries = parse_rollout(load_lines("basic/rollout.jsonl"), record=MAIN_RECORD)
     (input_b,) = [entry for entry in _of(entries, HumanInput) if entry.wire_id == "cid-s1-b"]
     assert (
         input_b.text
@@ -165,30 +167,25 @@ def test_b_a_text_image_text_input_expands_into_the_messages_it_carried() -> Non
 
 def test_c_a_steer_joins_the_turn_it_was_sent_into() -> None:
     inputs = (sent("cid-s2-a", "run"), sent("cid-s2-steer", "also"))
-    for entries in (
-        parse_thread_read(load_json("steer/thread.json")),
-        parse_rollout(load_lines("steer/rollout.jsonl"), record=MAIN_RECORD),
-    ):
-        _, projection = project(entries, *inputs)
-        first, steer = projection.deliveries
-        assert (first.input_key, first.joined_running_turn) == ("input-cid-s2-a", False)
-        assert (steer.input_key, steer.joined_running_turn) == ("input-cid-s2-steer", True)
-        assert first.turn == steer.turn == TURN_S2
-        assert projection.unmatched_inputs == ()
-        assert [(o.turn, o.origin) for o in projection.turns_observed] == [
-            (TURN_S2, TurnOrigin.INPUT)
-        ]
-        assert kinds(projection) == [
-            "inbound_chat",
-            "inbound_chat",
-            "agent_code",
-            "code_output",
-            "agent_chat",
-        ]
+    entries = parse_rollout(load_lines("steer/rollout.jsonl"), record=MAIN_RECORD)
+    _, projection = project(entries, *inputs)
+    first, steer = projection.deliveries
+    assert (first.input_key, first.joined_running_turn) == ("input-cid-s2-a", False)
+    assert (steer.input_key, steer.joined_running_turn) == ("input-cid-s2-steer", True)
+    assert first.turn == steer.turn == TURN_S2
+    assert projection.unmatched_inputs == ()
+    assert [(o.turn, o.origin) for o in projection.turns_observed] == [(TURN_S2, TurnOrigin.INPUT)]
+    assert kinds(projection) == [
+        "inbound_chat",
+        "inbound_chat",
+        "agent_code",
+        "code_output",
+        "agent_chat",
+    ]
 
 
 def test_d_an_interrupt_closes_its_turn_and_the_lost_steer_never_appears() -> None:
-    entries = parse_thread_read(load_json("interrupt/thread.json"))
+    entries = parse_rollout(load_lines("interrupt/rollout.jsonl"), record=MAIN_RECORD)
     assert [entry.turn for entry in _of(entries, Interrupt)] == [TURN_S3_A, TURN_S3_B]
     lost_steer = sent("cid-s3-steer", "also say STEERED")
     _, projection = project(entries, sent("cid-s3-a", "run"), sent("cid-s3-b", "write"), lost_steer)
@@ -215,7 +212,7 @@ def test_d_an_interrupt_closes_its_turn_and_the_lost_steer_never_appears() -> No
 
 
 def _late_command_arrivals() -> tuple[list[AnyEntry], list[AnyEntry], list[AnyEntry]]:
-    entries = parse_thread_read(load_json("interrupt/thread.json"))
+    entries = parse_rollout(load_lines("interrupt/rollout.jsonl"), record=MAIN_RECORD)
     late = [
         entry
         for entry in entries
@@ -226,7 +223,7 @@ def _late_command_arrivals() -> tuple[list[AnyEntry], list[AnyEntry], list[AnyEn
     first_turn = [entry for entry in others if entry.turn == TURN_S3_A]
     after_next_turn = first_turn + next_turn + late
     result_before_call = first_turn + next_turn + late[::-1]
-    return entries, after_next_turn, result_before_call
+    return first_turn + late + next_turn, after_next_turn, result_before_call
 
 
 def test_e_a_command_that_finished_late_is_appended_when_it_arrives_with_its_own_turn() -> None:
@@ -248,22 +245,15 @@ def test_e_a_command_that_finished_late_is_appended_when_it_arrives_with_its_own
 
 
 def test_e_a_background_command_that_outlived_its_turn_is_appended_after_the_reply() -> None:
-    entries = parse_items_page(load_json("late_command/items.json"))
-    # meiva:note
-    # The page lists the command last, because it finished last.
-    assert [type(entry).__name__ for entry in entries if not isinstance(entry, Reasoning)][-2:] == [
-        "ToolCall",
-        "ToolResult",
-    ]
+    rows = load_lines("late_command/rollout.jsonl")
+    entries = parse_rollout(rows, record=MAIN_RECORD)
+    assert isinstance(entries[-3], TurnEnd)
+    call, result = entries[-2:]
+    assert isinstance(call, ToolCall) and isinstance(result, ToolResult)
+    assert call.call_id == result.call_id == "exec-00000000-0000-7000-8000-000000000086"
     _, projection = project(entries, sent("cid-s4-a", "start"))
     assert kinds(projection) == ["inbound_chat", "agent_chat", "agent_code", "code_output"]
-    rollout = parse_rollout(load_lines("late_command/rollout.jsonl"), record=MAIN_RECORD)
-    ends = [index for index, entry in enumerate(rollout) if isinstance(entry, TurnEnd)]
-    calls = [index for index, entry in enumerate(rollout) if isinstance(entry, ToolCall)]
-    assert ends and calls and calls[0] > ends[0]
-    _, from_rollout = project(rollout, sent("cid-s4-a", "start"))
-    assert kinds(from_rollout) == kinds(projection)
-    assert {draft.turn for draft in from_rollout.drafts} == {"0190a000-0000-7094-8fa0-12b5353e6099"}
+    assert {draft.turn for draft in projection.drafts} == {"00000000-0000-7000-8000-000000000076"}
 
 
 def test_f_the_two_writes_of_one_message_are_read_once() -> None:
@@ -363,111 +353,129 @@ def test_completion_identity_comes_from_the_parent_record_and_human_text_stays_a
 
 
 def test_h_a_compaction_is_a_marker_in_its_own_turn_with_its_own_spend() -> None:
-    entries = parse_thread_read(load_json("fork/fork.json"))
+    entries = parse_rollout(load_lines("rollout/compaction.jsonl"), record=MAIN_RECORD)
     (compaction,) = _of(entries, Compaction)
     assert compaction.turn == TURN_COMPACT
-    rollout = parse_rollout(load_lines("fork/rollout.jsonl"), record=MAIN_RECORD)
-    projector, projection = project(entries + rollout, sent("cid-s7-a", "resume"))
+    projector, projection = project(entries, sent("cid-s7-a", "resume"))
     markers = [draft for draft in projection.drafts if draft.kind.value == "system_marker"]
     assert [(draft.payload, draft.turn) for draft in markers] == [
         ("status:Context compacted", TURN_COMPACT)
     ]
-    assert projector.usage_by_turn()[TURN_COMPACT].usage.output_tokens == 308
+    assert {
+        turn: spend.usage.output_tokens for turn, spend in projector.usage_by_turn().items()
+    } == {
+        "00000000-0000-7000-8000-000000000117": 11,
+        TURN_COMPACT: 308,
+    }
     assert [closed.reason for closed in projection.turns_closed if closed.turn == TURN_COMPACT] == [
         "completed"
     ]
 
 
 def test_i_an_unknown_item_type_is_skipped_and_reported_once_per_type() -> None:
-    page = copy.deepcopy(load_json("basic/items.json"))
-    rows = page_rows(page)
-    row_item(rows[1])["type"] = "holographicNote"
-    row_item(rows[4])["type"] = "holographicNote"
-    row_item(rows[5])["type"] = "plan"
-    entries = parse_items_page(page)
-    assert {entry.detail for entry in _of(entries, Anomaly)} == {"holographicNote", "plan"}
+    rows = load_lines("basic/rollout.jsonl")
+    reasoning = completed_items(rows, "Reasoning")
+    as_obj(reasoning[0]["item"])["type"] = "HolographicNote"
+    as_obj(reasoning[1]["item"])["type"] = "HolographicNote"
+    as_obj(reasoning[2]["item"])["type"] = "Plan"
+    entries = parse_rollout(rows, record=MAIN_RECORD)
+    assert [entry.detail for entry in _of(entries, Anomaly)] == [
+        "item_completed/HolographicNote",
+        "item_completed/HolographicNote",
+        "item_completed/Plan",
+    ]
     projector, projection = project(entries, sent("cid-s1-a", "first"), sent("cid-s1-b", "second"))
     assert sorted((a.anomaly, a.detail) for a in projection.anomalies) == [
-        (AnomalyKind.UNKNOWN_TYPE, "holographicNote"),
-        (AnomalyKind.UNKNOWN_TYPE, "plan"),
+        (AnomalyKind.UNKNOWN_TYPE, "item_completed/HolographicNote"),
+        (AnomalyKind.UNKNOWN_TYPE, "item_completed/Plan"),
     ]
-    assert not any("holographic" in draft.payload for draft in projection.drafts)
+    assert not any("HolographicNote" in draft.payload for draft in projection.drafts)
     again = projector.feed(entries)
     assert again.anomalies == () and again.drafts == ()
-    _, fresh = project(parse_items_page(page))
+    _, fresh = project(parse_rollout(rows, record=MAIN_RECORD))
     assert len(fresh.anomalies) == 2
 
 
 def test_i_a_known_type_without_a_field_it_needs_is_a_missing_field() -> None:
-    page = copy.deepcopy(load_json("basic/items.json"))
-    rows = page_rows(page)
-    del row_item(rows[2])["text"]
-    row_item(rows[3])["status"] = "teleported"
-    del rows[6]["turnId"]
-    entries = parse_items_page(page)
+    rows = load_lines("basic/rollout.jsonl")
+    first_reply, _, second_turn_reply = completed_items(rows, "AgentMessage")
+    (command,) = completed_items(rows, "CommandExecution")
+    [part] = as_list(as_obj(first_reply["item"])["content"])
+    del as_obj(part)["text"]
+    as_obj(command["item"])["status"] = "teleported"
+    del second_turn_reply["turn_id"]
+    entries = parse_rollout(rows, record=MAIN_RECORD)
     found = {(entry.anomaly, entry.detail) for entry in _of(entries, Anomaly)}
     assert found == {
         (AnomalyKind.MISSING_FIELD, "text"),
         (AnomalyKind.UNKNOWN_TYPE, "commandExecution.status=teleported"),
-        (AnomalyKind.MISSING_FIELD, "turnId"),
+        (AnomalyKind.MISSING_FIELD, "turn_id"),
     }
     _, projection = project(entries, sent("cid-s1-a", "first"), sent("cid-s1-b", "second"))
     assert len(projection.anomalies) == 3
     assert [draft.kind.value for draft in arrival(projection)] == [
         "inbound_chat",
         "agent_chat",
-        "agent_chat",
+        "inbound_chat",
     ]
 
 
-def test_a_running_command_shows_its_call_and_gains_its_result_when_it_finishes() -> None:
-    page = copy.deepcopy(load_json("late_command/items.json"))
-    command = next(row for row in page_rows(page) if row_item(row)["type"] == "commandExecution")
-    finished = copy.deepcopy(command)
-    row_item(command).update(
-        status="inProgress",
-        aggregatedOutput=None,
-        exitCode=None,
-        durationMs=None,
-        completedAtMs=None,
-    )
-    command["completedAtMs"] = None
-    running = parse_items_page(page)
-    assert [
-        type(entry).__name__ for entry in running if isinstance(entry, ToolCall | ToolResult)
-    ] == ["ToolCall"]
-    projector, first = project(running, sent("cid-s4-a", "start"))
-    assert "code_output" not in [draft.kind.value for draft in first.drafts]
-    second = projector.feed(parse_items_page({"data": [finished]}))
+def test_a_command_adds_its_call_and_result_when_the_completion_row_arrives() -> None:
+    *prefix, completed = load_lines("late_command/rollout.jsonl")
+    entries = parse_rollout(prefix, record=MAIN_RECORD)
+    assert not _of(entries, ToolCall) and not _of(entries, ToolResult)
+    projector, first = project(entries, sent("cid-s4-a", "start"))
+    assert kinds(first) == ["inbound_chat", "agent_chat"]
+    second = projector.feed(parse_rollout_line(completed, record=MAIN_RECORD))
     assert [(draft.kind.value, draft.payload) for draft in second.drafts] == [
-        ("code_output", "BGLATE\n")
+        ("agent_code", ""),
+        ("code_output", "BGLATE\n"),
     ]
-    assert second.drafts[0].exec_ms == 13890
+    call, output = second.drafts
+    assert call.tool_use_id == output.tool_use_id == "exec-00000000-0000-7000-8000-000000000086"
+    assert output.tool_status is ToolStatus.OK and output.exec_ms == 13890
+
+
+def test_a_tool_result_completes_a_call_already_projected() -> None:
+    completed = load_lines("late_command/rollout.jsonl")[-1]
+    call_only = copy.deepcopy(completed)
+    # meiva:note
+    # The CLI writes completed commands. A modified row exercises projection across
+    # separate call and result arrivals using the same command ID.
+    as_obj(as_obj(call_only["payload"])["item"])["status"] = "inProgress"
+    (call,) = parse_rollout_line(call_only, record=MAIN_RECORD)
+    assert isinstance(call, ToolCall)
+    projector, first = project([call])
+    assert kinds(first) == ["agent_code"]
+    second = projector.feed(parse_rollout_line(completed, record=MAIN_RECORD))
+    (output,) = second.drafts
+    assert (output.kind.value, output.payload, output.exec_ms) == ("code_output", "BGLATE\n", 13890)
+    assert output.tool_use_id == call.call_id
 
 
 def test_j_feeding_the_same_entries_twice_projects_nothing_the_second_time() -> None:
-    entries = parse_thread_read(load_json("steer/thread.json"))
-    entries += parse_rollout(load_lines("steer/rollout.jsonl"), record=MAIN_RECORD)
+    rows = load_lines("steer/rollout.jsonl")
+    entries = parse_rollout(rows, record=MAIN_RECORD)
     projector, first = project(entries, sent("cid-s2-a", "run"), sent("cid-s2-steer", "also"))
     assert first.drafts and len(first.deliveries) == 2
     second = projector.feed(entries)
     assert second.drafts == () and second.deliveries == ()
     assert second.turns_observed == () and second.turns_closed == ()
-    assert parse_thread_read(load_json("steer/thread.json")) == parse_thread_read(
-        load_json("steer/thread.json")
-    )
+    assert parse_rollout(rows, record=MAIN_RECORD) == entries
 
 
-def test_a_page_that_starts_mid_turn_reads_a_steer_with_the_turns_already_seen() -> None:
-    turn = thread_turns(load_json("steer/thread.json"))[0]
-    items = turn_items(turn)
-    rows = [{"turnId": turn["id"], "item": item} for item in items]
-    tail = rows[1:]
-    cold = _of(parse_items_page({"data": tail}), HumanInput)
-    warm = _of(parse_items_page({"data": tail}, input_turns={str(turn["id"])}), HumanInput)
-    assert [entry.joined_running_turn for entry in cold] == [False]
-    assert [entry.joined_running_turn for entry in warm] == [True]
-    whole = _of(parse_items_page({"data": rows}), HumanInput)
+def test_a_rollout_window_that_starts_mid_turn_uses_the_turns_already_seen() -> None:
+    rows = load_lines("steer/rollout.jsonl")
+    tail = rows[next(i for i, row in enumerate(rows) if row["ordinal"] == 18) :]
+    cold = _of(parse_rollout(tail, record=MAIN_RECORD), HumanInput)
+    warm = _of(parse_rollout(tail, record=MAIN_RECORD, input_turns={TURN_S2}), HumanInput)
+    assert [(entry.wire_id, entry.joined_running_turn) for entry in cold] == [
+        ("cid-s2-steer", False)
+    ]
+    assert [(entry.wire_id, entry.joined_running_turn) for entry in warm] == [
+        ("cid-s2-steer", True)
+    ]
+    whole = _of(parse_rollout(rows, record=MAIN_RECORD), HumanInput)
     assert [entry.joined_running_turn for entry in whole] == [False, True]
 
 

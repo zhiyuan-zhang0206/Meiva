@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from meiva_meta_harness.harness.codex.transcript.items import RESULT_ITEM_CHARS
-from meiva_meta_harness.harness.codex.transcript.parse import parse_items_page, parse_rollout_line
+from meiva_meta_harness.harness.codex.transcript.rollout import parse_rollout_line
 from meiva_meta_harness.harness.session.transcript.entries import (
     MAIN_RECORD,
     Anomaly,
@@ -90,17 +90,9 @@ def test_subagent_lifecycle_bookkeeping_yields_no_parent_marker() -> None:
     ]
 
 
-def test_protocol_history_omits_subagent_lifecycle_bookkeeping() -> None:
-    page = {
-        "data": [
-            {
-                "turnId": TURN,
-                "startedAtMs": 1000,
-                "item": {"type": "subAgentActivity", "id": "activity", "kind": "completed"},
-            }
-        ]
-    }
-    assert parse_items_page(page) == []
+def test_minimal_subagent_completion_is_also_bookkeeping() -> None:
+    row = _item({"type": "SubAgentActivity", "id": "activity", "kind": "completed"})
+    assert parse_rollout_line(row, record=MAIN_RECORD) == []
 
 
 # meiva:note

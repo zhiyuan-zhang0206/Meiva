@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from meiva_meta_harness.harness.codex.transcript.parse import parse_rollout, parse_rollout_line
+from meiva_meta_harness.harness.codex.transcript.rollout import parse_rollout, parse_rollout_line
 from meiva_meta_harness.harness.codex.transcript.tests.support import as_obj, load_lines, project
 from meiva_meta_harness.harness.session.transcript.entries import (
     MAIN_RECORD,
@@ -82,19 +82,21 @@ def test_a_row_without_its_position_is_a_missing_field() -> None:
     assert (entry.anomaly, entry.detail) == (AnomalyKind.MISSING_FIELD, "ordinal")
 
 
-# meiva:note
-# No recording holds a `turn_aborted` row (scenario s3 was recorded without its rollout), so this line
-# has the shape the research report gives (`event_msg/turn_aborted` with `reason`, `started_at`,
-# `completed_at`, `duration_ms`) plus the `turn_id` every other turn row carries; it is not real data.
-def test_a_turn_aborted_event_is_an_interrupt_that_closes_its_turn() -> None:
-    line = _line(
-        20, "event_msg", {"type": "turn_aborted", "turn_id": TURN, "reason": "interrupted"}
-    )
-    (entry,) = parse_rollout_line(line, record=MAIN_RECORD)
-    assert isinstance(entry, Interrupt) and entry.turn == TURN
-    _, projection = project([entry])
-    assert [(closed.turn, closed.reason) for closed in projection.turns_closed] == [
-        (TURN, "interrupted")
+def test_a_recorded_abort_closes_its_turn_and_the_next_turn_can_complete() -> None:
+    lines = load_lines("rollout/session.jsonl")
+    aborted = next(line for line in lines if as_obj(line["payload"]).get("type") == "turn_aborted")
+    (entry,) = parse_rollout_line(aborted, record=MAIN_RECORD)
+    turn = "00000000-0000-7000-8000-000000000187"
+    next_turn = "00000000-0000-7000-8000-000000000195"
+    assert isinstance(entry, Interrupt) and entry.turn == turn
+    _, projection = project(parse_rollout(lines, record=MAIN_RECORD))
+    assert [
+        (closed.turn, closed.reason)
+        for closed in projection.turns_closed
+        if closed.turn in {turn, next_turn}
+    ] == [
+        (turn, "interrupted"),
+        (next_turn, "completed"),
     ]
     done = _line(21, "event_msg", {"type": "task_complete", "turn_id": TURN})
     (end,) = parse_rollout_line(done, record=MAIN_RECORD)

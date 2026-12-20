@@ -3,11 +3,10 @@ exports = ["rollout.py", "window.py"]
 [uses]
 "clock.py" = ["errors.py"]
 "items.py" = ["clock.py", "errors.py", "scalars.py", "shapes.py"]
-"parse.py" = ["clock.py", "errors.py", "items.py", "rollout.py", "scalars.py", "shapes.py"]
 "rollout.py" = ["clock.py", "errors.py", "items.py", "notice_links.py", "scalars.py", "shapes.py"]
 "scalars.py" = ["errors.py", "shapes.py"]
 "shapes.py" = ["errors.py"]
-"tests" = ["items.py", "parse.py", "rollout.py"]
+"tests" = ["items.py", "rollout.py"]
 "window.py" = ["rollout.py"]
 
 [purity]
@@ -16,7 +15,6 @@ exports = ["rollout.py", "window.py"]
 "clock.py" = "strict"
 "errors.py" = "strict"
 "items.py" = "strict"
-"parse.py" = "strict"
 "rollout.py" = "strict"
 "scalars.py" = "strict"
 "shapes.py" = "strict"

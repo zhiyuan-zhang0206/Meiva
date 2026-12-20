@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Iterable
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.jsonl import read_jsonl_rows
-from base.host.boundary.untyped import object_of
 from meiva_meta_harness.harness.session.transcript.drafts import (
     InboundPart,
     Projection,
@@ -34,28 +32,18 @@ def as_list(value: object) -> list[object]:
     return value
 
 
-def load_json(relative: str) -> Obj:
-    return as_obj(object_of(json.loads, (FIXTURES / relative).read_text()))
-
-
 def load_lines(relative: str) -> list[Obj]:
     return read_jsonl_rows(FIXTURES / relative)
 
 
-def page_rows(page: Obj) -> list[Obj]:
-    return [as_obj(row) for row in as_list(page["data"])]
-
-
-def row_item(row: Obj) -> Obj:
-    return as_obj(row["item"])
-
-
-def thread_turns(thread: Obj) -> list[Obj]:
-    return [as_obj(turn) for turn in as_list(as_obj(thread["thread"])["turns"])]
-
-
-def turn_items(turn: Obj) -> list[Obj]:
-    return [as_obj(item) for item in as_list(turn["items"])]
+def completed_items(rows: list[Obj], item_type: str) -> list[Obj]:
+    completed = [
+        payload
+        for row in rows
+        if row["type"] == "event_msg"
+        and (payload := as_obj(row["payload"]))["type"] == "item_completed"
+    ]
+    return [payload for payload in completed if as_obj(payload["item"])["type"] == item_type]
 
 
 def sent(wire_id: str, text: str, *, key: str | None = None) -> SentInput:
