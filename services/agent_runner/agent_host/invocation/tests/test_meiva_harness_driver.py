@@ -26,6 +26,8 @@ from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
+from base.db.sqlite.schema import SchemaVersionError
+from base.db.sqlite.schemas.meiva_harness import MEIVA_HARNESS_DB
 from base.host.credentials import NO_CREDENTIALS, HostCredentials
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
@@ -333,6 +335,20 @@ async def test_targeted_interrupt_and_stale_steer_leave_next_turn_eligible(tmp_p
         assert observations[0].status is ProjectedTurnStatus.INTERRUPTED
     finally:
         await session.close()
+
+
+def test_scan_record_rejects_wrong_harness_schema_version(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home)
+    config = _config(home)
+    factory = MeivaHarnessSessions(lambda _agent: config, writes, clock=_clock())
+    replace(MEIVA_HARNESS_DB, version=2).ensure(config.database, darwin=False, timeout_s=1)
+    before = config.database.read_bytes()
+
+    with pytest.raises(SchemaVersionError, match="SQLite schema version 2, expected 1"):
+        _ = factory.scan_record(AGENT, ("a" * 64,))
+
+    assert config.database.read_bytes() == before
 
 
 async def test_compact_can_open_a_session_before_any_chat(tmp_path: Path) -> None:

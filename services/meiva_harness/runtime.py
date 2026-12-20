@@ -48,7 +48,7 @@ from base.agents.messages.kwargs import NoteTag, read_meiva_kwargs
 from base.agents.questions.model import OpenQuestion
 from base.clock import Clock
 from base.clock.ids import new_uuid
-from base.db.sqlite.write import read_transaction, write_transaction
+from base.db.sqlite.schemas.meiva_harness import MEIVA_HARNESS_DB
 from base.host.boundary.untyped import object_mapping
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from base.host.env.agent_slices import AgentSlices
@@ -219,10 +219,10 @@ class HarnessRuntime:
         )
 
     def _read(self) -> AbstractContextManager[Connection]:
-        return read_transaction(self._spec.database, timeout_s=_SQLITE_TIMEOUT_S)
+        return MEIVA_HARNESS_DB.read(self._spec.database, timeout_s=_SQLITE_TIMEOUT_S)
 
     def _write(self) -> AbstractContextManager[Connection]:
-        return write_transaction(
+        return MEIVA_HARNESS_DB.write(
             self._spec.database, darwin=self._spec.darwin, timeout_s=_SQLITE_TIMEOUT_S
         )
 

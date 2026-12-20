@@ -34,24 +34,6 @@ from base.agents.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 from base.agents.history.checkpoint_serializer import CheckpointSerializer
 from base.host.boundary.untyped import object_mapping, object_of, object_sequence
 
-_SCHEMA = (
-    """CREATE TABLE IF NOT EXISTS meiva_harness_checkpoints (
-        thread_id TEXT NOT NULL, checkpoint_ns TEXT NOT NULL, checkpoint_id TEXT NOT NULL,
-        parent_checkpoint_id TEXT, type TEXT, checkpoint TEXT NOT NULL, metadata TEXT NOT NULL,
-        PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id)
-    ) STRICT, WITHOUT ROWID""",
-    """CREATE TABLE IF NOT EXISTS meiva_harness_checkpoint_blobs (
-        thread_id TEXT NOT NULL, checkpoint_ns TEXT NOT NULL, channel TEXT NOT NULL,
-        version TEXT NOT NULL, type TEXT NOT NULL, blob BLOB,
-        PRIMARY KEY (thread_id, checkpoint_ns, channel, version)
-    ) STRICT, WITHOUT ROWID""",
-    """CREATE TABLE IF NOT EXISTS meiva_harness_checkpoint_writes (
-        thread_id TEXT NOT NULL, checkpoint_ns TEXT NOT NULL, checkpoint_id TEXT NOT NULL,
-        task_id TEXT NOT NULL, task_path TEXT NOT NULL, idx INTEGER NOT NULL,
-        channel TEXT NOT NULL, type TEXT, blob BLOB NOT NULL,
-        PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)
-    ) STRICT, WITHOUT ROWID""",
-)
 _WRITE_STATEMENT = """INSERT INTO meiva_harness_checkpoint_writes
     (thread_id, checkpoint_ns, checkpoint_id, task_id, task_path, idx, channel, type, blob)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT """
@@ -156,12 +138,6 @@ def _split_checkpoint_values(
             continue
         external[channel] = value
     return inline, external
-
-
-def ensure_meiva_harness_checkpoint_schema(conn: Connection) -> None:
-    _require_transaction(conn)
-    for statement in _SCHEMA:
-        _ = conn.execute(statement)
 
 
 class MeivaHarnessCheckpointCodec(BaseCheckpointSaver[str]):

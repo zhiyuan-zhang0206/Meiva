@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import TypedDict
 
-from base.db.sqlite.write import read_transaction
+from base.db.sqlite.schemas.meiva_harness import MEIVA_HARNESS_DB
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
 from services.agent_runner.agent_host.invocation.projected_turn import TurnObservation
@@ -39,7 +39,7 @@ def meiva_evidence(
     book = prices if prices is not None else PriceBook(load_archive(), {})
     reply: str | None = None
     rows: dict[str, HostUsageRow] = {}
-    with read_transaction(database, timeout_s=5.0) as harness:
+    with MEIVA_HARNESS_DB.read(database, timeout_s=5.0) as harness:
         for inbox_id in reversed(tuple(inbox_ids)):
             reference = CheckpointReference(checkpoint_id=result.checkpoint_id, inbox_id=inbox_id)
             args: _CheckpointIdentity = {

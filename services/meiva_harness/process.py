@@ -16,7 +16,7 @@ from base.agents.messages.inbound import ClaimedInbound, InboundKind, InboundPee
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.questions.model import OpenQuestion
 from base.clock import Clock
-from base.db.sqlite.write import write_transaction
+from base.db.sqlite.schemas.meiva_harness import MEIVA_HARNESS_DB
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.providers.registry import build_model_catalog
@@ -44,7 +44,6 @@ from services.meiva_harness.protocol import (
     dump_frame,
     parse_host_frame,
 )
-from services.meiva_harness.record import ensure_harness_schema
 from services.meiva_harness.runtime import (
     DeliveredInput,
     HarnessOutcome,
@@ -216,8 +215,7 @@ def _prepare(
     model = bind_model(spec, slices, catalog)
     if not spec.workspace.is_dir():
         raise ValueError(f"Meiva harness workspace is missing: {spec.workspace}")
-    with write_transaction(spec.database, darwin=spec.darwin, timeout_s=_SQLITE_TIMEOUT_S) as conn:
-        ensure_harness_schema(conn)
+    MEIVA_HARNESS_DB.ensure(spec.database, darwin=spec.darwin, timeout_s=_SQLITE_TIMEOUT_S)
     return _Resources(spec, clock, rng, model, slices, catalog)
 
 

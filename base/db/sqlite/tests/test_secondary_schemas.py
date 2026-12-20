@@ -8,6 +8,7 @@ import pytest
 from base.db.sqlite.schema import SchemaVersionError, SqliteSchema
 from base.db.sqlite.schemas.browser_sessions import BROWSER_SESSIONS_DB
 from base.db.sqlite.schemas.computer_audit import COMPUTER_AUDIT_DB
+from base.db.sqlite.schemas.meiva_harness import MEIVA_HARNESS_DB
 from base.db.sqlite.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
 from base.db.sqlite.schemas.shells import SHELLS_DB
 
@@ -15,6 +16,18 @@ from base.db.sqlite.schemas.shells import SHELLS_DB
 @pytest.mark.parametrize(
     ("filename", "schema", "objects"),
     [
+        (
+            "meiva_harness.db",
+            MEIVA_HARNESS_DB,
+            [
+                ("index", "sqlite_autoindex_consumed_inputs_1"),
+                ("index", "sqlite_autoindex_consumed_inputs_2"),
+                ("table", "consumed_inputs"),
+                ("table", "meiva_harness_checkpoint_blobs"),
+                ("table", "meiva_harness_checkpoint_writes"),
+                ("table", "meiva_harness_checkpoints"),
+            ],
+        ),
         (
             "shells.sqlite3",
             SHELLS_DB,

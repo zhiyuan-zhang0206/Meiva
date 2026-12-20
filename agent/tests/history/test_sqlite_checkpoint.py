@@ -8,10 +8,9 @@ import pytest
 from agent.runtime.meiva_harness.sqlite_checkpoint import (
     CheckpointRow,
     InvalidMeivaHarnessCheckpointError,
-    ensure_meiva_harness_checkpoint_schema,
     read_meiva_harness_checkpoint,
 )
-from base.db.sqlite.write import read_transaction, write_transaction
+from base.db.sqlite.schemas.meiva_harness import MEIVA_HARNESS_DB
 
 _THREAD = "42"
 
@@ -44,30 +43,30 @@ def _checkpoint(
 
 
 def test_missing_checkpoint_blob_fails_strict_read(tmp_path: Path) -> None:
-    database = tmp_path / "agent.db"
-    with write_transaction(database, darwin=False, timeout_s=1) as conn:
-        ensure_meiva_harness_checkpoint_schema(conn)
+    database = tmp_path / "meiva_harness.db"
+    MEIVA_HARNESS_DB.ensure(database, darwin=False, timeout_s=1)
+    with MEIVA_HARNESS_DB.write(database, darwin=False, timeout_s=1) as conn:
         _ = conn.execute(
             "INSERT INTO meiva_harness_checkpoints VALUES (?,?,?,?,?,?,?)",
             _checkpoint("02", versions={"messages": "1"}),
         )
     with (
-        read_transaction(database, timeout_s=1) as conn,
+        MEIVA_HARNESS_DB.read(database, timeout_s=1) as conn,
         pytest.raises(InvalidMeivaHarnessCheckpointError, match="required blob"),
     ):
         _ = read_meiva_harness_checkpoint(conn, thread_id=_THREAD)
 
 
 def test_pre_version_4_checkpoint_fails_the_read(tmp_path: Path) -> None:
-    database = tmp_path / "agent.db"
-    with write_transaction(database, darwin=False, timeout_s=1) as conn:
-        ensure_meiva_harness_checkpoint_schema(conn)
+    database = tmp_path / "meiva_harness.db"
+    MEIVA_HARNESS_DB.ensure(database, darwin=False, timeout_s=1)
+    with MEIVA_HARNESS_DB.write(database, darwin=False, timeout_s=1) as conn:
         _ = conn.execute(
             "INSERT INTO meiva_harness_checkpoints VALUES (?,?,?,?,?,?,?)",
             _checkpoint("02", version=3),
         )
     with (
-        read_transaction(database, timeout_s=1) as conn,
+        MEIVA_HARNESS_DB.read(database, timeout_s=1) as conn,
         pytest.raises(InvalidMeivaHarnessCheckpointError, match="predates version 4"),
     ):
         _ = read_meiva_harness_checkpoint(conn, thread_id=_THREAD)

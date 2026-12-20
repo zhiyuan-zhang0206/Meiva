@@ -7,7 +7,7 @@ from uuid import UUID
 
 from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.clock import utc_now
-from base.db.sqlite.write import read_transaction
+from base.db.sqlite.schemas.meiva_harness import MEIVA_HARNESS_DB
 from services.agent_runner.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     verify_external_turn,
@@ -218,7 +218,7 @@ def _verify_harness_result(
         raise ResumeEvidenceError("Meiva harness turn has no projected inbox inputs")
     verified = False
     try:
-        with read_transaction(harness_db, timeout_s=5.0) as conn:
+        with MEIVA_HARNESS_DB.read(harness_db, timeout_s=5.0) as conn:
             for inbox_id in reversed(inputs):
                 reference = CheckpointReference(
                     checkpoint_id=result.checkpoint_id, inbox_id=inbox_id

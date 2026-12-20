@@ -1,4 +1,4 @@
-"""The Meiva Harness record: ``meiva_harness.db`` schema and its read helpers.
+"""The Meiva Harness record readers and consumed input writes.
 
 The harness process owns and writes this database. The host opens it read-only to project
 replies and model usage, and to check which inputs the record consumed.
@@ -17,10 +17,7 @@ from langgraph.checkpoint.base import CheckpointTuple
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from agent.runtime.meiva_harness.checkpoint_messages import as_messages
-from agent.runtime.meiva_harness.sqlite_checkpoint import (
-    ensure_meiva_harness_checkpoint_schema,
-    read_meiva_harness_checkpoint,
-)
+from agent.runtime.meiva_harness.sqlite_checkpoint import read_meiva_harness_checkpoint
 from base.agents.history.checkpoint_serializer import CheckpointSerializer
 from base.agents.history.timeline import build_timeline_items
 from base.agents.messages.timestamp_policy import TimestampPolicy
@@ -33,17 +30,6 @@ from base.native_process.runtime_incarnation import (
 from services.meiva_harness.protocol import input_uuid
 
 HARNESS_DB_FILENAME = "meiva_harness.db"
-
-_CONSUMED_SCHEMA = """
-CREATE TABLE IF NOT EXISTS consumed_inputs (
-    input_uuid TEXT PRIMARY KEY,
-    inbox_id INTEGER NOT NULL CHECK (inbox_id > 0),
-    input_key TEXT NOT NULL UNIQUE,
-    claimed_at TEXT NOT NULL,
-    checkpoint_id TEXT NOT NULL,
-    consumed_at TEXT NOT NULL
-) STRICT
-"""
 
 
 class CheckpointReference(BaseModel):
@@ -62,16 +48,10 @@ class ConsumedInput:
     consumed_at: datetime
 
 
-def ensure_harness_schema(conn: Connection) -> None:
-    ensure_meiva_harness_checkpoint_schema(conn)
-    _ = conn.execute(_CONSUMED_SCHEMA)
-
-
 def record_consumed_inputs(conn: Connection, records: Sequence[ConsumedInput]) -> None:
     query_only = object_of(conn.execute("PRAGMA query_only").fetchone)
     if query_only != (0,):
         raise RuntimeError("consumed inputs require a harness write transaction")
-    _ = conn.execute(_CONSUMED_SCHEMA)
     for record in records:
         derived_uuid = input_uuid(record.input_key)
         stored = object_of(
@@ -463,7 +443,6 @@ __all__ = [
     "ConsumedInput",
     "consumed_input_keys",
     "consumed_inputs_for_checkpoint",
-    "ensure_harness_schema",
     "find_final_checkpoint",
     "find_final_checkpoint_for_key",
     "read_harness_result",

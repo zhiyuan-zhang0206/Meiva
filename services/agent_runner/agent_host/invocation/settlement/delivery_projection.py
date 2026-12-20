@@ -16,7 +16,7 @@ from typing import TypedDict
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.to_user.delivery.sqlite_store import PublicationMode
-from base.db.sqlite.write import read_transaction
+from base.db.sqlite.schemas.meiva_harness import MEIVA_HARNESS_DB
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
 from base.log import logger
@@ -271,7 +271,7 @@ def meiva_reply(
     for inbox_id in reversed(tuple(inbox_ids)):
         reference = CheckpointReference(checkpoint_id=result.checkpoint_id, inbox_id=inbox_id)
         try:
-            with read_transaction(database, timeout_s=5.0) as harness:
+            with MEIVA_HARNESS_DB.read(database, timeout_s=5.0) as harness:
                 _, reply = read_harness_result(
                     harness,
                     session_id=result.session_id,

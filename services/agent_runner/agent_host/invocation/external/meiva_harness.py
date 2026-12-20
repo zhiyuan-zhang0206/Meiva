@@ -18,7 +18,7 @@ from base.agents.questions.model import OpenQuestion
 from base.agents.upload_delivery.host_attachments import attachment_notice, inbound_attachments
 from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
-from base.db.sqlite.write import read_transaction
+from base.db.sqlite.schemas.meiva_harness import MEIVA_HARNESS_DB
 from base.host.private_storage import write_private_bytes
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.protocol import HarnessSession
@@ -117,7 +117,7 @@ class MeivaHarnessSessions:
             raise ValueError("Meiva harness database is missing")
         reference = CheckpointReference(checkpoint_id=result.checkpoint_id, inbox_id=inbox_id)
         try:
-            with read_transaction(database, timeout_s=_SQLITE_TIMEOUT_S) as conn:
+            with MEIVA_HARNESS_DB.read(database, timeout_s=_SQLITE_TIMEOUT_S) as conn:
                 _, reply = read_harness_result(
                     conn,
                     session_id=result.session_id,
@@ -140,7 +140,7 @@ class MeivaHarnessSessions:
             return []
         reference = CheckpointReference(checkpoint_id=result.checkpoint_id, inbox_id=inbox_id)
         try:
-            with read_transaction(database, timeout_s=_SQLITE_TIMEOUT_S) as conn:
+            with MEIVA_HARNESS_DB.read(database, timeout_s=_SQLITE_TIMEOUT_S) as conn:
                 return read_harness_turn_messages(
                     conn,
                     session_id=result.session_id,
@@ -162,7 +162,7 @@ class MeivaHarnessSessions:
         gaps: list[ProjectionGap] = []
         now = self._clock.now()
         try:
-            with read_transaction(database, timeout_s=_SQLITE_TIMEOUT_S) as conn:
+            with MEIVA_HARNESS_DB.read(database, timeout_s=_SQLITE_TIMEOUT_S) as conn:
                 for key in consumed_input_keys(conn, keys):
                     observation = _record_observation(conn, session_id, key)
                     if observation is not None:
