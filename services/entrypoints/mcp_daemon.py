@@ -3,8 +3,10 @@
 import os
 
 from base.clock import SYSTEM_TIMERS
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import ProcessHomes, process_environment
 from base.host.system.hostport import Host
-from base.paths import meiva_home
+from base.paths.home import user_home
 from meiva.mcps.daemon_entry import BrowserRequest, serve
 from services.desktop.browser.routing.boot import browser_routes
 from services.desktop.browser.routing.session import RoutedBrowserSession
@@ -12,8 +14,11 @@ from services.desktop.browser.routing.ssh_browser import SshBrowser
 
 
 def main() -> None:
-    home = meiva_home()
-    routes = browser_routes(home=home, timers=SYSTEM_TIMERS, host=Host.system(environ=os.environ))
+    homes = ProcessHomes.from_environment(os.environ, user_home=user_home())
+    env = process_environment(ProcessKind.MCP_DAEMON, environ=os.environ, homes=homes)
+    routes = browser_routes(
+        home=homes.meiva_home, timers=SYSTEM_TIMERS, host=Host.system(environ=env)
+    )
 
     def browser_factory(request: BrowserRequest) -> RoutedBrowserSession:
         return RoutedBrowserSession(routes, local_request=request, ssh_browser_factory=SshBrowser)

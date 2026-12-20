@@ -3,6 +3,7 @@
 # meiva:link meiva/mcps/docs/mcps.md
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -23,6 +24,7 @@ class DaemonConfig:
     connect_timeout_seconds: float
     display_available: bool
     home: Path
+    stdio_environ: Mapping[str, str]
     project_root: Path
     browser_cdp_port: int
     pid: int = 0

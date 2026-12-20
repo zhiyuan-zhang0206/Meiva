@@ -28,7 +28,7 @@ import signal
 import subprocess
 import sys
 import urllib.error
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -38,9 +38,12 @@ from loguru import logger
 from base.clock import Clock, Timers
 from base.clock.system_zone import system_clock
 from base.host.env.port_table import FIXED_PORTS
+from base.host.env.process_lifecycle import ProcessKind, SidecarKind, spawn_plan
+from base.host.env.processes import ProcessHomes, process_environment
 from base.host.system.hostport import Host
 from base.host.system.probes import browser_incapability, resolve_chrome_binary
-from base.paths import chrome_mcp_socket, logs_dir, meiva_home
+from base.paths import chrome_mcp_socket, logs_dir
+from base.paths.home import user_home
 from services.desktop.sidecar_launch import (
     SidecarLaunch,
     add_launch_arguments,
@@ -108,27 +111,21 @@ def chrome_args(
 # Launch Chrome in its own session so stopping this keeper unit leaves Chrome running;
 # `binary` is the resolved Chrome executable and `args` the internal flags from `chrome_args`.
 def spawn_chrome(
-    binary: str, args: list[str], *, log_path: Path | None = None
+    binary: str, args: list[str], *, env: Mapping[str, str], log_path: Path | None = None
 ) -> subprocess.Popen[bytes]:
     try:
-        if log_path is not None:
-            with log_path.open("ab") as log_file:
-                return subprocess.Popen(  # noqa: S603
-                    args,
-                    executable=binary,
-                    stdin=subprocess.DEVNULL,
-                    stdout=log_file,
-                    stderr=log_file,
-                    start_new_session=True,
-                    close_fds=True,
-                )
-        return subprocess.Popen(  # noqa: S603
-            args,
-            executable=binary,
-            stdin=subprocess.DEVNULL,
-            start_new_session=True,
-            close_fds=True,
-        )
+        output = contextlib.nullcontext() if log_path is None else log_path.open("ab")
+        with output as log_file:
+            return subprocess.Popen(  # noqa: S603
+                args,
+                executable=binary,
+                stdin=subprocess.DEVNULL,
+                stdout=log_file,
+                stderr=log_file,
+                env=env,
+                start_new_session=spawn_plan(ProcessKind.CHROME).start_new_session,
+                close_fds=True,
+            )
     except OSError as exc:
         logger.error("meiva-browser spawn failed: {}", exc)
         sys.exit(127)
@@ -231,17 +228,11 @@ def watch_chrome(
 
 
 # meiva:note
-# The production companion constructor; tests inject `companion_factory` to observe the child argv
-# or stand in a deterministic child.
-def _new_companion(argv: list[str]) -> McpCompanion:
-    return McpCompanion(argv)
-
-
-# meiva:note
 # Run the browser daemon startup sequence with explicit host, config, and directory inputs.
 def run_browser_daemon(
     *,
     host: Host,
+    homes: ProcessHomes,
     cdp_port: int,
     chrome_binary: str | None,
     home: Path,
@@ -254,7 +245,7 @@ def run_browser_daemon(
     probe_occupancy: Callable[[int, Path], tuple[PortOccupancy, int | None]] = (
         probe_port_occupancy
     ),
-    companion_factory: Callable[[list[str]], McpCompanion] = _new_companion,
+    companion_factory: Callable[[list[str], Mapping[str, str]], McpCompanion] = McpCompanion,
 ) -> None:
     companion = companion_factory(
         companion_argv(
@@ -263,7 +254,8 @@ def run_browser_daemon(
             cdp_port=cdp_port,
             socket=chrome_mcp_socket(home, cdp_port),
             launch=launch_argv(launch=launch),
-        )
+        ),
+        process_environment(ProcessKind.BROWSER_COMPANION, environ=host.environ, homes=homes),
     )
     # meiva:note
     # Fail loud BEFORE the log redirect so the reason is visible in the
@@ -322,6 +314,7 @@ def run_browser_daemon(
     proc = spawn_chrome(
         binary,
         chrome_args(binary, cdp_port, profile, restore_last_session=should_restore),
+        env=process_environment(ProcessKind.CHROME, environ=host.environ, homes=homes),
         log_path=logs / "browser.log",
     )
     watch_chrome(profile, proc, timers=clock, poll_interval_s=poll_interval_s, companion=companion)
@@ -363,14 +356,13 @@ def parse_args(argv: Sequence[str] | None = None) -> BrowserDaemonArgs:
     )
 
 
-def _launch_environment(home: Path | None) -> tuple[dict[str, str], Path]:
-    resolved = meiva_home() if home is None else home.expanduser().resolve()
-    return dict(os.environ), resolved
-
-
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
-    env, home = _launch_environment(args.home)
+    homes = ProcessHomes.from_environment(os.environ, user_home=user_home())
+    env = process_environment(
+        ProcessKind.SIDECAR, environ=os.environ, homes=homes, sidecar=SidecarKind.BROWSER
+    )
+    home = (homes.meiva_home if args.home is None else args.home.expanduser()).resolve()
     cdp_port = args.cdp_port if args.cdp_port is not None else FIXED_PORTS["browser"]
     profile = (
         args.chrome_profile.expanduser().resolve()
@@ -379,6 +371,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     run_browser_daemon(
         host=Host.system(environ=env),
+        homes=homes,
         cdp_port=cdp_port,
         chrome_binary=args.chrome_binary,
         home=home,

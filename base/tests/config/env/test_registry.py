@@ -6,24 +6,6 @@ from __future__ import annotations
 import os
 
 
-def test_derived_keys_are_the_derive_env_surface() -> None:
-    from base.host.env.registry import derived_env_keys, health_port_env_aliases
-
-    expected = {
-        "MEIVA_CLUSTER_SECRET",
-        "MEIVA_GATEWAY_PORT",
-        "MEIVA_GATEWAY_URL",
-        "MEIVA_GATEWAY_HEALTH_URL",
-        "MEIVA_FRONTEND_HEALTHCHECK_URL",
-        "MEIVA_APP_PORT",
-        "MEIVA_MEMORY_SEARCH_PORT",
-        "MEIVA_MEMORY_SEARCH_URI",
-        "MEIVA_BROWSER_CDP_PORT",
-        "MEIVA_PERMISSIONS_HELPER_PORT",
-    } | set(health_port_env_aliases().values())
-    assert derived_env_keys() == expected
-
-
 def test_health_port_aliases_follow_the_env_key_shape() -> None:
     from base.host.env.registry import health_port_env_aliases
 

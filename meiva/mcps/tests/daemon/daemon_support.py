@@ -28,6 +28,7 @@ def daemon_config(home: Path, *, max_attempts: int = 3) -> DaemonConfig:
         connect_timeout_seconds=15.0,
         display_available=True,
         home=home,
+        stdio_environ={"HOME": str(home)},
         project_root=home,
         browser_cdp_port=CDP_PORT,
         socket_probe_timeout_seconds=0.3,

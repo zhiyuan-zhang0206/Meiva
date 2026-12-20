@@ -20,9 +20,12 @@ from base.clock import Clock, Timers
 from base.clock.system_zone import system_clock
 from base.cluster.machine import MachineFacts, MachineNameMissing
 from base.host.env.port_table import FIXED_PORTS
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import ProcessHomes, process_environment
 from base.log import logger
 from base.native_process.loaded_commit import LoadedCommit
-from base.paths import chrome_mcp_socket, ensure_mcp_socket_parent, meiva_home
+from base.paths import chrome_mcp_socket, ensure_mcp_socket_parent
+from base.paths.home import user_home
 from base.telemetry.process_logging import init_gateway_process
 from services.desktop.browser import page_lifecycle, session_restore
 from services.desktop.browser.mcp_upstream import (
@@ -702,11 +705,6 @@ def parse_args(argv: Sequence[str] | None = None) -> BrowserMcpArgs:
     )
 
 
-def _launch_environment(home: Path | None) -> tuple[dict[str, str], Path]:
-    resolved = meiva_home() if home is None else home.expanduser().resolve()
-    return dict(os.environ), resolved
-
-
 def _safe_machine_name(machine: MachineFacts) -> str:
     try:
         return machine.name()
@@ -717,7 +715,9 @@ def _safe_machine_name(machine: MachineFacts) -> str:
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     image = LoadedCommit.capture()
-    env, home = _launch_environment(args.home)
+    homes = ProcessHomes.from_environment(os.environ, user_home=user_home())
+    env = process_environment(ProcessKind.BROWSER_COMPANION, environ=os.environ, homes=homes)
+    home = (homes.meiva_home if args.home is None else args.home.expanduser()).resolve()
     launch = resolve_launch(name=args.machine_name)
     wiring = build_entry_wiring(
         env=env, image=image, home=home, launch=launch, cdp_port=args.cdp_port

@@ -268,9 +268,6 @@ def derive_env(rec: ClusterRecord, *, cluster_secret: str) -> dict[str, str]:
     return env
 
 
-# derive_env's output surface is `derived_env_keys()` in base/host/env/registry.py.
-
-
 def per_cluster_base_urls(rec: ClusterRecord) -> tuple[str, str]:
     """The base `(db_url, redis_url)` for a cluster's own instance — loopback at
     the cluster's allocated pg/redis ports by default, or the record's

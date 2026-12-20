@@ -25,30 +25,6 @@ def health_port_env_aliases() -> dict[str, str]:
     return {svc: f"MEIVA_{svc.upper()}_HEALTH_PORT" for svc in _HEALTH_PORT_SERVICES}
 
 
-# ── Derived sets (pure functions of the inventory, memoized on first use) ──
-
-_DERIVED_ENV_KEYS = frozenset(
-    {
-        "MEIVA_CLUSTER_SECRET",
-        "MEIVA_GATEWAY_PORT",
-        "MEIVA_GATEWAY_URL",
-        "MEIVA_GATEWAY_HEALTH_URL",
-        "MEIVA_FRONTEND_HEALTHCHECK_URL",
-        "MEIVA_APP_PORT",
-        "MEIVA_MEMORY_SEARCH_PORT",
-        "MEIVA_MEMORY_SEARCH_URI",
-        "MEIVA_BROWSER_CDP_PORT",
-        "MEIVA_PERMISSIONS_HELPER_PORT",
-    }
-)
-
-
-@lru_cache(maxsize=1)
-def derived_env_keys() -> frozenset[str]:
-    """The exact set of env-var names `derive_env()` produces."""
-    return _DERIVED_ENV_KEYS | frozenset(health_port_env_aliases().values())
-
-
 # meiva:note
 # This process's live environment, read-only: the one door below the config boot for a composition
 # root that hands the environment down as a value. A caller that must hand a child a modified view

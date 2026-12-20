@@ -194,6 +194,7 @@ class CredentialSourceKind(StrEnum):
 
 
 class FactKind(StrEnum):
+    OPTIONAL_PORT = "optional_port"
     TEXT = "text"
     PATH = "path"
     PATH_LIST = "path_list"
@@ -336,7 +337,7 @@ _DEPLOY_CHILD_RECIPE = ProcessRecipe(
         LaunchFact("NEXT_TELEMETRY_DISABLED", required=False),
         LaunchFact(GATEWAY_URL_ENV, required=False),
         LaunchFact("MEIVA_TURBOPACK_ROOT", _PATH_FACT, required=False),
-        LaunchFact("NEXT_PUBLIC_GATEWAY_PORT", _INTEGER_FACT, required=False),
+        LaunchFact("NEXT_PUBLIC_GATEWAY_PORT", FactKind.OPTIONAL_PORT, required=False),
         LaunchFact("GIT_ALTERNATE_OBJECT_DIRECTORIES", _PATH_LIST_FACT, required=False),
         LaunchFact("GIT_INDEX_FILE", _PATH_FACT, required=False),
         LaunchFact("GIT_AUTHOR_NAME", required=False),
@@ -503,7 +504,13 @@ PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] =
             meiva_home_env=MEIVA_HOME_ENV,
         ),
         _process_lifecycle.ProcessKind.HELPER_CHILD: _BASE_RECIPE,
-        _process_lifecycle.ProcessKind.MCP_CHILD: _BASE_RECIPE,
+        _process_lifecycle.ProcessKind.MCP_CHILD: ProcessRecipe(
+            os_keys=_BASE | {"SHELL", "TERM"},
+            path_mode=PathMode.UNCHANGED,
+            launch_facts=(LaunchFact("CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS", required=False),),
+            host_home_env=HOST_HOME_ENV,
+            meiva_home_env=MEIVA_HOME_ENV,
+        ),
         _process_lifecycle.ProcessKind.EXTERNAL_BRIDGE: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNIT,
@@ -521,7 +528,12 @@ PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] =
         ),
         _process_lifecycle.ProcessKind.CHROME: _BASE_RECIPE,
         _process_lifecycle.ProcessKind.BROWSER_COMPANION: _BASE_RECIPE,
-        _process_lifecycle.ProcessKind.SSH_TUNNEL: _BASE_RECIPE,
+        _process_lifecycle.ProcessKind.SSH_TUNNEL: ProcessRecipe(
+            os_keys=_BASE | {"SSH_AUTH_SOCK"},
+            path_mode=PathMode.UNCHANGED,
+            host_home_env=HOST_HOME_ENV,
+            meiva_home_env=MEIVA_HOME_ENV,
+        ),
         _process_lifecycle.ProcessKind.DESKTOP: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNCHANGED,
@@ -554,6 +566,8 @@ def _require_absolute(name: str, path: Path) -> Path:
 def _normalized_fact(fact: LaunchFact, raw: object) -> str:
     if not isinstance(raw, str):
         raise TypeError(f"launch fact {fact.name} must be a string")
+    if fact.fact_kind is FactKind.OPTIONAL_PORT and raw == "":
+        return raw
     value = raw.strip()
     if not value:
         raise ValueError(f"launch fact {fact.name} must not be blank")
@@ -562,11 +576,13 @@ def _normalized_fact(fact: LaunchFact, raw: object) -> str:
             raise ValueError(f"launch fact {fact.name} must be an absolute path, got {raw!r}")
     elif fact.fact_kind is FactKind.PATH_LIST:
         entries = value.split(os.pathsep)
-        if not entries or any(not entry or not Path(entry).is_absolute() for entry in entries):
+        if any(not Path(entry).is_absolute() for entry in entries):
             raise ValueError(
                 f"launch fact {fact.name} must be a list of absolute paths, got {raw!r}"
             )
-    elif fact.fact_kind is FactKind.INTEGER and not (value.isascii() and value.isdigit()):
+    elif fact.fact_kind in (FactKind.INTEGER, FactKind.OPTIONAL_PORT) and not (
+        value.isascii() and value.isdigit()
+    ):
         raise ValueError(f"launch fact {fact.name} must be an integer, got {raw!r}")
     return value
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import socket
 import subprocess
 import threading
@@ -9,8 +10,11 @@ from typing import TypeGuard
 
 from base.clock import Timers
 from base.host.boundary.untyped import object_of
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import ProcessHomes, process_environment
 from base.host.permissions_helper.client import PermissionsHelperError
 from base.host.remote_hosts import RemoteHostConfig
+from base.paths.home import user_home
 
 from .plan import ssh_tunnel_argv
 
@@ -50,9 +54,21 @@ def _port_accepting(port: int) -> bool:
         return False
 
 
+def ssh_environment() -> dict[str, str]:
+    return process_environment(
+        ProcessKind.SSH_TUNNEL,
+        environ=os.environ,
+        homes=ProcessHomes.from_environment(os.environ, user_home=user_home()),
+    )
+
+
 def _launch_ssh(argv: list[str]) -> subprocess.Popen[bytes]:
     return subprocess.Popen(  # noqa: S603
-        argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
+        argv,
+        env=ssh_environment(),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
     )
 
 

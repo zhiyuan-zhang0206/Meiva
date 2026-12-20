@@ -41,6 +41,8 @@ def test_derive_env_ports_and_urls(tmp_path: Path):
     assert env["MEIVA_GATEWAY_URL"] == "http://localhost:18000"
     assert env["MEIVA_GATEWAY_HEALTH_URL"] == "http://localhost:18000/api/health"
     assert env["MEIVA_FRONTEND_HEALTHCHECK_URL"] == "http://localhost:18001"
+    assert set(registry.health_port_env_aliases().values()) <= env.keys()
+    assert "MEIVA_PGBOUNCER_PORT" not in env
 
 
 def test_derive_env_refuses_an_empty_cluster_secret(tmp_path: Path):
@@ -50,21 +52,6 @@ def test_derive_env_refuses_an_empty_cluster_secret(tmp_path: Path):
             _rec(tmp_path),
             cluster_secret="",
         )
-
-
-def test_derived_env_keys_in_sync(tmp_path: Path):
-    """derived_env_keys() (used to strip leaked prod values from cluster
-    subprocesses) must exactly match the keys derive_env actually produces —
-    the registry declaration is the derive surface, this test is the verifier
-    that producer and declaration cannot drift. MEIVA_PGBOUNCER_PORT is
-    deliberately on NEITHER side — the pooler port is a registry fact, never
-    an env key."""
-    env = cluster.derive_env(
-        _rec(tmp_path),
-        cluster_secret="sekret",  # noqa: S106 — test fixture, not a real secret
-    )
-    assert set(env) == registry.derived_env_keys()
-    assert "MEIVA_PGBOUNCER_PORT" not in env
 
 
 def test_per_cluster_base_urls_point_at_own_instance_ports(tmp_path: Path):
@@ -162,5 +149,3 @@ def test_health_port_tables_in_sync():
     # (settings alias, dotenv_boot force set) breaks this loudly
     for svc, var in registry.health_port_env_aliases().items():
         assert var == f"MEIVA_{svc.upper()}_HEALTH_PORT", f"{svc} -> {var}"
-    # every health var is part of the derive surface (subprocess strip + force)
-    assert set(registry.health_port_env_aliases().values()) <= registry.derived_env_keys()

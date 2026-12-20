@@ -11,15 +11,18 @@ import json
 import os
 import shutil
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Final
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_env import GATEWAY_URL_ENV
+from base.host.env.harness_binaries import harness_unit_path
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
+from base.paths.home import user_home as account_home
 
 from .contracts import SubprocessRunner
 from .deploy_inputs import tree_digest
@@ -60,17 +63,31 @@ def _link(link: Path, target: Path) -> None:
     link.symlink_to(os.path.relpath(target, link.parent))
 
 
-def _launchd_env(
-    user_home: Path | None, extra_path: str | None, *dirs: Path | None
+def _build_environment(
+    *,
+    user_home: Path,
+    host_home: Path | None,
+    meiva_home: Path | None,
+    extra_path: str | None,
+    bin_dirs: Sequence[Path],
+    facts: Mapping[str, str],
 ) -> dict[str, str]:
-    """A minimal environment that works under launchd, where the login PATH is absent."""
-    parts = [str(d) for d in dirs if d is not None]
-    if extra_path:
-        parts.append(extra_path)
-    env: dict[str, str] = {"PATH": ":".join(parts) if parts else os.environ.get("PATH", "")}
-    if user_home is not None:
-        env["HOME"] = str(user_home)
-    return env
+    path = harness_unit_path(
+        leading=[*(str(path) for path in bin_dirs), extra_path or os.environ.get("PATH", "")],
+        home=user_home,
+        what="deploy build environment",
+    )
+    homes = ProcessHomes.from_environment(os.environ, user_home=user_home.resolve())
+    if host_home is not None:
+        homes = replace(homes, host_home=host_home.resolve())
+    if meiva_home is not None:
+        homes = replace(homes, meiva_home=meiva_home.resolve())
+    return process_environment(
+        ProcessKind.DEPLOY_CHILD,
+        environ={**os.environ, "PATH": path},
+        homes=homes,
+        launch_facts=facts,
+    )
 
 
 def ensure_shared_venv(
@@ -91,10 +108,17 @@ def ensure_shared_venv(
     if not hit:
         staging = venv.with_name(f".tmp-{key}-{os.getpid()}")
         shutil.rmtree(staging, ignore_errors=True)
-        env = _launchd_env(user_home, extra_path, uv_bin.parent if uv_bin.is_absolute() else None)
-        env["UV_PROJECT_ENVIRONMENT"] = str(staging)
+        facts = {"UV_PROJECT_ENVIRONMENT": str(staging.resolve())}
         if uv_cache_dir is not None:
-            env["UV_CACHE_DIR"] = str(uv_cache_dir)
+            facts["UV_CACHE_DIR"] = str(uv_cache_dir.resolve())
+        env = _build_environment(
+            user_home=account_home() if user_home is None else user_home,
+            host_home=host_home,
+            meiva_home=None,
+            extra_path=extra_path,
+            bin_dirs=(uv_bin.parent,) if uv_bin.is_absolute() else (),
+            facts=facts,
+        )
         rc, output = run(
             [
                 str(uv_bin),
@@ -128,31 +152,30 @@ def web_env(
     meiva_home: Path | None = None,
     gateway_port: int,
     single_origin: bool = False,
+    turbopack_root: Path | None = None,
 ) -> dict[str, str]:
-    """The web build environment from the Web process recipe; build-only knobs are added after."""
-    pnpm_dir = Path(pnpm_bin).parent if Path(pnpm_bin).is_absolute() else None
-    candidates = [
-        *(
-            str(path)
-            for path in (node_bin.parent if node_bin is not None else None, pnpm_dir)
-            if path
-        ),
-        extra_path or os.environ.get("PATH", ""),
-    ]
-    path = ":".join(dict.fromkeys(part for part in candidates if part))
-    resolved_user = user_home.resolve()
-    resolved_host = resolved_user / ".meiva" / "host" if host_home is None else host_home.resolve()
-    resolved_meiva = resolved_user / ".meiva" if meiva_home is None else meiva_home.resolve()
-    env = process_environment(
-        ProcessKind.WEB,
-        environ={"PATH": path},
-        homes=ProcessHomes(resolved_user, resolved_host, resolved_meiva),
-        launch_facts={GATEWAY_URL_ENV: f"http://127.0.0.1:{gateway_port}"},
-    )
+    """Build the pnpm child environment including the web build launch facts."""
+    pnpm_path = Path(pnpm_bin)
+    facts = {
+        "NODE_ENV": "production",
+        "NEXT_TELEMETRY_DISABLED": "1",
+        GATEWAY_URL_ENV: f"http://127.0.0.1:{gateway_port}",
+    }
     if single_origin:
         # An empty gateway port makes every page call its own origin, whatever host reaches it.
-        env["NEXT_PUBLIC_GATEWAY_PORT"] = ""
-    return env
+        facts["NEXT_PUBLIC_GATEWAY_PORT"] = ""
+    if turbopack_root is not None:
+        facts["MEIVA_TURBOPACK_ROOT"] = str(turbopack_root.resolve())
+    return _build_environment(
+        user_home=user_home,
+        host_home=host_home,
+        meiva_home=meiva_home,
+        extra_path=extra_path,
+        bin_dirs=tuple(
+            path.parent for path in (node_bin, pnpm_path) if path is not None and path.is_absolute()
+        ),
+        facts=facts,
+    )
 
 
 def ensure_shared_node_modules(
@@ -278,11 +301,10 @@ def ensure_web_build(
             meiva_home=meiva_home,
             gateway_port=gateway_port,
             single_origin=single_origin,
+            # The pooled node_modules symlink must stay within Turbopack's root.
+            turbopack_root=host_home,
         )
-        # cwd must hold package.json: a corepack pnpm shim reads packageManager from it.
-        # node_modules is a symlink into the pool, outside `ui/web`; Turbopack
-        # rejects links that leave its root, so widen the root to the host home.
-        env["MEIVA_TURBOPACK_ROOT"] = str(host_home.resolve())
+        # The corepack pnpm shim reads packageManager from this cwd's package.json.
         rc, output = run([str(pnpm_bin), "build"], env, cwd=web)
         if rc != 0 or not (web / ".next" / "BUILD_ID").is_file():
             raise RuntimeError(f"web build failed (rc={rc}): {output.strip()[-400:]}")

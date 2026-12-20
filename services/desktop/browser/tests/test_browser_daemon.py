@@ -13,7 +13,7 @@ import json
 import socket
 import sys
 import threading
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import cast
@@ -23,6 +23,7 @@ import pytest
 import services.desktop.browser.daemon as bd
 from base.clock import Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
+from base.host.env.processes import ProcessHomes
 from base.host.system.hostport import Host
 from base.host.system.tests.fake_commands import DARWIN_ARM64, fake_host
 from base.paths import chrome_mcp_socket
@@ -36,8 +37,8 @@ _COMPANION_CHILD = Path(__file__).with_name("companion_child.py")
 _LAUNCH = SidecarLaunch("desk")
 
 
-def _sleeping_companion(_argv: list[str]) -> McpCompanion:
-    return McpCompanion([sys.executable, str(_COMPANION_CHILD), "sleep"])
+def _sleeping_companion(_argv: list[str], env: Mapping[str, str]) -> McpCompanion:
+    return McpCompanion([sys.executable, str(_COMPANION_CHILD), "sleep"], env)
 
 
 class _FakeCompanion:
@@ -57,8 +58,8 @@ class _FakeCompanion:
 
 def _recording_companion(
     captured: list[str], started: list[bool], stopped: list[bool]
-) -> Callable[[list[str]], McpCompanion]:
-    def factory(argv: list[str]) -> McpCompanion:
+) -> Callable[[list[str], Mapping[str, str]], McpCompanion]:
+    def factory(argv: list[str], _env: Mapping[str, str]) -> McpCompanion:
         captured.extend(argv)
         return cast(McpCompanion, _FakeCompanion(started, stopped))
 
@@ -168,6 +169,7 @@ def test_main_asserts_capable_then_execvps_chrome(tmp_path: Path, restore: bool)
     port = _closed_port()
     with pytest.raises(SystemExit) as exc:
         bd.run_browser_daemon(
+            homes=ProcessHomes(tmp_path, tmp_path, tmp_path),
             host=_capable_host(fake_chrome),
             cdp_port=port,
             chrome_binary=str(fake_chrome),
@@ -218,6 +220,7 @@ def test_the_readiness_wait_precedes_the_profile_directory(tmp_path: Path) -> No
     clock = Clock(ClockConfig("UTC", "UTC"), timers=timers)
     with pytest.raises(SystemExit):
         bd.run_browser_daemon(
+            homes=ProcessHomes(tmp_path, tmp_path, tmp_path),
             host=_capable_host(fake_chrome),
             cdp_port=_closed_port(),
             chrome_binary=str(fake_chrome),
@@ -240,6 +243,7 @@ def test_main_propagates_capability_failure(tmp_path: Path) -> None:
     incapable = fake_host(platform=DARWIN_ARM64, programs={})
     with pytest.raises(RuntimeError, match="no npx"):
         bd.run_browser_daemon(
+            homes=ProcessHomes(tmp_path, tmp_path, tmp_path),
             host=incapable,
             cdp_port=9222,
             chrome_binary="/chrome",
@@ -269,6 +273,7 @@ def test_main_refuses_when_cdp_port_already_served(
     chrome = tmp_path / "chrome"
     with _serve_200_once() as port, pytest.raises(SystemExit) as exc:
         bd.run_browser_daemon(
+            homes=ProcessHomes(tmp_path, tmp_path, tmp_path),
             host=_capable_host(chrome),
             cdp_port=port,
             chrome_binary=str(chrome),
@@ -333,14 +338,14 @@ def test_watch_chrome_exits_zero_on_sigterm_without_killing_browser(tmp_path: Pa
         encoding="utf-8",
     )
     child_script.chmod(0o755)
-    proc = bd.spawn_chrome(str(child_script), [str(child_script)])
+    proc = bd.spawn_chrome(str(child_script), [str(child_script)], env={})
     try:
         bd.watch_chrome(
             tmp_path,
             proc,
             timers=system_clock(),
             poll_interval_s=0.01,
-            companion=_sleeping_companion([]),
+            companion=_sleeping_companion([], {}),
         )
         assert proc.poll() is None
     finally:
@@ -358,14 +363,14 @@ def test_watch_chrome_exits_nonzero_when_browser_disappears(tmp_path: Path) -> N
         encoding="utf-8",
     )
     child_script.chmod(0o755)
-    proc = bd.spawn_chrome(str(child_script), [str(child_script)])
+    proc = bd.spawn_chrome(str(child_script), [str(child_script)], env={})
     with pytest.raises(SystemExit) as exc:
         bd.watch_chrome(
             tmp_path,
             proc,
             timers=system_clock(),
             poll_interval_s=0.01,
-            companion=_sleeping_companion([]),
+            companion=_sleeping_companion([], {}),
         )
     assert exc.value.code == 1
 
@@ -390,6 +395,7 @@ def test_fresh_launch_hosts_the_mcp_child_on_the_derived_socket(tmp_path: Path) 
     stopped: list[bool] = []
     with pytest.raises(SystemExit) as exc:
         bd.run_browser_daemon(
+            homes=ProcessHomes(tmp_path, tmp_path, tmp_path),
             host=_capable_host(fake_chrome),
             cdp_port=port,
             chrome_binary=str(fake_chrome),
@@ -398,6 +404,7 @@ def test_fresh_launch_hosts_the_mcp_child_on_the_derived_socket(tmp_path: Path) 
             logs=tmp_path,
             clock=system_clock(),
             launch=_LAUNCH,
+            readiness_sequence=[StartupReadiness(True)],
             poll_interval_s=0.01,
             companion_factory=_recording_companion(captured, started, stopped),
         )
@@ -427,6 +434,7 @@ def test_adopt_launch_hosts_the_mcp_child_on_the_derived_socket(tmp_path: Path) 
     stopped: list[bool] = []
     with pytest.raises(SystemExit) as exc:
         bd.run_browser_daemon(
+            homes=ProcessHomes(tmp_path, tmp_path, tmp_path),
             host=_capable_host(fake_chrome),
             cdp_port=port,
             chrome_binary=str(fake_chrome),

@@ -32,6 +32,8 @@ from base.clock.system_zone import system_clock
 from base.cluster.machine import MachineFacts, MachineNameMissing
 from base.host.boundary.json_values import is_object_dict
 from base.host.env.port_table import FIXED_PORTS
+from base.host.env.process_lifecycle import ProcessKind, SidecarKind
+from base.host.env.processes import ProcessHomes, process_environment
 from base.host.permissions_helper.client import PermissionsHelperError
 from base.host.remote_hosts import (
     RemoteHostConfig,
@@ -43,7 +45,7 @@ from base.host.system.hostport import Host
 from base.host.system.probes import permissions_helper_incapability
 from base.log import logger
 from base.native_process.loaded_commit import LoadedCommit
-from base.paths import computer_mcp_socket, ensure_mcp_socket_parent, meiva_home
+from base.paths import computer_mcp_socket, ensure_mcp_socket_parent
 from base.paths.home import user_home as resolve_user_home
 from base.sessions.helperproc import helper_client
 from base.telemetry.process_logging import init_gateway_process
@@ -629,11 +631,6 @@ def parse_args(argv: Sequence[str] | None = None) -> ComputerMcpArgs:
     )
 
 
-def _launch_environment(home: Path | None) -> tuple[dict[str, str], Path]:
-    resolved = (meiva_home() if home is None else home.expanduser()).resolve()
-    return dict(os.environ), resolved
-
-
 def _safe_machine_name(machine: MachineFacts) -> str:
     try:
         return machine.name()
@@ -644,7 +641,11 @@ def _safe_machine_name(machine: MachineFacts) -> str:
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     image = LoadedCommit.capture()
-    env, process_home = _launch_environment(args.home)
+    homes = ProcessHomes.from_environment(os.environ, user_home=resolve_user_home())
+    env = process_environment(
+        ProcessKind.SIDECAR, environ=os.environ, homes=homes, sidecar=SidecarKind.COMPUTER_MCP
+    )
+    process_home = (homes.meiva_home if args.home is None else args.home.expanduser()).resolve()
     launch = resolve_launch(name=args.machine_name)
     machine = MachineFacts.of(name=launch.name, role=())
     clock = system_clock(env)
@@ -670,7 +671,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             clock=clock,
             home=process_home,
             local_machine=_safe_machine_name(machine),
-            user_home=resolve_user_home(),
+            user_home=homes.user_home,
             source_sha=image.sha,
             config=COMPUTER_USE_CONFIG,
             darwin_sqlite=host.platform.system == "darwin",

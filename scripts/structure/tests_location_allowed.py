@@ -263,6 +263,10 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "helper process wire contract and execution isolation driven over temporary sockets and child processes",
     ),
+    "tests/contracts/test_desktop_mcp_launcher_environment.py": (
+        "contract",
+        "audits launcher source in both meiva/ and services/ for explicit process environments",
+    ),
     "tests/contracts/test_meizel_data.py": (
         "contract",
         "pins this repository's checker data (meizel.toml roles against pyproject.toml, the meizel.policy.toml allowance counts, approved patch sites and TypeScript test doubles); the checker is an installed dependency",

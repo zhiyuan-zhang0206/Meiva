@@ -10,7 +10,7 @@ dies so the supervisor restarts both.
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from loguru import logger
@@ -49,8 +49,11 @@ def companion_argv(
 class McpCompanion:
     """The MCP socket child of one browser unit: started with the keeper loop, stopped with it."""
 
-    def __init__(self, argv: list[str], *, stop_timeout_s: float = SHUTDOWN_CEILING_S) -> None:
+    def __init__(
+        self, argv: list[str], env: Mapping[str, str], *, stop_timeout_s: float = SHUTDOWN_CEILING_S
+    ) -> None:
         self._argv = argv
+        self._env = env
         self._stop_timeout_s = stop_timeout_s
         self._proc: subprocess.Popen[bytes] | None = None
 
@@ -59,7 +62,9 @@ class McpCompanion:
             "meiva-browser: starting in-unit browser-mcp (--socket {})",
             _socket_log_value(self._argv),
         )
-        self._proc = subprocess.Popen(self._argv, stdin=subprocess.DEVNULL, close_fds=True)  # noqa: S603
+        self._proc = subprocess.Popen(  # noqa: S603
+            self._argv, env=self._env, stdin=subprocess.DEVNULL, close_fds=True
+        )
 
     def exit_code(self) -> int | None:
         """None while the child runs; otherwise its exit code, never 0 (an unexpected exit)."""

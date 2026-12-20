@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import PurePosixPath, PureWindowsPath
 
 from base.host.remote_hosts import RemoteHostConfig
+from services.desktop.remote.ssh_tunnel import ssh_environment
 
 from .remote_files import upload_name
 
@@ -98,6 +99,7 @@ async def stage_ssh_upload(
         "--",
         config.ssh_host,
         _command(config, filename),
+        env=ssh_environment(),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,

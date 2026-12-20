@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from base.host.env.agent_env import (
+    AGENT_ID_ENV,
     CHROME_MCP_SOCKET_ENV,
     COMPUTER_MCP_SOCKET_ENV,
     HOST_SDK_SOCKET_ENV,
@@ -12,6 +13,8 @@ from base.host.env.agent_env import (
     host_sdk_socket_from,
 )
 from base.host.env.port_table import FIXED_PORTS
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import ProcessHomes, process_environment
 from base.lm.harness.session.acp.transport import StdioMcpServer, StdioMcpToolScope
 from base.paths import (
     chrome_mcp_socket,
@@ -93,13 +96,20 @@ def _bridge_scope(
     name: str,
     module: str,
     python: Path,
-    env: tuple[tuple[str, str], ...],
+    environ: Mapping[str, str],
+    facts: Mapping[str, str],
 ) -> StdioMcpToolScope:
+    env = process_environment(
+        ProcessKind.MCP_WRAPPER,
+        environ=environ,
+        homes=ProcessHomes.from_environment(environ, user_home=Path(environ["HOME"])),
+        launch_facts=facts,
+    )
     server = StdioMcpServer(
         name=name,
         command=python,
         args=("-m", module),
-        env=env,
+        env=tuple(env.items()),
     )
     return StdioMcpToolScope(
         server=server,
@@ -120,9 +130,11 @@ def desktop_mcp_scopes(
     run_dir = resolve_run_dir(socket_path, environ)
     chrome_sock = _resolve_chrome_socket(run_dir, environ)
     computer_sock = _resolve_computer_socket(run_dir, environ)
-    shared_env: list[tuple[str, str]] = []
+    shared_facts: dict[str, str] = {}
     if host_sock := host_sdk_socket_from(environ):
-        shared_env.append((HOST_SDK_SOCKET_ENV, host_sock))
+        shared_facts[HOST_SDK_SOCKET_ENV] = host_sock
+    if agent_id := environ.get(AGENT_ID_ENV):
+        shared_facts[AGENT_ID_ENV] = agent_id
     scopes: list[StdioMcpToolScope] = []
     if is_active_socket(chrome_sock) and chrome_sock is not None:
         scopes.append(
@@ -130,7 +142,8 @@ def desktop_mcp_scopes(
                 name="chrome",
                 module="services.desktop.browser.mcp_wrapper",
                 python=python,
-                env=(*shared_env, (CHROME_MCP_SOCKET_ENV, str(chrome_sock))),
+                environ=environ,
+                facts={**shared_facts, CHROME_MCP_SOCKET_ENV: str(chrome_sock)},
             )
         )
     if is_active_socket(computer_sock) and computer_sock is not None:
@@ -139,7 +152,8 @@ def desktop_mcp_scopes(
                 name="computer-use",
                 module="services.desktop.computer.mcp_wrapper",
                 python=python,
-                env=(*shared_env, (COMPUTER_MCP_SOCKET_ENV, str(computer_sock))),
+                environ=environ,
+                facts={**shared_facts, COMPUTER_MCP_SOCKET_ENV: str(computer_sock)},
             )
         )
     return tuple(scopes)

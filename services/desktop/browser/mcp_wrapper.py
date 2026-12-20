@@ -37,9 +37,12 @@ from base.host.env.agent_env import (
     host_sdk_socket_from,
 )
 from base.host.env.port_table import FIXED_PORTS
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import ProcessHomes, process_environment
 from base.host.net.resilience import retry_asleep
 from base.host.system.hostport import Host
 from base.paths import chrome_mcp_socket, chrome_mcp_socket_candidates, meiva_home
+from base.paths.home import user_home
 from services.desktop.browser.routing.mcp_socket_bridge import (
     CONNECT_TIMEOUT_S,
     ReconnectingLink,
@@ -224,13 +227,16 @@ def main(argv: Sequence[str] | None = None) -> None:
         )
         return
     home = meiva_home()
+    env = process_environment(
+        ProcessKind.MCP_WRAPPER,
+        environ=os.environ,
+        homes=ProcessHomes.from_environment(os.environ, user_home=user_home()),
+    )
     asyncio.run(
         _serve(
             socket_path=chrome_mcp_socket(home, FIXED_PORTS["browser"]),
             timeout_reader=lambda: CONNECT_TIMEOUT_S,
-            routes=browser_routes(
-                home=home, timers=SYSTEM_TIMERS, host=Host.system(environ=dict(os.environ))
-            ),
+            routes=browser_routes(home=home, timers=SYSTEM_TIMERS, host=Host.system(environ=env)),
             agent_id=agent_id,
         )
     )

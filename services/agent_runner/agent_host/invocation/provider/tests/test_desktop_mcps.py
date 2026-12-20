@@ -59,6 +59,10 @@ def test_desktop_mcp_long_node_home_server_client_parity(tmp_path: Path) -> None
     s_comp = _bind_unix_socket(comp_sock)
     try:
         base_env = {
+            "HOME": str(tmp_path),
+            "OPENAI_API_KEY": "not forwarded",
+            "HTTPS_PROXY": "http://proxy.example",
+            "MEIVA_AGENT_ID": "42",
             MEIVA_HOME_ENV: str(long_home),
             HOST_SDK_SOCKET_ENV: str(host_sock),
         }
@@ -74,6 +78,14 @@ def test_desktop_mcp_long_node_home_server_client_parity(tmp_path: Path) -> None
         assert [scope.server.name for scope in scopes] == ["chrome", "computer-use"]
         assert dict(scopes[0].server.env)[CHROME_MCP_SOCKET_ENV] == str(chrome_sock)
         assert dict(scopes[1].server.env)[COMPUTER_MCP_SOCKET_ENV] == str(comp_sock)
+        for scope in scopes:
+            child = dict(scope.server.env)
+            assert (
+                child["HOME"],
+                child["MEIVA_AGENT_ID"],
+                child["HTTPS_PROXY"],
+                child.get("OPENAI_API_KEY"),
+            ) == (str(tmp_path), "42", "http://proxy.example", None)
 
         assert mcps.direct_desktop_proxy("chrome", base_env) is not None
         assert mcps.direct_desktop_proxy("computer_use", base_env) is not None
@@ -102,7 +114,7 @@ def test_desktop_mcp_scopes_mount_only_active_sockets_and_never_meiva_host() -> 
         empty = desktop_mcps.desktop_mcp_scopes(
             python=Path(sys.executable),
             socket_path=host_sock,
-            environ={HOST_SDK_SOCKET_ENV: str(host_sock)},
+            environ={"HOME": td, HOST_SDK_SOCKET_ENV: str(host_sock)},
         )
         assert empty == ()
 
@@ -112,7 +124,7 @@ def test_desktop_mcp_scopes_mount_only_active_sockets_and_never_meiva_host() -> 
             scopes = desktop_mcps.desktop_mcp_scopes(
                 python=Path(sys.executable),
                 socket_path=host_sock,
-                environ={HOST_SDK_SOCKET_ENV: str(host_sock)},
+                environ={"HOME": td, HOST_SDK_SOCKET_ENV: str(host_sock)},
             )
             names = [scope.server.name for scope in scopes]
             assert names == ["chrome", "computer-use"]

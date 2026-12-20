@@ -11,6 +11,7 @@ user's stop budget, and the stop-aware sleep
 from __future__ import annotations
 
 import asyncio
+import os
 import signal
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack, suppress
@@ -21,13 +22,16 @@ from typing import NoReturn
 
 import anyio
 from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import get_default_environment, stdio_client
+from mcp.client.stdio import stdio_client
 from mcp.shared.exceptions import MCPError
 from mcp.types import CONNECTION_CLOSED, REQUEST_TIMEOUT
 
 from base import telemetry
 from base.clock import Timers
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import ProcessHomes, process_environment
 from base.log import logger
+from base.paths.home import user_home
 from services.desktop.browser.shutdown_budget import SHUTDOWN_STEP_TIMEOUT_S
 
 # meiva:note
@@ -137,7 +141,12 @@ def upstream_server_params(
                 else []
             ),
         ],
-        env={**get_default_environment(), "CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS": "1"},
+        env=process_environment(
+            ProcessKind.MCP_CHILD,
+            environ=os.environ,
+            homes=ProcessHomes.from_environment(os.environ, user_home=user_home()),
+            launch_facts={"CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS": "1"},
+        ),
     )
 
 

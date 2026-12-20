@@ -68,7 +68,7 @@ def test_browser_daemon_refuses_the_retired_mcp_socket_flag(tmp_path: Path) -> N
 
 
 def test_a_dead_companion_never_reports_a_clean_exit(tmp_path: Path) -> None:
-    companion = McpCompanion(_child("exit"))
+    companion = McpCompanion(_child("exit"), {})
     companion.start()
     assert companion._proc is not None
     _ = companion._proc.wait(timeout=10)
@@ -78,7 +78,8 @@ def test_a_dead_companion_never_reports_a_clean_exit(tmp_path: Path) -> None:
 def test_start_logs_the_companion_socket(tmp_path: Path) -> None:
     sock = tmp_path / "m.sock"
     companion = McpCompanion(
-        [sys.executable, str(_CHILD), "exit", "--socket", str(sock), "--machine-name", "desk"]
+        [sys.executable, str(_CHILD), "exit", "--socket", str(sock), "--machine-name", "desk"],
+        {},
     )
     messages: list[str] = []
     sink_id = logger.add(messages.append, level="INFO", format="{message}")
@@ -94,7 +95,7 @@ def test_start_logs_the_companion_socket(tmp_path: Path) -> None:
 
 def test_watch_chrome_exits_nonzero_and_cleans_up_when_the_companion_dies(tmp_path: Path) -> None:
     browser = subprocess.Popen(_child("sleep"))  # noqa: S603
-    companion = McpCompanion(_child("exit"))
+    companion = McpCompanion(_child("exit"), {})
     try:
         with pytest.raises(SystemExit) as exc:
             bd.watch_chrome(
@@ -109,7 +110,7 @@ def test_watch_chrome_exits_nonzero_and_cleans_up_when_the_companion_dies(tmp_pa
 
 @pytest.mark.requires_host("linux")
 def test_stop_terminates_a_running_companion(tmp_path: Path) -> None:
-    companion = McpCompanion(_child("sleep"))
+    companion = McpCompanion(_child("sleep"), {})
     companion.start()
     assert companion.exit_code() is None
     proc = companion._proc
@@ -120,7 +121,7 @@ def test_stop_terminates_a_running_companion(tmp_path: Path) -> None:
 
 @pytest.mark.requires_host("linux")
 def test_stop_kills_a_companion_that_ignores_sigterm(tmp_path: Path) -> None:
-    companion = McpCompanion(_child("stubborn"), stop_timeout_s=0.3)
+    companion = McpCompanion(_child("stubborn"), {}, stop_timeout_s=0.3)
     companion.start()
     proc = companion._proc
     assert proc is not None
@@ -131,7 +132,7 @@ def test_stop_kills_a_companion_that_ignores_sigterm(tmp_path: Path) -> None:
 
 @pytest.mark.requires_host("linux")
 def test_stop_leaves_no_companion_process_behind(tmp_path: Path) -> None:
-    companion = McpCompanion(_child("sleep"))
+    companion = McpCompanion(_child("sleep"), {})
     companion.start()
     proc = companion._proc
     assert proc is not None

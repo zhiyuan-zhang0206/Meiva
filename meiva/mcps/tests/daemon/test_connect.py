@@ -96,6 +96,18 @@ async def test_a_stdio_server_connects_and_its_stack_releases_the_child(
     assert not psutil.pid_exists(pid)
 
 
+async def test_stdio_refuses_an_explicit_host_credential(
+    unit_home: Path, config: DaemonConfig
+) -> None:
+    spawn_log = unit_home / "spawns.log"
+    spec = fixture_entry(fixture_spawn_log=spawn_log, openai_api_key=1)
+    write_servers(unit_home, {"fs": spec})
+
+    with pytest.raises(ValueError, match=r"reserved environment names.*OPENAI_API_KEY"):
+        await daemon_mod.connect_server("fs", config, {})
+    assert not spawn_log.exists()
+
+
 async def test_a_command_that_cannot_start_raises(unit_home: Path, config: DaemonConfig) -> None:
     write_servers(unit_home, {"gone": {"command": str(unit_home / "no-such-server")}})
     with pytest.raises(FileNotFoundError):

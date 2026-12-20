@@ -31,8 +31,6 @@ def test_home_is_not_the_users_real_home() -> None:
 def test_gateway_url_is_not_the_real_one() -> None:
     """The gateway URL is the suite's own, not whatever this box is enrolled with.
 
-    It is in `derived_env_keys()` and reaches off the box, so it is asserted against
-    the reserved-by-RFC-2606 `.invalid` host the suite pins rather than merely "not
-    the real value".
+    The suite pins the gateway URL to a reserved `.invalid` host.
     """
     assert os.environ["MEIVA_GATEWAY_URL"] == "http://test-gateway.invalid:8000"

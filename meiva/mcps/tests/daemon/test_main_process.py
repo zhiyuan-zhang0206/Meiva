@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import signal
 import subprocess
@@ -26,7 +27,13 @@ def daemon_command(*args: str) -> list[str]:
 
 
 def daemon_env(home: Path) -> dict[str, str]:
-    return {**os.environ, "MEIVA_HOME": str(home)}
+    return {
+        **os.environ,
+        "MEIVA_HOME": str(home),
+        "MEIVA_NODE_HOME": str(home.with_name("host")),
+        "MEIVA_TEST_UNLISTED": "ambient-only",
+        "HTTPS_PROXY": "http://proxy.invalid:8443",
+    }
 
 
 # meiva:note
@@ -61,7 +68,8 @@ def wait_until_live(socket_path: str, proc: subprocess.Popen[bytes], timeout: fl
 def test_the_daemon_serves_the_shared_socket_and_stops_on_sigterm(short_dir: Path) -> None:
     home = short_dir / "h"
     home.mkdir()
-    write_servers(home, {"fs": fixture_entry()})
+    env_log = home / "child-environment.json"
+    write_servers(home, {"fs": fixture_entry(fixture_env_log=env_log)})
     socket_path = str(home / "run" / "mcp_daemon.sock")
 
     with running_daemon(home, short_dir) as proc:
@@ -73,6 +81,13 @@ def test_the_daemon_serves_the_shared_socket_and_stops_on_sigterm(short_dir: Pat
         assert proc.wait(timeout=15) == 0
 
     assert [tool["name"] for tool in tools][:2] == ["echo", "pid"]
+    assert json.loads(env_log.read_text(encoding="utf-8")) == {
+        "HOME": str(Path.home()),
+        "MEIVA_HOME": str(home),
+        "MEIVA_NODE_HOME": str(home.with_name("host")),
+        "HTTPS_PROXY": "http://proxy.invalid:8443",
+        "MEIVA_TEST_UNLISTED": None,
+    }
     assert not Path(socket_path).exists()
 
 

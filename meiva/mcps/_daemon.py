@@ -49,6 +49,8 @@ from base.host.boundary.fields import (
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.port_table import FIXED_PORTS
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import FORBIDDEN_ENV_NAMES, ProcessHomes, process_environment
 from base.host.remote_hosts import has_remote_hosts
 from base.host.system.hostport import Host
 from base.host.system.probes import display_available
@@ -57,8 +59,9 @@ from base.paths import (
     computer_mcp_socket,
     ensure_mcp_socket_parent,
     mcp_daemon_shared_socket,
-    meiva_home,
 )
+from base.paths.home import user_home
+from base.paths.private_dir import ensure_private_dir
 from meiva.mcps._guards import reap_stale_daemons, socket_is_live, unlink_own_socket
 from meiva.mcps._plan import HttpConnect, StdioConnect, plan_connect, unmet_requirement
 from meiva.mcps._policy import DaemonConfig, retry_delay
@@ -254,7 +257,7 @@ async def connect_server(
     if isinstance(plan, HttpConnect):
         return await connect_http(plan, oauth_locks, config.connect_timeout_seconds, config.home)
     if isinstance(plan, StdioConnect):
-        return await connect_stdio(server, plan, config.connect_timeout_seconds, home=config.home)
+        return await connect_stdio(server, plan, config)
     if plan.service == "browser":
         if browser_factory is not None:
             return await connect_routed_browser(
@@ -267,18 +270,24 @@ async def connect_server(
 # meiva:note
 # Spawn the stdio child of `plan` and initialize an MCP session over it; the child's stderr is discarded. On failure the local stack is closed so no resources (subprocess, pipes, fds) leak.
 async def connect_stdio(
-    server: str, plan: StdioConnect, timeout_seconds: float, *, home: Path
+    server: str, plan: StdioConnect, config: DaemonConfig
 ) -> tuple[ClientSession, AsyncExitStack]:
     from mcp import StdioServerParameters
     from mcp.client.stdio import stdio_client
 
     # meiva:note
     # Our own servers launch their interpreter by a relative path, which resolves against the child's cwd: installed packages from their own dir (isolated venv), built-ins from the repo root. Plugin and machine entries get None.
-    cwd = server_cwd(server, home=home)
+    cwd = server_cwd(server, home=config.home)
+    supplied = plan.env or {}
+    forbidden = sorted(supplied.keys() & FORBIDDEN_ENV_NAMES)
+    if forbidden:
+        raise ValueError(
+            f"MCP server {server!r} configures reserved environment names: {forbidden}"
+        )
     params = StdioServerParameters(
         command=plan.command,
         args=list(plan.args),
-        env=dict(plan.env) if plan.env else None,
+        env={**supplied, **config.stdio_environ},
         cwd=cwd,
     )
     local_stack = AsyncExitStack()
@@ -287,14 +296,14 @@ async def connect_stdio(
         try:
             read, write = await asyncio.wait_for(
                 local_stack.enter_async_context(stdio_client(params, errlog=devnull)),
-                timeout=timeout_seconds,
+                timeout=config.connect_timeout_seconds,
             )
         except BaseException:
             devnull.close()
             raise
         devnull.close()
         session = await local_stack.enter_async_context(ClientSession(read, write))
-        await asyncio.wait_for(session.initialize(), timeout=timeout_seconds)
+        await asyncio.wait_for(session.initialize(), timeout=config.connect_timeout_seconds)
     except BaseException:
         await local_stack.aclose()
         raise
@@ -580,10 +589,13 @@ async def run_daemon(
 # meiva:note
 # The daemon's composition root: the host facts it reads once, as the value every later function takes. The home is the one this process runs for, the project root is the checkout this code runs from, the browser listens on the fixed port of the port table and the connect timeout is the module constant; no `.env` is read.
 def daemon_config_from_process() -> DaemonConfig:
+    homes = ProcessHomes.from_environment(os.environ, user_home=user_home())
+    daemon_env = process_environment(ProcessKind.MCP_DAEMON, environ=os.environ, homes=homes)
     return DaemonConfig(
         connect_timeout_seconds=MCP_CONNECT_TIMEOUT_SECONDS,
-        display_available=display_available(host=Host.system(environ=os.environ)),
-        home=meiva_home(),
+        display_available=display_available(host=Host.system(environ=daemon_env)),
+        home=ensure_private_dir(homes.meiva_home),
+        stdio_environ=process_environment(ProcessKind.MCP_CHILD, environ=os.environ, homes=homes),
         project_root=Path(__file__).resolve().parents[2],
         browser_cdp_port=FIXED_PORTS["browser"],
         pid=os.getpid(),
