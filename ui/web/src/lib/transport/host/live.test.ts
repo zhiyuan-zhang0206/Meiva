@@ -8,8 +8,7 @@ import { readLiveQuestions } from "./live-question-wire";
 
 import { readEarlierChatTimeline, readLiveRosterResult, readLiveTimeline, type LiveChatAgent, type LiveInboxTurn, type LiveTurn } from "./live-wire";
 
-const readLiveRoster = (value: unknown) => readLiveRosterResult(value, ignore).agents;
-const ignore = () => undefined;
+const readLiveRoster = (value: unknown) => readLiveRosterResult(value).agents;
 
 const live: LiveChatAgent = {
   agent: "0190a000-0000-7000-8000-00000045a121", alias: "42",
@@ -45,17 +44,18 @@ describe("live Chat transport", () => {
     }
   });
 
-  it("skips malformed rows without granting access and rejects duplicate UUIDs", async () => {
+  it("rejects a whole roster with a malformed row or duplicate UUID", async () => {
     const malformed = [
       { ...live, capabilities: undefined }, { ...live, agent: "42" },
       { ...live, alias: "0042" }, { ...live, alias: 42 },
       { ...live, alias: "9223372036854775808" },
     ];
-    const report = vi.fn();
-    expect(readLiveRosterResult({ agents: [...malformed, live], unavailable_hosts: [] }, report).agents).toEqual([live]);
-    expect(report).toHaveBeenCalledTimes(malformed.length);
-    const { client } = await connected(() => Promise.resolve(Response.json({ agents: malformed, unavailable_hosts: [] })));
-    await expect(client.roster(signalled)).resolves.toEqual({ agents: [], unavailableHosts: [] });
+    for (const bad of malformed) {
+      expect(() => readLiveRoster({ agents: [live, bad], unavailable_hosts: [] }))
+        .toThrow("Invalid live Chat roster row");
+    }
+    const { client } = await connected(() => Promise.resolve(Response.json({ agents: [live, ...malformed], unavailable_hosts: [] })));
+    await expect(client.roster(signalled)).rejects.toThrow("Invalid live Chat roster row");
     expect(() => client.prepareSubmit(live)).toThrow("unavailable");
     expect(() => readLiveRoster({ agents: [live, { ...live, alias: "43" }], unavailable_hosts: [] })).toThrow("lineage");
   });
@@ -65,7 +65,7 @@ describe("live Chat transport", () => {
     "2026-02-29T08:00:00Z",
     "2026-12-15T25:00:00Z",
     "2026-12-15T08:00:00+24:00",
-  ])("reports and skips a roster row with invalid last_seen_at %s", (last_seen_at) => {
+  ])("rejects a roster row with invalid last_seen_at %s", (last_seen_at) => {
     const external = {
       ...live, kind: "external", harness: "external_mcp", status: "online",
       agent: "0190a000-0000-7000-8000-00000045a122",
@@ -74,10 +74,8 @@ describe("live Chat transport", () => {
     const invalid = {
       ...external, agent: "0190a000-0000-7000-8000-00000045a123", last_seen_at,
     };
-    const report = vi.fn();
-    expect(readLiveRosterResult({ agents: [live, invalid, healthy], unavailable_hosts: [] }, report).agents)
-      .toEqual([live, healthy]);
-    expect(report).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("/last_seen_at"));
+    expect(() => readLiveRoster({ agents: [live, invalid, healthy], unavailable_hosts: [] }))
+      .toThrow("/last_seen_at");
   });
 
   it("accepts distinct agent UUIDs sharing an alias and disambiguated by label", () => {
@@ -95,7 +93,7 @@ describe("live Chat transport", () => {
       kind: "external",
       harness: "claude_duet",
     };
-    expect(readLiveRosterResult({ agents: [first, second], unavailable_hosts: [] }, ignore)).toEqual({
+    expect(readLiveRosterResult({ agents: [first, second], unavailable_hosts: [] })).toEqual({
       agents: [first, second],
       unavailableHosts: [],
     });
@@ -114,7 +112,7 @@ describe("live Chat transport", () => {
       { ...row, llm_model: [] },
       { ...row, spawned_at: "2026-09-14T10:12:22-01:00" },
     ]) {
-      expect(readLiveRoster({ agents: [corrupt], unavailable_hosts: [] })).toEqual([]);
+      expect(() => readLiveRoster({ agents: [corrupt], unavailable_hosts: [] })).toThrow("Invalid live Chat roster");
     }
     expect(() => readLiveRoster({ agents: [{ ...row, parent: { agent: row.agent } }], unavailable_hosts: [] })).toThrow("lineage");
     const cycle = [row, { ...live, ...parent, parent: { agent: live.agent } }];
@@ -132,9 +130,8 @@ describe("live Chat transport", () => {
       expect(current.reasoning_effort).toBe(effort ?? undefined);
     }
     for (const host_model of [{ model: "" }, { model: "current-model" }, { model: 5, reasoning_effort: null }]) {
-      const report = vi.fn();
-      expect(readLiveRosterResult({ agents: [{ ...row, host_model }], unavailable_hosts: [] }, report).agents).toEqual([]);
-      expect(report).toHaveBeenCalledWith(expect.stringContaining("malformed roster row"));
+      expect(() => readLiveRoster({ agents: [{ ...row, host_model }], unavailable_hosts: [] }))
+        .toThrow("Invalid live Chat roster row");
     }
   });
 
@@ -153,7 +150,7 @@ describe("live Chat transport", () => {
     expect(parse(worker).subagents).toEqual([{
       ...worker, source: "platform", active_shells_count: 0, active_schedules_count: 0, active_workers_count: 0,
     }]);
-    expect(parse({ ...worker, active_workers_count: -1 })).toBeUndefined();
+    expect(() => parse({ ...worker, active_workers_count: -1 })).toThrow("Invalid live Chat roster");
 
     const harnessSubagent = {
       source: "harness", agent: null, external_id: "conv-abc", alias: null,
@@ -167,7 +164,7 @@ describe("live Chat transport", () => {
       { ...harnessSubagent, display_to_user: true },
       { ...harnessSubagent, agent: worker.agent },
     ]) {
-      expect(parse(bad)).toBeUndefined();
+      expect(() => parse(bad)).toThrow("Invalid live Chat roster");
     }
   });
 
@@ -190,7 +187,7 @@ describe("live Chat transport", () => {
       { ...harnessShell, inspectable: true },
       { ...harnessShell, shell_session_id: 1 },
     ]) {
-      expect(readLiveRoster({ agents: [{ ...live, shells: [bad] }], unavailable_hosts: [] })).toEqual([]);
+      expect(() => readLiveRoster({ agents: [{ ...live, shells: [bad] }], unavailable_hosts: [] })).toThrow("Invalid live Chat roster");
     }
   });
 
@@ -214,7 +211,7 @@ describe("live Chat transport", () => {
       { ...harness, id: platform.id },
       { ...harness, next_launch_at: "2026-12-13" },
     ]) {
-      expect(readLiveRoster({ agents: [{ ...live, active_schedules: [invalid] }], unavailable_hosts: [] })).toEqual([]);
+      expect(() => readLiveRoster({ agents: [{ ...live, active_schedules: [invalid] }], unavailable_hosts: [] })).toThrow("Invalid live Chat roster");
     }
   });
 
@@ -223,18 +220,17 @@ describe("live Chat transport", () => {
     const page = { entries: [turn], next_cursor: null };
     const work_items = Array.from({ length: 70 }, (_, index) => ({ ...item, item_id: `call-${index}` }));
     const workPage = { ...page, entries: [{ ...turn, work_items }] };
-    expect(readLiveTimeline(page, null, ignore)).toEqual(page);
-    expect(readLiveTimeline(workPage, null, ignore)).toEqual(workPage);
+    expect(readLiveTimeline(page, null)).toEqual(page);
+    expect(readLiveTimeline(workPage, null)).toEqual(workPage);
     const progress = { item_id: "progress", kind: "agent_chat", user_facing: true, payload: "Working" };
     const running = { ...page, entries: [{ ...turn, status: "running", reply: null, work_items: [progress] }] };
-    expect(readLiveTimeline(running, null, ignore)).toEqual(running);
+    expect(readLiveTimeline(running, null)).toEqual(running);
     for (const invalid of [
       [{ ...item, item_id: "" }], [{ ...item, kind: "system_prompt" }],
       [{ ...item, payload: 1 }], [{ ...item, sdk_calls: [{ method: "Read" }] }],
     ]) {
-      const report = vi.fn();
-      expect(readLiveTimeline({ ...page, entries: [{ ...turn, work_items: invalid }] }, null, report).entries).toEqual([]);
-      expect(report).toHaveBeenCalledWith(expect.stringContaining("malformed inbox row 37: /work_items/0"));
+      expect(() => readLiveTimeline({ ...page, entries: [{ ...turn, work_items: invalid }] }, null))
+        .toThrow("/work_items/0");
     }
   });
 
@@ -244,7 +240,7 @@ describe("live Chat transport", () => {
       { input_created_at: "2026-12-14T03:10:01.123456+00:00", reply_created_at: "2026-12-14T03:11:02Z" },
     ]) {
       const page = { entries: [{ ...turn, ...fields }], next_cursor: null };
-      expect(readLiveTimeline(page, null, ignore)).toEqual(page);
+      expect(readLiveTimeline(page, null)).toEqual(page);
     }
     for (const fields of [
       { input_created_at: "2026-12-14T03:10:01" },
@@ -252,9 +248,7 @@ describe("live Chat transport", () => {
       { reply_created_at: 123 },
     ]) {
       const page = { entries: [{ ...turn, ...fields }], next_cursor: null };
-      const report = vi.fn();
-      expect(readLiveTimeline(page, null, report).entries).toEqual([]);
-      expect(report).toHaveBeenCalledOnce();
+      expect(() => readLiveTimeline(page, null)).toThrow("Invalid live Chat inbox row");
     }
   });
 
@@ -379,8 +373,8 @@ describe("live Chat transport", () => {
     )));
     await client.roster(signalled);
     expect(await client.timeline(live.agent, null, signalled)).toEqual({ entries: [], next_cursor: null, prior_messages: prior });
-    expect(readLiveTimeline({ entries: [turn], next_cursor: null, prior_messages: prior }, null, ignore).prior_messages).toEqual(prior);
-    expect(() => readLiveTimeline({ entries: [turn], next_cursor: "seq1:37", prior_messages: prior }, null, ignore)).toThrow("Invalid prior Chat");
+    expect(readLiveTimeline({ entries: [turn], next_cursor: null, prior_messages: prior }, null).prior_messages).toEqual(prior);
+    expect(() => readLiveTimeline({ entries: [turn], next_cursor: "seq1:37", prior_messages: prior }, null)).toThrow("Invalid prior Chat");
     for (const bad of [
       [prior[1], prior[0]],
       [prior[0], prior[0]],
@@ -388,18 +382,18 @@ describe("live Chat transport", () => {
       [{ ...prior[0], id: "not-a-message-id" }],
       [{ ...prior[0], created_at: "2026-01-15T08:00:00" }],
     ]) {
-      expect(() => readLiveTimeline({ entries: [], next_cursor: null, prior_messages: bad }, null, ignore)).toThrow("Invalid prior Chat");
+      expect(() => readLiveTimeline({ entries: [], next_cursor: null, prior_messages: bad }, null)).toThrow("Invalid prior Chat");
     }
   });
 
   it("refuses history cursor loops and prior-only responses with live entries", () => {
     const message = { id: "a".repeat(64), role: "assistant", content: "Older", created_at: "2026-01-15T08:00:00Z" };
     const page = { entries: [], next_cursor: null, prior_messages: [message], next_before_prior_id: "older:2" };
-    expect(readEarlierChatTimeline(page, "older:1", ignore)).toEqual(page);
-    expect(() => readEarlierChatTimeline(page, "older:2", ignore)).toThrow("Invalid earlier Chat page");
-    expect(() => readEarlierChatTimeline({ ...page, entries: [turn] }, "older:1", ignore)).toThrow("Invalid earlier Chat page");
-    expect(() => readLiveTimeline({ ...page, entries: [turn], next_cursor: "seq1:37" }, null, ignore)).toThrow();
-    expect(() => readEarlierChatTimeline({ ...page, next_before_prior_id: "latest" }, "older:1", ignore)).toThrow("Invalid earlier Chat cursor");
+    expect(readEarlierChatTimeline(page, "older:1")).toEqual(page);
+    expect(() => readEarlierChatTimeline(page, "older:2")).toThrow("Invalid earlier Chat page");
+    expect(() => readEarlierChatTimeline({ ...page, entries: [turn] }, "older:1")).toThrow("Invalid earlier Chat page");
+    expect(() => readLiveTimeline({ ...page, entries: [turn], next_cursor: "seq1:37" }, null)).toThrow();
+    expect(() => readEarlierChatTimeline({ ...page, next_before_prior_id: "latest" }, "older:1")).toThrow("Invalid earlier Chat cursor");
   });
 
   it("accepts 4096 prior messages with two MiB of text without advancing the live cursor", () => {
@@ -409,7 +403,7 @@ describe("live Chat transport", () => {
       content: "a".repeat(512),
       created_at: "2026-01-15T08:00:00Z",
     }));
-    const result = readLiveTimeline({ entries: [], next_cursor: null, prior_messages }, null, ignore);
+    const result = readLiveTimeline({ entries: [], next_cursor: null, prior_messages }, null);
     expect(result.prior_messages).toHaveLength(4096);
     expect(result.next_cursor).toBeNull();
   });
@@ -474,8 +468,8 @@ describe("live Chat transport", () => {
   });
 
   it("checks the shape of required unavailable Host metadata", () => {
-    expect(readLiveRosterResult({ agents: [], unavailable_hosts: [] }, ignore).unavailableHosts).toEqual([]);
-    expect(readLiveRosterResult({ agents: [], unavailable_hosts: ["main-mini"] }, ignore).unavailableHosts).toEqual(["main-mini"]);
+    expect(readLiveRosterResult({ agents: [], unavailable_hosts: [] }).unavailableHosts).toEqual([]);
+    expect(readLiveRosterResult({ agents: [], unavailable_hosts: ["main-mini"] }).unavailableHosts).toEqual(["main-mini"]);
     expect(() => readLiveRoster({ agents: [] })).toThrow("unavailable_hosts");
     for (const invalid of [null, "main-mini", [""], [405], ["air", "air"], ["mini", "air"]]) {
       expect(() => readLiveRoster({ agents: [], unavailable_hosts: invalid })).toThrow("Invalid live Chat roster");
@@ -512,15 +506,15 @@ describe("live Chat transport", () => {
     }
   });
 
-  it("leaves out and reports repeated or rounded inbox positions when paging", async () => {
-    for (const [entries, kept] of [
-      [[turn, turn], [turn]],
-      [[{ ...turn, inbox_id: 9007199254740992, inbox_id_decimal: "9007199254740993" }], []],
+  it("rejects a page with repeated or rounded inbox identities", async () => {
+    for (const entries of [
+      [turn, turn],
+      [{ ...turn, inbox_id: 9007199254740992, inbox_id_decimal: "9007199254740993" }],
     ] as const) {
       const { client } = await connected((path) => Promise.resolve(Response.json(path === rosterPath
         ? { agents: [live], unavailable_hosts: [] } : { entries, next_cursor: null })));
       await client.roster(signalled);
-      expect((await client.timeline(live.agent, null, signalled)).entries).toEqual(kept);
+      await expect(client.timeline(live.agent, null, signalled)).rejects.toThrow("Invalid");
     }
   });
 });
@@ -659,10 +653,10 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
     up_to_seq: "12",
   }));
 
-  expect(readLiveRoster({ agents: [{ ...external, kind: "unknown" }], unavailable_hosts: [] })).toEqual([]);
+  expect(() => readLiveRoster({ agents: [{ ...external, kind: "unknown" }], unavailable_hosts: [] })).toThrow("Invalid live Chat roster");
 });
 
-it("parses live agent steps snapshots and degrades gracefully on 404 and 405", async () => {
+it("parses live agent steps snapshots and rejects error snapshots", async () => {
   const snapshot = {
     goal: "Inspect the change and wait for the CI check",
     steps: [
@@ -688,14 +682,10 @@ it("parses live agent steps snapshots and degrades gracefully on 404 and 405", a
   expect(await client.steps(row, signalled)).toEqual(snapshot);
   expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${base}/steps`);
 
-  mode = 404;
-  expect(await client.steps(row, signalled)).toBeUndefined();
-
-  mode = 405;
-  expect(await client.steps(row, signalled)).toBeUndefined();
-
-  mode = 500;
-  await expect(client.steps(row, signalled)).rejects.toMatchObject({ status: 500 });
+  for (const status of [404, 405, 500] as const) {
+    mode = status;
+    await expect(client.steps(row, signalled)).rejects.toMatchObject({ status });
+  }
 
   mode = "bad";
   await expect(client.steps(row, signalled)).rejects.toThrow("Invalid agent steps snapshot");
@@ -782,10 +772,10 @@ it("gates live activity reads on capabilities.activity", async () => {
 });
 
 it("validates timeline cursors with the generated owner pattern", () => {
-  expect(readLiveTimeline({ entries: [turn], next_cursor: "seq1:37" }, null, ignore).next_cursor).toBe("seq1:37");
-  expect(() => readLiveTimeline({ entries: [turn], next_cursor: "attached:bad" }, null, ignore)).toThrow("Invalid live Chat timeline");
-  expect(() => readLiveTimeline({ entries: [turn], next_cursor: "attached:a:s:0:0:1" }, null, ignore)).toThrow("Invalid live Chat timeline");
-  expect(() => readLiveTimeline({ entries: [turn], next_cursor: "seq1:9223372036854775808" }, null, ignore)).toThrow("Invalid live Chat timeline");
+  expect(readLiveTimeline({ entries: [turn], next_cursor: "seq1:37" }, null).next_cursor).toBe("seq1:37");
+  expect(() => readLiveTimeline({ entries: [turn], next_cursor: "attached:bad" }, null)).toThrow("Invalid live Chat timeline");
+  expect(() => readLiveTimeline({ entries: [turn], next_cursor: "attached:a:s:0:0:1" }, null)).toThrow("Invalid live Chat timeline");
+  expect(() => readLiveTimeline({ entries: [turn], next_cursor: "seq1:9223372036854775808" }, null)).toThrow("Invalid live Chat timeline");
 });
 
 it("rejects the retired allow_other question flag through the feed validator", () => {

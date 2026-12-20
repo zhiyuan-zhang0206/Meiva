@@ -35,6 +35,7 @@ import {
   readLiveTimeline,
   readLiveWorkspaceDocument,
   type LiveChatAgent,
+  type LiveRosterSnapshot,
 } from "./live-wire";
 
 import { checkChatViewReceipt } from "./view-wire";
@@ -47,15 +48,10 @@ export const LIVE_ROSTER = CHAT_LIVE_AGENTS;
 export const INBOX_REJECTED_BEFORE_ADMISSION = "rejected-before-admission";
 
 interface LiveSession {
-  liveAgents: ReadonlyMap<AgentUuid, LiveChatAgent>;
+  roster: LiveRosterSnapshot | null;
 }
 
 type Request = (path: string, signal?: AbortSignal, body?: unknown) => Promise<unknown>;
-
-/** A malformed row the roster or timeline reader left out. */
-function reportSkippedRow(problem: string) {
-  console.warn(`[live-chat] skipped ${problem}`);
-}
 
 function sameGrant(left: LiveChatAgent, right: LiveChatAgent): boolean {
   return left.node === right.node &&
@@ -82,7 +78,7 @@ type Stream = (path: string, signal: AbortSignal, emit: (frame: LiveChatFrame) =
 
 export function createLiveChatClient(authorize: () => LiveSession, request: Request, stream: Stream) {
   function requireGrant(row: LiveChatAgent, action: keyof LiveChatAgent["capabilities"]) {
-    const current = authorize().liveAgents.get(row.agent);
+    const current = authorize().roster?.agents.find(({ agent }) => agent === row.agent);
     if (!current || !sameGrant(current, row) || !current.capabilities[action]) {
       throw new ApiError(403, "The live Chat action is unavailable.");
     }
@@ -90,7 +86,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
   }
 
   function requireScope(session: LiveSession, row: LiveChatAgent) {
-    const current = session.liveAgents.get(row.agent);
+    const current = session.roster?.agents.find(({ agent }) => agent === row.agent);
     if (authorize() !== session || !current || !sameGrant(current, row)) {
       throw new ApiError(409, "The live Chat scope changed.");
     }
@@ -160,19 +156,19 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       const session = authorize();
       const path = focus === null ? LIVE_ROSTER : `${LIVE_ROSTER}?${new URLSearchParams({ focus: String(focus) })}`;
       try {
-        const snapshot = readLiveRosterResult(await request(path, signal), reportSkippedRow);
+        const snapshot = readLiveRosterResult(await request(path, signal));
         signal.throwIfAborted();
         if (authorize() !== session) throw new ApiError(409, "The live Chat session changed.");
-        session.liveAgents = new Map(snapshot.agents.map((row) => [row.agent, row]));
+        session.roster = snapshot;
         return snapshot;
       } catch (error: unknown) {
-        if (!signal.aborted && authorize() === session) session.liveAgents = new Map();
+        if (!signal.aborted && authorize() === session) session.roster = null;
         throw error;
       }
     },
     async timeline(agent: AgentUuid, before: string | null, signal: AbortSignal, expected?: LiveChatAgent, prior?: "latest") {
       const session = authorize();
-      const row = session.liveAgents.get(agent);
+      const row = session.roster?.agents.find((candidate) => candidate.agent === agent);
       if (!row) throw new ApiError(404, "Unknown live Chat agent.");
       if (expected && !sameGrant(row, expected)) throw new ApiError(409, "The live Chat scope changed.");
       if (before !== null && (typeof before !== "string" || before.length === 0)) {
@@ -183,11 +179,11 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       if (prior !== undefined) query.set("before_prior_id", prior);
       const payload = await request(resource(row, AGENT_TIMELINE, query), signal);
       const signedIn = authorize();
-      const current = signedIn.liveAgents.get(agent);
+      const current = signedIn.roster?.agents.find((candidate) => candidate.agent === agent);
       if (signedIn !== session || !current || !sameGrant(current, row)) {
         throw new ApiError(409, "The live Chat scope changed.");
       }
-      return readLiveTimeline(payload, before, reportSkippedRow);
+      return readLiveTimeline(payload, before);
     },
     async earlierTimeline(row: LiveChatAgent, before: string, signal: AbortSignal) {
       const session = authorize();
@@ -197,7 +193,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       });
       const payload = await request(resource(row, AGENT_TIMELINE, query), signal);
       requireScope(session, row);
-      return readEarlierChatTimeline(payload, before, reportSkippedRow);
+      return readEarlierChatTimeline(payload, before);
     },
     async questions(row: LiveChatAgent, signal: AbortSignal) {
       const session = authorize();
@@ -218,20 +214,12 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       requireScope(session, row);
       return readLiveCommands(payload);
     },
-    async steps(row: LiveChatAgent, signal?: AbortSignal): Promise<AgentStepsSnapshot | undefined> {
+    async steps(row: LiveChatAgent, signal?: AbortSignal): Promise<AgentStepsSnapshot> {
       const session = authorize();
       requireScope(session, row);
-      try {
-        const payload = await request(resource(row, AGENT_STEPS), signal);
-        requireScope(session, row);
-        return parseAgentStepsSnapshot(payload);
-      } catch (error: unknown) {
-        if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
-          requireScope(session, row);
-          return undefined;
-        }
-        throw error;
-      }
+      const payload = await request(resource(row, AGENT_STEPS), signal);
+      requireScope(session, row);
+      return parseAgentStepsSnapshot(payload);
     },
     async answerQuestions(row: LiveChatAgent, answers: AnswerQuestions, key: string) {
       const session = authorize();

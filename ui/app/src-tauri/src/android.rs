@@ -6,9 +6,7 @@
 use tauri::plugin::{Builder as PluginBuilder, PluginHandle, TauriPlugin};
 use tauri::{AppHandle, Manager, Runtime};
 
-use serde::Deserialize;
-
-use crate::notify::{notification_id, parse_pending_click_response, NotifyMode, PendingClick};
+use crate::notify::{parse_pending_click_response, NotifyMode, PendingClick};
 
 /// Java package the overlay installs the plugin class into. Must match
 /// `identifier` in `tauri.conf.json`, which is what the Android project's
@@ -20,9 +18,6 @@ const COOKIE_PLUGIN_CLASS: &str = "MeivaCookiePlugin";
 const COOKIE_PLUGIN_NAME: &str = "meivacookie";
 const CLICK_PLUGIN_CLASS: &str = "MeivaClickPlugin";
 const CLICK_PLUGIN_NAME: &str = "meivaclick";
-const CLICK_REMEMBER_COMMAND: &str = "remember";
-const CLICK_RESOLVE_COMMAND: &str = "resolve";
-const CLICK_FORGET_COMMAND: &str = "forget";
 
 /// `run_mobile_plugin` must never be called on the Android main thread: the
 /// JNI round-trip is serviced by the main looper, so a main-thread call
@@ -48,11 +43,6 @@ struct ClickPlugin<R: Runtime>(PluginHandle<R>);
 #[derive(serde::Deserialize)]
 struct StoredSecret {
     secret: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct NotificationIdReply {
-    id: i32,
 }
 
 /// Register the Kotlin Android-Keystore plugin.
@@ -100,33 +90,6 @@ pub fn click_plugin<R: Runtime>() -> TauriPlugin<R> {
             Ok(())
         })
         .build()
-}
-
-/// Resolve the native notification id through the click plugin, which stores the tap payload,
-/// prunes entries for notifications no longer shown, and probes away from an occupied id.
-async fn plugin_notification_id<R: Runtime>(
-    app: &AppHandle<R>,
-    command: &str,
-    payload: serde_json::Value,
-    fallback: i32,
-) -> i32 {
-    let Some(plugin) = app
-        .try_state::<ClickPlugin<R>>()
-        .map(|plugin| plugin.0.clone())
-    else {
-        return fallback;
-    };
-    // See the Android main-thread rule above: never use run_mobile_plugin here.
-    match plugin
-        .run_mobile_plugin_async::<NotificationIdReply>(command, payload)
-        .await
-    {
-        Ok(reply) => reply.id,
-        Err(err) => {
-            log::error!("could not {command} notification click payload: {err}");
-            fallback
-        }
-    }
 }
 
 /// Consume the pending notification click, if the Android overlay is present.
@@ -199,29 +162,19 @@ pub async fn install_session_cookie_async<R: Runtime>(
         .map_err(|_| "could not install the session cookie".to_string())
 }
 
-/// Load and cache the Keystore token without blocking the Android main looper.
-///
-/// The first caller may observe no cached value while this request is in
-/// flight; a read failure is equivalent to no startup credential.
+/// Read the credential once for a native login attempt.
 pub async fn load_stored_secret<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
-    let state = app.state::<crate::state::AppState>();
-    if state.android_secret_loaded() {
-        return state.android_secret();
-    }
-
-    let Some(plugin) = app
-        .try_state::<SecretPlugin<R>>()
-        .map(|plugin| plugin.0.clone())
-    else {
-        return state.cache_android_secret_if_unloaded(None);
-    };
-    // The Android main-thread rule above requires this async JNI path.
-    let secret = plugin
+    let plugin = app.try_state::<SecretPlugin<R>>()?.0.clone();
+    match plugin
         .run_mobile_plugin_async::<StoredSecret>("get", serde_json::json!({}))
         .await
-        .ok()
-        .and_then(|stored| stored.secret);
-    state.cache_android_secret_if_unloaded(secret)
+    {
+        Ok(stored) => stored.secret,
+        Err(err) => {
+            log::warn!("could not read the stored access token: {err}");
+            None
+        }
+    }
 }
 
 /// Clear an explicitly removed Android token without affecting settings.json.
@@ -262,29 +215,7 @@ pub async fn request_notification_permission_async<R: Runtime>(app: AppHandle<R>
     }
 }
 
-/// Channel for a silent content update: low importance, so a replacement posts with no sound and
-/// no heads-up banner. The plugin's default channel is the one that sounds.
-const QUIET_CHANNEL: &str = "meiva_updates";
-
-fn ensure_quiet_channel<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    use tauri_plugin_notification::{Channel, Importance, NotificationExt};
-
-    app.notification()
-        .create_channel(
-            Channel::builder(QUIET_CHANNEL, "Updates")
-                .description("Newer output from an agent you were already told about")
-                .importance(Importance::Low)
-                .build(),
-        )
-        .map_err(|err| err.to_string())
-}
-
-/// Render one notification on Android without synchronously invoking its plugin.
-///
-/// The notification id is derived from the tag, so the plugin (which cancels and re-posts a
-/// visible notification of the same id) replaces the shown one. Re-posting alone would sound
-/// again, so a replace goes through the quiet channel, and only when that notification is still
-/// on screen: one the user swiped away is not brought back. A retract removes it by id.
+/// Render the tag through Android's notification manager.
 pub async fn show_notification<R: Runtime>(
     app: AppHandle<R>,
     mode: NotifyMode,
@@ -292,79 +223,22 @@ pub async fn show_notification<R: Runtime>(
     tag: &str,
     title: String,
     body: String,
-) {
-    let base_id = notification_id(tag);
-    let id = match mode {
-        NotifyMode::Alert => {
-            plugin_notification_id(
-                &app,
-                CLICK_REMEMBER_COMMAND,
-                serde_json::json!({ "id": base_id, "tag": tag, "agent": agent }),
-                base_id,
-            )
-            .await
-        }
-        NotifyMode::Replace => {
-            plugin_notification_id(
-                &app,
-                CLICK_RESOLVE_COMMAND,
-                serde_json::json!({ "id": base_id, "tag": tag }),
-                base_id,
-            )
-            .await
-        }
-        NotifyMode::Retract => {
-            plugin_notification_id(
-                &app,
-                CLICK_FORGET_COMMAND,
-                serde_json::json!({ "id": base_id, "tag": tag }),
-                base_id,
-            )
-            .await
-        }
-    };
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        use tauri_plugin_notification::NotificationExt;
-
-        // The notification plugin's calls all use run_mobile_plugin internally.
-        let notifier = app.notification();
-        match mode {
-            NotifyMode::Retract => notifier
-                .remove_active(vec![id])
-                .map_err(|err| err.to_string()),
-            NotifyMode::Alert => notifier
-                .builder()
-                .id(id)
-                .title(&title)
-                .body(&body)
-                .show()
-                .map_err(|err| err.to_string()),
-            NotifyMode::Replace => {
-                let shown = notifier.active().map_err(|err| err.to_string())?;
-                if !shown.iter().any(|item| item.id() == id) {
-                    return Ok(());
-                }
-                ensure_quiet_channel(&app)?;
-                notifier
-                    .builder()
-                    .id(id)
-                    .channel_id(QUIET_CHANNEL)
-                    .title(&title)
-                    .body(&body)
-                    .show()
-                    .map_err(|err| err.to_string())
-            }
-        }
-    })
-    .await;
-    match result {
-        Ok(Err(err)) => log::error!("could not show a notification: {err}"),
-        Err(err) => log::error!("notification task failed: {err}"),
-        Ok(Ok(())) => {}
-    }
+) -> Result<(), String> {
+    let plugin = app
+        .try_state::<ClickPlugin<R>>()
+        .map(|plugin| plugin.0.clone())
+        .ok_or_else(|| "Android notifications are unavailable".to_string())?;
+    plugin
+        .run_mobile_plugin_async::<serde_json::Value>(
+            "render",
+            serde_json::json!({ "mode": mode, "tag": tag, "agent": agent, "title": title, "body": body }),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|err| err.to_string())
 }
 
-/// Startup wiring: load the cached credential and request notification permission.
+/// Request notification permission at startup.
 ///
 /// Notifications are always on; the operating system's permission is the only
 /// consent gate, so the request runs on every launch and the system remembers
@@ -372,9 +246,6 @@ pub async fn show_notification<R: Runtime>(
 pub fn setup<R: Runtime>(app: &AppHandle<R>) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        // Prime the cache asynchronously. Window startup uses the same loader
-        // before it attempts auto-login, so no main-thread JNI call is needed.
-        let _ = load_stored_secret(&handle).await;
-        request_notification_permission_async(handle.clone()).await;
+        request_notification_permission_async(handle).await;
     });
 }

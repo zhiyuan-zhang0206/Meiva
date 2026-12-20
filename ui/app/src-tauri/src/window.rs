@@ -1,11 +1,10 @@
 //! The main window: what it loads, what it may navigate to, and what happens
 //! when the gate is not there.
 //!
-//! The app owns exactly one window. Desktop rebuilds it whenever the resolved
-//! endpoints change; Android refreshes the injected prelude and navigates the
-//! existing webview because rebuilding wedges wry's Android IPC pipe.
+//! The app owns exactly one window. Desktop can rebuild it when settings change.
+//! Android reuses its webview because rebuilding breaks its IPC channel.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use reqwest::blocking::Client;
 use reqwest::redirect::Policy;
@@ -13,16 +12,13 @@ use reqwest::StatusCode;
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::commands::AppConfig;
+use crate::settings::Settings;
 use crate::state::AppState;
 use crate::urls::Endpoints;
 use crate::{external, urls};
 
 pub const MAIN_WINDOW: &str = "main";
 
-/// Overall entry probe budget. A failed connection must settle to a readable
-/// recovery screen within the same 30-second budget the app UI displays.
-const RETRY_BUDGET: Duration = Duration::from_secs(30);
-const RETRY_INTERVAL: Duration = Duration::from_secs(3);
 /// HTTP answers matter here: TCP can accept then leave a webview hanging.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(4);
 
@@ -30,87 +26,123 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(4);
 const SETUP_PAGE: &str = "index.html#setup";
 const CONNECTING_PAGE: &str = "index.html#connecting";
 
-/// Open the main window for the current settings and start the reachability
-/// watchdog.
-///
-/// With no server configured this opens the onboarding page instead; with one
-/// configured it opens the gate directly, so the happy path costs no extra
-/// round trip.
+/// Open the app at its configured address or show setup on first run.
 pub fn open_entry(app: &AppHandle) {
-    let state = app.state::<AppState>();
-    let endpoints = state.endpoints();
+    open_saved_entry(app, false);
+}
 
+pub fn open_saved_entry(app: &AppHandle, reuse_session: bool) {
+    let settings = app.state::<AppState>().settings();
+    let endpoints = urls::resolve_checked(&settings, cfg!(target_os = "android"));
     #[cfg(target_os = "android")]
     if let (Some(window), Some(endpoints)) =
         (app.get_webview_window(MAIN_WINDOW), endpoints.clone())
     {
-        grant_remote_ipc(app, &endpoints.entry);
-        let navigation_window = window.clone();
-        let entry_url = endpoints.entry.clone();
-        if let Err(err) = window.eval_with_callback(prelude(app), move |_| {
-            if let Err(err) = navigation_window.navigate(entry_url.clone()) {
-                log::error!("could not navigate the Android window to {entry_url}: {err}");
-            }
-        }) {
-            log::error!("could not refresh the Android window prelude: {err}");
-        }
-        attach_entry(app, window, endpoints);
+        connect_entry(app.clone(), window, settings, endpoints, reuse_session);
         return;
     }
 
     if let Some(existing) = app.get_webview_window(MAIN_WINDOW) {
-        // destroy(), not close(): close() goes through the CloseRequested
-        // handler, which on desktop means "hide to tray" — the opposite of what
-        // a rebuild wants.
+        // Closing on desktop hides the window to the tray.
         let _ = existing.destroy();
     }
 
-    if let Some(endpoints) = &endpoints {
-        grant_remote_ipc(app, &endpoints.entry);
-    }
-
-    let target = match &endpoints {
-        Some(endpoints) => WebviewUrl::External(endpoints.entry.clone()),
-        None => WebviewUrl::App(SETUP_PAGE.into()),
+    let target = if endpoints.is_some() {
+        CONNECTING_PAGE
+    } else {
+        SETUP_PAGE
     };
-
-    let window = match build(app, target) {
+    let window = match build(app, WebviewUrl::App(target.into())) {
         Ok(window) => window,
         Err(err) => {
             log::error!("could not create the main window: {err}");
             return;
         }
     };
-
     #[cfg(desktop)]
     crate::desktop::attach_window_behavior(&window);
-
     if let Some(endpoints) = endpoints {
-        attach_entry(app, window, endpoints);
+        connect_entry(app.clone(), window, settings, endpoints, reuse_session);
     }
 }
 
-/// Start platform login and readiness work after a window starts or its Android
-/// prelude has refreshed and it has navigated to the current entry URL.
-fn attach_entry(app: &AppHandle, window: WebviewWindow, endpoints: Endpoints) {
-    #[cfg(desktop)]
-    if app.state::<AppState>().settings().auto_login {
-        if let Some(token) = crate::autologin::local_token() {
-            crate::autologin::start(window.clone(), endpoints.clone(), token);
+fn connect_entry(
+    app: AppHandle,
+    window: WebviewWindow,
+    settings: Settings,
+    primary: Endpoints,
+    reuse_session: bool,
+) {
+    tauri::async_runtime::spawn(async move {
+        let probe_settings = settings.clone();
+        let checked_primary = primary.clone();
+        let available = tauri::async_runtime::spawn_blocking(move || {
+            reachable_entry(&probe_settings, checked_primary)
+        })
+        .await
+        .unwrap_or(Err(EntryFailure::Http));
+        let state = app.state::<AppState>();
+        if state.settings() != settings {
+            return;
+        }
+        let entry = match available {
+            Ok(entry) => entry,
+            Err(failure) => {
+                navigate_to_page(&window, &unreachable_page(failure));
+                return;
+            }
+        };
+        let login_needed = if cfg!(target_os = "android") {
+            !reuse_session && primary == entry
+        } else {
+            true
+        };
+        if login_needed {
+            login_at_entry(&app, &window, &settings, &entry).await;
+        }
+        if state.settings() != settings {
+            return;
+        }
+        state.adopt_failover(entry.clone());
+        grant_remote_ipc(&app, &entry.entry);
+        if let Err(err) = window.navigate(entry.entry) {
+            log::error!("could not open the console: {err}");
+            navigate_to_page(&window, &unreachable_page(EntryFailure::Http));
+        }
+    });
+}
+
+async fn login_at_entry(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    settings: &Settings,
+    entry: &Endpoints,
+) {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (window, settings);
+        if let Some(token) = crate::android::load_stored_secret(app).await {
+            if let Err(err) = crate::autologin::login(app, entry, &token).await {
+                log::warn!("Android auto-login: {}", err.message());
+            }
         }
     }
-    #[cfg(target_os = "android")]
-    if !app.state::<AppState>().take_skip_next_android_autologin() {
-        let handle = app.clone();
-        let login_window = window.clone();
-        let login_endpoints = endpoints.clone();
-        tauri::async_runtime::spawn(async move {
-            if let Some(token) = crate::android::load_stored_secret(&handle).await {
-                crate::autologin::start(handle, login_window, login_endpoints, token);
-            }
-        });
+    #[cfg(desktop)]
+    {
+        let _ = app;
+        if settings.auto_login {
+            let window = window.clone();
+            let entry = entry.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                if let Some(token) = crate::autologin::local_token() {
+                    if let Err(err) = crate::autologin::login(&window, &entry, &token) {
+                        log::warn!("Desktop auto-login: {}", err.message());
+                    }
+                }
+            })
+            .await;
+        }
     }
-    watch_entry(app.clone(), window, endpoints.entry);
 }
 
 /// Brand Moonlight White (`#F0F2F4`) for light mode, Brand Coal Black (`#292824`)
@@ -171,11 +203,6 @@ fn build(app: &AppHandle, target: WebviewUrl) -> tauri::Result<WebviewWindow> {
             .title_bar_style(tauri::TitleBarStyle::Transparent)
             .traffic_light_position(tauri::LogicalPosition::new(12.0, 16.0))
             .initialization_script(include_str!("../scripts/macos-titlebar.js"));
-    }
-
-    #[cfg(any(target_os = "macos", target_os = "android"))]
-    {
-        builder = builder.initialization_script(include_str!("../scripts/notify-bridge.js"));
     }
 
     #[cfg(target_os = "android")]
@@ -314,102 +341,25 @@ impl EntryFailure {
             Self::UpdateWindow => "update-window",
         }
     }
-
-    /// Preserve the most actionable observation across retry attempts.
-    const fn combine(self, next: Self) -> Self {
-        match (self, next) {
-            (_, Self::UpdateWindow) | (Self::UpdateWindow, _) => Self::UpdateWindow,
-            (_, Self::Http) | (Self::Http, _) => Self::Http,
-            _ => Self::Unreachable,
-        }
-    }
 }
 
-/// Watch the entry URL and swap the window between the console and the bundled
-/// status screens.
-///
-/// The first probe runs against a window that is already loading the gate: if
-/// the gate answers, nothing happens at all and the user never sees an app
-/// screen. Only a failure escalates to "Connecting…"; the 30-second budget
-/// then ends at a classified recovery screen.
-fn watch_entry(app: AppHandle, window: WebviewWindow, entry: Url) {
-    let client = match Client::builder()
+fn reachable_entry(settings: &Settings, primary: Endpoints) -> Result<Endpoints, EntryFailure> {
+    let client = Client::builder()
         .timeout(PROBE_TIMEOUT)
         .redirect(Policy::none())
         .build()
-    {
-        Ok(client) => client,
-        Err(err) => {
-            log::error!("could not build the entry probe client: {err}");
-            navigate_to_page(&window, &unreachable_page(EntryFailure::Http));
-            return;
-        }
-    };
-    std::thread::spawn(move || {
-        let deadline = Instant::now() + RETRY_BUDGET;
-        let mut attempt = 0;
-        let mut failure = EntryFailure::Unreachable;
-        loop {
-            match probe_entry(&client, &entry) {
-                Ok(()) => {
-                    // Recovered after a visible failure — put the console back.
-                    if attempt > 0 {
-                        let _ = window.navigate(entry.clone());
-                    }
-                    return;
-                }
-                Err(next) => failure = failure.combine(next),
-            }
-            if fail_over(&app, &window, &entry) {
-                return;
-            }
-            if attempt == 0 {
-                navigate_to_page(&window, CONNECTING_PAGE);
-            }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                log::error!(
-                    "{entry} did not answer within {} seconds",
-                    RETRY_BUDGET.as_secs()
-                );
-                navigate_to_page(&window, &unreachable_page(failure));
-                return;
-            }
-            std::thread::sleep(RETRY_INTERVAL.min(remaining));
-            attempt += 1;
-        }
-    });
-}
-
-/// The primary entry stopped answering: probe the fallback routes in order
-/// (loopback, configured Tailscale host, public HTTPS) and move the window to
-/// the first that is healthy. The adopted endpoints live in `AppState` only, so
-/// navigation is allowed there and the next launch tries the configured entry
-/// first again. Returns whether the window was moved.
-fn fail_over(app: &AppHandle, window: &WebviewWindow, primary: &Url) -> bool {
-    let state = app.state::<AppState>();
-    let Some(adopted) = crate::endpoint_candidates::failover_endpoints(
-        &state.settings(),
-        primary,
-        cfg!(desktop),
-        cfg!(target_os = "android"),
-        crate::endpoint_candidates::probe_healthz,
-    ) else {
-        return false;
-    };
-    log::warn!("{primary} is down; failing over to {}", adopted.entry);
-    state.adopt_failover(adopted.clone());
-    grant_remote_ipc(app, &adopted.entry);
-    if window.navigate(adopted.entry.clone()).is_err() {
-        return false;
+        .map_err(|_| EntryFailure::Http)?;
+    match probe_entry(&client, &primary.entry) {
+        Ok(()) => Ok(primary),
+        Err(failure) => crate::endpoint_candidates::failover_endpoints(
+            settings,
+            &primary.entry,
+            cfg!(desktop),
+            cfg!(target_os = "android"),
+            crate::endpoint_candidates::probe_healthz,
+        )
+        .ok_or(failure),
     }
-    #[cfg(desktop)]
-    if state.settings().auto_login {
-        if let Some(token) = crate::autologin::local_token() {
-            crate::autologin::start(window.clone(), adopted, token);
-        }
-    }
-    true
 }
 
 /// HTTP GET probe for the console root. A listening TCP socket is insufficient:

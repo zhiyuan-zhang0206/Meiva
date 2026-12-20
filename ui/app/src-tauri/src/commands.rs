@@ -19,9 +19,6 @@ pub struct AppConfig {
     pub version: String,
     pub platform: &'static str,
     pub entry_url: Option<String>,
-    pub gateway_url: Option<String>,
-    /// True only when this platform has a usable native-login access token.
-    pub auto_login: bool,
 }
 
 /// Where the user is sent when the in-app update path cannot run. The release
@@ -30,27 +27,11 @@ const UPDATE_DOWNLOAD_PAGE: &str = "https://github.com/zhiyuan-zhang0206/Meiva/r
 
 impl AppConfig {
     pub fn build<R: Runtime>(app: &AppHandle<R>, state: &AppState) -> Self {
-        let settings = state.settings();
         let endpoints = state.endpoints();
         Self {
             version: app.package_info().version.to_string(),
             platform: std::env::consts::OS,
             entry_url: endpoints.as_ref().map(|e| e.entry.to_string()),
-            gateway_url: endpoints.as_ref().map(|e| e.gateway.to_string()),
-            auto_login: {
-                #[cfg(desktop)]
-                {
-                    settings.auto_login && crate::autologin::local_token().is_some()
-                }
-                #[cfg(target_os = "android")]
-                {
-                    state.android_secret().is_some()
-                }
-                #[cfg(not(any(desktop, target_os = "android")))]
-                {
-                    false
-                }
-            },
         }
     }
 }
@@ -61,7 +42,6 @@ impl AppConfig {
 #[serde(rename_all = "camelCase", default)]
 pub struct SettingsPatch {
     pub entry_url: Option<String>,
-    pub gateway_url: Option<String>,
     /// Android only: optional first-login access token; never persisted here.
     pub access_token: Option<String>,
     pub auto_login: Option<bool>,
@@ -112,60 +92,35 @@ pub async fn app_save_settings(
         check_cleartext_target(&url)?;
         settings.entry_url = Some(url.to_string());
     }
-    if let Some(raw) = patch.gateway_url {
-        if raw.trim().is_empty() {
-            settings.gateway_url = None;
-        } else {
-            let url = crate::urls::normalize_server_address(&raw)?;
-            check_cleartext_target(&url)?;
-            settings.gateway_url = Some(url.to_string());
-        }
-    }
     if let Some(value) = patch.auto_login {
         settings.auto_login = value;
     }
-    state.update(settings)?;
     #[cfg(target_os = "android")]
-    {
-        if let Some(token) = patch.access_token {
-            if token.is_empty() {
-                crate::android::clear_secret_async(&app).await?;
-                state.cache_android_secret(None);
-            } else {
-                let endpoints = state
-                    .endpoints()
-                    .ok_or_else(|| "saved server address cannot be resolved".to_string())?;
-                crate::autologin::login(&app, &endpoints, &token)
-                    .await
-                    .map_err(|err| err.message())?;
-                // Keep a submitted credential only after its native login has
-                // succeeded; settings.json never receives this value.
-                crate::android::save_secret_async(&app, &token).await?;
-                state.cache_android_secret(Some(token));
-                state.skip_next_android_autologin();
-            }
+    let reuse_session = if let Some(token) = patch.access_token {
+        if token.is_empty() {
+            crate::android::clear_secret_async(&app).await?;
+        } else {
+            let endpoints = crate::urls::resolve_checked(&settings, true)
+                .ok_or_else(|| "server address cannot be resolved".to_string())?;
+            crate::autologin::login(&app, &endpoints, &token)
+                .await
+                .map_err(|err| err.message())?;
+            crate::android::save_secret_async(&app, &token).await?;
         }
-    }
+        true
+    } else {
+        false
+    };
+    #[cfg(not(target_os = "android"))]
+    let reuse_session = false;
+    state.update(settings)?;
     let handle = app.clone();
-    // Deferring lets the invoke response flush before the window changes.
-    // Android refreshes its prelude then navigates the responding webview;
-    // desktop keeps its existing main-thread rebuild.
-    tauri::async_runtime::spawn(async move {
-        #[cfg(target_os = "android")]
-        window::open_entry(&handle);
-        #[cfg(not(target_os = "android"))]
-        {
-            let window_handle = handle.clone();
-            if let Err(err) = handle.run_on_main_thread(move || window::open_entry(&window_handle))
-            {
-                log::error!("could not schedule the entry-window rebuild: {err}");
-            }
-        }
-    });
+    app.run_on_main_thread(move || window::open_saved_entry(&handle, reuse_session))
+        .map_err(|err| format!("could not open the saved address: {err}"))?;
     Ok(())
 }
 
-/// Restart the entry-load retry loop (the "Try again" button).
+/// Try opening the entry again (the "Retry" button).
 #[tauri::command]
 pub fn app_retry_entry(app: AppHandle) {
     window::open_entry(&app);
@@ -197,7 +152,7 @@ pub async fn app_notify(
         return Err("notification agent must be a UUIDv7".to_string());
     }
     #[cfg(target_os = "android")]
-    crate::android::show_notification(app, mode, agent, &tag, title, body).await;
+    crate::android::show_notification(app, mode, agent, &tag, title, body).await?;
     #[cfg(not(target_os = "android"))]
     crate::desktop::show_notification(&app, mode, agent, &tag, title, body);
     Ok(())
@@ -452,8 +407,6 @@ mod tests {
             version: "1.2.3".to_string(),
             platform: "android",
             entry_url: Some("http://127.0.0.1:8280/".to_string()),
-            gateway_url: Some("http://127.0.0.1:8280/".to_string()),
-            auto_login: true,
         };
         assert_eq!(
             serde_json::to_value(&config).expect("serialize AppConfig"),
@@ -467,14 +420,12 @@ mod tests {
         let full: SettingsPatch = serde_json::from_value(fixture["settings_patch"].clone())
             .expect("deserialize SettingsPatch");
         assert_eq!(full.entry_url.as_deref(), Some("box.local"));
-        assert_eq!(full.gateway_url.as_deref(), Some("http://box.local:3100/"));
         assert_eq!(full.access_token.as_deref(), Some("fixture-token"));
         assert_eq!(full.auto_login, Some(false));
         let partial: SettingsPatch =
             serde_json::from_value(fixture["settings_patch_partial"].clone())
                 .expect("deserialize partial SettingsPatch");
         assert_eq!(partial.entry_url.as_deref(), Some("box.local"));
-        assert_eq!(partial.gateway_url, None);
         assert_eq!(partial.access_token, None);
         assert_eq!(partial.auto_login, None);
     }

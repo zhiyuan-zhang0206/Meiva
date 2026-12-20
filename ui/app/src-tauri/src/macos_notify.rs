@@ -26,7 +26,7 @@ use objc2_user_notifications::{
     UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
     UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use crate::notify::{
     decide_mac, mac_needs_delivered, mac_pending_click, MacOp, NotifyMode, PendingClick,
@@ -126,6 +126,10 @@ define_class!(
             }
             if let Some(app) = APP.get() {
                 crate::desktop::show_main_window(app);
+                if let Some(window) = app.get_webview_window(crate::window::MAIN_WINDOW) {
+                    let _ =
+                        window.eval("window.dispatchEvent(new Event('meiva-notification-tap'));");
+                }
             }
             handler.call(());
         }

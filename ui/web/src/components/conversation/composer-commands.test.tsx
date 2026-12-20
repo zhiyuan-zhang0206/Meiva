@@ -63,14 +63,15 @@ describe("Composer slash commands", () => {
     expect(load).not.toHaveBeenCalled();
   });
 
-  it("loads each command source once and reuses the cached list when switching back", async () => {
+  it("refreshes a command catalog when returning to its conversation", async () => {
     const compact = {
       name: "compact",
       description: "compact context",
       instruction_hint: "a focus",
     };
     let resolveCompact: (commands: typeof recap[]) => void = () => undefined;
-    const loadA = vi.fn(() => Promise.resolve([recap]));
+    const loadA = vi.fn(() => Promise.resolve([compact]))
+      .mockResolvedValueOnce([recap]);
     const loadB = vi.fn(() => new Promise<typeof recap[]>((resolve) => { resolveCompact = resolve; }));
     const a = { key: "air:agent-7:0:codex", load: loadA };
     const b = { key: "air:agent-8:0:codex", load: loadB };
@@ -87,8 +88,8 @@ describe("Composer slash commands", () => {
 
     rerender(<Composer {...baseProps} mode="idle" hostCommands={a} />);
     fireEvent.change(input(), { target: { value: "/" } });
-    expect(await screen.findByTestId("slash-option-recap")).toBeTruthy();
-    expect(loadA).toHaveBeenCalledTimes(1);
+    expect(await screen.findByTestId("slash-option-compact")).toBeTruthy();
+    expect(loadA).toHaveBeenCalledTimes(2);
     expect(loadB).toHaveBeenCalledTimes(1);
   });
 

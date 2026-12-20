@@ -76,15 +76,6 @@ it("resets the idle watchdog on keepalive comments", async () => {
   }
 });
 
-it("reads the updating control comment without delivering it as a Chat event", async () => {
-  const emit = vi.fn();
-  const updating = vi.fn();
-  await readLiveChatStream(new Response(": updating\n\nevent: draft\ndata: {\"kind\":\"draft\",\"draft\":null}\n\n", {
-    headers: { "Content-Type": "text/event-stream" },
-  }), emit, undefined, updating);
-  expect(updating).toHaveBeenCalledOnce();
-  expect(emit).toHaveBeenCalledExactlyOnceWith({ kind: "draft", draft: null });
-});
 
 it("enforces the owner draft bounds and event kind through the generated validator", async () => {
   const tooLong = { kind: "draft", draft: { turn: "turn", blocks: [{ id: "0", text: "x".repeat(65_537) }], work: [] } };

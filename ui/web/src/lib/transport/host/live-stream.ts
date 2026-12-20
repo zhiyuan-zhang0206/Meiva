@@ -10,7 +10,7 @@ const MAX_FRAME_BYTES = 128 * 1024;
 const MAX_TEXT_BYTES = 64 * 1024;
 
 function frameOf(raw: string): LiveChatFrame | null {
-  if (raw === ": keepalive" || raw === ": updating") return null;
+  if (raw === ": keepalive") return null;
   const parts = raw.split("\n");
   const [event, data] = parts;
   if (parts.length !== 2 || !event.startsWith("event: ") || !data.startsWith("data: ")) {
@@ -59,7 +59,6 @@ export async function readLiveChatStream(
   response: Response,
   emit: (frame: LiveChatFrame) => void,
   idleTimeoutMs = LIVE_CHAT_IDLE_MS,
-  onUpdating?: () => void,
   onActivity?: () => void,
 ): Promise<void> {
   if (!response.ok) throw new ApiError(response.status, "The live Chat stream is unavailable.");
@@ -83,7 +82,6 @@ export async function readLiveChatStream(
         const raw = tail.slice(0, end);
         tail = tail.slice(end + 2);
         if (encoder.encode(raw).length + 2 > MAX_FRAME_BYTES) throw new Error("Oversized live Chat event.");
-        if (raw === ": updating") onUpdating?.();
         const frame = frameOf(raw);
         onActivity?.();
         if (frame) emit(frame);

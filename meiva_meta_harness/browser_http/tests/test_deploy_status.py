@@ -46,7 +46,7 @@ async def test_api_responses_identify_the_serving_release() -> None:
         assert "X-Meiva-Release" not in (await client.get("/healthz")).headers
 
 
-async def test_open_chat_stream_announces_while_a_read_is_pending() -> None:
+async def test_quiesce_closes_the_chat_stream_while_a_read_is_pending() -> None:
     updating, reading, closed = asyncio.Event(), asyncio.Event(), asyncio.Event()
     sent: list[bytes] = []
 
@@ -110,5 +110,5 @@ async def test_open_chat_stream_announces_while_a_read_is_pending() -> None:
         _ = await reading.wait()
         assert sent == [_ATTACH]
         _ = updating.set()
-    assert sent == [_ATTACH, b": updating\n\n", b""]
+    assert sent == [_ATTACH, b""]
     assert closed.is_set()

@@ -6,48 +6,16 @@ export const RELEASE_HEADER = "X-Meiva-Release";
 
 type DraftState = "empty" | "saved" | "unsaved" | "attachments";
 
-interface DeploySnapshot {
-  readonly phase: "ready" | "updating" | "reconnecting" | "updated";
-  readonly release: string | null;
-  readonly retry: boolean;
-  readonly draft: DraftState;
-  readonly offerRefresh: boolean;
-}
-
 export function createDeployState(initialRelease: string | null = null) {
   let loadedRelease = initialRelease;
-  let snapshot: DeploySnapshot = { phase: "ready", release: null, retry: false, draft: "empty", offerRefresh: false };
+  let snapshot: { readonly refreshAvailable: boolean; readonly draft: DraftState } =
+    { refreshAvailable: false, draft: "empty" };
   const listeners = new Set<() => void>();
 
-  function set(patch: Partial<DeploySnapshot>) {
-    const next = { ...snapshot, ...patch };
-    if (next.phase === snapshot.phase && next.release === snapshot.release && next.retry === snapshot.retry &&
-        next.draft === snapshot.draft && next.offerRefresh === snapshot.offerRefresh) return;
-    snapshot = next;
+  function set(refreshAvailable: boolean, draft: DraftState) {
+    if (snapshot.refreshAvailable === refreshAvailable && snapshot.draft === draft) return;
+    snapshot = { refreshAvailable, draft };
     for (const listener of listeners) listener();
-  }
-
-  function connected() {
-    if (snapshot.retry) set({ phase: "ready", retry: false });
-  }
-
-  function disconnected() {
-    if (snapshot.phase === "updated") return;
-    set({ phase: snapshot.phase === "updating" ? "updating" : "reconnecting", retry: true });
-  }
-
-  function observeRelease(response: Response, previous: string | null) {
-    const release = response.headers.get(RELEASE_HEADER);
-    const pending = previous !== null && previous === snapshot.release;
-    if (release && release !== "unknown") {
-      loadedRelease ??= release;
-      if (release !== loadedRelease) set({ phase: "updated", release, retry: false, offerRefresh: false });
-      else if (pending) set({ phase: "ready", release: null });
-    } else if (release === null && response.ok && pending) {
-      set({ phase: "ready", release: null, offerRefresh: true });
-    } else if ([502, 503, 504].includes(response.status) && !release) {
-      disconnected();
-    }
   }
 
   return {
@@ -56,29 +24,20 @@ export function createDeployState(initialRelease: string | null = null) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    connected,
-    disconnected,
-    updating() {
-      if (snapshot.phase !== "updated") set({ phase: "updating", retry: false });
-    },
-    failedAsset: () => {
-      if (snapshot.phase !== "updated") set({ phase: "updated", retry: false });
-    },
+    failedAsset: () => set(true, snapshot.draft),
     setDraft(draft: DraftState) {
-      set({ draft });
+      set(snapshot.refreshAvailable, draft);
     },
     observe(http: HttpTransport): HttpTransport {
       return {
         async fetch(path, init) {
-          const previous = snapshot.release;
-          try {
-            const response = await http.fetch(path, init);
-            if (!init.signal?.aborted) observeRelease(response, previous);
-            return response;
-          } catch (error) {
-            if (!init.signal?.aborted) disconnected();
-            throw error;
+          const response = await http.fetch(path, init);
+          const release = response.headers.get(RELEASE_HEADER);
+          if (!init.signal?.aborted && release && release !== "unknown") {
+            loadedRelease ??= release;
+            if (release !== loadedRelease) set(true, snapshot.draft);
           }
+          return response;
         },
       };
     },

@@ -18,7 +18,9 @@ from meiva_meta_harness.browser_http.notification_wire import (
 
 _MAX_SAFE_ALIAS = 9_007_199_254_740_991
 
-_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "notifications.json"
+_FIXTURE = (
+    Path(__file__).resolve().parents[3] / "base/api_contracts/tests/fixtures/notifications.json"
+)
 _AGENT_A = UUID("0190a000-0000-7000-8000-000000000001")
 _AGENT_B = UUID("0190a000-0000-7000-8000-000000000002")
 _LONG_SUBJECT = "Q" * 1000
@@ -152,16 +154,8 @@ def _viewing() -> list[dict[str, object]]:
 def _android_click(pending_clicks: list[dict[str, object]]) -> dict[str, object]:
     pending_keys = list(cast(dict[str, object], pending_clicks[0]["pending"]).keys())
     return {
-        "preferences_name": "meiva.notification_clicks",
-        "notification_id_extra": "NotificationId",
-        "payload_separator": "\n",
         "pending_keys": pending_keys,
-        "id_key": "id",
-        "remember_command": "remember",
-        "resolve_command": "resolve",
-        "forget_command": "forget",
         "take_pending_command": "takePendingClick",
-        "max_stored_payloads": 64,
     }
 
 

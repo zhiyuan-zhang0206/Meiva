@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { readLiveTimeline, type LiveTimelinePage } from "@/lib/transport/host/live-wire";
 
@@ -10,11 +10,11 @@ import { currentTimelineItems, liveEntries } from "./timeline";
 // page reads two newest-first rows with one opaque cursor.
 const agent = "0190a000-0000-7eea-84ea-97c355b164a5";
 
-function readAll(report = vi.fn()): LiveTimelinePage[] {
+function readAll(): LiveTimelinePage[] {
   const pages: LiveTimelinePage[] = [];
   let cursor: string | null = null;
   for (const page of producer.pages) {
-    const parsed = readLiveTimeline(page, cursor, report);
+    const parsed = readLiveTimeline(page, cursor);
     pages.push(parsed);
     if (parsed.next_cursor !== page.next_cursor) throw new Error("Fixture cursor mismatch.");
     cursor = parsed.next_cursor;
@@ -28,9 +28,7 @@ function said(pages: readonly LiveTimelinePage[]): string[] {
 
 describe("live Chat timeline pages from the host", () => {
   it("shows each CLI turn once, top-level, across page boundaries", () => {
-    const report = vi.fn();
-    const pages = readAll(report);
-    expect(report).not.toHaveBeenCalled();
+    const pages = readAll();
     expect(pages.map((page) => page.next_cursor)).toEqual([
       "seq1:7",
       "seq1:4",
@@ -59,37 +57,21 @@ describe("live Chat timeline pages from the host", () => {
     const [cli, three] = producer.pages[0].entries;
     const newerCli = { ...cli, from_newer_host: 1 };
     const newerRow = { ...three, from_newer_host: 1 };
-    const report = vi.fn();
     const page = readLiveTimeline(
       { ...producer.pages[0], entries: [newerCli, newerRow], from_newer_host: 1 },
       null,
-      report,
     );
-    expect(report).not.toHaveBeenCalled();
     expect(said([page])).toEqual(["three", "answer after three"]);
   });
 
-  it("skips and reports a row it cannot read instead of failing the conversation", () => {
+  it("rejects the whole page when a row is malformed", () => {
     const [cli, three] = producer.pages[0].entries;
-    // A CLI turn that borrowed an inbox id and has no publication key is rejected.
     const borrowed = { entry_kind: "cli_turn", inbox_id: three.inbox_id, status: "completed", input: "", reply: "x" };
     const unknown = { ...three, inbox_id: 9, entry_kind: "future_kind" };
-    const report = vi.fn();
-    const page = readLiveTimeline(
-      { ...producer.pages[0], entries: [unknown, cli, borrowed, three] },
-      null,
-      report,
-    );
-    expect(said([page])).toEqual(["three", "answer after three"]);
-    expect(report).toHaveBeenCalledTimes(2);
-
-    const badTurn = { ...cli, reply_created_at: "later" };
-    const kept = readLiveTimeline(
-      { ...producer.pages[0], entries: [badTurn, three] },
-      null,
-      report,
-    );
-    expect(said([kept])).toEqual(["three"]);
-    expect(report).toHaveBeenCalledTimes(3);
+    const invalidTime = { ...cli, reply_created_at: "later" };
+    for (const row of [borrowed, unknown, invalidTime]) {
+      expect(() => readLiveTimeline({ ...producer.pages[0], entries: [cli, row, three] }, null))
+        .toThrow("Invalid live Chat");
+    }
   });
 });

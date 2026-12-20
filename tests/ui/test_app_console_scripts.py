@@ -178,11 +178,10 @@ def test_the_console_gets_only_the_declared_platform_scripts() -> None:
     injected = re.findall(
         r'initialization_script\(include_str!\("\.\./scripts/([^"]+)"\)\)', source
     )
-    assert injected == ["nav-guard.js", "macos-titlebar.js", "notify-bridge.js", "update-check.js"]
+    assert injected == ["nav-guard.js", "macos-titlebar.js", "update-check.js"]
 
     platform_blocks = {
         'target_os = "macos"': ["macos-titlebar.js"],
-        'any(target_os = "macos", target_os = "android")': ["notify-bridge.js"],
         'target_os = "android"': ["update-check.js"],
     }
     for cfg, expected in platform_blocks.items():

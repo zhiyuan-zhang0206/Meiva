@@ -442,52 +442,12 @@ function renderSteeredCohort(cohort: readonly LiveInboxTurn[], unavailable: stri
   return items;
 }
 
-function resolveCohortRoots(entries: readonly LiveInboxTurn[]): Map<number, number> {
-  const roots = new Map<number, number>();
-  let active: { id: number; running: boolean; endedMs: number | null } | undefined;
-  for (const entry of entries) {
-    if (!entry.timeline_key.startsWith("inbox:")) continue;
-    let rootId = entry.foreground_inbox_id ?? undefined;
-    if (rootId === undefined) {
-      const prev = active;
-      const hasNoOwnWork = (entry.work_items?.length ?? 0) === 0;
-      if (entry.status === "running" && entry.reply === null) {
-        if (prev?.running === true && hasNoOwnWork) {
-          rootId = prev.id;
-        } else {
-          active = { id: entry.inbox_id, running: true, endedMs: null };
-          rootId = entry.inbox_id;
-        }
-      } else {
-        const startMs = entryTimeMs(entry);
-        const endMs = parseIsoMs(entry.ended_at);
-        if (
-          prev?.endedMs != null
-          && hasNoOwnWork
-          && entry.reply === null
-          && startMs !== null
-          && startMs < prev.endedMs
-        ) {
-          rootId = prev.id;
-        } else {
-          active = { id: entry.inbox_id, running: false, endedMs: endMs };
-          rootId = entry.inbox_id;
-        }
-      }
-    }
-    roots.set(entry.inbox_id, rootId);
-  }
-  return roots;
-}
-
 function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, agent: AgentUuid): BackendTimelineItem[] {
   const visible = entries.filter((entry): boolean => !pendingUserInput(entry));
-  const inboxEntries = visible.filter(isInboxTurn);
-  const roots = resolveCohortRoots(inboxEntries);
   const cohorts = new Map<string, LiveTurn[]>();
   for (const entry of visible) {
     const key = isInboxTurn(entry) && entry.timeline_key.startsWith("inbox:")
-      ? `${roots.get(entry.inbox_id) ?? entry.inbox_id}`
+      ? `${entry.foreground_inbox_id ?? entry.inbox_id}`
       : entry.timeline_key;
     const group = cohorts.get(key);
     if (group) group.push(entry);
@@ -519,15 +479,14 @@ export function currentLiveTurn(entries: readonly LiveTurn[]): LiveInboxTurn | n
     (entry): entry is LiveInboxTurn => isInboxTurn(entry) && entry.status === "running",
   );
   if (running.length === 0) return null;
-  const roots = resolveCohortRoots(running);
   const cohorts = new Map<number, LiveInboxTurn[]>();
   for (const entry of running) {
-    const root = roots.get(entry.inbox_id) ?? entry.inbox_id;
+    const root = entry.foreground_inbox_id ?? entry.inbox_id;
     const group = cohorts.get(root);
     if (group) group.push(entry);
     else cohorts.set(root, [entry]);
   }
   if (cohorts.size !== 1) return null;
   const [group] = cohorts.values();
-  return group.find((entry) => roots.get(entry.inbox_id) === entry.inbox_id) ?? group[0];
+  return group.find((entry) => entry.inbox_id === (entry.foreground_inbox_id ?? entry.inbox_id)) ?? group[0];
 }

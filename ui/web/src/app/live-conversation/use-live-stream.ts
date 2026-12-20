@@ -62,10 +62,7 @@ export function useLiveStream(
             queued = false;
             await read();
           }
-          if (!signal.aborted) {
-            roster();
-            show();
-          }
+          if (!signal.aborted) show();
         } catch {
           if (!signal.aborted) reconnect();
         } finally {
@@ -89,8 +86,6 @@ export function useLiveStream(
       }
 
       try {
-        await read();
-        if (signal.aborted) return;
         lastFrame = wallNow();
         await watch(signal, onFrame, () => {
           const now = wallNow();

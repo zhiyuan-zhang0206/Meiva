@@ -182,7 +182,7 @@ def host_delivery(
     )
     harness.projection = replace(
         harness.projection,
-        running_inboxes=service.running_inboxes,
+        running_inputs=service.running_inputs,
         running_work=service.running_work,
         running_timing=service.running_timing,
     )

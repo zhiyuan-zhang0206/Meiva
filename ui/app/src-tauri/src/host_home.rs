@@ -61,7 +61,8 @@ mod tests {
 
     #[test]
     fn the_host_home_matches_the_shared_cases() {
-        let raw = include_str!("../../../../meiva_meta_harness/host/tests/fixtures/host_home_cases.json");
+        let raw =
+            include_str!("../../../../meiva_meta_harness/host/tests/fixtures/host_home_cases.json");
         let document: serde_json::Value =
             serde_json::from_str(raw).expect("parse host_home_cases.json");
         let cases = document["cases"].as_array().expect("cases array");

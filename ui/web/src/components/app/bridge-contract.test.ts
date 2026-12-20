@@ -33,12 +33,6 @@ describe("host shell bridge contract", () => {
     expect((window as unknown as HostWindow).__MEIVA_APP__?.entryUrl).toBe(
       appConfigFixture.entryUrl,
     );
-    expect((window as unknown as HostWindow).__MEIVA_APP__?.gatewayUrl).toBe(
-      appConfigFixture.gatewayUrl,
-    );
-    expect((window as unknown as HostWindow).__MEIVA_APP__?.autoLogin).toBe(
-      appConfigFixture.autoLogin,
-    );
   });
 
   it("accepts the shared update prompt payload", async () => {

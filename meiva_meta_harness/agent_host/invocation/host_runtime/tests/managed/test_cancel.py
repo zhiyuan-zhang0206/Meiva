@@ -139,7 +139,7 @@ async def test_interrupt_while_steer_write_is_outstanding(tmp_path: Path) -> Non
     try:
         async with asyncio.timeout(5):
             await timeline.wait()
-            assert delivery.running_inboxes(AGENT) == {first}
+            assert delivery.running_inputs(AGENT) == (first,)
             old = delivery.running_turn_id(AGENT)
             assert old == "first"
             _ = writes.accept(_request("Steer", InboxDelivery.STEER))
@@ -151,7 +151,7 @@ async def test_interrupt_while_steer_write_is_outstanding(tmp_path: Path) -> Non
             while delivery.running_turn_id(AGENT) != "next":
                 await timeline.wait()
                 timeline.clear()
-            assert delivery.running_inboxes(AGENT) == frozenset()
+            assert delivery.running_inputs(AGENT) == ()
             assert not delivery.request_cancel(AGENT, turn_id=old)
             assert session.interrupted.empty()
             assert len(session.inputs) == 1

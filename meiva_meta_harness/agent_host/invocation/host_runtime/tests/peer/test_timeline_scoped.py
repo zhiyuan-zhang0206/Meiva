@@ -147,6 +147,48 @@ async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns
     ]
 
 
+async def test_scoped_head_includes_the_foreground_turn_of_a_steer(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    oldest, root, steer, queued = (
+        submit_chat(writes, content) for content in ("old", "foreground", "steer", "queued")
+    )
+    routes = LocalRoutes(
+        writes,
+        _ReadOnlyDelivery(),
+        {AGENT: Harness.CLAUDE_CODE},
+        OriginPrincipal("user:fixture"),
+        projection=ProjectionReader(
+            writes, now=fixed_now, running_inputs=lambda _agent: (root, steer)
+        ),
+    )
+    request: dict[str, object] = {
+        "agent": str(AGENT),
+        "order": "desc",
+        "limit": 1,
+        "before_prior_id": "latest",
+    }
+
+    async def page(query: dict[str, object]) -> dict[str, JsonValue]:
+        status, raw, _ = await routes.apply_user(
+            "timeline", AGENT, json.dumps(query).encode(), lambda _state: None
+        )
+        assert status == 200
+        return TypeAdapter(dict[str, JsonValue]).validate_json(raw)
+
+    head = await page(request)
+    rows = TypeAdapter(list[dict[str, JsonValue]])
+    assert [row["inbox_id"] for row in rows.validate_python(head["entries"])] == [
+        queued,
+        steer,
+        root,
+    ]
+    assert rows.validate_python(head["entries"])[1]["foreground_inbox_id"] == root
+    assert head["next_cursor"] is not None
+    older = await page({**request, "before": head["next_cursor"]})
+    assert [row["inbox_id"] for row in rows.validate_python(older["entries"])] == [oldest]
+    assert older["next_cursor"] is None
+
+
 async def test_scoped_timeline_reconnect_recovers_completed_progress_until_settlement(
     tmp_path: Path,
 ) -> None:
@@ -190,7 +232,7 @@ async def test_scoped_timeline_reconnect_recovers_completed_progress_until_settl
     reader = ProjectionReader(
         writes,
         evidence=lambda _agent, _conn: _Evidence(),
-        running_inboxes=lambda _agent: frozenset(pending),
+        running_inputs=lambda _agent: tuple(pending),
         running_work=lambda _agent: {inbox: tuple(active.values())},
         now=fixed_now,
     )

@@ -16,9 +16,8 @@ def test_the_checked_in_kotlin_contract_matches_the_shared_fixture() -> None:
     assert contract.OUT_PATH.read_text(encoding="utf-8") == contract.render_contract(fixture)
     click = fixture.android_click
     rendered = contract.render_contract(fixture)
+    assert f'const val TAKE_PENDING_COMMAND = "{click.take_pending_command}"' in rendered
     assert click.pending_keys == ["tag", "agent"]
-    assert click.payload_separator == "\n"
-    assert 'const val PAYLOAD_SEPARATOR = "\\n"' in rendered
 
 
 def test_the_generator_rejects_a_changed_pending_key_set() -> None:

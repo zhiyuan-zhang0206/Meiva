@@ -32,6 +32,7 @@ function FolderMenu({ start, onClose, workspace, scope, choose }: {
     queryKey: ["workspace-dir", scope, folder],
     queryFn: ({ signal }) => workspace.list(encodeFile(folder), signal),
     staleTime: 10_000,
+    refetchOnWindowFocus: true,
   });
   const parent = listing.data?.parent;
   return (
@@ -137,6 +138,8 @@ export function HostWorkspacePathBar({ workspace, scope, file, documentModifiedA
       return workspace.content(file.path, signal, file.sourceItemId, file.via);
     },
     enabled: file !== undefined,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
     refetchOnMount: file?.sourceItemId ? "always" : true,
   });
   const data = content.isError || (file?.sourceItemId && content.isFetching && !content.isFetchedAfterMount)

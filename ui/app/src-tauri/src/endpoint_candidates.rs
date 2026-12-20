@@ -69,10 +69,7 @@ pub fn failover_endpoints(
         .filter(|url| url.origin() != primary.origin())
         .filter(|url| !private_cleartext_only || is_private_host(url))
         .collect();
-    select_reachable(&candidates, probe).map(|entry| Endpoints {
-        gateway: entry.clone(),
-        entry,
-    })
+    select_reachable(&candidates, probe).map(|entry| Endpoints { entry })
 }
 
 /// The first candidate for which `probe` returns true, in order.
@@ -207,7 +204,6 @@ mod tests {
         let got =
             failover_endpoints(&settings, &primary, true, false, down_local).expect("failover");
         assert_eq!(got.entry.to_string(), "http://10.0.0.9:8280/");
-        assert_eq!(got.gateway, got.entry);
     }
 
     #[test]

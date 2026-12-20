@@ -184,7 +184,8 @@ export function Composer({
         throw new Error("command catalog unavailable", { cause: e });
       }
     },
-    staleTime: Infinity,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
     retry: false,
   });
   const commands = hostCommands !== undefined ? commandCatalog : NO_COMMANDS;

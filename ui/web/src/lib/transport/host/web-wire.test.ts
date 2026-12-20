@@ -16,13 +16,12 @@ const examples = JSON.parse(readFileSync(
   resolve(process.cwd(), "../../base/api_contracts/tests/fixtures/web_wire_cases.json"), "utf8",
 )) as Record<string, Example>;
 
-const unexpected = (error: string): never => { throw new Error(error); };
 const signal = new AbortController().signal;
-const [agent] = readLiveRosterResult(examples.roster.valid, unexpected).agents;
+const [agent] = readLiveRosterResult(examples.roster.valid).agents;
 
 const reads = {
-  roster: (value: unknown) => readLiveRosterResult(value, unexpected).agents,
-  timeline: (value: unknown) => readLiveTimeline(value, null, unexpected).entries,
+  roster: (value: unknown) => readLiveRosterResult(value).agents,
+  timeline: (value: unknown) => readLiveTimeline(value, null).entries,
   open_questions_feed: readLiveQuestions,
   questions_changed: readQuestionsChanged,
   commands: readLiveCommands,
@@ -85,7 +84,7 @@ it.each([
 });
 
 it("reads activity and attachment-discard replies through the scoped client", async () => {
-  const session = { liveAgents: new Map([[agent.agent, agent]]) };
+  const session = { roster: { agents: [agent], unavailableHosts: [] } };
   const request = vi.fn<() => Promise<unknown>>();
   const client = createLiveChatClient(() => session, request, () => Promise.resolve());
   const activity = examples.activity;

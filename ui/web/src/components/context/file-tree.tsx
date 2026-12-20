@@ -33,6 +33,7 @@ function TreeFolder({ scope, path, depth }: {
     queryFn: ({ signal }) => scope.workspace.list(path === undefined ? undefined : encodeFile(path), signal),
     enabled: scope.visible,
     staleTime: 10_000,
+    refetchOnWindowFocus: true,
   });
   const indent = { paddingLeft: `${8 + depth * 12}px` };
   if (listing.isLoading) {

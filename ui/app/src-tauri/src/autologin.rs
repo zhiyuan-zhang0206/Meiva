@@ -23,7 +23,9 @@ use reqwest::redirect::Policy;
 use tauri::webview::{cookie, Cookie};
 #[cfg(target_os = "android")]
 use tauri::AppHandle;
-use tauri::{Url, WebviewWindow};
+use tauri::Url;
+#[cfg(desktop)]
+use tauri::WebviewWindow;
 
 #[cfg(desktop)]
 use crate::host_home::host_home;
@@ -52,7 +54,6 @@ pub enum LoginError {
     Unavailable(String),
 }
 
-#[cfg(target_os = "android")]
 impl LoginError {
     /// User-safe command error text; no variant carries the submitted token.
     pub fn message(&self) -> String {
@@ -63,78 +64,32 @@ impl LoginError {
     }
 }
 
-/// Start one native login attempt and reload the console if it succeeds.
-///
-/// Startup callers intentionally do not retry failures: a rejected stored
-/// token must fall back to the regular console login instead of risking the
-/// gateway's brute-force protections.
-#[cfg(desktop)]
-pub fn start(window: WebviewWindow, endpoints: Endpoints, token: String) {
-    std::thread::spawn(move || match login(&window, &endpoints, &token) {
-        Ok(()) => {
-            if let Err(err) = window.navigate(endpoints.entry) {
-                log::error!("could not reload the console after auto-login: {err}");
-            }
-        }
-        Err(LoginError::Rejected) => {
-            log::warn!("stored auto-login token was rejected; showing the console login");
-        }
-        Err(LoginError::Unavailable(err)) => log::warn!("native auto-login unavailable: {err}"),
-    });
-}
-
 /// Exchange `token` for a session cookie and install it into `window`.
 ///
-/// This intentionally leaves navigation to the caller: onboarding needs to
-/// persist a Keystore token only after the cookie exchange has succeeded,
-/// while startup reloads the already-created console window afterwards.
+/// The entry flow installs the cookie before navigating.
 #[cfg(desktop)]
 pub fn login(window: &WebviewWindow, endpoints: &Endpoints, token: &str) -> Result<(), LoginError> {
     let origin = browser_origin(&endpoints.entry)?;
-    let cookie = login_cookie(&endpoints.gateway, &origin, token)?;
+    let cookie = login_cookie(&endpoints.entry, &origin, token)?;
     window
         .set_cookie(cookie)
         .map_err(|err| LoginError::Unavailable(format!("could not install session cookie: {err}")))
-}
-
-/// Start one Android native login attempt through the platform cookie store.
-#[cfg(target_os = "android")]
-pub fn start(app: AppHandle, window: WebviewWindow, endpoints: Endpoints, token: String) {
-    tauri::async_runtime::spawn(async move {
-        match login(&app, &endpoints, &token).await {
-            Ok(()) => {
-                if let Err(err) = window.navigate(endpoints.entry) {
-                    log::error!("could not reload the console after auto-login: {err}");
-                }
-            }
-            Err(LoginError::Rejected) => {
-                log::warn!("stored auto-login token was rejected; showing the console login");
-            }
-            Err(LoginError::Unavailable(err)) => {
-                log::warn!("native auto-login unavailable: {err}");
-            }
-        }
-    });
 }
 
 /// Exchange `token` for a session cookie and install it through Android's
 /// `CookieManager`, which is the WebView store the console actually reads.
 #[cfg(target_os = "android")]
 pub async fn login(app: &AppHandle, endpoints: &Endpoints, token: &str) -> Result<(), LoginError> {
-    let gateway = endpoints.gateway.clone();
+    let gateway = endpoints.entry.clone();
     let origin = browser_origin(&endpoints.entry)?;
     let token = token.to_string();
     let cookie =
         tauri::async_runtime::spawn_blocking(move || login_cookie(&gateway, &origin, &token))
             .await
             .map_err(|err| LoginError::Unavailable(format!("native login task failed: {err}")))??;
-    crate::android::install_session_cookie_async(
-        app,
-        endpoints.gateway.as_str(),
-        cookie.to_string(),
-    )
-    .await
-    .map_err(LoginError::Unavailable)
+    crate::android::install_session_cookie_async(app, endpoints.entry.as_str(), cookie.to_string())
+        .await
+        .map_err(LoginError::Unavailable)
 }
 
 /// The canonical `scheme://host[:port]` origin of the console page.

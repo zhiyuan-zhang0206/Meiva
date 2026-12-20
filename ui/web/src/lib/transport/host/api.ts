@@ -3,12 +3,13 @@ import {
   AUTH_CHECK,
   AUTH_LOGIN,
   AUTH_LOGOUT,
+  NOTIFICATIONS,
   SCHEDULES as SCHEDULES_API,
   STATUS_BALANCES,
   STATUS_LIVE,
   STATUS_USAGE,
 } from "@/lib/contracts/constants-generated";
-import type { AgentUuid, AttentionFocusIn, LiveHostUsage, LiveSubscriptionBalances, NodeSystemStatus } from "../../contracts/types";
+import type { AttentionFocusIn, LiveHostUsage, LiveSubscriptionBalances, NodeSystemStatus } from "../../contracts/types";
 import { ApiError } from "../api-error";
 import type { DeployState } from "../deploy-state";
 import type { HttpTransport } from "../transport";
@@ -17,7 +18,7 @@ import { readNodeBalances, readNodeUsage, readNodeStatus } from "./status";
 import { createNodeSchedulesClient, type NodeSchedulesClient } from "./schedules";
 import { createLiveChatClient, INBOX_REJECTED_BEFORE_ADMISSION, LIVE_ROSTER, type LiveChatClient } from "./live";
 import { readLiveChatStream, type LiveChatFrame } from "./live-stream";
-import type { LiveChatAgent } from "./live-wire";
+import type { LiveRosterSnapshot } from "./live-wire";
 
 import { validateAuthAck, validateAuthCheck, validateBrowserError, validateQuestionsChanged } from "./wire-validators-generated.cjs";
 
@@ -26,11 +27,15 @@ const LIVE_ROSTER_TIMEOUT_MS = 12_000;
 
 interface NodeSession {
   readonly origin: string;
-  liveAgents: ReadonlyMap<AgentUuid, LiveChatAgent>;
+  roster: LiveRosterSnapshot | null;
 }
 
 function signInRequired(): ApiError {
   return new ApiError(401, "Sign in to view these conversations.");
+}
+
+function isRosterPath(path: string): boolean {
+  return path.split("?", 1)[0] === LIVE_ROSTER;
 }
 
 function rosterReadSignal(signal?: AbortSignal): AbortSignal {
@@ -86,7 +91,7 @@ async function readSigned(
       response.status === 503 ? (schedules ? "The schedule's host is temporarily unreachable." : "The agent's host is temporarily unreachable.") :
       response.status === 400 || response.status === 422 ? (schedules ? "The schedule request contains invalid data." : "The Chat request contains invalid data.") :
       "The node could not complete the Chat request.";
-    const retryable = path === LIVE_ROSTER ? details?.retryable : undefined;
+    const retryable = isRosterPath(path) ? details?.retryable : undefined;
     const errorCode = proven ? INBOX_REJECTED_BEFORE_ADMISSION : code;
     throw new ApiError(response.status, message, {
       code: errorCode,
@@ -110,6 +115,7 @@ export interface Api {
   readonly liveChat: LiveChatClient;
   readonly nodeSchedules: NodeSchedulesClient;
   readonly nodeStatus: NodeStatusClient;
+  readonly notificationSnapshot: (signal: AbortSignal) => Promise<unknown>;
   recordAttentionFocus(body: AttentionFocusIn, options?: { keepalive?: boolean }): Promise<void>;
   login(password: string): Promise<void>;
   logout(): Promise<void>;
@@ -130,7 +136,7 @@ export function createHostApi(
 
   async function requestLive(path: string, signal?: AbortSignal, body?: unknown, keepalive?: boolean) {
     const current = authorized();
-    const requestSignal = path === LIVE_ROSTER ? rosterReadSignal(signal) : signal;
+    const requestSignal = isRosterPath(path) ? rosterReadSignal(signal) : signal;
     const payload = await readSigned(transport, path, current.origin, requestSignal, body, undefined, keepalive).catch((error: unknown) => {
       if (session === current && error instanceof ApiError && error.status === 401) {
         session = null;
@@ -153,21 +159,9 @@ export function createHostApi(
       session = null;
       sessionInvalid();
     }
-    const connection = { opened: false, announced: false };
-    try {
-      await readLiveChatStream(response, (frame) => {
-        if (signal.aborted) return;
-        if (!connection.opened && !connection.announced) deploy?.connected();
-        connection.opened = true;
-        emit(frame);
-      }, undefined, () => {
-        if (signal.aborted) return;
-        connection.announced = true;
-        deploy?.updating();
-      }, onActivity);
-    } finally {
-      if (connection.announced || (connection.opened && !signal.aborted)) deploy?.disconnected();
-    }
+    await readLiveChatStream(response, (frame) => {
+      if (!signal.aborted) emit(frame);
+    }, undefined, onActivity);
   }
 
   const liveChat = createLiveChatClient(authorized, requestLive, watchLive);
@@ -188,12 +182,13 @@ export function createHostApi(
     }
     if (session?.origin === origin) return session;
     if (revision !== sessionRevision) throw new DOMException("Chat session changed", "AbortError");
-    session = { origin, liveAgents: new Map() };
+    session = { origin, roster: null };
     return session;
   }
 
   return {
     liveChat,
+    notificationSnapshot: (signal) => requestLive(NOTIFICATIONS, signal),
     nodeSchedules,
     nodeStatus: {
       async read(signal) {

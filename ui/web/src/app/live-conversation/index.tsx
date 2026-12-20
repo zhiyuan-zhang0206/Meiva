@@ -1,7 +1,7 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 
 import { liveConversationLabel, type AgentUuid, type ConversationAddress, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 import { useStore } from "@/lib/state/store";
@@ -29,46 +29,24 @@ export function LiveChat({ children, client, attachmentDigest }: {
   const queryClient = useQueryClient();
   const scope = useId();
   const selected = useStore((state) => state.activeId);
-  const rosterKey = useMemo(() => ["live-chat", "roster", scope] as const, [scope]);
-  const [answeredFocus, setAnsweredFocus] = useState<ConversationAddress | null>(null);
-  const focusedRef = useRef<ConversationAddress | null>(null);
-  type RosterSnapshot = Awaited<ReturnType<LiveChatClient["roster"]>>;
+  const rosterKey = useMemo(() => ["live-chat", "roster", scope, selected] as const, [scope, selected]);
   const roster = useQuery({
     queryKey: rosterKey,
-    queryFn: async ({ signal }) => {
-      // An opened Agent missing from the roster is sent as the focus, and stays the focus
-      // while it is open: the plain roster remains the common request (and the wire a peer without
-      // focus support accepts), and a focused hidden worker does not drop out on the next poll.
-      const opened = useStore.getState().activeId;
-      const previous = queryClient.getQueryState<RosterSnapshot>(rosterKey);
-      // A failed refresh invalidates what we know about the open Agent's placement.
-      const known = previous?.data === undefined ? undefined
-        : previous.status === "error" ? EMPTY_ROSTER : previous.data.agents;
-      const focus = opened !== null && (focusedRef.current === opened ||
-        (known !== undefined && !known.some((row) => rowMatches(row, opened))))
-        ? opened
-        : null;
-      focusedRef.current = focus;
-      const snapshot = await client.roster(signal, focus);
-      if (!signal.aborted && focus !== null && snapshot.unavailableHosts.length === 0) setAnsweredFocus(focus);
-      return snapshot;
-    },
+    queryFn: ({ signal }) => client.roster(signal, selected),
+    placeholderData: keepPreviousData,
+    structuralSharing: false,
     gcTime: 0,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
     refetchInterval: 5_000,
     retry: false,
   });
-  const { isError, isFetching, isPending, refetch } = roster;
+  const { isError, isFetching, isPending, isPlaceholderData, refetch } = roster;
   const agents = isError ? EMPTY_ROSTER : roster.data?.agents ?? EMPTY_ROSTER;
-  const unavailableHosts = isError ? NO_UNAVAILABLE_HOSTS : roster.data?.unavailableHosts ?? NO_UNAVAILABLE_HOSTS;
+  const unavailableHosts = isError || isPlaceholderData
+    ? NO_UNAVAILABLE_HOSTS : roster.data?.unavailableHosts ?? NO_UNAVAILABLE_HOSTS;
   const continuing = selected === null ? undefined : agents.find((row) => rowMatches(row, selected));
-  const missing = roster.data !== undefined && selected !== null && continuing === undefined;
-  const awaitingFocus = missing && (answeredFocus !== selected || unavailableHosts.length > 0);
-  const loading = isPending || (awaitingFocus && unavailableHosts.length === 0 && !isError);
-  useEffect(() => {
-    if (!isError && missing && focusedRef.current !== selected) {
-      void queryClient.invalidateQueries({ queryKey: rosterKey }, { cancelRefetch: false });
-    }
-  }, [isError, missing, queryClient, rosterKey, selected]);
+  const loading = isPending || (isPlaceholderData && selected !== null && continuing === undefined);
   const failed = isError;
   const { agent, node, harness, alias, kind } = continuing ?? {};
   const { submit, stop, attachments, workspace_files: workspaceFiles, activity } = continuing?.capabilities ?? {};
@@ -117,7 +95,7 @@ export function LiveChat({ children, client, attachmentDigest }: {
   }, [queryClient, rosterKey]);
   const continuation = useLiveConversation(grant, client, invalidateRoster);
   const updateView = useCallback(async (agent: AgentUuid, change: LiveChatViewChange) => {
-    const currentAgents = queryClient.getQueryData<RosterSnapshot>(rosterKey)?.agents ?? EMPTY_ROSTER;
+    const currentAgents = queryClient.getQueryData<Awaited<ReturnType<LiveChatClient["roster"]>>>(rosterKey)?.agents ?? EMPTY_ROSTER;
     const row = currentAgents.find((candidate) => candidate.agent === agent);
     if (!row) throw new Error("The Chat view is unavailable.");
     await client.changeChatView(row, change);

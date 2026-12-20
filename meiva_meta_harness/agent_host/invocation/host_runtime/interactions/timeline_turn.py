@@ -53,6 +53,7 @@ from ..capabilities.user.contracts import (
 from ..config import ManagedBirthFacts
 
 _log = logging.getLogger(__name__)
+_MAX_HEAD_PAGES = 8
 _LIVE_PAGE_ENTRY_BYTES = 512 << 10
 
 
@@ -141,28 +142,6 @@ def plan_timeline_request(query: UserTimelinePage) -> TimelineRequestPlan:
     )
 
 
-def read_timeline_candidates(
-    reader: ProjectionReader,
-    agent: UUID,
-    *,
-    cursor: int | None,
-    descending: bool,
-    limit: int,
-    authorize: HostScopeCheck | None,
-    replay_work: bool,
-) -> tuple[ProjectedTimelineEntry | ProjectedReplyEntry, ...]:
-    """Read inbox and CLI-turn candidates for one page in stored sequence order."""
-    return reader.read_candidates(
-        agent,
-        cursor=cursor,
-        descending=descending,
-        limit=limit,
-        authorize=authorize,
-        replay_work=replay_work,
-        lookahead=True,
-    )
-
-
 async def render_projected_reply(
     reader: ProjectionReader, agent: UUID, turn: ProjectedReplyEntry
 ) -> dict[str, object]:
@@ -225,6 +204,57 @@ async def render_timeline_entries(
     position = page.continuation(more=accepted < len(candidates))
     cursor = None if position is None else TimelineCursor(position).encode()
     return RenderedTimeline(page.entries, cursor)
+
+
+def _head_needs_context(entries: Sequence[dict[str, object]]) -> bool:
+    inboxes = {entry["inbox_id"] for entry in entries if "inbox_id" in entry}
+    return not any(
+        "inbox_id" in entry and entry["status"] != "received" for entry in entries
+    ) or any(
+        (root := entry.get("foreground_inbox_id")) is not None and root not in inboxes
+        for entry in entries
+    )
+
+
+async def read_timeline_page(
+    reader: ProjectionReader,
+    agent: UUID,
+    query: UserTimelinePage,
+    user: OriginPrincipal,
+    authorize: HostScopeCheck | None,
+    sender_lookup: SenderLookup | None,
+) -> RenderedTimeline:
+    descending = query.order == "desc"
+    cursor = query.before if descending else query.after
+    browser_page = authorize is not None and descending and query.before_prior_id == "latest"
+    page_count = _MAX_HEAD_PAGES if browser_page and cursor is None else 1
+    entries: list[dict[str, object]] = []
+    for _ in range(page_count):
+        candidates = await asyncio.to_thread(
+            reader.read_candidates,
+            agent,
+            cursor=None if cursor is None else TimelineCursor.decode(cursor).seq,
+            descending=descending,
+            limit=query.limit,
+            authorize=authorize,
+            replay_work=authorize is not None,
+            lookahead=True,
+        )
+        rendered = await render_timeline_entries(
+            reader,
+            agent,
+            candidates,
+            user,
+            authorize,
+            limit=query.limit,
+            bounded=browser_page,
+            sender_lookup=sender_lookup,
+        )
+        entries.extend(rendered.entries)
+        cursor = rendered.next_cursor
+        if cursor is None or not _head_needs_context(entries):
+            break
+    return RenderedTimeline(entries, cursor)
 
 
 def _entry_needs_timestamp(

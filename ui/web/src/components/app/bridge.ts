@@ -1,6 +1,9 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+
+import { useAuth } from "@/lib/auth/auth-context";
+import { startNotificationBridge } from "./notification-bridge";
 
 export interface AppUpdatePrompt {
   readonly status: "available" | "installing" | "download-fallback";
@@ -18,8 +21,6 @@ export interface HostShellPayload {
   readonly platform?: string;
   readonly attachTitlebar?: (header: HTMLElement) => () => void;
   readonly entryUrl?: string | null;
-  readonly gatewayUrl?: string | null;
-  readonly autoLogin?: boolean;
   readonly invoke?: (command: string, args?: unknown) => Promise<unknown>;
   readonly update?: AppUpdatePrompt | null;
 }
@@ -76,4 +77,20 @@ export function useAppBridge(): AppBridge | null {
 export function attachNativeTitlebar(header: HTMLElement | null): (() => void) | undefined {
   if (header) return window.__MEIVA_APP__?.attachTitlebar?.(header);
   return undefined;
+}
+
+function readNotificationInvoke() {
+  const host = window.__MEIVA_APP__;
+  return host?.platform === "android" || host?.platform === "macos" ? host.invoke ?? null : null;
+}
+
+export function NativeNotifications({ readSnapshot }: {
+  readonly readSnapshot: (signal: AbortSignal) => Promise<unknown>;
+}) {
+  const { status } = useAuth();
+  const invoke = useSyncExternalStore(subscribeAppBridge, readNotificationInvoke, () => null);
+  useEffect(() => {
+    if (status === "authenticated" && invoke !== null) return startNotificationBridge(invoke, readSnapshot);
+  }, [status, invoke, readSnapshot]);
+  return null;
 }

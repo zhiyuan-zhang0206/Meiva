@@ -1,13 +1,6 @@
 //! Endpoint resolution and the same-window navigation allow list.
 //!
-//! One fact about the cluster shape drives everything here: the Agent Host browser
-//! port is a **single origin** serving the console, the gateway API and SSE, so the
-//! entry and the gateway are the same origin by default. The session cookie is
-//! host-only, so an entry page and a gateway on different hosts leave the cookie on
-//! the wrong host and login loops. A pinned gateway (advanced override) remains
-//! supported.
-//!
-//! Same-window navigation is confined to the entry and gateway origins.
+//! The entry origin serves the console, API and SSE and owns the browser session cookie.
 
 use std::net::ToSocketAddrs;
 
@@ -16,13 +9,11 @@ use tauri::Url;
 use crate::app_origins::default_browser_port;
 use crate::settings::Settings;
 
-/// The pair of URLs the app talks to.
+/// The browser endpoint the app talks to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Endpoints {
     /// The entry — what the main window loads.
     pub entry: Url,
-    /// The gateway — what the injected scripts call for auth and SSE.
-    pub gateway: Url,
 }
 
 /// One server-address normalization used by saving and resolving on both platforms.
@@ -63,25 +54,11 @@ pub fn parse_entry(raw: &str) -> Option<Url> {
     normalize_server_address(raw).ok()
 }
 
-/// The gateway that goes with an entry URL: the entry's own origin.
-pub fn derive_gateway(entry: &Url) -> Url {
-    let mut gateway = entry.clone();
-    gateway.set_path("");
-    gateway.set_query(None);
-    gateway.set_fragment(None);
-    gateway
-}
-
 /// Resolve the configured settings into a usable endpoint pair, or `None` when
 /// no server address has been configured yet (Android before onboarding).
 pub fn resolve(settings: &Settings) -> Option<Endpoints> {
     let entry = parse_entry(settings.entry_url.as_deref()?)?;
-    let gateway = settings
-        .gateway_url
-        .as_deref()
-        .and_then(parse_entry)
-        .unwrap_or_else(|| derive_gateway(&entry));
-    Some(Endpoints { entry, gateway })
+    Some(Endpoints { entry })
 }
 
 /// Resolve endpoints and, when requested by the platform, reject persisted
@@ -89,9 +66,7 @@ pub fn resolve(settings: &Settings) -> Option<Endpoints> {
 /// path; this second boundary covers hand-edited or legacy `settings.json`.
 pub fn resolve_checked(settings: &Settings, private_cleartext_only: bool) -> Option<Endpoints> {
     let endpoints = resolve(settings)?;
-    if private_cleartext_only
-        && (!is_private_host(&endpoints.entry) || !is_private_host(&endpoints.gateway))
-    {
+    if private_cleartext_only && !is_private_host(&endpoints.entry) {
         return None;
     }
     Some(endpoints)
@@ -170,7 +145,7 @@ pub fn is_allowed_nav(url: &Url, endpoints: Option<&Endpoints>) -> bool {
         return false;
     };
     let origin = url.origin();
-    origin == endpoints.entry.origin() || origin == endpoints.gateway.origin()
+    origin == endpoints.entry.origin()
 }
 
 /// The app's own bundled assets, whose origin differs per platform
@@ -255,28 +230,6 @@ mod tests {
     }
 
     #[test]
-    fn gateway_is_the_entry_origin() {
-        let entry = url("http://10.0.0.3:8280/some/path");
-        assert_eq!(derive_gateway(&entry).to_string(), "http://10.0.0.3:8280/");
-        let public = url("https://meiva.example.com/login");
-        assert_eq!(
-            derive_gateway(&public).to_string(),
-            "https://meiva.example.com/"
-        );
-    }
-
-    #[test]
-    fn pinned_gateway_wins_over_derivation() {
-        let settings = Settings {
-            entry_url: Some("http://box:8280".into()),
-            gateway_url: Some("http://other:9000".into()),
-            ..Settings::default()
-        };
-        let resolved = resolve(&settings).expect("resolved");
-        assert_eq!(resolved.gateway.to_string(), "http://other:9000/");
-    }
-
-    #[test]
     fn unconfigured_entry_resolves_to_nothing() {
         let settings = Settings {
             entry_url: None,
@@ -289,7 +242,6 @@ mod tests {
     fn checked_resolution_refuses_a_persisted_public_cleartext_target() {
         let settings = Settings {
             entry_url: Some("http://1.1.1.1:8280".into()),
-            gateway_url: Some("http://1.1.1.1:9000".into()),
             ..Settings::default()
         };
         assert!(resolve_checked(&settings, true).is_none());

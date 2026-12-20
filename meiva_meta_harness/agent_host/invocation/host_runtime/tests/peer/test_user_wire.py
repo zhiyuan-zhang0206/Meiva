@@ -461,6 +461,20 @@ async def test_the_roster_lists_every_peer_and_names_an_incomplete_one(tmp_path:
     assert roster["unavailable_hosts"] == ["ghost"]
 
 
+async def test_live_roster_marks_a_peer_with_an_invalid_snapshot_unavailable(
+    tmp_path: Path,
+) -> None:
+    async with _relay_http(
+        tmp_path, legacy_live_roster=b'{"agents":[{"agent":"invalid"}]}'
+    ) as http:
+        response = await http.get("/api/chat/live/agents")
+    assert response.status_code == 200
+    assert _JSON_OBJ.validate_json(response.content) == {
+        "agents": [],
+        "unavailable_hosts": ["mini"],
+    }
+
+
 async def test_a_peer_that_cannot_list_its_agents_returns_unavailable(
     tmp_path: Path,
 ) -> None:

@@ -143,9 +143,9 @@ class DeliveryService:
         active = self._active(agent)
         return None if active is None else min(active.members, default=None)
 
-    def running_inboxes(self, agent: UUID) -> frozenset[int]:
+    def running_inputs(self, agent: UUID) -> tuple[int, ...]:
         active = self._active(agent)
-        return frozenset() if active is None else frozenset(active.members)
+        return () if active is None else tuple(active.members)
 
     def running_work(self, agent: UUID) -> dict[int, tuple[TimelineItem, ...]]:
         active = self._active(agent)

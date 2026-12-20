@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -228,68 +227,18 @@ def test_overlay_carries_the_keystore_secret_plugin() -> None:
     assert all(command in plugin for command in ("fun save", "fun get", "fun clear"))
 
 
-def test_click_plugin_persists_and_returns_the_notification_tap_payload() -> None:
-    """The tap intent carries only the numeric id, so the plugin must remember the tag and
-    agent by id in durable storage and return that exact payload."""
+def test_android_uses_tagged_notifications_and_distinct_tap_intents() -> None:
     plugin = (_OVERLAY.parent / "java" / "MeivaClickPlugin.kt").read_text()
-    assert "getSharedPreferences" in plugin
-    assert "commit()" in plugin
-    assert "fun remember" in plugin
-    assert "pendingClick: Boolean" not in plugin
-    assert 'result.put("pending"' not in plugin
-
-
-def test_click_plugin_uses_the_generated_contract_and_bounds_the_map() -> None:
-    plugin = (_OVERLAY.parent / "java" / "MeivaClickPlugin.kt").read_text()
-    contract = (_OVERLAY.parent / "java" / "MeivaNotificationContract.kt").read_text()
-    for constant in (
-        "TAG_KEY",
-        "AGENT_KEY",
-        "encodePayload",
-        "decodePayload",
-        "MAX_STORED_PAYLOADS",
-    ):
-        assert f"MeivaNotificationContract.{constant}" in plugin
-    assert "fun resolve" in plugin
-    assert "fun forget" in plugin
-    assert "activeNotifications" in plugin
-    assert "allocateId" in plugin
-    assert "NotificationId" in contract
-
-
-def test_the_android_click_contract_is_generated_from_the_shared_fixture() -> None:
-    """The Kotlin payload keys, storage encoding and map bound come from the shared
-    notifications fixture, so renaming one side fails the freshness check instead of a device."""
-    import importlib.util
-
-    generator_path = _REPO_ROOT / "scripts" / "codegen" / "android_notification_contract.py"
-    spec = importlib.util.spec_from_file_location("android_notification_contract", generator_path)
-    assert spec and spec.loader
-    generator = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = generator
-    spec.loader.exec_module(generator)
-    fixture = generator.NotificationFixture.model_validate_json(
-        generator.FIXTURE_PATH.read_text(encoding="utf-8")
-    )
-    rendered = generator.render_contract(fixture)
-    checked_in = (_OVERLAY.parent / "java" / "MeivaNotificationContract.kt").read_text(
-        encoding="utf-8"
-    )
-    assert checked_in == rendered
-    click = fixture.android_click
-    assert f'const val TAG_KEY = "{click.pending_keys[0]}"' in rendered
-    assert f'const val AGENT_KEY = "{click.pending_keys[1]}"' in rendered
-    assert f"const val MAX_STORED_PAYLOADS = {click.max_stored_payloads}" in rendered
-    rust = (_REPO_ROOT / "ui" / "app" / "src-tauri" / "src" / "android.rs").read_text(
-        encoding="utf-8"
-    )
-    plugin = (_OVERLAY.parent / "java" / "MeivaClickPlugin.kt").read_text(encoding="utf-8")
-    for command in ("remember", "resolve", "forget"):
-        assert (
-            f'_{command.upper()}_COMMAND: &str = "{getattr(click, command + "_command")}"' in rust
-        )
-        assert f"fun {getattr(click, command + '_command')}(invoke: Invoke)" in plugin
-    assert f"fun {click.take_pending_command}(invoke: Invoke)" in plugin
+    assert "manager.notify(args.tag, NOTIFICATION_ID, notification)" in plugin
+    assert "manager.cancel(args.tag, NOTIFICATION_ID)" in plugin
+    assert "it.tag == args.tag && it.id == NOTIFICATION_ID" in plugin
+    assert ".appendPath(args.tag)" in plugin
+    assert ".setContentIntent(tap(args))" in plugin
+    assert "PendingIntent.FLAG_IMMUTABLE" in plugin
+    assert "capture(activity.intent)" in plugin
+    assert "capture(intent)" in plugin
+    assert "MeivaNotificationContract.TAG_KEY" in plugin
+    assert "MeivaNotificationContract.AGENT_KEY" in plugin
 
 
 def test_apply_copies_the_keystore_sources_into_the_generated_package(tmp_path: Path) -> None:

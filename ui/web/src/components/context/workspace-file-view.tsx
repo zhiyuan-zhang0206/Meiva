@@ -93,6 +93,8 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
   const query = useQuery({
     queryKey: sourceItemId === undefined ? fileKey : [...fileKey, sourceItemId, via],
     queryFn: ({ signal }) => user.workspace.content(requestPath, signal, sourceItemId, via),
+    staleTime: FILE_REFRESH_MS,
+    refetchOnWindowFocus: (query) => query.state.data?.binary !== true,
     refetchInterval: (query) => (query.state.data?.binary === true ? false : FILE_REFRESH_MS),
     refetchOnMount: sourceItemId === undefined ? true : "always",
   });

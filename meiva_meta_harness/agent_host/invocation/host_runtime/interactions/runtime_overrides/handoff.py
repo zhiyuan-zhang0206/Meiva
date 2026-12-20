@@ -82,7 +82,7 @@ def _handoff_facts(
     reader: ProjectionReader, agent: UUID, transition: QuotaTransition, letter: str | None
 ) -> HandoffFacts:
     running: frozenset[int] = (
-        frozenset() if reader.running_inboxes is None else reader.running_inboxes(agent)
+        frozenset() if reader.running_inputs is None else frozenset(reader.running_inputs(agent))
     )
     with reader.writes.local_turn_transaction(agent, write=False) as (conn, _):
         steps = read_agent_steps(conn)

@@ -1,7 +1,6 @@
 # meiva:note
-# Generates the Android click plugin's payload/storage contract from the shared notification
-# fixture, so the Kotlin plugin cannot drift from the Rust/Node pending-click keys or storage
-# encoding. Run after changing the fixture, or let the freshness test fail on drift.
+# Generates the Android click plugin's pending-click keys from the shared notification
+# fixture, so the Kotlin plugin cannot drift from the Rust/Node pending-click keys. Run after changing the fixture, or let the freshness test fail on drift.
 # meiva:link base/api_contracts/tests/fixtures/README.md
 
 from __future__ import annotations
@@ -21,25 +20,9 @@ _HEADER = """package com.meiva.app
 // base/api_contracts/tests/fixtures/notifications.json — do not edit.
 // meiva:link base/api_contracts/tests/fixtures/notifications.json
 internal object MeivaNotificationContract {
-    const val PREFERENCES_NAME = __PREFERENCES_NAME__
-    const val NOTIFICATION_ID_EXTRA = __NOTIFICATION_ID_EXTRA__
-    const val PAYLOAD_SEPARATOR = __PAYLOAD_SEPARATOR__
     const val TAG_KEY = __TAG_KEY__
     const val AGENT_KEY = __AGENT_KEY__
-    const val ID_KEY = __ID_KEY__
-    const val REMEMBER_COMMAND = __REMEMBER_COMMAND__
-    const val RESOLVE_COMMAND = __RESOLVE_COMMAND__
-    const val FORGET_COMMAND = __FORGET_COMMAND__
     const val TAKE_PENDING_COMMAND = __TAKE_PENDING_COMMAND__
-    const val MAX_STORED_PAYLOADS = __MAX_STORED_PAYLOADS__
-
-    fun encodePayload(tag: String, agent: String): String = tag + PAYLOAD_SEPARATOR + agent
-
-    fun decodePayload(stored: String): Pair<String, String>? {
-        val parts = stored.split(PAYLOAD_SEPARATOR, limit = 2)
-        if (parts.size != 2 || parts[0].isEmpty() || parts[1].isEmpty()) return null
-        return Pair(parts[0], parts[1])
-    }
 }
 """
 
@@ -59,16 +42,8 @@ def _kotlin_string(value: str) -> str:
 class AndroidClickContract(BaseModel):
     model_config = ConfigDict(extra="ignore", strict=True)
 
-    preferences_name: str = Field(min_length=1)
-    notification_id_extra: str = Field(min_length=1)
-    payload_separator: str = Field(min_length=1)
     pending_keys: list[str]
-    id_key: str = Field(min_length=1)
-    remember_command: str = Field(min_length=1)
-    resolve_command: str = Field(min_length=1)
-    forget_command: str = Field(min_length=1)
     take_pending_command: str = Field(min_length=1)
-    max_stored_payloads: int = Field(gt=0)
 
 
 class NotificationFixture(BaseModel):
@@ -84,17 +59,9 @@ def render_contract(fixture: NotificationFixture) -> str:
             f"android_click pending keys must be ['tag', 'agent'], got {click.pending_keys!r}"
         )
     replacements = {
-        "__PREFERENCES_NAME__": _kotlin_string(click.preferences_name),
-        "__NOTIFICATION_ID_EXTRA__": _kotlin_string(click.notification_id_extra),
-        "__PAYLOAD_SEPARATOR__": _kotlin_string(click.payload_separator),
         "__TAG_KEY__": _kotlin_string(click.pending_keys[0]),
         "__AGENT_KEY__": _kotlin_string(click.pending_keys[1]),
-        "__ID_KEY__": _kotlin_string(click.id_key),
-        "__REMEMBER_COMMAND__": _kotlin_string(click.remember_command),
-        "__RESOLVE_COMMAND__": _kotlin_string(click.resolve_command),
-        "__FORGET_COMMAND__": _kotlin_string(click.forget_command),
         "__TAKE_PENDING_COMMAND__": _kotlin_string(click.take_pending_command),
-        "__MAX_STORED_PAYLOADS__": str(click.max_stored_payloads),
     }
     rendered = _HEADER
     for placeholder, value in replacements.items():

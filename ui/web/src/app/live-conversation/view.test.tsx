@@ -64,7 +64,7 @@ function renderTurn(
     Surface?: ComponentType<{ client: LiveChatClient }>;
   } = {},
 ) {
-  const scope = { roster: null, liveAgents: new Map([[row.agent, row]]) };
+  const scope = { roster: { agents: [row], unavailableHosts: [] } };
   const client = createLiveChatClient(
     () => scope,
     (path) => {
@@ -111,7 +111,10 @@ it.each([
   renderTurn(acknowledged, {
     Surface: AttachedTimeline,
     row,
-    subscribe: (emit) => { publish = emit; },
+    subscribe: (emit) => {
+      publish = emit;
+      if (status === "idle") emit({ kind: "snapshot_invalidated", version: 0 });
+    },
     timeline: () => {
       if (status === "idle" && refreshAttempts++ < failedRefreshes) {
         return Promise.reject(new ApiError(503, "Temporary timeline failure"));
@@ -165,7 +168,7 @@ it("keeps counting Host work across SSE updates and freezes the proven duration"
   vi.setSystemTime(Date.parse(startedAt) + clockSkewMs);
   let entry: LiveInboxTurn = { ...initial, status: "running", reply: null, started_at: startedAt };
   let publish: ((frame: LiveChatFrame) => void) | undefined;
-  const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
+  const scope = { roster: { agents: [agent], unavailableHosts: [] } };
   const client = createLiveChatClient(
     () => scope,
     (path) => Promise.resolve(path.endsWith("/questions")
@@ -265,7 +268,7 @@ it("does not render needs-reconciliation alerts for a reconciliation_required tu
 
 it("shows the selected Agent's cached timeline immediately while the network is pending", async () => {
   const nextAgent: LiveChatAgent = { ...agent, agent: "0190a000-0000-7000-8000-000000000002", alias: "229" };
-  const scope = { roster: null, liveAgents: new Map([[agent.agent, agent], [nextAgent.agent, nextAgent]]) };
+  const scope = { roster: { agents: [agent, nextAgent], unavailableHosts: [] } };
   const client = createLiveChatClient(
     () => scope,
     (path) => path.endsWith("/questions")
@@ -348,7 +351,7 @@ it("keeps the unavailable-reply notice after the turn completes", async () => {
 
 
 it("uses a separate opaque cursor after the oldest live page and keeps earlier pages through live refresh", async () => {
-  const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
+  const scope = { roster: { agents: [agent], unavailableHosts: [] } };
   const queries: URLSearchParams[] = [];
   const stream: { emit?: (frame: LiveChatFrame) => void } = {};
   let questionReads = 0;
@@ -412,7 +415,7 @@ it("uses a separate opaque cursor after the oldest live page and keeps earlier p
 
 it("replaces drafts and clears them on settlement and Agent switch", async () => {
   const nextAgent: LiveChatAgent = { ...agent, agent: "0190a000-0000-7000-8000-000000000002", alias: "229" };
-  const scope = { roster: null, liveAgents: new Map([[agent.agent, agent], [nextAgent.agent, nextAgent]]) };
+  const scope = { roster: { agents: [agent, nextAgent], unavailableHosts: [] } };
   let entry: LiveInboxTurn = { ...initial, status: "running", reply: null };
   const listeners = new Map<string, (frame: LiveChatFrame) => void>();
   const client = createLiveChatClient(
@@ -501,7 +504,7 @@ function renderPendingConversation({ upload = false } = {}) {
   const timelineReads = vi.fn();
   const requests: unknown[] = [];
   const submissions: ReturnType<typeof Promise.withResolvers<unknown>>[] = [];
-  const scope = { roster: null, liveAgents: new Map([[row.agent, row]]) };
+  const scope = { roster: { agents: [row], unavailableHosts: [] } };
   const client = createLiveChatClient(
     () => scope,
     async (path, _signal, body) => {
@@ -697,19 +700,22 @@ it("shows a queued snapshot during the POST and preserves later edits", async ()
   expect(within(screen.getByTestId("pending-strip")).getAllByText(queuedText)).toHaveLength(1);
 });
 
-it("reads through a queue-filled head page to the active turn", async () => {
+it("renders the active turn in a projected head with queued items", async () => {
   const queued = { ...initial, status: "received", reply: null } as const;
-  renderTurn(initial, { timeline: (path) => Promise.resolve(path.includes("before=seq1%3A2") ? {
-    entries: [{ ...initial, status: "running", reply: null }], next_cursor: null,
-  } : {
-    entries: [{ ...queued, ...inbox(2), input: queuedText }], next_cursor: "seq1:2", active_turn_id: "live-turn",
+  renderTurn(initial, { timeline: () => Promise.resolve({
+    entries: [
+      { ...queued, ...inbox(2), input: queuedText },
+      { ...initial, status: "running", reply: null },
+    ],
+    next_cursor: null,
+    active_turn_id: "live-turn",
   }) });
   expect(await screen.findByText("1 pending")).toBeTruthy();
   expect(screen.getByTestId("conversation-item").textContent).toBe(initial.input);
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Stop test turn" }).disabled).toBe(false);
 });
 
-it("reads through a CLI-only managed head page to the active inbox row", async () => {
+it("renders the active inbox row in a projected head with CLI output", async () => {
   const cli: LiveCliTurn = {
     timeline_key: "cli:2:3",
     timeline_seq: "3",
@@ -734,21 +740,15 @@ it("reads through a CLI-only managed head page to the active inbox row", async (
     timeline: (path) => {
       const before = new URL(path, "https://fixture.test").searchParams.get("before");
       queries.push(before);
-      if (before === "seq1:3") {
-        return Promise.resolve({
-          entries: [active],
-          next_cursor: null,
-        } satisfies LiveTimelinePage);
-      }
       return Promise.resolve({
-        entries: [cli],
-        next_cursor: "seq1:3",
+        entries: [cli, active],
+        next_cursor: null,
         active_turn_id: "live-turn",
       } satisfies LiveTimelinePage);
     },
   });
   expect(await screen.findByText(active.input)).toBeTruthy();
-  expect(queries).toEqual([null, "seq1:3"]);
+  expect(queries).toEqual([null]);
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Stop test turn" }).disabled).toBe(false);
 });
 
@@ -759,7 +759,7 @@ it("fetches fresh /timeline pages on consecutive version nudges even with 5-minu
   let entry: LiveInboxTurn = { ...initial, status: "running", reply: null, work_items: [] };
   let timelineFetches = 0;
   let publish: ((frame: LiveChatFrame) => void) | undefined;
-  const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
+  const scope = { roster: { agents: [agent], unavailableHosts: [] } };
   const client = createLiveChatClient(
     () => scope,
     (path) => {
@@ -872,7 +872,7 @@ it("renders at most one active Working block across steered user and agent messa
     },
   ];
   let publish: ((frame: LiveChatFrame) => void) | undefined;
-  const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
+  const scope = { roster: { agents: [agent], unavailableHosts: [] } };
   const client = createLiveChatClient(
     () => scope,
     (path) => Promise.resolve(path.endsWith("/questions")
@@ -972,7 +972,7 @@ it("keeps ticking the Working for Xs timer every second when a first tool call f
         cancel_requested: false,
       },
     ];
-    const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
+    const scope = { roster: { agents: [agent], unavailableHosts: [] } };
     const client = createLiveChatClient(
       () => scope,
       (path) => Promise.resolve(path.endsWith("/questions")
@@ -1077,7 +1077,7 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
   ];
   const answeredRequests: unknown[] = [];
   const viewCalls: unknown[] = [];
-  const scope = { roster: null, liveAgents: new Map([[externalAgent.agent, externalAgent]]) };
+  const scope = { roster: { agents: [externalAgent], unavailableHosts: [] } };
   const client = createLiveChatClient(
     () => scope,
     (path, _signal, body) => {
@@ -1156,7 +1156,7 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
   await waitFor(() => expect(answeredRequests).toHaveLength(1));
 });
 
-it("loads live steps, refreshes them on SSE wakeups, and hides cleanly on 404/405 legacy hosts", async () => {
+it("loads live steps, refreshes them on SSE wakeups, and reports 404/405 as unavailable", async () => {
   let stepsSnapshot: {
     goal: string | null;
     steps: { title: string; status: string; status_changed_at: string }[];
@@ -1173,14 +1173,14 @@ it("loads live steps, refreshes them on SSE wakeups, and hides cleanly on 404/40
   };
   let emit: ((frame: LiveChatFrame) => void) | undefined;
   let timelineReads = 0;
-  const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
+  const scope = { roster: { agents: [agent], unavailableHosts: [] } };
   const client = createLiveChatClient(
     () => scope,
     (path) => {
       if (path.endsWith("/questions")) return Promise.resolve({ open: [] });
       if (path.endsWith("/steps")) {
         if ("status" in stepsSnapshot) {
-          return Promise.reject(new ApiError(stepsSnapshot.status, "Legacy host"));
+          return Promise.reject(new ApiError(stepsSnapshot.status, "Steps unavailable"));
         }
         return Promise.resolve(stepsSnapshot);
       }
@@ -1234,18 +1234,16 @@ it("loads live steps, refreshes them on SSE wakeups, and hides cleanly on 404/40
   await waitFor(() => expect(screen.queryByText("Waiting for CI to finish")).toBeNull());
   expect(screen.getByText("Run tests")).toBeTruthy();
 
-  stepsSnapshot = { status: 404 };
-  act(() => emit?.({ kind: "snapshot_invalidated", version: 0 }));
-  await waitFor(() => expect(screen.queryByTestId("agent-steps")).toBeNull());
-  expect(screen.getByTestId("steps-notice").childElementCount).toBe(0);
-
-  stepsSnapshot = { status: 405 };
-  act(() => emit?.({ kind: "snapshot_invalidated", version: 0 }));
-  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  for (const status of [404, 405] as const) {
+    stepsSnapshot = { status };
+    act(() => emit?.({ kind: "snapshot_invalidated", version: 0 }));
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Agent steps are unavailable.");
+    expect(screen.queryByTestId("agent-steps")).toBeNull();
+  }
 });
 
-it("fetches past steered running head pages to include the cohort root on initial load and SSE refresh", async () => {
-  const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
+it("renders the projected head and its cohort root in one request on load and SSE refresh", async () => {
+  const scope = { roster: { agents: [agent], unavailableHosts: [] } };
   const queries: (string | null)[] = [];
   let publish: ((frame: LiveChatFrame) => void) | undefined;
   let rootWorkItems: NonNullable<LiveInboxTurn["work_items"]> = [
@@ -1293,28 +1291,23 @@ it("fetches past steered running head pages to include the cohort root on initia
       if (url.pathname.endsWith("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
       const before = url.searchParams.get("before");
       queries.push(before);
-      if (before === "seq1:64") {
-        return Promise.resolve({
-          entries: [
-            {
-              ...inbox(51),
-              inbox_id_decimal: "51",
-              status: "running",
-              input: "Cohort root request",
-              input_source: "user",
-              input_created_at: "2026-12-15T00:00:00Z",
-              started_at: "2026-12-15T00:00:00Z",
-              reply: null,
-              cancel_requested: false,
-              work_items: rootWorkItems,
-            },
-          ],
-          next_cursor: null,
-        } satisfies LiveTimelinePage);
-      }
       return Promise.resolve({
-        entries: steeredEntries,
-        next_cursor: "seq1:64",
+        entries: [
+          ...steeredEntries,
+          {
+            ...inbox(51),
+            inbox_id_decimal: "51",
+            status: "running",
+            input: "Cohort root request",
+            input_source: "user",
+            input_created_at: "2026-12-15T00:00:00Z",
+            started_at: "2026-12-15T00:00:00Z",
+            reply: null,
+            cancel_requested: false,
+            work_items: rootWorkItems,
+          },
+        ],
+        next_cursor: null,
       } satisfies LiveTimelinePage);
     },
     (_path, signal, emit) => new Promise<void>((resolve) => {
@@ -1325,7 +1318,7 @@ it("fetches past steered running head pages to include the cohort root on initia
 
   renderWithProviders(<ConversationStatus client={client} />, { wallNow: Date.now });
   expect(await screen.findByText("First root reply")).toBeTruthy();
-  expect(queries).toEqual([null, "seq1:64"]);
+  expect(queries).toEqual([null]);
 
   rootWorkItems = [
     ...rootWorkItems,
@@ -1339,76 +1332,7 @@ it("fetches past steered running head pages to include the cohort root on initia
   ];
   act(() => publish?.({ kind: "snapshot_invalidated", version: 0 }));
   expect(await screen.findByText("Second root reply")).toBeTruthy();
-  expect(queries).toEqual([null, "seq1:64", null, "seq1:64"]);
-});
-
-it("fetches older head pages on legacy hosts omitting foreground_inbox_id when head entries are workless running turns", async () => {
-  const queries: (string | null)[] = [];
-  renderTurn(initial, {
-    timeline: (path) => {
-      const before = new URL(path, "https://fixture.test").searchParams.get("before");
-      queries.push(before);
-      if (before === "seq1:64") {
-        return Promise.resolve({
-          entries: [
-            {
-              ...inbox(51),
-              inbox_id_decimal: "51",
-              status: "running",
-              input: "Legacy cohort root",
-              input_source: "user",
-              input_created_at: "2026-12-15T00:00:00Z",
-              started_at: "2026-12-15T00:00:00Z",
-              reply: null,
-              cancel_requested: false,
-              work_items: [
-                {
-                  item_id: "chat-legacy",
-                  kind: "agent_chat",
-                  payload: "Legacy root reply",
-                  user_facing: true,
-                  created_at: "2026-12-15T00:00:01Z",
-                },
-              ],
-            },
-          ],
-          next_cursor: null,
-        } satisfies LiveTimelinePage);
-      }
-      return Promise.resolve({
-        entries: [
-          {
-            ...inbox(65),
-            inbox_id_decimal: "65",
-            status: "running",
-            input: "Legacy second steer",
-            input_source: "user",
-            input_created_at: "2026-12-15T00:00:03Z",
-            started_at: "2026-12-15T00:00:03Z",
-            reply: null,
-            cancel_requested: false,
-            work_items: [],
-          },
-          {
-            ...inbox(64),
-            inbox_id_decimal: "64",
-            status: "running",
-            input: "Legacy first steer",
-            input_source: "user",
-            input_created_at: "2026-12-15T00:00:02Z",
-            started_at: "2026-12-15T00:00:02Z",
-            reply: null,
-            cancel_requested: false,
-            work_items: [],
-          },
-        ],
-        next_cursor: "seq1:64",
-      } satisfies LiveTimelinePage);
-    },
-  });
-
-  expect(await screen.findByText("Legacy root reply")).toBeTruthy();
-  expect(queries).toEqual([null, "seq1:64"]);
+  expect(queries).toEqual([null, null]);
 });
 
 it.each([
@@ -1439,44 +1363,4 @@ it.each([
   });
   expect(await screen.findByText(expectedText)).toBeTruthy();
   expect(timelineRequests).toBe(1);
-});
-
-it("stops head continuation cleanly after 8 pages", async () => {
-  const queries: (string | null)[] = [];
-  renderTurn(initial, {
-    timeline: (path) => {
-      const before = new URL(path, "https://fixture.test").searchParams.get("before");
-      queries.push(before);
-      const id = before === null ? 100 : Number(before.split(":")[1]) - 1;
-      return Promise.resolve({
-        entries: [
-          {
-            ...inbox(id),
-            foreground_inbox_id: 51,
-            status: "running",
-            input: `Steered message ${id}`,
-            input_source: "user",
-            reply: null,
-            cancel_requested: false,
-            work_items: [],
-          },
-        ],
-        next_cursor: `seq1:${id}`,
-      } satisfies LiveTimelinePage);
-    },
-  });
-
-  expect(await screen.findByText("Steered message 100")).toBeTruthy();
-  expect(await screen.findByText("Steered message 93")).toBeTruthy();
-  expect(queries).toHaveLength(8);
-  expect(queries).toEqual([
-    null,
-    "seq1:100",
-    "seq1:99",
-    "seq1:98",
-    "seq1:97",
-    "seq1:96",
-    "seq1:95",
-    "seq1:94",
-  ]);
 });

@@ -143,7 +143,7 @@ async def test_published_reply_without_record_is_unavailable(tmp_path: Path) -> 
 async def test_running_turn_reads_the_live_session_state(tmp_path: Path) -> None:
     writes = fixture_host(tmp_path)
     inbox_id = submit_chat(writes, "running")
-    reader = ProjectionReader(writes, running_inboxes=lambda _agent: frozenset({inbox_id}))
+    reader = ProjectionReader(writes, running_inputs=lambda _agent: (inbox_id,))
     status, raw, _ = await _routes(writes, reader).read_turn(
         _OBJECT.dump_json({"agent": str(AGENT), "inbox_id": inbox_id})
     )
@@ -168,7 +168,7 @@ async def test_handoff_counts_only_pending_inputs_and_excludes_autonomous_replie
     reader = ProjectionReader(
         writes,
         evidence=lambda _agent, _: _ReplyEvidence(),
-        running_inboxes=lambda _agent: frozenset({pending}) if running else frozenset(),
+        running_inputs=lambda _agent: (pending,) if running else (),
         now=fixed_now,
     )
     request = await prepare_handoff(

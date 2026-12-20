@@ -205,7 +205,7 @@ def _projected_entry(
     seq: int,
     *,
     may_replay_work: bool,
-    running: Callable[[UUID], frozenset[int]] | None = None,
+    running: tuple[int, ...] = (),
     running_work: Callable[[UUID], Mapping[int, tuple[TimelineItem, ...]]] | None = None,
     running_timing: Callable[[UUID], Mapping[int, tuple[str, str | None]]] | None = None,
 ) -> ProjectedTimelineEntry:
@@ -223,12 +223,14 @@ def _projected_entry(
         foreground = inputs[0] if len(inputs) > 1 and inputs[0] != inbox_id else None
         replay = may_replay_work and projected.status is ProjectedTurnStatus.COMPLETED
     else:
-        live = running is not None and inbox_id in running(agent)
+        live = inbox_id in running
         work = running_work(agent).get(inbox_id, ()) if live and running_work is not None else ()
         timing = (
             running_timing(agent).get(inbox_id) if live and running_timing is not None else None
         )
-        publication_id, reply_created_at, foreground, replay = None, None, None, False
+        root = running[0] if live else None
+        foreground = root if root != inbox_id else None
+        publication_id, reply_created_at, replay = None, None, False
     received = read_inbound_received_times(conn, (inbox_id,)).get(inbox_id)
     return ProjectedTimelineEntry(
         fact,
@@ -251,7 +253,7 @@ def _row_candidate(
     row: TimelineRow,
     *,
     may_replay_work: bool,
-    running: Callable[[UUID], frozenset[int]] | None = None,
+    running: tuple[int, ...] = (),
     running_work: Callable[[UUID], Mapping[int, tuple[TimelineItem, ...]]] | None = None,
     running_timing: Callable[[UUID], Mapping[int, tuple[str, str | None]]] | None = None,
 ) -> ProjectedTimelineEntry | ProjectedReplyEntry | None:
@@ -333,7 +335,7 @@ def read_timeline_entries(
     limit: int,
     may_replay_work: bool,
     include_cli: bool = True,
-    running: Callable[[UUID], frozenset[int]] | None = None,
+    running: tuple[int, ...] = (),
     running_work: Callable[[UUID], Mapping[int, tuple[TimelineItem, ...]]] | None = None,
     running_timing: Callable[[UUID], Mapping[int, tuple[str, str | None]]] | None = None,
 ) -> tuple[ProjectedTimelineEntry | ProjectedReplyEntry, ...]:
@@ -370,7 +372,7 @@ class ProjectionReader:
     writes: HostLocalWrites
     evidence: ProjectionEvidenceFactory = _no_evidence
     now: Callable[[], datetime] = field(default=utc_now)
-    running_inboxes: Callable[[UUID], frozenset[int]] | None = None
+    running_inputs: Callable[[UUID], tuple[int, ...]] | None = None
     running_work: Callable[[UUID], Mapping[int, tuple[TimelineItem, ...]]] | None = None
     running_timing: Callable[[UUID], Mapping[int, tuple[str, str | None]]] | None = None
 
@@ -400,7 +402,7 @@ class ProjectionReader:
                 limit=limit + (1 if lookahead else 0),
                 may_replay_work=replay_work,
                 include_cli=include_cli,
-                running=self.running_inboxes,
+                running=() if self.running_inputs is None else self.running_inputs(agent),
                 running_work=self.running_work,
                 running_timing=self.running_timing,
             )
@@ -416,9 +418,7 @@ class ProjectionReader:
         ):
             projected = read_projected_turn_for_inbox(conn, inbox_id)
             if projected is None:
-                running = self.running_inboxes is not None and inbox_id in self.running_inboxes(
-                    agent
-                )
+                running = self.running_inputs is not None and inbox_id in self.running_inputs(agent)
                 if not running:
                     return None
             fact = read_inbound_fact(conn, agent, inbox_id)
@@ -439,7 +439,7 @@ class ProjectionReader:
                 fact,
                 seq,
                 may_replay_work=False,
-                running=self.running_inboxes,
+                running=() if self.running_inputs is None else self.running_inputs(agent),
                 running_work=self.running_work,
                 running_timing=self.running_timing,
             )

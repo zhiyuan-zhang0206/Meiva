@@ -76,12 +76,12 @@ function setupLiveHarness(
   const rosterQueue: Deferred<LiveChatAgent[]>[] = [];
   let autoRoster = true;
   const viewCalls: ViewCall[] = [];
-  const scope: { liveAgents: Map<typeof AGENT_ID, LiveChatAgent> } = { liveAgents: new Map() };
+  const scope = { roster: null };
 
   const client = createLiveChatClient(
     () => scope,
     (path, _signal, body) => {
-      if (path === "/api/chat/live/agents") {
+      if (path.startsWith("/api/chat/live/agents")) {
         if (!autoRoster) {
           const d = deferred<LiveChatAgent[]>();
           rosterQueue.push(d);

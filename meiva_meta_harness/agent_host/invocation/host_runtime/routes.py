@@ -11,7 +11,6 @@ from pydantic import ValidationError
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import delivery_argument
-from base.api_contracts.conversation.live_cursor import TimelineCursor
 from base.api_contracts.conversation.live_timeline import LiveTimelinePage
 from base.api_contracts.conversation.quote import host_chat_payload
 from base.api_contracts.host.agent_roster import RosterAgent, read_roster_rows
@@ -103,9 +102,8 @@ from .interactions.timeline_turn import (
     SenderLookup,
     TimelineRequestPlan,
     plan_timeline_request,
-    read_timeline_candidates,
+    read_timeline_page,
     render_read_turn,
-    render_timeline_entries,
 )
 from .interactions.usage_ledger import ActivityReader
 from .interactions.user_routing.agent_ref import with_agent_refs
@@ -225,16 +223,16 @@ class LocalRoutes(UserRouteActions):
         access.attention_focus = (
             self._call_attention_focus if self.attention_focus is not None else None
         )
-        running_inboxes = getattr(self.delivery, "running_inboxes", None)
+        running_inputs = getattr(self.delivery, "running_inputs", None)
         if (
             self.projection is not None
-            and self.projection.running_inboxes is None
-            and callable(running_inboxes)
+            and self.projection.running_inputs is None
+            and callable(running_inputs)
         ):
             object.__setattr__(
                 self,
                 "projection",
-                replace(self.projection, running_inboxes=running_inboxes),
+                replace(self.projection, running_inputs=running_inputs),
             )
 
     @property
@@ -673,29 +671,9 @@ class LocalRoutes(UserRouteActions):
     async def _live_timeline(
         self, agent: UUID, query: UserTimelinePage, authorize: HostScopeCheck | None
     ) -> JSONAnswer:
-        descending = query.order == "desc"
-        cursor_text = query.before if descending else query.after
-        cursor = None if cursor_text is None else TimelineCursor.decode(cursor_text).seq
         reader = self.projection_reader
-        candidates = await asyncio.to_thread(
-            read_timeline_candidates,
-            reader,
-            agent,
-            cursor=cursor,
-            descending=descending,
-            limit=query.limit,
-            authorize=authorize,
-            replay_work=authorize is not None,
-        )
-        rendered = await render_timeline_entries(
-            reader,
-            agent,
-            candidates,
-            self.local_principal,
-            authorize,
-            sender_lookup=self.sender_lookup,
-            limit=query.limit,
-            bounded=authorize is not None and descending and query.before_prior_id == "latest",
+        rendered = await read_timeline_page(
+            reader, agent, query, self.local_principal, authorize, self.sender_lookup
         )
         prior = await prior_timeline_fields(
             self.writes, agent, query, rendered.next_cursor, authorize

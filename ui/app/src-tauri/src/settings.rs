@@ -1,6 +1,6 @@
 //! App settings — `settings.json` in the platform config directory.
 //!
-//! The file carries the connection keys (`entryUrl`, `gatewayUrl`, `tailscaleHost`,
+//! The file carries the connection keys (`entryUrl`, `tailscaleHost`,
 //! `autoLogin`). Android credentials deliberately live outside this file in
 //! Keystore. Every key is optional: a missing or unparseable file falls back to
 //! [`Settings::default`] rather than failing the launch — an app that cannot start
@@ -17,14 +17,11 @@ const FILE_NAME: &str = "settings.json";
 /// Persisted app configuration.
 ///
 /// `entry_url` is `None` on Android until first-run onboarding stores one; on
-/// desktop it defaults to the local single origin. `gateway_url` is `None`
-/// unless the user pins it — otherwise it is derived from the entry URL's own
-/// origin.
+/// desktop it defaults to the local browser origin.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub entry_url: Option<String>,
-    pub gateway_url: Option<String>,
     /// Tailscale host (bare host or URL) tried after the local origin and before
     /// the public domain; see `endpoint_candidates`.
     pub tailscale_host: Option<String>,
@@ -41,7 +38,6 @@ impl Default for Settings {
             entry_url: None,
             #[cfg(not(target_os = "android"))]
             entry_url: Some(crate::app_origins::default_entry_url().to_string()),
-            gateway_url: None,
             tailscale_host: None,
             auto_login: true,
         }
@@ -101,7 +97,6 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let settings = Settings {
             entry_url: Some("http://box:8280".into()),
-            gateway_url: Some("http://box:8123".into()),
             tailscale_host: Some("box.tail1234.ts.net".into()),
             auto_login: false,
         };
@@ -122,7 +117,6 @@ mod tests {
         .expect("write");
         let loaded = Settings::load(&dir);
         assert!(!loaded.auto_login);
-        assert_eq!(loaded.gateway_url, Settings::default().gateway_url);
         let _ = fs::remove_dir_all(&dir);
     }
 

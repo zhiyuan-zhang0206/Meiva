@@ -12,12 +12,12 @@ const agent: LiveChatAgent = {
 const draft = { turn: "turn-1", blocks: [{ id: "0", text: "one two" }], work: [] };
 const invalidation = { kind: "snapshot_invalidated", version: 0 } as const;
 
-it("opens after the Snapshot and discards drafts on disconnect and page suspension", async () => {
+it("reads the snapshot on initial invalidation and discards drafts on disconnect and page suspension", async () => {
   const reads: string[] = [];
   const refresh = vi.fn(() => { reads.push("snapshot"); return Promise.resolve(); });
   const cancel: (() => void)[] = [];
   const streams: { emit: (frame: LiveChatFrame) => void; signal: AbortSignal }[] = [];
-  const session = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
+  const session = { roster: { agents: [agent], unavailableHosts: [] } };
   const client = createLiveChatClient(
     () => session,
     () => Promise.reject(new Error("Unexpected request")),
@@ -32,12 +32,13 @@ it("opens after the Snapshot and discards drafts on disconnect and page suspensi
     initialProps: { row: agent },
   });
   await waitFor(() => expect(streams).toHaveLength(1));
-  expect(reads).toEqual(["snapshot", "stream"]);
+  expect(reads).toEqual(["stream"]);
   act(() => {
     streams[0].emit(invalidation);
     streams[0].emit({ kind: "draft", draft });
   });
   await waitFor(() => expect(result.current).toEqual(draft));
+  expect(reads).toEqual(["stream", "snapshot"]);
   expect(draftTimelineItems(result.current, [])[0]).toMatchObject({ payload: "one two", partial: true });
 
   rerender({ row: { ...agent } });
@@ -49,6 +50,8 @@ it("opens after the Snapshot and discards drafts on disconnect and page suspensi
   act(() => { window.dispatchEvent(new Event("pageshow")); });
   await waitFor(() => expect(streams).toHaveLength(2));
   expect(reads.slice(-2)).toEqual(["snapshot", "stream"]);
+  act(() => streams[1].emit(invalidation));
+  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
   act(() => { window.dispatchEvent(new Event("pagehide")); });
   expect(streams[1].signal.aborted).toBe(true);
   act(() => streams[1].emit({ kind: "draft", draft }));

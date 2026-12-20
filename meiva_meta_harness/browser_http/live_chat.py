@@ -44,9 +44,7 @@ async def stream_live_chat(
     if "last-event-id" in request.headers or request.url.query:
         raise HTTPException(400, "Live Chat streams do not accept replay parameters")
     if updating.is_set():
-        return StreamingResponse(
-            iter((b": updating\n\n",)), media_type="text/event-stream", headers=_HEADERS
-        )
+        raise HTTPException(503, "Live Chat stream is unavailable")
     if opener is None:
         raise HTTPException(503, "Live Chat stream is unavailable")
     async with AsyncExitStack() as stack:
@@ -72,7 +70,7 @@ async def _next_frame(frames: AsyncIterator[bytes], updating: asyncio.Event) -> 
         _ = await asyncio.wait((announcement, pending), return_when=asyncio.FIRST_COMPLETED)
         if announcement.done():
             _ = pending.cancel()
-            return b": updating\n\n"
+            return b""
         _ = announcement.cancel()
         return pending.result()
 
@@ -85,5 +83,3 @@ async def _frames(
         if not frame or not authorized():
             return
         yield frame
-        if frame == b": updating\n\n":
-            return

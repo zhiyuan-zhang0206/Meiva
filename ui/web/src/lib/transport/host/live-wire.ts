@@ -117,23 +117,24 @@ function liveAgent(row: LiveRosterAgentWire): LiveChatAgent {
   };
 }
 
-export function readLiveRosterResult(value: unknown, report: Report): {
-  agents: LiveChatAgent[];
-  unavailableHosts: readonly string[];
-} {
+export interface LiveRosterSnapshot {
+  readonly agents: readonly LiveChatAgent[];
+  readonly unavailableHosts: readonly string[];
+}
+
+export function readLiveRosterResult(value: unknown): LiveRosterSnapshot {
   if (!validateAgentRoster(value)) {
     throw new Error(`Invalid live Chat roster: ${problem(validateAgentRoster)}.`);
   }
-  const agents: LiveChatAgent[] = [];
-  for (const [index, raw] of value.agents.entries()) {
+  const agents = value.agents.map((raw, index) => {
     if (!validateLiveRosterAgent(raw)) {
-      report(`malformed roster row ${index + 1}: ${problem(validateLiveRosterAgent)}`);
-    } else if (!validRosterIdentity(raw)) {
-      report(`roster row ${index + 1} has inconsistent IDs or activity sources`);
-    } else {
-      agents.push(liveAgent(raw));
+      throw new Error(`Invalid live Chat roster row ${index + 1}: ${problem(validateLiveRosterAgent)}.`);
     }
-  }
+    if (!validRosterIdentity(raw)) {
+      throw new Error(`Invalid live Chat roster row ${index + 1}: inconsistent IDs or activity sources.`);
+    }
+    return liveAgent(raw);
+  });
   if (new Set(agents.map(({ agent }) => agent)).size !== agents.length || !acyclicLineage(agents)) {
     throw new Error("Invalid live Chat roster lineage.");
   }
@@ -162,8 +163,6 @@ function readPriorCursor(value: string | null | undefined): string | null | unde
   return value;
 }
 
-type Report = (problem: string) => void;
-
 function problem(validate: Validator<unknown>): string {
   const first = validate.errors?.at(0);
   return first === undefined ? "invalid" : `${first.instancePath || "/"} ${first.message ?? "invalid"}`;
@@ -176,58 +175,34 @@ function rowLabel(value: unknown): string {
 }
 
 
-// meiva:note
-// A page is checked as an envelope and then row by row, each against the validator generated from
-// the host's own model (`base/api_contracts/conversation/live_timeline.py`). A row that fails, or repeats an
-// already accepted key, is reported and left out, so one bad row never blanks the conversation.
-// Rows are keyed and ordered by their own `timeline_key`, and one opaque `next_cursor` continues.
-export function readLiveTimeline(value: unknown, before: string | null, report: Report): LiveTimelinePage {
+function readTimelineRow(row: unknown): LiveTurn {
+  if (record(row) && row.entry_kind === "cli_turn") {
+    if (!validateLiveCliTurn(row)) {
+      throw new Error(`Invalid live Chat CLI turn: ${problem(validateLiveCliTurn)}.`);
+    }
+    if (row.publication_id_decimal !== String(row.publication_id) || !positiveInt64(row.timeline_seq)) {
+      throw new Error(`Invalid CLI turn identity: ${row.timeline_key}.`);
+    }
+    return row;
+  }
+  if (!validateLiveTimelineEntry(row)) {
+    throw new Error(`Invalid live Chat ${rowLabel(row)}: ${problem(validateLiveTimelineEntry)}.`);
+  }
+  if (row.inbox_id_decimal !== String(row.inbox_id) ||
+      (row.timeline_seq !== undefined && !positiveInt64(row.timeline_seq)) ||
+      (row.publication_seq !== undefined && !positiveInt64(row.publication_seq))) {
+    throw new Error(`Invalid inbox row identity: ${row.timeline_key}.`);
+  }
+  return row;
+}
+
+export function readLiveTimeline(value: unknown, before: string | null): LiveTimelinePage {
   if (!validateLiveTimelinePage(value)) {
     throw new Error(`Invalid live Chat timeline: ${problem(validateLiveTimelinePage)}.`);
   }
-  const entries: LiveTurn[] = [];
-  const seen = new Set<string>();
-  for (const row of value.entries) {
-    if (record(row) && row.entry_kind === "cli_turn") {
-      if (!validateLiveCliTurn(row)) {
-        report(`malformed CLI turn: ${problem(validateLiveCliTurn)}`);
-        continue;
-      }
-      if (row.publication_id_decimal !== String(row.publication_id)) {
-        report(`CLI turn ${row.timeline_key} lost precision`);
-        continue;
-      }
-      if (!positiveInt64(row.timeline_seq)) {
-        report(`CLI turn ${row.timeline_key} has an invalid timeline sequence`);
-        continue;
-      }
-      if (seen.has(row.timeline_key)) {
-        report(`CLI turn ${row.timeline_key} repeated`);
-        continue;
-      }
-      seen.add(row.timeline_key);
-      entries.push(row);
-      continue;
-    }
-    if (!validateLiveTimelineEntry(row)) {
-      report(`malformed ${rowLabel(row)}: ${problem(validateLiveTimelineEntry)}`);
-      continue;
-    }
-    if (row.inbox_id_decimal !== String(row.inbox_id)) {
-      report(`${rowLabel(row)} lost precision`);
-      continue;
-    }
-    if ((row.timeline_seq !== undefined && !positiveInt64(row.timeline_seq)) ||
-        (row.publication_seq !== undefined && !positiveInt64(row.publication_seq))) {
-      report(`${rowLabel(row)} has an invalid timeline sequence`);
-      continue;
-    }
-    if (seen.has(row.timeline_key)) {
-      report(`${rowLabel(row)} repeated`);
-      continue;
-    }
-    seen.add(row.timeline_key);
-    entries.push(row);
+  const entries = value.entries.map(readTimelineRow);
+  if (new Set(entries.map(({ timeline_key }) => timeline_key)).size !== entries.length) {
+    throw new Error("Invalid live Chat timeline: duplicate key.");
   }
   const cursor = value.next_cursor;
   if (cursor !== null && (value.entries.length === 0 || (before !== null && cursor === before))) {
@@ -250,9 +225,9 @@ export function readLiveTimeline(value: unknown, before: string | null, report: 
 }
 
 export function readEarlierChatTimeline(
-  value: unknown, before: string, report: (problem: string) => void,
+  value: unknown, before: string,
 ): LiveTimelinePage {
-  const page = readLiveTimeline(value, null, report);
+  const page = readLiveTimeline(value, null);
   if (page.entries.length !== 0 || page.next_cursor !== null ||
       page.prior_messages === undefined || page.next_before_prior_id === undefined ||
       page.next_before_prior_id === before) {

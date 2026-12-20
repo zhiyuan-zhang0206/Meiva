@@ -22,7 +22,7 @@ const HIDDEN: LiveChatAgent = {
 
 function harness(answer: (path: string) => { agents: LiveChatAgent[]; unavailable_hosts?: string[] }) {
   const paths: string[] = [];
-  const scope = { liveAgents: new Map() };
+  const scope = { roster: null };
   const client = createLiveChatClient(
     () => scope,
     (path) => {
@@ -63,27 +63,26 @@ afterEach(() => {
 });
 
 // meiva:note
-// A hidden worker is not a plain roster row. Opened by its alias, the roster is asked again with
-// that alias as its focus, the host lists the worker, and the conversation opens.
+// The focused roster asks for the opened alias immediately so the host can include hidden workers.
 it("opens a hidden worker the plain roster does not list by asking for it as the focus", async () => {
   useStore.getState().setActiveId(11614);
   const paths = harness((path) => ({ agents: path.endsWith("?focus=11614") ? [PARENT, HIDDEN] : [PARENT] }));
   await waitFor(() => expect(screen.getByTestId("continuing").textContent).toBe(HIDDEN.agent));
-  expect(paths.filter((path) => path.startsWith(ROSTER))).toContain(`${ROSTER}?focus=11614`);
+  expect(paths.filter((path) => path.startsWith(ROSTER))).toEqual([`${ROSTER}?focus=11614`]);
   expect(screen.getByTestId("loading").textContent).toBe("false");
 });
 
-it("does not ask for a focus when the opened Agent is already listed", async () => {
+it("uses the selected address as the roster query input for visible agents too", async () => {
   useStore.getState().setActiveId(405);
   const paths = harness(() => ({ agents: [PARENT], unavailable_hosts: [] }));
   await waitFor(() => expect(screen.getByTestId("continuing").textContent).toBe(PARENT.agent));
-  expect(paths.filter((path) => path.startsWith(ROSTER)).every((path) => path === ROSTER)).toBe(true);
+  expect(paths.filter((path) => path.startsWith(ROSTER))).toEqual([`${ROSTER}?focus=405`]);
 });
 
 // meiva:note
 // An Agent no host answers for, while a node stays incomplete, used to keep the view loading
 // forever. The wait is bounded: the view then reports the conversation unavailable.
-it("keeps the selected conversation pending across partial snapshots", async () => {
+it("settles the focused request with unavailable hosts", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   useStore.getState().setActiveId(99999);
   harness(() => ({ agents: [PARENT], unavailable_hosts: ["air"] }));

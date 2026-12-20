@@ -15,56 +15,7 @@ import { currentLiveTurn, currentTimelineItems, latestEntrySuggestions, liveEntr
 import { isInboxTurn } from "./timeline-keys";
 import { draftTimelineItems, useLiveStream } from "./use-live-stream";
 
-const MAX_HEAD_CONTINUATION_PAGES = 8;
 const INITIAL_TIMELINE_CURSOR: string | null = null;
-
-function needsOlderHeadPage(entries: readonly LiveTurn[], nextCursor: string | null): boolean {
-  if (nextCursor === null || nextCursor.startsWith("attached:")) return false;
-  const inboxEntries = entries.filter(isInboxTurn);
-  if (inboxEntries.length === 0) return true;
-  if (inboxEntries.every(({ status }) => status === "received")) return true;
-  const loadedIds = new Set(inboxEntries.map((entry) => entry.inbox_id));
-  if (inboxEntries.some(({ foreground_inbox_id: root }) =>
-    root != null && !loadedIds.has(root)
-  )) {
-    return true;
-  }
-  return inboxEntries.every((entry) =>
-    entry.status === "received" ||
-    (entry.foreground_inbox_id === undefined &&
-      entry.status === "running" &&
-      entry.reply === null &&
-      (entry.work_items?.length ?? 0) === 0)
-  );
-}
-
-async function readLivePage(
-  client: LiveChatClient, row: LiveChatAgent, before: string | null, signal: AbortSignal, wallNow: () => number,
-) {
-  const t0 = wallNow();
-  const firstPage = await client.timeline(row.agent, before, signal, row, "latest");
-  const t1 = wallNow();
-  const offsetSample = firstPage.server_now === undefined ? undefined : Date.parse(firstPage.server_now) - (t0 + t1) / 2;
-  const rttMs = Math.max(0, t1 - t0);
-  if (before !== null) return { page: firstPage, offsetSample, rttMs };
-
-  let page = firstPage;
-  const entries = [...page.entries];
-  let pagesFetched = 1;
-  while (
-    pagesFetched < MAX_HEAD_CONTINUATION_PAGES &&
-    page.next_cursor !== null &&
-    needsOlderHeadPage(entries, page.next_cursor)
-  ) {
-    const cursor = page.next_cursor;
-    const nextPage = await client.timeline(row.agent, cursor, signal, row, "latest");
-    entries.push(...nextPage.entries);
-    pagesFetched += 1;
-    page = nextPage;
-    if (page.next_cursor !== null && page.next_cursor === cursor) break;
-  }
-  return { page: { ...page, entries, active_turn_id: firstPage.active_turn_id }, offsetSample, rttMs };
-}
 
 export function useLiveConversation(
   row: LiveChatAgent | undefined,
@@ -85,7 +36,11 @@ export function useLiveConversation(
   const olderRead = useRef<{ scope: string; done: Promise<unknown> } | null>(null);
   const readPage = useCallback(async (before: string | null, signal: AbortSignal) => {
     if (!row) throw new Error("Missing live Chat grant.");
-    const { page, offsetSample, rttMs } = await readLivePage(client, row, before, signal, wallNow);
+    const t0 = wallNow();
+    const page = await client.timeline(row.agent, before, signal, row, "latest");
+    const t1 = wallNow();
+    const offsetSample = page.server_now === undefined ? undefined : Date.parse(page.server_now) - (t0 + t1) / 2;
+    const rttMs = Math.max(0, t1 - t0);
     const previous = bestClock.current;
     const best = previous?.scope === scope ? previous : null;
     if (before === null && !signal.aborted && offsetSample !== undefined && Number.isFinite(offsetSample) &&
@@ -124,7 +79,7 @@ export function useLiveConversation(
     enabled: row !== undefined,
     queryFn: async ({ signal }) => {
       if (!row) throw new Error("Missing live Chat grant.");
-      return (await client.steps(row, signal)) ?? null;
+      return client.steps(row, signal);
     },
     retry: false,
   });
@@ -133,7 +88,9 @@ export function useLiveConversation(
     const loadingOlder = olderRead.current;
     if (loadingOlder?.scope === scope) await loadingOlder.done;
     await Promise.all([key, questionKey, stepsKey].map((queryKey) =>
-      queryClient.invalidateQueries({ queryKey, exact: true }, { throwOnError: true })));
+      queryClient.cancelQueries({ queryKey, exact: true }).then(() =>
+        queryClient.invalidateQueries({ queryKey, exact: true }, { throwOnError: queryKey === key })
+      )));
   }, [queryClient, key, questionKey, stepsKey, row, scope]);
   const refreshAfterAction = useCallback(async () => {
     refreshRoster();
@@ -141,7 +98,7 @@ export function useLiveConversation(
   }, [refresh, refreshRoster]);
   const stop = useMutation({
     mutationFn: ({ grant, turnId }: { grant: LiveChatAgent; turnId: string }) => client.stop(grant, turnId),
-    onSettled: refreshAfterAction,
+    onSuccess: refreshAfterAction,
     retry: false,
   });
 
@@ -247,7 +204,7 @@ export function useLiveConversation(
         void request.done.finally(() => {
           if (olderRead.current === request) olderRead.current = null;
         });
-      } else if (priorChanged) void refreshAfterAction();
+      } else if (priorChanged) void refresh().catch(() => undefined);
       else if (hasOlderPrior) void prior.fetchNextPage({ cancelRefetch: false });
     },
     submit,
@@ -258,13 +215,14 @@ export function useLiveConversation(
       return client.answerQuestions(row, body, operationKey);
     },
     refreshQuestions,
-    steps: stepsQuery.data ?? undefined,
+    steps: stepsQuery.isError ? undefined : stepsQuery.data,
     stop: () => {
       if (row && activeTurnId !== undefined && canStop) stop.mutate({ grant: row, turnId: activeTurnId });
     },
     status: (
       <>
         {timeline.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">The conversation is unavailable.</p>}
+        {stepsQuery.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">Agent steps are unavailable.</p>}
         {prior.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">Earlier messages could not be loaded.</p>}
         {(latest?.reply_unavailable === true || sendError !== undefined || stopUnconfirmed) && (
           <div className="px-4 py-1 text-sm text-muted-foreground">

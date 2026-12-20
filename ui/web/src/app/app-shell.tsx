@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
+import { NativeNotifications } from "@/components/app/bridge";
 import { AuthGuard } from "@/components/auth/auth-guard";
 import { DeployBanner } from "@/components/shell/deploy-banner";
 import { Providers } from "@/components/shell/providers";
@@ -10,7 +11,7 @@ import { browser, reloadPage, watchNextAssetFailures } from "@/lib/browser/syste
 import { useNavigation } from "@/lib/browser/navigation/navigation-provider";
 import { SystemNavigationProvider } from "@/lib/browser/navigation/system-navigation";
 import { SYSTEM_THEME } from "@/lib/layout/system-theme";
-import { createDeployState, DeployStateContext, RELEASE_HEADER } from "@/lib/transport/deploy-state";
+import { createDeployState, DeployStateContext } from "@/lib/transport/deploy-state";
 import { createHostApi } from "@/lib/transport/host/api";
 import { notifySessionInvalid } from "@/lib/auth/auth-context";
 import { systemAttachmentDigest, systemHttpTransport } from "@/lib/transport/system-transport";
@@ -42,16 +43,12 @@ function SelectedShell({ children, nonce, release }: AppShellProps) {
     return href === undefined ? "" : new URL(href).origin;
   }, state));
   useEffect(() => watchNextAssetFailures(state.failedAsset), [state]);
-  const webRelease = useCallback(async (signal: AbortSignal) => {
-    const response = await http.fetch("/", { method: "HEAD", cache: "no-store", signal });
-    if (!response.ok) throw new Error("The Web page is unavailable.");
-    return response.headers.get(RELEASE_HEADER);
-  }, [http]);
   return (
     <DeployStateContext.Provider value={state}>
       <Providers nonce={nonce} theme={SYSTEM_THEME} navigation={navigation} client={nodeApi}
-        banner={<DeployBanner state={state} reconnect={nodeApi.checkAuth} webRelease={webRelease} reload={reloadPage} />}>
+        banner={<DeployBanner state={state} reload={reloadPage} />}>
         <VisualViewportHeightSync />
+        <NativeNotifications readSnapshot={nodeApi.notificationSnapshot} />
         <AuthGuard>
           {navigation.pathname() === "/" ? (
             <LiveChat client={nodeApi.liveChat} attachmentDigest={attachmentDigest}>{children}</LiveChat>

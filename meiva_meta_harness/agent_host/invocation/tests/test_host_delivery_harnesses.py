@@ -409,7 +409,7 @@ async def test_codex_rejected_flush_returns_the_steer_row_to_the_next_turn(
             lambda: "turn/steer" in server.methods(), "Codex did not attempt turn/steer"
         )
         await _wait_for(
-            lambda: delivery.running_inboxes(AGENT) == frozenset({root_id}),
+            lambda: delivery.running_inputs(AGENT) == (root_id,),
             "Codex rejected steer did not return to pending",
         )
         server.complete_turn(first_turn_id, "codex root answer")
