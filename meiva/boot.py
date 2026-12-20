@@ -14,7 +14,6 @@ from __future__ import annotations
 import atexit
 import os
 import random
-import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -36,6 +35,7 @@ from base.host.env.agent_env import AGENT_ID_ENV, SCHEDULE_ID_ENV
 from base.host.env.agent_slices import CHILD_SETTING_NAMES, LaunchedFields, setting_default
 from base.host.env.credential_contract import FORBIDDEN_ENV_NAMES
 from base.log import guard_default_logging
+from base.paths import harness_root
 from base.paths.home import home_from_env, user_home
 from base.paths.host_home import host_home
 from meiva.mcps import McpClients
@@ -388,7 +388,7 @@ def _load_inputs(
         clients = process_clients(inputs=ClientInputs.launched())
         atexit.register(clients.close)
     endpoint = ModelEndpoint(
-        Path(sys.executable),
+        harness_root(home) / "current" / "bin" / "meiva-harness",
         {key: value for key, value in os.environ.items() if key not in FORBIDDEN_ENV_NAMES},
         home,
     )

@@ -118,7 +118,6 @@ def rig(tmp_path: Path) -> _Rig:
     _ = release.write_text("print('hello from the release')\n", encoding="utf-8")
     launch = ScriptLaunch(
         interpreter=Path(sys.executable),
-        source_root=tmp_path,
         environ={"PATH": "/usr/bin:/bin"},
         homes=ProcessHomes(tmp_path, tmp_path, tmp_path),
         node="mini",
@@ -246,7 +245,6 @@ def test_a_launched_script_binds_the_schedule_identity_and_socket_environment(
     socket = tmp_path / "host.sock"
     launch = ScriptLaunch(
         interpreter=Path(sys.executable),
-        source_root=Path(__file__).resolve().parents[5],
         environ={
             "PATH": os.defpath,
             "LC_CTYPE": "C.UTF-8",
@@ -334,7 +332,6 @@ with open_schedule_entry(home=resolve_meiva_home()) as inputs:
         "MEIVA_MACHINE_NAME": "mini",
         "TZ": "Asia/Shanghai",
         "HTTPS_PROXY": "http://proxy.invalid:8443",
-        "PYTHONPATH": str(launch.source_root),
         "MEIVA_SCHEDULE_ID": str(row.id),
         "MEIVA_SCHEDULED_FOR": format_instant(_T0),
         "MEIVA_HOST_SCHEDULE_SDK_SOCKET": str(socket),

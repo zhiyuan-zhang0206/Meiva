@@ -29,6 +29,7 @@ from base.native_process.runtime_incarnation import (
     MEIVA_HARNESS_CHECKPOINT_METADATA,
     CheckpointSeal,
 )
+from base.paths import harness_root
 from meiva_harness.agent.runtime.meiva_harness.checkpoint_messages import as_messages
 from meiva_harness.agent.runtime.meiva_harness.sqlite_checkpoint import (
     read_meiva_harness_checkpoint,
@@ -45,8 +46,8 @@ from meiva_harness.storage.record_usage import committed_usage
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
 
 
-def database_path(host_home: Path, agent: UUID) -> Path:
-    return host_home / "state" / "agents" / str(agent) / HARNESS_DB_FILENAME
+def database_path(meiva_home: Path, agent: UUID) -> Path:
+    return harness_root(meiva_home) / "state" / "agents" / str(agent) / HARNESS_DB_FILENAME
 
 
 def _turn_messages(
@@ -204,7 +205,7 @@ def _verify_membership(
 
 
 def read_records(request: RecordRequest) -> RecordBatch:
-    database = database_path(request.host_home, request.agent)
+    database = database_path(request.meiva_home, request.agent)
     if not database.is_file():
         return RecordBatch(
             version=2,

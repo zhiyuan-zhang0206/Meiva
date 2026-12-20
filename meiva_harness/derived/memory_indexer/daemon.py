@@ -560,11 +560,15 @@ def main(argv: Sequence[str] | None = None) -> None:
     """Entry point: every value comes from flags (defaults derive from `MEIVA_HOME`); the API keys
     come from the host credentials file named by `--credentials-file`."""
     args = sys.argv[1:] if argv is None else list(argv)
-    _main_explicit(
-        parse_explicit_launch(args, default_home=meiva_home().resolve(), uid=os.geteuid())
+    check = args[:1] == ["--check-config"]
+    if not check:
+        prepare_process_logging()
+    launch = parse_explicit_launch(
+        args[1:] if check else args, default_home=meiva_home().resolve(), uid=os.geteuid()
     )
+    if not check:
+        _main_explicit(launch)
 
 
 if __name__ == "__main__":
-    prepare_process_logging()
     main()

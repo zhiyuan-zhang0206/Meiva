@@ -38,6 +38,9 @@ class _HostConfig(Protocol):
     @property
     def credentials_file(self) -> Path | None: ...
 
+    @property
+    def meiva_harness_executable(self) -> Path | None: ...
+
 
 def _entry_slices(
     entry: AgentConfig,
@@ -56,13 +59,6 @@ def _entry_slices(
             }
         )
     return profiles[scope]
-
-
-def _absolute_executable(executable: str) -> Path:
-    path = Path(executable)
-    if not path.is_absolute():
-        raise ValueError("Meiva Harness executable must be an absolute path")
-    return path
 
 
 def _credentials_path(config: _HostConfig, home: Path) -> Path | None:
@@ -122,7 +118,6 @@ def meiva_harness_configs(
     config: _HostConfig,
     *,
     homes: ProcessHomes,
-    executable: str,
     environment: Mapping[str, str],
     credentials_uid: int,
     darwin: bool,
@@ -132,6 +127,9 @@ def meiva_harness_configs(
     ]
     if not entries:
         return {}
+    executable = config.meiva_harness_executable
+    if executable is None:
+        raise ValueError("Meiva Harness requires its configured executable")
     profiles: dict[tuple[str, str | None], AgentSlices] = {}
     disabled_sdk = _UNAVAILABLE_SDK + (
         _LEGACY_SDK if config.enable_sdk else ("agents", "self", "ui")
@@ -141,7 +139,7 @@ def meiva_harness_configs(
             entry,
             config=config,
             homes=homes,
-            executable=_absolute_executable(executable),
+            executable=executable,
             environment=environment,
             credentials_path=_credentials_path(config, homes.host_home),
             credentials_uid=credentials_uid,

@@ -271,7 +271,6 @@ _DEPLOY_CHILD_RECIPE = ProcessRecipe(
     os_keys=_BASE,
     path_mode=PathMode.UNCHANGED,
     launch_facts=(
-        LaunchFact("PYTHONPATH", _PATH_LIST_FACT, required=False),
         LaunchFact("UV_CACHE_DIR", _PATH_FACT, required=False),
         LaunchFact("UV_PROJECT_ENVIRONMENT", _PATH_FACT, required=False),
         LaunchFact("NODE_ENV", required=False),
@@ -320,7 +319,6 @@ PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] =
         _process_lifecycle.ProcessKind.DEPLOY: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNCHANGED,
-            launch_facts=(LaunchFact("PYTHONPATH", _PATH_LIST_FACT),),
             host_home_env=HOST_HOME_ENV,
             meiva_home_env=MEIVA_HOME_ENV,
         ),
@@ -382,7 +380,6 @@ PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] =
                 LaunchFact(HOST_NAME_ENV),
                 LaunchFact("TZ"),
                 LaunchFact(HOST_SCHEDULE_SDK_SOCKET_ENV, _PATH_FACT),
-                LaunchFact("PYTHONPATH", _PATH_LIST_FACT),
                 LaunchFact(SCHEDULE_ID_ENV, _INTEGER_FACT),
                 LaunchFact(SCHEDULED_FOR_ENV),
             ),

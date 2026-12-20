@@ -11,13 +11,14 @@ from langchain_openai import ChatOpenAI
 
 from base.api_contracts.harness.model.model_catalog import ModelSpec, validate_models
 from base.host.env.tests.configuration import model_overrides
-from base.lm.pricing import Rates, rates_at, tally_tokens
+from base.lm.pricing import Rates, rates_at
 from base.lm.provider_keys import ProviderKeys
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.compat.anthropic_thinking import ThinkingTokensChatAnthropic
 from meiva_harness.lm.factory import build_chat_model
 from meiva_harness.lm.reasoning import extract_reasoning_tokens
 from meiva_harness.lm.usage import log_usage_from_message, usage_model
+from meiva_harness.lm.usage.tokens import tally_tokens
 
 
 def _section(payload: Mapping[str, object], key: str) -> Mapping[str, object]:

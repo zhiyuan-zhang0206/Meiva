@@ -65,8 +65,6 @@ def make_launch_spec(
     workspace = root / "workspace"
     home.mkdir(parents=True, exist_ok=True)
     workspace.mkdir(parents=True, exist_ok=True)
-    database = home / "state" / "agents" / str(AGENT) / "meiva_harness.db"
-    database.parent.mkdir(parents=True, exist_ok=True)
     credentials_path: str | None = None
     credentials_uid: int | None = None
     if credentials != {}:

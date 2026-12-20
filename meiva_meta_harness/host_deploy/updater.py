@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
+from importlib.resources import files
 from pathlib import Path
 from typing import Literal, overload
 
@@ -95,7 +96,6 @@ _BRIDGE_PID_RECHECK_S = 1.0
 _RELOAD_EXIT_TIMEOUT_S = 60.0
 
 # The stdlib-only launchers every unit plist runs; a release ships them, activation installs them.
-_ENTRYPOINT_SOURCE = Path("meiva_meta_harness") / "entrypoints"
 
 
 @overload
@@ -267,10 +267,13 @@ class _Activation:
         kinds = selected_unit_kinds(context)
         return tuple(render_unit_spec(kind, context, uid=self.spec.uid) for kind in kinds)
 
-    def install_units(self, release_dir: Path, units: Sequence[UnitSpec]) -> None:
+    def install_units(self, units: Sequence[UnitSpec]) -> None:
         """Install the release's entrypoints and every rendered unit spec."""
-        for source in sorted((release_dir / _ENTRYPOINT_SOURCE).glob("*_entry.py")):
-            self._replace(self.layout.bin_dir / source.name, source.read_bytes(), mode=0o755)
+        resources = files("meiva_meta_harness.entrypoints")
+        for name in ("node_entry.py", "web_entry.py"):
+            self._replace(
+                self.layout.bin_dir / name, resources.joinpath(name).read_bytes(), mode=0o755
+            )
         for unit in units:
             self.supervisor.install(unit)
 
@@ -397,7 +400,7 @@ class _Activation:
             code, output = self.run(
                 [
                     str(release / ".venv/bin/python"),
-                    "-E",
+                    "-I",
                     "-B",
                     "-c",
                     "import meiva_meta_harness.external_bridge.__main__",
@@ -503,7 +506,7 @@ class _Activation:
             atomic_symlink(layout.previous_link, prior)
         atomic_symlink(layout.current_link, release_dir)
         self.point_cli_entry()
-        self.install_units(release_dir, units)
+        self.install_units(units)
         extra.update(self.verify(installed, release_dir))
         extra["restarted_services"] = list(self.restarted)
         return self.result("active", f"Activated release {spec.release_id}"), extra

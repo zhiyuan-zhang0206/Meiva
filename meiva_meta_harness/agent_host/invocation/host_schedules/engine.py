@@ -94,7 +94,6 @@ class MessageSink(Protocol):
 @dataclass(frozen=True, slots=True)
 class ScriptLaunch:
     interpreter: Path
-    source_root: Path
     environ: Mapping[str, str]
     work_root: Path
     homes: ProcessHomes
@@ -322,14 +321,13 @@ class HostScheduleEngine:
                 HOST_NAME_ENV: self.launch.node,
                 HOST_SCHEDULE_SDK_SOCKET_ENV: str(self.launch.sdk_socket),
                 "TZ": row.trigger.timezone,
-                "PYTHONPATH": str(self.launch.source_root),
                 SCHEDULE_ID_ENV: str(row.id),
                 SCHEDULED_FOR_ENV: format_instant(nominal),
             },
         )
         with (workdir / LOG_FILE).open("wb") as log:
             process = subprocess.Popen(  # noqa: S603 - the interpreter and a fixed file name
-                [str(self.launch.interpreter), SCRIPT_FILE],
+                [str(self.launch.interpreter), "-I", "-B", SCRIPT_FILE],
                 cwd=workdir,
                 env=environment,
                 stdin=subprocess.DEVNULL,

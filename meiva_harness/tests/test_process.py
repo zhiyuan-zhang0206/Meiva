@@ -140,7 +140,7 @@ async def test_process_completes_a_turn_and_records_consumed_inputs(tmp_path: Pa
         type="read_records",
         agent=spec.agent,
         thread_id=spec.thread_id,
-        host_home=spec.host_home,
+        meiva_home=spec.meiva_home,
         input_keys=(key,),
         turn_refs=(result.committed.ref,),
     )
@@ -186,10 +186,11 @@ def _check_record_cli_without_credentials(
 
 async def test_process_rejects_wrong_harness_schema_before_accepting(tmp_path: Path) -> None:
     spec = make_launch_spec(tmp_path)
+    database_path(spec.meiva_home, spec.agent).parent.mkdir(parents=True, exist_ok=True)
     replace(MEIVA_HARNESS_DB, version=2).ensure(
-        database_path(spec.host_home, spec.agent), darwin=spec.darwin, timeout_s=1
+        database_path(spec.meiva_home, spec.agent), darwin=spec.darwin, timeout_s=1
     )
-    before = database_path(spec.host_home, spec.agent).read_bytes()
+    before = database_path(spec.meiva_home, spec.agent).read_bytes()
     output = io.BytesIO()
 
     with pytest.RaisesGroup(
@@ -206,7 +207,7 @@ async def test_process_rejects_wrong_harness_schema_before_accepting(tmp_path: P
         )
 
     assert [parse_harness_frame(line).type for line in output.getvalue().splitlines()] == ["ready"]
-    assert database_path(spec.host_home, spec.agent).read_bytes() == before
+    assert database_path(spec.meiva_home, spec.agent).read_bytes() == before
 
 
 async def test_process_reports_unavailable_model_before_accepting(tmp_path: Path) -> None:
@@ -311,6 +312,7 @@ async def _spawn_real(spec: HarnessLaunchSpec, spec_path: Path) -> asyncio.subpr
         "utf8",
         "-m",
         "meiva_harness.cli",
+        "session",
         "--spec",
         str(spec_path),
         stdin=asyncio.subprocess.PIPE,
@@ -374,7 +376,7 @@ async def _write_frame(process: asyncio.subprocess.Process, frame: object) -> No
 
 
 def _seal(spec: HarnessLaunchSpec) -> CheckpointSeal:
-    with MEIVA_HARNESS_DB.read(database_path(spec.host_home, spec.agent), timeout_s=2) as conn:
+    with MEIVA_HARNESS_DB.read(database_path(spec.meiva_home, spec.agent), timeout_s=2) as conn:
         checkpoint = read_meiva_harness_checkpoint(conn, thread_id=str(THREAD))
     assert checkpoint is not None
     raw = checkpoint.metadata.get(MEIVA_HARNESS_CHECKPOINT_METADATA)
@@ -438,7 +440,7 @@ async def test_real_process_stdin_eof_mid_turn_writes_a_clean_interrupted_checkp
         assert [
             receipt.request.kind for receipt in seal.stop_receipts if receipt.state == "stopped"
         ] == ["interrupt"]
-        with MEIVA_HARNESS_DB.read(database_path(spec.host_home, spec.agent), timeout_s=2) as conn:
+        with MEIVA_HARNESS_DB.read(database_path(spec.meiva_home, spec.agent), timeout_s=2) as conn:
             assert consumed_input_keys(conn, (key,)) == frozenset({key})
         assert frame.committed.reply is None
         request = RecordRequest(
@@ -446,7 +448,7 @@ async def test_real_process_stdin_eof_mid_turn_writes_a_clean_interrupted_checkp
             type="read_records",
             agent=spec.agent,
             thread_id=spec.thread_id,
-            host_home=spec.host_home,
+            meiva_home=spec.meiva_home,
             input_keys=(key,),
             turn_refs=(),
         )
@@ -591,10 +593,10 @@ async def test_real_process_consumed_inputs_are_written_before_the_final_checkpo
         assert isinstance(accepted, AcceptedFrame)
         seen = False
         for _ in range(200):
-            if database_path(spec.host_home, spec.agent).is_file():
+            if database_path(spec.meiva_home, spec.agent).is_file():
                 try:
                     with MEIVA_HARNESS_DB.read(
-                        database_path(spec.host_home, spec.agent), timeout_s=2
+                        database_path(spec.meiva_home, spec.agent), timeout_s=2
                     ) as conn:
                         seen = consumed_input_keys(conn, (key,)) == frozenset({key})
                 except (OSError, SQLiteError, ValueError):
@@ -667,10 +669,10 @@ async def test_real_process_records_consumed_inputs_for_a_steered_mid_turn_check
         assert isinstance(accepted, AcceptedFrame)
         first_seen = False
         for _ in range(200):
-            if database_path(spec.host_home, spec.agent).is_file():
+            if database_path(spec.meiva_home, spec.agent).is_file():
                 try:
                     with MEIVA_HARNESS_DB.read(
-                        database_path(spec.host_home, spec.agent), timeout_s=2
+                        database_path(spec.meiva_home, spec.agent), timeout_s=2
                     ) as conn:
                         first_seen = consumed_input_keys(conn, (first,)) == frozenset({first})
                 except (OSError, SQLiteError, ValueError):
@@ -689,7 +691,7 @@ async def test_real_process_records_consumed_inputs_for_a_steered_mid_turn_check
         for _ in range(300):
             try:
                 with MEIVA_HARNESS_DB.read(
-                    database_path(spec.host_home, spec.agent), timeout_s=2
+                    database_path(spec.meiva_home, spec.agent), timeout_s=2
                 ) as conn:
                     seen_both = consumed_input_keys(conn, (first, second)) == frozenset(
                         {first, second}
@@ -760,7 +762,7 @@ async def test_real_session_keeps_one_child_across_turns_and_compact(tmp_path: P
         later = await _run_real_turn(process, second, inbox_id=2)
         assert later.committed.ref.checkpoint_id != result.committed.ref.checkpoint_id
         assert await _wait_real_exit(process) == 0
-        with MEIVA_HARNESS_DB.read(database_path(spec.host_home, spec.agent), timeout_s=2) as conn:
+        with MEIVA_HARNESS_DB.read(database_path(spec.meiva_home, spec.agent), timeout_s=2) as conn:
             assert consumed_input_keys(conn, (first, second, stale)) == {first, second}
     finally:
         await _stop_real(process)

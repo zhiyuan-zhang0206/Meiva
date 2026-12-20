@@ -9,10 +9,8 @@ from pydantic import TypeAdapter
 from meiva_meta_harness.deploy_tools import cli
 from meiva_meta_harness.deploy_tools.deploy_report import (
     inspect_release,
-    render_fleet_timings,
     render_stage_table,
 )
-from meiva_meta_harness.deploy_tools.fleet_config import FleetRolloutResult, HostRolloutResult
 from meiva_meta_harness.host_deploy import HostLayout, merge_into_status
 
 _STAGES: list[dict[str, object]] = [
@@ -46,30 +44,20 @@ def test_stage_table_orders_by_start_and_marks_slowest() -> None:
     assert "no stage timings" in render_stage_table([], title="Empty")
 
 
-def test_fleet_timings_lists_controller_totals_and_each_host() -> None:
-    host = HostRolloutResult("mini", ok=False, stages=tuple(_STAGES))
-    result = FleetRolloutResult(
-        "main",
-        "a" * 40,
-        "rel-aaaaaaaaaa",
-        dry_run=False,
-        ok=False,
-        hosts=(host,),
-        controller_timings={"git_sha_s": 0.1, "backend_bytes": 14000000.0},
-    )
-    text = render_fleet_timings(result)
-    assert "Controller rel-aaaaaaaaaa: backend_bytes=1.4e+07, git_sha_s=0.1" in text
-    assert "Host mini (FAILED)" in text and "uv_sync" in text
-
-
-def test_inspect_release_merges_target_and_controller_records(
+def test_inspect_release_reads_only_target_record(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     runs = HostLayout(tmp_path).deploy_runs_dir
     runs.mkdir(parents=True)
     _ = (runs / "rel-x.json").write_text(
         json.dumps(
-            {"status": "active", "updated_at": "t", "stages": _STAGES[:1], "prune_pending": True}
+            {
+                "release_id": "rel-x",
+                "status": "active",
+                "updated_at": "t",
+                "stages": _STAGES[:1],
+                "prune_pending": True,
+            }
         )
     )
     merge_into_status(runs / "rel-x.controller.json", [{**_STAGES[1], "leg": "controller"}])
@@ -79,7 +67,7 @@ def test_inspect_release_merges_target_and_controller_records(
     text, doc = inspected
     assert "status=active" in text and "prune: pending" in text
     stages = TypeAdapter(list[dict[str, object]]).validate_python(doc["stages"])
-    assert {s["leg"] for s in stages} == {"prepare", "controller"}
+    assert {s["leg"] for s in stages} == {"prepare"}
     assert inspect_release(tmp_path, "rel-missing") is None
 
     assert cli.main(["inspect", "rel-x", "--home", str(tmp_path)]) == 0

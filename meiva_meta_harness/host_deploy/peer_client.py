@@ -132,12 +132,18 @@ def _post_json[T: BaseModel](
         raise ValueError(f"invalid peer reply from {url}") from exc
 
 
+def peer_endpoint(controller: PeerControllerConfig, node: str) -> str:
+    endpoint = (controller.endpoints or {}).get(node)
+    if endpoint is None:
+        raise ValueError(f"No peer endpoint registered for {node!r}")
+    return endpoint.rstrip("/")
+
+
 def prepare_target_via_peer(
     *,
     client: httpx.Client,
     controller: PeerControllerConfig,
     target_node: str,
-    target_peer_url: str,
     announcement: ReleaseAnnouncement,
     prepare_timeout_s: float = 600.0,
     force_rebuild: bool = False,
@@ -150,7 +156,7 @@ def prepare_target_via_peer(
     with _scope(recorder, "prepare", target=target_node):
         prepared = _post_json(
             client,
-            f"{target_peer_url.rstrip('/')}{DEPLOY_PREPARE_PATH}",
+            f"{peer_endpoint(controller, target_node)}{DEPLOY_PREPARE_PATH}",
             json.dumps(prepare_doc).encode("utf-8"),
             reply=DeployPrepareReply,
             bearer_token=controller.bearer_token,
@@ -165,7 +171,6 @@ def activate_and_wait_via_peer(
     client: httpx.Client,
     controller: PeerControllerConfig,
     target_node: str,
-    target_peer_url: str,
     release_id: str,
     drain_timeout_s: float,
     health_timeout_s: float,
@@ -177,7 +182,7 @@ def activate_and_wait_via_peer(
     recorder: StageRecorder | None = None,
 ) -> DeployStatusReply:
     """Trigger activation of a prepared release and poll until its status is terminal."""
-    base = target_peer_url.rstrip("/")
+    base = peer_endpoint(controller, target_node)
     act = _action_request(
         target_node,
         "activate",
@@ -201,7 +206,6 @@ def activate_and_wait_via_peer(
             client=client,
             controller=controller,
             target_host=target_node,
-            base=base,
             release_id=release_id,
             budget_s=drain_timeout_s + health_timeout_s + web_health_timeout_s + 60.0,
             monotonic=monotonic,
@@ -215,62 +219,16 @@ def status_via_peer(
     client: httpx.Client,
     controller: PeerControllerConfig,
     target_host: str,
-    target_peer_url: str,
     release_id: str,
 ) -> DeployStatusReply:
     status = _action_request(target_host, "status", release_id)
     return _post_json(
         client,
-        f"{target_peer_url.rstrip('/')}{DEPLOY_STATUS_PATH}",
+        f"{peer_endpoint(controller, target_host)}{DEPLOY_STATUS_PATH}",
         status.model_dump_json().encode("utf-8"),
         reply=DeployStatusReply,
         bearer_token=controller.bearer_token,
         timeout_s=5.0,
-    )
-
-
-def deploy_target_via_peer(
-    *,
-    client: httpx.Client,
-    controller: PeerControllerConfig,
-    target_node: str,
-    target_peer_url: str,
-    announcement: ReleaseAnnouncement,
-    drain_timeout_s: float,
-    health_timeout_s: float,
-    web_health_timeout_s: float,
-    force: bool,
-    monotonic: Monotonic,
-    sleep: Sleep,
-    prepare_timeout_s: float = 600.0,
-    poll_s: float = 0.5,
-    force_rebuild: bool = False,
-    recorder: StageRecorder | None = None,
-) -> DeployStatusReply:
-    _ = prepare_target_via_peer(
-        client=client,
-        controller=controller,
-        target_node=target_node,
-        target_peer_url=target_peer_url,
-        announcement=announcement,
-        prepare_timeout_s=prepare_timeout_s,
-        force_rebuild=force_rebuild,
-        recorder=recorder,
-    )
-    return activate_and_wait_via_peer(
-        client=client,
-        controller=controller,
-        target_node=target_node,
-        target_peer_url=target_peer_url,
-        release_id=announcement.release_id,
-        drain_timeout_s=drain_timeout_s,
-        health_timeout_s=health_timeout_s,
-        web_health_timeout_s=web_health_timeout_s,
-        force=force,
-        monotonic=monotonic,
-        sleep=sleep,
-        poll_s=poll_s,
-        recorder=recorder,
     )
 
 
@@ -324,7 +282,6 @@ def _poll_terminal_status(
     client: httpx.Client,
     controller: PeerControllerConfig,
     target_host: str,
-    base: str,
     release_id: str,
     budget_s: float,
     monotonic: Monotonic,
@@ -338,7 +295,6 @@ def _poll_terminal_status(
                 client=client,
                 controller=controller,
                 target_host=target_host,
-                target_peer_url=base,
                 release_id=release_id,
             )
             if _terminal(reply):

@@ -226,9 +226,11 @@ def _seed_release(layout: HostLayout, rel: str, commit: str, *, pool: str | None
         encoding="utf-8",
     )
     if pool is not None:
-        venv = layout.host_home / "shared" / "venvs" / pool
-        venv.mkdir(parents=True, exist_ok=True)
-        (release / ".venv").symlink_to(venv)
+        modules = layout.host_home / "shared" / "node_modules" / pool / "node_modules"
+        modules.mkdir(parents=True, exist_ok=True)
+        web = release / "ui/web"
+        web.mkdir(parents=True)
+        (web / "node_modules").symlink_to(modules)
 
 
 def _spec(tmp_path: Path, *, force: bool = True) -> ActivateSpec:
@@ -291,10 +293,10 @@ def _spec(tmp_path: Path, *, force: bool = True) -> ActivateSpec:
 
 def _activate_env(tmp_path: Path) -> HostLayout:
     layout = HostLayout(tmp_path / "host")
-    _seed_release(layout, "rel-old", "o" * 40, pool="old-venv")
-    _seed_release(layout, "rel-prev", "p" * 40, pool="live-venv")
-    _seed_release(layout, "rel-new", "n" * 40, pool="live-venv")
-    (layout.host_home / "shared" / "venvs" / "orphan").mkdir(parents=True)
+    _seed_release(layout, "rel-old", "o" * 40, pool="old-web-deps")
+    _seed_release(layout, "rel-prev", "p" * 40, pool="live-web-deps")
+    _seed_release(layout, "rel-new", "n" * 40, pool="live-web-deps")
+    (layout.host_home / "shared" / "node_modules" / "orphan").mkdir(parents=True)
     atomic_symlink(layout.current_link, layout.releases_dir / "rel-prev")
     atomic_symlink(layout.previous_link, layout.releases_dir / "rel-old")
     return layout
@@ -366,8 +368,8 @@ def _assert_prune_recorded(layout: HostLayout, status_path: Path) -> None:
     assert prune_stage["status"] == "ok"
     assert "prune_s" in TypeAdapter(dict[str, float]).validate_python(doc["timings"])
     assert not (layout.releases_dir / "rel-old").exists()  # old release really pruned
-    pools = {p.name for p in (layout.host_home / "shared" / "venvs").iterdir()}
-    assert pools == {"live-venv"}  # unreferenced pool entries are collected
+    pools = {p.name for p in (layout.host_home / "shared" / "node_modules").iterdir()}
+    assert pools == {"live-web-deps"}  # unreferenced pool entries are collected
     events = deploy_timings.events_path_for(status_path).read_text()
     assert '"name": "prune"' in events
 
@@ -540,7 +542,7 @@ def test_update_fails_before_any_change_when_a_sidecar_spec_cannot_be_built(
 ) -> None:
     layout = _activate_env(tmp_path)
     spec = _spec(tmp_path)
-    memory_label = sidecar_plist_label("mini", "memory-indexer")
+    memory_label = sidecar_plist_label("mini", "memory-search")
     memory_plist = Path(str(spec.launch_agents_dir)) / f"{memory_label}.plist"
     _ = memory_plist.write_bytes(plistlib.dumps({"Label": memory_label}))
     supervisor = FakeProcessSupervisor()
@@ -558,7 +560,7 @@ def test_update_fails_before_any_change_when_a_sidecar_spec_cannot_be_built(
     )
     doc = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
     assert res.status == "failed" and doc is not None and doc["ok"] is False
-    assert "memory-indexer sidecar spec requires" in res.message
+    assert "memory-search sidecar spec requires" in res.message
     assert layout.current_link.resolve() == layout.releases_dir / "rel-prev"
     assert layout.previous_link.resolve() == layout.releases_dir / "rel-old"
     assert doc["restarted_services"] == [] and doc["failed_service"] is None

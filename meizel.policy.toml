@@ -297,7 +297,6 @@ usage-ledger-writer-owners = ["meiva_harness/lm/usage/__init__.py"]
 "meiva_harness/lm/compat/stop.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."
 "meiva_harness/lm/content.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."
 "meiva_harness/lm/factory.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
-"base/lm/pricing/__init__.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."
 "meiva_meta_harness/cli/main.py" = "Settings-free entry: importing meiva_meta_harness.cli.main must not import base.log or boot the host configuration (the meiva_meta_harness/cli/tests/bootstrap defer_logging probe); the producer-factory types of run_command are annotation-only here."
 
 # approved-patches (meizel.contracts.analysis): test-support files that patch on purpose, none of whose

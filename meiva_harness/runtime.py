@@ -220,12 +220,12 @@ class HarnessRuntime:
 
     def _read(self) -> AbstractContextManager[Connection]:
         return MEIVA_HARNESS_DB.read(
-            database_path(self._spec.host_home, self._spec.agent), timeout_s=_SQLITE_TIMEOUT_S
+            database_path(self._spec.meiva_home, self._spec.agent), timeout_s=_SQLITE_TIMEOUT_S
         )
 
     def _write(self) -> AbstractContextManager[Connection]:
         return MEIVA_HARNESS_DB.write(
-            database_path(self._spec.host_home, self._spec.agent),
+            database_path(self._spec.meiva_home, self._spec.agent),
             darwin=self._spec.darwin,
             timeout_s=_SQLITE_TIMEOUT_S,
         )

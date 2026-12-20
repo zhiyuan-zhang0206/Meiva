@@ -22,9 +22,7 @@ def runtime_venv(*, checkout: Path | None = None) -> Path:
     """Return the current checkout's environment or an explicitly targeted checkout."""
     if checkout is not None:
         return checkout / ".venv"
-    from base.paths import repo_root
-
-    return repo_root() / ".venv"
+    return Path(sys.prefix)
 
 
 class LoadedRuntimeError(ValueError):

@@ -11,7 +11,6 @@ import subprocess
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,21 +23,18 @@ from base.native_process.code_version import first_parent_count
 from base.native_process.loaded_commit import ReleaseRecord
 from meiva_meta_harness.host.git.gitenv import git_env
 from meiva_meta_harness.host_deploy import (
-    Clock,
     DeployPrepareReply,
     DeployStatusReply,
     Monotonic,
     PeerControllerConfig,
     ReleaseAnnouncement,
     Sleep,
-    StageRecord,
-    StageRecorder,
     activate_and_wait_via_peer,
     build_release_announcement,
+    peer_endpoint,
     prepare_target_via_peer,
     stage_release_artifacts,
     status_via_peer,
-    summarize_timings,
 )
 from meiva_meta_harness.host_deploy.fs_ops import default_run_subprocess, read_symlink_target
 from meiva_meta_harness.host_deploy.git_store import StagedBundles
@@ -152,40 +148,16 @@ def _resolve_git_sha(repo_path: Path, ref: str, runner: Runner) -> str:
     return sha.lower()
 
 
-def _peer_url(target: FleetHostTarget, controller: PeerControllerConfig | None) -> str | None:
-    node = target.node_name or target.name
-    if target.peer_url is not None:
-        return target.peer_url
-    if controller is not None and controller.endpoints is not None:
-        return controller.endpoints.get(node)
-    return None
-
-
 def _resolve_controller(
-    config: FleetConfig,
-    *,
-    controller: PeerControllerConfig | None,
-    controller_home: Path | None,
-    owner_uid: int | None,
-    dry_run: bool,
-) -> PeerControllerConfig | None:
-    if controller is not None or dry_run:
+    config: FleetConfig, controller: PeerControllerConfig | None, controller_home: Path | None
+) -> PeerControllerConfig:
+    if controller is not None:
         return controller
-    raw = (
-        controller_home
-        if controller_home is not None
-        else (None if config.controller_home is None else Path(config.controller_home))
-    )
-    if raw is None:
-        return None
-    del owner_uid
-    return load_peer_controller(raw)
-
-
-def _target_stages(doc: DeployPrepareReply | DeployStatusReply | None) -> list[StageRecord]:
-    if doc is None or doc.stages is None:
-        return []
-    return [dict(stage.model_dump(mode="json")) for stage in doc.stages]
+    if controller_home is None:
+        if config.controller_home is None:
+            raise ValueError("A fleet update needs --controller-home or controller_home")
+        controller_home = Path(config.controller_home)
+    return load_peer_controller(controller_home)
 
 
 def _plan_host(
@@ -199,36 +171,14 @@ def _plan_host(
     )
 
 
-def _failed(
-    target: FleetHostTarget,
-    message: str,
-    rec: StageRecorder | None = None,
-    phase_s: dict[str, float] | None = None,
-) -> HostRolloutResult:
-    stages = [] if rec is None else rec.stages()
-    return HostRolloutResult(
-        target.name,
-        ok=False,
-        message=message,
-        stages=tuple(stages),
-        timings=summarize_timings(stages),
-        outcome="failed",
-        phase_s=dict(phase_s or {}),
-    )
-
-
+@dataclass
 class _HostRun:
     """Per-host state carried across the prepare and activate phases."""
 
-    def __init__(
-        self, target: FleetHostTarget, peer_host: str, peer_url: str, rec: StageRecorder
-    ) -> None:
-        self.target, self.peer_host, self.peer_url, self.rec = target, peer_host, peer_url, rec
-        self.announcement: ReleaseAnnouncement | None = None
-        self.prepared: DeployPrepareReply | None = None
-        self.final: DeployStatusReply | None = None
-        self.error: str | None = None
-        self.phase_s: dict[str, float] = {}
+    target: FleetHostTarget
+    prepared: DeployPrepareReply | None = None
+    final: DeployStatusReply | None = None
+    error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,10 +186,7 @@ class _Ctx:
     client: httpx.Client
     controller: PeerControllerConfig
     release_id: str
-    sha: str
-    bundles: StagedBundles
-    base_release_id: str | None
-    clock: Clock
+    announcement: ReleaseAnnouncement
     monotonic: Monotonic
     sleep: Sleep
     force_rebuild: bool
@@ -248,47 +195,25 @@ class _Ctx:
     status_fn: StatusFn
 
 
-def _timed(run: _HostRun, phase: str, ctx: _Ctx, step: Callable[[], None]) -> None:
-    started = ctx.monotonic()
-    try:
-        step()
-    except Exception as exc:
-        run.error = str(exc)
-    finally:
-        run.phase_s[phase] = round(ctx.monotonic() - started, 3)
-
-
 def _prepare(run: _HostRun, ctx: _Ctx) -> None:
-    run.announcement = build_release_announcement(
-        controller=ctx.controller,
-        release_id=ctx.release_id,
-        commit_sha=ctx.sha,
-        bundles=ctx.bundles,
-        base_release_id=ctx.base_release_id,
-    )
-    announcement = run.announcement
-
-    def step() -> None:
+    try:
         run.prepared = ctx.prepare_fn(
             client=ctx.client,
             controller=ctx.controller,
-            target_node=run.peer_host,
-            target_peer_url=run.peer_url,
-            announcement=announcement,
+            target_node=run.target.name,
+            announcement=ctx.announcement,
             force_rebuild=ctx.force_rebuild,
-            recorder=run.rec,
         )
-
-    _timed(run, "prepare", ctx, step)
+    except Exception as exc:
+        run.error = str(exc)
 
 
 def _activate(run: _HostRun, ctx: _Ctx) -> None:
-    def step() -> None:
+    try:
         run.final = ctx.activate_fn(
             client=ctx.client,
             controller=ctx.controller,
-            target_node=run.peer_host,
-            target_peer_url=run.peer_url,
+            target_node=run.target.name,
             release_id=ctx.release_id,
             drain_timeout_s=run.target.drain_timeout_s,
             health_timeout_s=run.target.health_timeout_s,
@@ -296,25 +221,22 @@ def _activate(run: _HostRun, ctx: _Ctx) -> None:
             force=run.target.force,
             monotonic=ctx.monotonic,
             sleep=ctx.sleep,
-            recorder=run.rec,
         )
-
-    _timed(run, "activate", ctx, step)
+    except Exception as exc:
+        run.error = str(exc)
 
 
 def _confirm(run: _HostRun, ctx: _Ctx) -> None:
-    """Read the host's own report when the activation poll ended without one."""
-
-    def step() -> None:
+    """Read the Host's own report once after an unconfirmed activation."""
+    try:
         run.final = ctx.status_fn(
             client=ctx.client,
             controller=ctx.controller,
-            target_host=run.peer_host,
-            target_peer_url=run.peer_url,
+            target_host=run.target.name,
             release_id=ctx.release_id,
         )
-
-    _timed(run, "status", ctx, step)
+    except Exception as exc:
+        run.error = f"{run.error}; status confirmation failed: {exc}"
 
 
 def _points_to(doc: DeployStatusReply, release_id: str) -> bool:
@@ -340,33 +262,26 @@ def _each(runs: Sequence[_HostRun], step: Callable[[_HostRun], None]) -> None:
             fut.result()
 
 
-def _two_phase(runs: Sequence[_HostRun], ctx: _Ctx) -> tuple[list[HostRolloutResult], float, float]:
-    """Prepare every host, then activate every host; a failed host is reported, never undone."""
-    started = ctx.monotonic()
-    _each(runs, lambda r: _prepare(r, ctx))
-    prepare_wall_s = ctx.monotonic() - started
-    if any(r.error is not None for r in runs):
-        failed = [
-            _failed(
-                r.target,
-                f"prepare failed: {r.error}"
-                if r.error is not None
-                else "not activated: another host failed prepare",
-                r.rec,
-                r.phase_s,
+def _two_phase(runs: Sequence[_HostRun], ctx: _Ctx) -> tuple[HostRolloutResult, ...]:
+    """Prepare every Host before switching any of them."""
+    _each(runs, lambda run: _prepare(run, ctx))
+    if any(run.error is not None for run in runs):
+        return tuple(
+            HostRolloutResult(
+                run.target.name,
+                ok=False,
+                message=(
+                    "another host failed prepare"
+                    if run.error is None
+                    else f"prepare failed: {run.error}"
+                ),
+                outcome="staged" if run.error is None else "failed",
             )
-            for r in runs
-        ]
-        return failed, prepare_wall_s, 0.0
-    started = ctx.monotonic()
-    _each(runs, lambda r: _activate(r, ctx))
-    _each([r for r in runs if r.final is None], lambda r: _confirm(r, ctx))
-    activate_wall_s = ctx.monotonic() - started
-    return (
-        [_host_result(r, release_id=ctx.release_id) for r in runs],
-        prepare_wall_s,
-        activate_wall_s,
-    )
+            for run in runs
+        )
+    _each(runs, lambda run: _activate(run, ctx))
+    _each([run for run in runs if run.final is None], lambda run: _confirm(run, ctx))
+    return tuple(_host_result(run, release_id=ctx.release_id) for run in runs)
 
 
 def deploy_fleet(
@@ -378,11 +293,9 @@ def deploy_fleet(
     dry_run: bool = False,
     controller: PeerControllerConfig | None = None,
     controller_home: Path | None = None,
-    owner_uid: int | None = None,
     runner: Runner = default_runner,
-    clock: Clock | None = None,
-    monotonic: Monotonic | None = None,
-    sleep: Sleep | None = None,
+    monotonic: Monotonic = time.monotonic,
+    sleep: Sleep = time.sleep,
     peer_client: httpx.Client | None = None,
     force_rebuild: bool = False,
     stage_bundles: BundleStager = default_bundle_stager,
@@ -391,179 +304,61 @@ def deploy_fleet(
     status_fn: StatusFn = status_via_peer,
 ) -> FleetRolloutResult:
     cleaned_ref, selected = _select_targets(config, ref=ref, target_names=target_names)
-    eff_clock: Clock = (lambda: datetime.now(UTC)) if clock is None else clock
-    eff_mono: Monotonic = time.monotonic if monotonic is None else monotonic
-    eff_sleep: Sleep = time.sleep if sleep is None else sleep
-    fleet_started = eff_mono()
-    eff_controller = _resolve_controller(
-        config,
-        controller=controller,
-        controller_home=controller_home,
-        owner_uid=owner_uid,
-        dry_run=dry_run,
-    )
-    sha_started = eff_mono()
+    controller = _resolve_controller(config, controller, controller_home)
+    endpoints = {target.name: peer_endpoint(controller, target.name) for target in selected}
     sha = _resolve_git_sha(repo_path, cleaned_ref, runner)
-    git_sha_s = eff_mono() - sha_started
     release_id = f"rel-{sha[:10]}"
     if dry_run:
         planned = tuple(
-            _plan_host(t, release_id=release_id, peer_url=_peer_url(t, eff_controller))
-            for t in selected
+            _plan_host(target, release_id=release_id, peer_url=endpoints[target.name])
+            for target in selected
         )
-        msg = f"Planned fleet rollout {release_id} for {len(planned)} host(s)"
         return FleetRolloutResult(
-            cleaned_ref, sha, release_id, dry_run=True, ok=True, hosts=planned, message=msg
+            cleaned_ref,
+            sha,
+            release_id,
+            dry_run=True,
+            ok=True,
+            hosts=planned,
+            message=f"Planned fleet rollout {release_id} for {len(planned)} host(s)",
         )
-    return _rollout(
-        selected,
-        eff_controller,
-        repo_path=repo_path,
-        ref=cleaned_ref,
-        sha=sha,
-        git_sha_s=git_sha_s,
-        fleet_started=fleet_started,
-        env=_Env(eff_clock, eff_mono, eff_sleep),
-        peer_client=peer_client,
-        force_rebuild=force_rebuild,
-        stage_bundles=stage_bundles,
-        steps=(prepare_fn, activate_fn, status_fn),
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class _Env:
-    clock: Clock
-    monotonic: Monotonic
-    sleep: Sleep
-
-
-def _rollout(
-    selected: Sequence[FleetHostTarget],
-    eff_controller: PeerControllerConfig | None,
-    *,
-    repo_path: Path,
-    ref: str,
-    sha: str,
-    git_sha_s: float,
-    fleet_started: float,
-    env: _Env,
-    peer_client: httpx.Client | None,
-    force_rebuild: bool,
-    stage_bundles: BundleStager,
-    steps: tuple[PrepareFn, ActivateFn, StatusFn],
-) -> FleetRolloutResult:
-    cleaned_ref = ref
-    release_id = f"rel-{sha[:10]}"
-    eff_clock, eff_mono, eff_sleep = env.clock, env.monotonic, env.sleep
-    if eff_controller is None:
-        raise ValueError("Peer controller config is required for a fleet rollout")
-    missing = [t.name for t in selected if _peer_url(t, eff_controller) is None]
-    if missing:
-        raise ValueError(f"No peer endpoint for host(s): {', '.join(missing)}")
-
-    recorder = StageRecorder(
-        release_id=release_id,
-        leg="controller",
-        clock=eff_clock,
-        monotonic=eff_mono,
-        status_path=eff_controller.host_home
-        / "state"
-        / "deploy-runs"
-        / f"{release_id}.controller.json",
-    )
-    recorder.add("git_sha", duration_s=git_sha_s)
-    current = read_symlink_target(eff_controller.host_home / "current")
+    current = read_symlink_target(controller.host_home / "current")
     base_release_id = None if current is None else current.name
-    stage_started = eff_mono()
-    bundles = stage_bundles(eff_controller, repo_path, release_id, sha, base_release_id)
-    bundle_stage_s = eff_mono() - stage_started
-    recorder.add("bundle_stage", duration_s=bundle_stage_s)
-
-    owns_client = peer_client is None
-    client = httpx.Client(trust_env=False) if peer_client is None else peer_client
-    runs = [
-        _HostRun(
-            t,
-            t.node_name or t.name,
-            _peer_url(t, eff_controller) or "",
-            StageRecorder(
-                release_id=release_id, leg="controller", clock=eff_clock, monotonic=eff_mono
-            ),
-        )
-        for t in selected
-    ]
-
-    ctx = _Ctx(
-        client=client,
-        controller=eff_controller,
+    bundles = stage_bundles(controller, repo_path, release_id, sha, base_release_id)
+    announcement = build_release_announcement(
+        controller=controller,
         release_id=release_id,
-        sha=sha,
+        commit_sha=sha,
         bundles=bundles,
         base_release_id=base_release_id,
-        clock=eff_clock,
-        monotonic=eff_mono,
-        sleep=eff_sleep,
+    )
+    owns_client = peer_client is None
+    client = httpx.Client(trust_env=False) if peer_client is None else peer_client
+    ctx = _Ctx(
+        client=client,
+        controller=controller,
+        release_id=release_id,
+        announcement=announcement,
+        monotonic=monotonic,
+        sleep=sleep,
         force_rebuild=force_rebuild,
-        prepare_fn=steps[0],
-        activate_fn=steps[1],
-        status_fn=steps[2],
+        prepare_fn=prepare_fn,
+        activate_fn=activate_fn,
+        status_fn=status_fn,
     )
     try:
-        hosts, prepare_wall_s, activate_wall_s = _two_phase(runs, ctx)
+        hosts = _two_phase([_HostRun(target) for target in selected], ctx)
     finally:
         if owns_client:
             client.close()
-
-    return _finish(
-        recorder,
-        hosts,
-        bundles,
-        ref=cleaned_ref,
-        sha=sha,
-        release_id=release_id,
-        timings={
-            "git_sha_s": git_sha_s,
-            "bundle_stage_s": bundle_stage_s,
-            "prepare_wall_s": prepare_wall_s,
-            "activate_wall_s": activate_wall_s,
-            "fleet_wall_s": eff_mono() - fleet_started,
-        },
+    ok = all(host.ok for host in hosts)
+    message = (
+        f"Fleet update {release_id} succeeded on {len(hosts)} host(s)"
+        if ok
+        else _incomplete_summary(hosts, release_id)
     )
-
-
-def _finish(
-    recorder: StageRecorder,
-    hosts: Sequence[HostRolloutResult],
-    bundles: StagedBundles,
-    *,
-    ref: str,
-    sha: str,
-    release_id: str,
-    timings: dict[str, float],
-) -> FleetRolloutResult:
-    """Assemble the fleet result; ``fleet_wall_s`` arrives pre-measured, never a per-host sum."""
-    timings["full_bytes"] = float(bundles.full.size_bytes)
-    timings["delta_bytes"] = 0.0 if bundles.delta is None else float(bundles.delta.size_bytes)
-    stages = recorder.stages()
-    for host in hosts:
-        stages.extend(s for s in host.stages if s.get("leg") == "controller")
-    with suppress(OSError):
-        recorder.flush(stages=stages)
-    all_ok = bool(hosts) and all(h.ok for h in hosts)
-    if all_ok:
-        summary = f"Fleet update {release_id} succeeded on {len(hosts)} host(s)"
-    else:
-        summary = _incomplete_summary(hosts, release_id)
     return FleetRolloutResult(
-        ref,
-        sha,
-        release_id,
-        dry_run=False,
-        ok=all_ok,
-        hosts=tuple(hosts),
-        message=summary,
-        controller_timings=timings,
+        cleaned_ref, sha, release_id, dry_run=False, ok=ok, hosts=hosts, message=message
     )
 
 
@@ -631,7 +426,6 @@ def _prepared_values(prepared: DeployPrepareReply | None) -> tuple[str | None, t
 
 def _host_result(run: _HostRun, *, release_id: str) -> HostRolloutResult:
     doc = run.final
-    stages = [*run.rec.stages(), *_target_stages(run.prepared), *_target_stages(doc)]
     outcome = _outcome(run, release_id)
     restarted, skipped, quiesced = _doc_services(doc)
     external_s, internal_s = _doc_timing(doc)
@@ -647,10 +441,7 @@ def _host_result(run: _HostRun, *, release_id: str) -> HostRolloutResult:
         cache_hits=cache_hits,
         host_downtime_external_s=external_s,
         host_downtime_internal_s=internal_s,
-        stages=tuple(stages),
-        timings=summarize_timings(stages),
         outcome=outcome,
-        phase_s=dict(run.phase_s),
         current_target=current,
         previous_target=previous,
         failed_service=failed,

@@ -22,9 +22,10 @@ from meiva_meta_harness.host_deploy.node_deploy import (
 )
 
 from .contracts import DeployResult, HostLayout, PruneResult
-from .deploy_report import inspect_release, render_fleet_timings
+from .deploy_report import inspect_release
 from .fleet import default_runner, deploy_fleet, load_fleet_config
 from .fs_ops import read_symlink_target
+from .harness_deploy import install_harness
 from .node_deploy import NodeDeployer, activate_prepared_release, build_default_deployer
 from .plist import run_host_preflight
 
@@ -59,8 +60,6 @@ def _register_host_commands(
     _ = stage.add_argument("--source", type=Path, required=True)
     _ = stage.add_argument("--release", default=None)
     _ = stage.add_argument("--sha", default=None)
-    _ = stage.add_argument("--venv", type=Path, default=None)
-    _ = stage.add_argument("--copy-source", action="store_true")
 
     activate = host_sub.add_parser("activate")
     _add_host_flags(activate, default_home)
@@ -163,8 +162,7 @@ class _CliArgs(argparse.Namespace):
     source: Path
     release: str | None
     sha: str | None
-    venv: Path | None
-    copy_source: bool
+    harness_sha: str
     drain_timeout_s: float
     health_timeout_s: float
     force: bool
@@ -223,8 +221,6 @@ def _run_host_command(args: _CliArgs, user_home: Path, argv: Sequence[str]) -> i
             args.source,
             release_id=args.release,
             sha=args.sha,
-            venv_path=args.venv,
-            copy_source=args.copy_source,
         )
     else:
         return _switch_host_release(args, deployer, argv)
@@ -240,9 +236,11 @@ def _switch_host_release(args: _CliArgs, deployer: NodeDeployer, argv: Sequence[
     detached_command = None
     if args.detached:
         detached_command = [
-            sys.executable,
+            str(deployer.releases_dir / release_id / ".venv/bin/python"),
+            "-I",
+            "-B",
             "-m",
-            "meiva_meta_harness.deploy_tools.cli",
+            "meiva_meta_harness.deploy_tools",
             *(arg for arg in argv if arg != "--detached"),
         ]
     result = activate_prepared_release(
@@ -286,7 +284,7 @@ def _run_status_command(host_home: Path) -> int:
             kind: sorted(p.name for p in (pools / kind).iterdir())
             if (pools / kind).is_dir()
             else []
-            for kind in ("venvs", "node_modules", "web-builds")
+            for kind in ("node_modules", "web-builds")
         },
     }
     _ = sys.stdout.write(json.dumps(payload, indent=2) + "\n")
@@ -313,7 +311,15 @@ def _detach_fleet(argv: Sequence[str], log_dir: Path) -> int:
     kind = ProcessKind.DEPLOY_DETACHED
     child = spawn_logged(
         kind,
-        [sys.executable, "-m", "meiva_meta_harness.deploy_tools.cli", *argv, "--in-session"],
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-m",
+            "meiva_meta_harness.deploy_tools.cli",
+            *argv,
+            "--in-session",
+        ],
         log_path,
         env=child_environment(kind),
     )
@@ -331,7 +337,7 @@ def _detach_fleet(argv: Sequence[str], log_dir: Path) -> int:
             time.sleep(0.5)
 
 
-def _run_fleet_command(args: _CliArgs, *, owner_uid: int, argv: Sequence[str]) -> int:
+def _run_fleet_command(args: _CliArgs, *, argv: Sequence[str]) -> int:
     if args.config is None:
         raise ValueError("--config is required")
     cfg = load_fleet_config(args.config)
@@ -349,16 +355,12 @@ def _run_fleet_command(args: _CliArgs, *, owner_uid: int, argv: Sequence[str]) -
         target_names=_parse_targets_arg(args.targets),
         dry_run=args.dry_run,
         controller_home=args.controller_home,
-        owner_uid=owner_uid,
         runner=default_runner,
-        clock=lambda: datetime.now(UTC),
         monotonic=time.monotonic,
         sleep=time.sleep,
         force_rebuild=args.force_rebuild,
     )
     _ = sys.stdout.write(json.dumps(asdict(result), indent=2) + "\n")
-    if not result.dry_run:
-        _ = sys.stderr.write("\n" + render_fleet_timings(result) + "\n")
     return 0 if result.ok else 1
 
 
@@ -375,12 +377,17 @@ def _run_inspect_command(args: _CliArgs) -> int:
 def main(argv: Sequence[str]) -> int:
     resolved_user_home = resolve_user_home().resolve()
     default_home = host_home(os.environ, user_home=resolved_user_home)
-    default_repo = Path(__file__).resolve().parents[3]
+    default_repo = Path.cwd()
     parser = argparse.ArgumentParser(
         description="Unified host layout, self-update, and LaunchAgent tooling."
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
     _register_host_commands(subparsers, default_home)
+    harness = subparsers.add_parser("harness", help="Install the independent Meiva Harness.")
+    install = harness.add_subparsers(dest="subcommand", required=True).add_parser("install")
+    _ = install.add_argument("--source", type=Path, required=True)
+    _ = install.add_argument("--sha", dest="harness_sha", required=True)
+    _ = install.add_argument("--host-home", dest="home", type=Path, required=True)
     _register_status(subparsers, default_home)
     _register_fleet_command(subparsers, resolved_user_home, default_repo)
     _register_inspect_command(subparsers, default_home)
@@ -388,12 +395,33 @@ def main(argv: Sequence[str]) -> int:
     args = _CliArgs()
     _ = parser.parse_args(list(argv), namespace=args)
 
+    if args.command == "harness":
+        from base.native_process.os_platform import Platform
+        from meiva_meta_harness.host_deploy import default_run_subprocess, select_deployment
+
+        platform = Platform.current().system
+        result = install_harness(
+            source=args.source,
+            sha=args.harness_sha,
+            host_home=args.home,
+            user_home=resolved_user_home,
+            uid=os.geteuid(),
+            run=default_run_subprocess,
+            indexer_backend=lambda: select_deployment(
+                platform=platform,
+                run_subprocess=default_run_subprocess,
+                sleep=time.sleep,
+                monotonic=time.monotonic,
+            ),
+        )
+        _ = sys.stdout.write(f"{result}\n")
+        return 0
     if args.command == "status":
         return _run_status_command(args.home)
     if args.command == "inspect":
         return _run_inspect_command(args)
     if args.command == "fleet":
-        return _run_fleet_command(args, owner_uid=os.geteuid(), argv=argv)
+        return _run_fleet_command(args, argv=argv)
     if args.command == "host":
         return _run_host_command(args, resolved_user_home, argv)
     raise ValueError(f"unknown command {args.command}")

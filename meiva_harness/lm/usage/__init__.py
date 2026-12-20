@@ -22,12 +22,14 @@ from base.api_contracts.usage import (
     provider_request_id,
 )
 from base.host.boundary.json_values import is_object_dict
-from base.lm.pricing import CacheTokens, CostQuote, quote, rates_at, tally_tokens
+from base.lm.pricing import CacheTokens, CostQuote, quote, rates_at
 from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
 from base.telemetry import ambient_agent_id
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.catalog.provider_contract import InferenceSpeed
 from meiva_harness.lm.content import message_addl_kwargs
+
+from .tokens import tally_tokens
 
 
 def usage_model(msg: AIMessage, requested_model: str, *, catalog: ModelCatalog) -> str:

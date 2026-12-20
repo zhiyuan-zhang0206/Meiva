@@ -13,6 +13,14 @@ resolution-markers = [
     "python_full_version < '3.13' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
+[manifest]
+members = [
+    "meiva",
+    "meiva-harness",
+    "meiva-meta-harness",
+    "meiva-sdk",
+]
+
 [[package]]
 name = "annotated-doc"
 version = "0.0.5"
@@ -714,6 +722,22 @@ wheels = [
 ]
 
 [[package]]
+name = "hatchling"
+version = "1.33.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "packaging" },
+    { name = "pathspec" },
+    { name = "pluggy" },
+    { name = "tomlkit" },
+    { name = "trove-classifiers" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/7a/f1/e47b937226ae3b093bbd0132eb0b7ee5bfad12c2b5324afd10ae49946b05/hatchling-1.33.0.tar.gz", hash = "sha256:4c422bd4d554fcff5de5b73e9596f85e41e9f97f7e553d8f7595ecb31a627bef", size = 58079, upload-time = "2026-10-28T02:27:30.694Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/32/64/4afe5dd77b2939a93e8c9513f8082dbd049ecba9c1484a379a0f6ae29d6b/hatchling-1.33.0-py3-none-any.whl", hash = "sha256:415290b84f464d2884303fca8974d38e7b85579069fab02a15db0828fbb1446d", size = 78750, upload-time = "2026-10-28T02:27:29.033Z" },
+]
+
+[[package]]
 name = "httpcore"
 version = "1.0.9"
 source = { registry = "https://pypi.org/simple" }
@@ -731,8 +755,8 @@ name = "httpcore2"
 version = "2.12.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "h11" },
-    { name = "truststore" },
+    { name = "h11", marker = "sys_platform != 'emscripten'" },
+    { name = "truststore", marker = "sys_platform != 'emscripten'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/be/ad/f4f0e57345f1870f3e8cb624e058d7eca6e5a27d33bcc3311d9b618734cd/httpcore2-2.12.0.tar.gz", hash = "sha256:9293522bba0aa7c4c8e9e3f040c16575bd8868e155a77fa30c7a9085a5eae648", size = 67548, upload-time = "2026-08-18T13:22:08.211Z" }
 wheels = [
@@ -1415,42 +1439,17 @@ wheels = [
 [[package]]
 name = "meiva"
 version = "1.0.0"
-source = { editable = "." }
+source = { virtual = "." }
 dependencies = [
-    { name = "claude-agent-sdk" },
-    { name = "croniter" },
-    { name = "cryptography" },
-    { name = "fastapi" },
-    { name = "google-genai" },
-    { name = "httpx", extra = ["socks"] },
-    { name = "httpx2" },
-    { name = "langchain-anthropic" },
-    { name = "langchain-google-genai" },
-    { name = "langchain-moonshot" },
-    { name = "langchain-openai" },
-    { name = "langgraph" },
-    { name = "langgraph-checkpoint" },
-    { name = "loguru" },
-    { name = "markdown-it-py" },
-    { name = "mcp" },
-    { name = "mdit-py-plugins" },
-    { name = "numpy" },
-    { name = "pillow" },
-    { name = "psutil" },
-    { name = "pydantic-settings" },
-    { name = "pyte" },
-    { name = "python-dotenv" },
-    { name = "pyyaml" },
-    { name = "requests" },
-    { name = "uvicorn", extra = ["standard"] },
-    { name = "websockets" },
-    { name = "zstandard" },
+    { name = "meiva-harness" },
+    { name = "meiva-meta-harness" },
 ]
 
 [package.dev-dependencies]
 dev = [
     { name = "basedpyright" },
     { name = "beautifulsoup4" },
+    { name = "hatchling" },
     { name = "lxml" },
     { name = "meizel" },
     { name = "mutmut" },
@@ -1469,40 +1468,15 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "claude-agent-sdk", specifier = ">=0.2.168,<0.3" },
-    { name = "croniter", specifier = ">=6.2.2" },
-    { name = "cryptography", specifier = ">=42.0.0" },
-    { name = "fastapi", specifier = ">=0.120" },
-    { name = "google-genai", specifier = ">=2.0" },
-    { name = "httpx", extras = ["socks"], specifier = ">=0.28" },
-    { name = "httpx2", specifier = ">=2.3.0" },
-    { name = "langchain-anthropic", specifier = ">=0.3" },
-    { name = "langchain-google-genai", specifier = ">=4.4.2" },
-    { name = "langchain-moonshot", specifier = ">=0.1.0" },
-    { name = "langchain-openai", specifier = ">=0.3" },
-    { name = "langgraph", specifier = ">=0.3" },
-    { name = "langgraph-checkpoint", specifier = ">=4.3" },
-    { name = "loguru", specifier = ">=0.7.3" },
-    { name = "markdown-it-py", specifier = ">=4.0" },
-    { name = "mcp", specifier = ">=2.0.0,<3" },
-    { name = "mdit-py-plugins", specifier = ">=0.6" },
-    { name = "numpy", specifier = ">=2.4.4" },
-    { name = "pillow", specifier = ">=10.4.0" },
-    { name = "psutil", specifier = ">=7.1.0" },
-    { name = "pydantic-settings", specifier = ">=2.13.1" },
-    { name = "pyte", specifier = ">=0.8.0" },
-    { name = "python-dotenv", specifier = ">=1.2.2" },
-    { name = "pyyaml", specifier = ">=6.0.3" },
-    { name = "requests", specifier = ">=2.32.0" },
-    { name = "uvicorn", extras = ["standard"], specifier = ">=0.40" },
-    { name = "websockets", specifier = ">=15.0.1" },
-    { name = "zstandard", specifier = ">=0.25.0" },
+    { name = "meiva-harness", editable = "packaging/mh" },
+    { name = "meiva-meta-harness", editable = "packaging/mmh" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "basedpyright", specifier = ">=1.40.2" },
     { name = "beautifulsoup4", specifier = ">=4.12.3" },
+    { name = "hatchling", specifier = ">=1.27" },
     { name = "lxml", specifier = ">=6.0" },
     { name = "meizel", git = "https://github.com/zhiyuan-zhang0206/meizel?rev=dff67a8b3253258eccb0707b83e4b3d5c7597d4b" },
     { name = "mutmut", specifier = ">=3.5.0" },
@@ -1517,6 +1491,115 @@ dev = [
     { name = "radon", specifier = "==6.0.1" },
     { name = "ruff", specifier = ">=0.16.7,<0.17" },
     { name = "time-machine", specifier = ">=3.6" },
+]
+
+[[package]]
+name = "meiva-harness"
+version = "1.0.0"
+source = { editable = "packaging/mh" }
+dependencies = [
+    { name = "anthropic" },
+    { name = "google-genai" },
+    { name = "langchain-anthropic" },
+    { name = "langchain-core" },
+    { name = "langchain-google-genai" },
+    { name = "langchain-moonshot" },
+    { name = "langchain-openai" },
+    { name = "langgraph" },
+    { name = "langgraph-checkpoint" },
+    { name = "meiva-sdk" },
+    { name = "openai" },
+    { name = "ormsgpack" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "anthropic", specifier = ">=1.5.0" },
+    { name = "google-genai", specifier = ">=2.0" },
+    { name = "langchain-anthropic", specifier = ">=0.3" },
+    { name = "langchain-core", specifier = ">=1.6.10" },
+    { name = "langchain-google-genai", specifier = ">=4.4.2" },
+    { name = "langchain-moonshot", specifier = ">=0.1.0" },
+    { name = "langchain-openai", specifier = ">=0.3" },
+    { name = "langgraph", specifier = ">=0.3" },
+    { name = "langgraph-checkpoint", specifier = ">=4.3" },
+    { name = "meiva-sdk", editable = "packaging/sdk" },
+    { name = "openai", specifier = ">=3.13.0" },
+    { name = "ormsgpack", specifier = ">=1.12.2" },
+]
+
+[[package]]
+name = "meiva-meta-harness"
+version = "1.0.0"
+source = { editable = "packaging/mmh" }
+dependencies = [
+    { name = "claude-agent-sdk" },
+    { name = "cryptography" },
+    { name = "fastapi" },
+    { name = "httpcore" },
+    { name = "meiva-sdk" },
+    { name = "starlette" },
+    { name = "uvicorn", extra = ["standard"] },
+    { name = "websockets" },
+    { name = "zstandard" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "claude-agent-sdk", specifier = ">=0.2.168,<0.3" },
+    { name = "cryptography", specifier = ">=42.0.0" },
+    { name = "fastapi", specifier = ">=0.120" },
+    { name = "httpcore", specifier = ">=1.0.9" },
+    { name = "meiva-sdk", editable = "packaging/sdk" },
+    { name = "starlette", specifier = ">=1.6.0" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.40" },
+    { name = "websockets", specifier = ">=15.0.1" },
+    { name = "zstandard", specifier = ">=0.25.0" },
+]
+
+[[package]]
+name = "meiva-sdk"
+version = "1.0.0"
+source = { editable = "packaging/sdk" }
+dependencies = [
+    { name = "anyio" },
+    { name = "croniter" },
+    { name = "httpx", extra = ["socks"] },
+    { name = "httpx2" },
+    { name = "loguru" },
+    { name = "markdown-it-py" },
+    { name = "mcp" },
+    { name = "mdit-py-plugins" },
+    { name = "numpy" },
+    { name = "pillow" },
+    { name = "psutil" },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "pyte" },
+    { name = "python-dotenv" },
+    { name = "pyyaml" },
+    { name = "requests" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "anyio", specifier = ">=4.16.0" },
+    { name = "croniter", specifier = ">=6.2.2" },
+    { name = "httpx", extras = ["socks"], specifier = ">=0.28" },
+    { name = "httpx2", specifier = ">=2.3.0" },
+    { name = "loguru", specifier = ">=0.7.3" },
+    { name = "markdown-it-py", specifier = ">=4.0" },
+    { name = "mcp", specifier = ">=2.0.0,<3" },
+    { name = "mdit-py-plugins", specifier = ">=0.6" },
+    { name = "numpy", specifier = ">=2.4.4" },
+    { name = "pillow", specifier = ">=10.4.0" },
+    { name = "psutil", specifier = ">=7.1.0" },
+    { name = "pydantic", specifier = ">=2.13.5" },
+    { name = "pydantic-settings", specifier = ">=2.13.1" },
+    { name = "pyte", specifier = ">=0.8.0" },
+    { name = "python-dotenv", specifier = ">=1.2.2" },
+    { name = "pyyaml", specifier = ">=6.0.3" },
+    { name = "requests", specifier = ">=2.32.0" },
 ]
 
 [[package]]
@@ -1766,6 +1849,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/7d/fa/3944b40b07da9ce895c0e6303a5ab7d53da063554f534556b134a54d6093/packaging-26.3.tar.gz", hash = "sha256:94edc256424af38762eb31306eed28beb9f0efc50a8837492c9d6fd6004aed79", size = 313412, upload-time = "2026-08-04T18:15:28.737Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/63/34/ba1c580383c9eada3711951fef0795c80b829a078d72188184bcab9dd527/packaging-26.3-py3-none-any.whl", hash = "sha256:d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c", size = 129956, upload-time = "2026-08-04T18:15:27.159Z" },
+]
+
+[[package]]
+name = "pathspec"
+version = "1.1.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/5a/82/42f767fc1c1143d6fd36efb827202a2d997a375e160a71eb2888a925aac1/pathspec-1.1.1.tar.gz", hash = "sha256:17db5ecd524104a120e173814c90367a96a98d07c45b2e10c2f3919fff91bf5a", size = 135180, upload-time = "2026-04-27T01:46:08.907Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f1/d9/7fb5aa316bc299258e68c73ba3bddbc499654a07f151cba08f6153988714/pathspec-1.1.1-py3-none-any.whl", hash = "sha256:a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189", size = 57328, upload-time = "2026-04-27T01:46:07.06Z" },
 ]
 
 [[package]]
@@ -2907,6 +2999,24 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/87/fa/f4d1c73f0330a6b370866b2c57ce8f4fac45cb51bd6003bf602713efc4ed/time_machine-3.6.0-cp315-cp315t-musllinux_1_2_x86_64.whl", hash = "sha256:7986186773d8e225b0d950729d8014179368e966277a20fe3c0522eb2bfec133", size = 71964, upload-time = "2026-10-25T21:13:41.889Z" },
     { url = "https://files.pythonhosted.org/packages/c7/85/f5e3fc23295bca132382333782c4b5d155fb1778b25dcc76422cd4c4b3c4/time_machine-3.6.0-cp315-cp315t-win_amd64.whl", hash = "sha256:45a80b0a209572573d1c6d6a6020ceaea9b353f6c579a89d07be92977e3250c6", size = 33244, upload-time = "2026-10-25T21:13:42.954Z" },
     { url = "https://files.pythonhosted.org/packages/d8/05/584e838ba8a421aeb72dd2ed5c62548b9a98ef52ad53192c0bdc1c1efe65/time_machine-3.6.0-cp315-cp315t-win_arm64.whl", hash = "sha256:6962f1b7bb0ca7c1676bec287a6e23f3bf51d0eaf8df6fad3994e77df7fcf59e", size = 31985, upload-time = "2026-10-25T21:13:45.304Z" },
+]
+
+[[package]]
+name = "tomlkit"
+version = "0.15.3"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/c9/85/4a7c68111c057a6498f5bc721ef93b388b420bb31d7020759f18a5f0c2ec/tomlkit-0.15.3.tar.gz", hash = "sha256:b3c3020ec1a4bd469d12e31fb4da938e7f6ba758cdbec3fd9047db63120eaf81", size = 204435, upload-time = "2026-11-24T07:21:10.422Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c3/49/6b0a22e69c844c0b18cb66c206bdd791693d0cf845badc5f84e6448f2192/tomlkit-0.15.3-py3-none-any.whl", hash = "sha256:a83ce6de3b648e68dd9b50aabadad749ba823eb58b1d026f3c0a283c4767a9c1", size = 55467, upload-time = "2026-11-24T07:21:11.239Z" },
+]
+
+[[package]]
+name = "trove-classifiers"
+version = "2026.9.21.13"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/bf/93/af436dfaa845cab5d96f0adbc1e4f3730532d37fa249e4eb796fb1d7fc82/trove_classifiers-2026.9.21.13.tar.gz", hash = "sha256:0a9ebc8d4e2f3e8a22848c5258033035bec17a3012ac3fea16dbaa764489eb71", size = 17085, upload-time = "2026-09-21T13:29:07.301Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/30/81/0da8afb52a71d0a4f2bd3152357b1a441e393b286374802b9d3addab4ab5/trove_classifiers-2026.9.21.13-py3-none-any.whl", hash = "sha256:8b1ff4f9c191b1040b71c37f1e445ab99732911e3cd91de52838453a854d7a17", size = 14232, upload-time = "2026-09-21T13:29:06.123Z" },
 ]
 
 [[package]]

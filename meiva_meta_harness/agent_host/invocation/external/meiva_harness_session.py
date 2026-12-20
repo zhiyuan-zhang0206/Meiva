@@ -135,13 +135,8 @@ class MeivaHarnessSession:
             )
         spec = self._spec
         self._process = await asyncio.create_subprocess_exec(
-            str(self._executable),
-            "-I",
-            "-B",
-            "-X",
-            "utf8",
-            "-m",
-            "meiva_harness.cli",
+            str(self._executable.resolve(strict=True)),
+            "session",
             "--spec",
             str(self._spec_path),
             stdin=asyncio.subprocess.PIPE,

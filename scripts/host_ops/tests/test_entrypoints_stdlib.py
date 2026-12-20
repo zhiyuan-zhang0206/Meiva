@@ -114,28 +114,17 @@ def test_node_entry_resolves_without_repo_imports(tmp_path: Path) -> None:
     python = release / ".venv" / "bin" / "python"
     python.parent.mkdir(parents=True)
     _ = python.write_text("", encoding="utf-8")
+    (python.parents[1] / "pyvenv.cfg").touch()
     (tmp_path / "current").symlink_to(release)
     _ = (tmp_path / "host.json").write_text("{}", encoding="utf-8")
     _python, cmd, _root = resolve_entry_target(tmp_path)
     assert str((tmp_path / "host.json").resolve()) in cmd
 
 
-def test_web_entry_ignores_source_tree_without_build(tmp_path: Path) -> None:
-    from meiva_meta_harness.entrypoints.web_entry import resolve_web_target
-
+def test_web_entry_requires_the_selected_release_build(tmp_path: Path) -> None:
     (tmp_path / "current" / "ui" / "web").mkdir(parents=True)
-    fallback = tmp_path / "web" / "releases" / "old"
-    (fallback / ".next").mkdir(parents=True)
-    _ = (fallback / ".next" / "BUILD_ID").write_text("b", encoding="utf-8")
-    next_cli = fallback / "node_modules" / "next" / "dist" / "bin" / "next"
-    next_cli.parent.mkdir(parents=True)
-    _ = next_cli.write_text("", encoding="utf-8")
-    (tmp_path / "web" / "current").symlink_to(fallback)
-    node = tmp_path / "node"
-    _ = node.write_text("", encoding="utf-8")
-    node.chmod(0o755)
-    _python, _cmd, web_root, _id = resolve_web_target(tmp_path, node_bin=node)
-    assert web_root == fallback.resolve()
+    with pytest.raises(FileNotFoundError, match=r"Missing Next\.js build manifest"):
+        _ = web_entry.resolve_web_target(tmp_path)
 
 
 def test_node_entry_module_and_web_entry_current_tree(tmp_path: Path) -> None:
@@ -145,11 +134,21 @@ def test_node_entry_module_and_web_entry_current_tree(tmp_path: Path) -> None:
     (release / "meiva_meta_harness" / "demo" / "daemon.py").write_text("")
     (release / ".venv" / "bin").mkdir(parents=True)
     (release / ".venv" / "bin" / "python").write_text("")
+    (release / ".venv" / "pyvenv.cfg").touch()
     (home / "current").symlink_to(release)
     _py, cmd, root = node_entry.resolve_entry_target(
         home, module="meiva_meta_harness.demo.daemon", extra_args=["--cdp-port", "9222"]
     )
-    assert cmd[1:] == ["-m", "meiva_meta_harness.demo.daemon", "--cdp-port", "9222"]
+    assert cmd[1:] == [
+        "-I",
+        "-B",
+        "-X",
+        "utf8",
+        "-m",
+        "meiva_meta_harness.demo.daemon",
+        "--cdp-port",
+        "9222",
+    ]
     assert root == release.resolve()
     web = release / "ui" / "web"
     (web / ".next").mkdir(parents=True)
@@ -161,8 +160,6 @@ def test_node_entry_module_and_web_entry_current_tree(tmp_path: Path) -> None:
     node.write_text("")
     _bin, _cmd, web_root, build_id = web_entry.resolve_web_target(home, node_bin=node)
     assert web_root == web.resolve() and build_id == "abc"
-    with pytest.raises(FileNotFoundError):
-        _ = node_entry.resolve_entry_target(home, module="services.missing.daemon")
 
 
 def test_web_entry_release_reader_matches_the_shared_record_cases(tmp_path: Path) -> None:
@@ -197,6 +194,7 @@ def test_node_entry_sets_release_path_and_host_home_without_overloading_meiva_ho
         encoding="utf-8",
     )
     python.chmod(0o755)
+    (python.parents[1] / "pyvenv.cfg").touch()
     (home / "current").symlink_to(release)
     config = home / "host.json"
     _ = config.write_text("{}", encoding="utf-8")
@@ -206,6 +204,7 @@ def test_node_entry_sets_release_path_and_host_home_without_overloading_meiva_ho
             "HOME": str(tmp_path),
             "PATH": "/usr/bin:/bin",
             "MEIVA_NODE_HOME": "/wrong/host",
+            "PYTHONPATH": "/wrong/source",
             "MEIVA_HOME": str(tmp_path / "meiva"),
         },
         cwd=tmp_path,
@@ -217,8 +216,10 @@ def test_node_entry_sets_release_path_and_host_home_without_overloading_meiva_ho
     lines = output.read_text(encoding="utf-8").splitlines()
     assert lines[0] == str(home.resolve())
     assert lines[1] == str(tmp_path / "meiva")
-    assert lines[2] == str(release.resolve())
-    assert lines[3].startswith("-m meiva_meta_harness.agent_host.invocation.host_runtime")
+    assert lines[2] == ""
+    assert lines[3].startswith(
+        "-I -B -X utf8 -m meiva_meta_harness.agent_host.invocation.host_runtime"
+    )
 
 
 def test_web_entry_keeps_the_recipe_environment_and_adds_the_release_fact(

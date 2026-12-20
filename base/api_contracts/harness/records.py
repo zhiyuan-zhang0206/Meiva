@@ -18,14 +18,14 @@ class RecordRequest(HarnessWire):
     type: Literal["read_records"]
     agent: UUID
     thread_id: InboxId
-    host_home: Path
+    meiva_home: Path
     input_keys: tuple[InputKey, ...]
     turn_refs: tuple[TurnRef, ...]
 
     @model_validator(mode="after")
     def validate_query(self) -> Self:
-        if not self.host_home.is_absolute():
-            raise ValueError("Record request host_home must be absolute")
+        if not self.meiva_home.is_absolute():
+            raise ValueError("Record request meiva_home must be absolute")
         if not 0 < len(self.input_keys) + len(self.turn_refs) <= RECORD_BATCH_LIMIT:
             raise ValueError("Record request must query a bounded nonempty batch")
         if len(set(self.input_keys)) != len(self.input_keys) or len(set(self.turn_refs)) != len(

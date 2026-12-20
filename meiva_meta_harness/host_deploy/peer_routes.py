@@ -12,7 +12,6 @@ from pydantic import ValidationError
 
 from base.daemon.http_transport import FileBody, RouteAnswer, ServedRoute
 from base.native_process.loaded_commit import read_release_record
-from meiva_meta_harness.entrypoints.node_entry import HOST_RUNTIME_PATH
 from meiva_meta_harness.host.system.process_supervisor import (
     ProcessSupervisor,
     ServiceRef,
@@ -79,8 +78,6 @@ class PeerDeployService:
     disk_free_bytes: DiskFreeLookup = default_disk_free_bytes
     launch_agents_dir: Path | None = None
     xpc_service_name: str | None = None
-    fallback_python: Path | None = None
-    fallback_source_root: Path = field(default_factory=lambda: Path(__file__).resolve().parents[2])
     memory_search_uri: str | None = None
 
     def _require_deploy_config(self) -> LocalDeployConfig:
@@ -241,15 +238,13 @@ class PeerDeployService:
                 return rid if isinstance(rid, str) else path.stem
         return None
 
-    def _resolve_updater_runtime(
-        self, layout: HostLayout, release_id: str
-    ) -> tuple[Path, Path, str | None]:
+    def _resolve_updater_runtime(self, layout: HostLayout, release_id: str) -> tuple[Path, str]:
         release_dir = layout.releases_dir / release_id
         venv_python = release_dir / ".venv" / "bin" / "python"
-        if not (release_dir / HOST_RUNTIME_PATH).is_dir() or not venv_python.exists():
-            raise DeployWireError(f"staged release not found: {release_id}", status=409)
         record = read_release_record(release_dir)
-        return venv_python, release_dir, None if record is None else record.commit
+        if record is None or not venv_python.is_file() or (release_dir / ".venv").is_symlink():
+            raise DeployWireError(f"staged release not found: {release_id}", status=409)
+        return venv_python, record.commit
 
     def _verify_action(
         self,
@@ -280,9 +275,7 @@ class PeerDeployService:
             return 409, deploy_error(f"deployment {active_id} is already in progress"), _JSON
 
         try:
-            updater_python, updater_source, record_sha = self._resolve_updater_runtime(
-                layout, req.release_id
-            )
+            updater_python, record_sha = self._resolve_updater_runtime(layout, req.release_id)
         except DeployWireError as exc:
             return exc.status, deploy_error(str(exc)), _JSON
 
@@ -332,7 +325,6 @@ class PeerDeployService:
             host_home=layout.host_home,
             user_home=self.user_home,
             python_bin=updater_python,
-            source_root=updater_source,
             spec_path=spec_path,
             release_id=release_id,
             label=deploy_label,

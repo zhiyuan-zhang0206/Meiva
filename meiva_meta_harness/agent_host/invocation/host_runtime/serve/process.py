@@ -200,12 +200,14 @@ async def _provision_harnesses(
         on_persist_balance=balances.persist_balance,
         prepare_home=skills.prepare,
         input_settings=InputSettings(
-            process.schedules.interpreter,
+            config.meiva_harness_executable,
             process.schedules.environ,
             home,
             None if config.credentials_file is None else home / config.credentials_file,
             None if config.credentials_file is None else process.euid,
-        ),
+        )
+        if config.meiva_harness_executable is not None
+        else None,
     )
     harness_configs: dict[UUID, HostHarnessConfig] = {}
 

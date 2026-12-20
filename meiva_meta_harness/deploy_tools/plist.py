@@ -96,7 +96,7 @@ def _sidecar_arguments(argv: list[str], kind: str) -> list[str]:
     return argv[separator + 1 :]
 
 
-def _validate_sidecar(kind: str, argv: list[str], context: UnitSpecContext, *, uid: int) -> None:
+def _validate_sidecar(kind: str, argv: list[str], context: UnitSpecContext) -> None:
     args = _sidecar_arguments(argv, kind)
     if kind == "browser":
         from meiva_meta_harness.desktop.browser.daemon import parse_args as parse_browser_args
@@ -114,13 +114,6 @@ def _validate_sidecar(kind: str, argv: list[str], context: UnitSpecContext, *, u
         from meiva_meta_harness.derived.embeddinggemma.config import parse_args as parse_gemma_args
 
         _parse_or_fail(kind, lambda: parse_gemma_args(args))
-    elif kind == "memory-indexer":
-        from meiva.support.indexer_launch import parse_explicit_launch
-
-        _parse_or_fail(
-            kind,
-            lambda: parse_explicit_launch(args, default_home=context.meiva_home, uid=uid),
-        )
     elif kind == "memory-search":
         from meiva_meta_harness.derived.memory_search.cli import parse_explicit_config
 
@@ -132,14 +125,14 @@ def _validate_sidecar(kind: str, argv: list[str], context: UnitSpecContext, *, u
         raise ValueError(f"Unknown sidecar kind: {kind}")
 
 
-def _validate_rendered_unit(kind: str, raw: bytes, context: UnitSpecContext, *, uid: int) -> None:
+def _validate_rendered_unit(kind: str, raw: bytes, context: UnitSpecContext) -> None:
     argv = _program_arguments(raw)
     if kind == "host":
         _host_parser_check(argv[2:])
     elif kind == "web":
         _web_parser_check(argv[2:])
     elif kind in SIDECAR_MODULES:
-        _validate_sidecar(kind, argv, context, uid=uid)
+        _validate_sidecar(kind, argv, context)
     else:
         raise ValueError(f"Unknown unit kind: {kind}")
 
@@ -181,7 +174,7 @@ def run_host_preflight(
     rendered: dict[str, bytes] = {}
     for kind in kinds:
         content = render_unit_content(kind, context)
-        _validate_rendered_unit(kind, content, context, uid=uid)
+        _validate_rendered_unit(kind, content, context)
         rendered[kind] = content
     host_content = rendered["host"]
     write_bytes_atomic(out, host_content, mode=0o600)

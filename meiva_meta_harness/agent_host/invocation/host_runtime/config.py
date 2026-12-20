@@ -248,6 +248,7 @@ class NodeConfig(StrictJSON):
     credentials_file: Path | None = None
     workspace_root: Path | None = None
     peer: PeerConfig | None = None
+    meiva_harness_executable: Path | None = None
     claude: Path | None = None
     codex: Path | None = None
     antigravity: Path | None = None
@@ -267,6 +268,13 @@ class NodeConfig(StrictJSON):
     def _validate_http_url(cls, value: str | None) -> str | None:
         return validate_http_url(value)
 
+    @field_validator("meiva_harness_executable")
+    @classmethod
+    def _validate_meiva_harness_executable(cls, value: Path | None) -> Path | None:
+        if value is not None and not value.is_absolute():
+            raise ValueError("Meiva Harness executable must be an absolute path")
+        return value
+
     @field_validator("credentials_file")
     @classmethod
     def _validate_credentials_file(cls, value: Path | None) -> Path | None:
@@ -285,17 +293,19 @@ class NodeConfig(StrictJSON):
         return self
 
     def executable_for(self, harness: Harness) -> Path | None:
-        if harness is Harness.CODEX:
-            return self.codex
-        if harness is Harness.ANTIGRAVITY:
-            return self.antigravity
-        if harness is Harness.CLAUDE_CODE:
-            return self.claude
-        return None
+        return {
+            Harness.MEIVA: self.meiva_harness_executable,
+            Harness.CODEX: self.codex,
+            Harness.ANTIGRAVITY: self.antigravity,
+            Harness.CLAUDE_CODE: self.claude,
+        }[harness]
 
     def available_harnesses(self) -> tuple[str, ...]:
         return tuple(
-            h.value for h in Harness if h is Harness.MEIVA or self.executable_for(h) is not None
+            h.value
+            for h in Harness
+            if (path := self.executable_for(h)) is not None
+            and (h is not Harness.MEIVA or (path.is_file() and os.access(path, os.X_OK)))
         )
 
     @staticmethod
@@ -368,11 +378,16 @@ class HostConfig(NodeConfig):
         for agent in self.agents:
             if (
                 agent.activate
-                and agent.meiva_harness is None
-                and not agent.record_free
+                and (agent.harness is Harness.MEIVA or not agent.record_free)
                 and self.executable_for(agent.harness) is None
             ):
                 raise ValueError(f"{agent.harness.value} requires an executable")
+            if (
+                agent.activate
+                and agent.meiva_harness_fallback
+                and self.meiva_harness_executable is None
+            ):
+                raise ValueError("Meiva Harness fallback requires an executable")
         return self
 
     def _validate_claude_balance_source(self) -> None:

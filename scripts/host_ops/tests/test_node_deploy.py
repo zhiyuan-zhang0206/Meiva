@@ -10,7 +10,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.host.env.process_lifecycle import DeployOperation
-from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
+from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord, read_release_record
 from meiva_meta_harness.deploy_tools.node_deploy import (
     NodeDeployer,
     activate_prepared_release,
@@ -51,12 +51,41 @@ _OBJ = TypeAdapter(dict[str, object])
 
 def _make_source(root: Path, name: str) -> Path:
     src = root / name
-    (src / "meiva_meta_harness" / "agent_host" / "invocation" / "host_runtime").mkdir(parents=True)
-    py = src / ".venv" / "bin" / "python"
-    py.parent.mkdir(parents=True)
-    _ = py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    py.chmod(0o700)
+    src.mkdir(parents=True)
     return src
+
+
+def _fake_release_run(
+    args: Sequence[str],
+    env: Mapping[str, str] | None,
+    cwd: Path | None,
+) -> tuple[int, str]:
+    assert cwd is not None and env is not None
+    if "sync" in args:
+        assert "--no-editable" in args and "--no-default-groups" in args
+        assert args[args.index("--package") + 1] == "meiva-meta-harness"
+        venv = Path(env["UV_PROJECT_ENVIRONMENT"])
+        (venv / "bin").mkdir(parents=True)
+        (venv / "pyvenv.cfg").touch()
+        (venv / "bin/python").touch()
+    else:
+        assert list(args[1:3]) == ["-I", "-B"]
+        assert "PYTHONPATH" not in env
+        if "preflight" in args:
+            out = Path(args[args.index("--out") + 1])
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.touch()
+        elif "LoadedCommit" in args[args.index("-c") + 1]:
+            suffix = cwd.name.removeprefix("rel-")
+            sha = suffix if len(suffix) == 40 else "a" * 40
+            return 0, ReleaseRecord(sha, 1, "2026-12-20T00:00:00Z").to_json()
+    return 0, ""
+
+
+def _selected_commit(home: Path) -> str:
+    record = read_release_record(home / "current")
+    assert record is not None
+    return record.commit
 
 
 def test_node_entry_dynamic_symlink(tmp_path: Path) -> None:
@@ -65,29 +94,36 @@ def test_node_entry_dynamic_symlink(tmp_path: Path) -> None:
     home.mkdir()
     _ = config.write_text("{}", encoding="utf-8")
 
-    src = _make_source(tmp_path, "src-v1")
     rel_dir = home / "releases" / "v1"
     rel_dir.mkdir(parents=True)
-    (rel_dir / "source").symlink_to(src)
-    (rel_dir / ".venv").symlink_to(src / ".venv")
+    (rel_dir / ".venv/bin").mkdir(parents=True)
+    (rel_dir / ".venv/pyvenv.cfg").touch()
+    (rel_dir / ".venv/bin/python").touch()
     (home / "current").symlink_to(rel_dir)
 
     py_bin, cmd, resolved_src = resolve_entry_target(
         home, config=config, extra_args=("--browser-port", "8280")
     )
-    assert py_bin.resolve() == (src / ".venv" / "bin" / "python").resolve()
-    assert resolved_src == src.resolve()
-    assert cmd[1:4] == ["-m", "meiva_meta_harness.agent_host.invocation.host_runtime", "--home"]
+    assert py_bin.resolve() == (rel_dir / ".venv/bin/python").resolve()
+    assert resolved_src == rel_dir.resolve()
+    assert cmd[1:8] == [
+        "-I",
+        "-B",
+        "-X",
+        "utf8",
+        "-m",
+        "meiva_meta_harness.agent_host.invocation.host_runtime",
+        "--home",
+    ]
     assert cmd[-2:] == ["--browser-port", "8280"]
     env = build_entry_env(
         {"PATH": "/usr/bin", "MEIVA_HOME": str(tmp_path / "meiva")},
-        source_root=resolved_src,
         home=home,
     )
-    assert env["PYTHONPATH"] == str(resolved_src)
+    assert "PYTHONPATH" not in env
     assert env["MEIVA_NODE_HOME"] == str(home.resolve())
     assert env["MEIVA_HOME"] == str(tmp_path / "meiva")
-    assert "MEIVA_HOME" not in build_entry_env({}, source_root=resolved_src, home=home)
+    assert "MEIVA_HOME" not in build_entry_env({}, home=home)
 
 
 def test_stage_preflight_pass_and_fail_closed(tmp_path: Path) -> None:
@@ -108,7 +144,9 @@ def test_stage_preflight_pass_and_fail_closed(tmp_path: Path) -> None:
         operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
         calls.append(list(args))
-        return 1, "Invalid config field"
+        if "read_bootstrap_config" in " ".join(args):
+            return 1, "Invalid config field"
+        return _fake_release_run(args, _env, cwd)
 
     failing = NodeDeployer(
         home=home,
@@ -122,7 +160,7 @@ def test_stage_preflight_pass_and_fail_closed(tmp_path: Path) -> None:
         _ = failing.stage(src, release_id="v-bad")
     assert not (home / "releases" / "v-bad").exists()
     assert not (home / "current").exists()
-    assert len(calls) == 1
+    assert len(calls) == 3
 
     def pass_preflight(
         args: Sequence[str],
@@ -132,7 +170,7 @@ def test_stage_preflight_pass_and_fail_closed(tmp_path: Path) -> None:
         operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
         calls.append(list(args))
-        return 0, ""
+        return _fake_release_run(args, _env, cwd)
 
     passing = NodeDeployer(
         home=home,
@@ -145,7 +183,8 @@ def test_stage_preflight_pass_and_fail_closed(tmp_path: Path) -> None:
     )
     res = passing.stage(src, release_id="v-good")
     assert res.status == "staged"
-    assert (home / "releases" / "v-good" / "source").is_symlink()
+    assert (home / "releases/v-good/.venv/pyvenv.cfg").is_file()
+    assert not (home / "releases/v-good/source").exists()
     assert not (home / "current").exists()
 
 
@@ -175,8 +214,7 @@ def test_activate_drains_flips_and_a_failed_health_check_stays_where_it_stopped(
         cwd: Path | None = None,
         operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
-        assert "-c" in args
-        return 0, ""
+        return _fake_release_run(args, _env, cwd)
 
     def fake_sleep(secs: float) -> None:
         sleeps.append(secs)
@@ -207,7 +245,7 @@ def test_activate_drains_flips_and_a_failed_health_check_stays_where_it_stopped(
         supervisor=supervisor,
         http_post=drain_status,
         run_subprocess=fake_preflight,
-        probe_url=lambda _url, _t: True,
+        probe_health=lambda _url, _t: (True, _selected_commit(home)),
     )
 
     _ = deployer.stage(src1, release_id="v1")
@@ -237,7 +275,7 @@ def test_activate_drains_flips_and_a_failed_health_check_stays_where_it_stopped(
         sleep=lambda secs: mono.__setitem__(0, mono[0] + secs),
         supervisor=supervisor,
         run_subprocess=fake_preflight,
-        probe_url=lambda _url, _t: next(probe_results, True),
+        probe_health=lambda _url, _t: (next(probe_results, True), _selected_commit(home)),
     )
     with pytest.raises(RuntimeError, match="stays where it stopped"):
         _ = unhealthy.activate("v3", force=True, health_timeout_s=0.5, poll_s=0.25)
@@ -274,7 +312,7 @@ def test_activate_detached_spawns_one_process(tmp_path: Path) -> None:
         cwd: Path | None = None,
         operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
-        return 0, ""
+        return _fake_release_run(_args, _env, cwd)
 
     deployer = NodeDeployer(
         home=home,
@@ -283,7 +321,7 @@ def test_activate_detached_spawns_one_process(tmp_path: Path) -> None:
         port=18281,
         supervisor=FakeProcessSupervisor(),
         run_subprocess=noop_run,
-        probe_url=lambda _url, _t: True,
+        probe_health=lambda _url, _t: (True, _selected_commit(home)),
         spawn_detached=fake_spawn,
     )
     _ = deployer.stage(src1, release_id="v1")
@@ -293,9 +331,11 @@ def test_activate_detached_spawns_one_process(tmp_path: Path) -> None:
     assert detached.status == "scheduled_detached"
     assert len(spawned) == 1
     assert "--detached" not in spawned[0][0]
-    assert spawned[0][0][1:5] == [
+    assert spawned[0][0][1:7] == [
+        "-I",
+        "-B",
         "-m",
-        "meiva_meta_harness.deploy_tools.cli",
+        "meiva_meta_harness.deploy_tools",
         "host",
         "activate",
     ]
@@ -325,8 +365,7 @@ def test_activate_bootstraps_an_unloaded_host(tmp_path: Path) -> None:
         cwd: Path | None = None,
         operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
-        assert "-c" in args
-        return 0, ""
+        return _fake_release_run(args, _env, cwd)
 
     deployer = NodeDeployer(
         home=home,
@@ -337,7 +376,7 @@ def test_activate_bootstraps_an_unloaded_host(tmp_path: Path) -> None:
         uid=501,
         supervisor=supervisor,
         run_subprocess=run,
-        probe_url=lambda _url, _timeout: True,
+        probe_health=lambda _url, _timeout: (True, _selected_commit(home)),
     )
     v1, v2 = (home / "releases" / name for name in ("v1", "v2"))
     _ = deployer.stage(_make_source(tmp_path, "repo-v1"), release_id=v1.name)
@@ -410,8 +449,7 @@ def test_node_deploy_graceful_restart_on_activate(tmp_path: Path) -> None:
         cwd: Path | None = None,
         operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
-        assert "-c" in args
-        return 0, ""
+        return _fake_release_run(args, _env, cwd)
 
     deployer = NodeDeployer(
         home=home,
@@ -423,7 +461,7 @@ def test_node_deploy_graceful_restart_on_activate(tmp_path: Path) -> None:
         sleep=lambda secs: mono.__setitem__(0, mono[0] + secs),
         supervisor=supervisor,
         run_subprocess=fake_run,
-        probe_url=lambda _url, _t: True,
+        probe_health=lambda _url, _t: (True, _selected_commit(home)),
     )
     _ = deployer.stage(src1, release_id="v1")
     _ = deployer.activate("v1", force=True)
@@ -454,7 +492,7 @@ def test_stage_sha_and_prune_preserves_current_and_previous(tmp_path: Path) -> N
         cwd: Path | None = None,
         operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
-        return 0, ""
+        return _fake_release_run(_args, _env, cwd)
 
     deployer = NodeDeployer(
         home=home,
@@ -465,10 +503,10 @@ def test_stage_sha_and_prune_preserves_current_and_previous(tmp_path: Path) -> N
         clock=lambda: datetime(2026, 12, 15, 12, 0, tzinfo=UTC),
         supervisor=FakeProcessSupervisor(),
         run_subprocess=noop_run,
-        probe_url=lambda _url, _t: True,
+        probe_health=lambda _url, _t: (True, _selected_commit(home)),
     )
 
-    shas = ["1111aaa", "2222bbb", "3333ccc", "4444ddd"]
+    shas = [digit * 40 for digit in "1234"]
     for idx, sha in enumerate(shas):
         src = _make_source(tmp_path, f"src-{sha}")
         res = deployer.stage(src, sha=sha)
@@ -476,23 +514,22 @@ def test_stage_sha_and_prune_preserves_current_and_previous(tmp_path: Path) -> N
         rel_dir = home / "releases" / f"rel-{sha}"
         os.utime(rel_dir, (1_700_000_000 + idx * 100, 1_700_000_000 + idx * 100))
 
-    _ = deployer.activate("rel-1111aaa", force=True)
-    _ = deployer.activate("rel-2222bbb", force=True)
+    _ = deployer.activate(("rel-" + "1" * 40), force=True)
+    _ = deployer.activate(("rel-" + "2" * 40), force=True)
 
     dry = deployer.prune(keep=1, dry_run=True)
     assert dry.dry_run is True
-    assert "rel-4444ddd" in dry.kept
-    assert "rel-2222bbb" in dry.kept
-    assert "rel-1111aaa" in dry.kept
-    assert dry.removed == ("rel-3333ccc",)
-    assert (home / "releases" / "rel-3333ccc").exists()
+    assert ("rel-" + "4" * 40) in dry.kept
+    assert ("rel-" + "2" * 40) in dry.kept
+    assert ("rel-" + "1" * 40) in dry.kept
+    assert dry.removed == (("rel-" + "3" * 40),)
+    assert (home / "releases" / ("rel-" + "3" * 40)).exists()
 
     applied = deployer.prune(keep=1, dry_run=False)
-    assert applied.removed == ("rel-3333ccc",)
-    assert not (home / "releases" / "rel-3333ccc").exists()
-    assert (home / "releases" / "rel-1111aaa").exists()
-    assert (home / "releases" / "rel-2222bbb").exists()
-    assert (home / "releases" / "rel-4444ddd").exists()
+    assert applied.removed == (("rel-" + "3" * 40),)
+    assert {path.name for path in deployer.releases_dir.iterdir()} == {
+        "rel-" + digit * 40 for digit in "124"
+    }
 
 
 def test_local_prepared_release_uses_the_fleet_updater_and_web_config(tmp_path: Path) -> None:

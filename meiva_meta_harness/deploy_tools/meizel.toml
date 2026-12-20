@@ -1,13 +1,13 @@
-exports = ["__init__.py", "cli.py", "contracts.py", "deploy_report.py", "fleet.py", "fleet_config.py", "node_deploy.py", "owner_only.py", "plist.py"]
+exports = ["__init__.py", "cli.py", "contracts.py", "deploy_report.py", "fleet.py", "fleet_config.py", "harness_deploy.py", "node_deploy.py", "owner_only.py", "plist.py"]
 
 [uses]
 "__main__.py" = ["cli.py"]
-"cli.py" = ["contracts.py", "deploy_report.py", "fleet.py", "fs_ops.py", "node_deploy.py", "plist.py"]
-"deploy_report.py" = ["contracts.py", "fleet_config.py"]
+"cli.py" = ["contracts.py", "deploy_report.py", "fleet.py", "fs_ops.py", "harness_deploy.py", "node_deploy.py", "plist.py"]
+"deploy_report.py" = ["contracts.py"]
 "fleet.py" = ["fleet_config.py"]
 
 [roots]
 "__main__.py" = { kinds = ["argv"], why = "the `__main__` guard reads argv[1:] once and hands it to main" }
-"cli.py" = { kinds = ["argv", "clock", "environ", "home", "pid"], why = "unified host deploy CLI is also run as `-m ...cli` by the detached fleet session, whose `__main__` guard reads argv[1:] once; it reads UTC time for adoption/release stamps, resolves default user and host home through the canonical path owners (reading MEIVA_NODE_HOME from the environment), and reads effective UID for launchctl gui/<uid>" }
-"fleet.py" = { kinds = ["clock"], why = "fleet deployer defaults UTC clock/monotonic timers when called standalone without cli.py" }
+"cli.py" = { kinds = ["argv", "clock", "cwd", "environ", "home", "pid", "platform"], why = "deployment command reads its arguments and current checkout, resolves account and Host homes, chooses the local supervisor, and timestamps detached command logs" }
+"fleet.py" = { kinds = ["clock"], why = "fleet deployer supplies the clock and monotonic timers for release metadata and activation polling" }
 "node_deploy.py" = { kinds = ["clock", "environ", "home", "pid", "platform"], why = "host deployer helpers read UTC timestamps for release IDs and timeouts, resolve default home paths, choose the platform supervisor, and run detached activation/launchctl commands" }

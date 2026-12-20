@@ -1,0 +1,39 @@
+[project]
+name = "meiva-harness"
+version = "1.0.0"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = [
+    "meiva-sdk",
+    "langchain-anthropic>=0.3",
+    "langgraph>=0.3",
+    "langgraph-checkpoint>=4.3",
+    "langchain-google-genai>=4.4.2",
+    "langchain-openai>=0.3",
+    "langchain-moonshot>=0.1.0",
+    "google-genai>=2.0",
+    "langchain-core>=1.6.10",
+    "anthropic>=1.5.0",
+    "openai>=3.13.0",
+    "ormsgpack>=1.12.2",
+]
+
+[project.scripts]
+meiva-harness = "meiva_harness.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+dev-mode-dirs = ["../.."]
+
+[tool.hatch.build.targets.wheel]
+bypass-selection = true
+
+[tool.hatch.build.hooks.custom]
+path = "../package_files.py"
+roots = ["meiva_harness"]
+
+[tool.uv.sources]
+meiva-sdk = { workspace = true }

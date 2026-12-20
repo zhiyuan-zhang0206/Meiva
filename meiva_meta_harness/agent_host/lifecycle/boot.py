@@ -26,8 +26,8 @@ class HostBoot:
     release: str
 
 
-def release_of(source_root: Path, commit: str | None) -> str:
+def release_of(release_root: Path, commit: str | None) -> str:
     """Identify the deployed release by its directory, or a checkout by its commit."""
-    if source_root.parent.name == "releases":
-        return source_root.name
+    if release_root.parent.name == "releases":
+        return release_root.name
     return commit if commit is not None else "unknown"

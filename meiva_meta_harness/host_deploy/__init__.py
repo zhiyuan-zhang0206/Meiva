@@ -66,7 +66,7 @@ from .peer_client import (
     activate_and_wait_via_peer,
     build_release_announcement,
     default_controller_from_host_home,
-    deploy_target_via_peer,
+    peer_endpoint,
     prepare_target_via_peer,
     stage_release_artifacts,
     status_via_peer,
@@ -92,6 +92,7 @@ from .plist import (
     web_plist_label,
 )
 from .release_build import ImmutableOciRelease
+from .shared_pools import install_unit_venv
 from .staging import ensure_disk_headroom, prepare_peer_release, stream_bundle_to_disk
 from .updater import (
     load_activate_spec,
@@ -113,6 +114,7 @@ from .wire import (
     DeployStageRecord,
     DeployStatusReply,
     DeployWireError,
+    GitSha,
     ReleaseAnnouncement,
     verify_deploy_action,
 )
@@ -146,6 +148,7 @@ __all__ = [
     "DeploymentMode",
     "DetachedSpawner",
     "DiskFreeLookup",
+    "GitSha",
     "HealthProbe",
     "HostLayout",
     "HostUnitConfig",
@@ -179,17 +182,18 @@ __all__ = [
     "default_run_subprocess",
     "default_spawn_detached",
     "deploy_plist_label",
-    "deploy_target_via_peer",
     "ensure_disk_headroom",
     "events_path_for",
     "format_release_id",
     "host_plist_label",
+    "install_unit_venv",
     "installed_sidecar_kinds",
     "iso_utc",
     "load_activate_spec",
     "make_unit_context",
     "merge_into_status",
     "monotonic_from_clock",
+    "peer_endpoint",
     "prepare_peer_release",
     "prepare_target_via_peer",
     "prune_backups",

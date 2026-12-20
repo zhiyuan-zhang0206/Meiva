@@ -4,7 +4,7 @@ import json
 import math
 import subprocess
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Protocol
 
@@ -20,13 +20,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
 )
 from meiva_meta_harness.host.git.gitenv import git_env
 from meiva_meta_harness.host_deploy import PeerControllerConfig
-from meiva_meta_harness.host_deploy.contracts import resolve_host_config_path
+from meiva_meta_harness.host_deploy.contracts import resolve_host_config_path, validate_node_name
 
 _ALLOWED_HOST_KEYS: Final[frozenset[str]] = frozenset(
     {
-        "name",
-        "peer_url",
-        "node_name",
         "health_timeout_s",
         "web_health_timeout_s",
         "drain_timeout_s",
@@ -46,8 +43,6 @@ class FleetHostTarget:
     name: str
     health_timeout_s: float = 30.0
     web_health_timeout_s: float = 30.0
-    peer_url: str | None = None
-    node_name: str | None = None
     drain_timeout_s: float = 120.0
     force: bool = False
 
@@ -70,13 +65,7 @@ class HostRolloutResult:
     cache_hits: tuple[str, ...] = ()
     host_downtime_external_s: float | None = None
     host_downtime_internal_s: float | None = None
-    # Controller-side and target-side stage records for this host, plus flat ``<stage>_s`` totals.
-    stages: tuple[dict[str, object], ...] = ()
-    timings: dict[str, float] = field(default_factory=dict)
-    # "ok" (active on the target), "failed" or "unconfirmed"; and the controller-measured seconds of
-    # each phase this host went through: prepare, activate.
     outcome: str = ""
-    phase_s: dict[str, float] = field(default_factory=dict)
     # Where the host's release pointers stand after the update, and the service that failed.
     current_target: str | None = None
     previous_target: str | None = None
@@ -94,10 +83,6 @@ class FleetRolloutResult:
     ok: bool
     hosts: tuple[HostRolloutResult, ...]
     message: str = ""
-    # Fleet-wide controller timings: git_sha_s, bundle_stage_s, prepare_wall_s, activate_wall_s,
-    # fleet_wall_s (true elapsed wall clock, never a sum of concurrent host durations), full_bytes,
-    # delta_bytes.
-    controller_timings: dict[str, float] = field(default_factory=dict)
 
 
 def default_runner(argv: Sequence[str], stdin: bytes | None = None) -> tuple[int, str, str]:
@@ -153,19 +138,6 @@ def _parse_host_target(host_key: str, raw: object) -> FleetHostTarget:
     if unknown := sorted(set(raw) - _ALLOWED_HOST_KEYS):
         raise ValueError(f"Unknown keys in hosts[{host_key!r}]: {', '.join(unknown)}")
     prefix = f"hosts[{host_key!r}]"
-    if (declared_name := raw.get("name")) is not None and (
-        parsed := _require_non_empty_str(declared_name, field=f"{prefix}.name")
-    ) != host_key:
-        raise ValueError(f"{prefix}.name ({parsed!r}) must match host key {host_key!r}")
-
-    peer_url = _opt_str(raw.get("peer_url"), field=f"{prefix}.peer_url")
-    if peer_url is not None:
-        parsed_url = httpx.URL(peer_url)
-        if parsed_url.scheme not in {"http", "https"} or not parsed_url.host:
-            raise ValueError(f"{prefix}.peer_url must be a valid http(s) URL")
-
-    def _opt(key: str) -> str | None:
-        return _opt_str(raw.get(key), field=f"{prefix}.{key}")
 
     def _timeout(key: str, default: float = 30.0) -> float:
         return _require_positive_timeout(raw.get(key, default), field=f"{prefix}.{key}")
@@ -174,8 +146,6 @@ def _parse_host_target(host_key: str, raw: object) -> FleetHostTarget:
         name=host_key,
         health_timeout_s=_timeout("health_timeout_s"),
         web_health_timeout_s=_timeout("web_health_timeout_s"),
-        peer_url=peer_url,
-        node_name=_opt("node_name"),
         drain_timeout_s=_timeout("drain_timeout_s", 120.0),
         force=_require_bool(raw.get("force", False), field=f"{prefix}.force"),
     )
@@ -193,9 +163,7 @@ def load_fleet_config(path: Path) -> FleetConfig:
 
     hosts: dict[str, FleetHostTarget] = {}
     for raw_key, raw_entry in raw_hosts.items():
-        host_key = _require_non_empty_str(raw_key, field="host key")
-        if any(ch.isspace() for ch in host_key):
-            raise ValueError(f"Host key must not contain whitespace: {host_key!r}")
+        host_key = validate_node_name(raw_key)
         hosts[host_key] = _parse_host_target(host_key, raw_entry)
     controller_home = _opt_str(doc.get("controller_home"), field="controller_home")
     return FleetConfig(hosts=hosts, controller_home=controller_home)

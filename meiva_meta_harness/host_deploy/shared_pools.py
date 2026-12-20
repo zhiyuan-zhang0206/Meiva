@@ -14,21 +14,22 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Final
+from typing import Final, Literal
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_env import GATEWAY_URL_ENV
 from base.host.env.harness_binaries import harness_unit_path
-from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.process_lifecycle import DeployOperation, ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
-from base.paths.home import user_home as account_home
+from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
 
+from .config import LocalDeployConfig
 from .contracts import SubprocessRunner
 from .deploy_inputs import tree_digest
 
 _WEB_MARKER: Final[str] = ".meiva-web-build"
-_POOLS: Final[tuple[str, ...]] = ("venvs", "node_modules", "web-builds")
+_POOLS: Final[tuple[str, ...]] = ("node_modules", "web-builds")
 
 
 def _digest(paths: Sequence[Path]) -> str:
@@ -90,56 +91,77 @@ def _build_environment(
     )
 
 
-def ensure_shared_venv(
-    host_home: Path,
-    release_dir: Path,
+def install_unit_venv(
     *,
-    python_bin: Path,
+    source: Path,
+    release_dir: Path,
+    unit: Literal["meiva-meta-harness", "meiva-harness"],
+    config: LocalDeployConfig,
+    homes: ProcessHomes,
     run: SubprocessRunner,
-    uv_bin: Path = Path("uv"),
-    extra_path: str | None = None,
-    uv_cache_dir: Path | None = None,
-    user_home: Path | None = None,
-) -> bool:
-    """Link `<release>/.venv` to the pooled venv for this lock; True when it was already built."""
-    key = _digest([release_dir / "pyproject.toml", release_dir / "uv.lock"])
-    venv = _pool(host_home, "venvs") / key
-    hit = (venv / "bin" / "python").exists()
-    if not hit:
-        staging = venv.with_name(f".tmp-{key}-{os.getpid()}")
-        shutil.rmtree(staging, ignore_errors=True)
-        facts = {"UV_PROJECT_ENVIRONMENT": str(staging.resolve())}
-        if uv_cache_dir is not None:
-            facts["UV_CACHE_DIR"] = str(uv_cache_dir.resolve())
-        env = _build_environment(
-            user_home=account_home() if user_home is None else user_home,
-            host_home=host_home,
-            meiva_home=None,
-            extra_path=extra_path,
-            bin_dirs=(uv_bin.parent,) if uv_bin.is_absolute() else (),
-            facts=facts,
-        )
-        rc, output = run(
-            [
-                str(uv_bin),
-                "sync",
-                "--frozen",
-                "--no-install-project",
-                "--no-dev",
-                "--compile-bytecode",
-                "--python",
-                str(python_bin),
-            ],
-            env,
-            cwd=release_dir,
-        )
-        if rc != 0:
-            shutil.rmtree(staging, ignore_errors=True)
-            raise RuntimeError(f"uv sync failed (rc={rc}): {output.strip()[-400:]}")
-        shutil.rmtree(venv, ignore_errors=True)
-        staging.replace(venv)
-    _link(release_dir / ".venv", venv)
-    return hit
+    expected_sha: str | None = None,
+) -> ReleaseRecord:
+    """Install one frozen wheel selection at its permanent path and read its build record."""
+    venv = release_dir / ".venv"
+    facts = {"UV_PROJECT_ENVIRONMENT": str(venv)}
+    if config.uv_cache_dir is not None:
+        facts["UV_CACHE_DIR"] = str(config.uv_cache_dir)
+    path = harness_unit_path(
+        leading=(str(config.uv_bin.parent), config.extra_path),
+        home=homes.user_home,
+        what="deploy build environment",
+    )
+    env = process_environment(
+        ProcessKind.DEPLOY_CHILD,
+        environ={**os.environ, **config.env, "PATH": path},
+        homes=homes,
+        launch_facts=facts,
+    )
+    code, output = run(
+        [
+            str(config.uv_bin),
+            "sync",
+            "--project",
+            str(source),
+            "--package",
+            unit,
+            "--frozen",
+            "--no-default-groups",
+            "--no-editable",
+            "--compile-bytecode",
+            "--python",
+            str(config.python_bin),
+            "--reinstall-package",
+            unit,
+            "--reinstall-package",
+            "meiva-sdk",
+        ],
+        env,
+        cwd=source,
+        operation=DeployOperation.UV_PNPM,
+    )
+    if code:
+        raise RuntimeError(f"{unit} uv sync failed (exit={code}): {output.strip()}")
+    code, output = run(
+        [
+            str(venv / "bin/python"),
+            "-I",
+            "-B",
+            "-c",
+            "from base.native_process.loaded_commit import LoadedCommit, read_release_record; "
+            "print(read_release_record(LoadedCommit.capture().source_root).to_json(), end='')",
+        ],
+        env,
+        cwd=release_dir,
+        operation=DeployOperation.PREFLIGHT,
+    )
+    if code:
+        raise RuntimeError(f"{unit} wheel preflight failed (exit={code}): {output.strip()}")
+    record = ReleaseRecord.parse(output, origin=str(venv))
+    if expected_sha is not None and record.commit != expected_sha:
+        raise ValueError(f"Installed {unit} commit {record.commit} != {expected_sha}")
+    _ = (release_dir / RELEASE_RECORD).write_text(record.to_json(), encoding="utf-8")
+    return record
 
 
 def web_env(
@@ -316,17 +338,28 @@ def ensure_web_build(
     return hit
 
 
+def install_web_output(source: Path, release: Path) -> None:
+    """Copy only the Next runtime assets and reuse the installed dependency pool."""
+    web = source / "ui/web"
+    target = release / "ui/web"
+    target.mkdir(parents=True)
+    for name in (".next", "public"):
+        path = web / name
+        if path.is_dir():
+            _ = shutil.copytree(path, target / name, symlinks=True)
+    for name in ("package.json", "next.config.ts", ".meiva-web-build"):
+        _ = shutil.copy2(web / name, target / name)
+    _rewrite_server_paths(target / ".next", target)
+    (target / "node_modules").symlink_to((web / "node_modules").resolve(strict=True))
+
+
 def prune_shared_pools(host_home: Path, protected_releases: Sequence[Path]) -> tuple[str, ...]:
     """Delete pool entries no protected release uses; returns the removed `kind/name` entries."""
     used: dict[str, set[str]] = {kind: set() for kind in _POOLS}
     for release in protected_releases:
-        for kind, link in (
-            ("venvs", release / ".venv"),
-            ("node_modules", release / "ui/web/node_modules"),
-        ):
-            if link.is_symlink():
-                target = link.resolve()
-                used[kind].add(target.parent.name if target.name == "node_modules" else target.name)
+        link = release / "ui/web/node_modules"
+        if link.is_symlink():
+            used["node_modules"].add(link.resolve().parent.name)
         marker = release / "ui" / "web" / _WEB_MARKER
         if marker.is_file():
             used["web-builds"].add(marker.read_text(encoding="utf-8").strip())

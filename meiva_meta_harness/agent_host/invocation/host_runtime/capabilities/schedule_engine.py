@@ -52,9 +52,6 @@ _MANIFEST: Final = Path("schedules") / "manifest.json"
 _STOP_POLL_S = 1.0
 
 
-# meiva:note
-# Host launch inputs for the schedule recipe. A release venv is built without the project
-# installed, so the engine puts the loaded source root on the child's `PYTHONPATH`.
 @dataclass(frozen=True, slots=True)
 class ScheduleLaunch:
     interpreter: Path
@@ -73,7 +70,6 @@ def script_launch(
     scripts = launch.source_root / _MANIFEST.parent
     return ScriptLaunch(
         interpreter=launch.interpreter,
-        source_root=launch.source_root,
         environ=launch.environ,
         homes=launch.homes,
         node=launch.node,

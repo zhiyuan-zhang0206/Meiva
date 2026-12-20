@@ -6,7 +6,7 @@ import sys
 
 read_fd, write_fd = os.pipe()
 child = subprocess.Popen(  # noqa: S603 - fixed interpreter and harness module
-    [sys.executable, "-I", "-m", "meiva_harness.cli", "--spec", sys.argv[1]],
+    [sys.executable, "-I", "-m", "meiva_harness.cli", "session", "--spec", sys.argv[1]],
     stdin=read_fd,
 )
 os.close(read_fd)

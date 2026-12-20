@@ -30,10 +30,7 @@ def resolve_web_target(
     if not (1 <= port <= 65535):
         raise ValueError(f"Invalid web port: {port}")
     resolved_home = home.resolve()
-    unified = resolved_home / "current" / "ui" / "web"
-    current_dir = (
-        unified if (unified / ".next" / "BUILD_ID").is_file() else resolved_home / "web" / "current"
-    )
+    current_dir = resolved_home / "current" / "ui" / "web"
     if not current_dir.exists():
         raise FileNotFoundError(f"Current web release link does not exist: {current_dir}")
     web_root = current_dir.resolve()
@@ -115,7 +112,7 @@ class _WebEntryArgs(argparse.Namespace):
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Dynamic launchd entrypoint resolving <home>/web/current symlink."
+        description="Dynamic launchd entrypoint resolving <home>/current symlink."
     )
     _ = parser.add_argument("--home", type=Path, required=True)
     _ = parser.add_argument("--port", type=int, default=8290)
@@ -141,8 +138,7 @@ def main(argv: Sequence[str]) -> None:
     # optional MEIVA_WEB_RELEASE launch fact the proxy reports.
     env = dict(os.environ)
     marker = web_root.parent.parent / ".meiva-release.json"
-    if marker.is_file():
-        env["MEIVA_WEB_RELEASE"] = f"rel-{release_commit(marker)}"
+    env["MEIVA_WEB_RELEASE"] = f"rel-{release_commit(marker)}"
     os.chdir(web_root)
     os.execve(str(node_executable), cmd, env)  # noqa: S606 - explicit validated node runtime
 

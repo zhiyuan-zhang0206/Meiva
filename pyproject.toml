@@ -1,110 +1,22 @@
 [project]
 name = "meiva"
 version = "1.0.0"
-description = "minimal code-as-action agent"
-readme = "docs/introduction.md"
-license = "Apache-2.0"
-license-files = ["LICENSE"]
-authors = [{ name = "Meiva contributors" }]
-keywords = ["agent", "llm", "code-as-action", "langgraph", "anthropic"]
-classifiers = [
-    "Development Status :: 5 - Production/Stable",
-    "Intended Audience :: Developers",
-    "Programming Language :: Python :: 3.12",
-    "Topic :: Software Development :: Libraries :: Application Frameworks",
-]
 requires-python = ">=3.12"
-dependencies = [
-    "psutil>=7.1.0",
-    "langchain-anthropic>=0.3",
-    "langgraph>=0.3",
-    "python-dotenv>=1.2.2",
-    "pydantic-settings>=2.13.1",
-    # Imported directly: base/agents/history reads `writes_sort_key` (added in 4.3.0)
-    # from `langgraph.checkpoint.base`.
-    "langgraph-checkpoint>=4.3",
-    "fastapi>=0.120",
-    "uvicorn[standard]>=0.40",
-    "loguru>=0.7.3",
-    "mcp>=2.0.0,<3",
-    "langchain-google-genai>=4.4.2",
-    "langchain-openai>=0.3",
-    "langchain-moonshot>=0.1.0",
-    "croniter>=6.2.2",
-    "google-genai>=2.0",
-    "numpy>=2.4.4",
-    "pyte>=0.8.0",  # terminal emulation screen model for PTY sessions (S6 step 2)
-    "pyyaml>=6.0.3",
-    "httpx[socks]>=0.28",
-    # Imported directly by meiva/mcps/oauth.py (OAuth token exchange and
-    # discovery); Starlette 1.2+ TestClient also prefers httpx2 over httpx.
-    "httpx2>=2.3.0",
-    # Claude Code harness adapter (meiva_meta_harness/harness/claude). The minor bound is
-    # deliberate: the adapter dispatches on the SDK's message class names, so a
-    # 0.x minor bump is a mapping change to review, not something to pick up
-    # silently.
-    "claude-agent-sdk>=0.2.168,<0.3",
-    # Imported directly by meiva_meta_harness/harness/session/transcript/record_file.py: a Codex rollout the CLI has
-    # compressed (`.jsonl.zst`) is read as a stream of decompressed bytes, never by the external `zstd` command.
-    "zstandard>=0.25.0",
-    # --- Common runtime libraries ---
-    # Imported directly by first-party code (Pillow, requests, mdit,
-    # cryptography, websockets).
-    # Heavy ML/numerical libraries are excluded outright: torch / tensorflow / jax /
-    # transformers / opencv / numba / dask.
-    "Pillow>=10.4.0",  # image processing (PIL)
-    "requests>=2.32.0",  # sync HTTP client
-    "mdit-py-plugins>=0.6",  # GFM footnote references in shared documents
-    "markdown-it-py>=4.0",  # Markdown document reference parsing
-    "cryptography>=42.0.0",  # crypto primitives
-    "websockets>=15.0.1",
-]
-
-[project.scripts]
-# `uv sync` installs `.venv/bin/meiva` — cluster ops CLI (start/stop/status/update/...).
-# Implementation in `meiva_meta_harness/cli/main.py` (argparse entry), settings-free domain builders
-# and adapters, and `meiva_meta_harness/cli/commands/` (cmd_* implementations). Decoupled from the `meiva/`
-# SDK — the agent is unaware of docker / cron.
-meiva = "meiva_meta_harness.cli.main:entry"
-meiva-harness = "meiva_harness.cli:main"
-
-[project.urls]
-Homepage = "https://github.com/zhiyuan-zhang0206/Meiva"
-Repository = "https://github.com/zhiyuan-zhang0206/Meiva"
-Issues = "https://github.com/zhiyuan-zhang0206/Meiva/issues"
-
-[build-system]
-# hatchling is the default minimal builder for the uv / PEP 621 stack. `[tool.uv] package
-# = true` makes `[project.scripts]` take effect and install the `meiva` CLI entry point.
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
-[tool.hatch.build.targets.wheel]
-# Include the application kernel, not only its SDK and CLI. A non-editable
-# installation must resolve exec children and service modules without a checkout.
-# This packaging step does not activate wheel-based production deployments.
-packages = [
-    # meizel:roles BEGIN names application
-    "meiva_meta_harness",
-    "meiva_harness",
-    "meiva",
-    "meiva_builtins",
-    "base",
-    # meizel:roles END
-]
-# Tests live beside the code they prove (`<pkg>/**/tests/`); a runtime image ships none of them.
-exclude = ["**/tests/**"]
-
-[tool.hatch.build.targets.wheel.force-include]
-# Existing consumers resolve these siblings of base/. Keep their relative
-# layout in the installed application; no Git checkout is needed to read them.
-"schedules" = "schedules"
+dependencies = ["meiva-meta-harness", "meiva-harness"]
 
 [tool.uv]
-package = true
+package = false
+
+[tool.uv.workspace]
+members = ["packaging/*"]
+
+[tool.uv.sources]
+meiva-meta-harness = { workspace = true }
+meiva-harness = { workspace = true }
 
 [dependency-groups]
 dev = [
+    "hatchling>=1.27",  # build hook development and type checking
     "radon==6.0.1",
     "pre-commit>=4.5.1",
     "basedpyright>=1.40.2",
@@ -368,6 +280,7 @@ testpaths = [
     "meiva_builtins/**/tests",
     "base/**/tests",
     "scripts/**/tests",
+    "packaging/**/tests",
     "schedules/**/tests",
     # meizel:roles END
 ]
@@ -519,6 +432,7 @@ include = [
     "meiva_builtins",
     "base",
     "scripts",
+    "packaging",
     "tests",
     # meizel:roles END
 ]

@@ -204,7 +204,6 @@ def _meiva_harness_configs(
     return meiva_harness_configs(
         config,
         homes=homes,
-        executable=sys.executable,
         environment=environment,
         credentials_uid=os.geteuid(),
         darwin=sys.platform == "darwin",
@@ -223,7 +222,6 @@ def _build_meiva_fallback(
     return meiva_harness_configs(
         config.model_copy(update={"agents": [entry]}),
         homes=homes,
-        executable=sys.executable,
         environment=environment,
         credentials_uid=os.geteuid(),
         darwin=sys.platform == "darwin",
@@ -273,7 +271,7 @@ def build_arg_parser(*, exit_on_error: bool = True) -> argparse.ArgumentParser:
 def _start(home: Path) -> LoadedCommit:
     rotated = rotate_stderr_file(STDERR_ROTATE_BYTES)
     image = LoadedCommit.capture()
-    boot = HostBoot(uuid4().hex, release_of(image.source_root, image.sha))
+    boot = HostBoot(uuid4().hex, release_of(Path(sys.prefix).parent, image.sha))
     prepare_process_logging()
     _ = add_flat_json_sink(
         logs_dir(home=home) / HOST_LOG_NAME,

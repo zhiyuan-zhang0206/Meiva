@@ -1,4 +1,4 @@
-"""Source entry point for the Meiva Harness session and JSONL one-shot commands."""
+"""Installed entry point for the Meiva Harness session and JSONL one-shot commands."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from base.db.sqlite.schema import SchemaVersionError
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Meiva Harness")
     command = parser.add_mutually_exclusive_group(required=True)
-    _ = command.add_argument("--spec", type=Path, help="Run a session from an absolute launch spec")
+    parser.epilog = "Subcommands: session --spec ABS, memory-indexer [options]"
     _ = command.add_argument(
         "--records", action="store_true", help="Read committed record evidence"
     )
@@ -28,7 +28,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     _ = command.add_argument("--models", action="store_true", help="Describe model capabilities")
     _ = command.add_argument("--sdk-model", action="store_true", help="Run one SDK model operation")
-    _ = command.add_argument("--version", action="version", version="Meiva Harness ARP 2")
+    from base.native_process.loaded_commit import LoadedCommit
+
+    image = LoadedCommit.capture()
+    _ = command.add_argument(
+        "--version", action="version", version=f"Meiva Harness ARP 2 ({image.sha or 'unknown'})"
+    )
     return parser
 
 
@@ -90,8 +95,18 @@ def _one_shot(command: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    arguments = sys.argv[1:] if argv is None else argv
+    if arguments[:1] == ["memory-indexer"]:
+        from meiva_harness.derived.memory_indexer.daemon import main as indexer_main
+
+        indexer_main(arguments[1:])
+        return 0
     parser = _parser()
-    args = parser.parse_args(argv)
+    if arguments[:1] == ["session"]:
+        session = argparse.ArgumentParser(prog="meiva-harness session")
+        _ = session.add_argument("--spec", type=Path, required=True)
+        return _run_session(session, session.parse_args(arguments[1:]).spec)
+    args = parser.parse_args(arguments)
     commands = (
         ("records", args.records),
         ("prompt", args.prompt),
@@ -101,7 +116,10 @@ def main(argv: list[str] | None = None) -> int:
     for command, selected in commands:
         if selected:
             return _one_shot(command)
-    spec = args.spec
+    raise AssertionError("argparse requires a command")
+
+
+def _run_session(parser: argparse.ArgumentParser, spec: Path) -> int:
     if not isinstance(spec, Path) or not spec.is_absolute():
         parser.error("Meiva Harness launch spec path must be absolute")
     from meiva_harness.process import serve_spec

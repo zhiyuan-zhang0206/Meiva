@@ -77,7 +77,7 @@ def test_record_reader_distinguishes_unsealed_consumption_from_absence(tmp_path:
             type="read_records",
             agent=AGENT,
             thread_id=THREAD,
-            host_home=home,
+            meiva_home=home,
             input_keys=("first", "missing"),
             turn_refs=(),
         )

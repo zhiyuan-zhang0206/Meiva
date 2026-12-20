@@ -15,7 +15,7 @@ from pydantic import TypeAdapter
 
 from meiva_meta_harness.deploy_tools.plist import run_host_preflight
 from meiva_meta_harness.host_deploy import LocalDeployConfig
-from meiva_meta_harness.host_deploy.plist import render_unit_content
+from meiva_meta_harness.host_deploy.plist import memory_indexer_command, render_unit_content
 
 _HOST = "io.meiva.host.mini"
 _OBJ = TypeAdapter(dict[str, object])
@@ -162,7 +162,7 @@ def test_host_preflight_requires_credentials_file_and_renders_conditional_switch
 
     _credentials(home, text="MEIVA_EMBEDDINGGEMMA_API_KEY=secret\n")
     report = run_host_preflight(home, out, user_home=user_home, uid=os.geteuid())
-    assert report["units"] == ["host", "embeddinggemma", "memory-indexer", "memory-search"]
+    assert report["units"] == ["host", "embeddinggemma", "memory-search"]
 
     _credentials(home, text="GEMINI_API_KEY=secret\n")
     _ = run_host_preflight(home, out, user_home=user_home, uid=os.geteuid())
@@ -283,7 +283,7 @@ def test_rendered_memory_units_share_search_and_embedding_coordinates(tmp_path: 
     gemma = _module_arguments_for_test(render_unit_content("embeddinggemma", context))
     parsed_gemma = parse_gemma_args(gemma)
     assert parsed_gemma.require_api_key is True
-    indexer = _module_arguments_for_test(render_unit_content("memory-indexer", context))
+    indexer = memory_indexer_command(context, tmp_path / "meiva-harness")[2:]
     parsed_indexer = parse_explicit_launch(
         indexer, default_home=context.meiva_home, uid=os.geteuid()
     )
@@ -305,9 +305,7 @@ def test_rendered_memory_units_share_search_and_embedding_coordinates(tmp_path: 
         _ = parse_explicit_config(["--port", "0"], default_home=context.meiva_home)
 
 
-@pytest.mark.parametrize(
-    "kind", ("host", "pty-sessions", "computer-mcp", "memory-search", "memory-indexer")
-)
+@pytest.mark.parametrize("kind", ("host", "pty-sessions", "computer-mcp", "memory-search"))
 def test_unit_environment_separates_the_three_homes(tmp_path: Path, kind: str) -> None:
     context = _render_context(tmp_path)
     doc = _OBJ.validate_python(plistlib.loads(render_unit_content(kind, context)))

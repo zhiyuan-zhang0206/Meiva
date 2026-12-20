@@ -241,7 +241,7 @@ repos:
           (?x)^(
             (tests|(
               # meizel:roles BEGIN regex-names application standalone tooling
-              meiva_meta_harness|meiva_harness|meiva|meiva_builtins|base|scripts
+              meiva_meta_harness|meiva_harness|meiva|meiva_builtins|base|scripts|packaging
               # meizel:roles END
             )(/.*)?/tests)/.*\.py
             |scripts/structure/(tests_location|tests_location_allowed|tests_location_suggest)\.py

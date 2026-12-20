@@ -9,6 +9,7 @@ from pathlib import Path
 from stat import S_IMODE
 from typing import Final, Literal, assert_never
 
+from meiva_meta_harness.entrypoints.node_entry import ISOLATED_MODULE_FLAGS
 from meiva_meta_harness.host.system.process_supervisor import (
     PhaseScope,
     ProcessStatus,
@@ -386,7 +387,10 @@ def bridge_release_pid(
     code, output = run_subprocess(["/bin/ps", "-ww", "-p", str(pid), "-o", "command="], None)
     # Compare the full argv prefix without resolving the interpreter symlink. The Python binary
     # itself can be shared by several releases, but node_entry passes the release path in argv.
-    command = f"{release.resolve() / '.venv/bin/python'} -m meiva_meta_harness.external_bridge "
+    flags = " ".join(ISOLATED_MODULE_FLAGS)
+    command = (
+        f"{release.resolve() / '.venv/bin/python'} {flags} meiva_meta_harness.external_bridge "
+    )
     if code == 0 and output.lstrip().startswith(command):
         return pid
     return None

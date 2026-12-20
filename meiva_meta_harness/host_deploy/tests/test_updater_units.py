@@ -5,6 +5,7 @@ import logging
 import plistlib
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from importlib.resources import files
 from pathlib import Path
 from typing import Literal
 
@@ -86,7 +87,7 @@ class _BridgeCommands:
             release = self.bridge_releases[int(args[3])]
             return (
                 0,
-                f"{release}/.venv/bin/python -m meiva_meta_harness.external_bridge --provider antigravity",
+                f"{release}/.venv/bin/python -I -B -X utf8 -m meiva_meta_harness.external_bridge --provider antigravity",
             )
         if args[-1] == "import meiva_meta_harness.external_bridge.__main__":
             return self.import_bridge(cwd)
@@ -267,7 +268,9 @@ def test_activation_installs_the_derived_host_plist_and_entrypoints_and_reloads_
     assert not [call for call in supervisor.calls if call.action == "restart"]
     rendered = _OBJ.validate_python(plistlib.loads(plist.read_bytes()))
     assert rendered["Label"] == _HOST
-    assert (layout.bin_dir / "node_entry.py").read_text(encoding="utf-8") == "# rel-new\n"
+    assert (layout.bin_dir / "node_entry.py").read_bytes() == files(
+        "meiva_meta_harness.entrypoints"
+    ).joinpath("node_entry.py").read_bytes()
     assert (layout.bin_dir / "web_entry.py").is_file()
 
 
@@ -280,7 +283,9 @@ def test_a_failed_host_health_check_stops_where_it_is(tmp_path: Path) -> None:
     assert layout.previous_link.resolve() == (layout.releases_dir / "rel-old").resolve()
     rendered = _OBJ.validate_python(plistlib.loads(plist.read_bytes()))
     assert rendered["Label"] == _HOST
-    assert (layout.bin_dir / "node_entry.py").read_text(encoding="utf-8") == "# rel-new\n"
+    assert (layout.bin_dir / "node_entry.py").read_bytes() == files(
+        "meiva_meta_harness.entrypoints"
+    ).joinpath("node_entry.py").read_bytes()
     assert len(_reloads(supervisor, _HOST)) == 1
     assert (layout.releases_dir / "rel-old").is_dir()
     doc = json.loads((layout.deploy_runs_dir / "rel-new.json").read_text(encoding="utf-8"))

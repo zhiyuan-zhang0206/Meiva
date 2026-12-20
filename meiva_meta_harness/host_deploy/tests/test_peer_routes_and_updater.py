@@ -570,7 +570,6 @@ def test_deploy_plist_preserves_venv_symlink(tmp_path: Path) -> None:
         host_home=host_home,
         user_home=tmp_path,
         python_bin=rel_dir / ".venv" / "bin" / "python",
-        source_root=src_dir,
         spec_path=spec_path,
         release_id="rel-1234",
         label=deploy_plist_label("main-mini", "rel-1234"),
@@ -578,6 +577,8 @@ def test_deploy_plist_preserves_venv_symlink(tmp_path: Path) -> None:
     parsed = _OBJ.validate_python(plistlib.loads(plist_bytes))
     assert parsed["ProgramArguments"] == [
         str(venv_py.parent.resolve() / "python"),
+        "-I",
+        "-B",
         "-m",
         "meiva_meta_harness.host_deploy.updater",
         "--spec",
@@ -774,9 +775,8 @@ async def test_deploy_peer_http_prepare_failure_keeps_release_id(
         with httpx.Client(trust_env=False) as client:
             _ = prepare_target_via_peer(
                 client=client,
-                controller=PeerControllerConfig("mini", Path()),
+                controller=PeerControllerConfig("mini", Path(), endpoints={"mini": base}),
                 target_node="mini",
-                target_peer_url=base,
                 announcement=ann,
             )
 
@@ -812,9 +812,8 @@ async def test_deploy_bundle_and_activate_preserve_remote_refusals(
         with httpx.Client(trust_env=False) as client:
             _ = activate_and_wait_via_peer(
                 client=client,
-                controller=PeerControllerConfig("mini", tmp_path),
+                controller=PeerControllerConfig("mini", tmp_path, endpoints={"air": base}),
                 target_node="air",
-                target_peer_url=base,
                 release_id="rel-missing",
                 drain_timeout_s=0,
                 health_timeout_s=10,

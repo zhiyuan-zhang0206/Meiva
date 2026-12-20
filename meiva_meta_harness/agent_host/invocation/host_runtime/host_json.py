@@ -21,6 +21,7 @@ _JSON_OBJECT = TypeAdapter(dict[str, object])
 HOST_BOOTSTRAP_FIELDS: Final[tuple[str, ...]] = (
     "node",
     "cluster",
+    "meiva_harness_executable",
     "claude",
     "codex",
     "antigravity",

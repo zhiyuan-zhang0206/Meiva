@@ -15,10 +15,10 @@ import httpx
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.process_lifecycle import DeployOperation, ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
-from meiva.support.credentials import NO_CREDENTIALS, relative_credentials_path
-from meiva_meta_harness.entrypoints.node_entry import HOST_RUNTIME_PATH
+from base.native_process.loaded_commit import read_release_record
+from meiva.support.credentials import relative_credentials_path
 from meiva_meta_harness.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
 from meiva_meta_harness.host.net.peer_exchange import (
     HOST_QUIESCE_PATH,
@@ -56,13 +56,17 @@ from .fs_ops import (
     write_bytes_atomic,
     write_deploy_status,
 )
-from .plist import make_unit_context, render_unit_content
+from .meiva_entry import write_release_entry
+from .plist import web_plist_label
+from .shared_pools import install_unit_venv, install_web_output
 
 _log = logging.getLogger(__name__)
 DEFAULT_HOST_LABEL: Final[str] = "com.meiva.agent-host"
 PREFLIGHT_SCRIPT: Final[str] = (
     "import pathlib, sys; "
     "from meiva_meta_harness.agent_host.invocation.host_runtime.config import read_bootstrap_config; "
+    "import meiva_meta_harness.agent_host.invocation.host_runtime.__main__; "
+    "import meiva_meta_harness.external_mcp.router; "
     "read_bootstrap_config(pathlib.Path(sys.argv[2]), home=pathlib.Path(sys.argv[1]))"
 )
 
@@ -110,7 +114,7 @@ def _text_column(row: object) -> str:
 def run_backend_preflight(
     *,
     venv_python: Path,
-    source_root: Path,
+    release_dir: Path,
     home: Path,
     config_path: Path,
     user_home: Path,
@@ -119,23 +123,27 @@ def run_backend_preflight(
     run_subprocess: SubprocessRunner,
     network: Mapping[str, str] | None = None,
 ) -> None:
-    resolved_source = source_root.resolve()
+    resolved_release = release_dir.resolve()
     env = process_environment(
         ProcessKind.DEPLOY_CHILD,
         environ={**os.environ, **(network or {}), "PATH": path_env},
         homes=ProcessHomes(user_home.resolve(), home.resolve(), meiva_home.resolve()),
-        launch_facts={"PYTHONPATH": str(resolved_source)},
     )
     code, output = run_subprocess(
         [
             str(venv_python),
+            "-I",
+            "-B",
+            "-X",
+            "utf8",
             "-c",
             PREFLIGHT_SCRIPT,
             str(home.resolve()),
             str(config_path.resolve()),
         ],
         env,
-        cwd=resolved_source,
+        cwd=resolved_release,
+        operation=DeployOperation.PREFLIGHT,
     )
     if code != 0:
         raise RuntimeError(f"Release preflight failed (exit={code}): {output.strip()}")
@@ -160,16 +168,19 @@ def run_host_preflight(
 ) -> None:
     """Derive the host plist into `out` using the staged release's own `host preflight`."""
     out.unlink(missing_ok=True)
-    resolved_source = release_dir.resolve()
+    resolved_release = release_dir.resolve()
     env = process_environment(
         ProcessKind.DEPLOY_CHILD,
         environ={**os.environ, **(network or {}), "PATH": path_env},
         homes=ProcessHomes(user_home.resolve(), home.resolve(), meiva_home.resolve()),
-        launch_facts={"PYTHONPATH": str(resolved_source)},
     )
     code, output = run_subprocess(
         [
             str(venv_python),
+            "-I",
+            "-B",
+            "-X",
+            "utf8",
             "-m",
             "meiva_meta_harness.deploy_tools",
             "host",
@@ -180,7 +191,8 @@ def run_host_preflight(
             str(out),
         ],
         env,
-        cwd=resolved_source,
+        cwd=resolved_release,
+        operation=DeployOperation.PREFLIGHT,
     )
     if code != 0:
         lines = [line for line in output.strip().splitlines() if line.strip()]
@@ -237,61 +249,59 @@ class CoreHostDeployer:
         *,
         release_id: str | None = None,
         sha: str | None = None,
-        venv_path: Path | None = None,
-        copy_source: bool = False,
     ) -> DeployResult:
-        src = source.resolve()
-        if not (src / HOST_RUNTIME_PATH).is_dir():
-            raise FileNotFoundError(f"Invalid Meiva source root: {src}")
-        resolved_venv = (src / ".venv") if venv_path is None else venv_path.resolve()
-        venv_python = resolved_venv / "bin" / "python"
-        if not venv_python.exists():
-            raise FileNotFoundError(f"Release virtualenv python not found: {venv_python}")
-
+        src = source.resolve(strict=True)
         chosen_id = format_release_id("rel-", release_id=release_id, sha=sha, now=self.clock())
         release_dir = self.releases_dir / chosen_id
-        if release_dir.exists():
-            raise FileExistsError(f"Release already exists: {release_dir}")
-        release_dir.mkdir(parents=True, exist_ok=True)
-        staged_source = release_dir / "source"
-        staged_venv = release_dir / ".venv"
+        layout = HostLayout(self.home)
+        inputs = read_deploy_host_inputs(self.config_path, home=self.home)
+        config = inputs.deploy
+        meiva_home = config.meiva_home_for(user_home=self.user_home)
+        release_dir.mkdir(parents=True, mode=0o700)
         try:
-            if copy_source:
-                ignore = shutil.ignore_patterns(
-                    ".git", ".venv", ".worktrees", "node_modules", "__pycache__"
+            _ = install_unit_venv(
+                source=src,
+                release_dir=release_dir,
+                unit="meiva-meta-harness",
+                config=config,
+                homes=ProcessHomes(self.user_home, self.home, meiva_home),
+                run=self.run_subprocess,
+                expected_sha=sha,
+            )
+            _ = write_release_entry(release_dir)
+            agents = self.user_home / "Library/LaunchAgents"
+            web_enabled = (
+                config.web_label is not None
+                or (agents / f"{web_plist_label(inputs.node)}.plist").is_file()
+            )
+            if web_enabled:
+                install_web_output(src, release_dir)
+            preflight_home = release_dir / ".preflight-meiva-home"
+            try:
+                run_backend_preflight(
+                    venv_python=release_dir / ".venv/bin/python",
+                    release_dir=release_dir,
+                    home=self.home,
+                    config_path=self.config_path,
+                    user_home=self.user_home,
+                    meiva_home=preflight_home,
+                    path_env=self.path_env,
+                    run_subprocess=self.run_subprocess,
+                    network=config.env,
                 )
-                _ = shutil.copytree(src, staged_source, ignore=ignore, symlinks=True)
-            else:
-                staged_source.symlink_to(src)
-            staged_venv.symlink_to(resolved_venv)
-            inputs = read_deploy_host_inputs(self.config_path, home=self.home)
-            run_backend_preflight(
-                venv_python=venv_python,
-                source_root=staged_source,
-                home=self.home,
-                config_path=self.config_path,
-                user_home=self.user_home,
-                meiva_home=release_dir / ".preflight-meiva-home",
-                path_env=self.path_env,
-                run_subprocess=self.run_subprocess,
-                network=inputs.deploy.env,
-            )
-            context = make_unit_context(
-                host_home=self.home,
-                user_home=self.user_home,
-                config_path=self.config_path,
-                node=inputs.node,
-                deploy=inputs.deploy,
-                agents_dir=self.user_home.resolve() / "Library" / "LaunchAgents",
-                credentials_file=inputs.credentials_file,
-                credentials=NO_CREDENTIALS,
-                memory_search_uri=inputs.memory_search_uri,
-            )
-            write_bytes_atomic(
-                host_plist_path(HostLayout(self.home), chosen_id),
-                render_unit_content("host", context),
-                mode=0o600,
-            )
+                run_host_preflight(
+                    venv_python=release_dir / ".venv/bin/python",
+                    release_dir=release_dir,
+                    home=self.home,
+                    user_home=self.user_home,
+                    meiva_home=preflight_home,
+                    out=host_plist_path(layout, chosen_id),
+                    path_env=self.path_env,
+                    run_subprocess=self.run_subprocess,
+                    network=config.env,
+                )
+            finally:
+                shutil.rmtree(preflight_home, ignore_errors=True)
         except Exception:
             shutil.rmtree(release_dir, ignore_errors=True)
             raise
@@ -395,12 +405,12 @@ class CoreHostDeployer:
     def _spawn_detached_activate(
         self, release_id: str, *, drain_timeout_s: float, health_timeout_s: float, force: bool
     ) -> DeployResult:
-        if self.python_executable is None:
-            raise ValueError("python_executable is required for detached activation")
         cmd = [
-            str(self.python_executable),
+            str(self.releases_dir / release_id / ".venv/bin/python"),
+            "-I",
+            "-B",
             "-m",
-            "meiva_meta_harness.deploy_tools.cli",
+            "meiva_meta_harness.deploy_tools",
             "host",
             "activate",
             "--home",
@@ -450,8 +460,11 @@ class CoreHostDeployer:
         write_status: bool = True,
     ) -> DeployResult:
         release_dir = (self.releases_dir / release_id).resolve()
-        if (self.home / "deploy.git" / "HEAD").is_file() or not (release_dir / "source").exists():
-            raise FileNotFoundError(f"Standalone staged release not found: {release_dir}")
+        record = read_release_record(release_dir)
+        if record is None or not (release_dir / ".venv/bin/python").is_file():
+            raise FileNotFoundError(f"Staged release not found: {release_dir}")
+        if expected_sha is None:
+            expected_sha = record.commit
 
         if detached:
             return self._spawn_detached_activate(

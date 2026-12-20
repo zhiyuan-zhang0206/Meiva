@@ -7,6 +7,7 @@ only after the ``active`` status is durable. A failure here never changes the ac
 from __future__ import annotations
 
 import logging
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 
@@ -30,6 +31,7 @@ def prune_superseded(keep_releases: int, layout: HostLayout) -> dict[str, list[s
     )
     for removed in plan.removed:
         remove_release_worktree(layout.host_home, removed, default_run_subprocess)
+        shutil.rmtree(layout.releases_dir / removed)
     survivors = (
         [p for p in sorted(layout.releases_dir.iterdir()) if p.is_dir()]
         if layout.releases_dir.is_dir()

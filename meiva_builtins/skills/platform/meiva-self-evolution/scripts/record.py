@@ -1,5 +1,5 @@
 # meiva:note
-# `record.py` shapes one self-evolution dataset record from telemetry events, log events, inbound messages, and checkpoint transcripts while staying separate from `collect.py`'s database and HTTP transport. `count_tool_calls` parses executed code with `SyntaxWarning` suppressed so agent regex escapes do not leak into schedule stderr. `_is_exec_fail` matches only terminal failure event names (`exec_envelope` is a wrapper, not a failure). `_msg_text` extracts human-visible text from checkpoint message blocks and skips `thinking` and `tool_use` blocks so silent tool turns do not serialize as `"thinking tool_use"`. Broadcast inbound instructions are excluded from per-agent `corrections` and `followup_prompts`.
+# `record.py` shapes one self-evolution dataset record from telemetry events, log events, inbound messages, and checkpoint transcripts while staying separate from `collect.py`'s database and HTTP transport. `count_tool_calls` parses executed code with `SyntaxWarning` suppressed so agent regex escapes do not leak into schedule stderr. `_is_exec_fail` matches only terminal failure event names (`exec_envelope` is a wrapper, not a failure). Broadcast inbound instructions are excluded from per-agent `corrections` and `followup_prompts`.
 # meiva:link meiva_builtins/skills/platform/meiva-self-evolution/docs/meiva-self-evolution.md
 # meiva:note
 # `record._evidence_block` reports what a record is based on; `record._grade` grades that block in priority order — no telemetry events, or no tokens: `none` / `no_telemetry`; no task prompt: `partial` / `no_task`; no episode boundary: `partial` / `no_terminal`; all three present: `complete` with no reason. `prompt_source` names the `_task_prompt` branch that supplied the prompt. The inbounds `collect` already fetches carry `claimed`, so the block adds no per-agent query.
@@ -15,8 +15,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import NamedTuple, TypedDict
 
-from langchain_core.messages import BaseMessage
-
 sys.path.insert(0, str(Path(__file__).parent))
 
 from audit import LeakPaths, invalidated, scan
@@ -26,7 +24,6 @@ from record_inputs import (
     EventFact,
     InboundFact,
     RunInputs,
-    TranscriptLine,
     TranscriptRow,
 )
 from record_inputs import event_facts as event_facts
@@ -34,7 +31,6 @@ from record_inputs import inbound_facts as inbound_facts
 from record_inputs import transcript_facts as transcript_facts
 from record_shape import Evidence, LeakAuditEntry, PeerFeedback, Record, RecordBody
 
-from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.system_note import SYSTEM_NOTE_OPEN
 
 CN_CORRECTION_KEYWORDS = (
@@ -166,29 +162,6 @@ _EXEC_FAIL_EVENTS = frozenset(
 
 def _is_exec_fail(event: str) -> bool:
     return event in _EXEC_FAIL_EVENTS
-
-
-def _msg_text(content: object) -> str:
-    if isinstance(content, str):
-        return content
-    if is_object_list(content):
-        parts: list[str] = []
-        for block in content:
-            if is_object_dict(block):
-                if block.get("type") in {"thinking", "tool_use"}:
-                    continue
-                parts.append(str(block.get("text") or block.get("type") or ""))
-            else:
-                parts.append(str(block))
-        return " ".join(part for part in parts if part)
-    return str(content)
-
-
-# meiva:note
-# The transcript rows of a checkpoint's messages, in conversation order: the message type and its human-visible text.
-# A collection shell reads the checkpoint and passes these rows in, so the record is built from values alone.
-def transcript_rows(messages: Sequence[BaseMessage]) -> list[TranscriptLine]:
-    return [{"type": message.type, "content": _msg_text(message.content)} for message in messages]
 
 
 def _plugins_activated(events: Sequence[EventFact]) -> tuple[dict[str, int], int]:

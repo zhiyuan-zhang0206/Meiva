@@ -130,6 +130,7 @@ def _node_config(home: Path) -> HostConfig:
     workspace = home / "workspace"
     workspace.mkdir(exist_ok=True)
     return HostConfig(
+        meiva_harness_executable=Path(sys.executable).with_name("meiva-harness"),
         node="mini",
         cluster=CLUSTER,
         agents=[
@@ -179,7 +180,6 @@ def _config(
     built = meiva_harness_configs(
         _node_config(home),
         homes=homes,
-        executable=sys.executable,
         environment=environment,
         credentials_uid=os.geteuid(),
         darwin=False,
@@ -342,16 +342,21 @@ def test_scan_record_rejects_wrong_harness_schema_version(tmp_path: Path) -> Non
     writes = _host(home)
     config = _config(home)
     factory = MeivaHarnessSessions(lambda _agent: config, writes, clock=_clock())
-    replace(MEIVA_HARNESS_DB, version=2).ensure(
-        database_path(config.host_home, config.agent), darwin=False, timeout_s=1
-    )
-    before = database_path(config.host_home, config.agent).read_bytes()
+    database = tmp_path / "harness/state/agents" / str(AGENT) / "meiva_harness.db"
+    database.parent.mkdir(parents=True)
+    replace(MEIVA_HARNESS_DB, version=2).ensure(database, darwin=False, timeout_s=1)
+    before = database.stat()
 
     scan = factory.scan_record(AGENT, ("a" * 64,))
     assert not scan.turns
     assert len(scan.gaps) == 1 and "SchemaVersionError" in scan.gaps[0].detail
 
-    assert database_path(config.host_home, config.agent).read_bytes() == before
+    after = database.stat()
+    assert (after.st_ino, after.st_size, after.st_mtime_ns) == (
+        before.st_ino,
+        before.st_size,
+        before.st_mtime_ns,
+    )
 
 
 async def test_compact_can_open_a_session_before_any_chat(tmp_path: Path) -> None:
@@ -387,7 +392,7 @@ async def test_missing_model_key_reports_session_failure_before_acceptance(tmp_p
             await _deliver(factory, session, batch)
             error = await _wait_for(events, SessionFailed)
             assert error.error == f"missing model credential ANTHROPIC_API_KEY for {_MODEL}"
-        assert not database_path(config.host_home, config.agent).exists()
+        assert not database_path(config.meiva_home, config.agent).exists()
         assert factory.scan_record(AGENT, (batch.key,)).turns == ()
     finally:
         await session.close()

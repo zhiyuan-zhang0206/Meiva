@@ -25,6 +25,7 @@ from meiva_meta_harness.host_deploy.plist import (
     discover_bridge_labels,
     discover_installed_services,
     make_unit_context,
+    memory_indexer_command,
     render_deploy_plist,
     render_unit_content,
     render_unit_spec,
@@ -356,7 +357,7 @@ def test_machine_sidecar_specs_always_carry_machine_name(tmp_path: Path, kind: s
         _ = render_unit_content(kind, _unit_context(tmp_path, node="  "))
 
 
-@pytest.mark.parametrize("kind", ["embeddinggemma", "memory-indexer"])
+@pytest.mark.parametrize("kind", ["embeddinggemma"])
 def test_credential_sidecar_specs_require_credentials_file_and_render_key_switch_from_file(
     tmp_path: Path, kind: str
 ) -> None:
@@ -398,7 +399,7 @@ def test_memory_indexer_gemini_backend_does_not_require_embeddinggemma_key(tmp_p
         credentials=base.credentials,
         memory_search_uri=base.memory_search_uri,
     )
-    assert "--require-api-key" in _module_args(render_unit_content("memory-indexer", context))
+    assert "--require-api-key" in memory_indexer_command(context, tmp_path / "meiva-harness")
 
 
 def test_the_unit_spec_table_covers_every_sidecar_and_installs_a_spec(tmp_path: Path) -> None:
@@ -525,7 +526,6 @@ def test_every_unit_renderer_applies_deploy_proxy_keys(tmp_path: Path) -> None:
         "browser",
         "computer-mcp",
         "embeddinggemma",
-        "memory-indexer",
         "memory-search",
     ):
         rendered_env = _plist_env(
@@ -539,7 +539,6 @@ def test_deploy_plist_uses_process_environment_and_proxy(tmp_path: Path) -> None
         host_home=tmp_path / "host",
         user_home=tmp_path / "user",
         python_bin=Path("/opt/toolchain/bin/python"),
-        source_root=tmp_path / "release",
         spec_path=tmp_path / "spec.json",
         release_id="rel-1",
         label=deploy_plist_label("n1", "rel-1"),
@@ -550,7 +549,7 @@ def test_deploy_plist_uses_process_environment_and_proxy(tmp_path: Path) -> None
     assert all(deploy_env[key] == value for key, value in _proxy_environment().items())
     assert deploy_env["MEIVA_NODE_HOME"] == str((tmp_path / "host").resolve())
     assert deploy_env["MEIVA_HOME"] == str((tmp_path / "meiva-home").resolve())
-    assert deploy_env["PYTHONPATH"] == str((tmp_path / "release").resolve())
+    assert "PYTHONPATH" not in deploy_env
 
 
 def test_node_modules_pool_installs_with_workspace_settings_and_patches(tmp_path: Path) -> None:

@@ -52,17 +52,27 @@ class Recorder:
         self.install = 0
         self.build = 0
         self.host_preflights: list[Sequence[str]] = []
-        self.compiles = 0
+        self.records: dict[Path, str] = {}
 
     def _release_tool(self, args: Sequence[str]) -> bool:
-        """The staged release's `host preflight` and bytecode compile, recorded, not run."""
+        """The staged release's `host preflight`, recorded, not run."""
         if "preflight" in args:
             self.host_preflights.append(args)
-        elif "compileall" in args:
-            self.compiles += 1
         else:
             return False
         return True
+
+    def _pnpm(self, args: Sequence[str], env: dict[str, str] | None, cwd: Path | None) -> None:
+        assert env is not None and env["NODE_ENV"] == "production"
+        assert env["MEIVA_NODE_GATEWAY_URL"] == "http://127.0.0.1:8280"
+        assert "/fake/node" in env["PATH"] and cwd is not None
+        if "install" in args:
+            self.install += 1
+            (cwd / "node_modules").mkdir()
+        else:
+            self.build += 1
+            (cwd / ".next").mkdir()
+            _ = (cwd / ".next" / "BUILD_ID").write_text("b", encoding="utf-8")
 
     def __call__(
         self,
@@ -79,22 +89,15 @@ class Recorder:
             py = Path(env["UV_PROJECT_ENVIRONMENT"]) / "bin" / "python"
             py.parent.mkdir(parents=True)
             _ = py.write_text("#!/bin/sh\n", encoding="utf-8")
+            assert cwd is not None
+            self.records[py.parents[2]] = (cwd / ".meiva-release.json").read_text()
             return 0, ""
         if args[0].endswith("/pnpm"):
-            assert env is not None and env["NODE_ENV"] == "production"
-            assert env["MEIVA_NODE_GATEWAY_URL"] == "http://127.0.0.1:8280"
-            assert "/fake/node" in env["PATH"]
-            if "install" in args:
-                self.install += 1
-                assert cwd is not None
-                (cwd / "node_modules").mkdir()
-            else:
-                self.build += 1
-                assert cwd is not None
-                web = cwd
-                (web / ".next").mkdir()
-                _ = (web / ".next" / "BUILD_ID").write_text("b", encoding="utf-8")
+            self._pnpm(args, env, cwd)
             return 0, ""
+        if "LoadedCommit" in " ".join(args):
+            assert cwd is not None
+            return 0, self.records[cwd]
         if PREFLIGHT_SCRIPT in args or self._release_tool(args):
             return 0, ""
         if args[0] == "cp":
@@ -128,9 +131,17 @@ def _announce(sha: str, rel: str, bundles: StagedBundles, base: str | None) -> R
 def _assert_release_ran_its_host_preflight(rec: Recorder, layout: HostLayout) -> None:
     """The staged release's own `host preflight` derives the host plist activation installs."""
     preflight = list(rec.host_preflights[-1])
-    assert preflight[1:5] == ["-m", "meiva_meta_harness.deploy_tools", "host", "preflight"]
+    assert preflight[1:9] == [
+        "-I",
+        "-B",
+        "-X",
+        "utf8",
+        "-m",
+        "meiva_meta_harness.deploy_tools",
+        "host",
+        "preflight",
+    ]
     assert preflight[-1] == str(layout.deploy_runs_dir / "rel-v1.host.plist")
-    assert rec.compiles == 1
 
 
 async def test_prepare_full_then_delta_reuses_pools_and_reports_diff(tmp_path: Path) -> None:
@@ -144,6 +155,7 @@ async def test_prepare_full_then_delta_reuses_pools_and_reports_diff(tmp_path: P
             "uv.lock": "lock\n",
             "meiva_meta_harness/x.py": "a = 1\n",
             "ui/web/package.json": "{}\n",
+            "ui/web/next.config.ts": "export default {}\n",
             "ui/web/pnpm-lock.yaml": "lock\n",
             "ui/web/app.ts": "export {}\n",
         },
@@ -202,7 +214,7 @@ async def test_prepare_full_then_delta_reuses_pools_and_reports_diff(tmp_path: P
     b1 = stage(v1, "rel-v1", None)
     await prepare(_announce(v1, "rel-v1", b1, None))
     assert kinds == ["full"]
-    assert (layout.releases_dir / "rel-v1" / "meiva_meta_harness" / "x.py").is_file()
+    assert not (layout.releases_dir / "rel-v1" / "meiva_meta_harness").exists()
     assert (rec.uv, rec.install, rec.build) == (1, 1, 1)
     _assert_release_ran_its_host_preflight(rec, layout)
     doc1 = read_deploy_status(layout.deploy_runs_dir / "rel-v1.json")
@@ -214,11 +226,11 @@ async def test_prepare_full_then_delta_reuses_pools_and_reports_diff(tmp_path: P
     assert b2.delta is not None
     await prepare(_announce(v2, "rel-v2", b2, "rel-v1"))
     assert kinds == ["full", "delta"]
-    assert (rec.uv, rec.install, rec.build) == (1, 1, 1)
+    assert (rec.uv, rec.install, rec.build) == (2, 1, 1)
     doc2 = read_deploy_status(layout.deploy_runs_dir / "rel-v2.json")
     assert doc2 is not None
     assert doc2["bundle_kind"] == "delta"
-    assert doc2["cache_hits"] == ["venv", "node_modules", "web_build"]
+    assert doc2["cache_hits"] == ["node_modules", "web_build"]
     assert "changed_paths_count" not in doc2
     venv = (layout.releases_dir / "rel-v2" / ".venv").resolve()
-    assert venv == (layout.releases_dir / "rel-v1" / ".venv").resolve()
+    assert venv != (layout.releases_dir / "rel-v1" / ".venv").resolve()

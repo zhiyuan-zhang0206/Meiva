@@ -14,7 +14,7 @@ application = ["meiva_meta_harness", "meiva_harness", "meiva", "meiva_builtins",
 # Version-controlled runnable templates: Python that ships as files, not as packages.
 templates = ["schedules"]
 # The repository's own tooling.
-tooling = ["scripts"]
+tooling = ["scripts", "packaging"]
 tests = ["tests"]
 # The user interface; its Python is a build helper.
 frontend = ["ui"]

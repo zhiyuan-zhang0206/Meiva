@@ -8,11 +8,13 @@ from functools import partial
 from pathlib import Path
 
 from base.host.env.process_lifecycle import DeployOperation
+from base.host.env.processes import ProcessHomes
 from base.native_process.loaded_commit import read_release_record
 
 from .config import LocalDeployConfig
 from .contracts import HostLayout, SubprocessRunner
 from .deploy_timings import StageRecorder
+from .fs_ops import read_symlink_target
 from .git_store import (
     fetch_and_materialize_worktree,
     release_ref,
@@ -20,7 +22,12 @@ from .git_store import (
 )
 from .meiva_entry import write_release_entry
 from .node_deploy import host_plist_path, run_backend_preflight, run_host_preflight
-from .shared_pools import ensure_shared_node_modules, ensure_shared_venv, ensure_web_build
+from .shared_pools import (
+    ensure_shared_node_modules,
+    ensure_web_build,
+    install_unit_venv,
+    install_web_output,
+)
 from .wire import ReleaseAnnouncement
 
 OCI_RELEASE_NOT_IMPLEMENTED = "immutable Docker OCI image releases are not implemented yet"
@@ -76,8 +83,14 @@ def build_release(
 ) -> BuildOutcome:
     release_id = announcement.release_id
     release_dir = layout.releases_dir / release_id
+    if release_dir in {
+        read_symlink_target(layout.current_link),
+        read_symlink_target(layout.previous_link),
+    }:
+        raise ValueError(f"Cannot rebuild a selected release: {release_id}")
     if release_dir.exists():
-        remove_release_worktree(layout.host_home, release_id, run_subprocess)
+        shutil.rmtree(release_dir)
+    release_dir.mkdir(parents=True, mode=0o700)
     try:
         return _build(
             layout=layout,
@@ -91,6 +104,7 @@ def build_release(
             force_rebuild=force_rebuild,
         )
     except Exception:
+        shutil.rmtree(release_dir)
         remove_release_worktree(layout.host_home, release_id, run_subprocess)
         raise
 
@@ -108,14 +122,15 @@ def _build(
     force_rebuild: bool,
 ) -> BuildOutcome:
     release_id = announcement.release_id
+    release_dir = layout.releases_dir / release_id
     with recorder.stage("worktree_materialize"):
-        release_dir = fetch_and_materialize_worktree(
+        source = fetch_and_materialize_worktree(
             layout.host_home,
             bundle_path=bundle_path,
             release_id=release_id,
             run=run_subprocess,
         )
-        record = read_release_record(release_dir)
+        record = read_release_record(source)
         if record is None or record.commit != announcement.commit_sha:
             found = "missing" if record is None else record.commit
             raise ValueError(
@@ -124,20 +139,18 @@ def _build(
 
     build_runner = partial(run_subprocess, operation=DeployOperation.UV_PNPM)
     cache_hits: list[str] = []
-    with recorder.stage("uv_sync") as meta:
-        hit = ensure_shared_venv(
-            layout.host_home,
-            release_dir,
-            python_bin=deploy_cfg.python_bin,
-            run=build_runner,
-            uv_bin=deploy_cfg.uv_bin,
-            extra_path=deploy_cfg.extra_path,
-            uv_cache_dir=deploy_cfg.uv_cache_dir,
-            user_home=user_home,
+    meiva_home = deploy_cfg.meiva_home_for(user_home=user_home.resolve())
+    with recorder.stage("uv_sync"):
+        built = install_unit_venv(
+            source=source,
+            release_dir=release_dir,
+            unit="meiva-meta-harness",
+            config=deploy_cfg,
+            homes=ProcessHomes(user_home, layout.host_home, meiva_home),
+            run=run_subprocess,
         )
-        meta["cache_hit"] = hit
-    if hit:
-        cache_hits.append("venv")
+        if built != record:
+            raise ValueError("Installed MMH build record differs from the staged release")
 
     _ = write_release_entry(release_dir)
 
@@ -147,7 +160,7 @@ def _build(
         with recorder.stage("preflight"):
             run_backend_preflight(
                 venv_python=release_dir / ".venv" / "bin" / "python",
-                source_root=release_dir,
+                release_dir=release_dir,
                 home=layout.host_home,
                 config_path=config_path,
                 user_home=user_home,
@@ -171,39 +184,14 @@ def _build(
     finally:
         shutil.rmtree(tmp_meiva_home, ignore_errors=True)
 
-    with recorder.stage("bytecode"):
-        # A fresh tree has no bytecode; compiling while the old release serves keeps the new
-        # host's first start (and so its health wait) short.
-        rc, output = run_subprocess(
-            [
-                "nice",
-                "-n",
-                "10",
-                str(release_dir / ".venv" / "bin" / "python"),
-                "-m",
-                "compileall",
-                "-q",
-                "-j",
-                "2",
-                "-x",
-                r"/(\.venv|node_modules|tests?)/",
-                ".",
-            ],
-            {"PATH": deploy_cfg.extra_path},
-            cwd=release_dir,
-        )
-        if rc != 0:
-            raise RuntimeError(f"bytecode compile failed (rc={rc}): {output.strip()[-400:]}")
-
     if deploy_cfg.web_label is not None:
         if deploy_cfg.node_bin is None or deploy_cfg.pnpm_bin is None:
             raise ValueError("web deployment requires node_bin and pnpm_bin in deploy config")
         pnpm_bin, node_bin = deploy_cfg.pnpm_bin, deploy_cfg.node_bin
-        meiva_home = deploy_cfg.meiva_home_for(user_home=user_home.resolve())
         with recorder.stage("pnpm_install") as meta:
             hit = ensure_shared_node_modules(
                 layout.host_home,
-                release_dir,
+                source,
                 run=build_runner,
                 pnpm_bin=pnpm_bin,
                 node_bin=node_bin,
@@ -219,7 +207,7 @@ def _build(
         with recorder.stage("pnpm_build", force_rebuild=force_rebuild) as meta:
             hit = ensure_web_build(
                 layout.host_home,
-                release_dir,
+                source,
                 run=build_runner,
                 force_rebuild=force_rebuild,
                 pnpm_bin=pnpm_bin,
@@ -233,6 +221,8 @@ def _build(
             meta["cache_hit"] = hit
         if hit:
             cache_hits.append("web_build")
+        with recorder.stage("web_install"):
+            install_web_output(source, release_dir)
 
     return BuildOutcome(release_dir, tuple(cache_hits))
 

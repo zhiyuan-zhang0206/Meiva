@@ -40,6 +40,7 @@ from base.api_contracts.harness.values import OpenQuestion
 from base.clock import Clock
 from base.host.env.agent_slices import AgentSlices
 from base.log import logger
+from base.paths.private_dir import ensure_private_dir
 from meiva_harness.agent.runtime.stop import LocalStopAuthority
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.hosted_model import BoundModel, bind_harness_model
@@ -226,9 +227,10 @@ def _prepare(
     model = bind_model(spec, slices, catalog)
     if not spec.workspace.is_dir():
         raise ValueError(f"Meiva harness workspace is missing: {spec.workspace}")
-    MEIVA_HARNESS_DB.ensure(
-        database_path(spec.host_home, spec.agent), darwin=spec.darwin, timeout_s=_SQLITE_TIMEOUT_S
-    )
+    database = database_path(spec.meiva_home, spec.agent)
+    for directory in reversed(database.parents[:4]):
+        _ = ensure_private_dir(directory)
+    MEIVA_HARNESS_DB.ensure(database, darwin=spec.darwin, timeout_s=_SQLITE_TIMEOUT_S)
     return _Resources(spec, executable, clock, rng, model, slices, catalog)
 
 
@@ -321,7 +323,7 @@ async def run_harness(
         ReadyFrame(
             version=2,
             thread_id=spec.thread_id,
-            resumed=database_path(spec.host_home, spec.agent).is_file(),
+            resumed=database_path(spec.meiva_home, spec.agent).is_file(),
         )
     )
     connection = _Connection(spec, clock, frames)
@@ -391,7 +393,7 @@ def _send_outcome(
         )
         return
     with MEIVA_HARNESS_DB.read(
-        database_path(spec.host_home, spec.agent), timeout_s=_SQLITE_TIMEOUT_S
+        database_path(spec.meiva_home, spec.agent), timeout_s=_SQLITE_TIMEOUT_S
     ) as conn:
         committed = read_committed_turn(conn, str(spec.thread_id), outcome.checkpoint_id)
     if committed is None or committed.input_keys != outcome.input_keys:

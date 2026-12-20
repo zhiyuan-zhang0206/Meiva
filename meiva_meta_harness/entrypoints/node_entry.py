@@ -8,8 +8,8 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+ISOLATED_MODULE_FLAGS = ("-I", "-B", "-X", "utf8", "-m")
 HOST_RUNTIME_MODULE = "meiva_meta_harness.agent_host.invocation.host_runtime"
-HOST_RUNTIME_PATH = Path(*HOST_RUNTIME_MODULE.split("."))
 
 
 def resolve_entry_target(
@@ -24,24 +24,15 @@ def resolve_entry_target(
     if not current_dir.exists():
         raise FileNotFoundError(f"Current release link does not exist: {current_dir}")
     release_root = current_dir.resolve()
-    source_link = release_root / "source"
-    source_root = source_link.resolve() if source_link.exists() else release_root
-    if (
-        not (source_root / Path(*module.split("."))).with_suffix(".py").is_file()
-        and not (source_root / Path(*module.split("."))).is_dir()
-    ):
-        raise FileNotFoundError(f"Release source directory is invalid: {source_root}")
-    venv_python = release_root / ".venv" / "bin" / "python"
-    if not venv_python.exists():
-        venv_python = source_root / ".venv" / "bin" / "python"
-    if not venv_python.exists():
+    venv = release_root / ".venv"
+    venv_python = venv / "bin" / "python"
+    if venv.is_symlink() or not (venv / "pyvenv.cfg").is_file() or not venv_python.is_file():
         raise FileNotFoundError(f"Release virtualenv python not found under {release_root}")
+    isolated = [str(venv_python), *ISOLATED_MODULE_FLAGS, module]
     if module == HOST_RUNTIME_MODULE:
         config_path = (resolved_home / "host.json") if config is None else config.resolve()
         cmd = [
-            str(venv_python),
-            "-m",
-            module,
+            *isolated,
             "--home",
             str(resolved_home),
             "--config",
@@ -49,24 +40,13 @@ def resolve_entry_target(
             *extra_args,
         ]
     else:
-        cmd = [str(venv_python), "-m", module, *extra_args]
-    return venv_python, cmd, source_root
+        cmd = [*isolated, *extra_args]
+    return venv_python, cmd, release_root
 
 
-def build_entry_env(
-    base_env: Mapping[str, str], *, source_root: Path, home: Path
-) -> dict[str, str]:
-    """The plist recipe owns the environment; this adds only the release's import path.
-
-    `MEIVA_NODE_HOME` names the host home the entry resolved; `MEIVA_HOME` is the distinct
-    Meiva data root and is never overloaded with the host home here.
-    """
+def build_entry_env(base_env: Mapping[str, str], *, home: Path) -> dict[str, str]:
     env = dict(base_env)
-    prior_pp = env.get("PYTHONPATH", "")
-    parts = [str(source_root)]
-    if prior_pp:
-        parts.append(prior_pp)
-    env["PYTHONPATH"] = os.pathsep.join(parts)
+    env.pop("PYTHONPATH", None)
     env["MEIVA_NODE_HOME"] = str(home.resolve())
     return env
 
@@ -88,10 +68,10 @@ def main(argv: Sequence[str]) -> None:
     _namespace, remaining = parser.parse_known_args(list(argv), namespace=args)
     if remaining and remaining[0] == "--":
         remaining = remaining[1:]
-    python_bin, cmd, source_root = resolve_entry_target(
+    python_bin, cmd, _release_root = resolve_entry_target(
         args.home, config=args.config, extra_args=remaining, module=args.module
     )
-    env = build_entry_env(os.environ, source_root=source_root, home=args.home)
+    env = build_entry_env(os.environ, home=args.home)
     os.execve(str(python_bin), cmd, env)  # noqa: S606 - explicit validated release venv python
 
 

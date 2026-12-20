@@ -21,11 +21,15 @@ def request_harness[T: BaseModel](
 ) -> T:
     child = run_bounded(
         ProcessKind.MEIVA_HARNESS,
-        (str(executable), "-I", "-B", "-X", "utf8", "-m", "meiva_harness.cli", command),
+        (str(executable.resolve(strict=True)), command),
         timeout,
         input=dump_frame(request),
         capture_output=True,
-        env=dict(environment),
+        env={
+            name: value
+            for name, value in environment.items()
+            if name not in {"PYTHONPATH", "PYTHONHOME"}
+        },
     )
     if child.returncode:
         detail = child.stderr.decode("utf-8", errors="replace").strip()[-2000:]

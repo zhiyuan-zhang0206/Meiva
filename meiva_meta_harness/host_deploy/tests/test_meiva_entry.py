@@ -15,13 +15,10 @@ from meiva_meta_harness.host_deploy.meiva_entry import (
 
 def _release(root: Path, name: str, marker: str) -> Path:
     release = root / "releases" / name
-    (release / "meiva_meta_harness" / "cli").mkdir(parents=True)
-    (release / "meiva_meta_harness" / "cli" / "__init__.py").write_text("")
-    (release / "meiva_meta_harness" / "cli" / "main.py").write_text(
-        f"def entry():\n    print({marker!r})\n    return 0\n"
-    )
-    (release / ".venv" / "bin").mkdir(parents=True)
-    (release / ".venv" / "bin" / "python").symlink_to(sys.executable)
+    console = release / ".venv/bin/meiva"
+    console.parent.mkdir(parents=True)
+    console.write_text(f"#!{sys.executable} -I\nprint({marker!r})\n", encoding="utf-8")
+    console.chmod(0o700)
     _ = write_release_entry(release)
     return release
 
@@ -53,7 +50,7 @@ def test_the_entry_runs_its_own_release_through_the_path_link_and_follows_curren
 
 
 def test_writing_the_entry_is_idempotent_and_executable(tmp_path: Path) -> None:
-    release = tmp_path / "rel"
+    release = _release(tmp_path, "rel", "release")
     script = write_release_entry(release)
     assert write_release_entry(release) == script
     assert os.access(script, os.X_OK)
@@ -62,8 +59,8 @@ def test_writing_the_entry_is_idempotent_and_executable(tmp_path: Path) -> None:
 def test_the_launcher_leaves_the_callers_working_directory_alone(tmp_path: Path) -> None:
     host, user, work = tmp_path / "host", tmp_path / "user", tmp_path / "elsewhere"
     release = _release(host, "rel-a", "unused")
-    (release / "meiva_meta_harness" / "cli" / "main.py").write_text(
-        "import os\n\ndef entry():\n    print(os.getcwd())\n    return 0\n"
+    (release / ".venv/bin/meiva").write_text(
+        f"#!{sys.executable} -I\nimport os\nprint(os.getcwd())\n", encoding="utf-8"
     )
     work.mkdir()
     atomic_symlink(host / "current", release)

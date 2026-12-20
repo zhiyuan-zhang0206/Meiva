@@ -170,7 +170,7 @@ def fetch_and_materialize_worktree(
     repo = ensure_deploy_repo(host_home, run)
     ref = release_ref(release_id)
     _ = _git(run, repo, ["fetch", "--quiet", str(bundle_path), f"{ref}:{ref}"])
-    target = host_home / "releases" / release_id
+    target = host_home / "deploy-artifacts" / "worktrees" / release_id
     if not target.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
         _ = _git(run, repo, ["worktree", "add", "--detach", "--quiet", str(target), ref])
@@ -193,7 +193,7 @@ def diff_release_paths(
 
 def remove_release_worktree(host_home: Path, release_id: str, run: SubprocessRunner) -> None:
     repo = host_home / "deploy.git"
-    shutil.rmtree(host_home / "releases" / release_id, ignore_errors=True)
+    shutil.rmtree(host_home / "deploy-artifacts" / "worktrees" / release_id, ignore_errors=True)
     if (repo / "HEAD").is_file():
         _ = _git(run, repo, ["worktree", "prune"])
         rc, _output = run(

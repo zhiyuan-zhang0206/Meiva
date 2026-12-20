@@ -76,6 +76,11 @@ def _root(home: Path) -> Path:
     return ensure_private_dir(home)
 
 
+def harness_root(meiva_home: Path) -> Path:
+    """Installation and persistent data root of the built-in harness."""
+    return meiva_home / "harness"
+
+
 def run_dir(home: Path) -> Path:
     """Runtime directory for pid/sock files (`<home>/run`).
 

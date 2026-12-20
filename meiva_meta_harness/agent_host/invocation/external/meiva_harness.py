@@ -120,7 +120,7 @@ class MeivaHarnessSessions:
                         type="read_records",
                         agent=agent,
                         thread_id=config.thread_id,
-                        host_home=config.host_home,
+                        meiva_home=config.meiva_home,
                         input_keys=batch_keys,
                         turn_refs=(),
                     ),

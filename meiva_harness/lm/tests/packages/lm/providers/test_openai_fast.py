@@ -9,10 +9,10 @@ from langchain_openai.chat_models.base import (
 )
 from openai.types.responses import Response, ResponseCompletedEvent
 
-from base.lm.pricing import tally_tokens
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.reasoning import extract_reasoning_tokens
 from meiva_harness.lm.usage import usage_model
+from meiva_harness.lm.usage.tokens import tally_tokens
 
 
 @pytest.mark.parametrize("tier", ["fast", "priority", "default"])
