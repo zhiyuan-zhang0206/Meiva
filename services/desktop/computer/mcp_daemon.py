@@ -15,7 +15,6 @@ import asyncio
 import faulthandler
 import json
 import os
-import signal
 import socket
 import sys
 import threading
@@ -30,6 +29,7 @@ from base.api_contracts.status import ComputerDaemonStatus
 from base.clock import Clock, Timers
 from base.clock.system_zone import system_clock
 from base.cluster.machine import MachineFacts, MachineNameMissing
+from base.daemon.shutdown import shutdown_event
 from base.host.boundary.json_values import is_object_dict
 from base.host.env.port_table import FIXED_PORTS
 from base.host.env.process_lifecycle import ProcessKind, SidecarKind
@@ -578,7 +578,7 @@ async def run(
         raise SystemExit(1)
     with suppress(OSError):
         path.unlink()
-    async with asyncio.TaskGroup() as clients:
+    async with shutdown_event() as stop, asyncio.TaskGroup() as clients:
         server = await asyncio.start_unix_server(
             lambda r, w: tracked_client(daemon, clients, r, w), path=str(path), limit=LINE_LIMIT
         )
@@ -586,10 +586,6 @@ async def run(
         watchdog = guard_loop_liveness(
             asyncio.get_running_loop(), config.computer_use_loop_stall_s, timers=clock
         )
-        stop = asyncio.Event()
-        for sig in (signal.SIGTERM, signal.SIGINT):
-            with suppress(NotImplementedError):
-                asyncio.get_running_loop().add_signal_handler(sig, stop.set)
         try:
             await stop.wait()
         finally:

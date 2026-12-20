@@ -2,9 +2,7 @@ exports = ["daemon.py", "mcp_daemon.py", "mcp_wrapper.py", "orphan.py", "probe.p
 
 [uses]
 "daemon.py" = ["macos_readiness.py", "mcp_companion.py", "orphan.py", "probe.py", "profile.py", "session_restore.py"]
-"mcp_companion.py" = ["shutdown_budget.py"]
 "mcp_daemon.py" = ["mcp_upstream.py", "page_lifecycle.py", "routing", "session_restore.py", "tab_groups"]
-"mcp_upstream.py" = ["shutdown_budget.py"]
 "mcp_wrapper.py" = ["routing"]
 "page_lifecycle.py" = ["protocol.py", "tab_groups"]
 "probe.py" = ["macos_readiness.py", "orphan.py"]
@@ -16,7 +14,6 @@ exports = ["daemon.py", "mcp_daemon.py", "mcp_wrapper.py", "orphan.py", "probe.p
 [purity]
 "__init__.py" = "strict"
 "protocol.py" = "strict"
-"shutdown_budget.py" = "strict"
 
 [roots]
 "mcp_upstream.py" = { kinds = ["environ", "home"], why = "The Chrome DevTools MCP launch boundary reads the account home and process mechanics for the stdio recipe." }

@@ -28,7 +28,7 @@ import asyncio
 import contextlib
 import signal
 import types
-from collections.abc import Callable, Coroutine, Generator
+from collections.abc import AsyncGenerator, Callable, Coroutine, Generator
 
 from base.log import logger
 
@@ -106,6 +106,39 @@ def sigterm_requests_exit(label: str, request: Callable[[], None]) -> Generator[
 
 
 _SIDECAR_STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
+
+
+@contextlib.contextmanager
+def shutdown_signals(
+    request: Callable[[], None], *, loop: asyncio.AbstractEventLoop | None = None
+) -> Generator[None]:
+    """Route daemon stop signals to a request for the lifetime of its cleanup scope."""
+
+    def handle(_signum: int, _frame: types.FrameType | None) -> None:
+        request()
+
+    with contextlib.ExitStack() as restore:
+        for sig in _SIDECAR_STOP_SIGNALS:
+            previous = signal.getsignal(sig)
+            if loop is None:
+                _ = signal.signal(sig, handle)
+                _ = restore.callback(signal.signal, sig, previous)
+            else:
+                try:
+                    loop.add_signal_handler(sig, request)
+                except NotImplementedError:
+                    continue
+                _ = restore.callback(signal.signal, sig, previous)
+                _ = restore.callback(loop.remove_signal_handler, sig)
+        yield
+
+
+@contextlib.asynccontextmanager
+async def shutdown_event() -> AsyncGenerator[asyncio.Event, None]:
+    """Yield the event SIGTERM and SIGINT set while an async daemon is serving or draining."""
+    stop = asyncio.Event()
+    with shutdown_signals(stop.set, loop=asyncio.get_running_loop()):
+        yield stop
 
 
 def run_until_shutdown(

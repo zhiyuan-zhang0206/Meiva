@@ -530,12 +530,8 @@ PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] =
         ),
         _process_lifecycle.ProcessKind.CHROME: _BASE_RECIPE,
         _process_lifecycle.ProcessKind.BROWSER_COMPANION: _BASE_RECIPE,
-        _process_lifecycle.ProcessKind.SSH_TUNNEL: ProcessRecipe(
-            os_keys=_BASE | {"SSH_AUTH_SOCK"},
-            path_mode=PathMode.UNCHANGED,
-            host_home_env=HOST_HOME_ENV,
-            meiva_home_env=MEIVA_HOME_ENV,
-        ),
+        _process_lifecycle.ProcessKind.SSH_TUNNEL: _BASE_RECIPE,
+        _process_lifecycle.ProcessKind.SSH_UPLOAD: _BASE_RECIPE,
         _process_lifecycle.ProcessKind.DESKTOP: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNCHANGED,

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import socket
 import subprocess
 import threading
@@ -10,11 +9,10 @@ from typing import TypeGuard
 
 from base.clock import Timers
 from base.host.boundary.untyped import object_of
+from base.host.env.lifecycle import StopOutcome, child_environment, spawn, stop
 from base.host.env.process_lifecycle import ProcessKind
-from base.host.env.processes import ProcessHomes, process_environment
 from base.host.permissions_helper.client import PermissionsHelperError
 from base.host.remote_hosts import RemoteHostConfig
-from base.paths.home import user_home
 
 from .plan import ssh_tunnel_argv
 
@@ -54,18 +52,11 @@ def _port_accepting(port: int) -> bool:
         return False
 
 
-def ssh_environment() -> dict[str, str]:
-    return process_environment(
-        ProcessKind.SSH_TUNNEL,
-        environ=os.environ,
-        homes=ProcessHomes.from_environment(os.environ, user_home=user_home()),
-    )
-
-
 def _launch_ssh(argv: list[str]) -> subprocess.Popen[bytes]:
-    return subprocess.Popen(  # noqa: S603
+    return spawn(
+        ProcessKind.SSH_TUNNEL,
         argv,
-        env=ssh_environment(),
+        env=child_environment(ProcessKind.SSH_TUNNEL),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
@@ -106,7 +97,7 @@ class SshTunnelManager:
             ):
                 return f"http://127.0.0.1:{existing.local_port}"
             if existing is not None:
-                self._stop_tunnel(existing)
+                self._stop_tunnel(existing.proc)
                 self._tunnels.pop(key, None)
             tunnel = self._start_tunnel(config, remote_port=remote_port, owned=browser)
             self._tunnels[key] = tunnel
@@ -149,28 +140,19 @@ class SshTunnelManager:
             if self._stop_event.wait(_TUNNEL_POLL_S):
                 break
 
-        self._stop_tunnel(
-            _ManagedTunnel(
-                local_port=local_port,
-                helper_port=remote_port,
-                ssh_host=config.ssh_host,
-                proc=proc,
-            )
-        )
+        self._stop_tunnel(proc)
         raise PermissionsHelperError(
             f"ssh tunnel for {config.target_uri} did not become ready within "
             f"{self._startup_timeout_s:g}s"
         )
 
-    def _stop_tunnel(self, tunnel: _ManagedTunnel) -> None:
-        if tunnel.proc.poll() is None:
-            tunnel.proc.terminate()
-            try:
-                tunnel.proc.wait(timeout=2.0)
-            except subprocess.TimeoutExpired:
-                tunnel.proc.kill()
-                tunnel.proc.wait(timeout=2.0)
-        self._close_stderr(tunnel.proc)
+    def _stop_tunnel(self, proc: subprocess.Popen[bytes]) -> None:
+        try:
+            result = stop(ProcessKind.SSH_TUNNEL, proc, timers=self._timers)
+            if result.outcome is StopOutcome.SURVIVED:
+                raise PermissionsHelperError(f"ssh tunnel (pid={proc.pid}) survived SIGKILL")
+        finally:
+            self._close_stderr(proc)
 
     @staticmethod
     def _close_stderr(proc: subprocess.Popen[bytes]) -> None:
@@ -183,4 +165,4 @@ class SshTunnelManager:
             tunnels = list(self._tunnels.values())
             self._tunnels.clear()
         for tunnel in tunnels:
-            self._stop_tunnel(tunnel)
+            self._stop_tunnel(tunnel.proc)

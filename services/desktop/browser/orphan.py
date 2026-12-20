@@ -68,6 +68,7 @@ from pathlib import Path
 
 import psutil
 
+from base.host.env.process_lifecycle import ProcessKind, stop_plan
 from base.host.proc import kill_process_tree
 from base.log import logger
 from base.native_process.ownership import process_argv
@@ -185,7 +186,7 @@ def reap_cluster_chrome_from(procs: Iterable[psutil.Process], profile: Path) -> 
         pids=pids,
     )
     for pid in pids:
-        kill_process_tree(pid)
+        kill_process_tree(pid, grace_s=stop_plan(ProcessKind.CHROME).grace_s)
     return pids
 
 

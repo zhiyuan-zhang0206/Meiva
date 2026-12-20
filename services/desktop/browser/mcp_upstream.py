@@ -12,9 +12,8 @@ from __future__ import annotations
 
 import asyncio
 import os
-import signal
 from collections.abc import Awaitable, Callable
-from contextlib import AsyncExitStack, suppress
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import timedelta
 from enum import StrEnum
@@ -28,11 +27,10 @@ from mcp.types import CONNECTION_CLOSED, REQUEST_TIMEOUT
 
 from base import telemetry
 from base.clock import Timers
-from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.process_lifecycle import ProcessKind, stop_plan
 from base.host.env.processes import ProcessHomes, process_environment
 from base.log import logger
 from base.paths.home import user_home
-from services.desktop.browser.shutdown_budget import SHUTDOWN_STEP_TIMEOUT_S
 
 # meiva:note
 # Pinned exact version — do NOT go back to @latest. npx re-resolves @latest on
@@ -56,8 +54,7 @@ _LEAN_FLAGS = ["--usageStatistics=false"]
 READ_TIMEOUT = timedelta(seconds=180)
 
 # meiva:note
-# Every teardown await is bounded by `SHUTDOWN_STEP_TIMEOUT_S` (see
-# `services.desktop.browser.shutdown_budget` for the total bound): after
+# The MCP child plan bounds each teardown step. After
 # SIGTERM the daemon must exit even when a cleanup step wedges (a stuck upstream
 # stack close, a session loop mid-request). A step that overruns is logged and
 # shutdown continues — the process exits anyway, so no live resource is ever
@@ -68,8 +65,11 @@ class StoppingError(Exception):
     """The stop event fired while the upstream was connecting."""
 
 
+_SHUTDOWN_STEP_S = stop_plan(ProcessKind.MCP_CHILD).request_grace_s
+
+
 async def bounded(awaitable: Awaitable[object], what: str) -> None:
-    """Await a cleanup step within ``SHUTDOWN_STEP_TIMEOUT_S``.
+    """Await a cleanup step within the MCP child plan's close budget.
 
     A cleanup step that wedges (a stack close waiting on a stuck child, a
     server close racing a half-dead loop) must not hold the daemon past the
@@ -77,12 +77,12 @@ async def bounded(awaitable: Awaitable[object], what: str) -> None:
     close is logged as such, and shutdown continues.
     """
     try:
-        await asyncio.wait_for(awaitable, timeout=SHUTDOWN_STEP_TIMEOUT_S)
+        await asyncio.wait_for(awaitable, timeout=_SHUTDOWN_STEP_S)
     except TimeoutError:
         logger.warning(
             "[browser-mcp] {} did not finish within {:.0f}s; continuing shutdown",
             what,
-            SHUTDOWN_STEP_TIMEOUT_S,
+            _SHUTDOWN_STEP_S,
         )
 
 
@@ -110,16 +110,6 @@ async def await_stop_or_timeout(stop: asyncio.Event, timeout: float, timers: Tim
         finally:
             sleeper.cancel()
             waiter.cancel()
-
-
-def stop_on_signals() -> asyncio.Event:
-    """The event SIGTERM/SIGINT set; every loop of the daemon waits on it."""
-    stop = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        with suppress(NotImplementedError):
-            loop.add_signal_handler(sig, stop.set)
-    return stop
 
 
 def upstream_server_params(

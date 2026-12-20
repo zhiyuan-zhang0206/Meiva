@@ -10,6 +10,7 @@ surface is the pure helpers, launch ordering, and the POSIX exec path.
 from __future__ import annotations
 
 import json
+import os
 import socket
 import sys
 import threading
@@ -338,8 +339,9 @@ def test_watch_chrome_exits_zero_on_sigterm_without_killing_browser(tmp_path: Pa
         encoding="utf-8",
     )
     child_script.chmod(0o755)
-    proc = bd.spawn_chrome(str(child_script), [str(child_script)], env={})
+    proc = bd.spawn_chrome([str(child_script)], env={}, log_path=tmp_path / "browser.log")
     try:
+        assert os.getsid(proc.pid) == proc.pid
         bd.watch_chrome(
             tmp_path,
             proc,
@@ -363,7 +365,7 @@ def test_watch_chrome_exits_nonzero_when_browser_disappears(tmp_path: Path) -> N
         encoding="utf-8",
     )
     child_script.chmod(0o755)
-    proc = bd.spawn_chrome(str(child_script), [str(child_script)], env={})
+    proc = bd.spawn_chrome([str(child_script)], env={}, log_path=tmp_path / "browser.log")
     with pytest.raises(SystemExit) as exc:
         bd.watch_chrome(
             tmp_path,

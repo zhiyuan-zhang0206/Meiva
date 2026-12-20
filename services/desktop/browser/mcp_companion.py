@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import subprocess
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from loguru import logger
 
-from .shutdown_budget import SHUTDOWN_CEILING_S
+from base.host.env.lifecycle import StopOutcome, spawn, stop_process
+from base.host.env.process_lifecycle import ProcessKind, stop_plan
 
 MCP_MODULE = "services.desktop.browser.mcp_daemon"
 
@@ -50,11 +52,12 @@ class McpCompanion:
     """The MCP socket child of one browser unit: started with the keeper loop, stopped with it."""
 
     def __init__(
-        self, argv: list[str], env: Mapping[str, str], *, stop_timeout_s: float = SHUTDOWN_CEILING_S
+        self, argv: list[str], env: Mapping[str, str], *, stop_timeout_s: float | None = None
     ) -> None:
         self._argv = argv
         self._env = env
-        self._stop_timeout_s = stop_timeout_s
+        plan = stop_plan(ProcessKind.BROWSER_COMPANION)
+        self._stop_plan = plan if stop_timeout_s is None else replace(plan, grace_s=stop_timeout_s)
         self._proc: subprocess.Popen[bytes] | None = None
 
     def start(self) -> None:
@@ -62,8 +65,8 @@ class McpCompanion:
             "meiva-browser: starting in-unit browser-mcp (--socket {})",
             _socket_log_value(self._argv),
         )
-        self._proc = subprocess.Popen(  # noqa: S603
-            self._argv, env=self._env, stdin=subprocess.DEVNULL, close_fds=True
+        self._proc = spawn(
+            ProcessKind.BROWSER_COMPANION, self._argv, env=self._env, stdin=subprocess.DEVNULL
         )
 
     def exit_code(self) -> int | None:
@@ -79,10 +82,8 @@ class McpCompanion:
         proc, self._proc = self._proc, None
         if proc is None or proc.poll() is not None:
             return
-        proc.terminate()
-        try:
-            _ = proc.wait(timeout=self._stop_timeout_s)
-        except subprocess.TimeoutExpired:
-            logger.warning("meiva-browser: browser-mcp ignored SIGTERM; killing it")
-            proc.kill()
-            _ = proc.wait()
+        result = stop_process(proc, plan=self._stop_plan)
+        if result.outcome is StopOutcome.SURVIVED:
+            logger.error("meiva-browser: browser-mcp did not exit after SIGKILL")
+        elif result.outcome is StopOutcome.FORCED:
+            logger.warning("meiva-browser: browser-mcp ignored SIGTERM and was killed")

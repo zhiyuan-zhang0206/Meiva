@@ -19,6 +19,7 @@ from base.native_process.stop_timing import (
     NO_STOP_REQUEST_GRACE_S,
     STOP_BROWSER_COMPANION_GRACE_S,
     STOP_DEFAULT_GRACE_S,
+    STOP_MCP_CLOSE_GRACE_S,
     STOP_REQUEST_GRACE_S,
     STOP_SCHEDULE_GRACE_S,
     STOP_SHORT_GRACE_S,
@@ -84,6 +85,7 @@ class ProcessKind(StrEnum):
     CHROME = "chrome"
     BROWSER_COMPANION = "browser_companion"
     SSH_TUNNEL = "ssh_tunnel"
+    SSH_UPLOAD = "ssh_upload"
     TOOL = "tool"
     DESKTOP = "desktop"
 
@@ -598,18 +600,18 @@ def _normalized_table() -> dict[tuple[ProcessKind, str | None], Lifecycle]:
             RestartOwner.NOBODY,
             Group.SDK_OWNED,
             replace(
-                _stop(_SIGTERM, STOP_DEFAULT_GRACE_S, StopTarget.OBSERVED_TREE),
+                _stop(_SIGTERM, STOP_DEFAULT_GRACE_S, StopTarget.GROUP),
                 request=StopRequest.SDK_CLOSE,
-                request_grace_s=STOP_REQUEST_GRACE_S,
+                request_grace_s=STOP_MCP_CLOSE_GRACE_S,
             ),
-            HostDeath.UNIT_GROUP,
+            HostDeath.NONE,
             _Options(stdio=StdioTarget.PIPE),
         ),
         (ProcessKind.EXTERNAL_BRIDGE, None): _unit(),
         (ProcessKind.CHROME, None): _lifecycle(
             RestartOwner.LAUNCHD,
             Group.OWN_SESSION,
-            _stop(_SIGTERM, STOP_DEFAULT_GRACE_S, StopTarget.GROUP),
+            _stop(_SIGTERM, STOP_TOOL_GRACE_S, StopTarget.OBSERVED_TREE),
             HostDeath.KEEP,
             _Options(
                 durable_record=DurableRecord.PROFILE_TOKEN,
@@ -618,14 +620,28 @@ def _normalized_table() -> dict[tuple[ProcessKind, str | None], Lifecycle]:
         ),
         (ProcessKind.BROWSER_COMPANION, None): _lifecycle(
             RestartOwner.LAUNCHD,
-            Group.INHERIT,
+            Group.UNIT_GROUP,
             _stop(_SIGTERM, STOP_BROWSER_COMPANION_GRACE_S, StopTarget.PID),
             HostDeath.UNIT_GROUP,
         ),
         (ProcessKind.SSH_TUNNEL, None): _lifecycle(
             RestartOwner.NOBODY,
-            Group.INHERIT,
+            Group.UNIT_GROUP,
             replace(_stop(_SIGTERM, STOP_SHORT_GRACE_S, StopTarget.PID), kill_wait_s=2.0),
+            HostDeath.UNIT_GROUP,
+            _Options(stdio=StdioTarget.PIPE),
+        ),
+        (ProcessKind.SSH_UPLOAD, None): _lifecycle(
+            RestartOwner.NOBODY,
+            Group.UNIT_GROUP,
+            StopSpec(
+                request=StopRequest.STDIN_EOF,
+                request_grace_s=STOP_SHORT_GRACE_S,
+                signal=_SIGKILL,
+                grace_s=NO_STOP_REQUEST_GRACE_S,
+                kill_wait_s=STOP_SHORT_GRACE_S,
+                target=StopTarget.PID,
+            ),
             HostDeath.UNIT_GROUP,
             _Options(stdio=StdioTarget.PIPE),
         ),

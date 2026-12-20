@@ -19,6 +19,7 @@ from mcp import ClientSession, types
 from base.clock import Clock, Timers
 from base.clock.system_zone import system_clock
 from base.cluster.machine import MachineFacts, MachineNameMissing
+from base.daemon.shutdown import shutdown_event
 from base.host.env.port_table import FIXED_PORTS
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
@@ -38,7 +39,6 @@ from services.desktop.browser.mcp_upstream import (
     contained,
     create_upstream,
     report_daemon_exit,
-    stop_on_signals,
     upstream_watchdog,
 )
 from services.desktop.browser.page_lifecycle import (
@@ -459,7 +459,7 @@ async def _shutdown_daemon(
     tab_groups.cancel_pending()
     # meiva:note
     # Two bounded steps, so the daemon may keep closing for up to
-    # `shutdown_budget.SHUTDOWN_CEILING_S`, which the launchd unit's
+    # the companion lifecycle plan's grace period, which the launchd unit's
     # `ExitTimeOut` bounds.
     await bounded_stack_close(current_stack, "upstream stack close during shutdown")
     server.close()
@@ -584,19 +584,22 @@ async def run(
     socket_path: Path | None = None,
 ) -> None:
     browser_url = f"http://127.0.0.1:{browser_cdp_port}"
-    stop = stop_on_signals()
-    await _serve_daemon_loop(
-        home=home,
-        browser_cdp_port=browser_cdp_port,
-        stop=stop,
-        clock=clock,
-        default_ttl_seconds=default_ttl_seconds,
-        open_upstream=lambda: create_upstream(
-            browser_url, stop, connect_timeout_reader=connect_timeout_reader, explicit_pages=True
-        ),
-        reapply_session=True,
-        socket_path=socket_path,
-    )
+    async with shutdown_event() as stop:
+        await _serve_daemon_loop(
+            home=home,
+            browser_cdp_port=browser_cdp_port,
+            stop=stop,
+            clock=clock,
+            default_ttl_seconds=default_ttl_seconds,
+            open_upstream=lambda: create_upstream(
+                browser_url,
+                stop,
+                connect_timeout_reader=connect_timeout_reader,
+                explicit_pages=True,
+            ),
+            reapply_session=True,
+            socket_path=socket_path,
+        )
 
 
 # meiva:note

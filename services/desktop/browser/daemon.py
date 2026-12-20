@@ -24,7 +24,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
-import signal
 import subprocess
 import sys
 import urllib.error
@@ -37,8 +36,10 @@ from loguru import logger
 
 from base.clock import Clock, Timers
 from base.clock.system_zone import system_clock
+from base.daemon.shutdown import shutdown_signals
+from base.host.env.lifecycle import spawn_logged
 from base.host.env.port_table import FIXED_PORTS
-from base.host.env.process_lifecycle import ProcessKind, SidecarKind, spawn_plan
+from base.host.env.process_lifecycle import ProcessKind, SidecarKind
 from base.host.env.processes import ProcessHomes, process_environment
 from base.host.system.hostport import Host
 from base.host.system.probes import browser_incapability, resolve_chrome_binary
@@ -111,21 +112,10 @@ def chrome_args(
 # Launch Chrome in its own session so stopping this keeper unit leaves Chrome running;
 # `binary` is the resolved Chrome executable and `args` the internal flags from `chrome_args`.
 def spawn_chrome(
-    binary: str, args: list[str], *, env: Mapping[str, str], log_path: Path | None = None
+    args: list[str], *, env: Mapping[str, str], log_path: Path
 ) -> subprocess.Popen[bytes]:
     try:
-        output = contextlib.nullcontext() if log_path is None else log_path.open("ab")
-        with output as log_file:
-            return subprocess.Popen(  # noqa: S603
-                args,
-                executable=binary,
-                stdin=subprocess.DEVNULL,
-                stdout=log_file,
-                stderr=log_file,
-                env=env,
-                start_new_session=spawn_plan(ProcessKind.CHROME).start_new_session,
-                close_fds=True,
-            )
+        return spawn_logged(ProcessKind.CHROME, args, log_path, env=env)
     except OSError as exc:
         logger.error("meiva-browser spawn failed: {}", exc)
         sys.exit(127)
@@ -190,14 +180,13 @@ def watch_chrome(
 ) -> None:
     stopping = False
 
-    def _handle_stop(_signum: int, _frame: object) -> None:
+    def _handle_stop() -> None:
         nonlocal stopping
         stopping = True
 
-    prev_term = signal.signal(signal.SIGTERM, _handle_stop)
-    prev_int = signal.signal(signal.SIGINT, _handle_stop)
-    companion.start()
-    try:
+    with shutdown_signals(_handle_stop), contextlib.ExitStack() as cleanup:
+        _ = cleanup.callback(companion.stop)
+        companion.start()
         while True:
             companion_rc = None if stopping else companion.exit_code()
             if companion_rc is not None:
@@ -221,10 +210,6 @@ def watch_chrome(
             if decision == 0:
                 return
             sys.exit(decision)
-    finally:
-        companion.stop()
-        signal.signal(signal.SIGTERM, prev_term)
-        signal.signal(signal.SIGINT, prev_int)
 
 
 # meiva:note
@@ -312,7 +297,6 @@ def run_browser_daemon(
     if local_state_warning is not None:
         logger.warning("meiva-browser: Local State validation warning: {}", local_state_warning)
     proc = spawn_chrome(
-        binary,
         chrome_args(binary, cdp_port, profile, restore_last_session=should_restore),
         env=process_environment(ProcessKind.CHROME, environ=host.environ, homes=homes),
         log_path=logs / "browser.log",

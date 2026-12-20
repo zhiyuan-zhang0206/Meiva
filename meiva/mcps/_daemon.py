@@ -30,7 +30,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import signal
 import sys
 from collections.abc import Mapping
 from contextlib import AsyncExitStack, suppress
@@ -41,6 +40,7 @@ from loguru import logger
 from mcp import ClientSession
 from mcp.types import CallToolResult, ListToolsResult
 
+from base.daemon.shutdown import shutdown_event
 from base.host.boundary.fields import (
     typed_optional_int_field,
     typed_optional_object_field,
@@ -559,31 +559,21 @@ async def run_daemon(
 
     logger.info("MCP daemon listening on {}", socket_path)
 
-    # Graceful exit
-    loop = asyncio.get_running_loop()
-    stop_event = asyncio.Event()
-
-    def _signal_handler() -> None:
-        stop_event.set()
-
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        with suppress(NotImplementedError):
-            loop.add_signal_handler(sig, _signal_handler)
-
-    # finally, not just after stop_event: a cancel (parent task teardown) raises
-    # out of stop_event.wait(), and without this the listening socket fd would
-    # leak — the server must close on every exit path, not only the graceful one.
-    try:
-        await stop_event.wait()
-    finally:
-        logger.info("MCP daemon shutting down...")
-        server.close()
-        await server.wait_closed()
-        # Per-connection buckets are cleaned by handle_connection as each
-        # client disconnects; the daemon-wide shared buckets outlive every
-        # connection and are released only here.
-        await daemon.shared.close()
-        unlink_own_socket(socket_path, self_ino)
+    async with shutdown_event() as stop:
+        # finally, not just after stop: a cancel (parent task teardown) raises
+        # out of stop.wait(), and without this the listening socket fd would
+        # leak — the server must close on every exit path, not only the graceful one.
+        try:
+            await stop.wait()
+        finally:
+            logger.info("MCP daemon shutting down...")
+            server.close()
+            await server.wait_closed()
+            # Per-connection buckets are cleaned by handle_connection as each
+            # client disconnects; the daemon-wide shared buckets outlive every
+            # connection and are released only here.
+            await daemon.shared.close()
+            unlink_own_socket(socket_path, self_ino)
 
 
 # meiva:note

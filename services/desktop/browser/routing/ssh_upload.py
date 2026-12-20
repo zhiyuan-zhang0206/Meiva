@@ -5,17 +5,18 @@ from __future__ import annotations
 import asyncio
 import base64
 import shlex
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager, suppress
+from collections.abc import AsyncGenerator, Mapping
+from contextlib import asynccontextmanager
 from pathlib import PurePosixPath, PureWindowsPath
 
+from base.host.env.async_lifecycle import open_stdio_child
+from base.host.env.lifecycle import child_environment
+from base.host.env.process_lifecycle import ProcessKind
 from base.host.remote_hosts import RemoteHostConfig
-from services.desktop.remote.ssh_tunnel import ssh_environment
 
 from .remote_files import upload_name
 
 _TIMEOUT_S = 12.0
-_CLEANUP_S = 2.0
 
 
 def _command(config: RemoteHostConfig, filename: str) -> str:
@@ -80,10 +81,14 @@ IFS= read -r -t 600 close || true
 
 @asynccontextmanager
 async def stage_ssh_upload(
-    config: RemoteHostConfig, filename: str, encoded: str
+    config: RemoteHostConfig,
+    filename: str,
+    encoded: str,
+    *,
+    environ: Mapping[str, str] | None = None,
 ) -> AsyncGenerator[str, None]:
     filename = upload_name(filename)
-    process = await asyncio.create_subprocess_exec(
+    argv = (
         "ssh",
         "-T",
         "-S",
@@ -99,18 +104,12 @@ async def stage_ssh_upload(
         "--",
         config.ssh_host,
         _command(config, filename),
-        env=ssh_environment(),
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-        limit=4096,
     )
-    sender, receiver = process.stdin, process.stdout
-    if sender is None or receiver is None:
-        process.kill()
-        await process.wait()
-        raise RuntimeError("SSH upload pipes unavailable")
-    try:
+    env = child_environment(ProcessKind.SSH_UPLOAD, environ=environ)
+    async with open_stdio_child(ProcessKind.SSH_UPLOAD, argv, env=env, limit=4096) as (
+        sender,
+        receiver,
+    ):
         async with asyncio.timeout(_TIMEOUT_S):
             sender.write(encoded.encode("ascii") + b"\n")
             await sender.drain()
@@ -119,11 +118,3 @@ async def stage_ssh_upload(
         if not path.is_absolute() or path.name != filename:
             raise RuntimeError(f"SSH Chrome could not stage upload on {config.target_uri}")
         yield line
-    finally:
-        sender.close()
-        try:
-            await asyncio.wait_for(process.wait(), timeout=_CLEANUP_S)
-        except TimeoutError:
-            with suppress(ProcessLookupError):
-                process.kill()
-            await process.wait()
