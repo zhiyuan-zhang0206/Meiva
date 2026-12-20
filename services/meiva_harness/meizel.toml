@@ -16,3 +16,4 @@ exports = ["__init__.py", "__main__.py", "launch_spec.py", "model.py", "process.
 
 [roots]
 "__main__.py" = { kinds = ["argv", "clock", "pid", "random"], why = "the standalone Meiva Harness process entry captures its launch flags, builds the system clock and draws a process-random generator" }
+"process.py" = { kinds = ["environ"], why = "the standalone stdio endpoint applies the validated launch environment before serving turns" }

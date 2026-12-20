@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import random
 from collections import deque
 from collections.abc import Callable
@@ -41,6 +42,7 @@ from services.meiva_harness.runtime import (
     HarnessOutcome,
     HarnessRuntime,
     build_slices,
+    harness_environment,
 )
 from services.meiva_harness.stop import LocalStopAuthority
 
@@ -339,6 +341,7 @@ async def serve_spec(
     except ValueError as error:
         logger.error("Meiva harness launch spec refused: {}", error)
         return 2
+    os.environ.update(harness_environment(spec))
     reader, transport = await open_stdin(stdin)
     try:
         return await run_harness(

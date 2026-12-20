@@ -28,6 +28,7 @@ from base.native_process.runtime_incarnation import (
     MEIVA_HARNESS_CHECKPOINT_METADATA,
     CheckpointSeal,
 )
+from base.paths import chrome_mcp_socket, computer_mcp_socket, run_dir
 from services.meiva_harness.launch_spec import HarnessLaunchSpec, dump_launch_spec
 from services.meiva_harness.model import BoundModel, bind_harness_model
 from services.meiva_harness.process import run_harness
@@ -48,8 +49,8 @@ from services.meiva_harness.record import (
     read_harness_turn_messages,
 )
 from services.meiva_harness.runtime import build_slices, harness_environment
-from services.meiva_harness.tests.fake_model import make_sdk_probe_model, make_slow_model
-from services.meiva_harness.tests.spec_fixture import MODEL, THREAD, make_launch_spec
+from services.meiva_harness.tests.fake_model import make_slow_model
+from services.meiva_harness.tests.spec_fixture import THREAD, make_launch_spec
 
 _FAST = "services.meiva_harness.tests.fake_model:make_model"
 _SLOW = "services.meiva_harness.tests.fake_model:make_slow_model"
@@ -391,10 +392,9 @@ async def test_real_process_self_stops_on_a_stall_with_a_stall_receipt(tmp_path:
         await _stop_real(process)
 
 
-async def test_harness_context_environment_reaches_the_host_sdk_socket(
+async def test_real_process_discovers_host_sdk_and_direct_desktop_mcp_sockets(
     tmp_path: Path,
 ) -> None:
-    root = tmp_path.resolve() / "sdk"
     seen: list[SearchMemory] = []
 
     def answer(request: object) -> MemorySearchRead:
@@ -414,32 +414,23 @@ async def test_harness_context_environment_reaches_the_host_sdk_socket(
 
     with host_sdk_stub(answer) as stub:
         spec = _real_spec(
-            root,
-            credentials={
-                "ANTHROPIC_API_KEY": "test-model-key",
-                "GEMINI_API_KEY": "gemini-key",
-            },
+            stub.path.parent / "sdk",
+            llm_override="services.meiva_harness.tests.fake_model:make_sdk_probe_model",
             host_sdk_socket=stub.path,
         )
-        output = io.BytesIO()
-
-        def binder(launch: HarnessLaunchSpec, _slices: object, _catalog: object) -> BoundModel:
-            environment = harness_environment(launch)
-            model = make_sdk_probe_model(MODEL, sdk_environ=environment)
-            return BoundModel(model, ProviderKeys({}))
-
-        code = await run_harness(
-            spec,
-            clock=_clock(),
-            rng=seeded_rng(),
-            reader=_reader(dump_frame(_input_frame("d" * 64)), eof=False),
-            output=output,
-            bind_model=binder,
-        )
-    assert code == 0
-    frames = [parse_harness_frame(line) for line in output.getvalue().splitlines()]
-    assert isinstance(frames[-1], ResultFrame)
-    assert frames[-1].status == "completed"
+        run_dir(spec.meiva_home).mkdir(exist_ok=True)
+        chrome_mcp_socket(spec.meiva_home, 9222).touch()
+        computer_mcp_socket(spec.meiva_home).touch()
+        process = await _spawn_real(spec, tmp_path.resolve() / "sdk.json")
+        try:
+            await _write_frame(process, _input_frame("d" * 64))
+            assert isinstance(await _read_real_frame(process), AcceptedFrame)
+            result = await _read_real_frame(process)
+            assert isinstance(result, ResultFrame), result
+            assert result.status == "completed"
+            assert await _wait_real_exit(process) == 0
+        finally:
+            await _stop_real(process)
     assert [request.purpose for request in seen] == ["recall"]
     assert seen[0].query == "sdk probe"
 

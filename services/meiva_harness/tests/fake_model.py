@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Self
 
@@ -98,7 +98,6 @@ OVERRIDE = f"{__name__}:make_model"
 
 
 class SdkProbeModel(ScriptedHarnessModel):
-    sdk_environ: dict[str, str] = Field(default_factory=dict)
     probe_count: int = Field(default=0)
 
     async def _agenerate(
@@ -110,27 +109,26 @@ class SdkProbeModel(ScriptedHarnessModel):
     ) -> ChatResult:
         if self.probe_count == 0:
             self.probe_count = 1
-            _ = await asyncio.to_thread(_probe_host_sdk, self.sdk_environ)
+            await asyncio.to_thread(_probe_host_sdk)
         return await super()._agenerate(messages, stop, run_manager, **kwargs)
 
 
-def _probe_host_sdk(environ: Mapping[str, str]) -> str:
+def _probe_host_sdk() -> None:
     from base.agents.incarnation.host_capability_wire import SearchMemory
     from base.agents.incarnation.host_sdk import host_sdk_client
+    from meiva import mcps
 
-    client = host_sdk_client(environ)
+    client = host_sdk_client(os.environ)
     if client is None:
         raise RuntimeError("Meiva harness process has no MEIVA_HOST_SDK_SOCKET")
-    hits = client.search_memory(SearchMemory(query="sdk probe", k=1, purpose="recall"))
-    return ",".join(hit.path for hit in hits)
+    _ = client.search_memory(SearchMemory(query="sdk probe", k=1, purpose="recall"))
+    assert mcps.chrome.__name__ == "meiva.mcps.chrome"
+    assert mcps.computer_use.__name__ == "meiva.mcps.computer_use"
 
 
-def make_sdk_probe_model(model: str, *, sdk_environ: Mapping[str, str]) -> ScriptedHarnessModel:
-    _ = model
-    return SdkProbeModel(
-        responses=[_response("Meiva harness reply")],
-        sdk_environ=dict(sdk_environ),
-    )
+def make_sdk_probe_model(model: str, *, agent_id: int | None = None) -> ScriptedHarnessModel:
+    _ = model, agent_id
+    return SdkProbeModel(responses=[_response("Meiva harness reply")])
 
 
 class TwoStepGatedModel(ScriptedHarnessModel):
