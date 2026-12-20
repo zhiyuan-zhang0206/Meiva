@@ -7,6 +7,7 @@ stopped: the controller reports each host's state and never sends a restore comm
 from __future__ import annotations
 
 import re
+import subprocess
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -17,6 +18,9 @@ from pathlib import Path
 
 import httpx
 
+from base.host.env.lifecycle import child_environment, run_bounded
+from base.host.env.process_lifecycle import DeployOperation, ProcessKind, deploy_timeout_s
+from base.host.git.gitenv import git_env
 from base.native_process.code_version import first_parent_count
 from base.native_process.loaded_commit import ReleaseRecord
 from services.agent_runner.host_deploy import (
@@ -72,6 +76,19 @@ ActivateFn = Callable[..., DeployStatusReply]
 StatusFn = Callable[..., DeployStatusReply]
 
 
+def _run_release_git(repo: Path, argv: list[str]) -> subprocess.CompletedProcess[str]:
+    kind = ProcessKind.DEPLOY_CHILD
+    return run_bounded(
+        kind,
+        argv,
+        deploy_timeout_s(DeployOperation.GIT),
+        cwd=repo,
+        env=git_env(child_environment(kind)),
+        capture_output=True,
+        text=True,
+    )
+
+
 def default_bundle_stager(
     controller: PeerControllerConfig,
     repo_path: Path,
@@ -81,7 +98,9 @@ def default_bundle_stager(
 ) -> StagedBundles:
     """Store the release commit in the controller's `deploy.git` and write its bundles."""
     done = default_run_subprocess(
-        ["git", "-C", str(repo_path), "show", "-s", "--format=%cI", sha], None
+        ["git", "-C", str(repo_path), "show", "-s", "--format=%cI", sha],
+        None,
+        operation=DeployOperation.GIT,
     )
     committed = (
         datetime.fromisoformat(done[1].strip()).astimezone(UTC).isoformat()
@@ -89,7 +108,9 @@ def default_bundle_stager(
         else datetime.now(UTC).isoformat()
     )
     record = ReleaseRecord(
-        commit=sha, code_version=first_parent_count(repo_path, sha), committed_at=committed
+        commit=sha,
+        code_version=first_parent_count(repo_path, sha, run_git=_run_release_git),
+        committed_at=committed,
     )
     return stage_release_artifacts(
         artifacts_root=controller.host_home / "state" / "deploy-artifacts",

@@ -12,7 +12,6 @@ from typing import cast
 
 import pytest
 
-from base.host import proc
 from base.host.system.hostport import Host
 from base.host.system.tests.fake_commands import FakeCommands, Reply
 from base.native_process.os_platform import Platform
@@ -23,7 +22,9 @@ def test_the_system_host_is_this_machine(tmp_path: Path) -> None:
     host = Host.system(environ=handed)
     assert dict(host.environ) == handed
     assert "ONLY_IN_THE_HANDED_MAPPING" not in os.environ
-    assert host.run is proc.run_bounded
+    child = host.run(["/usr/bin/env"], timeout=10, capture_output=True, text=True)
+    assert f"DISPLAY={handed['DISPLAY']}" in child.stdout.splitlines()
+    assert "ONLY_IN_THE_HANDED_MAPPING=" not in child.stdout
     assert host.which is shutil.which
     assert host.uid == os.getuid()
     assert host.platform.executable == sys.executable

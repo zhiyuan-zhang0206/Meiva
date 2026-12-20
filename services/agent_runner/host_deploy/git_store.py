@@ -9,13 +9,14 @@ travels. A bundle of one release is a full copy; with a base release it is a sma
 from __future__ import annotations
 
 import hashlib
-import os
 import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from base.host.env.lifecycle import child_environment
+from base.host.env.process_lifecycle import DeployOperation, ProcessKind
 from base.native_process.loaded_commit import ReleaseRecord
 
 from .contracts import SubprocessRunner, validate_release_id
@@ -48,14 +49,18 @@ def _git(
     *,
     env: dict[str, str] | None = None,
 ) -> str:
-    rc, output = run(["git", "--git-dir", str(repo), *args], env)
+    rc, output = run(["git", "--git-dir", str(repo), *args], env, operation=DeployOperation.GIT)
     if rc != 0:
         raise RuntimeError(f"git {' '.join(args[:2])} failed in {repo} (rc={rc}): {output.strip()}")
     return output.strip()
 
 
 def _has_ref(run: SubprocessRunner, repo: Path, ref: str) -> bool:
-    rc, _ = run(["git", "--git-dir", str(repo), "rev-parse", "--verify", "--quiet", ref], None)
+    rc, _ = run(
+        ["git", "--git-dir", str(repo), "rev-parse", "--verify", "--quiet", ref],
+        None,
+        operation=DeployOperation.GIT,
+    )
     return rc == 0
 
 
@@ -63,7 +68,9 @@ def ensure_deploy_repo(host_home: Path, run: SubprocessRunner) -> Path:
     repo = host_home / "deploy.git"
     if not (repo / "HEAD").is_file():
         repo.mkdir(parents=True, exist_ok=True)
-        rc, output = run(["git", "init", "--bare", "--quiet", str(repo)], None)
+        rc, output = run(
+            ["git", "init", "--bare", "--quiet", str(repo)], None, operation=DeployOperation.GIT
+        )
         if rc != 0:
             raise RuntimeError(f"git init failed for {repo}: {output.strip()}")
     return repo
@@ -102,6 +109,7 @@ def stage_controller_git_bundles(
                 "objects",
             ],
             None,
+            operation=DeployOperation.GIT,
         )
         if rc != 0:
             raise RuntimeError(f"cannot locate the object store of {repo_path}: {objects.strip()}")
@@ -110,8 +118,7 @@ def stage_controller_git_bundles(
         marker_file.write_text(release_record.to_json(), encoding="utf-8")
         index = out_dir / f"{release_id}.index"
         stamp = release_record.committed_at
-        env = {
-            **os.environ,
+        facts = {
             "GIT_INDEX_FILE": str(index),
             "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects,
             "GIT_AUTHOR_NAME": "meiva-release",
@@ -121,6 +128,7 @@ def stage_controller_git_bundles(
             "GIT_COMMITTER_EMAIL": "release@meiva.invalid",
             "GIT_COMMITTER_DATE": stamp,
         }
+        env = child_environment(ProcessKind.DEPLOY_CHILD, launch_facts=facts)
         try:
             _ = _git(run, store, ["read-tree", commit_sha], env=env)
             blob = _git(run, store, ["hash-object", "-w", str(marker_file)], env=env)
@@ -137,7 +145,10 @@ def stage_controller_git_bundles(
                 run,
                 store,
                 ["repack", "-a", "-d", "-q"],
-                env={**os.environ, "GIT_ALTERNATE_OBJECT_DIRECTORIES": objects},
+                env=child_environment(
+                    ProcessKind.DEPLOY_CHILD,
+                    launch_facts={"GIT_ALTERNATE_OBJECT_DIRECTORIES": objects},
+                ),
             )
         finally:
             index.unlink(missing_ok=True)
@@ -186,6 +197,8 @@ def remove_release_worktree(host_home: Path, release_id: str, run: SubprocessRun
     if (repo / "HEAD").is_file():
         _ = _git(run, repo, ["worktree", "prune"])
         rc, _output = run(
-            ["git", "--git-dir", str(repo), "update-ref", "-d", release_ref(release_id)], None
+            ["git", "--git-dir", str(repo), "update-ref", "-d", release_ref(release_id)],
+            None,
+            operation=DeployOperation.GIT,
         )
         _ = rc

@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple
 
+from base.host.env.process_lifecycle import ProcessKind, stop_plan
 from base.lm.harness.codex.config import CodexConfig
 from base.lm.harness.codex.frames import JsonObject, JsonRpcError
 from base.lm.harness.codex.requests import INITIALIZED, initialize_request
@@ -52,6 +53,7 @@ async def probe_account_and_models(
         cwd=config.cwd,
         environ=dict(environ),
         stderr=subprocess.PIPE,
+        probe_stop=stop_plan(ProcessKind.EXTERNAL_PROBE, harness="codex"),
     )
     models_page: JsonObject | None = None
     account_result: JsonObject | None = None

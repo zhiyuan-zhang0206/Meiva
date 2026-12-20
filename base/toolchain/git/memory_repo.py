@@ -8,7 +8,9 @@ from pathlib import Path
 
 from base.cluster.machine import MachineIdentityReader
 from base.host.boundary.process import stderr_text, stdout_text
-from base.host.proc import run_bounded
+from base.host.env.lifecycle import child_environment, run_bounded
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.git.gitenv import git_env
 
 _DEFAULT_GITIGNORE = """\
 # Meiva memory pool — markdown notes only; swap / cache files do not enter history.
@@ -74,11 +76,17 @@ def run_git(*args: str, cwd: Path, timeout: float = GIT_TIMEOUT_S) -> str:
     # meiva:note
     # run_git passes the per-command timeout to run_bounded, raises CalledProcessError for nonzero exits, and propagates TimeoutExpired. It returns stripped stdout only on success.
     # meiva:link base/toolchain/git/docs/memory-repo.md
-    argv = ["git", *args]
+    return _git(args, cwd=cwd, timeout=timeout)
 
+
+def _git(args: tuple[str, ...], *, cwd: Path, timeout: float) -> str:
+    argv = ["git", *args]
+    kind = ProcessKind.TOOL
     result = run_bounded(
+        kind,
         argv,
-        timeout=timeout,
+        timeout,
+        env=git_env(child_environment(kind)),
         cwd=str(cwd),
         capture_output=True,
         text=True,
@@ -94,9 +102,7 @@ def run_git(*args: str, cwd: Path, timeout: float = GIT_TIMEOUT_S) -> str:
 def init_local_repo(branch: str, cwd: Path) -> None:
     # meiva:link base/toolchain/git/docs/memory-repo.md
     cwd.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(  # noqa: S603
-        ["git", "init", "-q", "-b", branch, str(cwd)], check=True
-    )
+    run_git("init", "-q", "-b", branch, str(cwd), cwd=cwd.parent)
     run_git("config", "user.email", "meiva@local", cwd=cwd)
     run_git("config", "user.name", "Meiva Local", cwd=cwd)
     gitignore = cwd / ".gitignore"
@@ -138,10 +144,7 @@ def init(*, root: Path, branch: str, remote: str) -> None:
     # meiva:note
     # Clone the selected remote into the selected checkout, select or publish the requested branch, and seed the shared gitignore only when missing. The plugin's scaffold decides whether a checkout needs initialization before calling this operation.
     # meiva:link base/toolchain/git/docs/memory-repo.md
-    subprocess.run(  # noqa: S603
-        ["git", "clone", remote, str(root)],
-        check=True,
-    )
+    run_git("clone", remote, str(root), cwd=root.parent)
 
     remote_branches = run_git("ls-remote", "--heads", "origin", branch, cwd=root)
     if remote_branches:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, nullcontext
@@ -16,6 +17,8 @@ import httpx
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.credentials import NO_CREDENTIALS, relative_credentials_path
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import ProcessHomes, process_environment
 from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
 from base.host.system.process_supervisor import ProcessSupervisor, ServiceRef
 
@@ -140,14 +143,15 @@ def run_backend_preflight(
     meiva_home: Path,
     path_env: str,
     run_subprocess: SubprocessRunner,
+    network: Mapping[str, str] | None = None,
 ) -> None:
     resolved_source = source_root.resolve()
-    env = {
-        "PATH": path_env,
-        "HOME": str(user_home.resolve()),
-        "MEIVA_HOME": str(meiva_home),
-        "PYTHONPATH": str(resolved_source),
-    }
+    env = process_environment(
+        ProcessKind.DEPLOY_CHILD,
+        environ={**os.environ, **(network or {}), "PATH": path_env},
+        homes=ProcessHomes(user_home.resolve(), home.resolve(), meiva_home.resolve()),
+        launch_facts={"PYTHONPATH": str(resolved_source)},
+    )
     code, output = run_subprocess(
         [
             str(venv_python),
@@ -178,16 +182,17 @@ def run_host_preflight(
     out: Path,
     path_env: str,
     run_subprocess: SubprocessRunner,
+    network: Mapping[str, str] | None = None,
 ) -> None:
     """Derive the host plist into `out` using the staged release's own `host preflight`."""
     out.unlink(missing_ok=True)
     resolved_source = release_dir.resolve()
-    env = {
-        "PATH": path_env,
-        "HOME": str(user_home.resolve()),
-        "MEIVA_HOME": str(meiva_home),
-        "PYTHONPATH": str(resolved_source),
-    }
+    env = process_environment(
+        ProcessKind.DEPLOY_CHILD,
+        environ={**os.environ, **(network or {}), "PATH": path_env},
+        homes=ProcessHomes(user_home.resolve(), home.resolve(), meiva_home.resolve()),
+        launch_facts={"PYTHONPATH": str(resolved_source)},
+    )
     code, output = run_subprocess(
         [
             str(venv_python),
@@ -286,6 +291,7 @@ class CoreHostDeployer:
             else:
                 staged_source.symlink_to(src)
             staged_venv.symlink_to(resolved_venv)
+            inputs = read_deploy_host_inputs(self.config_path, home=self.home)
             run_backend_preflight(
                 venv_python=venv_python,
                 source_root=staged_source,
@@ -295,8 +301,8 @@ class CoreHostDeployer:
                 meiva_home=release_dir / ".preflight-meiva-home",
                 path_env=self.path_env,
                 run_subprocess=self.run_subprocess,
+                network=inputs.deploy.env,
             )
-            inputs = read_deploy_host_inputs(self.config_path, home=self.home)
             context = make_unit_context(
                 host_home=self.home,
                 user_home=self.user_home,

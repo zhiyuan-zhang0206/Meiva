@@ -21,6 +21,6 @@ exports = ["__init__.py", "config.py", "contracts.py", "fs_ops.py", "git_store.p
 "tests" = ["__init__.py", "config.py", "contracts.py", "deploy_inputs.py", "deploy_prune.py", "deploy_timings.py", "fs_ops.py", "git_store.py", "launchd.py", "meiva_entry.py", "node_deploy.py", "peer_client.py", "peer_routes.py", "plist.py", "release_build.py", "shared_pools.py", "staging.py", "updater.py", "wire.py"]
 
 [roots]
-"git_store.py" = { kinds = ["environ"], why = "git needs the process environment plus an alternate-object path and a throwaway index to build a release commit without touching the source checkout" }
+"node_deploy.py" = { kinds = ["environ"], why = "deployment preflight combines the invoking process environment and typed host configuration at the staged child launch boundary" }
 "shared_pools.py" = { kinds = ["environ", "pid", "platform"], why = "pool builds run uv and pnpm under the process environment, stage into pid-unique temp dirs before an atomic rename, and clone .next with copy-on-write on Darwin" }
 "updater.py" = { kinds = ["argv", "clock", "environ", "platform"], why = "transient launchd updater CLI parses --spec, reads UTC wall clock/monotonic timers for activation deadlines, chooses the platform supervisor for explicit platform selection, and seeds minimal child PATH when run by launchd" }

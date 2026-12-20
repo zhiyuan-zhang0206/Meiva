@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import contextlib
 import json
@@ -23,6 +24,7 @@ from base.host.env.lifecycle import (
     host_death_watch,
     run_bounded,
     signal_target,
+    spawn_logged,
     stop,
     stop_process,
 )
@@ -148,15 +150,26 @@ def test_run_bounded_rejects_invalid_timeouts_and_unknown_kinds(tmp_path: Path) 
         _ = run_bounded(ProcessKind.EXTERNAL_CLI, _argv("sleep"), timeout_s=1.0)
 
 
+@pytest.mark.parametrize(
+    ("kind", "harness"),
+    [
+        (ProcessKind.TOOL, None),
+        (ProcessKind.EXTERNAL_PROBE, "claude_code"),
+        (ProcessKind.DEPLOY_CHILD, None),
+    ],
+)
 def test_run_bounded_timeout_kills_the_whole_tree_and_keeps_partial_output(
     tmp_path: Path,
+    kind: ProcessKind,
+    harness: str | None,
 ) -> None:
     pid_file = tmp_path / "tree.pids"
     with pytest.raises(subprocess.TimeoutExpired) as caught:
         run_bounded(
-            ProcessKind.TOOL,
+            kind,
             _argv("partial_timeout", str(pid_file)),
-            timeout_s=0.5,
+            timeout_s=1.0,
+            harness=harness,
             capture_output=True,
             text=True,
         )
@@ -165,6 +178,17 @@ def test_run_bounded_timeout_kills_the_whole_tree_and_keeps_partial_output(
     parent_pid, grandchild_pid = _wait_pids(pid_file, count=2)
     assert _wait_dead(parent_pid)
     assert _wait_dead(grandchild_pid)
+
+
+def test_detached_deploy_owns_its_session_and_logs_output(tmp_path: Path) -> None:
+    log = tmp_path / "deploy" / "child.log"
+    proc = spawn_logged(ProcessKind.DEPLOY_DETACHED, _argv("session"), log, env={})
+    try:
+        assert proc.wait(timeout=10) == 0
+        pid, pgid, sid = (int(value) for value in log.read_text().split())
+        assert pid == pgid == sid == proc.pid
+    finally:
+        _cleanup_process(proc)
 
 
 def test_stop_gracefully_ends_a_sigterm_honoring_child(tmp_path: Path) -> None:
@@ -373,3 +397,31 @@ def test_signal_target_refuses_an_unknown_target() -> None:
 
 def test_host_death_watch_is_importable_without_starting_a_thread() -> None:
     assert callable(host_death_watch)
+
+
+def test_host_one_shot_launchers_use_the_lifecycle_owner() -> None:
+    scope = (
+        "base/agents/birth/harness_cli_login.py",
+        "base/agents/birth/harness_model_probe.py",
+        "base/host/runtime_interpreter.py",
+        "base/host/tool_pins.py",
+        "base/toolchain/git/memory_repo.py",
+        "services/agent_runner/agent_host/invocation/host_runtime/peer/subscription_balances.py",
+        "services/agent_runner/host_deploy/fs_ops.py",
+        "scripts/host_ops/host_deploy/cli.py",
+        "scripts/host_ops/host_deploy/fleet_config.py",
+    )
+    raw_launch = {"run", "Popen", "check_call", "check_output"}
+    root = Path(__file__).resolve().parents[4]
+    for name in scope:
+        nodes = ast.walk(ast.parse((root / name).read_text()))
+        direct_calls = [
+            node.lineno
+            for node in nodes
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "subprocess"
+            and node.func.attr in raw_launch
+        ]
+        assert direct_calls == [], (name, direct_calls)

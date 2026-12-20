@@ -17,7 +17,7 @@ PNG. Failure is soft by design — snapshot stays usable without text
 recognition (the daemon surfaces `ocr: []` + `ocr_error` and carries on).
 
 Both runs (the swiftc build and the recognition itself) go through
-`base.host.proc.run_bounded`: on timeout the whole process tree dies and the
+`base.host.env.lifecycle.run_bounded`: on timeout the whole process tree dies and the
 post-kill drain is bounded too, so no OCR failure can hold the daemon's
 event loop (a wedged Vision run); the failure still surfaces as
 OcrError.
@@ -31,7 +31,8 @@ from pathlib import Path
 from typing import TypedDict
 
 from base.host.boundary.process import stderr_text, stdout_text
-from base.host.proc import run_bounded
+from base.host.env.lifecycle import child_environment, run_bounded
+from base.host.env.process_lifecycle import ProcessKind
 from base.paths import logs_path
 
 
@@ -78,8 +79,10 @@ def _binary(
         if compiler is None:
             raise OcrError("swiftc not found on PATH — cannot build the OCR helper")
         built = run_bounded(
+            ProcessKind.TOOL,
             [compiler, "-o", str(resolved), str(source)],
-            timeout=120,
+            120,
+            env=child_environment(ProcessKind.TOOL),
             capture_output=True,
             text=True,
         )
@@ -108,7 +111,12 @@ def ocr_image(
     compiled = _binary(binary=binary, source=source, swiftc=swiftc, home=home)
     try:
         ran = run_bounded(
-            [str(compiled), str(path)], timeout=timeout, capture_output=True, text=True
+            ProcessKind.TOOL,
+            [str(compiled), str(path)],
+            timeout,
+            capture_output=True,
+            text=True,
+            env=child_environment(ProcessKind.TOOL),
         )
     except (subprocess.TimeoutExpired, OSError) as e:
         raise OcrError(f"ocr run failed: {e}") from e

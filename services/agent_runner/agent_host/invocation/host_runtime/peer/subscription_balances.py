@@ -19,6 +19,8 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, SubscriptionWindow
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from base.host.env.lifecycle import run_bounded, spawn, stop
+from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, probe_environment
 from base.host.private_storage import write_private_bytes
 from base.lm.harness import RateLimitObserved
@@ -294,7 +296,7 @@ class LocalSubscriptionBalances:
         return probe_environment(
             harness.value,
             environ=self.environ,
-            homes=ProcessHomes(user_home, self.home, self.home),
+            homes=ProcessHomes.from_environment(self.environ, user_home=user_home),
         )
 
     def _probe_antigravity_cli(self, now: datetime) -> tuple[SubscriptionWindow, ...]:
@@ -303,12 +305,13 @@ class LocalSubscriptionBalances:
         executable, user_home = self.antigravity
         env = self._probe_environment(Harness.ANTIGRAVITY, user_home)
         try:
-            proc = subprocess.run(  # noqa: S603 - configured local Antigravity binary with fixed /usage argv
-                list(antigravity_usage_command(executable)),
+            proc = run_bounded(
+                ProcessKind.EXTERNAL_PROBE,
+                antigravity_usage_command(executable),
+                ANTIGRAVITY_CLI_TIMEOUT_S,
+                harness=Harness.ANTIGRAVITY.value,
                 capture_output=True,
                 text=True,
-                timeout=ANTIGRAVITY_CLI_TIMEOUT_S,
-                check=False,
                 env=env,
             )
         except subprocess.TimeoutExpired:
@@ -472,11 +475,13 @@ def _query_codex_rate_limits(
 ) -> Mapping[str, object] | None:
     proc: subprocess.Popen[bytes] | None = None
     try:
-        proc = subprocess.Popen(  # noqa: S603 - configured local Codex binary with fixed app-server argv
+        proc = spawn(
+            ProcessKind.EXTERNAL_PROBE,
             [str(executable), "app-server"],
+            harness=Harness.CODEX.value,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             env=env,
         )
         if proc.stdin is None or proc.stdout is None:
@@ -524,9 +529,18 @@ def _query_codex_rate_limits(
         return None
     finally:
         if proc is not None:
-            with contextlib.suppress(OSError, subprocess.SubprocessError):
-                proc.kill()
-                _ = proc.wait(timeout=2.0)
+            _close_codex_probe(proc)
+
+
+def _close_codex_probe(proc: subprocess.Popen[bytes]) -> None:
+    if proc.stdin is not None:
+        with contextlib.suppress(OSError):
+            proc.stdin.close()
+    try:
+        _ = stop(ProcessKind.EXTERNAL_PROBE, proc, harness=Harness.CODEX.value)
+    finally:
+        if proc.stdout is not None:
+            proc.stdout.close()
 
 
 def parse_codex_rate_limits_json(

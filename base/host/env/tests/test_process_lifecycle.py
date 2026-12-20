@@ -7,7 +7,6 @@ import signal
 import pytest
 
 from base.host.env.process_lifecycle import (
-    DEPLOY_DETACHED_TIMEOUT_S,
     DEPLOY_GIT_TIMEOUT_S,
     DEPLOY_PREFLIGHT_TIMEOUT_S,
     DEPLOY_TIMEOUTS,
@@ -27,6 +26,7 @@ from base.host.env.process_lifecycle import (
     StopRequest,
     StopSpec,
     StopTarget,
+    TimeoutPolicy,
     UnitPolicy,
     deploy_timeout_s,
     fd_limit,
@@ -280,13 +280,10 @@ def test_deploy_timeouts_are_owner_constants_and_fail_fast_for_unknown_operation
     assert DEPLOY_PREFLIGHT_TIMEOUT_S == 60.0
     assert DEPLOY_GIT_TIMEOUT_S == 300.0
     assert DEPLOY_UV_PNPM_TIMEOUT_S == 1800.0
-    assert DEPLOY_DETACHED_TIMEOUT_S == 3600.0
     assert DEPLOY_TIMEOUTS[DeployOperation.PREFLIGHT] == 60.0
     assert DEPLOY_TIMEOUTS[DeployOperation.GIT] == 300.0
     assert DEPLOY_TIMEOUTS[DeployOperation.UV_PNPM] == 1800.0
-    assert DEPLOY_TIMEOUTS[DeployOperation.DETACHED] == 3600.0
     assert deploy_timeout_s("preflight") == 60.0
-    assert deploy_timeout_s("detached") == 3600.0
-    assert lifecycle_for(ProcessKind.DEPLOY_DETACHED).timeout.value == "deploy_detached"
+    assert lifecycle_for(ProcessKind.DEPLOY_DETACHED).timeout is TimeoutPolicy.NONE
     with pytest.raises(ValueError, match="unknown deploy operation"):
         _ = deploy_timeout_s("bogus")

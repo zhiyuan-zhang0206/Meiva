@@ -6,6 +6,7 @@ from typing import cast
 
 import pytest
 
+from base.host.env.process_lifecycle import DeployOperation
 from base.host.system.process_supervisor import ProcessSupervisor, ServiceRef
 from services.agent_runner.host_deploy import (
     DeploymentMode,
@@ -20,7 +21,12 @@ _SERVICE = ServiceRef("io.meiva.test", 501)
 
 
 def _run(
-    args: Sequence[str], _env: dict[str, str] | None, /, *, cwd: Path | None = None
+    args: Sequence[str],
+    _env: dict[str, str] | None,
+    /,
+    *,
+    cwd: Path | None = None,
+    operation: DeployOperation = DeployOperation.PREFLIGHT,
 ) -> tuple[int, str]:
     del args, cwd
     return 0, ""

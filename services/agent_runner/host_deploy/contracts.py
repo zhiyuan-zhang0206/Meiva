@@ -8,6 +8,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Protocol
 
+from base.host.env.process_lifecycle import DeployOperation
 from base.host.host_bootstrap import host_config_path
 
 from .config import LocalDeployConfig
@@ -28,6 +29,7 @@ class SubprocessRunner(Protocol):
         /,
         *,
         cwd: Path | None = None,
+        operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]: ...
 
 

@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from base.host.env.harness_binaries import resolve_harness_binary
+from base.host.env.lifecycle import stop_process
+from base.host.env.process_lifecycle import ProcessKind, StopPlan, spawn_plan
 from base.host.env.processes import agent_auth_env_names
 from base.lm.harness.codex.config import CodexConfig
 from base.lm.harness.codex.frames import (
@@ -165,6 +167,7 @@ class StdioAppServer:
         agent_id: int | None = None,
         max_frame_bytes: int = MAX_FRAME_BYTES,
         oom_score_adj: int | None = None,
+        probe_stop: StopPlan | None = None,
     ) -> None:
         self._command = tuple(command)
         self._cwd = str(cwd)
@@ -174,6 +177,7 @@ class StdioAppServer:
         self._stderr = asyncio.subprocess.PIPE if agent_id is not None else stderr
         self._max_frame_bytes = max_frame_bytes
         self._oom_score_adj = oom_score_adj
+        self._probe_stop = probe_stop
         self._process: asyncio.subprocess.Process | None = None
         self._io: asyncio.SubprocessTransport | None = None
         self._exited: asyncio.Event | None = None
@@ -224,6 +228,8 @@ class StdioAppServer:
             raise RuntimeError("transport already started")
         loop = asyncio.get_running_loop()
         protocol = _AppServerProtocol(loop)
+        kind = ProcessKind.EXTERNAL_CLI if self._probe_stop is None else self._probe_stop.kind
+        plan = spawn_plan(kind, harness="codex")
         io, _ = await loop.subprocess_exec(
             lambda: protocol,
             *self._command,
@@ -232,6 +238,7 @@ class StdioAppServer:
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=self._stderr,
+            start_new_session=plan.start_new_session,
         )
         self._io = io
         self._exited = protocol.exited
@@ -276,10 +283,8 @@ class StdioAppServer:
             return
         self._closing = True
         self._closed = True
-        process = self._process
         try:
-            if process is not None and self._exited is not None:
-                await self._terminate_process(process, self._exited)
+            await self._close_process()
         finally:
             if self._io is not None:
                 self._io.close()
@@ -297,6 +302,18 @@ class StdioAppServer:
                     if self._closed_handler is not None:
                         self._closed_handler(f"app-server task failed: {error}")
         self._fail_pending("transport closed")
+
+    async def _close_process(self) -> None:
+        process, exited = self._process, self._exited
+        if process is None or exited is None:
+            return
+        plan = self._probe_stop
+        if plan is None:
+            await self._terminate_process(process, exited)
+            return
+        if process.stdin is not None:
+            process.stdin.close()
+        _ = await asyncio.to_thread(stop_process, process.pid, plan=plan)
 
     # meiva:note
     # The graceful stop (decision 2026-12-18, rule 5): end stdin first, then terminate and kill

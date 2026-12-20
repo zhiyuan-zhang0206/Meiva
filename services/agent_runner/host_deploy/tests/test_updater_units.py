@@ -11,6 +11,7 @@ from typing import Literal
 import pytest
 from pydantic import TypeAdapter
 
+from base.host.env.process_lifecycle import DeployOperation
 from base.host.system.process_supervisor import ProcessStatus, ServiceRef, ServiceState
 from base.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
@@ -74,7 +75,12 @@ class _BridgeCommands:
         self.bridge_releases = bridge_releases
 
     def __call__(
-        self, args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+        self,
+        args: Sequence[str],
+        _env: dict[str, str] | None,
+        *,
+        cwd: Path | None = None,
+        operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
         if args[0] == "/bin/ps":
             release = self.bridge_releases[int(args[3])]

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import shutil
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
+from base.host.env.process_lifecycle import DeployOperation
 from base.native_process.loaded_commit import read_release_record
 
 from .config import LocalDeployConfig
@@ -53,7 +55,9 @@ def base_release_available(
     if not (repo / "HEAD").is_file():
         return False
     rc, _out = run(
-        ["git", "--git-dir", str(repo), "rev-parse", "--verify", "-q", release_ref(base)], None
+        ["git", "--git-dir", str(repo), "rev-parse", "--verify", "-q", release_ref(base)],
+        None,
+        operation=DeployOperation.GIT,
     )
     return rc == 0
 
@@ -118,13 +122,14 @@ def _build(
                 f"Release .meiva-release.json commit {found} != {announcement.commit_sha}"
             )
 
+    build_runner = partial(run_subprocess, operation=DeployOperation.UV_PNPM)
     cache_hits: list[str] = []
     with recorder.stage("uv_sync") as meta:
         hit = ensure_shared_venv(
             layout.host_home,
             release_dir,
             python_bin=deploy_cfg.python_bin,
-            run=run_subprocess,
+            run=build_runner,
             uv_bin=deploy_cfg.uv_bin,
             extra_path=deploy_cfg.extra_path,
             uv_cache_dir=deploy_cfg.uv_cache_dir,
@@ -148,6 +153,7 @@ def _build(
                 user_home=user_home,
                 meiva_home=tmp_meiva_home,
                 path_env=deploy_cfg.extra_path,
+                network=deploy_cfg.env,
                 run_subprocess=run_subprocess,
             )
         with recorder.stage("host_preflight"):
@@ -159,6 +165,7 @@ def _build(
                 meiva_home=tmp_meiva_home,
                 out=host_plist_path(layout, release_id),
                 path_env=deploy_cfg.extra_path,
+                network=deploy_cfg.env,
                 run_subprocess=run_subprocess,
             )
     finally:
@@ -197,7 +204,7 @@ def _build(
             hit = ensure_shared_node_modules(
                 layout.host_home,
                 release_dir,
-                run=run_subprocess,
+                run=build_runner,
                 pnpm_bin=pnpm_bin,
                 node_bin=node_bin,
                 pnpm_store_path=deploy_cfg.pnpm_store_path,
@@ -213,7 +220,7 @@ def _build(
             hit = ensure_web_build(
                 layout.host_home,
                 release_dir,
-                run=run_subprocess,
+                run=build_runner,
                 force_rebuild=force_rebuild,
                 pnpm_bin=pnpm_bin,
                 node_bin=node_bin,

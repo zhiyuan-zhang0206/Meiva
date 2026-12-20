@@ -27,7 +27,6 @@ from base.native_process.stop_timing import (
 )
 
 __all__ = [
-    "DEPLOY_DETACHED_TIMEOUT_S",
     "DEPLOY_GIT_TIMEOUT_S",
     "DEPLOY_PREFLIGHT_TIMEOUT_S",
     "DEPLOY_TIMEOUTS",
@@ -173,11 +172,11 @@ class DurableRecord(StrEnum):
 
 
 class TimeoutPolicy(StrEnum):
+    NONE = "none"
     CALLER = "caller"
     DEPLOY_PREFLIGHT = "deploy_preflight"
     DEPLOY_GIT = "deploy_git"
     DEPLOY_UV_PNPM = "deploy_uv_pnpm"
-    DEPLOY_DETACHED = "deploy_detached"
 
 
 class UnitPolicy(StrEnum):
@@ -187,13 +186,11 @@ class UnitPolicy(StrEnum):
     PERMISSIONS_HELPER = "permissions_helper"
 
 
-# Deploy tool ceilings (coordinator decision: preflight 60 s, git 300 s, uv/pnpm 1800 s). A
-# detached user rollout is a deliberate long-running one-shot and gets an explicit 3600 s ceiling
-# rather than no bound at all.
+# Per-command deploy ceilings. Detached rollouts survive their invoking shell and use the
+# deadlines of their individual stages.
 DEPLOY_PREFLIGHT_TIMEOUT_S: Final[float] = 60.0
 DEPLOY_GIT_TIMEOUT_S: Final[float] = 300.0
 DEPLOY_UV_PNPM_TIMEOUT_S: Final[float] = 1800.0
-DEPLOY_DETACHED_TIMEOUT_S: Final[float] = 3600.0
 _SIGTERM = 15
 _SIGKILL = 9
 _SIGINT = 2
@@ -203,7 +200,6 @@ class DeployOperation(StrEnum):
     PREFLIGHT = "preflight"
     GIT = "git"
     UV_PNPM = "uv_pnpm"
-    DETACHED = "detached"
 
 
 DEPLOY_TIMEOUTS: Final[Mapping[DeployOperation, float]] = MappingProxyType(
@@ -211,7 +207,6 @@ DEPLOY_TIMEOUTS: Final[Mapping[DeployOperation, float]] = MappingProxyType(
         DeployOperation.PREFLIGHT: DEPLOY_PREFLIGHT_TIMEOUT_S,
         DeployOperation.GIT: DEPLOY_GIT_TIMEOUT_S,
         DeployOperation.UV_PNPM: DEPLOY_UV_PNPM_TIMEOUT_S,
-        DeployOperation.DETACHED: DEPLOY_DETACHED_TIMEOUT_S,
     }
 )
 
@@ -517,7 +512,7 @@ def _normalized_table() -> dict[tuple[ProcessKind, str | None], Lifecycle]:
             _stop(_SIGTERM, STOP_DEFAULT_GRACE_S, StopTarget.GROUP),
             HostDeath.KEEP,
             _Options(
-                timeout=TimeoutPolicy.DEPLOY_DETACHED,
+                timeout=TimeoutPolicy.NONE,
                 stdio=StdioTarget.LOG_FILE,
             ),
         ),

@@ -11,12 +11,11 @@
 # Pure definitions take the planned command, paths and policy values instead of `Host`;
 # the registration shell captures those inputs at its existing effect boundary.
 #
-# `run` is `base.host.proc.run_bounded`, not a second runner: its timeout bounds the whole process
+# `run` uses the TOOL recipe and its lifecycle: its timeout bounds the whole process
 # tree. The five fields are the whole port; another capability gets its own port or a reviewed
 # addition here, so the object does not become a bag of everything the machine can do. `environ`
-# is the process environment as a read-only snapshot, so a component asks the host about a display
-# or a variable of the machine and a test builds a machine that has none; `run` does not use it, a
-# caller that wants a child to run in it passes `env=` itself.
+# is the process environment as a read-only snapshot. The system port derives the default child
+# environment from that snapshot. Callers can pass a prepared environment through `env=`.
 
 from __future__ import annotations
 
@@ -24,12 +23,16 @@ import os
 import pwd
 import shutil
 import socket
-from collections.abc import Callable, Mapping
+import subprocess
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
+from typing import Literal, Unpack, overload
 
-from base.host.proc import CommandRunner, run_bounded
+from base.host.env.lifecycle import child_environment, run_bounded
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.proc import CommandRunner, PopenOptions
 from base.native_process.os_platform import Platform
 
 __all__ = [
@@ -53,11 +56,69 @@ def process_account() -> tuple[int, str, Path]:
     return uid, entry.pw_name, Path(entry.pw_dir)
 
 
+@dataclass(frozen=True, slots=True)
+class _ToolRunner:
+    environment: Mapping[str, str]
+
+    @overload
+    def __call__(
+        self,
+        argv: Sequence[str],
+        *,
+        timeout: float,
+        capture_output: bool = False,
+        input: bytes | str | None = None,
+        text: Literal[True],
+        **options: Unpack[PopenOptions],
+    ) -> subprocess.CompletedProcess[str]: ...
+
+    @overload
+    def __call__(
+        self,
+        argv: Sequence[str],
+        *,
+        timeout: float,
+        capture_output: bool = False,
+        input: bytes | str | None = None,
+        text: Literal[False] | None = None,
+        **options: Unpack[PopenOptions],
+    ) -> subprocess.CompletedProcess[bytes]: ...
+
+    def __call__(
+        self,
+        argv: Sequence[str],
+        *,
+        timeout: float,
+        capture_output: bool = False,
+        input: bytes | str | None = None,
+        text: bool | None = None,
+        **options: Unpack[PopenOptions],
+    ) -> subprocess.CompletedProcess[bytes] | subprocess.CompletedProcess[str]:
+        options.setdefault("env", self.environment)
+        if text:
+            return run_bounded(
+                ProcessKind.TOOL,
+                argv,
+                timeout,
+                capture_output=capture_output,
+                input=input,
+                text=True,
+                **options,
+            )
+        return run_bounded(
+            ProcessKind.TOOL,
+            argv,
+            timeout,
+            capture_output=capture_output,
+            input=input,
+            **options,
+        )
+
+
 @dataclass(frozen=True)
 class Host:
     """This machine as a component sees it: run a command, find a program, platform, user."""
 
-    # `base.host.proc.run_bounded` in production.
     run: CommandRunner
     # `shutil.which` in production: a program name or path to its resolved path, or None.
     which: Callable[[str], str | None]
@@ -82,7 +143,7 @@ class Host:
         # them in would make each of the nineteen call sites read `Platform.current()` and
         # `os.getuid()` itself — the same two system calls, booked once per caller.
         return cls(
-            run=run_bounded,
+            run=_ToolRunner(child_environment(ProcessKind.TOOL, environ=environ)),
             which=shutil.which,
             platform=Platform.current(),
             uid=os.getuid(),

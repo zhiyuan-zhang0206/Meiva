@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter
 
+from base.host.env.process_lifecycle import DeployOperation
 from base.host.net.peer_exchange import HostQuiesceReply
 from base.host.system.process_supervisor import ProcessStatus, ServiceRef, ServiceState
 from base.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
@@ -297,7 +298,11 @@ def _activate_env(tmp_path: Path) -> HostLayout:
 
 def _probe_commands(layout: HostLayout, *, stale_web: bool = False) -> SubprocessRunner:
     def run(
-        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+        args: Sequence[str],
+        _env: dict[str, str] | None,
+        *,
+        cwd: Path | None = None,
+        operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
         if args[0] == "/usr/sbin/lsof":
             if "-d" in args:

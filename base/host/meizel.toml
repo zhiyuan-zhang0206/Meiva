@@ -4,13 +4,16 @@ exports = ["atomic_io.py", "boundary", "converge", "credentials.py", "env", "exi
 "converge" = ["boundary", "system"]
 "credentials.py" = ["env"]
 "env" = ["boundary", "proc.py"]
-"git" = ["boundary", "proc.py"]
+"git" = ["boundary", "env"]
 "net" = ["__init__.py", "boundary"]
 "permissions_helper" = ["boundary", "converge", "net"]
 "private_storage.py" = ["atomic_io.py"]
 "remote_hosts" = ["boundary"]
-"system" = ["atomic_io.py", "proc.py", "runtime_interpreter.py", "tool_pins.py"]
+"resource" = ["env"]
+"runtime_interpreter.py" = ["env"]
+"system" = ["atomic_io.py", "env", "proc.py", "runtime_interpreter.py", "tool_pins.py"]
 "tests" = ["atomic_io.py", "credentials.py", "private_storage.py", "proc.py", "remote_hosts", "resource"]
+"tool_pins.py" = ["env"]
 
 [roots]
 "private_storage.py" = { kinds = ["pid"], why = "open_private_file checks ownership against the current effective user at the file-open boundary before chmod or truncation" }

@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import hashlib
 import stat
-import subprocess
 import sys
 from pathlib import Path
 from typing import Literal, Self
 
 from pydantic import model_validator
 
+from base.host.env.lifecycle import child_environment, run_bounded
+from base.host.env.process_lifecycle import ProcessKind
 from base.native_process.evidence import Digest, EvidenceModel
 
 
@@ -30,18 +31,24 @@ class LoadedRuntimeError(ValueError):
     """The loaded modules are not one canonical installation of this checkout."""
 
 
+def _git_output(repo: Path, *args: str) -> bytes:
+    kind = ProcessKind.TOOL
+    result = run_bounded(
+        kind,
+        ["git", "-C", str(repo), *args],
+        30,
+        capture_output=True,
+        env=child_environment(kind),
+    )
+    result.check_returncode()
+    return result.stdout
+
+
 def source_digest(repo: Path) -> str:
     """Bind the names, modes and bytes Git would include, without changing Git."""
-    head = subprocess.check_output(  # noqa: S603 — fixed read-only Git argv, canonical checkout
-        ["git", "-C", str(repo), "rev-parse", "HEAD"], timeout=30
-    )
-    result = subprocess.run(  # noqa: S603 — fixed read-only Git argv, no shell
-        ["git", "-C", str(repo), "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-        check=True,
-        capture_output=True,
-        timeout=30,
-    )
-    names = sorted(set(result.stdout.split(b"\0")) - {b""})
+    head = _git_output(repo, "rev-parse", "HEAD")
+    listed = _git_output(repo, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+    names = sorted(set(listed.split(b"\0")) - {b""})
     digest = hashlib.sha256(head)
     for encoded in names:
         path = repo / encoded.decode("utf-8")
@@ -58,12 +65,7 @@ def source_digest(repo: Path) -> str:
         else:
             raise RuntimeError(f"unsupported development source member: {path}")
         digest.update(str(mode).encode() + b"\0" + hashlib.sha256(content).digest())
-    if (
-        subprocess.check_output(  # noqa: S603 — same read-only HEAD check
-            ["git", "-C", str(repo), "rev-parse", "HEAD"], timeout=30
-        )
-        != head
-    ):
+    if _git_output(repo, "rev-parse", "HEAD") != head:
         raise RuntimeError("development HEAD changed while reading source")
     return digest.hexdigest()
 

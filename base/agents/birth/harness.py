@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import subprocess
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -141,7 +140,7 @@ def _probe_external(
     *,
     now: datetime,
     environ: Mapping[str, str],
-    cli_runner: CliRunner = subprocess.run,
+    cli_runner: CliRunner | None = None,
     model_prober: ModelProber = probe_cli_models,
 ) -> HarnessProbe:
     binary = HARNESS_BINARIES[harness]
@@ -214,7 +213,7 @@ def probe_local_harnesses(
     *,
     now: datetime,
     environ: Mapping[str, str],
-    cli_runner: CliRunner = subprocess.run,
+    cli_runner: CliRunner | None = None,
     model_prober: ModelProber = probe_cli_models,
 ) -> list[HarnessProbe]:
     resolved_home = _resolved_user_home(user_home, environ)

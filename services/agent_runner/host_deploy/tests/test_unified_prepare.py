@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+from base.host.env.process_lifecycle import DeployOperation
 from base.native_process.loaded_commit import ReleaseRecord
 from services.agent_runner.host_deploy.config import HostUnitConfig, LocalDeployConfig
 from services.agent_runner.host_deploy.contracts import HostLayout
@@ -64,7 +65,13 @@ class Recorder:
         return True
 
     def __call__(
-        self, args: Sequence[str], env: dict[str, str] | None, /, *, cwd: Path | None = None
+        self,
+        args: Sequence[str],
+        env: dict[str, str] | None,
+        /,
+        *,
+        cwd: Path | None = None,
+        operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
         if args[0].endswith("/uv"):
             self.uv += 1

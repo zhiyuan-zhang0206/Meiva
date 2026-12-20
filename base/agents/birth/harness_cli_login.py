@@ -12,6 +12,8 @@ from base.api_contracts.agent_contract import (
 )
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.host.env.lifecycle import run_bounded
+from base.host.env.process_lifecycle import ProcessKind
 
 
 @dataclass(frozen=True)
@@ -121,18 +123,24 @@ def cli_login(
     *,
     environment: Mapping[str, str],
     now: datetime,
-    runner: CliRunner = subprocess.run,
+    runner: CliRunner | None = None,
 ) -> LoginEvidence:
     args = _CLI_STATUS_ARGS[harness]
-    env = dict(environment)
     try:
-        done = runner(
-            [binary, *args],
-            capture_output=True,
-            text=True,
-            timeout=_LOGIN_TIMEOUTS[harness],
-            env=env,
-        )
+        argv = [binary, *args]
+        timeout = _LOGIN_TIMEOUTS[harness]
+        if runner is None:
+            done = run_bounded(
+                ProcessKind.EXTERNAL_PROBE,
+                argv,
+                timeout,
+                harness=harness.value,
+                capture_output=True,
+                text=True,
+                env=environment,
+            )
+        else:
+            done = runner(argv, capture_output=True, text=True, timeout=timeout, env=environment)
     except subprocess.TimeoutExpired:
         return LoginEvidence(
             signed_in=None, detail=f"`{binary} {' '.join(args)}` did not answer in time"

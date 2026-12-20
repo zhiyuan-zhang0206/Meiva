@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from typing import TypeGuard
 
 from base.host.boundary.untyped import object_of
+from base.host.env.lifecycle import child_environment, run_bounded
+from base.host.env.process_lifecycle import ProcessKind
 
 LOCAL_HOST_NAMES = frozenset({"local", "localhost"})
 
@@ -120,8 +122,13 @@ class Host:
             # caller-supplied string reaches it unquoted, because a run() payload
             # travels on stdin and every other argument is a literal or a path.
             # meiva:link scripts/host_ops/docs/harness-onboarding.md
-            completed = subprocess.run(  # noqa: S603
-                argv, input=stdin, capture_output=True, timeout=timeout, check=False
+            completed = run_bounded(
+                ProcessKind.TOOL,
+                argv,
+                timeout,
+                input=stdin,
+                capture_output=True,
+                env=child_environment(ProcessKind.TOOL),
             )
         except subprocess.TimeoutExpired:
             return Result(self.name, command, 124, "", f"timed out after {timeout:.0f}s")

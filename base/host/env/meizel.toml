@@ -6,14 +6,14 @@ exports = ["agent_env.py", "agent_slices.py", "boot_actions.py", "credential_con
 "harness_binaries.py" = ["agent_env.py", "harness_paths.py"]
 "harness_paths.py" = ["agent_env.py"]
 "health_ports.py" = ["port_table.py", "registry.py"]
-"lifecycle.py" = ["process_lifecycle.py"]
+"lifecycle.py" = ["process_lifecycle.py", "processes.py"]
 "process_lifecycle.py" = []
 "processes.py" = ["agent_env.py", "credential_contract.py", "harness_paths.py", "process_lifecycle.py"]
 "tests" = ["agent_env.py", "agent_slices.py", "credential_contract.py", "harness", "harness_binaries.py", "lifecycle.py", "port_lease.py", "port_table.py", "process_lifecycle.py", "processes.py"]
 
 [roots]
 "boot_actions.py" = { kinds = ["environ", "random"], why = "The program-level operation that points this process at a scratch MEIVA_HOME before the first application import, and that names the scratch home it creates at random under the temporary directory; nothing else in base.host.env writes the process environment" }
-"lifecycle.py" = { kinds = ["pid"], why = "the host-death watch checks whether this process leads its own process group (os.getpid/os.getpgrp) so EOF kills its group only when it owns one, never its parent's group; this is this process's own identity statement and cannot come from a caller" }
+"lifecycle.py" = { kinds = ["clock", "environ", "home", "pid"], why = "local command boundaries snapshot the account environment and home for process recipes, stop real children using a monotonic deadline, and check whether the current process leads the group before the host-death watch signals it" }
 "port_lease.py" = { kinds = ["pid"], why = "the holder of a lease is the process holding the flock (`os.getpid()`) and each user owns one lease namespace (`os.getuid()`); caller-supplied ids would let one process answer for another's lease or write into somebody else's namespace" }
 "registry.py" = { kinds = ["environ"], why = "process_environment exposes the live process environment to composition roots" }
 

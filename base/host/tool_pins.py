@@ -3,6 +3,9 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+from base.host.env.lifecycle import child_environment, run_bounded
+from base.host.env.process_lifecycle import ProcessKind
+
 # meiva:link base/host/docs/tool-pins.md
 UV_VERSION = "0.13.1"
 
@@ -20,7 +23,14 @@ UV_ASSET_SHA256: dict[str, str] = {
 def brew_prefix(formula: str = "") -> Path:
     cmd = ["brew", "--prefix", *([formula] if formula else [])]
     try:
-        out = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    except FileNotFoundError:
+        out = run_bounded(
+            ProcessKind.TOOL,
+            cmd,
+            10,
+            capture_output=True,
+            text=True,
+            env=child_environment(ProcessKind.TOOL),
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):
         return Path("/opt/homebrew")
     return Path(out.stdout.strip() or "/opt/homebrew")

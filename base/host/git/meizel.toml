@@ -1,4 +1,4 @@
-exports = ["host_version.py"]
+exports = ["gitenv.py", "host_version.py"]
 
 [uses]
 "host_version.py" = ["gitenv.py", "host_version_plan.py"]

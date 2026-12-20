@@ -19,8 +19,9 @@ from pathlib import Path
 from typing import Literal, assert_never
 
 from base.host.boundary.options import attribute, options
+from base.host.env.lifecycle import child_environment, run_bounded
+from base.host.env.process_lifecycle import DeployOperation, ProcessKind, deploy_timeout_s
 from base.host.net.browser_origins import parse_browser_origins, split_browser_origins
-from base.host.proc import run_bounded
 
 _KEY_FILE = "meiva-build-key"
 _FRONTEND_BIND_HOST = "127.0.0.1"
@@ -56,6 +57,7 @@ def plan_frontend_build(
 
 def _frontend_source_names(frontend_dir: Path) -> list[bytes]:
     result = run_bounded(
+        ProcessKind.TOOL,
         [
             "git",
             "-C",
@@ -66,7 +68,8 @@ def _frontend_source_names(frontend_dir: Path) -> list[bytes]:
             "--exclude-standard",
             "-z",
         ],
-        timeout=30.0,
+        30.0,
+        env=child_environment(ProcessKind.TOOL),
         capture_output=True,
     )
     if result.returncode != 0:
@@ -143,7 +146,15 @@ def key_from_parts(
 
 def _node_version() -> str | None:
     try:
-        result = run_bounded(["node", "--version"], timeout=30.0, capture_output=True, text=True)
+        kind = ProcessKind.TOOL
+        result = run_bounded(
+            kind,
+            ["node", "--version"],
+            30,
+            capture_output=True,
+            text=True,
+            env=child_environment(kind),
+        )
     except (OSError, subprocess.SubprocessError):
         return None
     if result.returncode != 0:
@@ -169,7 +180,15 @@ def record(frontend_dir: Path, key: str) -> None:
 
 
 def _pnpm_build(frontend_dir: Path) -> int:
-    return subprocess.run(["pnpm", "run", "build"], cwd=str(frontend_dir), check=False).returncode
+    kind = ProcessKind.DEPLOY_CHILD
+    result = run_bounded(
+        kind,
+        ["pnpm", "run", "build"],
+        deploy_timeout_s(DeployOperation.UV_PNPM),
+        cwd=frontend_dir,
+        env=child_environment(kind),
+    )
+    return result.returncode
 
 
 def finalize_frontend_build(

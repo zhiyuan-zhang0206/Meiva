@@ -32,13 +32,10 @@ from base.native_process.ownership import OwnedProcess, capture_tree, process_ar
 
 __all__ = [
     "CommandRunner",
-    "SubprocessError",
     "TreeCapture",
     "run_bounded",
     "terminate_owned_tree",
 ]
-
-SubprocessError = subprocess.SubprocessError
 
 # psutil exceptions that mean "the process is already gone / not ours to touch" —
 # expected during a teardown, not an error: between enumerating a tree and
@@ -373,6 +370,7 @@ def run_bounded(
     capture_output: bool = False,
     input: bytes | str | None = None,
     text: Literal[True],
+    on_stop: Callable[[subprocess.Popen[bytes] | subprocess.Popen[str]], None] | None = None,
     **popen_kwargs: Unpack[PopenOptions],
 ) -> subprocess.CompletedProcess[str]: ...
 
@@ -385,6 +383,7 @@ def run_bounded(
     capture_output: bool = False,
     input: bytes | str | None = None,
     text: Literal[False] | None = None,
+    on_stop: Callable[[subprocess.Popen[bytes] | subprocess.Popen[str]], None] | None = None,
     **popen_kwargs: Unpack[PopenOptions],
 ) -> subprocess.CompletedProcess[bytes]: ...
 
@@ -419,6 +418,7 @@ def run_bounded(
     capture_output: bool = False,
     input: bytes | str | None = None,
     text: bool | None = None,
+    on_stop: Callable[[subprocess.Popen[bytes] | subprocess.Popen[str]], None] | None = None,
     **popen_kwargs: Unpack[PopenOptions],
 ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
     options = _spawn_options(
@@ -431,7 +431,7 @@ def run_bounded(
             communicate(timeout=timeout) if input is None else communicate(input, timeout=timeout)
         )
     except subprocess.TimeoutExpired as exc:
-        kill_process_tree(proc.pid)
+        _stop_command(proc, on_stop)
         with contextlib.suppress(subprocess.TimeoutExpired):
             drained = communicate(timeout=_DRAIN_TIMEOUT_S)
             if _is_pair(drained):
@@ -440,10 +440,20 @@ def run_bounded(
                 setattr(exc, "stderr", kind(drained[1]))  # noqa: B010
         raise
     except BaseException:
-        kill_process_tree(proc.pid)
+        _stop_command(proc, on_stop)
         proc.poll()
         raise
     return _completed(argv, proc.returncode, communicated, text=bool(text))
+
+
+def _stop_command(
+    proc: subprocess.Popen[bytes] | subprocess.Popen[str],
+    on_stop: Callable[[subprocess.Popen[bytes] | subprocess.Popen[str]], None] | None,
+) -> None:
+    if on_stop is None:
+        kill_process_tree(proc.pid)
+    else:
+        on_stop(proc)
 
 
 # meiva:note

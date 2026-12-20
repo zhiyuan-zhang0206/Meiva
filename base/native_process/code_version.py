@@ -25,6 +25,7 @@ posture or cached process-global version.
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 from base.native_process import loaded_commit
@@ -36,7 +37,12 @@ class CodeVersionError(RuntimeError):
     """This process's code version cannot be determined."""
 
 
-def first_parent_count(repo: Path, rev: str = "HEAD") -> int:
+def first_parent_count(
+    repo: Path,
+    rev: str = "HEAD",
+    *,
+    run_git: Callable[[Path, list[str]], subprocess.CompletedProcess[str]] | None = None,
+) -> int:
     """The number of first-parent commits reachable from `rev` in `repo`.
 
     Raises:
@@ -44,7 +50,10 @@ def first_parent_count(repo: Path, rev: str = "HEAD") -> int:
             git is missing, or git does not answer in time.
     """
     argv = ["git", "rev-list", "--count", "--first-parent", rev]
-    result = _run_git(repo, argv)
+    try:
+        result = (_run_git if run_git is None else run_git)(repo, argv)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise CodeVersionError(f"`{' '.join(argv)}` did not run in {repo}: {exc}") from exc
     if result.returncode != 0:
         raise CodeVersionError(
             f"`{' '.join(argv)}` failed in {repo} (exit {result.returncode}): "
@@ -59,17 +68,14 @@ def first_parent_count(repo: Path, rev: str = "HEAD") -> int:
 
 
 def _run_git(repo: Path, argv: list[str]) -> subprocess.CompletedProcess[str]:
-    try:
-        return subprocess.run(  # noqa: S603 — git + fixed flags; `rev` is a captured sha
-            argv,
-            cwd=repo,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=_GIT_TIMEOUT_S,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise CodeVersionError(f"`{' '.join(argv)}` did not run in {repo}: {exc}") from exc
+    return subprocess.run(  # noqa: S603 — git + fixed flags; `rev` is a captured sha
+        argv,
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=_GIT_TIMEOUT_S,
+    )
 
 
 class CodeVersion:

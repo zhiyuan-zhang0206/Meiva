@@ -17,7 +17,7 @@ the bound, and nobody's global config is edited.
 
 `ConnectTimeout` is worth setting but is **not** the bound: an ssh can wedge
 locally *before* the connect that `ConnectTimeout` governs. The only real bound
-is the caller's: `base.host.proc.run_bounded`.
+is the caller's: `base.host.env.lifecycle.run_bounded`.
 """
 
 from __future__ import annotations

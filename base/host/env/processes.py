@@ -38,7 +38,6 @@ from base.host.env.agent_env import (
 from base.host.env.credential_contract import CREDENTIAL_NAMES
 from base.host.env.harness_paths import harness_child_path, harness_unit_path
 from base.host.env.process_lifecycle import (
-    DEPLOY_DETACHED_TIMEOUT_S,
     DEPLOY_GIT_TIMEOUT_S,
     DEPLOY_PREFLIGHT_TIMEOUT_S,
     DEPLOY_TIMEOUTS,
@@ -72,7 +71,6 @@ from base.paths.host_home import HOST_HOME_ENV, host_home
 
 __all__ = [
     "BASE_OS_KEYS",
-    "DEPLOY_DETACHED_TIMEOUT_S",
     "DEPLOY_GIT_TIMEOUT_S",
     "DEPLOY_PREFLIGHT_TIMEOUT_S",
     "DEPLOY_TIMEOUTS",
@@ -133,7 +131,7 @@ NETWORK_PROXY_KEYS: Final[frozenset[str]] = frozenset(
     }
 )
 OS_PASSTHROUGH_KEYS: Final[frozenset[str]] = frozenset(
-    {"DISPLAY", "WAYLAND_DISPLAY", "USER", "LOGNAME"}
+    {"DISPLAY", "WAYLAND_DISPLAY", "USER", "LOGNAME", "SSH_AUTH_SOCK"}
 )
 BASE_OS_KEYS: Final[frozenset[str]] = (
     frozenset(TEMP_DIR_KEYS)
@@ -240,6 +238,7 @@ AGENT_AUTH_ENV: Final[Mapping[str, AgentAuthEnv]] = MappingProxyType(
                 "ANTHROPIC_CUSTOM_HEADERS",
                 "ANTHROPIC_WORKSPACE_ID",
                 "CLAUDE_CONFIG_DIR",
+                "CLAUDECODE",
             ),
             closes_parent=True,
         ),
@@ -339,6 +338,13 @@ _DEPLOY_CHILD_RECIPE = ProcessRecipe(
         LaunchFact("MEIVA_TURBOPACK_ROOT", _PATH_FACT, required=False),
         LaunchFact("NEXT_PUBLIC_GATEWAY_PORT", _INTEGER_FACT, required=False),
         LaunchFact("GIT_ALTERNATE_OBJECT_DIRECTORIES", _PATH_LIST_FACT, required=False),
+        LaunchFact("GIT_INDEX_FILE", _PATH_FACT, required=False),
+        LaunchFact("GIT_AUTHOR_NAME", required=False),
+        LaunchFact("GIT_AUTHOR_EMAIL", required=False),
+        LaunchFact("GIT_AUTHOR_DATE", required=False),
+        LaunchFact("GIT_COMMITTER_NAME", required=False),
+        LaunchFact("GIT_COMMITTER_EMAIL", required=False),
+        LaunchFact("GIT_COMMITTER_DATE", required=False),
     ),
     host_home_env=HOST_HOME_ENV,
     meiva_home_env=MEIVA_HOME_ENV,

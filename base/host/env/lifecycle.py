@@ -14,14 +14,15 @@ import os
 import signal
 import subprocess
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Literal, Unpack, overload
+from pathlib import Path
+from typing import IO, Literal, Unpack, overload
 
 import psutil
 
-from base.clock import Timers
+from base.clock import SYSTEM_TIMERS, Timers
 from base.host.env.process_lifecycle import (
     FdLimit,
     ProcessKind,
@@ -34,21 +35,25 @@ from base.host.env.process_lifecycle import (
     spawn_plan,
     stop_plan,
 )
+from base.host.env.processes import ProcessHomes, process_environment
 from base.host.proc import PopenOptions
 from base.host.proc import run_bounded as _tree_run_bounded
 from base.native_process.os_platform import DAEMON_FD_LIMIT, raise_fd_limit
 from base.native_process.ownership import OwnedProcess, capture_tree
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL, ProcessControl
+from base.paths.home import user_home
 
 __all__ = [
     "HostDeathWatch",
     "StopOutcome",
     "StopResult",
     "apply_fd_limit",
+    "child_environment",
     "host_death_watch",
     "run_bounded",
-    "run_one_shot",
     "signal_target",
+    "spawn",
+    "spawn_logged",
     "stop",
     "stop_process",
 ]
@@ -132,26 +137,87 @@ def run_bounded(
     tested tree-bounded `base.host.proc.run_bounded` mechanics execute the bound: on expiry the
     whole captured tree dies before `TimeoutExpired` propagates, with partial output preserved.
     """
-    plan = spawn_plan(kind, harness=harness, sidecar=sidecar)
     timeout = _positive_timeout(timeout_s)
-    for name in _FORBIDDEN_SPAWN_OPTIONS:
-        if name in popen_kwargs:
-            raise ValueError(f"the process lifecycle owns {name}, not the caller")
-    options = PopenOptions(**popen_kwargs)
-    options["start_new_session"] = plan.start_new_session
+    plan = stop_plan(kind, StopReason.TIMEOUT, harness=harness, sidecar=sidecar)
+
+    def stop_child(child: SyncProcess) -> None:
+        _ = stop_process(child, plan=plan)
+
+    options = _planned_options(kind, harness, sidecar, popen_kwargs)
     return _tree_run_bounded(
         argv,
         timeout=timeout,
         capture_output=capture_output,
         input=input,
         text=text,
+        on_stop=stop_child,
         **options,
     )
 
 
-# The design's timeout column also names the owner entry `run_one_shot`; both names are the same
-# bounded one-shot helper.
-run_one_shot = run_bounded
+def child_environment(
+    kind: ProcessKind,
+    *,
+    environ: Mapping[str, str] | None = None,
+    launch_facts: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Apply a child recipe at a local process boundary that has no host configuration object."""
+    source = os.environ if environ is None else environ
+    home = user_home()
+    return process_environment(
+        kind,
+        environ=source,
+        homes=ProcessHomes.from_environment(source, user_home=home),
+        launch_facts=launch_facts,
+    )
+
+
+def _planned_options(
+    kind: ProcessKind | str,
+    harness: str | None,
+    sidecar: SidecarKind | None,
+    popen_kwargs: PopenOptions,
+) -> PopenOptions:
+    for name in _FORBIDDEN_SPAWN_OPTIONS:
+        if name in popen_kwargs:
+            raise ValueError(f"the process lifecycle owns {name}, not the caller")
+    plan = spawn_plan(kind, harness=harness, sidecar=sidecar)
+    options = PopenOptions(**popen_kwargs)
+    options["start_new_session"] = plan.start_new_session
+    return options
+
+
+def spawn(
+    kind: ProcessKind,
+    argv: Sequence[str],
+    *,
+    harness: str | None = None,
+    env: Mapping[str, str],
+    stdin: int | None = None,
+    stdout: int | IO[bytes] | None = None,
+    stderr: int | None = None,
+) -> subprocess.Popen[bytes]:
+    """Start a byte-stream child for an adapter that owns its protocol."""
+    plan = spawn_plan(kind, harness=harness)
+    return subprocess.Popen(  # noqa: S603
+        argv,
+        env=env,
+        stdin=stdin,
+        stdout=stdout,
+        stderr=stderr,
+        start_new_session=plan.start_new_session,
+    )
+
+
+def spawn_logged(
+    kind: ProcessKind, argv: Sequence[str], log_path: Path, *, env: Mapping[str, str]
+) -> subprocess.Popen[bytes]:
+    """Start a detached child with stdin closed and both output streams in one log."""
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("ab") as log:
+        return spawn(
+            kind, argv, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT
+        )
 
 
 def signal_target(
@@ -231,10 +297,9 @@ def _target_alive(
     members: Sequence[OwnedProcess],
 ) -> bool:
     if target is StopTarget.GROUP:
-        if members:
-            return _members_alive(members)
-        if process is not None and process.poll() is None:
-            return True
+        # A session can still have members after its leader exits and reparents them.
+        if process is not None:
+            _ = process.poll()
         try:
             process_control.killpg(pid, 0)
         except ProcessLookupError:
@@ -310,7 +375,7 @@ def stop_process(
     target: int | SyncProcess,
     *,
     plan: StopPlan,
-    timers: Timers,
+    timers: Timers = SYSTEM_TIMERS,
     process_control: ProcessControl = SYSTEM_PROCESS_CONTROL,
     process: SyncProcess | None = None,
     request: Callable[[], None] | None = None,
@@ -391,7 +456,7 @@ def stop(
     sidecar: SidecarKind | None = None,
     process: SyncProcess | None = None,
     request: Callable[[], None] | None = None,
-    timers: Timers,
+    timers: Timers = SYSTEM_TIMERS,
     process_control: ProcessControl = SYSTEM_PROCESS_CONTROL,
 ) -> StopResult:
     """Resolve the kind/reason stop plan and execute it against the real target."""

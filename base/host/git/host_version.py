@@ -19,7 +19,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from subprocess import SubprocessError
 
+from base.host.env.lifecycle import child_environment, run_bounded
+from base.host.env.process_lifecycle import ProcessKind
 from base.host.git.gitenv import git_env
 from base.host.git.host_version_plan import (
     PyprojectVersionError,
@@ -28,7 +31,6 @@ from base.host.git.host_version_plan import (
     unreadable_pyproject_message,
     version_from_pyproject,
 )
-from base.host.proc import SubprocessError, run_bounded
 
 _GIT_TIMEOUT_S = 10.0
 
@@ -61,12 +63,13 @@ def host_version_from_repo(repo: Path) -> str:
 def _derived(repo: Path, environ: Mapping[str, str]) -> tuple[str, str] | None:
     """(bare version, short sha) from `repo`'s HEAD commit, or None."""
     try:
-        result = run_bounded(  # git + fixed args, no user input
+        result = run_bounded(
+            ProcessKind.TOOL,
             ["git", "-C", str(repo), "log", "-1", "--format=%cd|%h", "--date=short"],
+            _GIT_TIMEOUT_S,
             capture_output=True,
             text=True,
-            env=git_env(environ),
-            timeout=_GIT_TIMEOUT_S,
+            env=git_env(child_environment(ProcessKind.TOOL, environ=environ)),
         )
     except (OSError, SubprocessError):
         return None

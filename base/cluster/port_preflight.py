@@ -7,7 +7,6 @@ import socket
 from collections.abc import Collection
 from ipaddress import IPv6Address, ip_address
 
-import base.host.proc
 from base.cluster.listener_plan import (
     LOOPBACK_ALIASES,
     LSOF_CANDIDATE_PATHS,
@@ -20,6 +19,8 @@ from base.cluster.listener_plan import (
     resolve_lsof_argv,
 )
 from base.cluster.machine import MachineIdentityReader
+from base.host.env.lifecycle import child_environment, run_bounded
+from base.host.env.process_lifecycle import ProcessKind
 
 __all__ = [
     "LOOPBACK_ALIASES",
@@ -77,7 +78,14 @@ def _lsof_listener_output(port: int, *, fields: str) -> str:
             "and not in the standard locations"
         )
     try:
-        out = base.host.proc.run_bounded(argv, capture_output=True, text=True, timeout=10)
+        out = run_bounded(
+            ProcessKind.TOOL,
+            argv,
+            10,
+            capture_output=True,
+            text=True,
+            env=child_environment(ProcessKind.TOOL),
+        )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ListenerDiscoveryError(f"listener discovery failed on port {port}: {exc}") from exc
     parse_lsof_pids(port, out.returncode, out.stdout, out.stderr)
@@ -110,7 +118,14 @@ def _lsof_listener_name_addrs(port: int) -> set[str]:
     if argv is None:
         return set()
     try:
-        out = base.host.proc.run_bounded(argv, capture_output=True, text=True, timeout=10)
+        out = run_bounded(
+            ProcessKind.TOOL,
+            argv,
+            10,
+            capture_output=True,
+            text=True,
+            env=child_environment(ProcessKind.TOOL),
+        )
     except (OSError, subprocess.TimeoutExpired):
         return set()
     return parse_lsof_listener_addrs(port, out.returncode, out.stdout)

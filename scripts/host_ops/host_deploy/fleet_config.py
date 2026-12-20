@@ -12,6 +12,9 @@ import httpx
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.host.env.lifecycle import child_environment, run_bounded
+from base.host.env.process_lifecycle import DeployOperation, ProcessKind, deploy_timeout_s
+from base.host.git.gitenv import git_env
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     read_bootstrap_config,
     read_local_token,
@@ -98,7 +101,19 @@ class FleetRolloutResult:
 
 
 def default_runner(argv: Sequence[str], stdin: bytes | None = None) -> tuple[int, str, str]:
-    completed = subprocess.run(list(argv), input=stdin, capture_output=True, check=False)  # noqa: S603
+    kind = ProcessKind.DEPLOY_CHILD
+    timeout = deploy_timeout_s(DeployOperation.GIT)
+    try:
+        completed = run_bounded(
+            kind,
+            argv,
+            timeout,
+            input=stdin,
+            capture_output=True,
+            env=git_env(child_environment(kind)),
+        )
+    except subprocess.TimeoutExpired:
+        return 124, "", f"{argv[0]} timed out after {timeout:g}s"
     stdout = completed.stdout.decode("utf-8", errors="replace") if completed.stdout else ""
     stderr = completed.stderr.decode("utf-8", errors="replace") if completed.stderr else ""
     return completed.returncode, stdout, stderr

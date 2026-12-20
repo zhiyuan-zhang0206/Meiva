@@ -16,6 +16,8 @@ from base.agents.model.harness_models import (
 )
 from base.api_contracts.agent_contract import Harness
 from base.host.boundary.untyped import object_of
+from base.host.env.lifecycle import run_bounded
+from base.host.env.process_lifecycle import ProcessKind
 from base.lm.harness.codex import JsonRpcError, TransportClosedError
 from base.lm.harness.codex.session import (
     CodexAppServerProbe,
@@ -65,8 +67,8 @@ def _run_cli(
     *,
     stdin_payload: str | None,
     timeout: float,
-    env: dict[str, str],
-    runner: StdinRunner,
+    env: Mapping[str, str],
+    runner: StdinRunner | None,
 ) -> tuple[str | None, str | None]:
     kwargs: dict[str, object] = {
         "capture_output": True,
@@ -77,7 +79,19 @@ def _run_cli(
     if stdin_payload is not None:
         kwargs["input"] = stdin_payload
     try:
-        done = runner(argv, **kwargs)
+        if runner is None:
+            done = run_bounded(
+                ProcessKind.EXTERNAL_PROBE,
+                argv,
+                timeout,
+                harness=Harness.CLAUDE_CODE.value,
+                capture_output=True,
+                text=True,
+                input=stdin_payload,
+                env=env,
+            )
+        else:
+            done = runner(argv, **kwargs)
     except subprocess.TimeoutExpired as exc:
         partial = _decode_timeout_stdout(exc.stdout)
         if partial.strip():
@@ -148,9 +162,8 @@ def probe_codex_status(
 
 
 def _probe_claude_models(
-    binary: str, *, environment: Mapping[str, str], runner: StdinRunner
+    binary: str, *, environment: Mapping[str, str], runner: StdinRunner | None
 ) -> CatalogProbeResult:
-    env = {key: value for key, value in environment.items() if key != "CLAUDECODE"}
     stdin_payload = (
         json.dumps(
             {
@@ -174,7 +187,7 @@ def _probe_claude_models(
         ],
         stdin_payload=stdin_payload,
         timeout=_CLAUDE_INITIALIZE_TIMEOUT_S,
-        env=env,
+        env=environment,
         runner=runner,
     )
     if stdout is None:
@@ -192,7 +205,7 @@ def probe_cli_models(
     user_home: Path,
     environment: Mapping[str, str],
     agy_stdout: str | None = None,
-    runner: StdinRunner = subprocess.run,
+    runner: StdinRunner | None = None,
 ) -> CatalogProbeResult:
     if harness is Harness.ANTIGRAVITY:
         if agy_stdout is None:

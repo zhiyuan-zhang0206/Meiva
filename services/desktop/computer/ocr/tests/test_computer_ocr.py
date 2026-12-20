@@ -5,7 +5,7 @@ emits physical pixels, top-left origin), soft-failure surface (OcrError on
 build/run problems), and the build-on-demand binary cache. The Swift
 recognition itself is exercised live on the preview cluster, not in unit
 tests (same stance as the permissions-helper tests). The subprocess runs go
-through `base.host.proc.run_bounded` — its own tests own the bounded-kill
+through `base.host.env.lifecycle.run_bounded` — its own tests own the bounded-kill
 behavior; here the seam is patched.
 """
 

@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import subprocess
 import sys
 import time
 from collections.abc import Sequence
@@ -11,6 +10,8 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
+from base.host.env.lifecycle import child_environment, spawn_logged
+from base.host.env.process_lifecycle import ProcessKind
 from base.paths.home import user_home as resolve_user_home
 from base.paths.host_home import host_home
 from services.agent_runner.host_deploy import DEFAULT_BROWSER_PORT
@@ -308,27 +309,25 @@ def _detach_fleet(argv: Sequence[str], log_dir: Path) -> int:
     killed with it, while a process in its own session keeps going and leaves its whole output
     in the log.
     """
-    log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / f"fleet-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.log"
-    with log_path.open("ab") as log:
-        child = subprocess.Popen(  # noqa: S603 - this interpreter re-running this command
-            [sys.executable, "-m", "scripts.host_ops.host_deploy.cli", *argv, "--in-session"],
-            start_new_session=True,
-            stdin=subprocess.DEVNULL,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-        )
+    kind = ProcessKind.DEPLOY_DETACHED
+    child = spawn_logged(
+        kind,
+        [sys.executable, "-m", "scripts.host_ops.host_deploy.cli", *argv, "--in-session"],
+        log_path,
+        env=child_environment(kind),
+    )
     _ = sys.stderr.write(
         f"fleet update runs in its own session (pid {child.pid}); log: {log_path}\n"
     )
     with log_path.open("rb") as relay:
         while True:
-            done = child.poll() is not None
+            returncode = child.poll()
             if chunk := relay.read():
                 _ = sys.stdout.buffer.write(chunk)
                 _ = sys.stdout.flush()
-            if done:
-                return child.returncode
+            if returncode is not None:
+                return returncode
             time.sleep(0.5)
 
 

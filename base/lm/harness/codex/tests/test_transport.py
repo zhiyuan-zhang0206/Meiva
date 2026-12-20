@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 from itertools import pairwise
 from pathlib import Path
@@ -8,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from base.clock.tests.fakes import system_clock
+from base.host.env.process_lifecycle import ProcessKind, stop_plan
 from base.lm.harness.base_session import SessionBinding
 from base.lm.harness.codex import CodexConfig
 from base.lm.harness.codex.frames import JsonObject, JsonRpcError, TransportClosedError, as_object
@@ -110,6 +112,30 @@ async def test_close_reaps_app_server_while_descendant_keeps_stderr_open(tmp_pat
         assert isinstance((await server.request("hold_stderr", {}))["pid"], int)
         await asyncio.wait_for(server.close(), timeout=2)
         assert server.returncode is not None
+    finally:
+        (tmp_path / "release-stderr").touch()
+        await server.close()
+
+
+async def test_probe_stops_the_group_after_app_server_exits(tmp_path: Path) -> None:
+    plan = stop_plan(ProcessKind.EXTERNAL_PROBE, harness="codex")
+    server = StdioAppServer(
+        [sys.executable, str(SERVER)],
+        cwd=tmp_path,
+        environ={},
+        probe_stop=plan,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    await server.start()
+    try:
+        assert server.pid is not None
+        assert os.getpgid(server.pid) == server.pid
+        assert isinstance((await server.request("hold_stderr", {}))["pid"], int)
+        await server.close()
+        assert server.stderr is not None
+        # The descendant holds stderr open until the marker is written or its group stops.
+        async with asyncio.timeout(5):
+            assert await server.stderr.read() == b""
     finally:
         (tmp_path / "release-stderr").touch()
         await server.close()

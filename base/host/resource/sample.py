@@ -9,6 +9,8 @@ import subprocess
 from collections.abc import Callable
 from typing import Protocol
 
+from base.host.env.lifecycle import child_environment, run_bounded
+from base.host.env.process_lifecycle import ProcessKind
 from base.host.resource.reading import (
     BATTERY_READ_ARGV,
     BATTERY_READ_TIMEOUT_S,
@@ -65,21 +67,32 @@ def _figures(mem: _VirtualMemory, disk: _DiskUsage) -> tuple[MemoryFigures, Disk
 def battery_sample(
     *,
     platform: str,
-    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    run: Callable[..., subprocess.CompletedProcess[str]] | None = None,
 ) -> BatteryFields:
     if platform != "darwin":
         return {}
     try:
-        out = run(
-            list(BATTERY_READ_ARGV),
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=BATTERY_READ_TIMEOUT_S,
-        ).stdout
+        if run is None:
+            kind = ProcessKind.TOOL
+            result = run_bounded(
+                kind,
+                BATTERY_READ_ARGV,
+                BATTERY_READ_TIMEOUT_S,
+                capture_output=True,
+                text=True,
+                env=child_environment(kind),
+            )
+        else:
+            result = run(
+                list(BATTERY_READ_ARGV),
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=BATTERY_READ_TIMEOUT_S,
+            )
     except (OSError, subprocess.SubprocessError):
         return {}
-    return parse_battery(out)
+    return parse_battery(result.stdout)
 
 
 # meiva:note

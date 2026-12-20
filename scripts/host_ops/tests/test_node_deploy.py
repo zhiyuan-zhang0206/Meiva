@@ -12,6 +12,7 @@ from pydantic import TypeAdapter
 
 from base.db.sqlite.schema import ensure_database
 from base.db.sqlite.schemas.host import HOST_DB
+from base.host.env.process_lifecycle import DeployOperation
 from base.host.system.process_supervisor import ProcessStatus, ServiceRef, ServiceState
 from base.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
@@ -120,7 +121,11 @@ def test_stage_preflight_pass_and_fail_closed(tmp_path: Path) -> None:
     calls: list[list[str]] = []
 
     def fail_preflight(
-        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+        args: Sequence[str],
+        _env: dict[str, str] | None,
+        *,
+        cwd: Path | None = None,
+        operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
         calls.append(list(args))
         return 1, "Invalid config field"
@@ -140,7 +145,11 @@ def test_stage_preflight_pass_and_fail_closed(tmp_path: Path) -> None:
     assert len(calls) == 1
 
     def pass_preflight(
-        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+        args: Sequence[str],
+        _env: dict[str, str] | None,
+        *,
+        cwd: Path | None = None,
+        operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
         calls.append(list(args))
         return 0, ""
@@ -182,7 +191,11 @@ def test_activate_drains_flips_and_a_failed_health_check_stays_where_it_stopped(
     service = ServiceRef("com.meiva.agent-host", os.geteuid())
 
     def fake_preflight(
-        args: Sequence[str], _env: dict[str, str] | None = None, *, cwd: Path | None = None
+        args: Sequence[str],
+        _env: dict[str, str] | None = None,
+        *,
+        cwd: Path | None = None,
+        operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
         assert "-c" in args
         return 0, ""
@@ -266,7 +279,11 @@ def test_activate_detached_spawns_one_process(tmp_path: Path) -> None:
         return 42424
 
     def noop_run(
-        _args: Sequence[str], _env: dict[str, str] | None = None, *, cwd: Path | None = None
+        _args: Sequence[str],
+        _env: dict[str, str] | None = None,
+        *,
+        cwd: Path | None = None,
+        operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
         return 0, ""
 
@@ -313,7 +330,11 @@ def test_activate_bootstraps_an_unloaded_host(tmp_path: Path) -> None:
     )
 
     def run(
-        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+        args: Sequence[str],
+        _env: dict[str, str] | None,
+        *,
+        cwd: Path | None = None,
+        operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
         assert "-c" in args
         return 0, ""
@@ -394,7 +415,11 @@ def test_drain_scopes_to_active_configured_agents(tmp_path: Path) -> None:
     src = _make_source(tmp_path, "repo-scoped")
 
     def noop_run(
-        _args: Sequence[str], _env: dict[str, str] | None = None, *, cwd: Path | None = None
+        _args: Sequence[str],
+        _env: dict[str, str] | None = None,
+        *,
+        cwd: Path | None = None,
+        operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
         return 0, ""
 
@@ -431,7 +456,11 @@ def test_node_deploy_graceful_restart_on_activate(tmp_path: Path) -> None:
     mono = [0.0]
 
     def fake_run(
-        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+        args: Sequence[str],
+        _env: dict[str, str] | None,
+        *,
+        cwd: Path | None = None,
+        operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
         assert "-c" in args
         return 0, ""
@@ -471,7 +500,11 @@ def test_stage_sha_and_prune_preserves_current_and_previous(tmp_path: Path) -> N
     _ = config.write_text(_host_json(home), encoding="utf-8")
 
     def noop_run(
-        _args: Sequence[str], _env: dict[str, str] | None = None, *, cwd: Path | None = None
+        _args: Sequence[str],
+        _env: dict[str, str] | None = None,
+        *,
+        cwd: Path | None = None,
+        operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
         return 0, ""
 

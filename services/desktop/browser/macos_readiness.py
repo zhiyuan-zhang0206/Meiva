@@ -25,8 +25,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-import base.host.proc
 from base.clock import Timers
+from base.host.env.lifecycle import child_environment, run_bounded
+from base.host.env.process_lifecycle import ProcessKind
 from base.host.system.hostport import process_account
 from base.native_process.os_platform import is_macos
 
@@ -65,8 +66,13 @@ def _result(completed: subprocess.CompletedProcess[str]) -> ProbeResult:
 def run_probe(argv: list[str]) -> ProbeResult:
     """Run a fixed read-only system query without letting a GUI prompt hang us."""
     try:
-        completed = base.host.proc.run_bounded(
-            argv, timeout=_PROBE_TIMEOUT_S, capture_output=True, text=True
+        completed = run_bounded(
+            ProcessKind.TOOL,
+            argv,
+            _PROBE_TIMEOUT_S,
+            capture_output=True,
+            text=True,
+            env=child_environment(ProcessKind.TOOL),
         )
     except FileNotFoundError:
         return ProbeResult(127, "", f"{argv[0]} is unavailable")

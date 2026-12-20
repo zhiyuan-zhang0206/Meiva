@@ -14,6 +14,9 @@ import httpx
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.host.env.lifecycle import child_environment, run_bounded, spawn_logged
+from base.host.env.process_lifecycle import DeployOperation, ProcessKind, deploy_timeout_s
+from base.host.git.gitenv import git_env
 
 from .contracts import DeployResult, PruneResult
 
@@ -107,15 +110,31 @@ def default_run_subprocess(
     env: dict[str, str] | None = None,
     *,
     cwd: Path | None = None,
+    operation: DeployOperation = DeployOperation.PREFLIGHT,
 ) -> tuple[int, str]:
-    completed = subprocess.run(  # noqa: S603 - explicit deployer binary args
-        list(args),
-        env=env,
-        cwd=None if cwd is None else str(cwd),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    kind = ProcessKind.DEPLOY_CHILD
+    timeout = deploy_timeout_s(operation)
+    environment = child_environment(kind) if env is None else env
+    if operation is DeployOperation.GIT:
+        environment = git_env(environment)
+    try:
+        completed = run_bounded(
+            kind,
+            args,
+            timeout,
+            env=environment,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+        )
+    except subprocess.TimeoutExpired as exc:
+        output = "".join(
+            value if isinstance(value, str) else value.decode(errors="replace")
+            for value in (exc.stdout, exc.stderr)
+            if value is not None
+        )
+        return 124, f"{output}\n{args[0]} timed out after {timeout:g}s"
+
     output = (completed.stdout or "") + (completed.stderr or "")
     return completed.returncode, output
 
@@ -147,17 +166,8 @@ def default_health_probe(url: str, timeout_s: float = 2.0) -> tuple[bool, str | 
 
 
 def default_spawn_detached(args: Sequence[str], log_path: Path) -> int:
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    with log_path.open("ab") as log_file:
-        proc = subprocess.Popen(  # noqa: S603 - explicit self-invocation CLI args
-            list(args),
-            stdin=subprocess.DEVNULL,
-            stdout=log_file,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-            close_fds=True,
-        )
-    return int(proc.pid)
+    kind = ProcessKind.DEPLOY_DETACHED
+    return spawn_logged(kind, args, log_path, env=child_environment(kind)).pid
 
 
 def default_disk_free_bytes(path: Path) -> int:

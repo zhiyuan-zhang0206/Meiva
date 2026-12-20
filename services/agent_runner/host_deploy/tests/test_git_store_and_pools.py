@@ -9,6 +9,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.host.credentials import NO_CREDENTIALS, HostCredentials
+from base.host.env.process_lifecycle import DeployOperation
 from base.native_process.loaded_commit import ReleaseRecord
 from services.agent_runner.host_deploy import git_store, shared_pools
 from services.agent_runner.host_deploy.config import (
@@ -32,7 +33,12 @@ from services.agent_runner.host_deploy.plist import (
 
 
 def _run(
-    args: Sequence[str], env: dict[str, str] | None, /, *, cwd: Path | None = None
+    args: Sequence[str],
+    env: dict[str, str] | None,
+    /,
+    *,
+    cwd: Path | None = None,
+    operation: DeployOperation = DeployOperation.PREFLIGHT,
 ) -> tuple[int, str]:
     done = subprocess.run(  # noqa: S603 - fixed git argv in a temp dir
         list(args), env=env, cwd=cwd, capture_output=True, text=True, check=False
@@ -142,7 +148,12 @@ def _web_release(root: Path, name: str, page: str) -> Path:
 
 def _fake_pnpm(calls: list[str]):
     def run(
-        args: Sequence[str], env: dict[str, str] | None, /, *, cwd: Path | None = None
+        args: Sequence[str],
+        env: dict[str, str] | None,
+        /,
+        *,
+        cwd: Path | None = None,
+        operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
         if "build" in args:
             assert env is not None and env["MEIVA_TURBOPACK_ROOT"].endswith("host")
@@ -552,7 +563,12 @@ def test_node_modules_pool_installs_with_workspace_settings_and_patches(tmp_path
     seen: list[bool] = []
 
     def run(
-        args: Sequence[str], env: dict[str, str] | None, /, *, cwd: Path | None = None
+        args: Sequence[str],
+        env: dict[str, str] | None,
+        /,
+        *,
+        cwd: Path | None = None,
+        operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
         _ = (args, env)
         assert cwd is not None

@@ -9,7 +9,6 @@ from __future__ import annotations
 import datetime
 import json
 import os
-import subprocess
 import time
 from collections.abc import Sequence
 from contextlib import suppress
@@ -17,6 +16,8 @@ from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from base.host.env.lifecycle import child_environment, run_bounded
+from base.host.env.process_lifecycle import ProcessKind
 
 from .contracts import (
     PROBE_MAX_AGE_S,
@@ -38,8 +39,14 @@ NUMERIC_FIELDS = ("size_gib",)
 def sh(args: Sequence[str], timeout: float = 90, cwd: str | None = None) -> tuple[str, str, int]:
     # meiva:note
     # The only way this tool runs a command: a fixed argv built here, never a shell string.
-    proc = subprocess.run(  # noqa: S603
-        args, capture_output=True, text=True, timeout=timeout, cwd=cwd, check=False
+    proc = run_bounded(
+        ProcessKind.TOOL,
+        args,
+        timeout,
+        capture_output=True,
+        text=True,
+        cwd=cwd,
+        env=child_environment(ProcessKind.TOOL),
     )
     return proc.stdout.strip(), proc.stderr.strip(), proc.returncode
 

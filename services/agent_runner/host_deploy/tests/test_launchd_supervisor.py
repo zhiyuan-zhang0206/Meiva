@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from base.host.env.process_lifecycle import DeployOperation
 from base.host.system.process_supervisor import (
     ProcessStatus,
     ServiceRef,
@@ -31,7 +32,13 @@ class _Commands:
         self._responses = iter(responses)
 
     def __call__(
-        self, args: Sequence[str], _env: dict[str, str] | None, /, *, cwd: Path | None = None
+        self,
+        args: Sequence[str],
+        _env: dict[str, str] | None,
+        /,
+        *,
+        cwd: Path | None = None,
+        operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
         call = list(args)
         self.calls.append(call)
