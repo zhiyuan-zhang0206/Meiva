@@ -22,7 +22,7 @@ from base.native_process.exec_domain import ExecProcessDomain
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.native_process.tests.fake_process_control import FakeProcessControl
 from base.paths import exec_run_dir
-from base.sessions.posixproc import process_group_has_live_members
+from base.sessions.pty.tests.process_groups import has_live_group_members
 from meiva.tests.fixtures.pin_agent import exec_context
 
 _AGENT_ID = 424242
@@ -61,7 +61,7 @@ async def test_kill_and_reap_ends_the_whole_group(tmp_path: Path) -> None:
     assert domain.kill_and_reap() == -signal.SIGKILL
 
     await _assert_gone(member)
-    assert not process_group_has_live_members(proc.pid)
+    assert not has_live_group_members(proc.pid)
 
 
 def test_a_reaped_leader_is_never_signalled() -> None:

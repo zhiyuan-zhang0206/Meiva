@@ -34,7 +34,7 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.env.port_table import FIXED_PORTS
 from base.host.env.process_lifecycle import ProcessKind, SidecarKind
 from base.host.env.processes import ProcessHomes, process_environment
-from base.host.permissions_helper.client import PermissionsHelperError
+from base.host.permissions_helper.client import PermissionsHelperError, helper_client
 from base.host.remote_hosts import (
     RemoteHostConfig,
     RemoteHostConfigError,
@@ -47,7 +47,6 @@ from base.log import logger
 from base.native_process.loaded_commit import LoadedCommit
 from base.paths import computer_mcp_socket, ensure_mcp_socket_parent
 from base.paths.home import user_home as resolve_user_home
-from base.sessions.helperproc import helper_client
 from base.telemetry.process_logging import init_gateway_process
 from services.desktop.remote import RemoteTransportRouter
 from services.desktop.sidecar_launch import add_launch_arguments, resolve_launch

@@ -1,4 +1,4 @@
-exports = ["code_version.py", "evidence.py", "exec_domain.py", "kernel_identity.py", "loaded_commit.py", "os_platform.py", "ownership.py", "process_control.py", "reparent", "runtime_incarnation.py", "stop_timing.py", "tests", "turn_identity.py", "unix_peer.py"]
+exports = ["code_version.py", "evidence.py", "exec_domain.py", "kernel_identity.py", "loaded_commit.py", "os_platform.py", "ownership.py", "process_control.py", "runtime_incarnation.py", "stop_timing.py", "tests", "turn_identity.py", "unix_peer.py"]
 
 [uses]
 "code_version.py" = ["loaded_commit.py"]

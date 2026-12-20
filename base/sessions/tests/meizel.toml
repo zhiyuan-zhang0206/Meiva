@@ -1,9 +1,4 @@
 exports = ["poll_until.py", "refuse_helper.py", "scripted_helper.py"]
 
 [uses]
-"subreaper_probe.py" = ["process_evidence.py"]
 "test_poll_until.py" = ["poll_until.py"]
-"test_posix_backend.py" = ["poll_until.py"]
-"test_posixproc.py" = ["poll_until.py", "process_evidence.py"]
-"test_posixproc_liveness.py" = ["process_evidence.py"]
-"test_subreaper_contract.py" = ["subreaper_probe.py"]

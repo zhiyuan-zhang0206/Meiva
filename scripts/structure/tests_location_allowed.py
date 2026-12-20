@@ -259,10 +259,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "tests that the env guard of the test harness fires on a simulated e2e leak",
     ),
-    "tests/harness/test_helperproc.py": (
-        "contract",
-        "helper process wire contract and execution isolation driven over temporary sockets and child processes",
-    ),
     "tests/contracts/test_desktop_mcp_launcher_environment.py": (
         "contract",
         "audits launcher source in both meiva/ and services/ for explicit process environments",

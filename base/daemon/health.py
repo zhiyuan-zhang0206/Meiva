@@ -283,16 +283,11 @@ class ProbeVerdict(Enum):
 
     - ``DOWN`` — nothing this unit can identify holds the port (refused, timed
       out, 503, or a stray answering under *this* unit's own home+name).
-      ``respawn_service`` kills this unit's ``meiva-<svc>`` session first, so a
-      respawn is exactly the fix.
+      Restarting the installed unit can restore its listener.
     - ``PORT_TAKEN`` — the port answers as something outside this unit's
       reach: another ``$MEIVA_HOME``'s daemon, a different daemon kind, or a
-      process that is not an Meiva ``/healthz`` at all. This unit cannot kill it
-      (session records live under ``$MEIVA_HOME/run/sessions``, so a foreign
-      unit's sessions are in a home this one never touches), so every respawn
-      walks into ``[Errno 48]
-      Address already in use`` and cannot ever verify. Retrying is not
-      remediation, it is a loop.
+      process serving a different protocol. Restarting this unit leaves that
+      listener in place and the port stays bound.
 
     ``UNAVAILABLE`` means inspection itself failed. It is not evidence of a
     missing listener and forbids automatic respawn during this round.
@@ -649,19 +644,15 @@ def probe_daemon_identity(
     daemon mid-startup — something else is answering.
 
     **Which not-alive verdict is which** (see ``ProbeVerdict``): the line is
-    whether killing this unit's own ``meiva-<svc>`` session — what a respawn
-    does first — can free the port.
+    whether the listener belongs to the installed unit.
 
     - ``name`` or ``home`` mismatch, or a body that is not an Meiva ``/healthz`` at
-      all → ``PORT_TAKEN``. The occupant is not in the session we would kill
-      (session records live under ``$MEIVA_HOME/run/sessions``, so a foreign
-      unit's sessions are in a home this one never touches), so every
-      respawn crashes on the bound port and no probe can ever verify it.
+      all → ``PORT_TAKEN``. The foreign listener keeps the port bound across a
+      restart of this unit.
     - a ``pid`` that this unit's pidfile does not record, and a missing pidfile,
       stay ``DOWN``. Both are reached only *after* name and home matched, so the
       answering process belongs to this unit and this daemon kind — a stray of
-      our own, which the respawn's kill-session does clear. Retrying is real
-      remediation there.
+      our own that can be addressed by restarting the installed unit.
 
     Note ``urlopen`` raises ``HTTPError`` for 4xx/5xx, so a liveness-stale 503
     lands in the unreachable branch — ``DOWN``, which is right: that is our own

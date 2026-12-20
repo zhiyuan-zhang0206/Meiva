@@ -1,25 +1,15 @@
 # meiva:note
-# The session listing and the persistent-shell operations of a host, against real session
-# backends.
-#
-# The shells are real login shells on real ptys served by the pty-sessions service the
-# `pty_service` fixture starts under the test's home; a service session is a real supervised
-# process. Nothing is replaced, so the names, the launch epochs and the kill verdicts are the
-# ones the backends produce. What the listing means is decided in `listing` and `shell_plans`
-# and is asserted on values in their own tests.
+# The host status and persistent-shell operations against a real PTY service.
 
 from __future__ import annotations
 
-import os
-from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from base.api_contracts.agent_contract import ShellKillMode
-from base.clock import SYSTEM_TIMERS
-from base.sessions.backend import PosixProcSessionBackend, get_shell_backend
+from base.sessions.backend import get_shell_backend
 from base.sessions.pty.tests.job_wait import wait_for_job
 from base.sessions.pty.tests.pty_shells import new, output_until, shell_process, type_line
 from ops.cluster_status import (
@@ -29,7 +19,7 @@ from ops.cluster_status import (
     kill_agent_shells,
     kill_shell,
 )
-from ops.cluster_status.sessions import collect_sessions, kill_with_verdict
+from ops.cluster_status.sessions import collect_sessions
 
 pytestmark = pytest.mark.usefixtures("pty_service")
 
@@ -38,20 +28,7 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-@pytest.fixture
-def service_session(unit_home: Path) -> Iterator[str]:
-    name = "meiva-ops-status-test"
-    backend = PosixProcSessionBackend(SYSTEM_TIMERS, unit_home)
-    assert backend.new_session(name, "/bin/sleep 300", unit_home, env=dict(os.environ))
-    try:
-        yield name
-    finally:
-        backend.kill_session(name, graceful=False)
-
-
-def test_both_backends_are_listed_for_this_cluster_only(
-    unit_home: Path, service_session: str
-) -> None:
+def test_pty_sessions_are_listed_for_this_host_only(unit_home: Path) -> None:
     for name in (
         "meiva-agent-7-shell-0",
         "meiva-agent-7-shell-0-watcher",
@@ -61,7 +38,6 @@ def test_both_backends_are_listed_for_this_cluster_only(
         new(name, unit_home)
 
     rows = collect_sessions(
-        service_backend=PosixProcSessionBackend(SYSTEM_TIMERS, unit_home),
         shell_backend=get_shell_backend(home=unit_home),
         now=_now(),
     )
@@ -69,7 +45,6 @@ def test_both_backends_are_listed_for_this_cluster_only(
     assert [row.name for row in rows] == [
         "meiva-agent-7-shell-0",
         "meiva-agent-7-shell-0-watcher",
-        service_session,
     ]
     assert all(row.created_at is not None and row.uptime_seconds >= 0 for row in rows)
 
@@ -158,19 +133,6 @@ def test_killing_a_shell_with_a_running_job_reports_it_was_interrupted(unit_home
 
 def test_killing_a_shell_that_is_not_there_is_absent(unit_home: Path) -> None:
     assert kill_shell(7, 3, home=unit_home) == (ShellKillMode.ABSENT, False, None)
-
-
-def test_a_backend_without_kill_verdicts_is_assumed_to_have_cut_work_short(
-    unit_home: Path, service_session: str
-) -> None:
-    ok, interrupted = kill_with_verdict(
-        PosixProcSessionBackend(SYSTEM_TIMERS, unit_home), service_session
-    )
-
-    assert (ok, interrupted) == (True, True)
-    assert service_session not in PosixProcSessionBackend(SYSTEM_TIMERS, unit_home).list_sessions(
-        "meiva-ops-"
-    )
 
 
 def test_a_kill_all_takes_the_owners_shells_below_the_cutoff_and_nothing_else(

@@ -232,9 +232,9 @@ def test_capture_rejects_a_window_outside_the_protective_bounds(unit_home: Path)
 
 def test_the_caller_env_reaches_the_shell(unit_home: Path) -> None:
     name = "meiva-test-env-1"
-    new(name, unit_home, env={"PTY_TEST_VAR": "hello-from-env", "EMPTY": ""})
-    type_line(name, "echo value=$PTY_TEST_VAR")
-    output_until(name, "value=hello-from-env")
+    new(name, unit_home, env={"MEIVA_AGENT_ID": "42"})
+    type_line(name, "echo agent=$MEIVA_AGENT_ID")
+    output_until(name, "agent=42")
 
 
 def test_the_service_profile_marker_and_virtualenv_do_not_leak_into_a_shell(
@@ -252,19 +252,19 @@ def test_the_service_profile_marker_and_virtualenv_do_not_leak_into_a_shell(
     marked.start()
     try:
         name = "meiva-test-profile-1"
-        new(name, unit_home, env={"EXPLICIT": "overlay-wins"})
+        new(name, unit_home)
         type_line(
             name, "env | grep -E '^(MEIVA_PROCESS_PROFILE|VIRTUAL_ENV)=' ; echo ENVCHECK_DONE"
         )
         out = output_until(name, "ENVCHECK_DONE")
         assert "MEIVA_PROCESS_PROFILE=" not in out, out
         assert "VIRTUAL_ENV=" not in out, out
-        type_line(name, "echo base=$PTY_BASE_MARKER explicit=$EXPLICIT")
-        output_until(name, "base=from-the-service-env explicit=overlay-wins")
+        type_line(name, "echo base=${PTY_BASE_MARKER-unset}")
+        output_until(name, "base=unset")
         overlaid = "meiva-test-profile-2"
-        new(overlaid, unit_home, env={"MEIVA_PROCESS_PROFILE": "gateway"})
-        type_line(overlaid, "echo marker=$MEIVA_PROCESS_PROFILE")
-        output_until(overlaid, "marker=gateway")
+        new(overlaid, unit_home, env={"VIRTUAL_ENV": "/explicit/venv"})
+        type_line(overlaid, "echo venv=$VIRTUAL_ENV")
+        output_until(overlaid, "venv=/explicit/venv")
     finally:
         client.close_all(grace_s=0.5, kill_s=2.0, socket_path=service_socket())
         marked.stop()
@@ -388,29 +388,6 @@ def test_a_zombie_shell_is_not_a_live_session(unit_home: Path) -> None:
     os.kill(shell.pid, signal.SIGKILL)
     assert wait_for(lambda: not client.has_session(name, socket_path=service_socket()))
     assert name not in client.live_sessions(socket_path=service_socket())
-
-
-def test_a_process_inside_a_session_is_told_it_is_hosted_there(unit_home: Path) -> None:
-    import sys
-
-    from base.sessions.pty.tests.pty_service import REPO
-
-    name = "meiva-test-hosting-1"
-    new(name, REPO)
-    probe = (
-        "import os; from pathlib import Path; "
-        "from base.sessions.hosting import hosting_supervised_session as hosting; "
-        "print('hosted-in=' + str(hosting(Path(os.environ['MEIVA_NODE_HOME']))))"
-    )
-    type_line(name, f'{sys.executable} -c "{probe}"')
-    output_until(name, f"hosted-in={name}")
-    assert wait_for(lambda: hosting_from_outside(unit_home) is None)
-
-
-def hosting_from_outside(host_home: Path) -> str | None:
-    from base.sessions.hosting import hosting_supervised_session
-
-    return hosting_supervised_session(host_home)
 
 
 def test_initial_command_provenance_is_opt_in_and_keeps_original_allocation(

@@ -21,14 +21,18 @@ import json
 import socket
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, overload
+from typing import Literal, Protocol, overload
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.converge.accessibility import AccessibilityState, AccessibilityStatus
 from base.host.converge.screen_capture import ScreenCaptureState, ScreenCaptureStatus
+from base.host.env.port_table import FIXED_PORTS
 from base.host.net.resilience import Policy, retry, retry_sleep
+from base.native_process.os_platform import Platform
+from base.paths import permissions_helper_socket
 
 from .client_stateful import StatefulCalls
 from .wire import (
@@ -285,7 +289,7 @@ class PermissionsHelperClient(StatefulCalls):
     """The calls to one permissions helper, over the Unix socket it listens on.
 
     The socket is fixed at construction: the composition root that owns the helper's
-    cluster (``base.sessions.helperproc.helper_client`` for the usual per-cluster helper)
+    cluster (``helper_client`` for the usual per-cluster helper)
     decides which helper a caller talks to, and every call below dials that one.
     """
 
@@ -727,3 +731,39 @@ helper never reads the helper's port)."""
 HelperAtSocket = Callable[[Path], PermissionsHelperClient]
 """How code that acts on an explicit home (retiring a helper) reaches that home's socket;
 `PermissionsHelperClient` itself is the production value."""
+
+
+class HelperServices(Protocol):
+    """The service configuration needed to locate the permissions helper."""
+
+    @property
+    def permissions_helper_port(self) -> int: ...
+
+
+@dataclass(frozen=True)
+class HelperSettings:
+    """Default settings for the permissions helper client."""
+
+    permissions_helper_port: int = FIXED_PORTS["permissions_helper"]
+
+
+# meiva:note
+# The client for this cluster's permissions helper: the composition root's one way to reach it. The socket is keyed by the cluster's helper `port` and sits under `home`.
+def helper_client(*, home: Path, port: int) -> PermissionsHelperClient:
+    return PermissionsHelperClient(permissions_helper_socket(home, port))
+
+
+def helper_for(platform: Platform, *, home: Path, port: Callable[[], int]) -> HelperFactory | None:
+    """The permissions-helper factory a platform runs with, or None where it has no helper.
+
+    macOS service ancestry is mandatory there, so darwin always gets the real factory: no
+    setting, environment variable or flag turns it off. Linux has no helper and gets None. The
+    composition root calls this once; None means only "this platform has no helper" and is never
+    a way to opt out of one. `port` names the cluster's helper port and is called each time the
+    factory builds a client, so a root that has not read its configuration yet reads it only when
+    a macOS code path asks for a client."""
+    if platform.system == "darwin":
+        return lambda: helper_client(home=home, port=port())
+    if platform.system == "linux":
+        return None
+    raise ValueError(f"no permissions-helper decision for platform {platform.system!r}")

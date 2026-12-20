@@ -24,10 +24,8 @@ import psutil
 import pytest
 
 import base.sessions.backend as sb
-from base.clock import SYSTEM_TIMERS
 from base.paths.tests.homes import short_unit_home as short_unit_home
-from base.sessions.backend import PosixProcSessionBackend, PtySessionBackend
-from base.sessions.helperproc import HelperSettings
+from base.sessions.backend import PtySessionBackend
 from base.sessions.protocol import SessionBackend
 from base.sessions.pty import client
 from base.sessions.pty.client import PtyClientConfig
@@ -415,17 +413,5 @@ def test_pty_capture_defaults() -> None:
     assert pty_sig.parameters["scrollback"].default is True
 
 
-def test_non_pty_backends_still_raise_send(tmp_path: Path) -> None:
-    """send is PTY-only like send_keys/capture_pane: the process supervisors
-    raise, the PTY backend implements."""
-    with pytest.raises(NotImplementedError):
-        PosixProcSessionBackend(SYSTEM_TIMERS, tmp_path).send("s", "text")
-
-
 def test_get_shell_backend_is_pty(tmp_path: Path) -> None:
-    """get_shell_backend() is PtySessionBackend on POSIX; service sessions live on
-    the process-supervisor backend."""
     assert isinstance(sb.get_shell_backend(home=tmp_path), PtySessionBackend)
-    assert sb.get_shell_backend(home=tmp_path) is not sb.get_backend(
-        timers=SYSTEM_TIMERS, home=tmp_path, services=HelperSettings()
-    )

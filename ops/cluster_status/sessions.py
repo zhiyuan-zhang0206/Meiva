@@ -1,19 +1,11 @@
 # meiva:note
 # This host's live sessions and the operations on an agent's persistent shells.
 #
-# The service and daemon sessions come from `get_backend()` (the native supervisor), the
-# agents' persistent shells and watchers from `get_shell_backend()` (the pty-sessions service)
-# — the two namespaces `meiva start` and the healthchecks write into. Every session name is
-# filtered to this cluster's `meiva-` prefix, so dev-worktree clusters and bare non-meiva
-# sessions are excluded.
-#
-# **Host scope: this machine's session backends only.** The gateway's inspector and
-# shell-monitor endpoints call these for agents that run on THIS host and dispatch the
-# `shell_probe` / `shell_capture` / `shell_kill` ops to the agent's own machine otherwise — a
-# remote runner's shells never appear in a local probe.
+# The PTY service lists this home's persistent shells and watchers.
+# The gateway dispatches remote agents' shell operations to their home host.
 #
 # What the listing means (which sessions are an agent's shells, which a kill-all targets, what a
-# kill's outcome is) is decided in `listing` and `shell_plans`; this module reads the backends
+# kill's outcome is) is decided in `listing` and `shell_plans`; this module reads the service
 # and executes.
 
 from __future__ import annotations
@@ -46,7 +38,6 @@ __all__ = [
     "collect_sessions",
     "kill_agent_shells",
     "kill_shell",
-    "kill_with_verdict",
 ]
 
 _log = logging.getLogger(__name__)
@@ -104,14 +95,9 @@ def _degraded_starts(backend: SessionBackend) -> tuple[SessionStart, ...]:
 
 
 # meiva:note
-# Enumerate this host's live sessions from the two session backends, sorted by name. Agent
-# processes are not sessions (they are pid records, tracked separately), so bare
-# `meiva-agent-<id>` sessions are left out: the rows cover the daemons and the agents'
-# persistent shells. A backend that is down degrades to no rows.
-def collect_sessions(
-    *, service_backend: SessionBackend, shell_backend: SessionBackend, now: datetime
-) -> tuple[SessionInfo, ...]:
-    return session_rows((*_degraded_starts(service_backend), *_degraded_starts(shell_backend)), now)
+# Enumerate this host's live PTY sessions. Status remains readable when the service is down.
+def collect_sessions(*, shell_backend: SessionBackend, now: datetime) -> tuple[SessionInfo, ...]:
+    return session_rows(_degraded_starts(shell_backend), now)
 
 
 def _agent_shells(backend: SessionBackend, agent_id: int, now: datetime) -> tuple[ListedShell, ...]:
@@ -159,22 +145,6 @@ def capture_shell(
 
 
 # meiva:note
-# Kill one session and say whether the kill cut running work short.
-#
-# The verdict comes from the same backend call that kills (`kill_session_with_verdict`), so a
-# job starting between a separate idle probe and the kill cannot be missed. A backend without
-# verdict support reports interrupted=True (fail-open: a session that cannot be proven idle may
-# well be running work). Returns `(ok, interrupted)`.
-def kill_with_verdict(backend: SessionBackend, name: str) -> tuple[bool, bool]:
-    try:
-        ok, _mode, interrupted = backend.kill_session_with_verdict(name)
-    except NotImplementedError:
-        ok, _mode = backend.kill_session(name)
-        return ok, True
-    return ok, interrupted
-
-
-# meiva:note
 # Kill one host-local persistent shell, or report that it is already absent.
 #
 # Returns ``(mode, interrupted, name)``: ``mode`` is ``"killed"`` or ``"absent"``;
@@ -189,7 +159,7 @@ def kill_shell(
     target = find_shell(_agent_shells(backend, agent_id, _EPOCH), session_id)
     if target is None:
         return ShellKillMode.ABSENT, False, None
-    ok, interrupted = kill_with_verdict(backend, target.session_name)
+    ok, _mode, interrupted = backend.kill_session_with_verdict(target.session_name)
     return kill_one_result(target, ok=ok, interrupted=interrupted)
 
 

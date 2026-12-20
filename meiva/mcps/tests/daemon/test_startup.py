@@ -53,7 +53,7 @@ def test_a_live_occupant_forbids_starting_and_a_dead_file_does_not() -> None:
             False,
         ),
         # meiva:note
-        # Same wrapper through `sh -c` (posixproc launches `sh -c "bash -lc ..."`).
+        # Same wrapper through `sh -c`.
         (["/bin/sh", "-c", "bash -lc 'cd /root && .venv/bin/python -m meiva.mcps._daemon'"], False),
         # meiva:note
         # The module name as a plain argument (not after -m) is not a daemon.

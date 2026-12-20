@@ -37,7 +37,7 @@ from base.sessions.pty.screen import PtyScreen
 from base.sessions.record import SessionRecord
 
 # A pid is "the same process we launched" only if its start-time matches to
-# within this tolerance when no start tick is recorded (mirrors posixproc).
+# within this tolerance when no start tick is recorded.
 _CREATE_TIME_TOLERANCE_S = 2.0
 
 # How many bytes one master read may return (pty buffers are ~4-64 KB). While a

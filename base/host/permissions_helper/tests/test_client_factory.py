@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pytest
 
+from base.host.permissions_helper.client import helper_client, helper_for
 from base.native_process.os_platform import Platform
 from base.paths import permissions_helper_socket
-from base.sessions.helperproc import helper_client, helper_for
 
 
 def _platform(sys_platform: str) -> Platform:

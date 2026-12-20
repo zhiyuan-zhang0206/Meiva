@@ -1,22 +1,12 @@
-exports = ["backend.py", "env_forwarding.py", "helperproc.py", "hosting.py", "log_writer.py", "posixproc.py", "protocol.py", "pty", "record.py", "tests"]
+exports = ["backend.py", "env_forwarding.py", "log_writer.py", "protocol.py", "pty", "record.py", "tests"]
 
 [uses]
-"backend.py" = ["env_forwarding.py", "helperproc.py", "posixproc.py", "protocol.py", "pty", "record.py"]
-"helperproc.py" = ["env_forwarding.py", "protocol.py", "record.py"]
-"hosting.py" = ["pty", "record.py"]
+"backend.py" = ["protocol.py", "pty"]
 "log_writer.py" = ["log_prefix.py"]
-"posixproc.py" = ["record.py"]
-"protocol.py" = ["record.py"]
-"pty" = ["posixproc.py", "record.py"]
-"tests" = ["backend.py", "env_forwarding.py", "helperproc.py", "hosting.py", "log_prefix.py", "log_writer.py", "posixproc.py", "protocol.py", "pty", "record.py"]
+"pty" = ["record.py"]
+"tests" = ["backend.py", "env_forwarding.py", "log_prefix.py", "log_writer.py", "protocol.py", "pty"]
 
 [purity]
 "__init__.py" = "strict"
 "log_prefix.py" = "strict"
 "log_writer.py" = { mode = "off", why = "writes a transcript's identity into the file that starts it: it opens the path exclusively (append when the file already exists), stamps the created file's own mtime, writes the bytes log_prefix.session_log_header renders, and hands the descriptor back; the line itself is decided in log_prefix.py" }
-
-[roots]
-"hosting.py" = { kinds = ["pid"], why = "the lineage is this process's own (`psutil.Process()` plus its parents); a caller handing in a pid list would describe a tree it is not in" }
-
-[debt.ambient-read]
-"posixproc.py#pid sys.executable" = { count = 1, owner = "#5816", until = "waits for `new_session` to take the interpreter path from its caller: it reads `sys.executable` itself" }

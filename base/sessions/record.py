@@ -1,7 +1,4 @@
-"""On-disk session record for the POSIX process supervisor.
-
-`base.sessions.posixproc` persists a launched background session as JSON under
-`$MEIVA_HOME/run/sessions/<name>.json`.
+"""Process identity and launch metadata exchanged by the PTY service.
 
 On Linux, a wall-clock step may move `/proc/stat`'s `btime`, which makes psutil's epoch
 `create_time()` drift for a still-live pid. `starttime` records `/proc/<pid>/stat`
@@ -12,34 +9,9 @@ process identity when available; `create_time` is the identity where
 
 from __future__ import annotations
 
-import contextlib
-import json
-import os
-import tempfile
-from dataclasses import asdict, dataclass
-from pathlib import Path
+from dataclasses import dataclass
 
-from base.host.boundary.fields import typed_optional_int_field, typed_optional_str_field
-from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.untyped import object_of
 from base.native_process.kernel_identity import pid_starttime_ticks
-
-
-# meiva:note
-# `int(value)` for the JSON scalars a record field may hold (a number or a numeric string); any
-# other JSON value is not a whole number and raises TypeError.
-def _int_of(value: object) -> int:
-    if isinstance(value, int | float | str):
-        return int(value)
-    raise TypeError(f"record field is {type(value).__name__}, not a number")
-
-
-# meiva:note
-# The `float` twin of `_int_of`.
-def _float_of(value: object) -> float:
-    if isinstance(value, int | float | str):
-        return float(value)
-    raise TypeError(f"record field is {type(value).__name__}, not a number")
 
 
 @dataclass(frozen=True)
@@ -59,37 +31,8 @@ class SessionRecord:
     started_at: float
     starttime: int | None = None
     control_mode: str | None = None
-    # The session's process group at spawn (the reparent helper's
-    # setsid pgid). The durable ownership proof for a leader that already died:
-    # while the group is occupied, its surviving members are still this
-    # session's descendants and a stop may converge them instead of silently
-    # losing them. None when no group was captured.
+    # Process group reported by the service, when available.
     pgid: int | None = None
-
-    @classmethod
-    def read(cls, path: Path) -> SessionRecord | None:
-        """Parse the record at `path`, or None if it is absent / unreadable /
-        not a well-formed record (a teardown race or a truncated write)."""
-        if not path.exists():
-            return None
-        try:
-            data = object_of(json.loads, path.read_text())
-        except (ValueError, OSError):
-            return None
-        if not is_object_dict(data) or "pid" not in data:
-            return None
-        record = data
-        starttime = record.get("starttime")
-        return cls(
-            pid=_int_of(record["pid"]),
-            create_time=_float_of(record.get("create_time", 0.0)),
-            cmd=str(record.get("cmd", "")),
-            cwd=str(record.get("cwd", "")),
-            started_at=_float_of(record.get("started_at", 0.0)),
-            starttime=None if starttime is None else _int_of(starttime),
-            control_mode=typed_optional_str_field(record, "control_mode"),
-            pgid=typed_optional_int_field(record, "pgid"),
-        )
 
     def identifies(
         self,
@@ -114,22 +57,3 @@ class SessionRecord:
         if actual_starttime is None:
             return None
         return actual_starttime == self.starttime
-
-    def write(self, path: Path) -> None:
-        """Persist as JSON at `path` (the shape `read` parses back), atomically.
-
-        Temp file + rename, so a concurrent reader never sees a truncated
-        write: `read` treats an unparseable record as absent, and the session
-        listings (`list_sessions`) then unlink a record
-        whose process is still alive — a live agent silently forgotten by
-        `meiva stop`'s no-DB reap (audit 2026-08-08 P1)."""
-        path.parent.mkdir(parents=True, exist_ok=True)
-        _fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-        try:
-            with os.fdopen(_fd, "w") as f:
-                json.dump(asdict(self), f)
-            Path(tmp).replace(path)
-        except BaseException:
-            with contextlib.suppress(OSError):
-                Path(tmp).unlink(missing_ok=True)
-            raise

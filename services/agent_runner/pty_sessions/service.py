@@ -361,7 +361,7 @@ class PtyService:
     def _kill(self, req: dict[str, object]) -> dict[str, object]:
         found = self._live(_text(req, "name"))
         if found is None:
-            return {"mode": "noop", "interrupted": False}  # idempotent, like posixproc
+            return {"mode": "noop", "interrupted": False}
         try:
             interrupted = found.capture_foreground()
             with self._lock:

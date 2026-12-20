@@ -87,8 +87,7 @@ EXEC_DOMAIN_SESSION_ENTRIES = frozenset({"agent.execution.child"})
 # for this: `cli.main` clears `MEIVA_PROCESS_PROFILE` before any dispatch
 # (`docs/decisions/runtime/config/2026-08-24-cli-full-settings-profile.md`) and session shells
 # carry the exec request/result files and agent id as well, so only the
-# session's identity discriminates (see `hosting_supervised_session` for the
-# hosted-service half of the same refusal).
+# session's identity discriminates.
 #
 # A session whose leader already exited reads as None — the argv evidence is
 # gone with it, and the domain's own teardown is already in flight by then.

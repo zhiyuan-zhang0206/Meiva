@@ -7,9 +7,9 @@ import pytest
 
 from base.cluster.machine import MachineIdentityReader, MachineNameMissing
 from base.cluster.machine.configured import ConfiguredMachineIdentity
+from base.host.permissions_helper.client import helper_for
 from base.host.proc import run_bounded
 from base.paths import repo_root
-from base.sessions.helperproc import helper_for
 from cli.database.host_node import HostNodeSource
 from cli.database.runtime import CommandRuntime
 from cli.database.tests.command_inputs import command_machine as command_machine

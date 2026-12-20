@@ -15,13 +15,12 @@ from base.clock.ids import new_uuid
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.host.boundary.options import attribute
 from base.host.env.port_table import FIXED_PORTS
-from base.host.permissions_helper.client import HelperFactory
+from base.host.permissions_helper.client import HelperFactory, helper_for
 from base.host.system.hostport import Host
 from base.paths import repo_root
 from base.paths.home import user_home
 from base.paths.host_home import host_home
 from base.paths.scratch import SYSTEM_SCRATCH, ScratchSpace
-from base.sessions.helperproc import helper_for
 from cli.database.host_node import HostNodeSource
 
 __all__ = [

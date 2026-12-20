@@ -11,10 +11,10 @@ from pathlib import Path
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.boundary.options import attribute, raw
 from base.host.env.port_table import FIXED_PORTS
+from base.host.permissions_helper.client import helper_client
 from base.host.system.hostport import Host
 from base.paths import meiva_home
 from base.paths.host_home import host_home
-from base.sessions.helperproc import helper_client
 from services.desktop.permissions_helper import lifecycle
 from services.desktop.permissions_helper.launchd_job import LaunchdFacts, helper_job_label
 

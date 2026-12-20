@@ -637,6 +637,9 @@ root = "base/host/net/tests"
 root = "base/host/permissions_helper/grants/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "base/host/permissions_helper/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "base/host/system/tests"
 
 [[tool.pyright.executionEnvironments]]

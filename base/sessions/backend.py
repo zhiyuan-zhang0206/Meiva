@@ -1,113 +1,16 @@
 from __future__ import annotations
 
 import logging
-import shlex
 from collections.abc import Callable
-from functools import partial
 from pathlib import Path
 
-from base.clock import Timers
-from base.native_process.os_platform import is_macos
 from base.paths import logs_path, run_dir
-from base.sessions.helperproc import (
-    HelperProcSessionBackend,
-    HelperServices,
-    helper_client,
-    helper_spawn_configured,
-    read_process_table,
-)
 from base.sessions.protocol import SessionBackend
 from base.sessions.pty import client
 from base.sessions.pty.keys import keys_to_bytes
 from base.sessions.pty.paths import service_socket_path
-from base.sessions.record import SessionRecord
 
 _log = logging.getLogger(__name__)
-
-
-class PosixProcSessionBackend(SessionBackend):
-    def __init__(self, timers: Timers, home: Path) -> None:
-        self._timers = timers
-        self._home = home
-
-    @staticmethod
-    def format_command(
-        cmd: str,
-        cwd: Path,
-        *,
-        login_shell: bool = True,
-        exec_cmd: bool = True,
-    ) -> str:
-        from base.sessions.env_forwarding import exec_into, venv_activation_prefix
-
-        if not login_shell:
-            return cmd
-        body = exec_into(cmd) if exec_cmd else cmd
-        inner = f"cd {cwd.as_posix()} && {venv_activation_prefix()}{body}"
-        return f"exec bash -lc {shlex.quote(inner)}"
-
-    def has_session(self, name: str) -> bool:
-        from base.sessions import posixproc
-
-        return posixproc.has_session(name, home=self._home)
-
-    def new_session(
-        self,
-        name: str,
-        cmd: str,
-        cwd: Path,
-        *,
-        env: dict[str, str],
-        login_shell: bool = True,
-        exec_cmd: bool = True,
-    ) -> bool:
-        # meiva:note
-        # Login-shell native sessions always exec the outer shell and exec the inner shell only when exec_cmd=True. They pass the caller's complete environment separately from argv. Without login_shell the command is forwarded unchanged.
-        # meiva:link base/sessions/docs/session-backend.md
-        cmd = self.format_command(cmd, cwd, login_shell=login_shell, exec_cmd=exec_cmd)
-        from base.sessions import posixproc
-
-        return posixproc.new_session(name, cmd, cwd, env=env, home=self._home)
-
-    def kill_session(
-        self,
-        name: str,
-        *,
-        graceful: bool = False,
-        timeout: float = 15.0,
-        expected: bool = False,
-    ) -> tuple[bool, str]:
-        # meiva:note
-        # The native backend accepts the shared expected keyword without changing its supervisor's kill verdict. It has no separate force-escalation warning to quiet.
-        # meiva:link base/sessions/docs/session-backend.md
-        del expected
-        from base.sessions import posixproc
-
-        return posixproc.kill_session(
-            name, graceful=graceful, timeout=timeout, timers=self._timers, home=self._home
-        )
-
-    def graceful_signal(self, name: str, *, expected: SessionRecord | None = None) -> bool:
-        from base.sessions import posixproc
-
-        if expected is None:
-            return posixproc.graceful_signal(name, home=self._home)
-        return posixproc.graceful_signal(name, expected=expected, home=self._home)
-
-    def list_sessions(self, prefix: str = "") -> list[str]:
-        from base.sessions import posixproc
-
-        return posixproc.list_sessions(prefix, home=self._home)
-
-    def session_started_at(self, name: str) -> float | None:
-        from base.sessions import posixproc
-
-        return posixproc.session_started_at(name, home=self._home)
-
-    def session_log_path(self, name: str) -> Path | None:
-        from base.sessions import posixproc
-
-        return posixproc.session_log_path(name, home=self._home)
 
 
 class PtySessionBackend(SessionBackend):
@@ -130,7 +33,8 @@ class PtySessionBackend(SessionBackend):
         exec_cmd: bool = True,  # noqa: ARG002
     ) -> bool:
         # meiva:note
-        # PTY sessions require a login shell, carry the child environment through the service request, and report service allocation refusal as False. The shared exec_cmd parameter is intentionally unused because an interactive shell stays alive.
+        # PTY sessions carry the child environment through the service request and report
+        # allocation refusal as False. The interactive login shell stays alive after its command.
         # meiva:link base/sessions/docs/session-backend.md
         if not login_shell:
             raise NotImplementedError(f"{type(self).__name__} only creates login shells")
@@ -223,29 +127,6 @@ class PtySessionBackend(SessionBackend):
 
     def session_log_path(self, name: str) -> Path | None:
         return logs_path(self._home) / f"{name}.out.log"
-
-
-# meiva:link base/sessions/docs/session-backend.md
-def helper_spawn_enabled(services: HelperServices, *, macos: bool = is_macos()) -> bool:
-    return macos and helper_spawn_configured(services)
-
-
-# meiva:link base/sessions/docs/session-backend.md
-def get_backend(
-    *,
-    timers: Timers,
-    home: Path,
-    services: HelperServices,
-    macos: bool = is_macos(),
-) -> SessionBackend:
-    if helper_spawn_enabled(services, macos=macos):
-        return HelperProcSessionBackend(
-            partial(helper_client, home=home, port=services.permissions_helper_port),
-            timers,
-            home,
-            process_reader=read_process_table,
-        )
-    return PosixProcSessionBackend(timers, home)
 
 
 # meiva:link base/sessions/docs/session-backend.md

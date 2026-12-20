@@ -18,12 +18,9 @@ from typing import Any
 import psutil
 import pytest
 
-from base.clock import SYSTEM_TIMERS
 from base.host.permissions_helper.client import PermissionsHelperClient
 from base.host.permissions_helper.grants.probe import stop_child_on_timeout
-from base.native_process.ownership import OwnedProcess
-from base.sessions import helperproc
-from base.sessions.record import SessionRecord
+from base.native_process.ownership import OwnedProcess, stable_create_time
 from services.desktop.permissions_helper import lifecycle
 
 pytestmark = pytest.mark.skipif(
@@ -141,9 +138,13 @@ def _wait_until_gone(sock: Path, name: str, message: str) -> None:
         time.sleep(0.02)
 
 
+def _create_time(pid: int) -> float:
+    return stable_create_time(psutil.Process(pid), macos=True)
+
+
 def _stop_process(pid: int, create_time: float) -> None:
     with contextlib.suppress(psutil.NoSuchProcess, psutil.AccessDenied, OSError):
-        if helperproc.read_process_table(pid).create_time == create_time:
+        if _create_time(pid) == create_time:
             psutil.Process(pid).kill()
 
 
@@ -207,7 +208,7 @@ def test_helper_restart_readopts_live_children(restart_daemon: Path) -> None:
             assert first["ok"] is True and result["reused"] is False
             pid, create_time = int(result["pid"]), float(result["create_time"])
             assert psutil.Process(pid).is_running()
-            assert create_time == helperproc.read_process_table(pid).create_time
+            assert create_time == _create_time(pid)
 
             first_helper.kill()
             first_helper.wait(timeout=5)
@@ -267,7 +268,7 @@ def test_helper_restart_refuses_a_recycled_pid(restart_daemon: Path) -> None:
         helper: subprocess.Popen[bytes] | None = None
         reclaimed: tuple[int, float] | None = None
         try:
-            birth = helperproc.read_process_table(foreign.pid).create_time
+            birth = _create_time(foreign.pid)
             seconds = int(birth)
             micros = round((birth - seconds) * 1_000_000)
             stale = {
@@ -286,7 +287,7 @@ def test_helper_restart_refuses_a_recycled_pid(restart_daemon: Path) -> None:
             ]
             assert reply["reused"] is False and reply["pid"] != foreign.pid
             reclaimed = (int(reply["pid"]), float(reply["create_time"]))
-            assert reclaimed[1] == helperproc.read_process_table(reclaimed[0]).create_time
+            assert reclaimed[1] == _create_time(reclaimed[0])
             assert _request(sock, "signal", name="ghost", sig=9)["result"]["sent"] is True
             _wait_until_gone(sock, "ghost", "reclaimed child did not exit")
             assert _request(sock, "helper_shutdown", run_dir=str(run_dir))["ok"] is True
@@ -368,9 +369,9 @@ def test_helper_drops_a_child_that_exits_while_it_is_down(restart_daemon: Path) 
             deadline = time.monotonic() + 5
             while True:
                 try:
-                    if not helperproc.read_process_table(pid).live:
+                    if psutil.Process(pid).status() == psutil.STATUS_ZOMBIE:
                         break
-                except OSError:
+                except psutil.NoSuchProcess:
                     break
                 assert time.monotonic() < deadline, "child did not exit while helper was down"
                 time.sleep(0.02)
@@ -416,7 +417,7 @@ def test_spawn_persist_failure_errors_and_retry_reuses_the_child(
                 assert time.monotonic() < deadline, "spawned child did not report its pid"
                 time.sleep(0.02)
             pid = int(pid_file.read_text())
-            create_time = helperproc.read_process_table(pid).create_time
+            create_time = _create_time(pid)
             assert psutil.Process(pid).is_running()
             table.rmdir()
 
@@ -436,53 +437,3 @@ def test_spawn_persist_failure_errors_and_retry_reuses_the_child(
             _stop_helper(helper)
             if pid:
                 _stop_process(pid, create_time)
-
-
-@pytest.mark.requires_host("darwin")
-def test_helperproc_backend_agrees_with_a_restarted_helper(restart_daemon: Path) -> None:
-    with tempfile.TemporaryDirectory(prefix="meiva-readopt-", dir="/tmp") as directory:
-        home = Path(directory).resolve()
-        run_dir = home / "run"
-        run_dir.mkdir()
-        sock = home / "helper.sock"
-        env = _helper_environment(home, run_dir, sock)
-        record_path = run_dir / "sessions" / "backend.json"
-        first_helper: subprocess.Popen[bytes] | None = None
-        second_helper: subprocess.Popen[bytes] | None = None
-        pid = 0
-        create_time = 0.0
-        try:
-            first_helper = _start_daemon(restart_daemon, env, sock)
-            backend = helperproc.HelperProcSessionBackend(
-                lambda: PermissionsHelperClient(sock),
-                SYSTEM_TIMERS,
-                home,
-                process_reader=helperproc.read_process_table,
-            )
-            assert backend.new_session("backend", ["/bin/sleep", "60"], home, env={})
-            record = SessionRecord.read(record_path)
-            assert record is not None
-            pid, create_time = record.pid, record.create_time
-            assert create_time == helperproc.read_process_table(pid).create_time
-            assert backend.has_session("backend")
-
-            first_helper.kill()
-            first_helper.wait(timeout=5)
-            record_path.unlink()
-            assert psutil.Process(pid).is_running(), "helper restart must leave children running"
-
-            second_helper = _start_daemon(restart_daemon, env, sock)
-            assert not backend.has_session("backend")
-            assert backend.new_session("backend", ["/bin/sleep", "60"], home, env={})
-            adopted = SessionRecord.read(record_path)
-            assert adopted is not None
-            assert (adopted.pid, adopted.create_time) == (pid, create_time)
-            assert backend.has_session("backend")
-            assert backend.graceful_signal("backend", expected=adopted)
-            _wait_until_gone(sock, "backend", "adopted backend session did not exit")
-            assert _request(sock, "helper_shutdown", run_dir=str(run_dir))["ok"] is True
-            assert second_helper.wait(timeout=5) == 0
-        finally:
-            _stop_helper(first_helper)
-            _stop_helper(second_helper)
-            _stop_process(pid, create_time)

@@ -10,7 +10,7 @@ from typing import cast
 import pytest
 
 from base.clock.tests.manual_timers import ManualTimers
-from base.sessions.helperproc import helper_client
+from base.host.permissions_helper.client import helper_client
 from base.sessions.tests.refuse_helper import refuse_helper
 from base.sessions.tests.scripted_helper import ScriptedHelper, serve
 from services.desktop.permissions_helper import launchd_job

@@ -11,23 +11,15 @@ argv-carried JSON blob fails here rather than in a `ps` listing.
 The schedule launcher contract lives with the schedule-manager tests and shares
 the sentinel environment and real PTY argv harness from base.sessions.pty.tests.secret_argv.
 
-Coverage is per *launcher*, not per caller: the `meiva start` session launch,
-schedule processes and agent shells each funnel into one of the functions below
-(the Redis bring-up is covered beside its code, in
-`cli/commands/data_plane/tests/instance/test_redis_bringup_argv.py`). Schedule and agent-shell sessions are created through the
-pty-sessions service: their environment travels in the request body of its
-owner-only unix socket, so the service process and every shell it spawns carry
-no secret on their argv. Agent-host startup also passes its secret-bearing DB
-projection through the environment.
+Agent shells receive their launch environment in the request body of the
+PTY service's owner-only Unix socket. Both the service and its shells keep
+secrets out of their argv.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-import psutil
-
-from base.clock import SYSTEM_TIMERS
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.paths.tests.homes import short_unit_home as short_unit_home
 from base.sessions.pty.tests.pty_service import PtyServiceProcess, service_socket
@@ -36,54 +28,8 @@ from base.sessions.pty.tests.pty_shells import output_until, type_line
 from base.sessions.pty.tests.secret_argv import (
     SECRET_ENV,
     SECRET_VALUES,
-    assert_clean,
     assert_service_tree_clean,
 )
-from base.sessions.tests.poll_until import poll_until
-
-
-def test_session_backend_new_session(unit_home: Path) -> None:
-    """`meiva start` / `meiva restart` bring every daemon up through here."""
-    from base.sessions.backend import PosixProcSessionBackend
-    from base.sessions.record import SessionRecord
-
-    backend = PosixProcSessionBackend(SYSTEM_TIMERS, unit_home)
-    backend.new_session(
-        "meiva-gateway",
-        "sleep 60",
-        unit_home,
-        env=dict(SECRET_ENV),
-    )
-    try:
-        record = SessionRecord.read(unit_home / "run" / "sessions" / "meiva-gateway.json")
-        assert record is not None
-        cmdline = psutil.Process(record.pid).cmdline()
-        assert_clean([record.cmd, *cmdline], label="PosixProcSessionBackend.new_session")
-        assert SECRET_ENV.keys().isdisjoint(psutil.Process(record.pid).environ())
-    finally:
-        backend.kill_session("meiva-gateway")
-
-
-def test_launch_record_cannot_reach_a_live_process(unit_home: Path) -> None:
-    from base.sessions import posixproc
-    from base.sessions.backend import PosixProcSessionBackend
-
-    backend = PosixProcSessionBackend(SYSTEM_TIMERS, unit_home)
-    backend.new_session(
-        "meiva-gateway",
-        "true",
-        unit_home,
-        env=dict(SECRET_ENV),
-    )
-    try:
-        poll_until(
-            lambda: not posixproc.has_session("meiva-gateway", home=unit_home),
-            timeout=5,
-            what="exited session record no longer resolves to a live process",
-        )
-        assert not posixproc.has_session("meiva-gateway", home=unit_home)
-    finally:
-        backend.kill_session("meiva-gateway")
 
 
 def _shell_env_report(name: str) -> str:

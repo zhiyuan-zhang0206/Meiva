@@ -220,8 +220,8 @@ def main(argv: list[str]) -> int:
         print("this evidence run needs macOS", file=sys.stderr)
         return 2
     from base.host.env.port_table import FIXED_PORTS
+    from base.host.permissions_helper.client import helper_client
     from base.paths import meiva_home
-    from base.sessions.helperproc import helper_client
 
     home = meiva_home()
     started = datetime.now(UTC)
