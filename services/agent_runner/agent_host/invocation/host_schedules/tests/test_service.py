@@ -179,8 +179,8 @@ def test_every_reason_a_schedule_does_not_fire_is_visible(
     assert (entry.status, entry.last_error) == (status, error)
 
 
-def _waiting(failed: UUID, scope: UUID | None) -> tuple[tuple[UUID, int, str | None], ...]:
-    return ((_OWNER, 2, None),) if scope is None else ((failed, 3, None), (failed, 1, "gone"))
+def _waiting(failed: UUID, scope: UUID | None) -> tuple[tuple[UUID, int], ...]:
+    return ((_OWNER, 2),) if scope is None else ((failed, 3),)
 
 
 def _alias(agent: UUID) -> int | None:
@@ -218,9 +218,7 @@ async def test_a_scope_that_cannot_be_listed_is_listed_as_an_issue(
     assert issues[1] == (
         str(_OWNER),
         405,
-        f"agent messages not delivered yet (the agent outbox retries): 3 to agent {failed}; "
-        "agent messages dead-lettered (delete the agent_message_dead_letter row once handled): "
-        f"1 to agent {failed} (gone)",
+        f"agent messages not delivered yet (the agent outbox retries): 3 to agent {failed}",
     )
     assert len(issues) == 2
 

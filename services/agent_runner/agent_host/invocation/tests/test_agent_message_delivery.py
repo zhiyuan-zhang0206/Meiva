@@ -19,7 +19,6 @@ from base.agents.inbox.host_write import (
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
-    request_digest,
 )
 from base.agents.inbox.sqlite_store import (
     HostInboundFact,
@@ -483,80 +482,30 @@ async def _unexpected(packet: AgentMessagePacket) -> AgentMessagePacket:
     raise AssertionError("no peer exchange expected")
 
 
-async def test_a_target_no_host_reports_is_dead_lettered_once_every_peer_answered(
-    tmp_path: Path,
+@pytest.mark.parametrize("node_outbox", [False, True])
+async def test_unroutable_message_fails_once_after_every_peer_answers(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, *, node_outbox: bool
 ) -> None:
-    source, _, directory = _pair(tmp_path)
-    _ = source.enqueue(OTHER_AGENT, _GONE, _KEY, "to a deleted agent")
+    service, _, directory = _pair(tmp_path)
+    source = None if node_outbox else OTHER_AGENT
+    if source is None:
+        _ = service.enqueue_from_node(_GONE, _KEY, "to a deleted agent")
+    else:
+        _ = service.enqueue(source, _GONE, _KEY, "to a deleted agent")
     directory.silent.add("ubuntu")
 
-    assert await source.dispatch_pending(OTHER_AGENT, _unexpected) == 0
-    assert source.pending(OTHER_AGENT) == ((_GONE, 1, None),)
+    assert await service.dispatch_pending(source, _unexpected) == 0
+    assert service.pending(source) == ((_GONE, 1),)
+    assert not caplog.messages
 
     directory.silent.clear()
-    assert await source.dispatch_pending(OTHER_AGENT, _unexpected) == 1
-    ((target, count, reason),) = source.pending(OTHER_AGENT)
-    assert (target, count) == (_GONE, 1)
-    assert reason is not None and "no host in the cluster hosts this agent" in reason
-    # Terminal: the outbox no longer retries it.
-    assert await source.dispatch_pending(OTHER_AGENT, _unexpected) == 0
-
-
-async def test_dead_lettering_a_reused_operation_key_refreshes_every_field(tmp_path: Path) -> None:
-    source, _, _ = _pair(tmp_path)
-    key = OperationKey("dead-reused")
-    assert (
-        source.enqueue(
-            OTHER_AGENT, _GONE, key, "first", kind="message", delivery=InboxDelivery.QUEUE
-        ).receipt
-        is None
-    )
-    assert await source.dispatch_pending(OTHER_AGENT, _unexpected) == 1
-    assert (
-        source.enqueue(
-            OTHER_AGENT, _GONE, key, "second", kind="chat", delivery=InboxDelivery.STEER
-        ).receipt
-        is None
-    )
-    assert await source.dispatch_pending(OTHER_AGENT, _unexpected) == 1
-    expected_digest = request_digest(
-        InboundRequest(
-            _GONE,
-            OriginPrincipal(f"agent:{OTHER_AGENT}"),
-            key,
-            "chat",
-            "second",
-            delivery=InboxDelivery.STEER,
-        )
-    )
-    with read_transaction(_database(source, OTHER_AGENT), timeout_s=2) as conn:
-        row = object_of(
-            conn.execute(
-                "SELECT target, kind, content, payload_json, delivery, digest, reason "
-                "FROM agent_message_dead_letter WHERE operation_key = ?",
-                (key.value,),
-            ).fetchone
-        )
-    match row:
-        case (
-            str() as target,
-            str() as kind,
-            str() as content,
-            None,
-            str() as delivery,
-            str() as digest,
-            str() as reason,
-        ):
-            assert (target, kind, content, delivery, digest) == (
-                str(_GONE),
-                "chat",
-                "second",
-                "steer",
-                expected_digest,
-            )
-            assert "no host in the cluster hosts this agent" in reason
-        case _:
-            raise AssertionError(row)
+    assert await service.dispatch_pending(source, _unexpected) == 1
+    assert service.pending(source) == ()
+    assert await service.dispatch_pending(source, _unexpected) == 0
+    (failure,) = caplog.messages
+    assert f"from {source or service.writes.node.local_node} to agent {_GONE}" in failure
+    assert _KEY.value in failure
+    assert "no host in the cluster hosts this agent" in failure
 
 
 def _inbound(key: str) -> bytes:

@@ -248,11 +248,9 @@ class LocalHostActivity:
         except (OSError, SQLiteError, WriteConnectionRejectedError, ValueError):
             logger.warning("Unable to sync Host turn activity to host_db")
 
-    def record_user_send(
-        self, agent_id: int, at: datetime | None = None, *, operation_key: str | None = None
-    ) -> None:
+    def record_user_send(self, agent_id: int, at: datetime | None = None) -> None:
         if self._available:
-            self._attention.record_user_send(agent_id, at, operation_key=operation_key)
+            self._attention.record_user_send(agent_id, at)
 
     async def record_focus(self, request: AttentionFocusIn) -> tuple[int, bytes, str]:
         return await self._attention.record_focus(request)
@@ -730,14 +728,14 @@ class HostUsageServices:
         if usage_rows:
             self.usage_sync.on_rows_indexed(agent, usage_rows)
 
-    def observe_user_send(self, agent: UUID, *, operation_key: str | None = None) -> None:
+    def observe_user_send(self, agent: UUID) -> None:
         alias: int | None = None
         if (birth := self.births.get(agent)) is not None:
             alias = birth.alias
         elif self.aliases is not None:
             alias = self.aliases.by_agent.get(agent)
         if alias is not None:
-            self.activity.record_user_send(alias, operation_key=operation_key)
+            self.activity.record_user_send(alias)
 
     def query_activity(
         self, agent: UUID, hours: int | None, authorize: HostScopeCheck | None = None

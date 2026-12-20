@@ -31,7 +31,6 @@ from base.cluster.authority.peer_contract.authority import AuthorityStatus
 from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.db.sqlite.schemas.host import HOST_DB
 from base.db.sqlite.schemas.shared import (
-    AGENT_MESSAGE_DEAD_LETTER_TABLE_DDL,
     AGENT_MESSAGE_OUTBOX_PENDING_INDEX_DDL,
     AGENT_MESSAGE_OUTBOX_TABLE_DDL,
 )
@@ -56,9 +55,8 @@ _log = logging.getLogger(__name__)
 # the packet, never from the packet.
 NODE_OUTBOX = None
 type OutboxSource = UUID | None
-# What an outbox has not delivered, by target: the count and, once dead-lettered, the reason
-# (None while the outbox still retries).
-type UndeliveredTarget = tuple[UUID, int, str | None]
+# Pending message count by target.
+type UndeliveredTarget = tuple[UUID, int]
 _NOWHERE = "no host in the cluster hosts this agent"
 
 
@@ -104,11 +102,9 @@ class AgentMessage:
 
 
 def install_outbox(conn: Connection) -> None:
-    if not _has_table(conn, "agent_message_outbox"):
+    if not _has_outbox(conn):
         _ = conn.execute(AGENT_MESSAGE_OUTBOX_TABLE_DDL)
         _ = conn.execute(AGENT_MESSAGE_OUTBOX_PENDING_INDEX_DDL)
-    if not _has_table(conn, "agent_message_dead_letter"):
-        _ = conn.execute(AGENT_MESSAGE_DEAD_LETTER_TABLE_DDL)
 
 
 def enqueue_message(conn: Connection, message: AgentMessage) -> QueuedAgentMessage:
@@ -155,13 +151,17 @@ def enqueue_message(conn: Connection, message: AgentMessage) -> QueuedAgentMessa
     return QueuedAgentMessage(message.source, message.target, message.operation_key, receipt)
 
 
-def _has_table(conn: Connection, name: str) -> bool:
-    query = "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?"
-    return object_of(conn.execute(query, (name,)).fetchone) is not None
+def _has_outbox(conn: Connection) -> bool:
+    return (
+        conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'agent_message_outbox'"
+        ).fetchone()
+        is not None
+    )
 
 
 def has_pending_messages(conn: Connection) -> bool:
-    if not _has_table(conn, "agent_message_outbox"):
+    if not _has_outbox(conn):
         return False
     return (
         conn.execute("""
@@ -172,26 +172,19 @@ def has_pending_messages(conn: Connection) -> bool:
 
 
 def pending_targets(conn: Connection) -> tuple[UndeliveredTarget, ...]:
-    """Each target the outbox has not delivered to: still retried, then dead-lettered."""
-    queries: list[str] = []
-    if has_pending_messages(conn):
-        queries.append(
-            "SELECT target, count(*), NULL FROM agent_message_outbox WHERE inbox_id IS NULL "
-            "GROUP BY target ORDER BY target"
-        )
-    if _has_table(conn, "agent_message_dead_letter"):
-        queries.append(
-            "SELECT target, count(*), reason FROM agent_message_dead_letter "
-            "GROUP BY target, reason ORDER BY target, reason"
-        )
+    if not _has_outbox(conn):
+        return ()
+    rows = conn.execute(
+        "SELECT target, count(*) FROM agent_message_outbox WHERE inbox_id IS NULL "
+        "GROUP BY target ORDER BY target"
+    )
     found: list[UndeliveredTarget] = []
-    for query in queries:
-        for row in object_sequence(conn.execute(query).fetchall()):
-            match row:
-                case (str() as target, int() as count, (str() | None) as reason):
-                    found.append((parse_agent_uuid(target), count, reason))
-                case _:
-                    raise ValueError("invalid agent outbox target count")
+    for row in object_sequence(rows.fetchall()):
+        match row:
+            case (str() as target, int() as count):
+                found.append((parse_agent_uuid(target), count))
+            case _:
+                raise ValueError("invalid agent outbox target count")
     return tuple(found)
 
 
@@ -237,32 +230,6 @@ def settle_message(
         ),
     )
     return result.rowcount == 1
-
-
-def dead_letter(conn: Connection, message: AgentMessage, reason: str) -> bool:
-    """Move an undelivered message out of the outbox, with the reason it can never arrive."""
-    key = message.operation_key.value
-    _ = conn.execute(
-        """
-        INSERT INTO agent_message_dead_letter
-            (operation_key, target, kind, content, payload_json, delivery, digest, reason)
-        SELECT operation_key, target, kind, content, payload_json, delivery, digest, ?
-        FROM agent_message_outbox WHERE operation_key = ? AND inbox_id IS NULL
-        ON CONFLICT(operation_key) DO UPDATE SET
-            target = excluded.target,
-            kind = excluded.kind,
-            content = excluded.content,
-            payload_json = excluded.payload_json,
-            delivery = excluded.delivery,
-            digest = excluded.digest,
-            reason = excluded.reason
-        """,
-        (reason, key),
-    )
-    removed = conn.execute(
-        "DELETE FROM agent_message_outbox WHERE operation_key = ? AND inbox_id IS NULL", (key,)
-    )
-    return removed.rowcount == 1
 
 
 def _pending_message(source: OutboxSource, principal: OriginPrincipal, row: object) -> AgentMessage:
@@ -324,7 +291,7 @@ class AgentLocator(Protocol):
 @dataclass(frozen=True, slots=True)
 class AgentMessageBatch:
     attempted: int
-    settled: int  # delivered, or dead-lettered: nothing left to retry
+    settled: int  # delivered or permanently failed
 
 
 @dataclass(slots=True)
@@ -447,15 +414,29 @@ class AgentMessageDelivery:
         return AgentMessageBatch(len(messages), settled)
 
     async def _without_home(self, message: AgentMessage, sweep: _Sweep) -> int:
-        """Dead-letter a message only after confirming that no peer hosts the target."""
         if not await self._hosted_nowhere(message.target, sweep):
             return 0
-        _log.warning("Dead-lettering agent message to %s: %s", message.target, _NOWHERE)
-        return int(await asyncio.to_thread(self._dead_letter, message, _NOWHERE))
+        return int(await asyncio.to_thread(self._fail_unroutable, message))
 
-    def _dead_letter(self, message: AgentMessage, reason: str) -> bool:
+    def _fail_unroutable(self, message: AgentMessage) -> bool:
         with self._source_transaction(message.source) as conn:
-            return dead_letter(conn, message, reason)
+            removed = (
+                conn.execute(
+                    "DELETE FROM agent_message_outbox "
+                    "WHERE operation_key = ? AND digest = ? AND inbox_id IS NULL",
+                    (message.operation_key.value, request_digest(message.request())),
+                ).rowcount
+                == 1
+            )
+        if removed:
+            _log.warning(
+                "Message delivery failed from %s to agent %s (operation %s): %s",
+                message.source or self.writes.node.local_node,
+                message.target,
+                message.operation_key.value,
+                _NOWHERE,
+            )
+        return removed
 
     async def _hosted_nowhere(self, agent: UUID, sweep: _Sweep) -> bool:
         """True only when every peer answered and none, nor this node, hosts the Agent."""

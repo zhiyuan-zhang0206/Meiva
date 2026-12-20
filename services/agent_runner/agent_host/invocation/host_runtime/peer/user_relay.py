@@ -20,9 +20,6 @@ from base.api_contracts.live_chat import AgentRosterPage
 from base.api_contracts.notification import NotificationSnapshot
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.trust import PeerContractError, canonical_json
-from base.daemon.health import RouteHandler
-from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import (
     PeerErrorReply,
     PeerHTTPStatusError,
@@ -840,10 +837,6 @@ async def configure_user_peers(
     return workers, relay
 
 
-class UserSendObserver(Protocol):
-    def __call__(self, agent: UUID, *, operation_key: str | None = None) -> None: ...
-
-
 _RELAY_LOG = logging.getLogger(__name__)
 
 
@@ -851,52 +844,6 @@ def _agents_failed(reason: str) -> JSONAnswer:
     """A peer's agent listing failed: logged here, and its reason returned to the asking host."""
     _RELAY_LOG.error("User peer agent listing failed: %s", reason)
     return _error_answer(500, reason[:2048])
-
-
-def notify_inserted_user_send(
-    observer: UserSendObserver | None, agent: UUID, answer: tuple[int, bytes, str]
-) -> None:
-    if observer is None or answer[0] != 200:
-        return
-    try:
-        payload = object_of(json.loads, answer[1])
-    except ValueError:
-        _RELAY_LOG.debug("Skipping non-JSON user send response")
-        return
-    if is_object_dict(payload) and payload.get("inserted") is True:
-        op_id = payload.get("inbox_operation_id")
-        observer(agent, operation_key=op_id if isinstance(op_id, str) else None)
-
-
-def wrap_scoped_send_observer(
-    base: RouteHandler, observer: UserSendObserver | None
-) -> RouteHandler:
-    if observer is None:
-        return base
-
-    async def handle(raw: bytes) -> tuple[int, bytes, str]:
-        answer = await base(raw)
-        if answer[0] != 200:
-            return answer
-        try:
-            req = object_of(json.loads, raw)
-        except ValueError:
-            _RELAY_LOG.debug("Skipping non-JSON scoped user request")
-            return answer
-        if (
-            is_object_dict(req)
-            and req.get("action") == "send"
-            and isinstance(raw_agent := req.get("agent"), str)
-        ):
-            try:
-                agent = parse_agent_uuid(UUID(raw_agent))
-            except ValueError:
-                _RELAY_LOG.debug("Skipping scoped send with invalid agent UUID")
-                return answer
-            notify_inserted_user_send(observer, agent, answer)
-        return answer
-
-    return handle
 
 
 def _action_request_limit(action: UserAction) -> int:

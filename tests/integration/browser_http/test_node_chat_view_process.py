@@ -6,6 +6,7 @@ import httpx
 from pydantic import JsonValue, TypeAdapter
 
 from base.cluster.authority.peer_contract.tests.ids import AGENT
+from base.db.sqlite.write import read_transaction
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
     get_when,
@@ -36,11 +37,11 @@ async def _scoped_send(client: httpx.AsyncClient, key: str, content: str) -> htt
 
 
 async def _write_chat_view(
-    client: httpx.AsyncClient, action: str, key: str, **fields: JsonValue
+    client: httpx.AsyncClient, action: str, **fields: JsonValue
 ) -> dict[str, JsonValue]:
     result = await client.post(
         f"{_AGENT_ROUTE}/view",
-        json={"action": action, "operation_key": user_key(key), **fields},
+        json={"action": action, **fields},
     )
     assert result.status_code == 200, result.text
     return _VALUES.validate_python(_VALUES.validate_json(result.content)["chat_view"])
@@ -64,10 +65,17 @@ def _chat_gateway_client(port: int) -> httpx.AsyncClient:
 async def _exercise_chat_view(
     local: httpx.AsyncClient, remote: httpx.AsyncClient
 ) -> dict[str, JsonValue]:
-    hidden = await _write_chat_view(remote, "set_chat_visibility", "hide", hidden=True)
+    hidden = await _write_chat_view(remote, "set_chat_visibility", hidden=True)
     assert hidden["hidden"] is True
     assert (await _user_chat_view(local))["hidden"] is True
-    assert (await _scoped_send(local, user_key("work-while-hidden"), "hello")).status_code == 200
+    key = user_key("work-while-hidden")
+    first = await _scoped_send(remote, key, "hello")
+    repeat = await _scoped_send(local, key, "hello")
+    assert first.status_code == repeat.status_code == 200
+    accepted = _VALUES.validate_json(first.content)
+    replayed = _VALUES.validate_json(repeat.content)
+    assert accepted["inserted"] is True and replayed["inserted"] is False
+    assert accepted["inbox_id"] == replayed["inbox_id"]
     timeline = await get_when(
         local,
         f"{_AGENT_ROUTE}/timeline",
@@ -77,10 +85,10 @@ async def _exercise_chat_view(
     position = latest["publication_seq"]
     assert isinstance(position, str)
     assert (await _user_chat_view(remote))["unread"] is True
-    seen = await _write_chat_view(local, "advance_chat_seen", "read", up_to_seq=position)
+    seen = await _write_chat_view(local, "advance_chat_seen", up_to_seq=position)
     assert seen["seen_seq"] == position
     assert (await _user_chat_view(remote))["unread"] is False
-    marked = await _write_chat_view(remote, "mark_chat_unread", "manual")
+    marked = await _write_chat_view(remote, "mark_chat_unread")
     assert marked["unread"] is True
     assert (await _user_chat_view(local)) == marked
     return marked
@@ -90,15 +98,20 @@ async def _assert_chat_view_after_restart(
     local: httpx.AsyncClient, remote: httpx.AsyncClient, marked: dict[str, JsonValue]
 ) -> None:
     assert await _user_chat_view(remote) == marked
-    restored = await _write_chat_view(local, "set_chat_visibility", "unhide", hidden=False)
+    restored = await _write_chat_view(local, "set_chat_visibility", hidden=False)
     assert restored["hidden"] is False
-    replay = await _write_chat_view(remote, "set_chat_visibility", "hide", hidden=True)
-    assert replay["hidden"] is False
+    replay = await _write_chat_view(remote, "set_chat_visibility", hidden=True)
+    assert replay["hidden"] is True
+    assert await _write_chat_view(local, "set_chat_visibility", hidden=True) == replay
     revision = marked["manual_unread_revision"]
     assert isinstance(revision, str)
-    cleared = await _write_chat_view(
-        remote, "clear_chat_unread", "clear", observed_revision=revision
-    )
+    marked_again = await _write_chat_view(local, "mark_chat_unread")
+    new_revision = marked_again["manual_unread_revision"]
+    assert isinstance(new_revision, str) and int(new_revision) == int(revision) + 1
+    assert marked_again["seen_seq"] == marked["seen_seq"]
+    stale_clear = await _write_chat_view(remote, "clear_chat_unread", observed_revision=revision)
+    assert stale_clear == marked_again
+    cleared = await _write_chat_view(remote, "clear_chat_unread", observed_revision=new_revision)
     assert cleared["unread"] is False
     assert (await _user_chat_view(local)) == cleared
 
@@ -141,3 +154,8 @@ async def test_chat_view_preferences_use_the_current_host_and_survive_restart(
                     client, "/api/agents", lambda response: response.status_code == 200
                 )
             await _assert_chat_view_after_restart(local, remote, marked)
+
+    with read_transaction(target / "turn-activity.sqlite3", timeout_s=3) as conn:
+        assert conn.execute("SELECT agent_id FROM user_sends").fetchall() == [(42,)]
+    with read_transaction(source / "turn-activity.sqlite3", timeout_s=3) as conn:
+        assert conn.execute("SELECT agent_id FROM user_sends").fetchall() == []

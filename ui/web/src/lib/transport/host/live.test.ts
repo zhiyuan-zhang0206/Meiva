@@ -644,7 +644,6 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
     if (path === `${base}/view`) {
       return Promise.resolve(Response.json({
         agent: external.agent,
-        operation_key: "view-op-1",
         chat_view: { hidden: false, unread: false, seen_seq: "12", manual_unread_revision: null },
       }));
     }
@@ -655,7 +654,7 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
   expect(row).toEqual(external);
   const page = await client.timeline(row.agent, null, signalled);
   expect(page.entries).toEqual([displayEntry]);
-  const updatedView = await client.changeChatView(row, { action: "advance_chat_seen", up_to_seq: "12" }, "view-op-1");
+  const updatedView = await client.changeChatView(row, { action: "advance_chat_seen", up_to_seq: "12" });
   expect(updatedView).toEqual({
     hidden: false,
     unread: false,
@@ -666,7 +665,6 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
   expect(fetch.mock.calls.at(-1)?.[1].body).toBe(JSON.stringify({
     action: "advance_chat_seen",
     up_to_seq: "12",
-    operation_key: "view-op-1",
   }));
 
   expect(readLiveRoster({ agents: [{ ...external, kind: "unknown" }] })).toEqual([]);

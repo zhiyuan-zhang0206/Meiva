@@ -1,13 +1,11 @@
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.agents.inbox.host_write import OperationKey, OperationKeyConflictError, OriginPrincipal
 from base.agents.to_user.delivery.read_state import (
     AdvanceSeen,
     ClearManualUnread,
     MarkManualUnread,
     ReadStateCommand,
-    ReadStateOperationConflictError,
     apply_read_state,
     read_state,
 )
@@ -54,46 +52,27 @@ def read_chat_view(conn: Connection, *, born_displayed: bool) -> ChatViewState:
     )
 
 
-def _write_visibility(conn: Connection, key: str, *, hidden: bool) -> None:
+def _write_visibility(conn: Connection, *, hidden: bool) -> None:
     _ = conn.execute("""
         CREATE TABLE IF NOT EXISTS user_chat_visibility (
             singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
             hidden INTEGER NOT NULL CHECK (hidden IN (0, 1))
         ) STRICT
         """)
-    _ = conn.execute("""
-        CREATE TABLE IF NOT EXISTS user_chat_visibility_receipts (
-            operation_key TEXT PRIMARY KEY,
-            hidden INTEGER NOT NULL CHECK (hidden IN (0, 1))
-        ) STRICT
-        """)
-    result = conn.execute(
-        "INSERT INTO user_chat_visibility_receipts (operation_key, hidden) VALUES (?, ?) "
-        "ON CONFLICT(operation_key) DO NOTHING",
-        (key, int(hidden)),
+    _ = conn.execute(
+        "INSERT INTO user_chat_visibility (singleton, hidden) VALUES (1, ?) "
+        "ON CONFLICT(singleton) DO UPDATE SET hidden = excluded.hidden",
+        (int(hidden),),
     )
-    if result.rowcount == 1:
-        _ = conn.execute(
-            "INSERT INTO user_chat_visibility (singleton, hidden) VALUES (1, ?) "
-            "ON CONFLICT(singleton) DO UPDATE SET hidden = excluded.hidden",
-            (int(hidden),),
-        )
-    elif object_of(
-        conn.execute(
-            "SELECT hidden FROM user_chat_visibility_receipts WHERE operation_key = ?", (key,)
-        ).fetchone
-    ) != (int(hidden),):
-        raise OperationKeyConflictError("Operation key identifies a different visibility change")
 
 
 def write_chat_view(
-    conn: Connection, principal: OriginPrincipal, command: ChatViewWrite, *, born_displayed: bool
+    conn: Connection, command: ChatViewWrite, *, born_displayed: bool
 ) -> ChatViewState:
-    key = OperationKey(command.operation_key).value
     step: ReadStateCommand
     match command:
         case SetChatVisibility(hidden=hidden):
-            _write_visibility(conn, key, hidden=hidden)
+            _write_visibility(conn, hidden=hidden)
             return read_chat_view(conn, born_displayed=born_displayed)
         case AdvanceChatSeen(up_to_seq=position):
             step = AdvanceSeen(int(position))
@@ -101,16 +80,5 @@ def write_chat_view(
             step = MarkManualUnread()
         case ClearChatUnread(observed_revision=revision):
             step = ClearManualUnread(int(revision))
-    try:
-        _ = apply_read_state(
-            conn,
-            step,
-            principal=principal.value,
-            operation_key=key,
-            latest_delivery_seq=latest_publication_seq,
-        )
-    except ReadStateOperationConflictError as error:
-        raise OperationKeyConflictError(
-            "Operation key identifies a different read change"
-        ) from error
+    apply_read_state(conn, step, latest_delivery_seq=latest_publication_seq)
     return read_chat_view(conn, born_displayed=born_displayed)

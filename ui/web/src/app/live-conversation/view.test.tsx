@@ -1083,11 +1083,7 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
   function ExternalSurface() {
     const turn = useLiveConversation(externalAgent, client, { storage: window.sessionStorage, subtle: crypto.subtle });
     const onReadingTail = useLiveReadState(externalAgent, turn.observedPublication, async (target, change) => {
-      await client.changeChatView(
-        { ...externalAgent, agent: target },
-        change,
-        "test-view-op",
-      );
+      await client.changeChatView({ ...externalAgent, agent: target }, change);
     });
     return (
       <>
@@ -1128,7 +1124,6 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
   await waitFor(() => expect(viewCalls).toEqual([{
     action: "advance_chat_seen",
     up_to_seq: "9",
-    operation_key: "test-view-op",
   }]));
 
   expect(await screen.findByRole("heading", { name: "Select target environment" })).toBeTruthy();

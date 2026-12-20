@@ -414,17 +414,15 @@ def _ask_question(host: _Host, agent: UUID, title: str, key: str) -> int:
     return result.ids[0]
 
 
-def _advance_seen(host: _Host, agent: UUID, key: str) -> None:
+def _advance_seen(host: _Host, agent: UUID) -> None:
     with host.writes.local_turn_transaction(agent, write=False) as (conn, _):
         latest = latest_publication_seq(conn)
     with host.writes.local_turn_transaction(agent, write=True) as (conn, _):
         _ = write_chat_view(
             conn,
-            _USER,
             AdvanceChatSeen.model_validate(
                 {
                     "action": "advance_chat_seen",
-                    "operation_key": key,
                     "up_to_seq": str(latest),
                 }
             ),
@@ -517,7 +515,7 @@ async def test_two_real_hosts_merge_remote_unread_and_questions_and_retract(
             question = by_tag[question_tag(OTHER_AGENT, question_id)]
             assert (question.subject, question.body) == ("Deploy now?", "#8 · Builder")
 
-            _advance_seen(mini, OTHER_AGENT, "mini-seen")
+            _advance_seen(mini, OTHER_AGENT)
             _answer_question(mini, OTHER_AGENT, question_id, "mini-answer")
             retracted = await _browser_snapshot(client)
             assert [item.tag for item in retracted.notifications] == [unread_tag(AGENT)]
@@ -546,7 +544,7 @@ async def test_unreachable_peer_keeps_last_snapshot_and_stalls_only_to_its_deadl
             assert elapsed < 1.0  # timing-guard: only catches a hang
             assert [item.tag for item in stalled.notifications] == [unread_tag(OTHER_AGENT)]
 
-            _advance_seen(mini, OTHER_AGENT, "mini-seen")
+            _advance_seen(mini, OTHER_AGENT)
             gate.set()
             mini.peer_gate = None
             cleared = await _browser_snapshot(client)

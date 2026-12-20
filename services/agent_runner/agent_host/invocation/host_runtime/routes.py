@@ -119,12 +119,7 @@ from .peer.agent_label import LabelledAgent, agent_alias, birth_displays, labell
 from .peer.chat_view import ChatViewSubmission, write_chat_view
 from .peer.live_chat import LiveChatWatch
 from .peer.user_activity import WorkerIdentity, directory_worker, managed_worker
-from .peer.user_relay import (
-    UserRelay,
-    UserSendObserver,
-    notify_inserted_user_send,
-    wrap_scoped_send_observer,
-)
+from .peer.user_relay import UserRelay
 from .peer.user_wire import LiveHostModel, UserAction
 
 _log = logging.getLogger(__name__)
@@ -188,7 +183,7 @@ class LocalRoutes(UserRouteActions):
     models: Mapping[UUID, LiveHostModel] = field(default_factory=dict[UUID, LiveHostModel])
     sender_lookup: SenderLookup | None = None
     usage_activity: ActivityReader | None = None
-    on_user_send: UserSendObserver | None = None
+    on_user_send: Callable[[UUID], None] | None = None
     commands: HostCommands | None = None
     labels: UserLabels = field(default_factory=UserLabels)
     birth_displays: Callable[[UUID], bool] = field(default_factory=lambda: birth_displays((), {}))
@@ -328,8 +323,6 @@ class LocalRoutes(UserRouteActions):
             if target is not None:
                 result = await user(action, target, user_payload(request))
                 if result is not None:
-                    if action == "send":
-                        notify_inserted_user_send(self.on_user_send, target, result)
                     if action == "commands" and result[0] == 503 and self.commands is not None:
                         return await asyncio.to_thread(
                             self.commands.agent_response, harness=self.agents.get(target)
@@ -359,8 +352,6 @@ class LocalRoutes(UserRouteActions):
             )
             if result is None:
                 return await local(body)
-            if action == "send":
-                notify_inserted_user_send(self.on_user_send, target, result)
             return result
 
         return call
@@ -375,8 +366,7 @@ class LocalRoutes(UserRouteActions):
 
     def scoped_handler(self, relay: UserRelay | None) -> RouteHandler:
         base = _errors(self.refuse_scoped_user if relay is None else relay.scoped)
-        observed = wrap_scoped_send_observer(base, self.on_user_send)
-        return wrap_scoped_commands(self.commands, self.agents, observed)
+        return wrap_scoped_commands(self.commands, self.agents, base)
 
     async def apply_user(
         self,
@@ -428,12 +418,10 @@ class LocalRoutes(UserRouteActions):
             conn,
             _,
         ):
-            view = write_chat_view(conn, self.local_principal, request.command, born_displayed=born)
+            view = write_chat_view(conn, request.command, born_displayed=born)
         return _json(
             200,
-            ChatViewReceipt(
-                agent=agent, operation_key=request.command.operation_key, chat_view=view
-            ).model_dump(mode="json"),
+            ChatViewReceipt(agent=agent, chat_view=view).model_dump(mode="json"),
         )
 
     async def _watch_timeline(
@@ -537,7 +525,7 @@ class LocalRoutes(UserRouteActions):
         if result.inserted:
             self._timeline_changed(agent)
             if self.on_user_send is not None:
-                self.on_user_send(agent, operation_key=result.receipt.inbox_operation_id)
+                self.on_user_send(agent)
         return _json(
             200, send_receipt(result.receipt, inserted=result.inserted).model_dump(mode="json")
         )

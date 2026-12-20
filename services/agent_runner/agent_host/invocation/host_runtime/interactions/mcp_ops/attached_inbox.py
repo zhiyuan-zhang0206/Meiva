@@ -18,6 +18,7 @@ from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_fact
 from base.agents.messages.envelope import wrap_inbound
 from base.agents.messages.quote import host_chat_quote, quoted_context
 from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.agents.to_user.delivery.sqlite_store import StoredPublication
 from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
@@ -34,7 +35,7 @@ from services.agent_runner.agent_host.invocation.host_local import (
 from services.agent_runner.external_mcp import EventHub
 from services.agent_runner.external_mcp.client_inbox import ClientScope, client_stream_key
 
-from .attached_publications import anchored_replies, finalize, publish_explicit
+from .attached_publications import publish_explicit
 from .attached_status import AttachedRunStatusReader
 from .record_free import require_record_free
 
@@ -101,7 +102,6 @@ class AttachedInbox:
                 try:
                     signature = await asyncio.to_thread(self.record_signature, agent)
                     if forced or signatures.get(agent) != signature:
-                        await asyncio.to_thread(self.publish_record_finals, agent)
                         signatures[agent] = signature
                         if self.notify is not None:
                             self.notify(agent)
@@ -339,7 +339,7 @@ class AttachedInbox:
         inbox_id: int | None,
         native_key: str | None,
     ) -> Mapping[str, object]:
-        def commit() -> Mapping[str, object]:
+        def commit() -> StoredPublication:
             with self._scoped(scope, write=True, cascade_id=cascade_id, allow_current=True) as (
                 agent,
                 conn,
@@ -354,7 +354,7 @@ class AttachedInbox:
                 _ = OperationKey(operation)
                 if inbox_id is not None and read_inbound_fact(conn, agent, inbox_id) is None:
                     raise ValueError("Publication inbox reference is unavailable")
-                stored = publish_explicit(
+                return publish_explicit(
                     conn,
                     binding,
                     operation=operation,
@@ -364,34 +364,18 @@ class AttachedInbox:
                     now=self.hub.clock(),
                     native_key=native_key,
                 )
-                return {
-                    "agent_uuid": str(agent),
-                    "display_id": stored.id,
-                    "publication_id": stored.id,
-                    "content": stored.content,
-                    "suggestions": list(stored.suggestions),
-                    "created_at": stored.created_at.isoformat(),
-                }
 
-        response = await asyncio.to_thread(commit)
-        if self.notify is not None:
+        stored = await asyncio.to_thread(commit)
+        if not stored.replayed and self.notify is not None:
             self.notify(UUID(scope.agent_uuid))
-        return response
-
-    def publish_record_finals(self, agent: UUID) -> None:
-        with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
-            binding = read_client_binding(conn)
-            if binding is None or not state.writable:
-                return
-            for anchor in anchored_replies(conn, binding):
-                if anchor.content is not None:
-                    _ = finalize(
-                        conn,
-                        anchor,
-                        self.hub.clock(),
-                        key=f"client-final:{anchor.key}",
-                        content=anchor.content,
-                    )
+        return {
+            "agent_uuid": scope.agent_uuid,
+            "display_id": stored.id,
+            "publication_id": stored.id,
+            "content": stored.content,
+            "suggestions": list(stored.suggestions),
+            "created_at": stored.created_at.isoformat(),
+        }
 
 
 def _validate(fact: HostInboundFact) -> None:

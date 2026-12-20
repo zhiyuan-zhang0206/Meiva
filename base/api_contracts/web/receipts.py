@@ -38,7 +38,6 @@ class QuestionAnswerReceipt(_ReceiptWire):
 
 class ChatViewReceipt(_ReceiptWire):
     agent: UUID7
-    operation_key: str
     chat_view: ChatViewState
 
 

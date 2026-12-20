@@ -689,8 +689,7 @@ async def test_local_host_activity_tracks_and_summarizes_attention(tmp_path: Pat
     )
     assert status == 202
     now += timedelta(seconds=20)
-    activity.record_user_send(405, now - timedelta(seconds=5), operation_key="op-send-1")
-    activity.record_user_send(405, now - timedelta(seconds=5), operation_key="op-send-1")
+    activity.record_user_send(405, now - timedelta(seconds=5))
     status, _, _ = await activity.record_focus(
         AttentionFocusIn.model_validate_json(b'{"client_id":"tab-a","agent_id":406}')
     )

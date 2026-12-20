@@ -205,11 +205,9 @@ it("applies optimistic mark_chat_unread at 0ms while POST is pending and settles
 
   const confirmed = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "1" };
   harness.setServerView(confirmed);
-  const opKey = harness.viewCalls[0].body.operation_key as string;
   await act(async () => {
     harness.viewCalls[0].reply.resolve({
       agent: AGENT_ID,
-      operation_key: opKey,
       chat_view: confirmed,
     });
     await Promise.resolve();
@@ -283,7 +281,6 @@ it("applies optimistic hide and unhide at 0ms while POST is pending", async () =
   await act(async () => {
     harness.viewCalls[0].reply.resolve({
       agent: AGENT_ID,
-      operation_key: harness.viewCalls[0].body.operation_key,
       chat_view: hiddenConfirmed,
     });
     await Promise.resolve();
@@ -298,7 +295,6 @@ it("applies optimistic hide and unhide at 0ms while POST is pending", async () =
   await act(async () => {
     harness.viewCalls[1].reply.resolve({
       agent: AGENT_ID,
-      operation_key: harness.viewCalls[1].body.operation_key,
       chat_view: initial,
     });
     await Promise.resolve();
@@ -376,7 +372,6 @@ it("avoids flicker on stale roster polls while in-flight and after settlement, b
   await act(async () => {
     harness.viewCalls[0].reply.resolve({
       agent: AGENT_ID,
-      operation_key: harness.viewCalls[0].body.operation_key,
       chat_view: confirmed,
     });
     await Promise.resolve();

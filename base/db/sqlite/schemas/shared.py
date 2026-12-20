@@ -59,26 +59,10 @@ CREATE INDEX agent_message_outbox_pending
     ON agent_message_outbox (last_attempt, queue_id) WHERE inbox_id IS NULL;
 """
 
-# A message no host or external agent can take: moved here with its reason, never retried.
-# It stays listed until a user deletes the row.
-AGENT_MESSAGE_DEAD_LETTER_TABLE_DDL: Final[str] = """
-CREATE TABLE agent_message_dead_letter (
-    operation_key TEXT PRIMARY KEY,
-    target TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    content TEXT NOT NULL,
-    payload_json TEXT,
-    delivery TEXT CHECK (delivery IN ('steer', 'queue')),
-    digest TEXT NOT NULL,
-    reason TEXT NOT NULL
-) STRICT;
-"""
-
 AGENT_MESSAGE_OUTBOX_DDL: Final[str] = "\n".join(
     (
         AGENT_MESSAGE_OUTBOX_TABLE_DDL,
         AGENT_MESSAGE_OUTBOX_PENDING_INDEX_DDL,
-        AGENT_MESSAGE_DEAD_LETTER_TABLE_DDL,
     )
 )
 

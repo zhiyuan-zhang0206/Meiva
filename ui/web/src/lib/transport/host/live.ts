@@ -328,14 +328,12 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         return checkLiveSubmission(receipt, current, operationKey);
       };
     },
-    async changeChatView(row: LiveChatAgent, change: LiveChatViewChange, key: string) {
+    async changeChatView(row: LiveChatAgent, change: LiveChatViewChange) {
       const session = authorize();
       const current = requireGrant(row, change.action);
-      const reply = await request(resource(current, AGENT_VIEW), undefined, {
-        ...change, operation_key: key,
-      });
+      const reply = await request(resource(current, AGENT_VIEW), undefined, change);
       requireScope(session, row);
-      return checkChatViewReceipt(reply, row, key);
+      return checkChatViewReceipt(reply, row);
     },
     async stop(row: LiveChatAgent, turn: LiveInboxTurn) {
       const current = requireGrant(row, "stop");

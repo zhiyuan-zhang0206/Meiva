@@ -110,7 +110,6 @@ class LiveTimelineEntry(_Row):
     ended_at: UtcInstant | None = Field(default=None, exclude_if=_omitted)
     work_items: tuple[LiveWorkItem, ...] | None = Field(default=None, exclude_if=_omitted)
     native_items: tuple[TimelineItem, ...] | None = Field(default=None, exclude_if=_omitted)
-    linked_inbox_id: InboxId | None = Field(default=None, exclude_if=_omitted)
     display_id: InboxId | None = Field(default=None, exclude_if=_omitted)
     suggestions: tuple[str, ...] | None = Field(default=None, exclude_if=_omitted)
 

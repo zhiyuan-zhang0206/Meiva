@@ -137,17 +137,14 @@ class HostAttentionService:
             CREATE TABLE IF NOT EXISTS user_sends (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 agent_id INTEGER NOT NULL,
-                sent_at TEXT NOT NULL,
-                operation_key TEXT UNIQUE
+                sent_at TEXT NOT NULL
             ) STRICT
             """
         )
         _ = conn.execute("CREATE INDEX IF NOT EXISTS user_sends_window ON user_sends (sent_at)")
         _ = conn.execute("DELETE FROM user_sends WHERE sent_at < ?", (cutoff,))
 
-    def record_user_send(
-        self, agent_id: int, at: datetime | None = None, *, operation_key: str | None = None
-    ) -> None:
+    def record_user_send(self, agent_id: int, at: datetime | None = None) -> None:
         if agent_id <= 0:
             return
         sent_at = self.clock() if at is None else at
@@ -156,9 +153,8 @@ class HostAttentionService:
                 self.turn_db, darwin=self.darwin, timeout_s=_ATTENTION_TIMEOUT_S
             ) as conn:
                 _ = conn.execute(
-                    "INSERT OR IGNORE INTO user_sends (agent_id, sent_at, operation_key) "
-                    "VALUES (?, ?, ?)",
-                    (agent_id, format_utc_us(sent_at), operation_key),
+                    "INSERT INTO user_sends (agent_id, sent_at) VALUES (?, ?)",
+                    (agent_id, format_utc_us(sent_at)),
                 )
         except (OSError, SQLiteError, WriteConnectionRejectedError):
             logger.warning("Unable to record user send for attention summary")

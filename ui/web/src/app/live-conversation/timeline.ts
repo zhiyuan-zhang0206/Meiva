@@ -185,7 +185,7 @@ function makeReplyItem(
       created_at: replyTime,
       show_timestamp: replyTime !== null,
       source: null,
-      inbound_id: replyEntry.linked_inbox_id ?? null,
+      inbound_id: null,
       user_facing: true,
       runtimeQuoteEligible: true,
     };

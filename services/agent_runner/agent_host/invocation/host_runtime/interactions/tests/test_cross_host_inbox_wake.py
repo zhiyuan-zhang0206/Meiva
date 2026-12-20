@@ -231,19 +231,6 @@ def _install_binding(writes: HostLocalWrites, *, record_path: Path | None) -> No
             ),
         )
 
-        if record_path is not None:
-            stat = record_path.stat()
-            _ = conn.execute(
-                "INSERT INTO host_client_record_prefix VALUES (1,?,?,?,?,?)",
-                (
-                    _BINDING,
-                    stat.st_dev,
-                    stat.st_ino,
-                    stat.st_size,
-                    hashlib.sha256(record_path.read_bytes()).digest(),
-                ),
-            )
-
 
 class _Homes:
     async def locate(self, agent: UUID) -> AgentHome:
@@ -491,110 +478,61 @@ def _publication_count(bridge: HostExternalMcpBridge) -> int:
         )[0]
 
 
-async def test_prefix_and_scoped_explicit_final_arbitration(tmp_path: Path) -> None:
+async def test_scoped_explicit_publication_replays_by_visible_content(tmp_path: Path) -> None:
     record = tmp_path / "transcript_full.jsonl"
-    old, explicit, automatic = ("b" * 32, "c" * 32, "d" * 32)
-    _ = record.write_bytes(
-        _record_row("USER_INPUT", "Imported input", 1, native=old)
-        + _record_row("PLANNER_RESPONSE", "MEIVA_DISPLAY_TO_USER\nImported", 2)
-    )
+    record.touch()
+    native = "c" * 32
     now = datetime(2026, 12, 19, tzinfo=UTC)
     bridge, app = make_bridge(
         tmp_path / "host", node="mini", now=now, attached=True, record_path=record
     )
-    evaluate = AttachedInbox(
-        bridge.writes,
-        {AGENT},
-        bridge.hub,
-        AttachedRunStatusReader(bridge.writes, _unavailable_status),
-    )
     scope: dict[str, object] = {"binding_id": _BINDING, "cascade_id": _CASCADE}
+    inbox = inbound(bridge.writes, "explicit")
+    arguments = {
+        **scope,
+        "inbox_id": inbox,
+        "operation_key": "explicit",
+        "native_key": native,
+        "content": "Explicit answer",
+        "suggestions": ["Continue"],
+    }
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
         base_url="http://isolated",
         headers={"Authorization": f"Bearer {_TOKEN}"},
     ) as mcp:
-        ids = [inbound(bridge.writes, f"case-{i}") for i in range(3)]
-        for idx, native in zip(ids, (old, explicit, automatic), strict=True):
-            ack = await client_call(
-                mcp, "ack_inbox", {**scope, "inbox_ids": [idx], "native_key": native}
-            )
-            assert ack["isError"] is False
-        evaluate.publish_record_finals(AGENT)
-        assert _publication_count(bridge) == 0
-        with record.open("ab") as stream:
-            _ = stream.write(_record_row("USER_INPUT", "Identical text", 3, native=explicit))
-        arguments = {**scope, "inbox_id": ids[1], "operation_key": "final-explicit"}
-        assert (
-            await client_call(
-                mcp,
-                "display_to_user",
-                {
-                    **arguments,
-                    "content": "Rejected",
-                    "native_key": "e" * 32,
-                },
-            )
-        )["isError"] is True
-        accepted = await client_call(
-            mcp,
-            "display_to_user",
-            {
-                **arguments,
-                "content": "Explicit answer",
-                "native_key": explicit,
-            },
+        assert (await client_call(mcp, "display_to_user", arguments))["isError"] is True
+        ack = await client_call(
+            mcp, "ack_inbox", {**scope, "inbox_ids": [inbox], "native_key": native}
         )
+        assert ack["isError"] is False
+
+        accepted = await client_call(mcp, "display_to_user", arguments)
         assert accepted["isError"] is False
-        assert (
-            await client_call(
-                mcp,
-                "display_to_user",
-                {
-                    **arguments,
-                    "content": "Explicit answer",
-                    "native_key": explicit,
-                },
-            )
-            == accepted
-        )
-        unrelated = await client_call(
+        payload = _OBJ.validate_python(accepted["structuredContent"])
+        assert payload["publication_id"] == payload["display_id"]
+        assert payload["content"] == "Explicit answer"
+        assert payload["suggestions"] == ["Continue"]
+
+        replayed = await client_call(
             mcp,
             "display_to_user",
-            {
-                **arguments,
-                "content": "Unrelated update",
-                "operation_key": "unrelated",
-            },
+            {**arguments, "content": "MEIVA_DISPLAY_TO_USER\nExplicit answer"},
         )
-        assert unrelated["isError"] is False
-        with record.open("ab") as stream:
-            _ = stream.write(
-                _record_row("PLANNER_RESPONSE", "MEIVA_DISPLAY_TO_USER\nExplicit answer", 4)
-                + _record_row("USER_INPUT", "Identical text", 5, native=automatic)
-                + _record_row("PLANNER_RESPONSE", "MEIVA_DISPLAY_TO_USER\nAutomatic answer", 6)
-                + _record_row("USER_INPUT", "Identical text", 7)
-                + _record_row("PLANNER_RESPONSE", "MEIVA_DISPLAY_TO_USER\nPrivate control", 8)
-            )
-        evaluate.publish_record_finals(AGENT)
-        late = await client_call(
-            mcp,
-            "display_to_user",
-            {
-                **scope,
-                "content": "Automatic answer",
-                "native_key": automatic,
-                "inbox_id": ids[2],
-                "operation_key": "late-explicit",
-            },
-        )
-        assert late["isError"] is False
-        assert _OBJ.validate_python(late["structuredContent"])["content"] == "Automatic answer"
-        assert _publication_count(bridge) == 3
-        with bridge.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            assert conn.execute(
-                "SELECT inbox_id FROM host_client_publication_link ORDER BY publication_id"
-            ).fetchall() == [(ids[1],), (ids[2],)]
+        assert replayed == accepted
+        for change in (
+            {"content": "Different answer"},
+            {"suggestions": ["Different suggestion"]},
+            {"native_key": "e" * 32},
+        ):
+            conflict = await client_call(mcp, "display_to_user", {**arguments, **change})
+            assert conflict["isError"] is True
+
+    assert _publication_count(bridge) == 1
+    with bridge.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert conn.execute(
+            "SELECT publication_id FROM agent_timeline_row WHERE publication_id IS NOT NULL"
+        ).fetchall() == [(payload["publication_id"],)]
 
 
 def _status_reader(

@@ -8,7 +8,6 @@ import { useStore } from "@/lib/state/store";
 import { isRetryableLiveRosterError, type LiveChatClient } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 import type { PendingSendIO } from "@/lib/transport/api";
-import { newOperationKey } from "@/lib/transport/operation-key";
 import { LiveChatViewProvider, type HostCommandCatalog, type LiveContinuationView } from "@/lib/transport/transport-context";
 
 import {
@@ -41,7 +40,6 @@ export function LiveChat({ children, client, getJournal }: {
 }) {
   const [journal] = useState(getJournal);
   const queryClient = useQueryClient();
-  const viewAttempts = useRef(new Map<string, { fingerprint: string; key: string }>());
   const [pendingViewOps, setPendingViewOps] = useState<readonly PendingChatViewOp[]>([]);
   const [settledViewOverrides, setSettledViewOverrides] = useState<ReadonlyMap<string, SettledChatViewOverride>>(
     () => new Map(),
@@ -159,16 +157,10 @@ export function LiveChat({ children, client, getJournal }: {
     if (!row) throw new Error("The Chat view is unavailable.");
     const viewScope = chatViewScope(row);
     const baseline = row.chat_view;
-    const target = `${viewScope}:${change.action}`;
-    const fingerprint = JSON.stringify(change);
-    const pending = viewAttempts.current.get(target);
-    const current = pending?.fingerprint === fingerprint ? pending : { fingerprint, key: newOperationKey() };
-    viewAttempts.current.set(target, current);
     const opId = nextViewOpId.current++;
     setPendingViewOps((prev) => [...prev, { id: opId, scope: viewScope, change }]);
     try {
-      const confirmed = await client.changeChatView(row, change, current.key);
-      if (viewAttempts.current.get(target) === current) viewAttempts.current.delete(target);
+      const confirmed = await client.changeChatView(row, change);
       void queryClient.cancelQueries({ queryKey: rosterKey });
       queryClient.setQueryData<readonly LiveChatAgent[]>(rosterKey, (previous) =>
         previous?.map((candidate) =>

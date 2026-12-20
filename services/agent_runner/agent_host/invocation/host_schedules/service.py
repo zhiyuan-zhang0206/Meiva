@@ -41,8 +41,7 @@ from .store import ScheduleRow
 _log = logging.getLogger(__name__)
 
 type _AgentDbStamp = tuple[int, int, int, int]
-# By target: the count and, once dead-lettered, the reason (None while the outbox retries).
-type Undelivered = Callable[[ScheduleScope], Sequence[tuple[UUID, int, str | None]]]
+type Undelivered = Callable[[ScheduleScope], Sequence[tuple[UUID, int]]]
 type _AgentCacheKey = tuple[_AgentDbStamp, int | None]
 
 
@@ -60,7 +59,7 @@ def _agent_db_stamp(agent_state_dir: Path, agent: UUID) -> _AgentDbStamp | None:
     return (db_stat.st_mtime_ns, db_stat.st_size, wal[0], wal[1])
 
 
-def _nothing_undelivered(_scope: ScheduleScope) -> Sequence[tuple[UUID, int, str | None]]:
+def _nothing_undelivered(_scope: ScheduleScope) -> Sequence[tuple[UUID, int]]:
     return ()
 
 
@@ -218,33 +217,10 @@ class HostSchedulesService:
         self._read_agent_outboxes(local)
         return local
 
-    # meiva:note
-    # Messages an outbox has not delivered: still retried (a target host down or unreachable),
-    # or dead-lettered (no host and no external agent has the target). The node outbox holds
-    # node schedules' messages; each local agent's outbox its schedules' and its own sends.
-    # Listed so a message that never arrives is not silent.
-    def _undelivered_reason(
-        self, scope: ScheduleScope, waiting: Sequence[tuple[UUID, int, str | None]]
-    ) -> str:
+    def _undelivered_reason(self, scope: ScheduleScope, waiting: Sequence[tuple[UUID, int]]) -> str:
         sender = "node" if scope is None else "agent"
-        retried = [self._count(target, count) for target, count, failure in waiting if not failure]
-        failed = [
-            f"{self._count(target, count)} ({failure})"
-            for target, count, failure in waiting
-            if failure
-        ]
-        reasons: list[str] = []
-        if retried:
-            reasons.append(
-                f"{sender} messages not delivered yet (the {sender} outbox retries): "
-                + ", ".join(retried)
-            )
-        if failed:
-            reasons.append(
-                f"{sender} messages dead-lettered (delete the agent_message_dead_letter row "
-                "once handled): " + ", ".join(failed)
-            )
-        return "; ".join(reasons)
+        targets = ", ".join(self._count(target, count) for target, count in waiting)
+        return f"{sender} messages not delivered yet (the {sender} outbox retries): {targets}"
 
     def _count(self, target: UUID, count: int) -> str:
         return f"{count} to agent {self.agent_alias(target) or target}"

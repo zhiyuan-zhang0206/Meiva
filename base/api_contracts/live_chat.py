@@ -199,8 +199,6 @@ ChatViewAction = Literal[
 class _ChatViewWrite(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    operation_key: Annotated[str, Field(min_length=1, max_length=256)]
-
 
 class SetChatVisibility(_ChatViewWrite):
     action: Literal["set_chat_visibility"]

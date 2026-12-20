@@ -13,7 +13,7 @@ from uuid import UUID
 import httpx
 import pytest
 
-from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.inbox.host_write import OperationKey, OriginPrincipal
 from base.agents.to_user.delivery.sqlite_store import append_inline_publication
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import AnswerQuestions, AskBatch
@@ -44,8 +44,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.capabilities.self_
     SelfCapability,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_publications import (
-    AnchoredReply,
-    finalize,
     publish_explicit,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.questions import (
@@ -199,7 +197,6 @@ def _chat_view(world: _World, agent: UUID, command: object) -> None:
     with world.writes.local_turn_transaction(agent, write=True) as (conn, _):
         _ = write_chat_view(
             conn,
-            _USER,
             command,  # pyright: ignore[reportArgumentType]
             born_displayed=world.displays[agent],
         )
@@ -348,7 +345,6 @@ async def test_host_route_serves_unread_from_a_real_inline_publication_and_advan
         AdvanceChatSeen.model_validate(
             {
                 "action": "advance_chat_seen",
-                "operation_key": "seen-1",
                 "up_to_seq": str(latest_seq),
             }
         ),
@@ -361,7 +357,7 @@ async def test_manual_unread_alone_creates_and_clears_no_notification(tmp_path: 
     _chat_view(
         world,
         AGENT,
-        MarkChatUnread.model_validate({"action": "mark_chat_unread", "operation_key": "manual-1"}),
+        MarkChatUnread.model_validate({"action": "mark_chat_unread"}),
     )
     assert await _snapshot(world) == NotificationSnapshot(notifications=())
 
@@ -370,7 +366,7 @@ async def test_manual_unread_alone_creates_and_clears_no_notification(tmp_path: 
     _chat_view(
         world,
         AGENT,
-        MarkChatUnread.model_validate({"action": "mark_chat_unread", "operation_key": "manual-2"}),
+        MarkChatUnread.model_validate({"action": "mark_chat_unread"}),
     )
     assert [item.tag for item in (await _snapshot(world)).notifications] == [unread_tag(AGENT)]
     latest_seq = _latest_publication_seq(world, AGENT)
@@ -380,7 +376,6 @@ async def test_manual_unread_alone_creates_and_clears_no_notification(tmp_path: 
         AdvanceChatSeen.model_validate(
             {
                 "action": "advance_chat_seen",
-                "operation_key": "seen-1",
                 "up_to_seq": str(latest_seq),
             }
         ),
@@ -468,16 +463,12 @@ async def test_eligibility_uses_live_visibility_birth_and_active_sets(
     _chat_view(
         world,
         hidden_user,
-        SetChatVisibility.model_validate(
-            {"action": "set_chat_visibility", "operation_key": "hide-b", "hidden": True}
-        ),
+        SetChatVisibility.model_validate({"action": "set_chat_visibility", "hidden": True}),
     )
     _chat_view(
         world,
         born_hidden,
-        SetChatVisibility.model_validate(
-            {"action": "set_chat_visibility", "operation_key": "unhide-c", "hidden": False}
-        ),
+        SetChatVisibility.model_validate({"action": "set_chat_visibility", "hidden": False}),
     )
     with caplog.at_level(logging.WARNING):
         snapshot = await _snapshot(world)
@@ -490,9 +481,7 @@ async def test_eligibility_uses_live_visibility_birth_and_active_sets(
     _chat_view(
         world,
         hidden_user,
-        SetChatVisibility.model_validate(
-            {"action": "set_chat_visibility", "operation_key": "unhide-b", "hidden": False}
-        ),
+        SetChatVisibility.model_validate({"action": "set_chat_visibility", "hidden": False}),
     )
     _set_label(world, hidden_user, "Shown")
     snapshot = await _snapshot(world)
@@ -603,15 +592,6 @@ async def test_self_display_to_user_and_attached_publications_become_unread(
     (unread,) = (await _snapshot(world)).notifications
     assert unread.body == "Host message"
 
-    receipt = world.writes.accept(
-        InboundRequest(
-            AGENT,
-            _USER,
-            OperationKey("chat-for-anchor"),
-            "chat",
-            "question",
-        )
-    ).receipt
     binding = ClientBinding(
         binding_id="a" * 32,
         verifier=b"v" * 32,
@@ -619,21 +599,6 @@ async def test_self_display_to_user_and_attached_publications_become_unread(
         record_path=tmp_path / "transcript.jsonl",
     )
     with world.writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute(
-            "CREATE TABLE host_client_display_receipt ("
-            "operation_key TEXT PRIMARY KEY, digest TEXT NOT NULL, "
-            "publication_id INTEGER NOT NULL REFERENCES agent_publications(id)) STRICT"
-        )
-        _ = conn.execute(
-            "CREATE TABLE host_client_reply ("
-            "reply_key TEXT PRIMARY KEY, "
-            "publication_id INTEGER NOT NULL UNIQUE REFERENCES agent_publications(id)) STRICT"
-        )
-        _ = conn.execute(
-            "CREATE TABLE host_client_publication_link ("
-            "publication_id INTEGER PRIMARY KEY REFERENCES agent_publications(id), "
-            "inbox_id INTEGER NOT NULL REFERENCES host_inbox(id)) STRICT"
-        )
         _ = publish_explicit(
             conn,
             binding,
@@ -643,20 +608,8 @@ async def test_self_display_to_user_and_attached_publications_become_unread(
             inbox_id=None,
             now=fixed_now(),
         )
-        _ = finalize(
-            conn,
-            AnchoredReply(
-                key="anchor-key",
-                inbox_id=receipt.inbox_id,
-                content=None,
-                native_key="n" * 32,
-            ),
-            fixed_now(),
-            key="final-key",
-            content="Final **reply**",
-        )
     (unread,) = (await _snapshot(world)).notifications
-    assert unread.body == "Final reply"
+    assert unread.body == "Attached reply"
 
 
 async def test_browser_route_requires_session_auth_and_returns_the_json_snapshot(

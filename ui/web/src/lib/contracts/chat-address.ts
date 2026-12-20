@@ -1,7 +1,6 @@
 import type { components } from "./types-generated";
 
 type Schemas = components["schemas"];
-type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
 export type AgentUuid = `${string}-${string}-${string}-${string}-${string}`;
 export type ConversationAddress = number | AgentUuid;
@@ -9,7 +8,7 @@ export type AgentKind = NonNullable<Schemas["LiveRosterAgent"]["kind"]>;
 export type LiveAgentStatus = NonNullable<Schemas["LiveRosterAgent"]["status"]>;
 
 export type LiveChatViewState = Schemas["ChatViewState"];
-export type LiveChatViewChange = DistributiveOmit<Schemas["ChatViewWrite"], "operation_key">;
+export type LiveChatViewChange = Schemas["ChatViewWrite"];
 
 export type LiveChatCapabilities = Pick<Schemas["LiveOperations"],
   "set_chat_visibility" | "advance_chat_seen" | "mark_chat_unread" | "clear_chat_unread">;

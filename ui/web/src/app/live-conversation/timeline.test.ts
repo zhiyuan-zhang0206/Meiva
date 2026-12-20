@@ -499,7 +499,7 @@ it("keeps mixed attached sources in page order and native replies in Working", (
   };
   const publication: LiveTurn = {
     inbox_id: 4, timeline_key: "publication:4", input: "", reply: "Moved publication",
-    status: "completed", entry_kind: "display_to_user", linked_inbox_id: 4,
+    status: "completed", entry_kind: "display_to_user",
   };
   const pages = [
     { entries: [publication, work], next_cursor: "attached:..." },
@@ -512,5 +512,5 @@ it("keeps mixed attached sources in page order and native replies in Working", (
     ["Ordinary prompt", "Inspect fixture", "Private result", "Moved publication"],
   );
   expect(items[2]).toMatchObject({ user_facing: false, runtimeQuoteEligible: false });
-  expect(items[3]).toMatchObject({ inbound_id: 4, user_facing: true, runtimeQuoteEligible: true });
+  expect(items[3]).toMatchObject({ inbound_id: null, user_facing: true, runtimeQuoteEligible: true });
 });

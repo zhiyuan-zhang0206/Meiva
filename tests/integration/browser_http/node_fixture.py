@@ -17,7 +17,11 @@ from uuid import UUID
 import httpx
 from pydantic import JsonValue, TypeAdapter
 
-from base.agents.to_user.delivery.read_state import import_seen_position
+from base.agents.to_user.delivery.read_state import (
+    AdvanceSeen,
+    apply_read_state,
+    initialize_read_state,
+)
 from base.agents.to_user.delivery.sqlite_store import (
     ensure_publication_schema,
 )
@@ -351,7 +355,8 @@ def seed_publications(home: Path) -> Path:
             _ = record_publication_timeline_row(
                 conn, publication_id, "publication" if content is not None else "reply"
             )
-        import_seen_position(conn, seen_seq=1, latest_delivery_seq=latest_publication_seq)
+        initialize_read_state(conn)
+        apply_read_state(conn, AdvanceSeen(1), latest_delivery_seq=latest_publication_seq)
     return database
 
 

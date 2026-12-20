@@ -25,7 +25,7 @@ from base.agents.to_user.delivery.sqlite_store import (
 )
 from base.agents.to_user.delivery.timeline_row import latest_timeline_seq
 from base.api_contracts.live_chat import AttachedRunStatus
-from base.host.boundary.untyped import object_of, object_sequence
+from base.host.boundary.untyped import object_sequence
 from base.lm.harness.session.transcript.record_file import UnreadRows
 from services.agent_runner.agent_host.invocation.host_local import (
     ClientBinding,
@@ -109,12 +109,6 @@ def _publication_group(conn: Connection, publication_id: int, *, seq: int) -> Gr
     pub = publication_by_id(conn, publication_id)
     if pub is None or pub.content is None:
         raise ValueError("Attached publication timeline row has no inline publication")
-    link = object_of(
-        conn.execute(
-            "SELECT inbox_id FROM host_client_publication_link WHERE publication_id=?",
-            (pub.id,),
-        ).fetchone
-    )
     entry: dict[str, object] = {
         "inbox_id": pub.id,
         "inbox_id_decimal": str(pub.id),
@@ -130,11 +124,6 @@ def _publication_group(conn: Connection, publication_id: int, *, seq: int) -> Gr
         "reply_created_at": pub.created_at.isoformat(),
         "suggestions": pub.suggestions,
     }
-    match link:
-        case (int() as inbox_id,):
-            entry["linked_inbox_id"] = inbox_id
-        case _:
-            pass
     return Group((entry,), pub.created_at, seq - 1)
 
 

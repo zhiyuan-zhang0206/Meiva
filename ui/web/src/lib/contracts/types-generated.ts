@@ -38,7 +38,6 @@ export interface components {
             next_launch_at: string | null;
         };
         AdvanceChatSeen: {
-            operation_key: string;
             action: "advance_chat_seen";
             up_to_seq: string;
         };
@@ -126,7 +125,6 @@ export interface components {
         };
         ChatViewReceipt: {
             agent: string;
-            operation_key: string;
             chat_view: components["schemas"]["ChatViewState"];
         };
         ChatViewState: {
@@ -143,7 +141,6 @@ export interface components {
             allow_other: false;
         };
         ClearChatUnread: {
-            operation_key: string;
             action: "clear_chat_unread";
             observed_revision: string;
         };
@@ -463,7 +460,6 @@ export interface components {
             ended_at?: string | null;
             work_items?: components["schemas"]["LiveWorkItem"][] | null;
             native_items?: components["schemas"]["TimelineItem"][] | null;
-            linked_inbox_id?: number | null;
             display_id?: number | null;
             suggestions?: string[] | null;
         };
@@ -554,7 +550,6 @@ export interface components {
             resource?: components["schemas"]["ResourceSample"] | null;
         };
         MarkChatUnread: {
-            operation_key: string;
             action: "mark_chat_unread";
         };
         MemoryNoteResponse: {
@@ -862,7 +857,6 @@ export interface components {
             inserted: boolean;
         };
         SetChatVisibility: {
-            operation_key: string;
             action: "set_chat_visibility";
             hidden: boolean;
         };
