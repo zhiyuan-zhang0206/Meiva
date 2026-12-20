@@ -66,7 +66,7 @@ PREFLIGHT_SCRIPT: Final[str] = (
     "import pathlib, sys; "
     "from meiva_meta_harness.fleet.config import read_fleet_bootstrap as read_bootstrap_config; "
     "import meiva_meta_harness.deploy_tools.composition.host_runtime; "
-    "import meiva_meta_harness.external_mcp.router; "
+    "import meiva_meta_harness.browser_http.external_mcp.router; "
     "read_bootstrap_config(pathlib.Path(sys.argv[2]), home=pathlib.Path(sys.argv[1]))"
 )
 
