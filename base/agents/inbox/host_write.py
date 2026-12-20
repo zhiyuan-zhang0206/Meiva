@@ -159,10 +159,10 @@ class NotCurrentHostError(RuntimeError): ...
 class NotHomeError(NotCurrentHostError):
     """`not_home`: this node is not the agent's host; `host_node` names it when this node knows."""
 
-    def __init__(self, agent: uuid.UUID, host_node: str | None) -> None:
+    def __init__(self, agent: uuid.UUID, host: str | None) -> None:
         self.agent = agent
-        self.host_node = host_node
-        where = "an unknown host" if host_node is None else f"host {host_node}"
+        self.host = host
+        where = "an unknown host" if host is None else f"host {host}"
         super().__init__(f"agent {agent} is not home here; it lives on {where}")
 
 

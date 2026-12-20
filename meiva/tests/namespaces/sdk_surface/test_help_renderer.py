@@ -720,7 +720,7 @@ def test_schedules_help_renders_clean_types_and_payload_docs() -> None:
     assert "Owner =" not in out
     assert "builtins.list" not in out
     assert "trigger_kind: Literal['at', 'cron', 'every']" in out
-    assert "owner_agent_id: int | None" in out
+    assert "created_by_agent_id: int | None" in out
     assert "def list() -> list[Schedule]:" in out
     for fn in (meiva.schedules.at, meiva.schedules.cron, meiva.schedules.every):
         fn_out = _render(fn)

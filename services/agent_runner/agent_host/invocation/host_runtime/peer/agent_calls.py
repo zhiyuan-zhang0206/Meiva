@@ -261,7 +261,7 @@ class AgentPeerCalls:
                     raise PeerContractError(
                         "Agent operation not_home reply has no valid body"
                     ) from error
-                raise NotHomeError(target, not_home.host_node) from exc
+                raise NotHomeError(target, not_home.host) from exc
             raise
         except ConnectionError:
             self._forget(target)

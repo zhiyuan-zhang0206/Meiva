@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from base.host.net.peer_exchange import post_peer_bytes_sync
+from base.host.net.peer_exchange import PeerHTTPStatusError, post_peer_bytes_sync
 from base.native_process.loaded_commit import ReleaseRecord
 
 from .contracts import HostLayout, Monotonic, Sleep, SubprocessRunner
@@ -28,6 +28,7 @@ from .wire import (
     DeployPrepareRequest,
     DeployStatusReply,
     ReleaseAnnouncement,
+    deploy_status_error,
 )
 
 _log = logging.getLogger(__name__)
@@ -114,14 +115,17 @@ def _post_json[T: BaseModel](
     bearer_token: str | None,
     timeout_s: float,
 ) -> T:
-    raw = post_peer_bytes_sync(
-        client,
-        url,
-        payload,
-        limit=MAX_DEPLOY_REPLY_BYTES,
-        timeout_s=timeout_s,
-        bearer_token=bearer_token,
-    )
+    try:
+        raw = post_peer_bytes_sync(
+            client,
+            url,
+            payload,
+            limit=MAX_DEPLOY_REPLY_BYTES,
+            timeout_s=timeout_s,
+            bearer_token=bearer_token,
+        )
+    except PeerHTTPStatusError as exc:
+        raise deploy_status_error(exc.status, exc.body) from exc
     try:
         return reply.model_validate_json(raw)
     except ValidationError as exc:

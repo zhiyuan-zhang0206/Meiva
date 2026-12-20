@@ -5,7 +5,26 @@ from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 import httpx
+from pydantic import BaseModel, ValidationError
 
+from base.api_contracts.peer_capability import AgentStatusRow, GetStatusQuery
+from base.api_contracts.self_capability import (
+    AckInboxQuery,
+    AskQuery,
+    AskQuestionsResult,
+    DisplayToUserQuery,
+    DisplayToUserResult,
+    GetInboxQuery,
+    InboxAckResult,
+    InboxMessageRow,
+    InboxPageResult,
+    RegisterAgentQuery,
+    RegisterAgentResult,
+    SetLabelQuery,
+    SetLabelResult,
+    SetStepsQuery,
+    StepsResult,
+)
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from services.agent_runner.external_mcp.client_inbox import PAIRING_HEADER
@@ -44,12 +63,6 @@ def _decode_object(data: bytes | str, context: str) -> dict[str, object]:
     except (ValueError, RecursionError) as error:
         raise McpRpcError(f"{context}: malformed JSON") from error
     return _as_dict(decoded, context)
-
-
-def _as_list(value: object, context: str) -> list[dict[str, object]]:
-    if not is_object_list(value):
-        raise McpRpcError(f"{context}: expected JSON array")
-    return [_as_dict(item, context) for item in value]
 
 
 def _parse_sse_data(
@@ -200,33 +213,45 @@ class McpStreamableClient:
                 if is_object_dict(first) and isinstance(first.get("text"), str):
                     msg = str(first["text"])
             raise McpRpcError(f"Tool {name} failed: {msg}")
-        structured = result.get("structuredContent")
-        if is_object_dict(structured):
-            return dict(structured)
-        content = result.get("content")
-        if is_object_list(content) and content:
-            first = content[0]
-            if is_object_dict(first):
-                raw_text = first.get("text")
-                if isinstance(raw_text, str):
-                    return _decode_object(raw_text, f"tool {name}")
-        return {}
+        return _as_dict(result.get("structuredContent"), f"tool {name} structuredContent")
 
-    async def _call_as_self(self, name: str, arguments: Mapping[str, object]) -> dict[str, object]:
-        if not self.agent_uuid:
-            raise McpRpcError(
-                "Register an agent or supply its existing UUID before calling a tool as it"
-            )
-        return await self.call_tool(name, {**arguments, "caller": self.agent_uuid})
+    async def _typed_tool[T: BaseModel](
+        self,
+        name: str,
+        arguments: Mapping[str, object],
+        query_model: type[BaseModel],
+        result_model: type[T],
+        *,
+        as_self: bool = False,
+    ) -> T:
+        if as_self:
+            if not self.agent_uuid:
+                raise McpRpcError("Supply a provisioned agent UUID before calling a tool as it")
+            arguments = {**arguments, "caller": self.agent_uuid}
+        try:
+            query = query_model.model_validate(arguments)
+        except ValidationError as exc:
+            raise McpRpcError(f"Tool {name} arguments do not match their contract: {exc}") from exc
+        result = await self.call_tool(name, query.model_dump(mode="json", exclude_unset=True))
+        try:
+            return result_model.model_validate_json(json.dumps(result))
+        except ValidationError as exc:
+            raise McpRpcError(f"Tool {name} result does not match its contract: {exc}") from exc
 
-    async def register_agent(self, label: str) -> dict[str, object]:
-        return await self.call_tool("register_agent", {"label": label})
+    async def register_agent(self, label: str) -> RegisterAgentResult:
+        return await self._typed_tool(
+            "register_agent", {"label": label}, RegisterAgentQuery, RegisterAgentResult
+        )
 
-    async def set_label(self, label: str) -> dict[str, object]:
-        return await self._call_as_self("set_label", {"label": label})
+    async def set_label(self, label: str) -> SetLabelResult:
+        return await self._typed_tool(
+            "set_label", {"label": label}, SetLabelQuery, SetLabelResult, as_self=True
+        )
 
-    async def get_status(self, agent: int | str) -> dict[str, object]:
-        return await self.call_tool("get_status", {"agent": agent})
+    async def get_status(self, agent: int | str) -> AgentStatusRow:
+        return await self._typed_tool(
+            "get_status", {"agent": agent}, GetStatusQuery, AgentStatusRow
+        )
 
     async def get_inbox(
         self,
@@ -234,8 +259,8 @@ class McpStreamableClient:
         unread_only: bool = True,
         after_id: int = 0,
         limit: int = 50,
-    ) -> list[dict[str, object]]:
-        res = await self._call_as_self(
+    ) -> list[InboxMessageRow]:
+        res = await self._typed_tool(
             "get_inbox",
             {
                 "unread_only": unread_only,
@@ -243,30 +268,34 @@ class McpStreamableClient:
                 "limit": limit,
                 **self._binding_args(),
             },
+            GetInboxQuery,
+            InboxPageResult,
+            as_self=True,
         )
-        return _as_list(res.get("messages", []), "get_inbox.messages")
+        return res.messages
 
     async def ack_inbox(self, inbox_ids: Sequence[int]) -> int:
-        res = await self._call_as_self("ack_inbox", {"inbox_ids": list(inbox_ids)})
-        acked = res.get("acked", 0)
-        return acked if isinstance(acked, int) and not isinstance(acked, bool) else 0
+        res = await self._typed_tool(
+            "ack_inbox", {"inbox_ids": list(inbox_ids)}, AckInboxQuery, InboxAckResult, as_self=True
+        )
+        return res.acked
 
     async def ack_client_inbox(self, inbox_id: int, *, native_key: str | None = None) -> None:
         binding = self._binding_args()
         if not binding:
             raise McpRpcError("Client inbox ACK requires a binding")
-        result = await self._call_as_self(
+        result = await self._typed_tool(
             "ack_inbox",
             {
                 "inbox_ids": [inbox_id],
                 **binding,
-                **({"native_key": native_key} if native_key else {}),
+                **({"native_key": native_key} if native_key is not None else {}),
             },
+            AckInboxQuery,
+            InboxAckResult,
+            as_self=True,
         )
-        acked = result.get("acked")
-        if type(acked) is int and (
-            acked == 1 or (acked == 0 and result.get("already_acked") is True)
-        ):
+        if result.acked == 1 or (result.acked == 0 and result.already_acked is True):
             return
         raise McpRpcError("The home did not confirm ACK for this client inbox item")
 
@@ -278,7 +307,7 @@ class McpStreamableClient:
         inbox_id: int | None = None,
         operation_key: str | None = None,
         native_key: str | None = None,
-    ) -> dict[str, object]:
+    ) -> DisplayToUserResult:
         args: dict[str, object] = {"content": content, **self._binding_args()}
         if native_key is not None:
             args["native_key"] = native_key
@@ -288,28 +317,30 @@ class McpStreamableClient:
             args["inbox_id"] = inbox_id
         if operation_key is not None:
             args["operation_key"] = operation_key
-        return await self._call_as_self("display_to_user", args)
+        return await self._typed_tool(
+            "display_to_user", args, DisplayToUserQuery, DisplayToUserResult, as_self=True
+        )
 
     async def ask(
         self,
         questions: Sequence[Mapping[str, object]],
         *,
         operation_key: str | None = None,
-    ) -> dict[str, object]:
+    ) -> AskQuestionsResult:
         args: dict[str, object] = {
             "questions": [dict(q) for q in questions],
         }
         if operation_key is not None:
             args["operation_key"] = operation_key
-        return await self._call_as_self("ask", args)
+        return await self._typed_tool("ask", args, AskQuery, AskQuestionsResult, as_self=True)
 
     async def set_steps(
         self, steps: Sequence[Mapping[str, object]], *, goal: str | None = None
-    ) -> dict[str, object]:
+    ) -> StepsResult:
         args: dict[str, object] = {"steps": [dict(s) for s in steps]}
         if goal is not None:
             args["goal"] = goal
-        return await self._call_as_self("set_steps", args)
+        return await self._typed_tool("set_steps", args, SetStepsQuery, StepsResult, as_self=True)
 
     async def iter_sse_events(
         self,

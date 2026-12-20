@@ -742,6 +742,24 @@ def test_mcp_create_query_accepts_alias_text_uuid_and_optional_caller() -> None:
     assert interrupted.message == "  "
 
 
+def test_mcp_schedule_run_at_requires_an_aware_one_shot() -> None:
+    base: dict[str, object] = {"name": "ping", "trigger_kind": "at", "message": "tick"}
+    run_at = "2026-12-18T09:00:00+00:00"
+    for bad_run_at in ("yesterday", "2026-12-18T09:00:00"):
+        with pytest.raises(ValidationError):
+            _ = CreateScheduleQuery.model_validate(
+                {**base, "target_agent": 405, "run_at": bad_run_at}
+            )
+    for recurring in (
+        {"trigger_kind": "cron", "cron_expr": "0 * * * *"},
+        {"trigger_kind": "every", "interval_seconds": 60},
+    ):
+        with pytest.raises(ValidationError, match="only supported"):
+            _ = CreateScheduleQuery.model_validate(
+                {**base, **recurring, "target_agent": 405, "run_at": run_at}
+            )
+
+
 def test_schedule_sdk_and_mcp_request_contracts_have_field_parity() -> None:
     create_renames = {"target": "target_agent"}
     sdk_create = set(CreateSchedule.model_fields) - {"action"}
@@ -749,11 +767,14 @@ def test_schedule_sdk_and_mcp_request_contracts_have_field_parity() -> None:
     assert {create_renames.get(name, name) for name in sdk_create} == mcp_create
     assert CreateScheduleQuery.model_fields["target_agent"].is_required()
     assert not CreateSchedule.model_fields["target"].is_required()
+    sdk_properties = CreateSchedule.model_json_schema()["properties"]
+    mcp_properties = CreateScheduleQuery.model_json_schema()["properties"]
     for sdk_name in sdk_create - {"target", "run_at"}:
         mcp_name = create_renames.get(sdk_name, sdk_name)
         sdk_field = CreateSchedule.model_fields[sdk_name]
         mcp_field = CreateScheduleQuery.model_fields[mcp_name]
         assert sdk_field.is_required() == mcp_field.is_required(), (sdk_name, mcp_name)
+        assert sdk_properties[sdk_name] == mcp_properties[mcp_name], sdk_name
         if not sdk_field.is_required():
             assert cast(object, sdk_field.default) == cast(object, mcp_field.default), (
                 sdk_name,

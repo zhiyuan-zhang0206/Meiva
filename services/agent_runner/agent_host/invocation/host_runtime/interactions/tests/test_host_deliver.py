@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack, suppress
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
@@ -34,6 +35,9 @@ from services.agent_runner.agent_host.invocation.external.host_projection_reads 
     ProjectionReader,
 )
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.peer import (
+    send_external_message,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.service import (
     ExternalCaller,
 )
@@ -338,6 +342,49 @@ async def test_host_deliver_admits_only_members_for_agents_this_node_hosts(
         421,
         {"code": "not_home", "host_node": "air"},
     )
+
+
+async def test_host_deliver_retries_once_at_moved_agents_home(tmp_path: Path) -> None:
+    sender, _ = _setup_host(tmp_path / "laptop-air", node_name="laptop-air")
+    previous, _ = _setup_host(tmp_path / "air", node_name="air")
+    current, _ = _setup_host(tmp_path / "mini")
+    previous = replace(
+        previous, node=replace(previous.node, known_hosts=frozenset({"air", "mini", "laptop-air"}))
+    )
+    current = replace(current, node=replace(current.node, known_hosts=previous.node.known_hosts))
+    record_host(sender.node.host_db, AGENT, "air", local_node="laptop-air")
+    record_host(previous.node.host_db, AGENT, "mini", local_node="air")
+    routes = {
+        "air": host_deliver_peer_route(previous, local_node="air"),
+        "mini": host_deliver_peer_route(current, local_node="mini"),
+    }
+    attempts: list[tuple[str, str]] = []
+
+    async def transport(request: httpx.Request) -> httpx.Response:
+        node = request.url.host
+        operation_key = _OBJ.validate_json(request.content)["operation_key"]
+        attempts.append((node, str(operation_key)))
+        status, body, _ = await routes[node].handler(request.content)
+        return httpx.Response(status, content=body)
+
+    async def resolve(url: httpx.URL) -> httpx.URL:
+        return url
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as http:
+        client = HostDeliverClient(
+            http, {node: httpx.URL(f"http://{node}") for node in routes}, resolve, "laptop-air", "token"
+        )
+        receipt = await send_external_message(
+            writes=sender,
+            host_deliver=client.deliver,
+            local_node="laptop-air",
+            cluster_uuid=AGENT,
+            principal=f"agent:{OTHER_AGENT}",
+            op_key="moved-once",
+            content="hello",
+        )
+    assert receipt is not None
+    assert attempts == [("air", "moved-once"), ("mini", "moved-once")]
 
 
 async def test_peer_worker_serves_host_deliver_over_http(

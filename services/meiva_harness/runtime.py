@@ -134,12 +134,8 @@ def harness_environment(spec: HarnessLaunchSpec) -> dict[str, str]:
     return environment
 
 
-_BORN_FIELD_NAMES = tuple(BornAncestor.model_fields)
-
-
 def _born_ancestor(item: AncestorFrame) -> BornAncestor:
-    values = (item.agent_id, item.label, item.host, item.depth)
-    return BornAncestor.model_validate(dict(zip(_BORN_FIELD_NAMES, values, strict=True)))
+    return BornAncestor(agent_id=item.agent_id, label=item.label, host=item.host, depth=item.depth)
 
 
 def _hosted_context(frame: InputFrame) -> HostedContext | None:

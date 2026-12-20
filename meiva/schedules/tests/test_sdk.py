@@ -8,7 +8,6 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
 
 import pytest
 
@@ -24,31 +23,27 @@ from meiva import schedules
 _CHILD = Path(__file__).with_name("child_schedule_calls.py")
 
 
-def _row() -> dict[str, int | str | bool | None]:
-    return cast(
-        dict[str, int | str | bool | None],
-        schedules.Schedule(
-            id=7,
-            name="nightly",
-            description=None,
-            message="Check CI.",
-            enabled=True,
-            status="scheduled",
-            last_error=None,
-            created_at=datetime(2026, 12, 17, tzinfo=UTC),
-            updated_at=datetime(2026, 12, 17, tzinfo=UTC),
-            machine="mini",
-            owner_agent_id=42,
-            created_by_agent_id=42,
-            target_agent_id=42,
-            trigger_kind="every",
-            run_at=None,
-            cron_expr=None,
-            interval_seconds=60,
-            timezone="UTC",
-            timeout_seconds=600,
-            next_launch_at=datetime(2026, 12, 17, 0, 1, tzinfo=UTC),
-        ).model_dump(mode="json"),
+def _row() -> schedules.Schedule:
+    return schedules.Schedule(
+        id=7,
+        name="nightly",
+        description=None,
+        message="Check CI.",
+        enabled=True,
+        status="scheduled",
+        last_error=None,
+        created_at=datetime(2026, 12, 17, tzinfo=UTC),
+        updated_at=datetime(2026, 12, 17, tzinfo=UTC),
+        machine="mini",
+        created_by_agent_id=42,
+        target_agent_id=42,
+        trigger_kind="every",
+        run_at=None,
+        cron_expr=None,
+        interval_seconds=60,
+        timezone="UTC",
+        timeout_seconds=600,
+        next_launch_at=datetime(2026, 12, 17, 0, 1, tzinfo=UTC),
     )
 
 

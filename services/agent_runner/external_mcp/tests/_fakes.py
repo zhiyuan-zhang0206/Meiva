@@ -37,6 +37,12 @@ from ._capability_fakes import capability_tools
 OBJ = TypeAdapter(dict[str, object])
 ROWS = TypeAdapter(list[dict[str, object]])
 TEST_TOKEN = "fixture-" + hashlib.sha256(b"unit-fixture-token").hexdigest()
+
+
+def fixture_agent_uuid(alias: int) -> str:
+    return f"0190a000-0000-7000-8000-{alias:012x}"
+
+
 TEST_TOKEN_DIGEST = hashlib.sha256(TEST_TOKEN.encode("ascii")).hexdigest()
 
 
@@ -146,7 +152,7 @@ class MemoryBackend:
 
     async def register_agent(self, label: str) -> dict[str, object]:
         alias = len(self.agents_by_uuid) + 1
-        uid = f"u-{alias}"
+        uid = fixture_agent_uuid(alias)
         row: dict[str, object] = {"alias": alias, "uuid": uid, "label": label}
         self.agents_by_uuid[uid] = row
         self.labels[uid] = label

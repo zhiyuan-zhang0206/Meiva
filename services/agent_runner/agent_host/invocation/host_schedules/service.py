@@ -357,7 +357,7 @@ class HostSchedulesService:
             return json_reply(200, await asyncio.to_thread(self._entry, scope, target.id))
         if action == "delete":
             await asyncio.to_thread(self.engine.delete, scope, target.id)
-            return json_reply(200, ScheduleDeleteReply())
+            return json_reply(200, ScheduleDeleteReply(status="deleted"))
         if action == "runs":
             return (
                 200,

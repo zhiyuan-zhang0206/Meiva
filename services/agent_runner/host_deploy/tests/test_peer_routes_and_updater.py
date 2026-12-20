@@ -17,6 +17,7 @@ from base.daemon.http_transport import start_daemon_http
 from base.db.sqlite.schema import ensure_database
 from base.db.sqlite.schemas.host import HOST_DB
 from base.host.env.process_lifecycle import DeployOperation
+from base.host.net.peer_exchange import HostQuiesceReply, PeerHTTPStatusError
 from base.host.system.process_supervisor import ProcessStatus, ServiceRef, ServiceState
 from base.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
@@ -31,6 +32,11 @@ from services.agent_runner.host_deploy.fs_ops import atomic_symlink
 from services.agent_runner.host_deploy.launchd import (
     reap_stale_deploy_plists,
 )
+from services.agent_runner.host_deploy.peer_client import (
+    PeerControllerConfig,
+    activate_and_wait_via_peer,
+    prepare_target_via_peer,
+)
 from services.agent_runner.host_deploy.peer_routes import (
     PeerDeployService,
     build_deploy_route_table,
@@ -39,6 +45,7 @@ from services.agent_runner.host_deploy.plist import (
     deploy_plist_label,
     render_deploy_plist,
 )
+from services.agent_runner.host_deploy.staging import stream_bundle_to_disk
 from services.agent_runner.host_deploy.updater import (
     load_activate_spec,
     run_transient_update,
@@ -244,7 +251,12 @@ def _run_updater_for_v2(
         run_subprocess=updater_run,
         probe_health=lambda _u, _t: (True, _COMMIT_V2),
         probe_url=lambda _u, _t: True,
-        http_post=lambda _u, _b, _t, _s: (404, {}),
+        http_post=lambda _u, _b, _t, _s: (
+            200,
+            HostQuiesceReply(ok=True, quiescing=True, drained=True, running_turns=0).model_dump(
+                mode="json"
+            ),
+        ),
         spec_path=spec_path,
     )
     assert final.status == "active"
@@ -767,14 +779,68 @@ async def test_deploy_peer_http_prepare_failure_keeps_release_id(
         bundle_bytes=10,
         source_node="mini",
     )
-    async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
-        await _wait_ready(client, port)
-        failed = await client.post(
-            f"http://127.0.0.1:{port}{DEPLOY_PREPARE_PATH}",
-            content=DeployPrepareRequest(announcement=ann).model_dump_json().encode(),
-        )
-        assert failed.status_code == 500
-        assert DeployErrorReply.model_validate_json(failed.content).release_id == "rel-missing"
+    base = f"http://127.0.0.1:{port}"
+
+    def prepare() -> None:
+        with httpx.Client(trust_env=False) as client:
+            _ = prepare_target_via_peer(
+                client=client,
+                controller=PeerControllerConfig("mini", Path()),
+                target_node="mini",
+                target_peer_url=base,
+                announcement=ann,
+            )
+
+    with pytest.raises(PeerHTTPStatusError, match="Peer HTTP 500") as failed:
+        await asyncio.to_thread(prepare)
+    refused = DeployErrorReply.model_validate_json(failed.value.body)
+    assert refused.release_id == "rel-missing"
+    assert refused.error in str(failed.value)
+
+
+async def test_deploy_bundle_and_activate_preserve_remote_refusals(
+    deploy_peer_http: int,
+    tmp_path: Path,
+) -> None:
+    base = f"http://127.0.0.1:{deploy_peer_http}"
+    dest = tmp_path / "downloads" / "missing.bundle"
+    async with httpx.AsyncClient(trust_env=False) as client:
+        with pytest.raises(
+            PeerHTTPStatusError, match="HTTP 404: bundle artifact not found"
+        ) as failed:
+            await stream_bundle_to_disk(
+                client,
+                httpx.URL(f"{base}{DEPLOY_BUNDLE_PATH}"),
+                DeployActionRequest(action="bundle", target_node="mini", release_id="rel-missing"),
+                dest,
+                expected_sha256="a" * 64,
+                expected_bytes=3,
+            )
+        assert DeployErrorReply.model_validate_json(failed.value.body).error.endswith("rel-missing")
+        assert list(dest.parent.iterdir()) == []
+
+    def activate() -> None:
+        with httpx.Client(trust_env=False) as client:
+            _ = activate_and_wait_via_peer(
+                client=client,
+                controller=PeerControllerConfig("mini", tmp_path),
+                target_node="air",
+                target_peer_url=base,
+                release_id="rel-missing",
+                drain_timeout_s=0,
+                health_timeout_s=10,
+                web_health_timeout_s=10,
+                force=False,
+                monotonic=lambda: 0,
+                sleep=lambda _secs: None,
+            )
+
+    with pytest.raises(
+        PeerHTTPStatusError, match="HTTP 403: deploy request addresses another node"
+    ) as failed:
+        await asyncio.to_thread(activate)
+    assert failed.value.status == 403
+    assert DeployErrorReply.model_validate_json(failed.value.body).error
 
 
 async def test_deploy_peer_http_activate_and_status_reply_models(

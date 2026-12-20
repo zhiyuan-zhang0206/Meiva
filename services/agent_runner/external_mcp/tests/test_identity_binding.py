@@ -7,6 +7,7 @@ from ._fakes import (
     TEST_TOKEN,
     MemoryBackend,
     call_tool,
+    fixture_agent_uuid,
     init_session,
     issue_oauth_tokens,
     make_unit_app,
@@ -63,7 +64,7 @@ async def test_invalid_caller_is_refused_without_changing_existing_identity() ->
         session = await init_session(client, hdrs)
         claimed = await call_tool(client, 1, "register_agent", {"label": "Original"}, session)
         uid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
-        bridge_headers = {**session, "X-Meiva-Agent-UUID": "u-1"}
+        bridge_headers = {**session, "X-Meiva-Agent-UUID": fixture_agent_uuid(1)}
         for args, headers, expected in (
             ({}, bridge_headers, "caller is required"),
             ({"caller": "unclaimed"}, session, "Unknown caller"),
@@ -190,7 +191,7 @@ async def test_sse_requires_one_explicit_identity() -> None:
 
         missing_sse = await client.get("/mcp?once=1", headers=s1)
         assert missing_sse.status_code == 400
-        bridge_headers = {**s1, "X-Meiva-Agent-UUID": "u-1"}
+        bridge_headers = {**s1, "X-Meiva-Agent-UUID": fixture_agent_uuid(1)}
         denied_sse = await client.get(f"/mcp?agent_uuid={gpt_uuid}&once=1", headers=bridge_headers)
         assert denied_sse.status_code == 403
         allowed_sse = await client.get(f"/mcp?agent_uuid={agy_uuid}&once=1", headers=bridge_headers)

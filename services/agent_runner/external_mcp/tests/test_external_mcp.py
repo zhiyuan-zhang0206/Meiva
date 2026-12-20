@@ -17,7 +17,16 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from services.agent_runner.external_mcp import sign_webhook_payload, validate_webhook_url
 
-from ._fakes import OBJ, ROWS, TEST_TOKEN, call_tool, init_session, make_unit_app, resolve_public
+from ._fakes import (
+    OBJ,
+    ROWS,
+    TEST_TOKEN,
+    call_tool,
+    fixture_agent_uuid,
+    init_session,
+    make_unit_app,
+    resolve_public,
+)
 
 _TEST_WHSEC = "whsec_" + base64.b64encode(b"0123456789abcdef0123456789abcdef").decode("ascii")
 _REQUIRED_NAMES = TypeAdapter(list[str])
@@ -213,13 +222,13 @@ async def test_mcp_tools_list_and_spawn_unit() -> None:
             client,
             6,
             "spawn_agent",
-            {**spawn_args, "caller": "u-1"},
+            {**spawn_args, "caller": fixture_agent_uuid(1)},
             session_hdrs,
         )
         assert spawned["isError"] is False
         assert OBJ.validate_python(spawned["structuredContent"])["alias"] == 406
         assert backend.peer_calls == [
-            ("spawn_agent", {"caller": "u-1", "model": "gemini-4-hydrogen"})
+            ("spawn_agent", {"caller": fixture_agent_uuid(1), "model": "gemini-4-hydrogen"})
         ]
 
 
@@ -311,16 +320,18 @@ async def test_mcp_identity_and_inbox_tools_unit() -> None:
             client,
             2,
             "set_label",
-            {"caller": "u-1", "label": "MCP Steward"},
+            {"caller": fixture_agent_uuid(1), "label": "MCP Steward"},
             session_hdrs,
         )
         assert OBJ.validate_python(relabeled["structuredContent"])["label"] == "MCP Steward"
         cleared = await call_tool(
-            client, 3, "set_label", {"caller": "u-1", "label": ""}, session_hdrs
+            client, 3, "set_label", {"caller": fixture_agent_uuid(1), "label": ""}, session_hdrs
         )
         assert OBJ.validate_python(cleared["structuredContent"])["label"] == ""
 
-        inbox = await call_tool(client, 4, "get_inbox", {"caller": "u-1"}, session_hdrs)
+        inbox = await call_tool(
+            client, 4, "get_inbox", {"caller": fixture_agent_uuid(1)}, session_hdrs
+        )
         assert (
             len(ROWS.validate_python(OBJ.validate_python(inbox["structuredContent"])["messages"]))
             == 1
@@ -329,7 +340,7 @@ async def test_mcp_identity_and_inbox_tools_unit() -> None:
             client,
             5,
             "ack_inbox",
-            {"caller": "u-1", "inbox_ids": [1]},
+            {"caller": fixture_agent_uuid(1), "inbox_ids": [1]},
             session_hdrs,
         )
         assert OBJ.validate_python(acked["structuredContent"])["acked"] == 1
@@ -338,8 +349,8 @@ async def test_mcp_identity_and_inbox_tools_unit() -> None:
             client,
             66,
             "set_label",
-            {"caller": "u-1", "label": "Header Rebound"},
-            {**hdrs, "X-Meiva-Agent-UUID": "u-1"},
+            {"caller": fixture_agent_uuid(1), "label": "Header Rebound"},
+            {**hdrs, "X-Meiva-Agent-UUID": fixture_agent_uuid(1)},
         )
         assert by_header["isError"] is False
         assert OBJ.validate_python(by_header["structuredContent"])["agent_uuid"] == claimed_uuid
@@ -364,7 +375,7 @@ async def test_mcp_ask_and_question_lifecycle_tools_unit() -> None:
             6,
             "ask",
             {
-                "caller": "u-1",
+                "caller": fixture_agent_uuid(1),
                 "questions": [
                     {
                         "title": "Select rollout mode",
@@ -388,14 +399,16 @@ async def test_mcp_ask_and_question_lifecycle_tools_unit() -> None:
             7,
             "ask",
             {
-                "caller": "u-1",
+                "caller": fixture_agent_uuid(1),
                 "questions": [{"title": "Bad", "options": [{"id": "a", "label": "A"}]}],
             },
             session_hdrs,
         )
         assert bad_ask["isError"] is True
 
-        open_q = await call_tool(client, 8, "list_open_questions", {"caller": "u-1"}, session_hdrs)
+        open_q = await call_tool(
+            client, 8, "list_open_questions", {"caller": fixture_agent_uuid(1)}, session_hdrs
+        )
         assert (
             len(ROWS.validate_python(OBJ.validate_python(open_q["structuredContent"])["questions"]))
             == 2
@@ -404,12 +417,12 @@ async def test_mcp_ask_and_question_lifecycle_tools_unit() -> None:
             client,
             9,
             "close_question",
-            {"caller": "u-1", "question_id": 1},
+            {"caller": fixture_agent_uuid(1), "question_id": 1},
             session_hdrs,
         )
         assert OBJ.validate_python(closed_q["structuredContent"])["closed"] is True
         open_q2 = await call_tool(
-            client, 10, "list_open_questions", {"caller": "u-1"}, session_hdrs
+            client, 10, "list_open_questions", {"caller": fixture_agent_uuid(1)}, session_hdrs
         )
         assert (
             len(
@@ -468,7 +481,7 @@ async def test_mcp_agent_listing_messaging_and_interrupt_tools_unit() -> None:
             14,
             "send_message",
             {
-                "caller": "u-1",
+                "caller": fixture_agent_uuid(1),
                 "to": 405,
                 "content": "ping",
                 "operation_key": "msg-1",

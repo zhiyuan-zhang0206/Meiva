@@ -81,6 +81,8 @@ class CreateScheduleQuery(BaseModel):
             parsed = datetime.fromisoformat(self.run_at)
             if parsed.utcoffset() is None:
                 raise ValueError("run_at must be timezone-aware ISO-8601")
+        elif self.run_at is not None:
+            raise ValueError("run_at is only supported for trigger_kind='at'")
         elif self.trigger_kind == "cron":
             if not self.cron_expr or not self.cron_expr.strip():
                 raise ValueError("trigger_kind='cron' requires cron_expr")
@@ -131,3 +133,29 @@ class ScheduleListResult(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     schedules: tuple[CapabilityScheduleRow, ...]
+
+
+class Schedule(BaseModel):
+    """The durable trigger, placement, lifecycle state, and payload of one schedule."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    id: int
+    name: str
+    description: str | None
+    message: str | None
+    enabled: bool
+    status: str
+    last_error: str | None
+    created_at: datetime
+    updated_at: datetime
+    machine: str
+    created_by_agent_id: int | None
+    target_agent_id: int | None
+    trigger_kind: ScheduleTriggerKind
+    run_at: datetime | None
+    cron_expr: str | None
+    interval_seconds: int | None
+    timezone: str
+    timeout_seconds: int
+    next_launch_at: datetime | None

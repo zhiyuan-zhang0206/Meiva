@@ -621,14 +621,18 @@ def test_failure_after_quiesce_before_host_reload_reports_left_quiesced(tmp_path
     assert layout.current_link.resolve() == layout.releases_dir / "rel-new"
 
 
-def test_missing_quiesce_endpoint_falls_back_to_drain_and_has_no_internal_downtime(
+def test_missing_quiesce_endpoint_aborts_activation(
     tmp_path: Path,
 ) -> None:
-    res, _calls, doc, _layout = _activate(
-        tmp_path, changed=("services/agent_runner/x.py",), post_status=404
+    res, _calls, doc, layout = _activate(
+        tmp_path,
+        changed=("services/agent_runner/x.py",),
+        post_status=404,
+        post_body={"error": "quiesce route missing"},
     )
-    assert res.status == "active"
-    assert doc["host_downtime_internal_s"] is None
+    assert res.status == "failed"
+    assert "HTTP 404" in str(doc) and "quiesce route missing" in str(doc)
+    assert layout.current_link.resolve() == layout.releases_dir / "rel-prev"
 
 
 def test_failed_web_readiness_leaves_the_tree_on_the_new_release(tmp_path: Path) -> None:

@@ -52,23 +52,6 @@ def test_the_target_defaults_to_the_creator() -> None:
     assert schedule_target(named, None) == 7
 
 
-def test_a_stored_row_reads_as_an_sdk_schedule_owned_by_its_creator() -> None:
-    row = sdk_schedule_row(
-        {"id": 3, "creator_alias": 406, "target_alias": 405, "delivery": {"delivered": True}}
-    )
-    assert row == {
-        "id": 3,
-        "creator_alias": 406,
-        "target_alias": 405,
-        # domain-owner-ok: key mirrors the public meiva.schedules.Schedule field.
-        "owner_agent_id": 406,
-        "created_by_agent_id": 406,
-        "target_agent_id": 405,
-    }
-    with pytest.raises(TypeError, match="not a scalar"):
-        _ = sdk_schedule_row({"id": 3, "tags": ["x"]})
-
-
 def test_a_schedule_wire_row_round_trips_into_the_sdk_schedule() -> None:
     stamp = datetime(2026, 12, 17, tzinfo=UTC)
     row = ScheduleRow(
@@ -91,10 +74,14 @@ def test_a_schedule_wire_row_round_trips_into_the_sdk_schedule() -> None:
         updated_at=stamp,
     )
     wire = schedule_wire(row, owner=_B, node="mini", alias_for={_B: 406, _A: 405}.get)
-    schedule = schedules.Schedule.model_validate(sdk_schedule_row(wire))
+    schedule = schedules.Schedule.model_validate_json(sdk_schedule_row(wire).model_dump_json())
+    with pytest.raises(ValueError, match="Extra inputs"):
+        _ = sdk_schedule_row({**wire, "unexpected": 1})
+    with pytest.raises(ValueError, match="Extra inputs"):
+        _ = schedules.Schedule.model_validate({**schedule.model_dump(), "unexpected": 1})
+    assert schedule.next_launch_at == stamp
     assert schedule.id == 7
-    # domain-owner-ok: reads the public meiva.schedules.Schedule field.
-    assert (schedule.owner_agent_id, schedule.target_agent_id) == (406, 405)
+    assert (schedule.created_by_agent_id, schedule.target_agent_id) == (406, 405)
     assert schedule.name == "nightly" and schedule.message == "Check CI."
     assert (schedule.trigger_kind, schedule.interval_seconds) == ("every", 60)
 

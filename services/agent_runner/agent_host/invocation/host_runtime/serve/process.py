@@ -9,7 +9,7 @@ from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 from base.agents.inbox.host_write import NotCurrentHostError, OriginPrincipal
-from base.agents.incarnation.host_sdk import RESTART_REQUEST_LIMIT
+from base.agents.incarnation.host_capability_wire import RESTART_REQUEST_LIMIT
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import StepsUpdated, TimelineHead
 from base.api_contracts.notification import NotificationSnapshot

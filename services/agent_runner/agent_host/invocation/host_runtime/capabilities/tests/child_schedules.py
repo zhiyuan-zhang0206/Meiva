@@ -21,7 +21,7 @@ sys.stdout.write(
         {
             "id": made.id,
             # domain-owner-ok: reads the public meiva.schedules.Schedule field.
-            "owner": made.owner_agent_id,
+            "owner": made.created_by_agent_id,
             "target": made.target_agent_id,
             "status": ran.status,
             "missing": missing,

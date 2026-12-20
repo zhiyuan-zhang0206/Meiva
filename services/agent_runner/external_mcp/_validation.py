@@ -47,19 +47,9 @@ class McpEventParams:
 
     @staticmethod
     def parse_arguments(raw_args: object) -> str | None:
-        if raw_args is None:
+        if raw_args is None or raw_args == {}:
             return None
-        if not is_object_dict(raw_args):
-            raise TypeError("events arguments must be an object")
-        raw_uuid = raw_args.get("agent_uuid")
-        if raw_uuid is None:
-            unknown = set(raw_args) - set(InboxMessageEventTarget.model_fields)
-            if unknown:
-                raise ValueError(f"Unknown event argument keys: {sorted(unknown)}")
-            return None
-        target = InboxMessageEventTarget.model_validate(raw_args)
-        stripped = target.agent_uuid.strip()
-        return stripped if stripped else None
+        return InboxMessageEventTarget.model_validate(raw_args).agent_uuid
 
     @classmethod
     def parse_delivery(

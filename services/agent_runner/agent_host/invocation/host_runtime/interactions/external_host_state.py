@@ -18,6 +18,7 @@ from base.agents.inbox.host_write import (
 )
 from base.agents.incarnation.identity import try_parse_agent_alias
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.self_capability import canonical_agent_uuid
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.external_mcp import EventHub, SubscriptionTarget
@@ -152,12 +153,14 @@ class HostScheduleSubscriptionMixin:
         expires_at: str | None = None,
         prev_secret_until: str | None = None,
     ) -> dict[str, object]:
+        target_uuid = canonical_agent_uuid(agent_uuid)
+
         def run() -> dict[str, object]:
             with self.open_db() as conn:
                 sub = mcp_subscriptions.create_subscription(
                     conn,
                     subscription_id=subscription_id or str(self.allocate_uuid()),
-                    agent_uuid=agent_uuid,
+                    agent_uuid=target_uuid,
                     event_types=event_types,
                     delivery_mode=delivery_mode,
                     webhook_url=webhook_url,
@@ -169,7 +172,7 @@ class HostScheduleSubscriptionMixin:
             return {
                 "id": sub.id,
                 "agent_uuid": sub.agent_uuid,
-                "agent_alias": self._cluster_alias_for(UUID(agent_uuid)),
+                "agent_alias": self._cluster_alias_for(UUID(target_uuid)),
                 "expires_at": sub.expires_at,
                 "created_at": sub.created_at,
             }
@@ -216,9 +219,10 @@ class HostSyncMixin:
     def _read_cluster_running_inbox(self, agent: UUID) -> int | None: ...
 
     def list_targets_for(self, agent_uuid: str) -> tuple[SubscriptionTarget, ...]:
+        target_uuid = canonical_agent_uuid(agent_uuid)
         with self.open_db(read_only=True) as conn:
             subs = (
-                *mcp_subscriptions.list_subscriptions(conn, agent_uuid=agent_uuid),
+                *mcp_subscriptions.list_subscriptions(conn, agent_uuid=target_uuid),
                 *mcp_subscriptions.list_subscriptions(conn, agent_uuid="*"),
             )
         return tuple(
@@ -250,7 +254,9 @@ class HostSyncMixin:
             _ = self.hub.record_event(event_type, agent_uuid, payload)
 
     def sync_route(self) -> PeerRoute:
-        return host_sync_peer_route(self.host_db_path, local_host=self.local_node)
+        return host_sync_peer_route(
+            self.host_db_path, local_host=self.local_node, is_known_host=self.writes.is_known_host
+        )
 
     def seed_sync_state(self, agents: Sequence[UUID] | None = None) -> None:
         """Publish the local Agents' summaries (all of them, or just `agents`) to the cluster."""

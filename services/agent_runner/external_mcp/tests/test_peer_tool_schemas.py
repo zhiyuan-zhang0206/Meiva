@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import httpx
 
-from ._fakes import OBJ, TEST_TOKEN, call_tool, init_session, make_unit_app
+from ._fakes import OBJ, TEST_TOKEN, call_tool, fixture_agent_uuid, init_session, make_unit_app
 
 
 async def test_peer_tool_strict_schemas_reject_invalid_arguments_unit() -> None:
@@ -64,7 +64,7 @@ async def test_peer_tool_results_use_the_strict_contract_shapes_unit() -> None:
             client,
             2,
             "spawn_agent",
-            {"caller": "u-1", "model": "gemini-4-hydrogen"},
+            {"caller": fixture_agent_uuid(1), "model": "gemini-4-hydrogen"},
             session_hdrs,
         )
         assert OBJ.validate_python(spawned["structuredContent"]) == {
@@ -78,7 +78,7 @@ async def test_peer_tool_results_use_the_strict_contract_shapes_unit() -> None:
             client,
             3,
             "send_message",
-            {"caller": "u-1", "to": 405, "content": "ping"},
+            {"caller": fixture_agent_uuid(1), "to": 405, "content": "ping"},
             session_hdrs,
         )
         assert OBJ.validate_python(sent["structuredContent"]) == {

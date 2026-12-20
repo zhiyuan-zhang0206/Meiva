@@ -65,10 +65,8 @@ from services.agent_runner.agent_host.invocation.host_runtime.routes import (
     LocalRoutes,
     local_user_routes,
 )
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
-    HostTurnResult,
+from services.agent_runner.agent_host.invocation.host_runtime.tests.host_fixture import (
+    InertUserDelivery,
 )
 from services.agent_runner.agent_host.lifecycle.instance import take_instance_lock
 from services.agent_runner.host_deploy import (
@@ -251,10 +249,7 @@ async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Pa
     user = OriginPrincipal(f"user:{CLUSTER}")
     writes = _compat_writes(tmp_path)
 
-    async def run_turn(_request: HostTurnInput) -> HostTurnResult:
-        raise AssertionError("not executed")
-
-    turns = HostTurnExecutor(writes, run_turn, lambda: now)
+    turns = InertUserDelivery()
     local_routes = LocalRoutes(
         writes,
         turns,
@@ -308,10 +303,7 @@ async def test_user_submit_accepts_queue_delivery_and_rejects_unknown(tmp_path: 
     user = OriginPrincipal(f"user:{CLUSTER}")
     writes = _compat_writes(tmp_path)
 
-    async def run_turn(_request: HostTurnInput) -> HostTurnResult:
-        raise AssertionError("not executed")
-
-    turns = HostTurnExecutor(writes, run_turn, lambda: now)
+    turns = InertUserDelivery()
     routes = local_user_routes(
         LocalRoutes(
             writes,
@@ -389,10 +381,7 @@ def _mounted_status_routes(
     async def focus(_request: AttentionFocusIn) -> tuple[int, bytes, str]:
         return 202, b'{"accepted":true}', "application/json"
 
-    async def run_turn(_request: HostTurnInput) -> HostTurnResult:
-        raise AssertionError("not executed")
-
-    turns = HostTurnExecutor(writes, run_turn, lambda: now)
+    turns = InertUserDelivery()
     access = UserAccess(
         status=status_svc.read,
         balances=status_svc.read_balances,
@@ -470,7 +459,7 @@ async def test_peer_listener_serves_host_local_routes_only(
         client=httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: httpx.Response(404))),
         endpoint_for=lambda _n: httpx.URL("http://127.0.0.1:9999"),
     )
-    status_peer = HostStatusPeer("mini", frozenset(), exchange, lambda: now)
+    status_peer = HostStatusPeer("mini", frozenset({"air"}), exchange, lambda: now)
     assert {r.path for r in status_peer.routes()} == {
         "/host-local/status-peer",
         "/host-local/balances-peer",
@@ -479,7 +468,7 @@ async def test_peer_listener_serves_host_local_routes_only(
     stop = asyncio.Event()
     routes: tuple[PeerRoute | None, ...] = (
         *status_peer.routes(),
-        host_sync_peer_route(db_path, local_host="mini"),
+        host_sync_peer_route(db_path, local_host="mini", is_known_host={"air"}.__contains__),
     )
     task = asyncio.create_task(
         serve_peer_listener(
@@ -496,11 +485,13 @@ async def test_peer_listener_serves_host_local_routes_only(
         async with httpx.AsyncClient(timeout=2.0, trust_env=False, headers=_AUTH) as client:
             await _wait_ready(client, port)
             resp = await client.post(
-                f"http://127.0.0.1:{port}/host-local/status-peer", content=b"{}"
+                f"http://127.0.0.1:{port}/host-local/status-peer", json={"sender_host": "air"}
             )
             assert resp.status_code == 200
             assert resp.json() == {"ok": True}
-            resp = await client.post(f"http://127.0.0.1:{port}/host-local/host-sync", content=b"{}")
+            resp = await client.post(
+                f"http://127.0.0.1:{port}/host-local/host-sync", json={"sender_host": "air"}
+            )
             assert resp.status_code == 200
             assert resp.json()["host"] == "mini"
     finally:

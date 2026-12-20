@@ -15,7 +15,15 @@ from base.host.boundary.json_values import is_object_dict
 from services.agent_runner.external_mcp import sign_webhook_payload
 from services.agent_runner.external_mcp._validation import McpEventParams
 
-from ._fakes import OBJ, ROWS, TEST_TOKEN, call_tool, init_session, make_unit_app
+from ._fakes import (
+    OBJ,
+    ROWS,
+    TEST_TOKEN,
+    call_tool,
+    fixture_agent_uuid,
+    init_session,
+    make_unit_app,
+)
 
 _STRS = TypeAdapter(list[str])
 
@@ -194,7 +202,7 @@ async def test_mcp_events_rejects_invalid_secret_ttl_and_agent_unit() -> None:
                     "secret": _whsec(24),
                 },
             },
-            {**session_hdrs, "X-Meiva-Agent-UUID": "u-1"},
+            {**session_hdrs, "X-Meiva-Agent-UUID": fixture_agent_uuid(1)},
         )
         assert OBJ.validate_python(wrong_agent["error"])["code"] == -32602
 
@@ -504,7 +512,7 @@ async def test_webhook_inbox_payload_carries_delivery() -> None:
 def test_webhook_encoder_rejects_incomplete_event_payloads_without_coercion() -> None:
     valid = {
         "inbox_id": 7,
-        "agent_uuid": "ext-uuid-1",
+        "agent_uuid": fixture_agent_uuid(1),
         "agent_alias": 1,
         "from_principal": "user",
         "from_alias": None,
@@ -522,7 +530,7 @@ def test_webhook_encoder_rejects_incomplete_event_payloads_without_coercion() ->
     ):
         with pytest.raises(ValueError):
             _ = McpEventParams.build_webhook_body(
-                "evt_1", "2026-12-15T12:00:00Z", "ext-uuid-1", bad
+                "evt_1", "2026-12-15T12:00:00Z", fixture_agent_uuid(1), bad
             )
 
 

@@ -20,6 +20,7 @@ from base.api_contracts.memory_search import (
 )
 from base.api_contracts.runtime_event import MAX_SEQ, LegacyAgentAlias
 from base.api_contracts.schedule_capability import (
+    Schedule,
     ScheduleId,
     ScheduleOperation,
     ScheduleTriggerKind,
@@ -38,7 +39,6 @@ SDK_DEFAULT_TIMEOUT_SECONDS = 6.0
 SDK_SLOW_TIMEOUT_SECONDS = 20.0
 SDK_RESTART_TIMEOUT_SECONDS = 45.0
 
-type ScheduleReadFields = dict[str, int | str | bool | None]
 type ScheduleCallOrdinal = Annotated[int, Field(gt=0, le=MAX_SEQ)]
 
 
@@ -90,7 +90,7 @@ class SendFromSchedule(SdkWire):
 
 class ScheduleWritten(SdkWire):
     result: Literal["schedule_written"] = "schedule_written"
-    row: ScheduleReadFields
+    row: Schedule
 
 
 type PoolPath = Annotated[str, Field(min_length=1, max_length=MEMORY_SEARCH_MAX_PATH_CHARS)]

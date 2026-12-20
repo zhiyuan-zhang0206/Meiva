@@ -10,7 +10,7 @@ from typing import Literal
 import httpx
 
 from base.daemon.http_transport import STREAM_CHUNK_BYTES
-from base.host.net.peer_exchange import PeerHTTPStatusError, peer_headers
+from base.host.net.peer_exchange import peer_headers, read_peer_error_body
 
 from .config import LocalDeployConfig
 from .contracts import (
@@ -29,7 +29,12 @@ from .fs_ops import (
     write_deploy_status,
 )
 from .release_build import BuildOutcome, base_release_available, build_release
-from .wire import DeployActionRequest, ReleaseAnnouncement
+from .wire import (
+    MAX_DEPLOY_REPLY_BYTES,
+    DeployActionRequest,
+    ReleaseAnnouncement,
+    deploy_status_error,
+)
 
 BundleKind = Literal["full", "delta"]
 BundleFetcher = Callable[[BundleKind, Path], Awaitable[None]]
@@ -84,7 +89,8 @@ async def _download_bundle_part(
         follow_redirects=False,
     ) as response:
         if response.status_code != 200:
-            raise PeerHTTPStatusError(response.status_code)
+            error = await read_peer_error_body(response, MAX_DEPLOY_REPLY_BYTES)
+            raise deploy_status_error(response.status_code, error)
         with part_path.open("wb") as handle:
             async for chunk in response.aiter_raw(chunk_size=STREAM_CHUNK_BYTES):
                 if not chunk:
@@ -128,6 +134,9 @@ async def stream_bundle_to_disk(
             expected_bytes=expected_bytes,
         )
         _ = part_path.replace(dest_tar)
+    except httpx.RequestError as exc:
+        part_path.unlink(missing_ok=True)
+        raise ConnectionError(str(exc)) from exc
     except Exception:
         part_path.unlink(missing_ok=True)
         raise
@@ -153,6 +162,9 @@ def copy_local_bundle(
                 received += len(chunk)
                 digest.update(chunk)
                 _ = handle.write(chunk)
+    except httpx.RequestError as exc:
+        part_path.unlink(missing_ok=True)
+        raise ConnectionError(str(exc)) from exc
     except Exception:
         part_path.unlink(missing_ok=True)
         raise

@@ -54,6 +54,7 @@ class UserWorkersPeer:
     node: str
     activity: UserActivity
     exchange: AgentMessagePeerExchange
+    is_known_host: Callable[[str], bool]
 
     def route(self) -> PeerRoute:
         return PeerRoute(USER_WORKERS_PEER_PATH, self.receive, USER_WORKERS_REQUEST_LIMIT)
@@ -63,7 +64,9 @@ class UserWorkersPeer:
     ) -> tuple[WorkerObservation, ...]:
         if not roots or target_node == self.node:
             return ()
-        payload = UserWorkersRequest(roots=roots).model_dump_json().encode("utf-8")
+        payload = (
+            UserWorkersRequest(sender_host=self.node, roots=roots).model_dump_json().encode("utf-8")
+        )
         raw = await self.exchange.post_peer(
             target_node, USER_WORKERS_PEER_PATH, payload, limit=USER_WORKERS_REPLY_LIMIT
         )
@@ -89,6 +92,14 @@ class UserWorkersPeer:
                 PeerErrorReply(error="invalid user workers request").model_dump_json().encode(),
                 _JSON,
             )
+        if request.sender_host == self.node or not self.is_known_host(request.sender_host):
+            return (
+                403,
+                PeerErrorReply(error="user workers sender is not another known host")
+                .model_dump_json()
+                .encode(),
+                _JSON,
+            )
         workers = await self.activity.children(*request.roots)
         body = UserWorkersReply(workers=workers).model_dump_json().encode("utf-8")
         if len(body) > USER_WORKERS_REPLY_LIMIT:
@@ -106,10 +117,11 @@ def build_user_workers(
     node: str,
     activity: UserActivity,
     exchange: AgentMessagePeerExchange | None,
+    is_known_host: Callable[[str], bool],
 ) -> UserWorkersPeer | None:
     if exchange is None:
         return None
-    return UserWorkersPeer(node, activity, exchange)
+    return UserWorkersPeer(node, activity, exchange, is_known_host)
 
 
 async def _collect_rows(

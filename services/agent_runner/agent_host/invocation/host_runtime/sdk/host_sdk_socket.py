@@ -8,7 +8,7 @@ from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from base.agents.incarnation.host_sdk import HOST_SDK_FRAME_LIMIT
+from base.agents.incarnation.host_capability_wire import HOST_SDK_FRAME_LIMIT
 from base.paths import run_dir
 
 from .host_sdk import HostSDKServer

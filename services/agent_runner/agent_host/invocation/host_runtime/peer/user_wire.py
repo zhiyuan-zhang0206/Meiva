@@ -100,6 +100,7 @@ class UserReply(_Wire):
 
 
 class UserWorkersRequest(_Wire):
+    sender_host: str
     roots: tuple[UUID7, ...]
 
 

@@ -14,6 +14,7 @@ from base.agents.inbox.host_write import (
     DeliveryReceipt,
     InboundRequest,
     NotCurrentHostError,
+    NotHomeError,
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
@@ -264,6 +265,7 @@ PeerMessageExchange = Callable[[AgentMessagePacket], Awaitable[AgentMessagePacke
 
 _RETRYABLE = (
     NotCurrentHostError,
+    NotHomeError,
     PrincipalNotAuthorizedError,
     OperationKeyConflictError,
     PeerContractError,
@@ -492,8 +494,11 @@ class AgentMessageDelivery:
         else:
             raise PeerContractError("agent message peer request has an unknown action")
         request = inbound.inbound(principal)
-        if self.local_home(request.agent) is None:
-            raise NotCurrentHostError("agent message recipient is not hosted on this node")
+        host = self.writes.read_route_snapshot(request.agent).host_node
+        if host != self.writes.node.local_node:
+            raise NotHomeError(request.agent, host)
+        if not self._database(request.agent).is_file():
+            raise NotCurrentHostError("agent message recipient is inactive on this node")
         receipt = self.writes.accept(request).receipt
         body = AckBody(
             attempt=packet.attempt_digest,

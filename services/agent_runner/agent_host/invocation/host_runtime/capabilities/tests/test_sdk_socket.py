@@ -189,14 +189,14 @@ async def test_the_socket_lists_and_reads_the_callers_schedules(tmp_path: Path) 
                 cron_expr="0 3 * * *",
             ),
         )
-        schedule_id = created["id"]
+        schedule_id = created.id
         assert isinstance(schedule_id, int)
         listed = await asyncio.to_thread(client.read_schedules)
         detail = await asyncio.to_thread(client.read_schedule, schedule_id)
         with pytest.raises(LookupError, match="schedule 4242 does not exist"):
             _ = await asyncio.to_thread(client.read_schedule, 4242)
-    assert [row["id"] for row in listed] == [schedule_id]
-    assert detail["name"] == "nightly" and detail["id"] == schedule_id
+    assert [row.id for row in listed] == [schedule_id]
+    assert detail.name == "nightly" and detail.id == schedule_id
 
 
 async def test_creating_a_schedule_for_an_unknown_alias_is_refused(tmp_path: Path) -> None:

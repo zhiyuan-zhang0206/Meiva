@@ -1,45 +1,25 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
-from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
 
 import httpx
 import pytest
 from pydantic import TypeAdapter
 
-from base.api_contracts.peer_capability import AgentStatusRow
-from base.api_contracts.self_capability import (
-    AckInboxQuery,
-    AskQuery,
-    AskQuestionsResult,
-    DisplayToUserQuery,
-    DisplayToUserResult,
-    GetInboxQuery,
-    InboxAckResult,
-    InboxPageResult,
-    RegisterAgentResult,
-    SetLabelQuery,
-    SetLabelResult,
-    SetStepsQuery,
-    StepsResult,
-)
+from base.api_contracts.self_capability import ClientInboxMessage
+from base.cluster.authority.peer_contract.tests.ids import AGENT
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.rpc import AgyPreSubmitError
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.bindings import (
-    mcp_tools,
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.tests.test_cross_host_inbox_wake import (
+    inbound,
+    make_bridge,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.callers import (
-    ExternalCaller,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.capabilities.service import (
-    HostCapabilityService,
-)
-from services.agent_runner.external_mcp.protocol import McpService, McpTool, McpToolContext
 from services.external_bridge.core.attached_sender import AttachedSender
 from services.external_bridge.core.mcp_client import McpRpcError, McpStreamableClient
 
@@ -50,15 +30,6 @@ _OBJ = TypeAdapter(dict[str, object])
 def _opt_hdr(request: httpx.Request, name: str) -> str | None:
     val = object_of(request.headers.get, name)
     return val if isinstance(val, str) else None
-
-
-class _FakeSseStream(httpx.AsyncByteStream):
-    def __init__(self, chunks: list[bytes]) -> None:
-        self._chunks = chunks
-
-    async def __aiter__(self) -> AsyncIterator[bytes]:
-        for chunk in self._chunks:
-            yield chunk
 
 
 async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
@@ -98,7 +69,21 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
                         "content": [
                             {"type": "text", "text": json.dumps({"messages": [{"id": 7}]})}
                         ],
-                        "structuredContent": {"messages": [{"id": 7, "content": "ping"}]},
+                        "structuredContent": {
+                            "agent_uuid": "ext-uuid-1",
+                            "messages": [
+                                {
+                                    "id": 7,
+                                    "from_principal": "user",
+                                    "from_alias": None,
+                                    "content": "ping",
+                                    "created_at": None,
+                                    "operation_key": "message-7",
+                                    "delivery": "queue",
+                                    "quote": None,
+                                }
+                            ],
+                        },
                         "isError": False,
                     },
                 },
@@ -112,8 +97,17 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
                     "result": {
                         "content": [{"type": "text", "text": "{}"}],
                         "structuredContent": {
+                            "agent_alias": 1,
+                            "agent_uuid": "ext-uuid-1",
+                            "updated_at": None,
                             "goal": arg_dict["goal"],
-                            "steps": arg_dict["steps"],
+                            "steps": [
+                                {
+                                    "title": "Phase 1",
+                                    "status": "in_progress",
+                                    "status_changed_at": "2026-12-15T12:00:00Z",
+                                }
+                            ],
                             "max_visible_items": 6,
                         },
                         "isError": False,
@@ -152,15 +146,15 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
         init_res = await client.initialize()
         assert init_res["protocolVersion"] == "2025-03-26"
         inbox = await client.get_inbox(limit=5)
-        assert inbox == [{"id": 7, "content": "ping"}]
+        assert [(item.id, item.content) for item in inbox] == [(7, "ping")]
         steps_res = await client.set_steps(
             [{"title": "Phase 1", "status": "in_progress"}], goal="Ship phase 1"
         )
-        assert steps_res == {
-            "goal": "Ship phase 1",
-            "steps": [{"title": "Phase 1", "status": "in_progress"}],
-            "max_visible_items": 6,
-        }
+        assert steps_res.goal == "Ship phase 1"
+        assert [(item.title, item.status) for item in steps_res.steps] == [
+            ("Phase 1", "in_progress")
+        ]
+        assert steps_res.max_visible_items == 6
         with pytest.raises(McpRpcError, match="unknown agent"):
             _ = await client.ack_inbox([7])
 
@@ -180,537 +174,30 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
     }
 
 
-async def test_mcp_client_explicitly_names_the_caller_after_claim() -> None:
-    calls: list[tuple[str, dict[str, object], str | None]] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        body = _OBJ.validate_python(object_of(json.loads, request.content.decode("utf-8")))
-        rpc_id = body["id"]
-        params = body.get("params")
-        assert is_object_dict(params)
-        tool_name = str(params["name"])
-        raw_args = params.get("arguments")
-        args = dict(raw_args) if is_object_dict(raw_args) else {}
-        calls.append((tool_name, args, _opt_hdr(request, "x-meiva-agent-uuid")))
-        if tool_name == "register_agent":
-            structured: dict[str, object] = {"alias": 9001, "uuid": "ext-uuid-1"}
-        else:
-            structured = {"ok": True}
-        return httpx.Response(
-            200,
-            json={
-                "jsonrpc": "2.0",
-                "id": rpc_id,
-                "result": {
-                    "content": [{"type": "text", "text": "{}"}],
-                    "structuredContent": structured,
-                    "isError": False,
-                },
-            },
-        )
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        client = McpStreamableClient(
-            mcp_url="https://meiva.example/mcp",
-            token_provider=lambda: _TEST_BEARER,
-            http_client=http,
-        )
-        _ = await client.register_agent("Worker Alpha")
-        client.agent_uuid = "ext-uuid-1"
-        _ = await client.set_label("Worker Updated")
-        _ = await client.display_to_user("Done", inbox_id=5)
-        _ = await client.ask([{"title": "Proceed?"}], operation_key="ask-1")
-
-    assert client.agent_uuid == "ext-uuid-1"
-    assert [name for name, _args, _hdr in calls] == [
-        "register_agent",
-        "set_label",
-        "display_to_user",
-        "ask",
-    ]
-    for name, args, hdr in calls:
-        assert "agent_alias" not in args
-        if name == "register_agent":
-            assert hdr is None
-            assert args == {"label": "Worker Alpha"}
-        else:
-            assert hdr == args["caller"] == "ext-uuid-1"
-    assert next(args for name, args, _hdr in calls if name == "ask") == {
-        "caller": "ext-uuid-1",
-        "questions": [{"title": "Proceed?"}],
-        "operation_key": "ask-1",
-    }
-
-
-class _ContractBackend:
-    async def caller_exists(self, agent_uuid: str) -> bool:
-        return agent_uuid == "ext-uuid-1"
-
-    async def has_mcp_inbox(self, agent_uuid: str) -> bool:
-        return agent_uuid == "ext-uuid-1"
-
-    async def create_subscription(
-        self,
-        agent_uuid: str,
-        event_types: tuple[str, ...],
-        delivery_mode: str,
-        webhook_url: str | None,
-        hmac_secret: str | None,
-        *,
-        subscription_id: str | None = None,
-        expires_at: str | None = None,
-        prev_secret_until: str | None = None,
-    ) -> dict[str, object]:
-        del (
-            agent_uuid,
-            event_types,
-            delivery_mode,
-            webhook_url,
-            hmac_secret,
-            subscription_id,
-            expires_at,
-            prev_secret_until,
-        )
-        raise AssertionError("ask test does not subscribe to events")
-
-    async def delete_subscription(self, subscription_id: str) -> bool:
-        del subscription_id
-        return False
-
-
-async def test_mcp_client_ask_payload_passes_the_real_service_contract() -> None:
-    seen: list[AskQuery] = []
-
-    async def ask_handler(query: AskQuery, _context: McpToolContext) -> AskQuestionsResult:
-        seen.append(query)
-        return AskQuestionsResult(
-            agent_alias=1,
-            agent_uuid=query.caller,
-            question_ids=list(range(1, len(query.questions) + 1)),
-            operation_key=query.operation_key,
-        )
-
-    service = McpService(
-        _ContractBackend(),
-        tools=(McpTool.bind("ask", "Ask", AskQuery, AskQuestionsResult, ask_handler),),
-    )
-
-    async def handle(request: httpx.Request) -> httpx.Response:
-        body = _OBJ.validate_python(object_of(json.loads, request.content.decode("utf-8")))
-        response = await service.handle_jsonrpc(body, principal="fixture")
-        assert response is not None
-        return httpx.Response(200, json=response)
+@pytest.mark.parametrize(
+    ("tool", "body"),
+    [
+        ("get_inbox", {"agent_uuid": "fixture"}),
+        ("get_inbox", {"agent_uuid": "fixture", "messages": [{"id": 1}]}),
+        ("get_inbox", {"agent_uuid": "fixture", "messages": {}}),
+        ("ack_inbox", {"agent_uuid": "fixture"}),
+        ("ack_inbox", {"agent_uuid": "fixture", "acked": True}),
+        ("ack_inbox", {"agent_uuid": "fixture", "acked": 1, "unknown": True}),
+    ],
+)
+async def test_malformed_tool_result_fails_closed(tool: str, body: dict[str, object]) -> None:
+    def handle(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"result": {"structuredContent": body}})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
         client = McpStreamableClient(
-            mcp_url="https://meiva.example/mcp",
-            token_provider=lambda: _TEST_BEARER,
-            http_client=http,
-            agent_uuid="ext-uuid-1",
+            "https://example.test/mcp", lambda: _TEST_BEARER, http, agent_uuid="fixture"
         )
-        result = await client.ask(
-            [{"title": "Proceed?"}, {"title": "Note", "content": "details"}],
-            operation_key="ask-2",
-        )
-
-    assert result == {
-        "agent_alias": 1,
-        "agent_uuid": "ext-uuid-1",
-        "question_ids": [1, 2],
-        "operation_key": "ask-2",
-    }
-    assert len(seen) == 1
-    assert [item.title for item in seen[0].questions] == ["Proceed?", "Note"]
-
-
-class _ContractService:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, object, ExternalCaller | None]] = []
-
-    async def register_agent(self, label: str) -> RegisterAgentResult:
-        self.calls.append(("register_agent", label, None))
-        return RegisterAgentResult(alias=1, uuid="ext-uuid-1", label=label)
-
-    async def set_label(self, query: SetLabelQuery, caller: ExternalCaller) -> SetLabelResult:
-        self.calls.append(("set_label", query, caller))
-        return SetLabelResult(agent_alias=1, agent_uuid=query.caller, label=query.label)
-
-    async def read_peer_status(self, agent: int | str, caller: ExternalCaller) -> AgentStatusRow:
-        self.calls.append(("get_status", agent, caller))
-        return AgentStatusRow(uuid="ext-uuid-1", alias=1, label="Lead", status="idling")
-
-    async def get_inbox(self, query: GetInboxQuery, caller: ExternalCaller) -> InboxPageResult:
-        self.calls.append(("get_inbox", query, caller))
-        return InboxPageResult.model_validate(
-            {
-                "agent_uuid": query.caller,
-                "messages": [
-                    {
-                        "id": 7,
-                        "operation_id": "a" * 64,
-                        "content": "input",
-                        "delivery": "steer",
-                    }
-                ],
-            }
-        )
-
-    async def ack_inbox(self, query: AckInboxQuery, caller: ExternalCaller) -> InboxAckResult:
-        self.calls.append(("ack_inbox", query, caller))
-        return InboxAckResult(agent_uuid=query.caller, acked=len(query.inbox_ids))
-
-    async def display_to_user(
-        self, query: DisplayToUserQuery, caller: ExternalCaller
-    ) -> DisplayToUserResult:
-        self.calls.append(("display_to_user", query, caller))
-        return DisplayToUserResult.model_validate(
-            {
-                "agent_uuid": query.caller,
-                "display_id": 9,
-                "content": query.content,
-                "suggestions": list(query.suggestions or ()),
-                "created_at": "2026-12-15T12:00:00Z",
-                "inbox_id": query.inbox_id,
-                "operation_key": query.operation_key,
-            }
-        )
-
-    async def ask(self, query: AskQuery, caller: ExternalCaller) -> AskQuestionsResult:
-        self.calls.append(("ask", query, caller))
-        return AskQuestionsResult(
-            agent_alias=1,
-            agent_uuid=query.caller,
-            question_ids=[1],
-            operation_key=query.operation_key,
-        )
-
-    async def set_steps(self, query: SetStepsQuery, caller: ExternalCaller) -> StepsResult:
-        self.calls.append(("set_steps", query, caller))
-        return StepsResult.model_validate(
-            {
-                "agent_alias": 1,
-                "agent_uuid": query.caller,
-                "goal": query.goal,
-                "steps": [
-                    {
-                        "title": item.title,
-                        "status": item.status,
-                        "status_changed_at": "2026-12-15T12:00:00Z",
-                    }
-                    for item in query.steps
-                ],
-                "updated_at": None,
-                "max_visible_items": 6,
-            }
-        )
-
-
-def _assert_client_result_values(
-    *,
-    registered: dict[str, object],
-    relabeled: dict[str, object],
-    status: dict[str, object],
-    inbox: list[dict[str, object]],
-    acked: int,
-    displayed: dict[str, object],
-    asked: dict[str, object],
-    steps: dict[str, object],
-) -> None:
-    assert registered == {"alias": 1, "uuid": "ext-uuid-1", "label": "Worker Alpha"}
-    assert relabeled == {"agent_alias": 1, "agent_uuid": "ext-uuid-1", "label": "Worker Updated"}
-    assert status == {"uuid": "ext-uuid-1", "alias": 1, "label": "Lead", "status": "idling"}
-    assert [item["id"] for item in inbox] == [7]
-    assert acked == 2
-    assert displayed["display_id"] == 9
-    assert displayed["content"] == "Done"
-    assert displayed["suggestions"] == ["yes"]
-    assert asked == {
-        "agent_alias": 1,
-        "agent_uuid": "ext-uuid-1",
-        "question_ids": [1],
-        "operation_key": "ask-1",
-    }
-    assert steps["goal"] == "Ship"
-    assert steps["steps"] == [
-        {
-            "title": "Phase 1",
-            "status": "in_progress",
-            "status_changed_at": "2026-12-15T12:00:00Z",
-        }
-    ]
-    assert steps["max_visible_items"] == 6
-
-
-def _assert_client_call_names(service: _ContractService) -> dict[int, object]:
-    assert [name for name, _value, _caller in service.calls] == [
-        "register_agent",
-        "set_label",
-        "get_status",
-        "get_inbox",
-        "ack_inbox",
-        "ack_inbox",
-        "display_to_user",
-        "ask",
-        "set_steps",
-    ]
-    calls = {index: value for index, (_name, value, _caller) in enumerate(service.calls)}
-    assert calls[0] == "Worker Alpha"
-    assert calls[2] == 405
-    return calls
-
-
-def _assert_client_self_queries(calls: dict[int, object]) -> None:
-    set_label = calls[1]
-    assert isinstance(set_label, SetLabelQuery)
-    assert set_label.label == "Worker Updated"
-    inbox = calls[3]
-    assert isinstance(inbox, GetInboxQuery)
-    assert (
-        inbox.caller,
-        inbox.unread_only,
-        inbox.after_id,
-        inbox.limit,
-        inbox.binding_id,
-        inbox.cascade_id,
-    ) == ("ext-uuid-1", False, 7, 5, "a" * 32, "cascade")
-    ack = calls[4]
-    assert isinstance(ack, AckInboxQuery)
-    assert ack.inbox_ids == [7, 8]
-    assert ack.native_key is None
-    bound_ack = calls[5]
-    assert isinstance(bound_ack, AckInboxQuery)
-    assert (
-        bound_ack.inbox_ids,
-        bound_ack.binding_id,
-        bound_ack.cascade_id,
-        bound_ack.native_key,
-    ) == ([7], "a" * 32, "cascade", "native-key")
-    display = calls[6]
-    assert isinstance(display, DisplayToUserQuery)
-    assert (
-        display.content,
-        display.suggestions,
-        display.inbox_id,
-        display.operation_key,
-        display.native_key,
-        display.binding_id,
-        display.cascade_id,
-    ) == ("Done", ["yes"], 3, "op-1", "native-1", "a" * 32, "cascade")
-
-
-def _assert_client_ask_and_steps_queries(calls: dict[int, object]) -> None:
-    ask = calls[7]
-    assert isinstance(ask, AskQuery)
-    assert [item.title for item in ask.questions] == ["Proceed?"]
-    steps = calls[8]
-    assert isinstance(steps, SetStepsQuery)
-    assert steps.goal == "Ship"
-    assert [item.title for item in steps.steps] == ["Phase 1"]
-
-
-def _assert_client_caller_rules(service: _ContractService) -> None:
-    callers = {name: caller for name, _value, caller in service.calls}
-    assert callers["register_agent"] is None
-    assert callers["get_status"] is not None
-    assert callers["get_status"].caller is None
-    for name in (
-        "set_label",
-        "get_inbox",
-        "ack_inbox",
-        "display_to_user",
-        "ask",
-        "set_steps",
-    ):
-        caller = callers[name]
-        assert caller is not None, name
-        assert (caller.caller, caller.client_principal, caller.client_pairing) == (
-            "ext-uuid-1",
-            "fixture",
-            "test-pairing",
-        ), name
-
-
-def _assert_contract_results(
-    service: _ContractService,
-    *,
-    registered: dict[str, object],
-    relabeled: dict[str, object],
-    status: dict[str, object],
-    inbox: list[dict[str, object]],
-    acked: int,
-    displayed: dict[str, object],
-    asked: dict[str, object],
-    steps: dict[str, object],
-) -> None:
-    _assert_client_result_values(
-        registered=registered,
-        relabeled=relabeled,
-        status=status,
-        inbox=inbox,
-        acked=acked,
-        displayed=displayed,
-        asked=asked,
-        steps=steps,
-    )
-    calls = _assert_client_call_names(service)
-    _assert_client_self_queries(calls)
-    _assert_client_ask_and_steps_queries(calls)
-    _assert_client_caller_rules(service)
-
-
-async def test_mcp_client_tool_methods_pass_the_real_service_contracts() -> None:
-    service = _ContractService()
-    mcp_service = McpService(
-        _ContractBackend(),
-        tools=mcp_tools(cast(HostCapabilityService, service)),
-    )
-
-    async def handle(request: httpx.Request) -> httpx.Response:
-        body = _OBJ.validate_python(object_of(json.loads, request.content.decode("utf-8")))
-        response = await mcp_service.handle_jsonrpc(
-            body,
-            principal="fixture",
-            caller_header=_opt_hdr(request, "x-meiva-agent-uuid"),
-            client_pairing=_opt_hdr(request, "x-meiva-client-pairing"),
-        )
-        assert response is not None
-        return httpx.Response(200, json=response)
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
-        client = McpStreamableClient(
-            mcp_url="https://meiva.example/mcp",
-            token_provider=lambda: _TEST_BEARER,
-            http_client=http,
-            agent_uuid="ext-uuid-1",
-            binding_id="a" * 32,
-            cascade_id="cascade",
-            client_pairing="test-pairing",
-        )
-        registered = await client.register_agent("Worker Alpha")
-        relabeled = await client.set_label("Worker Updated")
-        status = await client.get_status(405)
-        inbox = await client.get_inbox(unread_only=False, after_id=7, limit=5)
-        acked = await client.ack_inbox([7, 8])
-        await client.ack_client_inbox(7, native_key="native-key")
-        displayed = await client.display_to_user(
-            "Done",
-            suggestions=["yes"],
-            inbox_id=3,
-            operation_key="op-1",
-            native_key="native-1",
-        )
-        asked = await client.ask([{"title": "Proceed?"}], operation_key="ask-1")
-        steps = await client.set_steps([{"title": "Phase 1", "status": "in_progress"}], goal="Ship")
-        with pytest.raises(McpRpcError):
-            _ = await client.call_tool(
-                "set_label",
-                {"caller": "ext-uuid-1", "label": "x", "extra": True},
-            )
-        with pytest.raises(McpRpcError):
-            _ = await client.call_tool("set_label", {"label": "x"})
-
-    _assert_contract_results(
-        service,
-        registered=registered,
-        relabeled=relabeled,
-        status=status,
-        inbox=inbox,
-        acked=acked,
-        displayed=displayed,
-        asked=asked,
-        steps=steps,
-    )
-
-
-async def test_mcp_client_clearing_steps_omits_goal() -> None:
-    calls: list[dict[str, object]] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        body = _OBJ.validate_python(object_of(json.loads, request.content.decode("utf-8")))
-        params = body.get("params")
-        assert is_object_dict(params)
-        args = params.get("arguments")
-        assert is_object_dict(args)
-        calls.append(dict(args))
-        return httpx.Response(
-            200,
-            json={
-                "jsonrpc": "2.0",
-                "id": body["id"],
-                "result": {
-                    "content": [{"type": "text", "text": "{}"}],
-                    "structuredContent": {
-                        "goal": None,
-                        "steps": [],
-                        "max_visible_items": 6,
-                    },
-                    "isError": False,
-                },
-            },
-        )
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        client = McpStreamableClient(
-            mcp_url="https://meiva.example/mcp",
-            token_provider=lambda: _TEST_BEARER,
-            http_client=http,
-            agent_uuid="ext-uuid-1",
-        )
-        result = await client.set_steps([], goal=None)
-
-    assert calls == [{"caller": "ext-uuid-1", "steps": []}]
-    assert result == {"goal": None, "steps": [], "max_visible_items": 6}
-
-
-async def test_mcp_client_sse_tracks_last_event_id_on_reconnect() -> None:
-    seen_last_ids: list[str | None] = []
-    seen_agent_uuids: list[str | None] = []
-    attempt = 0
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal attempt
-        attempt += 1
-        assert request.method == "GET"
-        seen_last_ids.append(_opt_hdr(request, "last-event-id"))
-        seen_agent_uuids.append(_opt_hdr(request, "x-meiva-agent-uuid"))
-        if attempt == 1:
-            stream = _FakeSseStream(
-                [
-                    b'id: 10\nevent: inbox_message\ndata: {"event_type":"inbox_message"}\n\n',
-                ]
-            )
-            return httpx.Response(200, stream=stream, headers={"content-type": "text/event-stream"})
-        stream = _FakeSseStream(
-            [
-                b": keepalive\n\n",
-                b'id: 11\nevent: inbox_message\ndata: {"event_type":"inbox_message","id":2}\n\n',
-            ]
-        )
-        return httpx.Response(200, stream=stream, headers={"content-type": "text/event-stream"})
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
-        client = McpStreamableClient(
-            mcp_url="https://meiva.example/mcp",
-            token_provider=lambda: _TEST_BEARER,
-            http_client=http,
-            agent_uuid="ext-uuid-1",
-        )
-        client.session_id = "mcp-sess-2"
-        first_batch = [ev async for ev in client.iter_sse_events("ext-uuid-1", last_event_id=0)]
-        assert len(first_batch) == 1
-        assert first_batch[0].event == "inbox_message"
-        assert first_batch[0].id == 10
-        assert first_batch[0].data == {"event_type": "inbox_message"}
-        next_cursor = first_batch[0].id or 0
-        second_batch = [
-            ev async for ev in client.iter_sse_events("ext-uuid-1", last_event_id=next_cursor)
-        ]
-        assert len(second_batch) == 1
-        assert second_batch[0].event == "inbox_message"
-        assert second_batch[0].id == 11
-
-    assert seen_last_ids == [None, "10"]
-    assert seen_agent_uuids == ["ext-uuid-1", "ext-uuid-1"]
+        with pytest.raises(McpRpcError, match=f"Tool {tool} result"):
+            if tool == "get_inbox":
+                _ = await client.get_inbox()
+            else:
+                _ = await client.ack_inbox([1])
 
 
 class _ClientHome:
@@ -728,9 +215,7 @@ class _ClientHome:
             assert req.url.params["binding_id"] == "a" * 32
             return httpx.Response(
                 200,
-                stream=_FakeSseStream(
-                    [b": subscribed\n\n", b'data: {"event_type":"inbox_hint"}\n']
-                ),
+                content=b': subscribed\n\ndata: {"event_type":"inbox_hint"}\n\n',
             )
         call = _OBJ.validate_json(req.content)
         params = _OBJ.validate_python(call["params"])
@@ -739,7 +224,7 @@ class _ClientHome:
         result: dict[str, object]
         if params["name"] == "get_inbox":
             assert args["after_id"] == 0
-            result = {"messages": self.items if self.pending else []}
+            result = {"agent_uuid": "fixture-agent", "messages": self.items if self.pending else []}
         else:
             assert params["name"] == "ack_inbox"
             assert args["inbox_ids"] == [1]
@@ -750,7 +235,11 @@ class _ClientHome:
                 self.lose_ack = False
                 raise httpx.ReadError("ACK committed before the response was lost")
             self.acked.set()
-            result = {"acked": int(not already), "already_acked": already}
+            result = {
+                "agent_uuid": "fixture-agent",
+                "acked": int(not already),
+                "already_acked": already,
+            }
         return httpx.Response(200, json={"result": {"structuredContent": result}})
 
     async def send(self, text: str, key: str) -> None:
@@ -841,3 +330,120 @@ async def test_attached_sender_does_not_resend_after_a_lost_ack_response(
         await sender.sweep()
     assert home.sent == [_expected_key()]
     assert home.ack_keys == [_expected_key()]
+
+
+def _event_params(agent: str) -> dict[str, object]:
+    return {
+        "name": "inbox.message_received",
+        "arguments": {"agent_uuid": agent},
+        "delivery": {
+            "mode": "webhook",
+            "url": "https://hooks.example.test/mock",
+            "secret": "whsec_" + base64.b64encode(b"x" * 32).decode(),
+        },
+    }
+
+
+async def _exercise_self_tools(client: McpStreamableClient) -> None:
+    assert "protocolVersion" in await client.initialize()
+    assert client.session_id
+    with pytest.raises(McpRpcError, match="Register this MCP identity"):
+        _ = await client.register_agent("New identity")
+    assert (await client.set_label("Worker")).label == "Worker"
+    assert (await client.get_status(str(AGENT))).uuid == str(AGENT)
+    assert (await client.display_to_user("Ready", operation_key="bridge-ready")).content == "Ready"
+    steps = await client.set_steps([{"title": "Start", "status": "pending"}], goal="Ship")
+    assert steps.goal == "Ship"
+    assert (await client.set_steps([])).steps == []
+    assert (await client.ask([{"title": "Proceed?"}], operation_key="bridge-ask")).question_ids
+
+
+async def _assert_inbox_stream_replay(client: McpStreamableClient) -> None:
+    events = [event async for event in client.iter_sse_events(str(AGENT).upper(), once=True)]
+    assert events and all(event.event == "message" for event in events)
+    assert any(event.data.get("event_type") == "inbox_message" for event in events)
+    last_id = events[-1].id
+    assert last_id is not None
+    assert not [
+        event
+        async for event in client.iter_sse_events(str(AGENT), once=True, last_event_id=last_id)
+    ]
+
+
+async def test_client_contracts_use_real_capabilities_and_router(tmp_path: Path) -> None:
+    webhooks: asyncio.Queue[dict[str, object]] = asyncio.Queue()
+
+    def webhook(req: httpx.Request) -> httpx.Response:
+        body = _OBJ.validate_json(req.content)
+        if "challenge" in body:
+            return httpx.Response(200, json={"challenge": body["challenge"]})
+        webhooks.put_nowait(body)
+        return httpx.Response(200)
+
+    bridge, app = make_bridge(
+        tmp_path,
+        node="mini",
+        now=datetime(2026, 12, 19, tzinfo=UTC),
+        record_free=True,
+        webhook_transport=httpx.MockTransport(webhook),
+        bearer_token=_TEST_BEARER,
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as http:
+        client = McpStreamableClient("/mcp", lambda: _TEST_BEARER, http, agent_uuid=str(AGENT))
+        await _exercise_self_tools(client)
+        with pytest.raises(McpRpcError, match="UUID"):
+            _ = await client.rpc("events/subscribe", _event_params("not-a-UUID"))
+        result = await client.rpc("events/subscribe", _event_params(str(AGENT).upper()))
+        assert (
+            result["id"] == (await client.rpc("events/subscribe", _event_params(str(AGENT))))["id"]
+        )
+        inbox_id = inbound(bridge.writes, "bridge-contract")
+        stop = asyncio.Event()
+        worker = asyncio.create_task(bridge.hub.run_webhook_worker(stop))
+        try:
+            delivered = await asyncio.wait_for(webhooks.get(), timeout=2)
+        finally:
+            stop.set()
+            await worker
+        assert _OBJ.validate_python(delivered["data"])["agent_uuid"] == str(AGENT)
+        await _assert_inbox_stream_replay(client)
+        assert inbox_id in [message.id for message in await client.get_inbox()]
+        assert await client.ack_inbox([inbox_id]) == 1
+        assert await client.rpc("events/unsubscribe", _event_params(str(AGENT))) == {}
+        assert not bridge.list_targets_for(str(AGENT))
+        await client.close_session()
+        assert client.session_id is None
+
+
+async def test_client_binding_routes_validate_inbox_sse_and_repeat_ack(tmp_path: Path) -> None:
+    bridge, app = make_bridge(
+        tmp_path,
+        node="mini",
+        now=datetime(2026, 12, 19, tzinfo=UTC),
+        attached=True,
+        bearer_token=_TEST_BEARER,
+    )
+    inbox_id = inbound(bridge.writes, "paired-contract")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as http:
+        client = McpStreamableClient(
+            "/mcp",
+            lambda: _TEST_BEARER,
+            http,
+            agent_uuid=str(AGENT),
+            binding_id="a" * 32,
+            cascade_id="fixture-cascade",
+            client_pairing="isolated-client-pairing-capability",
+        )
+        (message,) = await client.get_inbox()
+        assert isinstance(message, ClientInboxMessage) and message.id == inbox_id
+        (subscribed,) = [
+            event async for event in client.iter_sse_events(str(AGENT).upper(), once=True)
+        ]
+        assert subscribed.event == "keepalive"
+        await client.ack_client_inbox(inbox_id)
+        await client.ack_client_inbox(inbox_id)
+        assert await client.get_inbox() == []

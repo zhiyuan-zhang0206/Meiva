@@ -11,7 +11,10 @@ from typing import Final, Protocol
 from pydantic import BaseModel, ValidationError
 
 from base.api_contracts.caller_identity import CALLER_IDENTITY_RECOVERY
-from base.api_contracts.self_capability import INBOX_MESSAGE_RECEIVED_EVENT_NAME
+from base.api_contracts.self_capability import (
+    INBOX_MESSAGE_RECEIVED_EVENT_NAME,
+    canonical_agent_uuid,
+)
 from base.host.boundary.json_values import is_object_dict
 
 from ._tool_schemas import IDENTITY_INSTRUCTIONS, MCP_EVENTS
@@ -233,7 +236,15 @@ class McpService:
                 client_inbox=self.client_inbox,
             )
             data = await tool.call(params.get("arguments", {}), context)
-        except (TypeError, ValueError, KeyError, LookupError, RuntimeError, PermissionError) as exc:
+        except (
+            TypeError,
+            ValueError,
+            KeyError,
+            LookupError,
+            RuntimeError,
+            PermissionError,
+            ConnectionError,
+        ) as exc:
             return _rpc_ok(
                 rpc_id,
                 {"content": [{"type": "text", "text": str(exc)}], "isError": True},
@@ -253,7 +264,7 @@ class McpService:
             raise ValueError(
                 "Provide the agent UUID as arguments.agent_uuid. " + CALLER_IDENTITY_RECOVERY
             )
-        if ctx.caller_header is not None and ctx.caller_header.strip() != target:
+        if ctx.caller_header is not None and canonical_agent_uuid(ctx.caller_header) != target:
             raise ValueError("X-Meiva-Agent-UUID disagrees with arguments.agent_uuid")
         if not await self.backend.has_mcp_inbox(target):
             raise ValueError(f"Unknown agent UUID {target!r}. {CALLER_IDENTITY_RECOVERY}")

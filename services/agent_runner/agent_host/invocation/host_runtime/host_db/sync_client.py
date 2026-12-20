@@ -43,9 +43,11 @@ def _format_utc(now: datetime) -> str:
     return now.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
-def _parse_sync_response(raw: bytes) -> tuple[str, tuple[OutboxEvent, ...], int]:
+def _parse_sync_response(raw: bytes, *, peer_host: str) -> HostSyncReply:
     reply = HostSyncReply.model_validate_json(raw)
-    return reply.host, tuple(item.event() for item in reply.events), reply.head_seq
+    if reply.host != peer_host:
+        raise ValueError("Host-sync reply names another host")
+    return reply
 
 
 @dataclass(slots=True)
@@ -111,7 +113,9 @@ class HostSyncClient:
             url = endpoint.copy_with(path=HOST_SYNC_PATH, query=None, fragment=None)
             for _ in range(_MAX_PAGES_PER_POLL):
                 request_bytes = (
-                    HostSyncRequest(since_seq=since_seq, limit=self.batch_limit)
+                    HostSyncRequest(
+                        sender_host=self.local_host, since_seq=since_seq, limit=self.batch_limit
+                    )
                     .model_dump_json()
                     .encode("utf-8")
                 )
@@ -125,7 +129,9 @@ class HostSyncClient:
                     ),
                     timeout=self.request_timeout_s,
                 )
-                _, events, head_seq = _parse_sync_response(reply_bytes)
+                reply = _parse_sync_response(reply_bytes, peer_host=target.host)
+                events = tuple(item.event() for item in reply.events)
+                head_seq = reply.head_seq
                 next_seq = events[-1].seq if events else max(since_seq, head_seq)
                 observed_at = _format_utc(self.clock())
                 applied = await asyncio.to_thread(

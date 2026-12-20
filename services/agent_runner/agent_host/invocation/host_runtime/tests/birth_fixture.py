@@ -471,7 +471,7 @@ async def _start_peer_node(
         read_attached_status=_no_attached_status,
         projection=_fixture_projection(writes, resolve, now_box),
     )
-    workers_peer = UserWorkersPeer(name, activity, exchange)
+    workers_peer = UserWorkersPeer(name, activity, exchange, writes.is_known_host)
 
     async def no_user(*_args: object) -> tuple[int, bytes, str]:
         raise AssertionError("the birth fixture serves no user calls")

@@ -119,7 +119,7 @@ def agent_message_peer_route(
         except ValueError:
             return _error(422, "agent message peer request refused")
         except NotHomeError as exc:
-            body = PeerNotHomeReply(host_node=exc.host_node).model_dump_json().encode()
+            body = PeerNotHomeReply.for_host(exc.host).model_dump_json().encode()
             return NOT_HOME_STATUS, body, _JSON
         except (NotCurrentHostError, ConnectionError):
             return _error(503, "agent message host unavailable")

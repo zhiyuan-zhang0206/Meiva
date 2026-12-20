@@ -46,10 +46,8 @@ from services.agent_runner.agent_host.invocation.host_runtime.routes import (
     LocalRoutes,
     local_user_routes,
 )
-from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HostTurnInput,
-    HostTurnResult,
+from services.agent_runner.agent_host.invocation.host_runtime.tests.host_fixture import (
+    InertUserDelivery,
 )
 from services.agent_runner.browser_http.app import create_browser_app
 from services.agent_runner.browser_http.server import local_route_caller
@@ -71,10 +69,6 @@ def _no_schedules(_agent: UUID) -> tuple[()]:
     return ()
 
 
-async def _no_execute(_request: HostTurnInput) -> HostTurnResult:
-    raise AssertionError("not executed")
-
-
 def _node(home: Path, name: str) -> HostLocalWrites:
     home.mkdir(parents=True)
     return HostLocalWrites(
@@ -89,7 +83,7 @@ def _node(home: Path, name: str) -> HostLocalWrites:
 def _routes(writes: HostLocalWrites, harnesses: dict[UUID, Harness]) -> LocalRoutes:
     return LocalRoutes(
         writes,
-        HostTurnExecutor(writes, _no_execute, lambda: _NOW),
+        InertUserDelivery(),
         harnesses,
         OriginPrincipal(f"user:{writes.node.cluster_id}"),
         projection=ProjectionReader(writes, now=lambda: _NOW),
@@ -339,7 +333,7 @@ async def test_user_relay_forward_preserves_statuses_and_only_new_not_home_refre
             if scenario.peer_calls == 1:
                 reply = UserReply(
                     status=404,
-                    values=PeerNotHomeReply(host_node="mini").model_dump(mode="json"),
+                    values=PeerNotHomeReply.for_host("mini").model_dump(mode="json"),
                 )
             else:
                 reply = UserReply(status=200, values={"ok": True})

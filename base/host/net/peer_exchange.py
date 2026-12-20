@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Annotated, Final, Literal
+from typing import Annotated, Final, Literal, Self
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
@@ -21,8 +21,14 @@ class PeerErrorReply(_Wire):
 class PeerNotHomeReply(_Wire):
     """`not_home`: the addressed Agent's host is another node (when known)."""
 
-    code: Literal["not_home"] = "not_home"
-    host_node: str | None = None
+    model_config = ConfigDict(serialize_by_alias=True)
+
+    code: Literal["not_home"]
+    host: str | None = Field(alias="host_node")
+
+    @classmethod
+    def for_host(cls, host: str | None) -> Self:
+        return cls(code="not_home", host_node=host)
 
 
 class HostQuiesceRequest(_Wire):
@@ -40,8 +46,10 @@ class HostQuiesceReply(_Wire):
 
 
 class PeerHTTPStatusError(ConnectionError):
-    def __init__(self, status: int, body: bytes = b"") -> None:
-        super().__init__("peer refused or could not satisfy the request")
+    def __init__(self, status: int, body: bytes = b"", *, detail: str | None = None) -> None:
+        super().__init__(
+            f"Peer HTTP {status}" if detail is None else f"Peer HTTP {status}: {detail}"
+        )
         self.status = status
         self.body = body
 
@@ -66,7 +74,7 @@ def _read_error_body(response: httpx.Response, limit: int) -> bytes:
     return bytes(raw)
 
 
-async def _read_error_body_async(response: httpx.Response, limit: int) -> bytes:
+async def read_peer_error_body(response: httpx.Response, limit: int) -> bytes:
     raw = bytearray()
     async for part in response.aiter_bytes(chunk_size=65536):
         if len(raw) + len(part) > limit:
@@ -93,7 +101,7 @@ async def post_peer_bytes(
             follow_redirects=False,
         ) as response:
             if response.status_code != 200:
-                body = await _read_error_body_async(response, limit)
+                body = await read_peer_error_body(response, limit)
                 raise PeerHTTPStatusError(response.status_code, body)
             async for part in response.aiter_bytes(chunk_size=65536):
                 if len(raw) + len(part) > limit:

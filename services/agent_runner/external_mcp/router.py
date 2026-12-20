@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from base.api_contracts.caller_identity import CALLER_IDENTITY_RECOVERY
+from base.api_contracts.self_capability import canonical_agent_uuid
 from base.api_contracts.web.routes import MCP
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -201,11 +202,15 @@ def create_external_mcp_router(
         _ = _require_auth(request)
         session_id = request.headers.get("mcp-session-id")
         caller = request.headers.get("x-meiva-agent-uuid")
-        if caller is not None and agent_uuid is not None and caller.strip() != agent_uuid.strip():
-            raise HTTPException(403, "X-Meiva-Agent-UUID disagrees with agent_uuid")
-        resolved_uuid = (caller or agent_uuid or "").strip()
-        if not resolved_uuid:
+        if caller is None and agent_uuid is None:
             raise HTTPException(400, "Provide agent_uuid or X-Meiva-Agent-UUID.")
+        try:
+            resolved_uuid = canonical_agent_uuid(caller if caller is not None else agent_uuid or "")
+            query_uuid = None if agent_uuid is None else canonical_agent_uuid(agent_uuid)
+        except ValueError as exc:
+            raise HTTPException(400, "Invalid agent UUID.") from exc
+        if query_uuid is not None and resolved_uuid != query_uuid:
+            raise HTTPException(403, "X-Meiva-Agent-UUID disagrees with agent_uuid")
         scoped = await _client_stream(
             request,
             hub,

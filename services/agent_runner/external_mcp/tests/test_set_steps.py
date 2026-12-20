@@ -4,7 +4,15 @@ from datetime import timedelta
 
 import httpx
 
-from ._fakes import OBJ, ROWS, TEST_TOKEN, call_tool, init_session, make_unit_app
+from ._fakes import (
+    OBJ,
+    ROWS,
+    TEST_TOKEN,
+    call_tool,
+    fixture_agent_uuid,
+    init_session,
+    make_unit_app,
+)
 
 
 async def test_mcp_set_steps_validation_and_timestamps_unit() -> None:
@@ -28,7 +36,7 @@ async def test_mcp_set_steps_validation_and_timestamps_unit() -> None:
             2,
             "set_steps",
             {
-                "caller": "u-1",
+                "caller": fixture_agent_uuid(1),
                 "goal": "Inspect the schema and write its tests",
                 "steps": [
                     {"title": "Inspect schema", "status": "in_progress"},
@@ -52,7 +60,7 @@ async def test_mcp_set_steps_validation_and_timestamps_unit() -> None:
             3,
             "set_steps",
             {
-                "caller": "u-1",
+                "caller": fixture_agent_uuid(1),
                 "goal": "Inspect the schema and write its tests",
                 "steps": [
                     {"title": "Inspect schema", "status": "done"},
@@ -82,7 +90,9 @@ async def test_mcp_set_steps_validation_and_timestamps_unit() -> None:
 async def _assert_clears_without_goal(
     client: httpx.AsyncClient, session_hdrs: dict[str, str]
 ) -> None:
-    cleared = await call_tool(client, 4, "set_steps", {"caller": "u-1", "steps": []}, session_hdrs)
+    cleared = await call_tool(
+        client, 4, "set_steps", {"caller": fixture_agent_uuid(1), "steps": []}, session_hdrs
+    )
     assert cleared["isError"] is False
     cleared_data = OBJ.validate_python(cleared["structuredContent"])
     assert cleared_data["goal"] is None
@@ -113,7 +123,7 @@ async def _assert_invalid_step_requests(
             client,
             rpc_id,
             "set_steps",
-            {**bad_args, "caller": "u-1"},
+            {**bad_args, "caller": fixture_agent_uuid(1)},
             session_hdrs,
         )
         assert bad["isError"] is True

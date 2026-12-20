@@ -22,6 +22,7 @@ from base.agents.inbox.host_write import (
     EXTERNAL_MCP_PRINCIPAL,
     InboundRequest,
     NotCurrentHostError,
+    NotHomeError,
     OperationKey,
     OriginPrincipal,
 )
@@ -403,20 +404,23 @@ async def send_external_message(
     target_node, routed = await asyncio.to_thread(
         _resolve_send_route, writes, cluster_uuid, host_node, local_node
     )
-    if target_node == local_node and routed:
-        return await asyncio.to_thread(
-            _accept_local_cluster_message,
-            writes,
-            cluster_uuid,
-            principal=principal,
-            op_key=op_key,
-            content=content,
-            payload_json=payload_json,
-            delivery=delivery,
-        )
-    if target_node is not None and target_node != local_node and host_deliver is not None:
-        res = await host_deliver(
-            target_node=target_node,
+
+    async def deliver_to(node: str | None, *, local_authority: bool) -> int:
+        if node == local_node and local_authority:
+            return await asyncio.to_thread(
+                _accept_local_cluster_message,
+                writes,
+                cluster_uuid,
+                principal=principal,
+                op_key=op_key,
+                content=content,
+                payload_json=payload_json,
+                delivery=delivery,
+            )
+        if node is None or node == local_node or host_deliver is None:
+            raise RuntimeError(f"Cannot route message to host {node}: peer delivery unavailable")
+        receipt = await host_deliver(
+            target_node=node,
             target_agent=cluster_uuid,
             sender_principal=principal,
             operation_key=op_key,
@@ -425,10 +429,20 @@ async def send_external_message(
             payload_json=payload_json,
             delivery=delivery,
         )
-        return res.inbox_id
-    raise RuntimeError(
-        f"Cannot route message to remote host {target_node}: peer delivery unavailable"
-    )
+        return receipt.inbox_id
+
+    try:
+        return await deliver_to(target_node, local_authority=routed)
+    except NotHomeError as exc:
+        refreshed, local_authority = await asyncio.to_thread(
+            _resolve_send_route, writes, cluster_uuid, exc.host, local_node
+        )
+        if refreshed == target_node:
+            # The previous host can learn the move before our own registry catches up.
+            refreshed, local_authority = exc.host, False
+        if refreshed is None or refreshed == target_node:
+            raise
+        return await deliver_to(refreshed, local_authority=local_authority)
 
 
 async def spawn_external_agent(

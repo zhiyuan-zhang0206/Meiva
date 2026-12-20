@@ -74,6 +74,10 @@ class HostSchedulePeerRequest(BaseModel):
         return self
 
 
+class HostSchedulePeerEnvelope(HostSchedulePeerRequest):
+    sender_host: str
+
+
 def json_reply(status: int, payload: BaseModel) -> RouteAnswer:
     return status, payload.model_dump_json().encode(), JSON_MEDIA
 
@@ -82,13 +86,15 @@ def error_reply(status: int, message: str) -> RouteAnswer:
     return status, PeerErrorReply(error=message).model_dump_json().encode(), JSON_MEDIA
 
 
-def validate_peer_reply(action: HostScheduleAction, raw: bytes) -> bytes:
+def validate_peer_reply(action: HostScheduleAction, raw: bytes, *, node: str) -> bytes:
     """Validate one remote reply against the action's owner model; returns the original bytes."""
     match action:
         case "list":
             _ = HostSchedulesSnapshot.model_validate_json(raw)
         case "get" | "start" | "stop" | "run_now":
-            _ = HostScheduleEntry.model_validate_json(raw)
+            entry = HostScheduleEntry.model_validate_json(raw)
+            if entry.host != node:
+                raise ValueError("Schedule reply names another host")
         case "delete":
             _ = ScheduleDeleteReply.model_validate_json(raw)
         case "runs":

@@ -8,8 +8,9 @@ inbox, user publications, questions and visible steps.
 from __future__ import annotations
 
 from typing import Annotated, Final, Literal, Self
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from .ask import AskBatch, AskQuestion
 from .caller_identity import CallerAgent
@@ -95,9 +96,15 @@ INBOX_MESSAGE_EVENT_NAMES: Final[frozenset[str]] = frozenset(
     {INBOX_MESSAGE_EVENT_TYPE, INBOX_MESSAGE_RECEIVED_EVENT_NAME}
 )
 
+
+def canonical_agent_uuid(value: str) -> str:
+    return str(UUID(value.strip()))
+
+
 type ProvisionedAgentUuid = Annotated[
     str,
     Field(min_length=1, description="External agent UUID provisioned for this conversation."),
+    AfterValidator(canonical_agent_uuid),
 ]
 
 

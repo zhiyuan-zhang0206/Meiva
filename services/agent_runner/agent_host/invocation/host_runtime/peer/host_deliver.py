@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from base.agents.inbox.host_write import (
     InboundRequest,
     NotCurrentHostError,
+    NotHomeError,
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
@@ -22,6 +23,7 @@ from base.api_contracts.inbox_delivery import InboxDelivery, StrictInboxDelivery
 from base.host.net.peer_exchange import (
     NOT_HOME_STATUS,
     PeerErrorReply,
+    PeerHTTPStatusError,
     PeerNotHomeReply,
     post_peer_bytes,
 )
@@ -90,7 +92,7 @@ def _handle_host_deliver_sync(
     except NotCurrentHostError:
         return 404, _error_json("target agent is not owned locally"), _JSON
     if (host_name := place.host_node) != local_node:
-        body = PeerNotHomeReply(host_node=host_name).model_dump_json().encode("utf-8")
+        body = PeerNotHomeReply.for_host(host_name).model_dump_json().encode("utf-8")
         return NOT_HOME_STATUS, body, _JSON
     try:
         request = InboundRequest(
@@ -108,6 +110,9 @@ def _handle_host_deliver_sync(
         accepted = writes.accept(request)
     except PrincipalNotAuthorizedError:
         return 403, _error_json("sender principal is not authorized"), _JSON
+    except NotHomeError as exc:
+        reply = PeerNotHomeReply.for_host(exc.host)
+        return NOT_HOME_STATUS, reply.model_dump_json().encode(), _JSON
     except (OperationKeyConflictError, NotCurrentHostError):
         return 409, _error_json("target agent delivery conflict or ownership changed"), _JSON
     reply = HostDeliverReply(
@@ -165,11 +170,20 @@ class HostDeliverClient:
         payload_bytes = envelope.model_dump_json().encode("utf-8")
         if len(payload_bytes) > MAX_HOST_DELIVER_BYTES:
             raise ValueError("host-deliver request exceeds maximum size")
-        reply_bytes = await post_peer_bytes(
-            self.client,
-            url,
-            payload_bytes,
-            limit=_MAX_REPLY_BYTES,
-            bearer_token=self.bearer_token,
-        )
-        return HostDeliverReply.model_validate_json(reply_bytes)
+        try:
+            reply_bytes = await post_peer_bytes(
+                self.client,
+                url,
+                payload_bytes,
+                limit=_MAX_REPLY_BYTES,
+                bearer_token=self.bearer_token,
+            )
+        except PeerHTTPStatusError as exc:
+            if exc.status == NOT_HOME_STATUS:
+                refusal = PeerNotHomeReply.model_validate_json(exc.body)
+                raise NotHomeError(target_agent, refusal.host) from exc
+            raise
+        reply = HostDeliverReply.model_validate_json(reply_bytes)
+        if reply.host != target_node:
+            raise ValueError("Host-deliver reply names another host")
+        return reply

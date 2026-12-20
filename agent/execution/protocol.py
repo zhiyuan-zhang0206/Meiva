@@ -27,9 +27,9 @@ from pydantic import (
 )
 
 from agent.execution.result_kind import RESULT_KINDS, ResultKind
+from base.agents.context.identity import ContextDescription
 from base.agents.sdk.operation_ids import ExecutionIdentity
 from base.host.atomic_io import write_bytes_atomic
-from base.host.boundary.fields import optional_int_field, optional_object_field
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.log import logger
@@ -91,7 +91,7 @@ class RequestEnvelope(_Wire):
     v: int
     code: str
     agent_id: int | None
-    context: dict[str, object]
+    context: ContextDescription
     timeout_s: float
     launch: ExecLaunch
     execution_uid: UUID | None = Field(default=None, exclude_if=_is_none)
@@ -157,7 +157,7 @@ class ResultEnvelope(_Wire):
 @dataclass
 class RequestPayload:
     code: str
-    context: Mapping[str, object]
+    context: ContextDescription
     timeout_s: float
     state: dict[str, object] | None
     launch: ExecLaunch
@@ -166,7 +166,7 @@ class RequestPayload:
 
     @property
     def agent_id(self) -> int | None:
-        return _acting_agent_id(self.context)
+        return self.context.identity.agent_id
 
     def materialize_state(self) -> dict[str, object] | None:
         if self.state_raw is None:
@@ -192,17 +192,6 @@ class ResultPayload:
     state_update: dict[str, object] | None = None
     state_update_error: str | None = None
     sdk_calls: list[dict[str, object]] | None = None
-
-
-# meiva:note
-# The agent id the request context acts as: `identity.agent_id` is the one field both sides write
-# (`MeivaContext.describe`) and both sides read (the payload, and the envelope check below), so a
-# missing or non-object identity fails here instead of at two separate indexing sites.
-def _acting_agent_id(context: Mapping[str, object]) -> int | None:
-    identity = optional_object_field(context, "identity")
-    if identity is None:
-        raise TypeError("exec request context identity must be an object")
-    return optional_int_field(identity, "agent_id")
 
 
 # meiva:note
@@ -252,7 +241,7 @@ def write_request(
     execution_identity: ExecutionIdentity | None = None,
 ) -> None:
     started_at = time.perf_counter()
-    agent_id = _acting_agent_id(context)
+    description = ContextDescription.model_validate(context)
     state_tag = None
     state_b64 = None
     if state is not None:
@@ -262,8 +251,8 @@ def write_request(
     envelope = RequestEnvelope(
         v=REQUEST_VERSION,
         code=code,
-        agent_id=agent_id,
-        context=dict(context),
+        agent_id=description.identity.agent_id,
+        context=description,
         timeout_s=timeout_s,
         launch=launch,
         execution_uid=None if execution_identity is None else execution_identity.uid,
@@ -283,7 +272,7 @@ def read_request_deferring_report(path: Path) -> tuple[RequestPayload, Callable[
     started_at = time.perf_counter()
     envelope = RequestEnvelope.model_validate_json(_read_text(path))
     context = envelope.context
-    acting_agent_id = _acting_agent_id(context)
+    acting_agent_id = context.identity.agent_id
     if envelope.agent_id != acting_agent_id:
         raise ValueError(
             f"exec request envelope names agent {envelope.agent_id!r} but its context acts as "

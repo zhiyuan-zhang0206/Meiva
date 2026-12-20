@@ -12,6 +12,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from base.host.env.agent_env import AGENT_ID_ENV, SCHEDULE_ID_ENV
 
@@ -58,22 +61,22 @@ class AgentIdentity:
     owns_loop: bool
     actor: str | None = None
 
-    def describe(self) -> dict[str, object]:
-        """The JSON form a request envelope carries."""
-        return {"agent_id": self.agent_id, "owns_loop": self.owns_loop, "actor": self.actor}
 
-    @classmethod
-    def from_description(cls, description: Mapping[str, object]) -> AgentIdentity:
-        agent_id = description["agent_id"]
-        owns_loop = description["owns_loop"]
-        actor = description["actor"]
-        if agent_id is not None and not isinstance(agent_id, int):
-            raise TypeError(f"identity description agent_id must be an int or None: {agent_id!r}")
-        if not isinstance(owns_loop, bool):
-            raise TypeError(f"identity description owns_loop must be a bool: {owns_loop!r}")
-        if actor is not None and not isinstance(actor, str):
-            raise TypeError(f"identity description actor must be a str or None: {actor!r}")
-        return cls(agent_id=agent_id, owns_loop=owns_loop, actor=actor)
+class IdentityDescription(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    agent_id: Annotated[int, Field(gt=0)] | None
+    owns_loop: bool
+    actor: str | None
+
+    def identity(self) -> AgentIdentity:
+        return AgentIdentity(agent_id=self.agent_id, owns_loop=self.owns_loop, actor=self.actor)
+
+
+class ContextDescription(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    identity: IdentityDescription
 
 
 def launched_identity(env: Mapping[str, str]) -> AgentIdentity | None:

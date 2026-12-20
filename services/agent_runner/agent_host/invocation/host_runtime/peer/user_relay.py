@@ -13,7 +13,7 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 from base.agents.inbox.host_write import (
     NotCurrentHostError,
 )
-from base.agents.incarnation.host_sdk import RESTART_REQUEST_LIMIT
+from base.agents.incarnation.host_capability_wire import RESTART_REQUEST_LIMIT
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.agent_roster import RosterAgent, read_roster_rows
 from base.api_contracts.live_chat import AgentRosterPage
@@ -741,7 +741,7 @@ def _stale_route(answer: UserReply) -> bool:
 
 
 def _not_home(host_name: str | None) -> JSONAnswer:
-    values = PeerNotHomeReply(host_node=host_name).model_dump(mode="json")
+    values = PeerNotHomeReply.for_host(host_name).model_dump(mode="json")
     return 200, UserReply(status=404, values=values).wire(), _JSON_CONTENT
 
 
@@ -823,7 +823,7 @@ async def configure_user_peers(
     archived = await asyncio.to_thread(
         read_archived_parents, writes.node.host_db, timeout_s=writes.node.timeout_s
     )
-    workers = build_user_workers(config.node, activity, exchange)
+    workers = build_user_workers(config.node, activity, exchange, writes.is_known_host)
     relay = configure_user_relay(
         config,
         writes,

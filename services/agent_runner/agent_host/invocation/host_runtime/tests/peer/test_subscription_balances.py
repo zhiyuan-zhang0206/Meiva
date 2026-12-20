@@ -1,4 +1,5 @@
 import asyncio
+import json
 import stat
 import sys
 import time
@@ -750,22 +751,27 @@ async def test_host_status_peer_routes_validate_requests_replies_and_failures() 
         assert observation.state == "responding"
         assert "x-meiva-peer-host" not in seen_headers[0]
 
-        reply_body[0] = b'{"ok":false}'
-        assert (await peer.observe("air")).state == "unavailable"
+        for bad in (b'{"ok":false}', b"{}"):
+            reply_body[0] = bad
+            assert (await peer.observe("air")).state == "unavailable"
+        for sender in ("mini", "removed"):
+            raw = json.dumps({"sender_host": sender}).encode()
+            assert (await peer.receive(raw))[0] == 403
+            assert (await peer.receive_balances(raw))[0] == 403
 
-        status, body, _ = await peer.receive(b"{}")
+        status, body, _ = await peer.receive(b'{"sender_host":"air"}')
         assert status == 200 and HostStatusAck.model_validate_json(body).ok is True
         status, body, _ = await peer.receive(b"nope")
         assert (status, PeerErrorReply.model_validate_json(body)) == (
             400,
-            PeerErrorReply(error="host status takes no parameters"),
+            PeerErrorReply(error="invalid host status request"),
         )
         status, body, _ = await peer.receive_balances(b"nope")
         assert (status, PeerErrorReply.model_validate_json(body)) == (
             400,
-            PeerErrorReply(error="subscription balances take no parameters"),
+            PeerErrorReply(error="invalid host status request"),
         )
-        status, body, _ = await peer.receive_balances(b"{}")
+        status, body, _ = await peer.receive_balances(b'{"sender_host":"air"}')
         assert (status, PeerErrorReply.model_validate_json(body)) == (
             503,
             PeerErrorReply(error="subscription balances are unavailable"),

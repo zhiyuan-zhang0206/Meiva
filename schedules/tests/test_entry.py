@@ -1,8 +1,7 @@
 # meiva:note
 # The schedule entry against a real git checkout.
 #
-# A fresh entry binds the commit its process loaded; a borrowed entry leaves the runner's SDK
-# context alone.
+# The entry binds the commit its process loaded.
 
 from __future__ import annotations
 

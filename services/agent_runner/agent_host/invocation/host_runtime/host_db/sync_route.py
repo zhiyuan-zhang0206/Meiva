@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Final, Self
 
@@ -28,6 +29,7 @@ class _Wire(BaseModel):
 
 
 class HostSyncRequest(_Wire):
+    sender_host: str
     since_seq: Annotated[int, Field(ge=0)] = 0
     limit: Annotated[int, Field(ge=1, le=MAX_OUTBOX_BATCH_LIMIT)] = DEFAULT_OUTBOX_BATCH_LIMIT
 
@@ -72,7 +74,9 @@ def _read_outbox_page(
         return read_outbox_since(conn, since_seq=since_seq, limit=limit)
 
 
-def host_sync_peer_route(db_path: Path, *, local_host: str, timeout_s: float = 5.0) -> PeerRoute:
+def host_sync_peer_route(
+    db_path: Path, *, local_host: str, is_known_host: Callable[[str], bool], timeout_s: float = 5.0
+) -> PeerRoute:
     async def handler(raw: bytes) -> tuple[int, bytes, str]:
         try:
             request = HostSyncRequest.model_validate_json(raw)
@@ -80,6 +84,14 @@ def host_sync_peer_route(db_path: Path, *, local_host: str, timeout_s: float = 5
             return (
                 400,
                 PeerErrorReply(error="invalid host-sync request").model_dump_json().encode(),
+                _JSON,
+            )
+        if request.sender_host == local_host or not is_known_host(request.sender_host):
+            return (
+                403,
+                PeerErrorReply(error="host-sync sender is not another known host")
+                .model_dump_json()
+                .encode(),
                 _JSON,
             )
         events, head_seq = await asyncio.to_thread(

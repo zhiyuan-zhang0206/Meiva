@@ -42,10 +42,16 @@ type _Answer = tuple[int, bytes, str]
 _JSON = "application/json"
 
 
+class HostStatusRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    sender_host: str
+
+
 class HostStatusAck(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    ok: Literal[True] = True
+    ok: Literal[True]
 
 
 def _error(status: int, message: str) -> _Answer:
@@ -66,13 +72,25 @@ class HostStatusPeer:
             PeerRoute(HOST_BALANCES_PEER_PATH, self.receive_balances, HOST_STATUS_PACKET_LIMIT),
         )
 
+    def _request(self) -> bytes:
+        return HostStatusRequest(sender_host=self.node).model_dump_json().encode()
+
+    def _refusal(self, raw: bytes) -> _Answer | None:
+        try:
+            request = HostStatusRequest.model_validate_json(raw)
+        except ValueError:
+            return _error(400, "invalid host status request")
+        if request.sender_host == self.node or request.sender_host not in self.endpoints:
+            return _error(403, "host status sender is not another known host")
+        return None
+
     async def observe(self, node: str) -> LiveHostPeerObservation:
         state: LiveHostState = "unverified"
         if node in self.endpoints:
             try:
                 async with asyncio.timeout(_QUERY_TIMEOUT_S):
                     raw = await self.exchange.post_peer(
-                        node, HOST_STATUS_PEER_PATH, b"{}", limit=256
+                        node, HOST_STATUS_PEER_PATH, self._request(), limit=256
                     )
                 _ = HostStatusAck.model_validate_json(raw)
                 state = "responding"
@@ -86,7 +104,7 @@ class HostStatusPeer:
         try:
             async with asyncio.timeout(_QUERY_TIMEOUT_S):
                 reply = await self.exchange.post_peer(
-                    node, HOST_BALANCES_PEER_PATH, b"{}", limit=_BALANCES_REPLY_MAX
+                    node, HOST_BALANCES_PEER_PATH, self._request(), limit=_BALANCES_REPLY_MAX
                 )
             result = LiveSubscriptionBalances.model_validate_json(reply)
             if result.unavailable_nodes or any(entry.node != node for entry in result.entries):
@@ -96,13 +114,15 @@ class HostStatusPeer:
             return None
 
     async def receive(self, raw: bytes) -> _Answer:
-        if raw != b"{}":
-            return _error(400, "host status takes no parameters")
-        return 200, HostStatusAck().model_dump_json().encode("utf-8"), _JSON
+        refusal = self._refusal(raw)
+        if refusal is not None:
+            return refusal
+        return 200, HostStatusAck(ok=True).model_dump_json().encode("utf-8"), _JSON
 
     async def receive_balances(self, raw: bytes) -> _Answer:
-        if raw != b"{}":
-            return _error(400, "subscription balances take no parameters")
+        refusal = self._refusal(raw)
+        if refusal is not None:
+            return refusal
         try:
             entries = await asyncio.to_thread(self.local_balances)
         except OSError:

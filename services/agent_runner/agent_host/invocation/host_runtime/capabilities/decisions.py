@@ -5,15 +5,17 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from uuid import UUID
 
-from base.agents.incarnation.host_capability_wire import (
-    CreateSchedule,
-    ScheduleReadFields,
+from base.agents.incarnation.host_capability_wire import CreateSchedule
+from base.api_contracts.schedule_capability import (
+    CapabilityScheduleRow,
+    Schedule,
+    ScheduleTriggerKind,
 )
-from base.api_contracts.schedule_capability import ScheduleTriggerKind
 
 
 # meiva:note
@@ -62,21 +64,25 @@ def schedule_target(spec: ScheduleSpec, creator: UUID | None) -> int | str:
     return str(creator)
 
 
-# meiva:note
-# A stored schedule row in the shape `meiva.schedules.Schedule` validates: the creator is the
-# owner, the target keeps its number. The host's own keys stay so a caller can still see them;
-# the delivery receipt of a `run_now` is not part of the row.
-def sdk_schedule_row(row: Mapping[str, object]) -> ScheduleReadFields:
-    fields: ScheduleReadFields = {}
-    for key, value in row.items():
-        if key == "delivery":
-            continue
-        if not (value is None or isinstance(value, (bool, int, str))):
-            raise TypeError(f"schedule field {key!r} is not a scalar")
-        fields[key] = value
-    creator = fields.get("creator_alias")
-    # domain-owner-ok: key mirrors the public meiva.schedules.Schedule field.
-    fields["owner_agent_id"] = creator
-    fields["created_by_agent_id"] = creator
-    fields["target_agent_id"] = fields.get("target_alias")
-    return fields
+def sdk_schedule_row(row: Mapping[str, object]) -> Schedule:
+    """Project a host capability row into the SDK's typed schedule."""
+    host = CapabilityScheduleRow.model_validate(row)
+    fields = host.model_dump(
+        exclude={
+            "creator_alias",
+            "creator_agent_uuid",
+            "target_alias",
+            "target_agent_uuid",
+            "source",
+            "read_only",
+        },
+    )
+    return Schedule.model_validate_json(
+        json.dumps(
+            {
+                **fields,
+                "created_by_agent_id": host.creator_alias,
+                "target_agent_id": host.target_alias,
+            }
+        )
+    )

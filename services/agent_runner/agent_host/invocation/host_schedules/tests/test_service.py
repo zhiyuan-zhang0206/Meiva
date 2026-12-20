@@ -27,6 +27,7 @@ from base.host.net.peer_exchange import PeerErrorReply
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.host_schedules.contracts import (
     HostScheduleEntry,
+    HostSchedulePeerEnvelope,
     HostSchedulePeerRequest,
     HostSchedulesSnapshot,
     HostScheduleTarget,
@@ -241,6 +242,19 @@ def _peer_request(
     return HostSchedulePeerRequest.model_validate({"action": action, "target": target, **fields})
 
 
+def _peer_payload(
+    action: str, *, sender_host: str = "air", host: str = "mini", schedule_id: int = 1
+) -> bytes:
+    request = _peer_request(action, host=host, schedule_id=schedule_id)
+    return (
+        HostSchedulePeerEnvelope.model_validate(
+            {**request.model_dump(), "sender_host": sender_host},
+        )
+        .model_dump_json()
+        .encode()
+    )
+
+
 def _schedule_exchange(
     handler: Callable[[httpx.Request], httpx.Response],
 ) -> AgentMessagePeerExchange:
@@ -275,9 +289,9 @@ async def test_peer_route_rejects_malformed_and_oversized_requests(
         assert PeerErrorReply.model_validate_json(body).error == (
             "invalid host schedule peer request"
         )
-        status, body, _ = await peer.receive(
-            _peer_request("get", host="air").model_dump_json().encode()
-        )
+        for sender in ("mini", "removed"):
+            assert (await peer.receive(_peer_payload("get", sender_host=sender)))[0] == 403
+        status, body, _ = await peer.receive(_peer_payload("get", host="air"))
         assert status == 400
         assert PeerErrorReply.model_validate_json(body).error == (
             "schedule request targets another host"
@@ -293,23 +307,21 @@ async def test_peer_route_returns_owner_replies_for_every_action(
     peer = service.with_peer(exchange, frozenset({"mini", "air"})).peer
     assert peer is not None
     try:
-        status, body, _ = await peer.receive(_peer_request("list").model_dump_json().encode())
+        status, body, _ = await peer.receive(_peer_payload("list"))
         assert status == 200 and HostSchedulesSnapshot.model_validate_json(body).schedules
-        status, body, _ = await peer.receive(_peer_request("get").model_dump_json().encode())
+        status, body, _ = await peer.receive(_peer_payload("get"))
         assert status == 200 and HostScheduleEntry.model_validate_json(body).id == 1
-        status, body, _ = await peer.receive(_peer_request("runs").model_dump_json().encode())
+        status, body, _ = await peer.receive(_peer_payload("runs"))
         assert status == 200
         assert TypeAdapter(tuple[ScheduleRunView, ...]).validate_json(body) == ()
-        status, body, _ = await peer.receive(_peer_request("logs").model_dump_json().encode())
+        status, body, _ = await peer.receive(_peer_payload("logs"))
         assert status == 200 and ScheduleLogsView.model_validate_json(body).source == "none"
-        status, body, _ = await peer.receive(
-            _peer_request("get", schedule_id=999).model_dump_json().encode()
-        )
+        status, body, _ = await peer.receive(_peer_payload("get", schedule_id=999))
         assert (status, PeerErrorReply.model_validate_json(body).error) == (
             404,
             "Unknown schedule_id: 999",
         )
-        status, body, _ = await peer.receive(_peer_request("delete").model_dump_json().encode())
+        status, body, _ = await peer.receive(_peer_payload("delete"))
         assert status == 200 and ScheduleDeleteReply.model_validate_json(body).status == "deleted"
     finally:
         await exchange.client.aclose()
@@ -323,11 +335,11 @@ async def test_peer_route_maps_local_engine_failures(
 ) -> None:
     exchange = _schedule_exchange(lambda _request: httpx.Response(500))
     broken = replace(service, engine=_FailingEngine(error)).with_peer(  # type: ignore[arg-type]
-        exchange, frozenset({"mini"})
+        exchange, frozenset({"air"})
     )
     assert broken.peer is not None
     try:
-        status, body, _ = await broken.peer.receive(_peer_request("get").model_dump_json().encode())
+        status, body, _ = await broken.peer.receive(_peer_payload("get"))
         assert status == expected
         assert PeerErrorReply.model_validate_json(body).error
     finally:

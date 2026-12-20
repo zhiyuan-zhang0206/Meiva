@@ -12,7 +12,7 @@ import httpx
 
 from base.api_contracts.self_capability import ClientInboxMessage
 
-from .mcp_client import McpStreamableClient
+from .mcp_client import McpRpcError, McpStreamableClient
 
 _PAGE_SIZE = 50
 
@@ -54,8 +54,9 @@ class AttachedSender:
         after = 0
         while True:
             page = await self.mcp.get_inbox(after_id=after, limit=_PAGE_SIZE)
-            for raw in page:
-                item = ClientInboxMessage.model_validate(raw)
+            for item in page:
+                if not isinstance(item, ClientInboxMessage):
+                    raise McpRpcError("Expected a paired client inbox row")
                 if item.id <= after:
                     raise ValueError("Client inbox page is out of order")
                 await self._submit(item)

@@ -66,6 +66,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     ensure_host_db,
     host_db_connection,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.peer.host_deliver import (
+    HostDeliverReply,
+)
 from services.agent_runner.agent_host.invocation.host_schedules import (
     HostScheduleEngine,
     ScriptLaunch,
@@ -376,7 +379,7 @@ class RecordedDelivery:
 @dataclass
 class RecordedHostDeliver:
     calls: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
-    inbox_id: int | None = 77
+    inbox_id: int = 77
 
     async def __call__(
         self,
@@ -389,7 +392,7 @@ class RecordedHostDeliver:
         kind: str = "chat",
         payload_json: str | None = None,
         delivery: InboxDelivery | None = None,
-    ) -> dict[str, object]:
+    ) -> HostDeliverReply:
         self.calls.append(
             {
                 "target_node": target_node,
@@ -402,10 +405,7 @@ class RecordedHostDeliver:
                 "delivery": delivery,
             }
         )
-        result: dict[str, object] = {"delivered": True, "host": target_node}
-        if self.inbox_id is not None:
-            result["inbox_id"] = self.inbox_id
-        return result
+        return HostDeliverReply(delivered=True, host=target_node, inbox_id=self.inbox_id)
 
 
 def _default_uuid() -> UUID:

@@ -546,10 +546,11 @@ def default_http_post(
         response = httpx.post(url, json=dict(body), headers=headers, timeout=timeout_s)
     except httpx.HTTPError as exc:
         raise ConnectionError(str(exc)) from exc
-    if response.status_code != 200:
+    try:
+        parsed = object_of(json.loads, response.content)
+    except ValueError:
         return response.status_code, {}
-    parsed = object_of(json.loads, response.text or "{}")
-    return 200, parsed if is_object_dict(parsed) else {}
+    return response.status_code, parsed if is_object_dict(parsed) else {}
 
 
 def _configured_document(config_path: Path) -> dict[str, object] | None:

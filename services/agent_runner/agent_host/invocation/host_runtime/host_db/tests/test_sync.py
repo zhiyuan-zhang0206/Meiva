@@ -276,13 +276,24 @@ def test_post_peer_bytes_carries_only_the_cluster_bearer_token() -> None:
 
 async def test_host_sync_route_validates_requests_and_replies(tmp_path: Path) -> None:
     db = ensure_host_db(tmp_path / "state")
-    route = host_sync_peer_route(db, local_host="host-a")
-    assert HostSyncRequest().model_dump() == {"since_seq": 0, "limit": 200}
+    route = host_sync_peer_route(db, local_host="host-a", is_known_host={"host-b"}.__contains__)
+    assert HostSyncRequest(sender_host="host-b").model_dump() == {
+        "sender_host": "host-b",
+        "since_seq": 0,
+        "limit": 200,
+    }
     for bad in (b"", b"[]", b'{"since_seq": -1}', b'{"limit": 0}', b'{"extra": 1}'):
         status, body, content_type = await route.handler(bad)
         assert (status, content_type) == (400, "application/json")
         assert b"invalid host-sync request" in body
-    status, body, content_type = await route.handler(b'{"since_seq": 0, "limit": 1}')
+    for sender in ("host-a", "removed"):
+        denied, _, _ = await route.handler(
+            HostSyncRequest(sender_host=sender).model_dump_json().encode()
+        )
+        assert denied == 403
+    status, body, content_type = await route.handler(
+        HostSyncRequest(sender_host="host-b", limit=1).model_dump_json().encode()
+    )
     assert (status, content_type) == (200, "application/json")
     reply = HostSyncReply.model_validate_json(body)
     assert (reply.host, reply.events, reply.head_seq) == ("host-a", (), 0)
@@ -291,8 +302,8 @@ async def test_host_sync_route_validates_requests_and_replies(tmp_path: Path) ->
 async def test_two_host_partition_and_reconnect_convergence(tmp_path: Path) -> None:
     db_a = ensure_host_db(tmp_path / "host_a" / "state")
     db_b = ensure_host_db(tmp_path / "host_b" / "state")
-    route_a = host_sync_peer_route(db_a, local_host="host-a")
-    route_b = host_sync_peer_route(db_b, local_host="host-b")
+    route_a = host_sync_peer_route(db_a, local_host="host-a", is_known_host={"host-b"}.__contains__)
+    route_b = host_sync_peer_route(db_b, local_host="host-b", is_known_host={"host-a"}.__contains__)
 
     partitioned = True
     sample_token = "-".join(("shared", "cluster", "sample"))

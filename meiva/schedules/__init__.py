@@ -5,10 +5,8 @@ from __future__ import annotations
 import builtins
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
-
 from base.agents.incarnation.host_capability_wire import CreateSchedule
-from base.api_contracts.schedule_capability import ScheduleOperation, ScheduleTriggerKind
+from base.api_contracts.schedule_capability import Schedule, ScheduleOperation, ScheduleTriggerKind
 from meiva.sdk_surface import attachment_transport
 
 __all_for_meiva__ = [
@@ -25,33 +23,6 @@ __all_for_meiva__ = [
 ]
 
 _SDK = "meiva.schedules"
-
-
-class Schedule(BaseModel):
-    """The durable trigger, placement, lifecycle state, and payload of one schedule."""
-
-    model_config = ConfigDict(frozen=True)
-
-    id: int
-    name: str
-    description: str | None
-    message: str | None = None
-    enabled: bool
-    status: str
-    last_error: str | None
-    created_at: datetime
-    updated_at: datetime
-    machine: str
-    owner_agent_id: int | None
-    created_by_agent_id: int | None = None
-    target_agent_id: int | None = None
-    trigger_kind: ScheduleTriggerKind
-    run_at: datetime | None
-    cron_expr: str | None
-    interval_seconds: int | None
-    timezone: str
-    timeout_seconds: int
-    next_launch_at: datetime | None
 
 
 def _create(
@@ -82,7 +53,7 @@ def _create(
         enabled=enabled,
     )
     host = attachment_transport.require_node_host_client(_SDK)
-    return Schedule.model_validate(host.create_schedule(request))
+    return host.create_schedule(request)
 
 
 def at(
@@ -186,18 +157,18 @@ def every(
 def list() -> builtins.list[Schedule]:
     """List all schedules, including completed, cancelled, and disabled rows."""
     host = attachment_transport.require_node_host_client(_SDK)
-    return [Schedule.model_validate(row) for row in host.read_schedules()]
+    return builtins.list(host.read_schedules())
 
 
 def get(schedule_id: int) -> Schedule:
     """Get one schedule by id."""
     host = attachment_transport.require_node_host_client(_SDK)
-    return Schedule.model_validate(host.read_schedule(schedule_id))
+    return host.read_schedule(schedule_id)
 
 
 def _action(schedule_id: int, operation: ScheduleOperation) -> Schedule:
     host = attachment_transport.require_node_host_client(_SDK)
-    return Schedule.model_validate(host.manage_schedule(schedule_id, operation))
+    return host.manage_schedule(schedule_id, operation)
 
 
 def cancel(schedule_id: int) -> Schedule:

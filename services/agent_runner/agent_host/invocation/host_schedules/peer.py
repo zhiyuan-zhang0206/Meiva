@@ -13,6 +13,7 @@ from services.agent_runner.agent_host.invocation.agent_message_http import Agent
 from .contracts import (
     HOST_SCHEDULES_PEER_PATH,
     JSON_MEDIA,
+    HostSchedulePeerEnvelope,
     HostSchedulePeerRequest,
     HostSchedulesSnapshot,
     RouteAnswer,
@@ -40,7 +41,11 @@ class HostSchedulesPeer:
     async def list_schedules(self, node: str) -> HostSchedulesSnapshot | None:
         if node not in self.endpoints:
             return None
-        payload = HostSchedulePeerRequest(action="list").model_dump_json().encode()
+        payload = (
+            HostSchedulePeerEnvelope(action="list", sender_host=self.node)
+            .model_dump_json()
+            .encode()
+        )
         try:
             async with asyncio.timeout(PEER_QUERY_TIMEOUT_S):
                 raw = await self.exchange.post_peer(
@@ -60,7 +65,17 @@ class HostSchedulesPeer:
     async def forward(self, node: str, request: HostSchedulePeerRequest) -> RouteAnswer:
         if node not in self.endpoints:
             return error_reply(503, f"host {node!r} is unreachable")
-        payload = request.model_dump_json().encode()
+        payload = (
+            HostSchedulePeerEnvelope(
+                action=request.action,
+                target=request.target,
+                limit=request.limit,
+                lines=request.lines,
+                sender_host=self.node,
+            )
+            .model_dump_json()
+            .encode()
+        )
         try:
             async with asyncio.timeout(PEER_QUERY_TIMEOUT_S):
                 raw = await self.exchange.post_peer(
@@ -75,7 +90,7 @@ class HostSchedulesPeer:
         except (OSError, ValueError, TimeoutError):
             return error_reply(503, f"host {node!r} is unreachable")
         try:
-            body = validate_peer_reply(request.action, raw)
+            body = validate_peer_reply(request.action, raw, node=node)
         except ValueError:
             return error_reply(503, f"host {node!r} returned an invalid schedule reply")
         return 200, body, JSON_MEDIA
@@ -84,9 +99,11 @@ class HostSchedulesPeer:
         if len(raw) > _PEER_REQUEST_LIMIT:
             return error_reply(413, "schedule request exceeds its limit")
         try:
-            request = HostSchedulePeerRequest.model_validate_json(raw)
+            request = HostSchedulePeerEnvelope.model_validate_json(raw)
         except ValidationError:
             return error_reply(400, "invalid host schedule peer request")
+        if request.sender_host == self.node or request.sender_host not in self.endpoints:
+            return error_reply(403, "schedule sender is not another known host")
         if request.target is not None and request.target.host != self.node:
             return error_reply(400, "schedule request targets another host")
         return await self.handle_local(request)

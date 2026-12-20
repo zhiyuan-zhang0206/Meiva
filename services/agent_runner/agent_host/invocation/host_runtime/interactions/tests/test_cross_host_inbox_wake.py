@@ -104,6 +104,7 @@ def make_bridge(
     attached: bool = False,
     record_path: Path | None = None,
     record_free: bool = False,
+    bearer_token: str = _TOKEN,
 ) -> tuple[HostExternalMcpBridge, FastAPI]:
     agents_dir = root / "agents"
     (agents_dir / str(AGENT)).mkdir(parents=True, exist_ok=True)
@@ -180,7 +181,9 @@ def make_bridge(
         bridge.writes = replace(writes, notify_delivery=bridge.inbox_committed)
     hub.on_gone = bridge.delete_subscription
     auth = McpAuthService(
-        AuthConfig(_TOKEN_DIGEST, lambda: now, lambda: next(secrets)),
+        AuthConfig(
+            hashlib.sha256(bearer_token.encode()).hexdigest(), lambda: now, lambda: next(secrets)
+        ),
         bridge,
     )
     app = FastAPI()

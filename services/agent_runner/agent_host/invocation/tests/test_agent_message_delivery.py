@@ -32,7 +32,7 @@ from base.cluster.authority.tests.hosting_fixture import record_host, record_loc
 from base.daemon.http_transport import start_daemon_http
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_of
-from base.host.net.peer_exchange import PeerHTTPStatusError
+from base.host.net.peer_exchange import NOT_HOME_STATUS, PeerHTTPStatusError, PeerNotHomeReply
 from services.agent_runner.agent_host.invocation.agent_message_delivery import (
     AgentHome,
     AgentMessageDelivery,
@@ -45,6 +45,7 @@ from services.agent_runner.agent_host.invocation.agent_message_http import (
 )
 from services.agent_runner.agent_host.invocation.agent_message_wire import (
     INBOX_ACCEPT,
+    INBOX_ACCEPT_NODE,
     INBOX_ACK,
     AckBody,
     AgentMessagePacket,
@@ -367,6 +368,21 @@ async def test_route_refuses_a_non_member_sender_and_a_packet_for_another_node(
         assert len(_facts(target)) == 1
 
 
+@pytest.mark.parametrize("action", [INBOX_ACCEPT, INBOX_ACCEPT_NODE])
+async def test_moved_agent_accept_returns_not_home(tmp_path: Path, action: str) -> None:
+    target = _delivery(tmp_path / "air", "air")
+    record_host(target.writes.node.host_db, AGENT, "laptop-air", local_node="air")
+    origin = OTHER_AGENT if action == INBOX_ACCEPT else AGENT
+    packet = AgentMessagePacket("mini", "air", origin, action, _inbound("moved"))
+    async with _serve(target) as listener, httpx.AsyncClient(timeout=2, trust_env=False) as client:
+        url = httpx.URL(f"http://127.0.0.1:{_port(listener)}")
+        exchange = AgentMessagePeerExchange(client, lambda _node: url)
+        with pytest.raises(PeerHTTPStatusError) as refused:
+            _ = await exchange(packet)
+        assert refused.value.status == NOT_HOME_STATUS
+        assert PeerNotHomeReply.model_validate_json(refused.value.body).host == "laptop-air"
+
+
 async def test_failed_recipient_transaction_keeps_outbox_pending(tmp_path: Path) -> None:
     source, target, _ = _pair(tmp_path)
     assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "rollback").receipt is None
@@ -530,7 +546,7 @@ def test_an_agent_without_authority_tables_is_hosted_by_its_registry_row(
         target.writes.local_turn_transaction(AGENT, write=False),
     ):
         pass
-    assert refused.value.host_node == "mini"
+    assert refused.value.host == "mini"
 
     record_local(target.writes.node.host_db, "air", AGENT)
     assert target.local_home(AGENT) == AgentHome("air")

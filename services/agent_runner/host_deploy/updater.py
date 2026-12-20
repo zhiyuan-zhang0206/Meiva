@@ -20,6 +20,7 @@ from base.host.credentials import NO_CREDENTIALS, read_credentials_file
 from base.host.net.peer_exchange import (
     HostQuiesceReply,
     HostQuiesceRequest,
+    PeerErrorReply,
 )
 from base.host.system.process_supervisor import ProcessSupervisor, ServiceRef, UnitSpec
 from base.host.system.systemd_supervisor import SystemdSupervisor
@@ -65,7 +66,6 @@ from .launchd import (
 from .meiva_entry import point_path_entry
 from .node_deploy import (
     HttpPost,
-    count_running_turns,
     default_http_post,
     read_local_token,
 )
@@ -269,40 +269,32 @@ class _Activation:
         for unit in units:
             self.supervisor.install(unit)
 
-    def _wait_for_drain(self) -> None:
-        deadline = self.monotonic() + max(0.0, self.spec.drain_timeout_s)
-        while (running := count_running_turns(self.layout.host_home)) > 0:
-            if self.monotonic() >= deadline:
-                raise TimeoutError(f"Drain timeout exceeded with {running} active turn(s) running")
-            self.sleep(0.5)
-
     def quiesce(self) -> None:
-        """Ask the host to stop admitting turns; pre-quiesce daemons fall back to polling."""
+        """Ask the local host to stop admitting turns before activation."""
         spec = self.spec
         token = read_local_token(Path(spec.config_path), spec.local_token_file)
         url = f"http://127.0.0.1:{spec.port}/host-local/quiesce"
         started = self.clock().timestamp()
         request = HostQuiesceRequest(timeout_s=spec.drain_timeout_s)
-        body: dict[str, object] = {}
-        try:
-            status, body = self.http_post(
-                url,
-                request.model_dump(mode="json", exclude_defaults=True),
-                token,
-                spec.drain_timeout_s + 5.0,
-            )
-        except OSError:
-            status = 0
-        if status == 200:
+        status, body = self.http_post(
+            url,
+            request.model_dump(mode="json", exclude_defaults=True),
+            token,
+            spec.drain_timeout_s + 5.0,
+        )
+        if status != 200:
             try:
-                reply = HostQuiesceReply.model_validate(body)
+                error = PeerErrorReply.model_validate(body)
             except ValidationError as exc:
-                raise RuntimeError("host quiesce reply does not match its contract") from exc
-            self.quiesce_started_at = _parse_ts(reply.quiesce_started_at) or started
-        elif status in (0, 404):
-            self._wait_for_drain()
-        else:
-            raise RuntimeError(f"host quiesce rejected (http {status})")
+                raise RuntimeError(f"host quiesce rejected (HTTP {status})") from exc
+            raise RuntimeError(f"host quiesce rejected (HTTP {status}): {error.error}")
+        try:
+            reply = HostQuiesceReply.model_validate(body)
+        except ValidationError as exc:
+            raise RuntimeError("host quiesce reply does not match its contract") from exc
+        if not reply.ok or not reply.quiescing:
+            raise RuntimeError("host did not enter quiesce")
+        self.quiesce_started_at = _parse_ts(reply.quiesce_started_at) or started
 
     def _ready_at(self) -> float | None:
         spec = self.spec

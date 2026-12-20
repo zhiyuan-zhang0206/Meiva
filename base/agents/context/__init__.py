@@ -47,7 +47,7 @@ from typing import TYPE_CHECKING, Self
 from uuid import UUID
 
 from base.agents.context.clients import ClientSet
-from base.agents.context.identity import AgentIdentity
+from base.agents.context.identity import AgentIdentity, ContextDescription, IdentityDescription
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.observation.turn_progress import TurnProgress
@@ -57,7 +57,6 @@ from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
 from base.clock.ids import new_uuid
 from base.cluster.machine import MachineIdentityReader
-from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
@@ -356,25 +355,25 @@ class MeivaContext:
 
     def describe(self) -> dict[str, object]:
         """The serializable, non-secret description an exec request envelope carries."""
-        return {
-            "identity": self.require_identity().describe(),
-        }
+        identity = self.require_identity()
+        return ContextDescription(
+            identity=IdentityDescription(
+                agent_id=identity.agent_id, owns_loop=identity.owns_loop, actor=identity.actor
+            )
+        ).model_dump(mode="json")
 
     @classmethod
     def from_description(
         cls,
-        description: Mapping[str, object],
+        description: ContextDescription,
         *,
         clients: ClientSet,
         machine: MachineIdentityReader,
         environ: Mapping[str, str],
     ) -> Self:
         """Rebuild identity with clients and machine supplied by the child's root."""
-        identity = description["identity"]
-        if not is_object_dict(identity):
-            raise TypeError(f"context description identity must be an object: {identity!r}")
         return cls(
-            identity=AgentIdentity.from_description(identity),
+            identity=description.identity.identity(),
             clients=clients,
             machine=machine,
             environ=environ,

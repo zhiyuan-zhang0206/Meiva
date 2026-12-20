@@ -290,7 +290,8 @@ async def manage_schedule_sdk(
         )
     except ScheduleNotFoundError:
         return HostSDKRefusal(reason="schedule_not_found")
-    return ScheduleWritten(row=sdk_schedule_row(row))
+    managed = CapabilityScheduleActionRow.model_validate(row)
+    return ScheduleWritten(row=sdk_schedule_row(managed.model_dump(exclude={"action"})))
 
 
 async def manage_schedule_mcp(

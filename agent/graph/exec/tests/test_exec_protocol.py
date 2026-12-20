@@ -520,6 +520,38 @@ def test_envelope_write_commits_the_full_bytes_and_a_second_write_replaces_them(
     assert list(path.parent.glob(".*.tmp")) == []
 
 
+@pytest.mark.parametrize(
+    "context",
+    [
+        {"identity": {"agent_id": True, "owns_loop": True, "actor": None}},
+        {"identity": {"agent_id": 7, "owns_loop": True, "actor": None, "extra": 1}},
+        {"identity": {"agent_id": 7, "owns_loop": True}},
+        {"identity": {"agent_id": 7, "owns_loop": True, "actor": None}, "extra": 1},
+    ],
+)
+def test_exec_rejects_invalid_context_on_write_and_read(
+    tmp_path: Path, context: dict[str, object]
+) -> None:
+    path = make_request_path(tmp_path, agent_id=7, request_id=UUID(int=1))
+    with pytest.raises(ValueError, match="validation error"):
+        write_request(
+            path, code="pass", context=context, timeout_s=1, state=None, launch=exec_launch()
+        )
+    write_request(
+        path,
+        code="pass",
+        context=_context_description(7),
+        timeout_s=1,
+        state=None,
+        launch=exec_launch(),
+    )
+    envelope = _load_json(path.read_text(encoding="utf-8"))
+    envelope["context"] = context
+    _ = path.write_text(json.dumps(envelope), encoding="utf-8")
+    with pytest.raises(ValueError, match="validation error"):
+        _ = read_request_deferring_report(path)
+
+
 def test_orphaned_write_temp_files_are_swept(tmp_path: Path) -> None:
     """A crashed writer's scratch file is swept by a later allocation."""
 

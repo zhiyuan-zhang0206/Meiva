@@ -45,6 +45,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.serve.delivery imp
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnFailure,
     HostTurnInput,
+    HostTurnRecord,
     HostTurnResult,
     HostTurnStatus,
     ProjectedTurn,
@@ -84,6 +85,20 @@ def _id_column(rows: Sequence[object]) -> frozenset[int]:
             case _:
                 raise ValueError("Malformed inbox id row")
     return frozenset(ids)
+
+
+class InertUserDelivery:
+    """Serve route-only fixtures without an executing turn."""
+
+    def request_cancel(
+        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
+    ) -> HostTurnRecord:
+        raise AssertionError("This route fixture does not run turns")
+
+    async def read_reply(
+        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
+    ) -> str | None:
+        raise AssertionError("This route fixture does not project turns")
 
 
 @dataclass(frozen=True, slots=True)

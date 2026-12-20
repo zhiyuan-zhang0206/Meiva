@@ -35,14 +35,10 @@ from base.agents.incarnation.host_capability_wire import (
     ReservedScheduleCall,
     ReserveScheduleCall,
     ScheduleCallOrdinal,
-    ScheduleReadFields,
     ScheduleWritten,
     SdkWire,
     SearchMemory,
     SendFromSchedule,
-)
-from base.agents.incarnation.host_capability_wire import (
-    RESTART_REQUEST_LIMIT as RESTART_REQUEST_LIMIT,
 )
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import (
@@ -63,7 +59,7 @@ from base.api_contracts.peer_capability import (
     SpawnPrompt,
 )
 from base.api_contracts.runtime_event import LegacyAgentAlias
-from base.api_contracts.schedule_capability import ScheduleOperation
+from base.api_contracts.schedule_capability import Schedule, ScheduleOperation
 from base.api_contracts.user_delivery import (
     MAX_AGENT_STEPS,
     AgentStepsSnapshot,
@@ -358,7 +354,7 @@ class AgentDirectoryRead(AgentDirectoryPage[int | None]):
 
 class ScheduleDirectoryRead(_Wire):
     result: Literal["schedule_directory"] = "schedule_directory"
-    rows: tuple[ScheduleReadFields, ...]
+    rows: tuple[Schedule, ...]
 
 
 class CallerIdentity(_Wire):
@@ -562,25 +558,25 @@ class HostSDKClient:
             raise HostSDKError("Node host SDK returned another response")
         return response.interrupted
 
-    def read_schedules(self) -> tuple[ScheduleReadFields, ...]:
+    def read_schedules(self) -> tuple[Schedule, ...]:
         response = self._request(ReadScheduleDirectory())
         if not isinstance(response, ScheduleDirectoryRead):
             raise HostSDKError("Node host SDK returned another response")
         return response.rows
 
-    def read_schedule(self, schedule_id: int) -> ScheduleReadFields:
+    def read_schedule(self, schedule_id: int) -> Schedule:
         response = self._request(ReadScheduleDetails(schedule_id=schedule_id))
         if not isinstance(response, ScheduleDirectoryRead) or len(response.rows) != 1:
             raise HostSDKError("Node host SDK returned another response")
         return response.rows[0]
 
-    def create_schedule(self, request: CreateSchedule) -> ScheduleReadFields:
+    def create_schedule(self, request: CreateSchedule) -> Schedule:
         response = self._request(request)
         if not isinstance(response, ScheduleWritten):
             raise HostSDKError("Node host SDK returned another response")
         return response.row
 
-    def manage_schedule(self, schedule_id: int, operation: ScheduleOperation) -> ScheduleReadFields:
+    def manage_schedule(self, schedule_id: int, operation: ScheduleOperation) -> Schedule:
         response = self._request(ManageSchedule(schedule_id=schedule_id, operation=operation))
         if not isinstance(response, ScheduleWritten):
             raise HostSDKError("Node host SDK returned another response")

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
+
+from base.host.net.peer_exchange import PeerHTTPStatusError
 
 DEPLOY_BUNDLE_PATH = "/host-local/deploy-bundle"
 DEPLOY_PREPARE_PATH = "/host-local/deploy-prepare"
@@ -52,6 +54,17 @@ class DeployPruneRecord(_ReplyWire):
 class DeployErrorReply(_ReplyWire):
     error: str
     release_id: ReleaseIdStr | None = None
+
+
+def deploy_status_error(status: int, body: bytes) -> PeerHTTPStatusError:
+    # The deploy envelope also accepts the listener's error-only response.
+    try:
+        reply = DeployErrorReply.model_validate_json(body)
+    except ValidationError:
+        detail = body.decode("utf-8", errors="replace").strip()
+    else:
+        detail = reply.error
+    return PeerHTTPStatusError(status, body, detail=detail or None)
 
 
 class ReleaseAnnouncement(_StrictWire):
