@@ -122,10 +122,10 @@ def _suite_arguments(
     assert list(argv[-3:-1]) == ["--store-durations", "--clean-durations"]
     assert argv[-1].startswith("--durations-path=")
     args = list(argv[3:-3])
-    coverage = any(arg.startswith("--cov=") for arg in args)
+    coverage = "--cov" in args
     if coverage:
-        assert args[-len(refresh.BACKEND_COVERAGE_ARGS) :] == refresh.BACKEND_COVERAGE_ARGS
-        args = args[: -len(refresh.BACKEND_COVERAGE_ARGS)]
+        assert args[-1] == "--cov"
+        args = args[:-1]
     return args, Path(argv[-1].removeprefix("--durations-path=")), coverage
 
 

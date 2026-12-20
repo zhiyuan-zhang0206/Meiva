@@ -11,7 +11,8 @@ import pytest
 from base.paths.host_home import host_home
 
 _CASES = (
-    Path(__file__).resolve().parents[2] / "host" / "tests" / "fixtures" / "host_home_cases.json"
+    Path(__file__).resolve().parents[3]
+    / "meiva_meta_harness/host/tests/fixtures/host_home_cases.json"
 )
 
 

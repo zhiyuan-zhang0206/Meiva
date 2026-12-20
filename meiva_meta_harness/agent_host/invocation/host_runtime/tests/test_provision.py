@@ -66,6 +66,7 @@ def test_meiva_harness_original_identity_requires_its_alias(tmp_path: Path, stat
     config = HostConfig(
         node="mini",
         cluster=CLUSTER,
+        meiva_harness_executable=home / "bin" / "meiva-agent-runtime",
         agents=[
             AgentConfig(
                 agent=agent,

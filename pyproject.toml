@@ -332,7 +332,7 @@ filterwarnings = [
 
 [tool.coverage.run]
 relative_files = true
-# Must match the CI shards' --cov= flags (ci.yml backend-shard / backend-serial).
+# CI enables coverage with --cov and reads the source packages from here.
 
 
 

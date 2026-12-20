@@ -13,7 +13,6 @@ from scripts.agent_surface import discover_agent_surface_modules
 from scripts.lint.agent_docstrings import (
     is_agent_visible,
     is_in_scope,
-    plugin_wrap_targets,
     static_agent_visible_names,
 )
 
@@ -30,21 +29,17 @@ def file_findings(path: Path) -> list[str]:
     """The findings of one in-scope file."""
     tree = ast.parse(path.read_text())
     rel = str(path)
-    is_surface = rel.endswith("/surface.py")
     all_names = static_agent_visible_names(tree)
-    wraps: set[str] = plugin_wrap_targets(tree) if is_surface else set()
     found: list[str] = []
-    if not is_surface:
-        doc, line = doc_of(tree)
-        if doc and len(doc.splitlines()) > 2:
-            found.append(
-                f"{rel}:{line}: module docstring {len(doc.splitlines())} lines (soft cap 2)"
-            )
+    doc, line = doc_of(tree)
+    if doc and len(doc.splitlines()) > 2:
+        found.append(f"{rel}:{line}: module docstring {len(doc.splitlines())} lines (soft cap 2)")
     for node in tree.body:
         if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
             continue
-        visible = (node.name in wraps) if is_surface else is_agent_visible(node.name, all_names)
-        doc, line = doc_of(node) if visible else (None, None)
+        if not is_agent_visible(node.name, all_names):
+            continue
+        doc, line = doc_of(node)
         if not doc:
             continue
         if "Raises:" in doc:

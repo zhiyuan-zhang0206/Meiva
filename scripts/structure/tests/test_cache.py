@@ -10,7 +10,7 @@ def test_an_unchanged_file_is_not_read_again_and_a_changed_one_is(tmp_path: Path
     root = make_repo(
         tmp_path, {"meiva_meta_harness/cli/commands/run.py": "from base.net import retry\n"}
     )
-    tops = ("base", "meiva", "cli")
+    tops = ("base", "meiva", "meiva_meta_harness")
     reads: list[str] = []
 
     def counting(path: Path) -> str:

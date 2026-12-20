@@ -229,7 +229,7 @@ async def test_user_binding_admits_only_an_user_principal() -> None:
         None,
     )
     assert status == 200
-    assert json.loads(body) == {"agents": []}
+    assert json.loads(body) == {"agents": [], "unavailable_hosts": []}
     assert called == [b"roster"]
     del operation, operation_row
 

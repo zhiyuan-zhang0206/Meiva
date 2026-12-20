@@ -39,7 +39,7 @@ _Scratch = tuple[Path, Callable[[list[Path]], list[str]]]
 @pytest.fixture()
 def scratch(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> _Scratch:
     """Run the public lint against a synthetic repo and collect its diagnostics."""
-    for directory in (*_FRAMEWORK_DIRS, "scripts", "tests"):
+    for directory in (*_FRAMEWORK_DIRS, "packaging", "scripts", "tests"):
         (tmp_path / directory).mkdir()
 
     def scan(paths: list[Path]) -> list[str]:
@@ -85,7 +85,7 @@ def test_unthreaded_split_inside_clocked_function_is_rejected(scratch: _Scratch)
     _write(root, "base/lint_fixture/fixed_window.py", FIXED_FAMILY)
     _write(
         root,
-        "services/events_maintenance.py",
+        "meiva_meta_harness/events_maintenance.py",
         """
         from base.lint_fixture.fixed_window import split_index_label_window
 
@@ -99,7 +99,7 @@ def test_unthreaded_split_inside_clocked_function_is_rejected(scratch: _Scratch)
             return split_index_label_window(day, day)
         """,
     )
-    errors = scan([root / "services"])
+    errors = scan([root / "meiva_meta_harness"])
     assert len(errors) == 1
     assert "compute_rollup" in errors[0]
     assert "now_utc" in errors[0]
@@ -111,7 +111,7 @@ def test_threaded_split_is_allowed(scratch: _Scratch) -> None:
     _write(root, "base/lint_fixture/fixed_window.py", FIXED_FAMILY)
     _write(
         root,
-        "services/events_maintenance.py",
+        "meiva_meta_harness/events_maintenance.py",
         """
         from base.lint_fixture.fixed_window import split_index_label_window
 
@@ -125,7 +125,7 @@ def test_threaded_split_is_allowed(scratch: _Scratch) -> None:
             return split_index_label_window(now, now, now=now)
         """,
     )
-    errors = scan([root / "services"])
+    errors = scan([root / "meiva_meta_harness"])
     assert errors == []
 
 
@@ -145,7 +145,7 @@ def test_clocked_function_pinning_the_callee_is_allowed(scratch: _Scratch) -> No
             return floor, now
         """,
     )
-    errors = scan([root / "services"])
+    errors = scan([root / "meiva_meta_harness"])
     assert errors == []
 
 
@@ -190,7 +190,7 @@ def test_rollup_bomb_unpinned_callee_derivation_is_rejected(scratch: _Scratch) -
     _write(root, "base/lint_fixture/fixed_window.py", FIXED_FAMILY)
     _write(
         root,
-        "services/events_maintenance.py",
+        "meiva_meta_harness/events_maintenance.py",
         """
         from base.lint_fixture.fixed_window import split_index_label_window
 
@@ -209,7 +209,7 @@ def test_rollup_bomb_unpinned_callee_derivation_is_rejected(scratch: _Scratch) -
         """
         from base.lint_fixture.fixed_window import INDEX_LABEL_CUTOVER_AT
 
-        from services.events_maintenance import compute_rollup
+        from meiva_meta_harness.events_maintenance import compute_rollup
 
 
         def test_nonzero_rewrites_day():
@@ -582,7 +582,7 @@ def test_non_utf8_module_in_scan_dir_is_skipped(
     _write(root, "base/lint_fixture/fixed_window.py", FIXED_FAMILY)
     _write(
         root,
-        "services/events_maintenance.py",
+        "meiva_meta_harness/events_maintenance.py",
         """
         from base.lint_fixture.fixed_window import split_index_label_window
 
@@ -607,7 +607,7 @@ def test_changed_test_keeps_repository_callee_analysis(
     _write(root, "base/lint_fixture/fixed_window.py", FIXED_FAMILY)
     _write(
         root,
-        "services/window.py",
+        "meiva_meta_harness/window.py",
         """
         from base.lint_fixture.fixed_window import retention_floor
 
@@ -620,7 +620,7 @@ def test_changed_test_keeps_repository_callee_analysis(
         "tests/test_window.py",
         """
         from base.lint_fixture.fixed_window import INDEX_LABEL_CUTOVER_AT
-        from services.window import plan
+        from meiva_meta_harness.window import plan
 
         def test_window():
             result = plan(now=INDEX_LABEL_CUTOVER_AT)

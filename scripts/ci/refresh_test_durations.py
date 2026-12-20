@@ -43,19 +43,6 @@ _BACKEND_WORKERS = 4  # mirrors the backend-shard job (-n 4)
 STATIC_SHARDS = 8
 BACKEND_SHARDS = 8
 _MEASUREMENT_ATTEMPTS = 3
-# The exact --cov module list of the backend-shard job (ci.yml): the refresh
-# carries it so the measured durations include the same tracing overhead the
-# shards will pay.
-BACKEND_COVERAGE_ARGS = [
-    "--cov=agent",
-    "--cov=meiva",
-    "--cov=cli",
-    "--cov=base",
-    "--cov=ui",
-    "--cov=ops",
-    "--cov=services",
-    "--cov=meiva_builtins",
-]
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 DURATIONS_PATH = _REPO_ROOT / ".test_durations"
 
@@ -108,8 +95,8 @@ def run_suite(
     """Run one suite with duration recording; return the pytest exit code.
 
     The suite is invoked exactly as CI runs it (same worker count, marker
-    filter, least_duration algorithm, and --cov module list), so the measured durations match what shard jobs
-    will experience.
+    filter, least_duration algorithm, and coverage sources), so the measured
+    durations match what shard jobs will experience.
     Durations go to `durations_path`, never the committed file;
     `--clean-durations` replaces that target with this run's tests only.
     """
@@ -120,7 +107,7 @@ def run_suite(
         *pytest_args,
     ]
     if coverage:
-        cmd.extend(BACKEND_COVERAGE_ARGS)
+        cmd.append("--cov")
     cmd.extend(
         [
             "--store-durations",

@@ -45,7 +45,7 @@ class MemoryInitFacts:
     memory_remote: str
 
 
-_TEMPLATE_DIR = Path(__file__).parent / "template"
+_TEMPLATE_DIR = Path(__file__).resolve().parents[4] / "meiva_builtins/features/memory/template"
 
 # git refuses to track an empty directory, so the template carries a .gitkeep to
 # materialize `machines/`; the marker itself is not interesting to copy around.

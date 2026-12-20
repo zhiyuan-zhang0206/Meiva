@@ -9,7 +9,7 @@ import {
   STATUS_LIVE,
   STATUS_USAGE,
 } from "@/lib/contracts/constants-generated";
-import type { AttentionFocusIn, LiveHostUsage, LiveSubscriptionBalances, NodeSystemStatus } from "../../contracts/types";
+import type { AttentionFocusIn, LiveHostUsage, LiveSubscriptionBalances, NodeSystemStatus, NotificationSnapshotWire } from "../../contracts/types";
 import { ApiError } from "../api-error";
 import type { DeployState } from "../deploy-state";
 import type { HttpTransport } from "../transport";
@@ -20,7 +20,7 @@ import { createLiveChatClient, INBOX_REJECTED_BEFORE_ADMISSION, LIVE_ROSTER, typ
 import { readLiveChatStream, type LiveChatFrame } from "./live-stream";
 import type { LiveRosterSnapshot } from "./live-wire";
 
-import { validateAuthAck, validateAuthCheck, validateBrowserError, validateQuestionsChanged } from "./wire-validators-generated.cjs";
+import { validateAuthAck, validateAuthCheck, validateBrowserError, validateNotificationSnapshot, validateQuestionsChanged } from "./wire-validators-generated.cjs";
 
 const BROWSER_ORIGIN = "X-Meiva-Browser-Origin";
 const LIVE_ROSTER_TIMEOUT_MS = 12_000;
@@ -115,7 +115,7 @@ export interface Api {
   readonly liveChat: LiveChatClient;
   readonly nodeSchedules: NodeSchedulesClient;
   readonly nodeStatus: NodeStatusClient;
-  readonly notificationSnapshot: (signal: AbortSignal) => Promise<unknown>;
+  readonly notificationSnapshot: (signal: AbortSignal) => Promise<NotificationSnapshotWire>;
   recordAttentionFocus(body: AttentionFocusIn, options?: { keepalive?: boolean }): Promise<void>;
   login(password: string): Promise<void>;
   logout(): Promise<void>;
@@ -188,7 +188,13 @@ export function createHostApi(
 
   return {
     liveChat,
-    notificationSnapshot: (signal) => requestLive(NOTIFICATIONS, signal),
+    async notificationSnapshot(signal) {
+      const snapshot = await requestLive(NOTIFICATIONS, signal);
+      if (!validateNotificationSnapshot(snapshot)) {
+        throw new ApiError(502, "The node returned an invalid notification snapshot.");
+      }
+      return snapshot;
+    },
     nodeSchedules,
     nodeStatus: {
       async read(signal) {

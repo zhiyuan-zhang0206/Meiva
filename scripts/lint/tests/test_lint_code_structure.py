@@ -441,18 +441,16 @@ def test_explicit_repository_root_reaches_budget_scope(
 @pytest.mark.parametrize(
     "scope",
     [
-        "agent",
+        "meiva_harness",
         "meiva",
         "meiva_builtins",
         "base",
-        "services",
-        "ops",
-        "cli",
+        "meiva_meta_harness",
         "tests",
         "scripts",
     ],
 )
-def test_ast_rules_retain_the_eight_package_scope(
+def test_ast_rules_apply_to_application_and_tooling_roles(
     tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], scope: str
 ) -> None:
     path = _write(tmp_path, f"{scope}/example.py", 0)
@@ -489,7 +487,9 @@ def test_retired_role_reader_has_no_former_file_allowance(
         "meiva_harness/agent/graph/__init__.py",
     )
     manifest = _write(tmp_path, "meizel.toml", 0)
-    manifest.write_text('[roles]\napplication = ["agent", "cli"]\n', encoding="utf-8")
+    manifest.write_text(
+        '[roles]\napplication = ["meiva_harness", "meiva_meta_harness"]\n', encoding="utf-8"
+    )
     policy = _write(tmp_path, "meizel.policy.toml", 0)
     policy.write_text(
         '[type-checking.files]\n"meiva_harness/agent/graph/__init__.py" = "Local lazy door"\n',

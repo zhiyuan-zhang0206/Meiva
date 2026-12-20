@@ -222,6 +222,7 @@ def _peer_bridge(
         allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000999"),
         birth_service=node.birth,
         agent_calls=node.calls,
+        peer_directory=node.directory,
     )
 
 

@@ -23,7 +23,7 @@ usage-ledger-writer-owners = "names"
 [single-owner]
 usage-ledger-insert-owners = ["base/db/usage_ledger.py"]
 usage-ledger-reprice-owners = ["services/upkeep/events_maintenance/ledger_repricing.py"]
-usage-ledger-writer-owners = ["meiva_harness/lm/usage/__init__.py"]
+usage-ledger-writer-owners = ["base/lm/usage/__init__.py"]
 """
 _TABLE = decisions.decision_table(allowances.parse(_POLICY)[0])
 
@@ -190,14 +190,19 @@ def test_owners_and_readers_pass(path: str, source: str) -> None:
 @pytest.mark.parametrize(
     ("src", "target", "violation"),
     [
-        ("memory_search/app.py", "memory_search.store", False),
-        ("memory_search/app.py", "memory_search.cache", True),
-        ("embeddinggemma/app.py", "embeddinggemma.scheduler", False),
-        ("embeddinggemma/engine.py", "embeddinggemma.scheduler", True),
-        ("memory_search/store.py", "memory_indexer.backends.base", False),
-        ("memory_search/store.py", "memory_indexer.backends.numpy", True),
-        ("memory_indexer/embeddings/factory.py", "embeddinggemma.contract", False),
-        ("memory_indexer/embeddings/factory.py", "embeddinggemma.engine", True),
+        ("memory_search/app.py", "meiva_meta_harness.derived.memory_search.store", False),
+        ("memory_search/app.py", "meiva_meta_harness.derived.memory_search.cache", True),
+        ("embeddinggemma/app.py", "meiva_meta_harness.derived.embeddinggemma.scheduler", False),
+        ("embeddinggemma/engine.py", "meiva_meta_harness.derived.embeddinggemma.scheduler", True),
+        ("memory_search/store.py", "base.api_contracts.memory_search", False),
+        ("memory_search/store.py", "meiva_harness.derived.memory_indexer.backends.base", True),
+        ("memory_search/store.py", "meiva_harness.derived.memory_indexer.backends.numpy", True),
+        ("memory_indexer/embeddings/factory.py", "base.embeddings.client", False),
+        (
+            "memory_indexer/embeddings/factory.py",
+            "meiva_meta_harness.derived.embeddinggemma.engine",
+            True,
+        ),
     ],
 )
 def test_derived_service_uses_are_enforced_by_meizel(
@@ -205,24 +210,26 @@ def test_derived_service_uses_are_enforced_by_meizel(
 ) -> None:
     init = run_bounded(["git", "init", "--quiet", str(tmp_path)], timeout=10, capture_output=True)
     assert init.returncode == 0, init.stderr
-    _ = (tmp_path / "meizel.toml").write_text(
-        '[roles]\napplication = ["services"]\n', encoding="utf-8"
-    )
-    prefix = "meiva_meta_harness/derived/"
+    mmh = "meiva_meta_harness/derived/"
+    mh = "meiva_harness/derived/"
     checkout = pytestconfig.rootpath
-    paths = [path for path in tracked_files(checkout) if path.startswith(prefix)]
-    for rel in paths:
-        if rel.endswith("/meizel.toml"):
-            file = tmp_path / rel
-            file.parent.mkdir(parents=True, exist_ok=True)
-            _ = file.write_bytes((checkout / rel).read_bytes())
-    mutant = tmp_path / (prefix + src)
-    _ = mutant.write_text(f"import meiva_meta_harness.derived.{target}\n", encoding="utf-8")
-    result = analyze(
-        Universe(GitRepo(tmp_path), ["meizel.toml", *paths]), changed={prefix + src}, jobs=1
+    paths = [path for path in tracked_files(checkout) if path.startswith((mmh, mh, "base/"))]
+    manifests = (
+        "meizel.toml",
+        "base/meizel.toml",
+        "meiva_harness/meizel.toml",
+        "meiva_meta_harness/meizel.toml",
     )
+    for rel in (*manifests, *(path for path in paths if path.endswith("/meizel.toml"))):
+        file = tmp_path / rel
+        file.parent.mkdir(parents=True, exist_ok=True)
+        _ = file.write_bytes((checkout / rel).read_bytes())
+    source = (mh if src.startswith("memory_indexer/") else mmh) + src
+    mutant = tmp_path / source
+    _ = mutant.write_text(f"import {target}\n", encoding="utf-8")
+    result = analyze(Universe(GitRepo(tmp_path), [*manifests, *paths]), changed={source}, jobs=1)
 
-    assert any(fact.src == prefix + src for fact in result.facts)
+    assert any(fact.src == source for fact in result.facts)
     assert any(d.code == "undeclared-edge" for d in result.verdict) == violation
 
 

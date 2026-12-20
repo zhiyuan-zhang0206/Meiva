@@ -70,7 +70,7 @@ class _World:
             target = self.main / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(_REPO / rel, target)
-        (self.main / "cli").mkdir()
+        (self.main / "meiva_meta_harness/cli").mkdir(parents=True)
         (self.main / "meiva_meta_harness/cli/python_install.py").write_text(
             "# stub: the python stub only logs\n"
         )
@@ -221,7 +221,7 @@ def test_creates_the_worktree_off_fresh_origin_main_and_bootstraps_in_order(
     pin = (_REPO / ".python-version").read_text().strip()
     assert world.calls() == [
         (
-            f"uv run --no-project --python {pin} python {path}/cli/python_install.py"
+            f"uv run --no-project --python {pin} python {path}/meiva_meta_harness/cli/python_install.py"
             " --locked --inexact --no-compile-bytecode",
             path,
         ),
@@ -260,7 +260,7 @@ def test_rerunning_only_rebootstraps_the_existing_worktree(world: _World) -> Non
     first_calls, rerun_calls = world.calls()[:3], world.calls()[3:]
     assert first_calls == [
         (
-            f"uv run --no-project --python {pin} python {path}/cli/python_install.py"
+            f"uv run --no-project --python {pin} python {path}/meiva_meta_harness/cli/python_install.py"
             " --locked --inexact --no-compile-bytecode",
             path,
         ),
@@ -269,7 +269,7 @@ def test_rerunning_only_rebootstraps_the_existing_worktree(world: _World) -> Non
     ]
     assert rerun_calls == [
         (
-            f"python {path}/cli/python_install.py --locked --inexact --no-compile-bytecode",
+            f"python {path}/meiva_meta_harness/cli/python_install.py --locked --inexact --no-compile-bytecode",
             path,
         ),
         ("pnpm install --frozen-lockfile", path / "ui/web"),

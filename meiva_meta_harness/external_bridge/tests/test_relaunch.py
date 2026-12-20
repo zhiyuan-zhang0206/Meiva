@@ -13,6 +13,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.host.boundary.untyped import object_of
+from meiva_meta_harness.browser_http.external_mcp.client_inbox import INBOX_HINT
 from meiva_meta_harness.external_bridge.cli import (
     BridgeCliContext,
     build_parser,
@@ -34,12 +35,20 @@ type Handler = Callable[[str, dict[str, str], dict[str, object]], Awaitable[Repl
 
 
 @asynccontextmanager
-async def _serve(handler: Handler) -> AsyncGenerator[int]:
+async def _serve(handler: Handler, *, inbox_hints: bool = False) -> AsyncGenerator[int]:
     async def respond(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
             head = (await reader.readuntil(b"\r\n\r\n")).decode("ascii").splitlines()
             method, path, _ = head[0].split()
             fields = dict(line.lower().split(": ", 1) for line in head[1:] if line)
+            if method == "GET" and inbox_hints:
+                wire = f"data: {json.dumps({'event_type': INBOX_HINT})}\n\n".encode()
+                writer.write(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                    + wire
+                )
+                await writer.drain()
+                return
             if method == "POST":
                 body = await reader.readexactly(int(fields["content-length"]))
                 status, reply = await handler(path, fields, _OBJ.validate_json(body))
@@ -176,7 +185,7 @@ async def test_attached_bridge_sends_one_keyed_message_and_acks(tmp_path: Path) 
     home = _Home()
     app = _App("fixture-ticket")
     record = _stage(tmp_path)
-    async with _serve(home.rpc) as mcp_port, _serve(app.rpc) as app_port:
+    async with _serve(home.rpc, inbox_hints=True) as mcp_port, _serve(app.rpc) as app_port:
         _register_endpoint(tmp_path, app_port, app.ticket)
         async with _bridge(tmp_path, mcp_port, record):
             _ = await asyncio.wait_for(home.acked.wait(), 6)

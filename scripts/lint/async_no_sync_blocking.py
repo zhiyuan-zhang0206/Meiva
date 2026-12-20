@@ -26,8 +26,8 @@ A line that genuinely needs a sync call in an async handler (a tiny, bounded
 read; a third-party callback contract) opts out with an inline
 `# async-blocking-ok: <reason>` comment.
 
-Scope: `gateway/` and `meiva_meta_harness/operations/ops/` — the event-loop surfaces. Tests (any `tests/`
-directory, including a package's own `gateway/**/tests/` and `meiva_meta_harness/operations/ops/**/tests/`),
+Scope: `meiva_meta_harness/browser_http/` and `meiva_meta_harness/operations/ops/` — the event-loop surfaces. Tests (any `tests/`
+directory, including a package's own `meiva_meta_harness/browser_http/**/tests/` and `meiva_meta_harness/operations/ops/**/tests/`),
 cli, base, agent and services are not scanned (they do not run the gateway loop).
 
 The repo-helper names must stay current: each one in `REPO_BLOCKING_HELPERS`
@@ -59,7 +59,11 @@ from meizel.api import (  # noqa: E402
 
 ROLES = roles_at(_ROOT)
 
-SCAN_DIRS = ("meiva_meta_harness/operations/ops", *select_packages(ROLES, "standalone"))
+SCAN_DIRS = (
+    "meiva_meta_harness/browser_http",
+    "meiva_meta_harness/operations/ops",
+    *select_packages(ROLES, "standalone"),
+)
 
 # Sync library/method surfaces that must not appear un-awaited in an async body.
 LIBRARY_BLOCKING_NAMES = {

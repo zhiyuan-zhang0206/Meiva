@@ -16,10 +16,15 @@ class SessionHost:
     launch_facts: Mapping[str, str]
 
 
-def session_environment(host: SessionHost, *, activate_venv: bool, agent_id: int) -> dict[str, str]:
+def session_environment(
+    host: SessionHost, *, activate_venv: bool, agent_id: int | None
+) -> dict[str, str]:
     """Supply the owner and activate the checkout only for sessions inside it."""
     env = dict(host.launch_facts)
     if not activate_venv:
         env.pop("VIRTUAL_ENV", None)
-    env[AGENT_ID_ENV] = str(agent_id)
+    if agent_id is None:
+        env.pop(AGENT_ID_ENV, None)
+    else:
+        env[AGENT_ID_ENV] = str(agent_id)
     return env

@@ -41,7 +41,7 @@ def test_a_batch_without_its_member_list_keeps_the_full_suite(tmp_path: Path) ->
     # A batch whose members this run cannot read keeps the full net, and so does a non-PR event.
     repo_root = _selector_repo(tmp_path)
     result = test_selector.select_tests(
-        ["cli/commands.py"],
+        ["meiva_meta_harness/cli/commands.py"],
         repo_root=repo_root,
         event="pull_request",
         head_ref="trunk-merge/batch-42",
@@ -49,7 +49,9 @@ def test_a_batch_without_its_member_list_keeps_the_full_suite(tmp_path: Path) ->
 
     assert (result.decision, result.reason) == ("FULL", "queue-members-unknown")
 
-    push_result = test_selector.select_tests(["cli/commands.py"], repo_root=tmp_path, event="push")
+    push_result = test_selector.select_tests(
+        ["meiva_meta_harness/cli/commands.py"], repo_root=tmp_path, event="push"
+    )
 
     assert (push_result.decision, push_result.reason) == ("FULL", "non-pr-event")
 
@@ -77,13 +79,13 @@ def test_a_batch_with_its_members_selects_what_the_union_of_them_selects(tmp_pat
     # The batch's changed list is already its members' union; the ordinary rules measure it.
     repo_root = _selector_repo(tmp_path)
     batch = test_selector.select_tests(
-        ["cli/commands.py"],
+        ["meiva_meta_harness/cli/commands.py"],
         repo_root=repo_root,
         event="pull_request",
         head_ref="trunk-merge/batch-42",
         members=(7603,),
     )
-    alone = test_selector.select_tests(["cli/commands.py"], repo_root=repo_root)
+    alone = test_selector.select_tests(["meiva_meta_harness/cli/commands.py"], repo_root=repo_root)
 
     assert batch.decision == "SELECTED"
     assert (batch.decision, batch.tests) == (alone.decision, alone.tests)
@@ -96,7 +98,7 @@ def test_a_batch_that_changes_both_sides_keeps_the_full_suite(tmp_path: Path) ->
     _write(repo_root, "ui/web/src/App.tsx", "export const app = 1;\n")
 
     result = test_selector.select_tests(
-        ["cli/commands.py", "ui/web/src/App.tsx"],
+        ["meiva_meta_harness/cli/commands.py", "ui/web/src/App.tsx"],
         repo_root=repo_root,
         event="pull_request",
         head_ref="trunk-merge/batch-42",
@@ -119,12 +121,12 @@ def _selector_repo(tmp_path: Path) -> Path:
         tmp_path,
         "pyproject.toml",
         "[tool.pytest.ini_options]\n"
-        'testpaths = ["tests", "base/**/tests", "meiva_meta_harness/cli/**/tests", "scripts/**/tests"]\n',
+        'testpaths = ["tests", "base/**/tests", "meiva_meta_harness/**/tests", "scripts/**/tests"]\n',
     )
     files = {
         "meiva_harness/agent/execution/child.py": "",
-        "cli/commands.py": "",
-        "ops/worker.py": "",
+        "meiva_meta_harness/cli/commands.py": "",
+        "meiva_harness/worker.py": "",
         "scripts/only_helper.py": "",
         "base/lm/__init__.py": "",
         "tests/unit/conftest.py": "",
@@ -132,7 +134,7 @@ def _selector_repo(tmp_path: Path) -> Path:
         "tests/unit/test_changed.py": "def test_changed(): pass\n",
         "tests/unit/test_imports.py": (
             "import meiva_meta_harness.cli.commands\n"
-            "from ops import worker\n"
+            "from meiva_harness import worker\n"
             "\n"
             "def test_imports(): pass\n"
             "\n"
@@ -171,8 +173,8 @@ def test_builds_a_direct_import_reverse_map_from_every_test_scope(tmp_path: Path
 
     expected_importer = {"tests/unit/test_imports.py"}
     assert reverse_map["meiva_harness/agent/execution/child.py"] == expected_importer
-    assert reverse_map["cli/commands.py"] == expected_importer
-    assert reverse_map["ops/worker.py"] == expected_importer
+    assert reverse_map["meiva_meta_harness/cli/commands.py"] == expected_importer
+    assert reverse_map["meiva_harness/worker.py"] == expected_importer
     assert reverse_map["base/lm/__init__.py"] == expected_importer
     assert "scripts/only_helper.py" not in reverse_map
 
@@ -182,7 +184,7 @@ def test_selects_mapped_sources_and_changed_tests_in_sorted_order(tmp_path: Path
     repo_root = _selector_repo(tmp_path)
 
     result = test_selector.select_tests(
-        ["tests/unit/test_changed.py", "cli/commands.py"], repo_root=repo_root
+        ["tests/unit/test_changed.py", "meiva_meta_harness/cli/commands.py"], repo_root=repo_root
     )
 
     assert result.decision == "SELECTED"
@@ -216,7 +218,7 @@ def test_tree_scan_tests_join_every_selected_subset(tmp_path: Path) -> None:
         ),
     )
 
-    result = test_selector.select_tests(["cli/commands.py"], repo_root=repo_root)
+    result = test_selector.select_tests(["meiva_meta_harness/cli/commands.py"], repo_root=repo_root)
 
     assert result.decision == "SELECTED"
     assert result.tests == (
@@ -249,7 +251,7 @@ def test_a_registry_test_joins_every_selected_subset(tmp_path: Path) -> None:
         ),
     )
 
-    result = test_selector.select_tests(["cli/commands.py"], repo_root=repo_root)
+    result = test_selector.select_tests(["meiva_meta_harness/cli/commands.py"], repo_root=repo_root)
 
     assert result.decision == "SELECTED"
     assert "tests/unit/test_callers.py" in result.tests
@@ -328,7 +330,7 @@ def test_a_large_subset_is_still_selected_because_the_queue_is_the_backstop(
     repo_root = _selector_repo(tmp_path)
     _write(repo_root, ".test_durations", json.dumps(timings))
 
-    result = test_selector.select_tests(["cli/commands.py"], repo_root=repo_root)
+    result = test_selector.select_tests(["meiva_meta_harness/cli/commands.py"], repo_root=repo_root)
 
     assert (result.decision, result.reason) == ("SELECTED", "owner-tests")
     assert result.tests == (
@@ -362,7 +364,9 @@ def test_a_subset_runs_on_its_share_of_the_full_fanout(
 def test_only_a_selected_subset_has_shards(tmp_path: Path) -> None:
     repo_root = _selector_repo(tmp_path)
 
-    selected = test_selector.select_tests(["cli/commands.py"], repo_root=repo_root)
+    selected = test_selector.select_tests(
+        ["meiva_meta_harness/cli/commands.py"], repo_root=repo_root
+    )
     full = test_selector.select_tests(["pyproject.toml"], repo_root=repo_root)
     skipped = test_selector.select_tests(["docs/conventions/guide.md"], repo_root=repo_root)
 
@@ -439,7 +443,7 @@ def test_json_cli_output_is_machine_readable_and_deterministic(
     """Changing input order must not make the CI audit trail unstable."""
     repo_root = _selector_repo(tmp_path)
     changed_files = repo_root / "changed.txt"
-    changed_files.write_text("tests/unit/test_changed.py\ncli/commands.py\n")
+    changed_files.write_text("tests/unit/test_changed.py\nmeiva_meta_harness/cli/commands.py\n")
 
     assert (
         test_selector.main(
@@ -466,7 +470,7 @@ def test_json_cli_output_is_machine_readable_and_deterministic(
     assert payload.map_source_count >= 4
 
     repeated = test_selector.select_tests(
-        ["cli/commands.py", "tests/unit/test_changed.py"], repo_root=repo_root
+        ["meiva_meta_harness/cli/commands.py", "tests/unit/test_changed.py"], repo_root=repo_root
     )
     assert repeated.as_json() == TypeAdapter(dict[str, object]).validate_json(printed)
 
@@ -578,17 +582,13 @@ def test_cli_reports_an_unreadable_changed_file_as_an_invocation_error(
 
 def _package_tests_repo(tmp_path: Path) -> Path:
     repo_root = _selector_repo(tmp_path)
-    _write(
-        repo_root,
-        "meiva_harness/lm/tests/test_lm.py",
-        "from base import lm\n\ndef test_lm(): pass\n",
-    )
-    _write(repo_root, "meiva_harness/lm/tests/helper.py", "VALUE = 1\n")
-    _write(repo_root, "meiva_harness/lm/tests/conftest.py", "")
+    _write(repo_root, "base/lm/tests/test_lm.py", "from base import lm\n\ndef test_lm(): pass\n")
+    _write(repo_root, "base/lm/tests/helper.py", "VALUE = 1\n")
+    _write(repo_root, "base/lm/tests/conftest.py", "")
     _write(
         repo_root,
         "meiva_meta_harness/cli/tests/test_cli.py",
-        "from meiva_harness.lm.tests import helper\n\ndef test_cli(): pass\n",
+        "from base.lm.tests import helper\n\ndef test_cli(): pass\n",
     )
     _write(repo_root, "scripts/tests/test_script.py", "def test_script(): pass\n")
     # Production modules that merely carry a test_ prefix are not tests.
@@ -604,7 +604,7 @@ def test_package_tests_directories_are_in_the_collectable_universe(tmp_path: Pat
         "tests/unit/test_changed.py",
         "tests/unit/test_imports.py",
         "tests/unit/test_other.py",
-        "meiva_harness/lm/tests/test_lm.py",
+        "base/lm/tests/test_lm.py",
         "meiva_meta_harness/cli/tests/test_cli.py",
         "scripts/tests/test_script.py",
         "meiva_meta_harness/cli/tests/test_owner.py",
@@ -618,22 +618,20 @@ def test_reverse_map_reads_the_tests_inside_packages(tmp_path: Path) -> None:
 
     assert reverse_map["base/lm/__init__.py"] == {
         "tests/unit/test_imports.py",
-        "meiva_harness/lm/tests/test_lm.py",
+        "base/lm/tests/test_lm.py",
         "meiva_meta_harness/cli/tests/test_cli.py",
     }
     # A helper beside the tests is a source key like any module.
-    assert reverse_map["meiva_harness/lm/tests/helper.py"] == {
-        "meiva_meta_harness/cli/tests/test_cli.py"
-    }
+    assert reverse_map["base/lm/tests/helper.py"] == {"meiva_meta_harness/cli/tests/test_cli.py"}
 
 
 def test_a_test_only_edit_inside_a_package_selects_just_that_test(tmp_path: Path) -> None:
     repo_root = _package_tests_repo(tmp_path)
 
-    result = test_selector.select_tests(["meiva_harness/lm/tests/test_lm.py"], repo_root=repo_root)
+    result = test_selector.select_tests(["base/lm/tests/test_lm.py"], repo_root=repo_root)
 
     assert result.decision == "SELECTED"
-    assert result.tests == ("meiva_harness/lm/tests/test_lm.py",)
+    assert result.tests == ("base/lm/tests/test_lm.py",)
     assert result.forced_roots == ()
 
 
@@ -647,7 +645,7 @@ def test_a_source_edit_under_base_runs_its_importers_and_its_package_tests(
 
     assert (result.decision, result.reason) == ("SELECTED", "owner-tests")
     assert result.tests == (
-        "meiva_harness/lm/tests/test_lm.py",
+        "base/lm/tests/test_lm.py",
         "meiva_meta_harness/cli/tests/test_cli.py",
         "tests/unit/test_imports.py",
     )
@@ -656,31 +654,28 @@ def test_a_source_edit_under_base_runs_its_importers_and_its_package_tests(
 def test_a_helper_edit_inside_a_package_reaches_its_importers(tmp_path: Path) -> None:
     repo_root = _package_tests_repo(tmp_path)
 
-    result = test_selector.select_tests(["meiva_harness/lm/tests/helper.py"], repo_root=repo_root)
+    result = test_selector.select_tests(["base/lm/tests/helper.py"], repo_root=repo_root)
 
     assert result.decision == "SELECTED"
-    assert result.tests == (
-        "meiva_harness/lm/tests/test_lm.py",
-        "meiva_meta_harness/cli/tests/test_cli.py",
-    )
+    assert result.tests == ("base/lm/tests/test_lm.py", "meiva_meta_harness/cli/tests/test_cli.py")
 
 
 def test_a_conftest_inside_a_package_selects_only_that_package_tests(tmp_path: Path) -> None:
     repo_root = _package_tests_repo(tmp_path)
 
-    result = test_selector.select_tests(["meiva_harness/lm/tests/conftest.py"], repo_root=repo_root)
+    result = test_selector.select_tests(["base/lm/tests/conftest.py"], repo_root=repo_root)
 
-    assert (result.decision, result.tests) == ("SELECTED", ("meiva_harness/lm/tests/test_lm.py",))
+    assert (result.decision, result.tests) == ("SELECTED", ("base/lm/tests/test_lm.py",))
 
 
 def test_markdown_inside_a_package_tests_directory_is_not_documentation(tmp_path: Path) -> None:
     """A data file beside the tests is a test input: it runs that package's tests."""
     repo_root = _package_tests_repo(tmp_path)
-    _write(repo_root, "meiva_harness/lm/tests/expected.md", "expected output\n")
+    _write(repo_root, "base/lm/tests/expected.md", "expected output\n")
 
-    result = test_selector.select_tests(["meiva_harness/lm/tests/expected.md"], repo_root=repo_root)
+    result = test_selector.select_tests(["base/lm/tests/expected.md"], repo_root=repo_root)
 
-    assert (result.decision, result.tests) == ("SELECTED", ("meiva_harness/lm/tests/test_lm.py",))
+    assert (result.decision, result.tests) == ("SELECTED", ("base/lm/tests/test_lm.py",))
 
 
 def test_a_production_module_named_test_is_not_a_test(tmp_path: Path) -> None:
@@ -723,7 +718,7 @@ def test_component_docs_skip_only_the_regular_pr_suite(tmp_path: Path) -> None:
     _selector_repo(tmp_path)
     paths = [
         "scripts/lint/docs/lint.md",
-        "meiva_harness/docs/lm/lm.md",
+        "base/lm/docs/lm.md",
         "ui/web/src/docs/components.md",
     ]
     result = test_selector.select_tests(paths, repo_root=tmp_path)
@@ -750,11 +745,11 @@ def test_component_docs_skip_only_the_regular_pr_suite(tmp_path: Path) -> None:
 
 def test_component_docs_preserve_selection_for_other_changes(tmp_path: Path) -> None:
     repo_root = _selector_repo(tmp_path)
-    docs = ["scripts/lint/docs/lint.md", "meiva_harness/docs/lm/lm.md"]
+    docs = ["scripts/lint/docs/lint.md", "base/lm/docs/lm.md"]
     for changed_path, expected_tests in [
         ("tests/unit/test_changed.py", ("tests/unit/test_changed.py",)),
         (
-            "cli/commands.py",
+            "meiva_meta_harness/cli/commands.py",
             ("meiva_meta_harness/cli/tests/test_owner.py", "tests/unit/test_imports.py"),
         ),
     ]:
@@ -772,12 +767,12 @@ def test_okf_test_data_and_operational_markdown_are_not_documentation(tmp_path: 
     repo_root = _selector_repo(tmp_path)
     checkout_paths = [
         "scripts/lint/tests/docs/expected.md",
-        "meiva_harness/lm/tests/docs/expected.md",
+        "base/lm/tests/docs/expected.md",
         "tests/docs/expected.md",
         "schedules/docs/example.md",
         "meiva_meta_harness/docs/services/AGENTS.md",
         "meiva_builtins/skills/meiva-guide/docs/SKILL.md",
-        "services/services.md",
+        "meiva_meta_harness/operations/services.md",
     ]
     for path in checkout_paths:
         _write(repo_root, path)

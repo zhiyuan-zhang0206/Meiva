@@ -125,6 +125,7 @@ async def test_archived_agent_history_pages_current_publications(
         assert _RECEIPT.validate_json(roster.content) == {
             "agents": [],
             "archived_agents": [str(AGENT)],
+            "unavailable_hosts": [],
         }
         await _assert_current_publication_pages(web, history)
         assert (
@@ -137,7 +138,7 @@ async def test_archived_agent_history_pages_current_publications(
         try:
             roster = await web.get("/api/agents")
             assert roster.status_code == 200
-            assert _RECEIPT.validate_json(roster.content) == {"agents": []}
+            assert _RECEIPT.validate_json(roster.content) == {"agents": [], "unavailable_hosts": []}
             assert not database.exists()
         finally:
             _ = saved.rename(database)
@@ -146,7 +147,7 @@ async def test_archived_agent_history_pages_current_publications(
         assert (await web.get(history)).status_code == 503
         roster = await web.get("/api/agents")
         assert roster.status_code == 200
-        assert _RECEIPT.validate_json(roster.content) == {"agents": []}
+        assert _RECEIPT.validate_json(roster.content) == {"agents": [], "unavailable_hosts": []}
     assert sha256(database.read_bytes()).digest() == before
     assert not (home / ".claude" / "launches").exists()
 
@@ -180,6 +181,7 @@ async def test_archived_agent_history_is_unavailable_without_publications(
         assert _RECEIPT.validate_json(roster.content) == {
             "agents": [],
             "archived_agents": [str(AGENT)],
+            "unavailable_hosts": [],
         }
         response = await web.get(history)
         assert response.status_code == 503

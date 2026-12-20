@@ -169,7 +169,7 @@ def test_a_cached_graph_is_the_graph_of_a_fresh_read_file_by_file(
 
 def test_old_cache_cannot_hide_an_invalid_relative_import(cache_root: pathlib.Path) -> None:
     rel = "meiva_meta_harness/cli/commands/run.py"
-    _edit(cache_root, rel, "from ...base.net import retry\n")
+    _edit(cache_root, rel, "from ....base.net import retry\n")
     path = cache_root / rel
     cache_file = cache_root / cache.CACHE_PATH
     cache_file.parent.mkdir(parents=True, exist_ok=True)

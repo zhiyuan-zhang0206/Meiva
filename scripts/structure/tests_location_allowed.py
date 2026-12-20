@@ -195,10 +195,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "checks dependency availability in fresh MH and MMH service entrypoint processes",
     ),
-    "tests/integration/test_meiva_harness_driver.py": (
-        "integration",
-        "exercises the MMH driver and real MH process over their shared contract",
-    ),
     "tests/integration/test_secondary_schemas.py": (
         "contract",
         "checks the SQLite file owners of both applications against the shared schema policy",

@@ -351,6 +351,8 @@ def test_unloaded_helper_bootstraps_and_must_answer_ping(
     app, run_calls, _, env = install_env(tmp_path, loaded=False, matching_plist=False)
     env = replace(env, build=replace(env.build, facts=replace(env.build.facts, uid=777)))
     plist_path = launchd_job.helper_job_plist_path(env.build.home, facts=env.build.facts)
+    client = helper_client(home=env.build.home, port=env.helper_port)
+    assert not client.sock_path.parent.exists()
     helper = ScriptedHelper(
         ping={
             "pong": True,
@@ -371,7 +373,7 @@ def test_unloaded_helper_bootstraps_and_must_answer_ping(
     assert launch["MEIVA_NODE_HOME"] == str(build.host_home)
     assert launch["MEIVA_HOME"] == str(build.home)
     assert build.host_home != build.home
-    client = helper_client(home=build.home, port=env.helper_port)
+    assert client.sock_path.parent.is_dir()
     assert launch["MEIVA_PERMISSIONS_HELPER_SOCKET"] == str(client.sock_path)
     assert app.parent == build.app_dir
     assert plist["Label"] == launchd_job.helper_job_label(build.home)

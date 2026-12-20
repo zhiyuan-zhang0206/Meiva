@@ -46,17 +46,17 @@ def _git(
     [
         # directories: the key itself is the directory.
         ("directories", "base", "base"),
-        ("directories", "meiva_meta_harness/cli/commands", "meiva_meta_harness/cli/commands"),
+        ("directories", "meiva_meta_harness/cli/commands", "meiva_meta_harness/cli"),
         # A plain file path: its parent directory decides.
         ("files", "scripts/lint_x.py", "scripts"),
-        ("files", "meiva_harness/agent/graph/x.py", "meiva_harness/agent/graph"),
+        ("files", "meiva_harness/agent/graph/x.py", "meiva_harness/agent"),
         # `path::target` (complexity/nesting/private_imports/owner_bypasses/
         # path_imports): the path half's parent directory decides.
-        ("complexity", "meiva_harness/agent/graph/x.py::f", "meiva_harness/agent/graph"),
+        ("complexity", "meiva_harness/agent/graph/x.py::f", "meiva_harness/agent"),
         (
             "private_imports",
             "meiva_harness/agent/graph/x.py::base._priv",
-            "meiva_harness/agent/graph",
+            "meiva_harness/agent",
         ),
         ("owner_bypasses", "gateway/db.py::sqlite-connect", "gateway"),
     ],
@@ -93,9 +93,9 @@ def test_split_render_merge_round_trips() -> None:
 
     assert shards == {
         "base": {"directories": {"base": 25}},
-        "meiva_meta_harness/cli/commands": {"directories": {"meiva_meta_harness/cli/commands": 30}},
+        "meiva_meta_harness/cli": {"directories": {"meiva_meta_harness/cli/commands": 30}},
         "scripts": {"files": {"scripts/lint_x.py": 900}},
-        "meiva_harness/agent/graph": {
+        "meiva_harness/agent": {
             "files": {"meiva_harness/agent/graph/x.py": 850},
             "complexity": {"meiva_harness/agent/graph/x.py::f": 16},
             "private_imports": {"meiva_harness/agent/graph/x.py::base._priv": 1},
@@ -135,12 +135,12 @@ def test_merge_preserves_an_entry_in_its_original_shard_after_a_move() -> None:
 
 def test_merge_rejects_duplicate_entries_across_shards() -> None:
     entry = {"files": {"meiva_harness/agent/graph/x.py": 900}}
-    texts = {"base": json.dumps(entry), "meiva_harness/agent/graph": json.dumps(entry)}
+    texts = {"base": json.dumps(entry), "meiva_harness/agent": json.dumps(entry)}
     with pytest.raises(ValueError) as exc_info:
         baseline_shards.merge(texts, ("files",))
 
     message = str(exc_info.value)
-    assert "base.json" in message
+    assert "meiva_harness/agent.json" in message
     assert "meiva_harness/agent/graph/x.py" in message
     assert "duplicates files entry" in message
 

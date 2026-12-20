@@ -3,6 +3,7 @@ name = "meiva-harness"
 version = "1.0.0"
 requires-python = ">=3.12"
 license = "Apache-2.0"
+classifiers = ["Development Status :: 5 - Production/Stable"]
 dependencies = [
     "meiva-sdk",
     "langchain-anthropic>=0.3",

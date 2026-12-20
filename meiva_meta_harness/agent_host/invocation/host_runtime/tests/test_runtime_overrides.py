@@ -24,6 +24,7 @@ from base.api_contracts.host.status import (
 )
 from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
 from base.clock.tests.fakes import system_clock
+from meiva_meta_harness.agent_host.invocation.host_local import HARNESS_HANDOFF_KIND
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import read_config
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity import (
     prepare_host_balances,
@@ -103,21 +104,6 @@ async def _assert_roster(
     assert reply.json()["agents"][0]["host_model"] == {"model": model, "reasoning_effort": effort}
 
 
-async def _wait_for_handoff_turn(
-    client: httpx.AsyncClient, agent: str, *, statuses: set[str]
-) -> int:
-    async with asyncio.timeout(8):
-        while True:
-            response = await client.post(
-                "/host-local/timeline", json={"agent": agent, "order": "desc"}
-            )
-            assert response.status_code == 200, response.text
-            for entry in response.json()["entries"]:
-                if "Harness switched from" in entry["input"] and entry["status"] in statuses:
-                    return int(entry["inbox_id"])
-            await asyncio.sleep(0.05)
-
-
 async def test_host_runtime_changes_live_and_survives_restart(
     tmp_path: Path,
     unused_tcp_port: int,
@@ -163,7 +149,9 @@ async def test_host_runtime_changes_live_and_survives_restart(
         )
         assert reply.status_code == 200, reply.text
         await _assert_roster(client, Harness.CODEX, "gpt-6.3-astra", "xhigh")
-        _ = await _wait_for_handoff_turn(client, agent, statuses={"failed", "completed"})
+        handoff = _inbox_entries(await _read_quota_timeline(client, agent))
+        assert [row.kind for row in handoff] == [HARNESS_HANDOFF_KIND]
+        assert "Harness switched from claude_code to codex" in handoff[0].input
         reply = await client.post(
             _RUNTIME,
             json={
@@ -269,7 +257,6 @@ while not Path("release-provider").exists():
             _RUNTIME, json={"agent": agent, "override": pin, "message": letter}
         )
         assert reply.status_code == 200, reply.text
-        reply_inbox = await _wait_for_handoff_turn(client, agent, statuses={"running"})
         try:
             args = await _wait_for_launch(entry.workspace / "provider-args")
             assert "claude-hot-override" in args
@@ -286,15 +273,7 @@ while not Path("release-provider").exists():
                 assert reply.status_code == 409, reply.text
             await _assert_roster(client, Harness.CLAUDE_CODE, "claude-hot-override", "high")
         finally:
-            cancelled = await client.post(
-                "/host-local/cancel",
-                json={
-                    "agent": agent,
-                    "inbox_id": str(reply_inbox),
-                },
-            )
             (entry.workspace / "release-provider").touch()
-            assert cancelled.status_code == 200, cancelled.text
 
 
 def _write_subscription_window(home: Path, account: str, remaining: float, reset: datetime) -> None:
@@ -376,6 +355,8 @@ async def test_quota_reading_switches_both_agents_on_the_account_and_survives_re
             assert response.status_code == 200, response.text
         assert await _read_quota_roster(client) == dict.fromkeys(expected, "claude_code")
         _write_subscription_window(request.home, account, 0, reset)
+        for agent in expected:
+            await _send_quota_chat(client, agent, "check the new account window")
         for _ in range(240):
             if await _read_quota_roster(client) == expected:
                 break
@@ -427,7 +408,7 @@ async def _quota_host(
         yield client, agent, request.home
 
 
-async def test_quota_warning_at_crossing_reaches_a_running_turn(
+async def test_quota_warning_at_crossing_reaches_the_next_input_in_a_running_turn(
     tmp_path: Path, unused_tcp_port: int
 ) -> None:
     reset = system_clock().now() + timedelta(hours=1)
@@ -435,14 +416,15 @@ async def test_quota_warning_at_crossing_reaches_a_running_turn(
         await _send_quota_chat(client, agent, "fixture interruptible wait")
         _ = await _await_quota_entry(client, agent, "fixture interruptible wait", "running")
         _write_subscription_window(home, "claude", 9, reset)
+        await _send_quota_chat(client, agent, "a follow-up during the running turn")
         warning = await _await_quota_warning(client, agent)
         assert warning.status == "received"
-        history = await _read_quota_timeline(client, agent)
-        entries = _inbox_entries(history)
-        assert [row.input for row in entries if row.status == "running"] == [
-            "fixture interruptible wait"
-        ]
-        assert len(entries) == 2
+        follow_up = await _await_quota_entry(
+            client, agent, "a follow-up during the running turn", "completed"
+        )
+        assert follow_up.reply is not None and "has used 91%" in follow_up.reply
+        entries = _inbox_entries(await _read_quota_timeline(client, agent))
+        assert len(entries) == 3
 
 
 @pytest.mark.parametrize("when", ["at_start", "after_reset", "exhausted"])
@@ -592,7 +574,7 @@ async def test_attached_home_boot_and_restart_keep_managed_runtime_disabled(
             configure = await client.post(_RUNTIME, json={"agent": agent, "override": None})
             assert configure.status_code == 409, configure.text
             cancelled = await client.post(
-                "/host-local/cancel", json={"agent": agent, "inbox_id": "1"}
+                "/host-local/cancel", json={"agent": agent, "turn_id": "fixture-observed-turn"}
             )
             assert cancelled.status_code == 409, cancelled.text
     assert not launched.exists()

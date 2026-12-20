@@ -711,9 +711,15 @@ class DeliveryService:
                     await self._close(agent, state, reason="harness command failed")
 
     async def _stop_lane(self, agent: UUID, state: AgentLane) -> None:
-        if state.interrupt is not None:
-            _ = state.interrupt.cancel()
+        if state.unreaped:
+            return
+        interrupt = state.interrupt
+        if interrupt is not None and not interrupt.done():
             with suppress(asyncio.CancelledError):
-                await state.interrupt
+                await interrupt
+        elif state.session is not None and state.active is not None:
+            session = state.session
+            if session.harness != Harness.MEIVA.value:
+                await self._interrupt(agent, state, session, state.active)
         if not state.unreaped:
             await self._close(agent, state, reason="host shutdown")

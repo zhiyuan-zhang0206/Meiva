@@ -1,0 +1,6 @@
+"base.paths.tests.homes" = [
+    "test_connect.py",
+    "test_dispatch.py",
+    "test_run_daemon.py",
+    "test_sessions.py",
+]

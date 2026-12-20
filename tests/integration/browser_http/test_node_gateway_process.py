@@ -382,7 +382,8 @@ async def test_node_gateway_cold_boot_resume_and_replay(
                         "alias": None,
                         "label": None,
                     }
-                ]
+                ],
+                "unavailable_hosts": [],
             }
             await _assert_empty_usage(web)
             first = await _submit(web, "first-local", "first message")
@@ -528,7 +529,7 @@ async def test_node_gateway_works_with_peer_interface_absent(
     ).read_text(encoding="utf-8")
 
 
-async def test_host_shutdown_interrupts_active_turn_and_its_steered_input(
+async def test_host_shutdown_interrupts_active_turn_and_preserves_queued_input(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     home = tmp_path.resolve()
@@ -548,8 +549,17 @@ async def test_host_shutdown_interrupts_active_turn_and_its_steered_input(
     ):
         roster = "/api/agents"
         _ = await get_when(web, roster, lambda reply: reply.status_code == 200)
-        first = await _submit(web, "drain-active", "fixture stream reply")
-        queued = await _submit(web, "drain-queued", "queued during active turn")
+        first = await _submit(web, "drain-active", "fixture interruptible wait")
+        pending = await web.post(
+            f"{_AGENT_ROUTE}/inbox",
+            json={
+                "operation_key": _node_key("drain-queued"),
+                "content": "queued during active turn",
+                "delivery": "queue",
+            },
+        )
+        assert pending.status_code == 200, pending.text
+        queued = _RECEIPT.validate_json(pending.content)
         _ = await get_when(
             web,
             f"{_AGENT_ROUTE}/timeline",
@@ -563,18 +573,14 @@ async def test_host_shutdown_interrupts_active_turn_and_its_steered_input(
             (first["inbox_id"], "running"),
             (queued["inbox_id"], "received"),
         ]
-        (project,) = (provider / "projects").iterdir()
         host.terminate()
         await _until_browser_listener_stops(web, roster)
-        assert host.returncode is None
-        (project / "release-stream-fixture").touch()
         assert await asyncio.wait_for(host.wait(), timeout=10) == 0
 
     database = home / "state" / "agents" / str(AGENT) / "agent.db"
     with AGENT_DB.read(database, timeout_s=2) as conn:
         # A stop cancels the running turn (the drain is the user quiesce before a restart, not
-        # SIGTERM). The running turn is projected as interrupted; the steered input was not yet
-        # consumed by the provider record, so it stays pending in the inbox for redelivery.
+        # SIGTERM). The interrupted turn is projected and queued input stays available for delivery.
         states = conn.execute(
             """
             SELECT i.inbox_id, t.status, t.failure_reason
@@ -613,6 +619,25 @@ def _turn_interrupted(reply: httpx.Response) -> bool:
     )
 
 
+async def _wait_for_interruptible_turn(
+    web: httpx.AsyncClient, timeline: str, provider: Path
+) -> str:
+    active_page = await get_when(
+        web,
+        f"{timeline}?order=desc&before_prior_id=latest",
+        lambda response: (
+            response.status_code == 200
+            and any(
+                "fixture interruptible wait" in path.read_text()
+                for path in provider.glob("projects/*/*.jsonl")
+            )
+        ),
+    )
+    turn_id = _RECEIPT.validate_json(active_page.content)["active_turn_id"]
+    assert isinstance(turn_id, str)
+    return turn_id
+
+
 async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
@@ -633,26 +658,22 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
             _ = await get_when(web, roster, lambda reply: reply.status_code == 200)
             warm = await _submit(web, "before-cancel", "warm")
             _ = await _completed(web, warm["inbox_id"], "reply 1: warm")
-            first = await _submit(web, "active-for-cancel", "fixture interruptible wait")
-            stop = f"{_AGENT_ROUTE}/turns/{first['inbox_id']}/cancel"
-            _ = await get_when(
-                web,
-                timeline,
-                lambda r: (
-                    r.status_code == 200
-                    and any(
-                        "fixture interruptible wait" in f.read_text()
-                        for f in provider.glob("projects/*/*.jsonl")
-                    )
-                ),
-            )
+            _ = await _submit(web, "active-for-cancel", "fixture interruptible wait")
+            turn_id = await _wait_for_interruptible_turn(web, timeline, provider)
+            stop = f"{_AGENT_ROUTE}/turns/{turn_id}/cancel"
             running = LiveHostUsage.model_validate_json((await web.get(_USAGE)).content)
             assert (
                 running.running == 1
                 and running.activity is not None
                 and running.activity.started >= 1
             )
-            assert (await web.post(f"{_AGENT_ROUTE}/turns/999/cancel")).status_code == 404
+            unknown = await web.post(f"{_AGENT_ROUTE}/turns/unknown-turn/cancel")
+            assert unknown.status_code == 200
+            assert _RECEIPT.validate_json(unknown.content) == {
+                "agent": str(AGENT),
+                "turn_id": "unknown-turn",
+                "cancel_requested": False,
+            }
             assert (
                 await web.post(stop, headers={"Authorization": f"Bearer {HOST_TOKEN}"})
             ).status_code == 401
@@ -660,8 +681,7 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
             assert requested.status_code == 200
             assert _RECEIPT.validate_json(requested.content) == {
                 "agent": str(AGENT),
-                "inbox_id_decimal": str(first["inbox_id"]),
-                "status": "running",
+                "turn_id": turn_id,
                 "cancel_requested": True,
             }
             queued = await _submit(web, "queued-after-cancel", "next")
@@ -670,7 +690,13 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
 
         async with serve_fixture(home, "host.log", host):
             _ = await get_when(web, roster, lambda reply: reply.status_code == 200)
-            assert (await web.post(stop)).status_code == 404
+            old_turn = await web.post(stop)
+            assert old_turn.status_code == 200
+            assert _RECEIPT.validate_json(old_turn.content) == {
+                "agent": str(AGENT),
+                "turn_id": turn_id,
+                "cancel_requested": False,
+            }
             entries = _PAGE.validate_json((await web.get(timeline)).content)["entries"]
             assert [entry["status"] for entry in entries[:3]] == [
                 "completed",

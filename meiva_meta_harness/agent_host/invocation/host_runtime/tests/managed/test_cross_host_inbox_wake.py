@@ -321,6 +321,7 @@ async def test_attached_identity_directory_is_connector_scoped(tmp_path: Path) -
                     "agents": [row] if visible else [],
                     "next_cursor": None,
                     "total": int(visible),
+                    "unavailable_hosts": [],
                 }
 
 

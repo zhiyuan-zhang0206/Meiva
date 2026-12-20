@@ -18,7 +18,7 @@ from meiva_meta_harness.harness.session.transcript.record_file import RecordFile
 from meiva_meta_harness.history.transcript_timeline.items import ReplyPolicy, format_tool_use
 from meiva_meta_harness.history.transcript_timeline.record.read import Window, read_window
 
-FIXTURES = Path(__file__).parents[4] / "lm/harness/claude/transcript/tests/fixtures"
+FIXTURES = Path(__file__).parents[3] / "harness/claude/transcript/tests/fixtures"
 POLICY = ReplyPolicy(explicit_visibility=False, delivery_mode=None)
 _UUID = re.compile(r"\b([0-9a-f]{8})(-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b")
 _TOOL = re.compile(r"toolu_\w+")

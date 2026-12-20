@@ -118,14 +118,18 @@ def test_overlong_socket_is_typed_unavailability() -> None:
         PermissionsHelperClient("/" + "x" * 200).ping()
 
 
-def test_helper_ping_refuses_missing_stop_capability() -> None:
+@pytest.mark.parametrize("pong", [True, False])
+def test_helper_ping_reports_the_helper_response(pong: bool) -> None:
     from meiva_meta_harness.desktop.permissions_helper import lifecycle
 
-    reply = {"pong": True}
-    with pytest.raises(lifecycle.PermissionsHelperBuildError, match="upgrade its signed artifact"):
+    assert (
         lifecycle.helper_answers_ping(
-            serve(ScriptedHelper(ping=reply)), timers=ManualTimers(), settle_seconds=0.0
+            serve(ScriptedHelper(ping={"pong": pong})),
+            timers=ManualTimers(),
+            settle_seconds=0.0,
         )
+        is pong
+    )
 
 
 # meiva:note

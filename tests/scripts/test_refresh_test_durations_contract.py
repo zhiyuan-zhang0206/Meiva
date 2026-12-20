@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 from pathlib import Path
 from typing import cast
 
+import pytest
 import yaml
 
 from scripts.ci import refresh_test_durations as refresh
@@ -65,24 +65,18 @@ def test_shard_counts_track_both_workflow_matrices(tmp_path: Path) -> None:
     assert refresh.BACKEND_SHARDS == len(ci_backend) == len(nightly_backend)
 
 
-def test_coverage_args_track_the_ci_backend_shard() -> None:
+@pytest.mark.parametrize(
+    ("job", "step_name"),
+    [
+        ("backend-shard", "Run pytest shard"),
+        ("backend-static-tests", "Run static pytest contracts"),
+        ("backend-serial", "Run flaky pytest bucket serially"),
+    ],
+)
+def test_ci_shards_use_the_configured_coverage_sources(job: str, step_name: str) -> None:
     document = yaml.safe_load((_REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    expected = sorted(arg.removeprefix("--cov=") for arg in refresh.BACKEND_COVERAGE_ARGS)
-
-    steps = document["jobs"]["backend-shard"]["steps"]
-    (command,) = (step["run"] for step in steps if step.get("name") == "Run pytest shard")
-    attempts = [
-        sorted(re.findall(r"--cov=(\w+)", attempt))
-        for attempt in command.split("uv run pytest")[1:]
-    ]
-    assert attempts == [expected]
-
-
-def test_coverage_args_track_the_ci_static_shard() -> None:
-    document = yaml.safe_load((_REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    expected = sorted(arg.removeprefix("--cov=") for arg in refresh.BACKEND_COVERAGE_ARGS)
-    static_steps = document["jobs"]["backend-static-tests"]["steps"]
-    (static_cmd,) = (
-        step["run"] for step in static_steps if step.get("name") == "Run static pytest contracts"
+    (command,) = (
+        step["run"] for step in document["jobs"][job]["steps"] if step.get("name") == step_name
     )
-    assert sorted(re.findall(r"--cov=(\w+)", static_cmd)) == expected
+    flags = [word for word in command.split() if word == "--cov" or word.startswith("--cov=")]
+    assert flags == ["--cov"]

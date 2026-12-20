@@ -63,7 +63,7 @@ async def test_a_named_target_receives_the_message_and_an_unknown_one_is_refused
 ) -> None:
     row = await host.service.create_schedule(_every(target=405), creator=CHILD)
     assert (row["target_agent_uuid"], row["target_alias"]) == (str(ROOT), 405)
-    with pytest.raises(LookupError, match="Unknown target agent: 999"):
+    with pytest.raises(LookupError, match="Unknown agent: 999"):
         _ = await host.service.create_schedule(_every(target=999), creator=CHILD)
 
 
@@ -167,9 +167,9 @@ async def test_a_schedule_process_send_refuses_unknown_and_unreserved_calls(
 ) -> None:
     host = capability_host(tmp_path)
     process = _schedule_process()
-    with pytest.raises(LookupError, match="Unknown target agent: 999"):
+    with pytest.raises(LookupError, match="Unknown agent: 999"):
         _ = await host.service.reserve_schedule_call(process, process.process, 999)
-    with pytest.raises(LookupError, match="Unknown target agent: 999"):
+    with pytest.raises(LookupError, match="Unknown agent: 999"):
         _ = await host.service.send_from_schedule(process, process.process, 999, 1, "tick")
     assert await host.service.send_from_schedule(process, process.process, 405, 1, "tick") is False
     assert host.sink.sent == []

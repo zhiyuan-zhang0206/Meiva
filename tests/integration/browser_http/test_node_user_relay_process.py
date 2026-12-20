@@ -614,8 +614,18 @@ async def _assert_prior_pages(
     assert empty == {"entries": [], "next_cursor": None, "prior_messages": messages}
 
     for index in range(2):
-        sent = await _scoped_send(client, user_key(f"new-{index}"), f"new message {index}")
+        message = f"new message {index}"
+        sent = await _scoped_send(client, user_key(f"new-{index}"), message)
         assert sent.status_code == 200
+        # Each submission must start its own turn for the cursor to span two turns.
+        _ = await get_when(
+            client,
+            newest,
+            lambda response, message=message: any(
+                row["input"] == message and row["status"] == "completed"
+                for row in timeline_rows(response)
+            ),
+        )
     first = _VALUES.validate_json((await client.get(newest)).content)
     marker = first["next_cursor"]
     assert marker is not None and "prior_messages" not in first

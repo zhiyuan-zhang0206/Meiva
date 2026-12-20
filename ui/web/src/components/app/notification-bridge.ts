@@ -1,15 +1,19 @@
-import { isAgentUuid, type NotificationWire } from "@/lib/contracts/types";
-import { validateNotificationSnapshot } from "@/lib/transport/host/wire-validators-generated.cjs";
+import { isAgentUuid, type NotificationSnapshotWire, type NotificationWire } from "@/lib/contracts/types";
 
 type Invoke = (command: string, args?: unknown) => Promise<unknown>;
-type ReadSnapshot = (signal: AbortSignal) => Promise<unknown>;
+type ReadSnapshot = (signal: AbortSignal) => Promise<NotificationSnapshotWire>;
+interface View {
+  readonly visible: boolean;
+  readonly focused: boolean;
+  readonly search: string;
+}
 
 const POLL_MS = 15_000;
 const FETCH_TIMEOUT_MS = 5_000;
 
-function openAgentAddress(): string | null {
-  if (document.visibilityState !== "visible" || !document.hasFocus()) return null;
-  const addresses = new URLSearchParams(window.location.search).getAll("agent_id");
+function openAgentAddress({ visible, focused, search }: View): string | null {
+  if (!visible || !focused) return null;
+  const addresses = new URLSearchParams(search).getAll("agent_id");
   if (addresses.length !== 1) return null;
   const address = addresses[0];
   const alias = Number(address);
@@ -24,7 +28,12 @@ function clickedAgent(value: unknown): string | null {
   return value.agent;
 }
 
-export function startNotificationBridge(invoke: Invoke, readSnapshot: ReadSnapshot): () => void {
+export function startNotificationBridge(
+  invoke: Invoke,
+  readSnapshot: ReadSnapshot,
+  readView: () => View,
+  reportError: (message: string, error: unknown) => void,
+): () => void {
   const stop = new AbortController();
   const presented = new Map<string, NotificationWire>();
   let latest: readonly NotificationWire[] | undefined;
@@ -37,12 +46,12 @@ export function startNotificationBridge(invoke: Invoke, readSnapshot: ReadSnapsh
     void invoke("app_notify", {
       mode, tag, agent, title: mode === "retract" ? "" : subject,
       body: mode === "retract" ? "" : body ?? "",
-    }).catch((error: unknown) => console.error("[meiva-app] notification failed", error));
+    }).catch((error: unknown) => reportError("[meiva-app] notification failed", error));
   }
 
   function reconcile() {
     if (latest === undefined) return;
-    const open = openAgentAddress();
+    const open = openAgentAddress(readView());
     const current = new Map(latest.filter(({ kind, agent, alias }) =>
       kind !== "unread" || (open !== agent && (alias === null || open !== String(alias)))
     ).map((item) => [item.tag, item]));
@@ -70,7 +79,7 @@ export function startNotificationBridge(invoke: Invoke, readSnapshot: ReadSnapsh
         window.dispatchEvent(new PopStateEvent("popstate"));
       }
     } catch (error) {
-      console.error("[meiva-app] notification click check failed", error);
+      reportError("[meiva-app] notification click check failed", error);
     } finally {
       checkingClick = false;
     }
@@ -84,12 +93,11 @@ export function startNotificationBridge(invoke: Invoke, readSnapshot: ReadSnapsh
       const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]);
       const value = await readSnapshot(signal);
       signal.throwIfAborted();
-      if (!validateNotificationSnapshot(value)) throw new Error("Invalid notification snapshot.");
       latest = value.notifications;
       reconcile();
     } catch (error) {
       latest = undefined;
-      if (!stop.signal.aborted) console.error("[meiva-app] notification snapshot poll failed", error);
+      if (!stop.signal.aborted) reportError("[meiva-app] notification snapshot poll failed", error);
     } finally {
       polling = false;
       if (!stop.signal.aborted) timer = setTimeout(wake, POLL_MS);
@@ -106,7 +114,7 @@ export function startNotificationBridge(invoke: Invoke, readSnapshot: ReadSnapsh
   }
 
   function visibility() {
-    if (document.visibilityState === "visible") wake();
+    if (readView().visible) wake();
     else reconcile();
   }
 

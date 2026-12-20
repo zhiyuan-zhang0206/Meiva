@@ -956,8 +956,7 @@ jobs:
           else
             uv run pytest "${base_args[@]}" \
               --splits ${{ strategy.job-total }} --group ${{ matrix.group }} --splitting-algorithm least_duration \
-              --cov=agent --cov=meiva --cov=cli --cov=base --cov=ui \
-              --cov=ops --cov=services --cov=meiva_builtins
+              --cov
           fi
 
       - name: Report executed test counts
@@ -1423,8 +1422,7 @@ jobs:
             --file-shard-check=tmp/file-shards/plan.json --file-shard-group=${{ matrix.group }} \
             --file-shard-report=tmp/file-shards/collection-a1.json \
             --file-shard-runtime-report=tmp/file-shards/runtime-a1.json \
-            --cov=agent --cov=meiva --cov=cli --cov=base --cov=ui \
-            --cov=ops --cov=services --cov=meiva_builtins \
+            --cov \
             --junit-xml=tmp/junit-backend-shard-${{ matrix.group }}-a1.xml -o junit_family=xunit1 \
             -o faulthandler_timeout=300 \
             2>&1 | tee tmp/flake-attempt1-shard-${{ matrix.group }}.log
@@ -1710,8 +1708,7 @@ jobs:
           mkdir -p tmp
           set +e
           uv run pytest -m flaky --omit-static-tests -q \
-            --cov=agent --cov=meiva --cov=cli --cov=base --cov=ui \
-            --cov=ops --cov=services --cov=meiva_builtins \
+            --cov \
             --junit-xml=tmp/junit-backend-serial.xml -o junit_family=xunit1
           status=$?
           if [ "$status" = 5 ]; then

@@ -11,6 +11,8 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SEMVER = re.compile(r"\d+\.\d+\.\d+")
 
@@ -78,8 +80,9 @@ def test_generated_openapi_document_carries_the_product_version() -> None:
     assert _json("ui/web/openapi.json")["info"]["version"] == _product_version()
 
 
-def test_python_package_declares_a_stable_release_state() -> None:
-    classifiers = _toml("pyproject.toml")["project"]["classifiers"]
+@pytest.mark.parametrize("member", ["sdk", "mh", "mmh"])
+def test_python_package_declares_a_stable_release_state(member: str) -> None:
+    classifiers = _toml(f"packaging/{member}/pyproject.toml")["project"]["classifiers"]
     assert "Development Status :: 5 - Production/Stable" in classifiers
     assert not [item for item in classifiers if "Alpha" in item or "Beta" in item]
 

@@ -187,7 +187,12 @@ async def test_codeact_sdk_without_settings_or_postgres(tmp_path: Path) -> None:
             "alias": 42,
             "workspace": str(work),
         },
-        "read_agents": {"result": "agent_directory", "agents": [], "next_cursor": None},
+        "read_agents": {
+            "result": "agent_directory",
+            "agents": [],
+            "next_cursor": None,
+            "unavailable_hosts": [],
+        },
         "agent_status": {
             "result": "agent_status",
             "status": "idling",

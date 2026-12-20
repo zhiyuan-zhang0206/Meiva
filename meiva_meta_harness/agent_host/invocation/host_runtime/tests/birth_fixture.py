@@ -250,6 +250,7 @@ class PeerNodeFixture:
     active: set[UUID]
     calls: AgentPeerCalls
     now_box: list[datetime]
+    directory: ReadPeerDirectory
 
 
 def _make_peer_config(
@@ -435,7 +436,7 @@ async def _start_peer_node(
         return tuple(
             RosterAgent(
                 agent=agent,
-                alias=None,
+                alias=birth.number(agent),
                 harness=roster[agent].value,
                 node=name,
                 label=None,
@@ -488,6 +489,7 @@ async def _start_peer_node(
         active,
         calls,
         now_box,
+        directory,
     )
 
 

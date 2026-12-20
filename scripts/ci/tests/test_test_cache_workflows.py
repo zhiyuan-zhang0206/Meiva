@@ -278,7 +278,6 @@ def test_warm_workflow_concurrency_and_dep_gate_contract() -> None:
         ".python-version",
         ".pre-commit-config.yaml",
         "ui/web/pnpm-lock.yaml",
-        "base/cluster/dataplane/runtime_binaries.py",
         ".github/actions/*",
         ".github/workflows/cache-warm.yml",
     ):

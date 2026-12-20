@@ -3,6 +3,10 @@
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+from base.paths import harness_root
 from meiva_harness.agent.execution.protocol import ExecLaunch
 
 # meiva:note
@@ -21,6 +25,13 @@ EXEC_TEST_SETTINGS: dict[str, object] = {
     "auto_compact_ceiling_tokens": None,
     "compact_reminder_fraction": None,
 }
+
+
+def install_harness_entrypoint(home: Path) -> None:
+    """Expose the test environment's real Harness CLI through the installed layout."""
+    command = harness_root(home) / "current" / "bin" / "meiva-harness"
+    command.parent.mkdir(parents=True)
+    command.symlink_to(Path(sys.executable).with_name(command.name))
 
 
 def exec_launch(settings: dict[str, object] | None = None) -> ExecLaunch:

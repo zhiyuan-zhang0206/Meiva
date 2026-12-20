@@ -415,6 +415,7 @@ def install_and_load(
     if plan.refusal is not None:
         raise PermissionsHelperBuildError(plan.refusal)
     if plan.bootstrap:
+        sock.parent.mkdir(parents=True, exist_ok=True)
         write_launchd_plist(path, new_bytes)
         run_tool(["launchctl", "bootstrap", facts.domain, str(path)], run=build.run)
     if not helper_answers_ping(helper, timers=build.timers, settle_seconds=settle_seconds):

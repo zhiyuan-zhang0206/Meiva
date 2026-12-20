@@ -28,6 +28,7 @@ import meiva
 from meiva.sdk_surface.discovery import (
     Constant,
     UndeclaredSurfaceError,
+    agent_visible_names,
     module_attribute_annotations,
     module_attribute_docs,
     module_children,
@@ -615,7 +616,7 @@ def test_a_module_without_all_for_meiva_is_an_error() -> None:
     with pytest.raises(UndeclaredSurfaceError, match="declares no __all_for_meiva__"):
         module_children(mod)
     with pytest.raises(UndeclaredSurfaceError):
-        meiva.agent_visible_names(mod)
+        agent_visible_names(mod)
 
 
 def test_resolve_child_returns_constant_for_module_attr_string() -> None:

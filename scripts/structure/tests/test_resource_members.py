@@ -11,7 +11,7 @@ _SOURCE = """from pathlib import Path
 
 def discover():
     paths: list[Path] = []
-    local = Path(__file__).resolve().parents[2] / "base" / "plugins"
+    local = Path(__file__).resolve().parents[3] / "base" / "plugins"
     for root in (local,):
         if not root.is_dir():
             continue
@@ -136,7 +136,7 @@ def test_filesystem_alias_disables_the_proof(tmp_path: Path, alias: str) -> None
 def test_global_or_default_root_is_not_a_local_discovery_proof(
     tmp_path: Path, binding: str
 ) -> None:
-    assignment = '    local = Path(__file__).resolve().parents[2] / "base" / "plugins"\n'
+    assignment = '    local = Path(__file__).resolve().parents[3] / "base" / "plugins"\n'
     source = _SOURCE.replace(assignment, "")
     if binding == "global":
         source = source.replace("def discover():", assignment.strip() + "\n\ndef discover():")
@@ -186,8 +186,8 @@ def test_reflective_output_escape_cannot_hide_from_name_use_count(tmp_path: Path
 def test_global_builder_cannot_be_laundered_through_a_local_binding(tmp_path: Path) -> None:
     source = _SOURCE.replace(
         "def discover():",
-        "ROOT = Path(__file__).resolve().parents[2]\nsink(ROOT)\n\ndef discover():",
-    ).replace('Path(__file__).resolve().parents[2] / "base"', 'ROOT / "base"')
+        "ROOT = Path(__file__).resolve().parents[3]\nsink(ROOT)\n\ndef discover():",
+    ).replace('Path(__file__).resolve().parents[3] / "base"', 'ROOT / "base"')
     found = _collect(make_repo(tmp_path), source)
     assert not any(fact.member is not None for fact in found.records)
     assert any(fact.target == "base/plugins" for fact in found.records)
@@ -199,8 +199,8 @@ def test_failed_membership_proof_keeps_opaque_alternative(tmp_path: Path, escape
     if escape == "global-builder":
         source = source.replace(
             "def discover():",
-            "ROOT = Path(__file__).resolve().parents[2]\nsink(ROOT)\n\ndef discover():",
-        ).replace('Path(__file__).resolve().parents[2] / "base"', 'ROOT / "base"')
+            "ROOT = Path(__file__).resolve().parents[3]\nsink(ROOT)\n\ndef discover():",
+        ).replace('Path(__file__).resolve().parents[3] / "base"', 'ROOT / "base"')
     elif escape == "output":
         source = source.replace("return paths", "sink(paths)\n    return paths")
     else:

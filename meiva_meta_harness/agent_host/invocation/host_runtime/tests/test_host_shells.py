@@ -375,7 +375,7 @@ async def test_run_background_delivers_completion_inbox_and_wakes(short_tmp: Pat
                 break
             await asyncio.sleep(0.1)
         messages = _read_system_inbox(writes)
-        assert len(messages) == 1
+        assert len(messages) == 1, log_path.read_text()
         principal, kind, content = messages[0]
         assert principal == "system"
         assert kind == "chat"

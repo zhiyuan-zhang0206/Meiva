@@ -3,6 +3,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 import { useAuth } from "@/lib/auth/auth-context";
+import type { NotificationSnapshotWire } from "@/lib/contracts/types";
 import { startNotificationBridge } from "./notification-bridge";
 
 export interface AppUpdatePrompt {
@@ -85,12 +86,18 @@ function readNotificationInvoke() {
 }
 
 export function NativeNotifications({ readSnapshot }: {
-  readonly readSnapshot: (signal: AbortSignal) => Promise<unknown>;
+  readonly readSnapshot: (signal: AbortSignal) => Promise<NotificationSnapshotWire>;
 }) {
   const { status } = useAuth();
   const invoke = useSyncExternalStore(subscribeAppBridge, readNotificationInvoke, () => null);
   useEffect(() => {
-    if (status === "authenticated" && invoke !== null) return startNotificationBridge(invoke, readSnapshot);
+    if (status === "authenticated" && invoke !== null) {
+      return startNotificationBridge(invoke, readSnapshot, () => ({
+        visible: document.visibilityState === "visible",
+        focused: document.hasFocus(),
+        search: window.location.search,
+      }), (message, error) => console.error(message, error));
+    }
   }, [status, invoke, readSnapshot]);
   return null;
 }

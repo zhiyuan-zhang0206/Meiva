@@ -156,6 +156,7 @@ async def test_detached_timer_reply_stays_out_of_an_already_active_turn(tmp_path
         tmp_path,
         extra_args=(
             "--test-overlap",
+            "--test-receipt=hold:first",
             "--test-receipt=steer:steer",
         ),
     )
@@ -166,16 +167,19 @@ async def test_detached_timer_reply_stays_out_of_an_already_active_turn(tmp_path
         tool = await harness.wait_for(
             lambda e: isinstance(e, ToolUse) and e.tool_use_id == "tool-1"
         )
+        harness.release("release-tool")
+        await harness.wait_for(lambda e: isinstance(e, ToolResult) and e.tool_use_id == "timer")
+        harness.release()
+        # Let the peer record the detached reply while the first prompt is
+        # active. The next receipt marks where foreground input resumes.
+        await harness.wait_for_marker("collision-receipt-read")
+        assert harness.session.active_turn_id == tool.turn_id
         assert await harness.session.steer(
             SteerCommand(
                 HarnessInput.of("steer", "steer"), tool.turn_id, harness.session.generation
             )
         )
         await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "steer")
-        harness.release("release-tool")
-        await harness.wait_for(lambda e: isinstance(e, ToolResult) and e.tool_use_id == "timer")
-        harness.release()
-        assert harness.session.active_turn_id == tool.turn_id
         harness.release("release-steer")
         done = await harness.wait_for(
             lambda e: isinstance(e, TurnCompleted) and e.turn_id == tool.turn_id

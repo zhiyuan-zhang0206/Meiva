@@ -43,10 +43,22 @@ ROLES = parse_roles((_REPO_ROOT / "meizel.toml").read_text(encoding="utf-8"), la
 
 
 def test_framework_dirs_are_the_declared_packages() -> None:
-    pyproject = tomllib.loads((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    wheel = pyproject["tool"]["hatch"]["build"]["targets"]["wheel"]["packages"]
-    assert set(wheel) == set(select_packages(ROLES, "application"))
-    assert set(wheel) <= set(framework_dirs(ROLES))
+    members = ("sdk", "mh", "mmh")
+    wheel_roots: dict[str, set[str]] = {}
+    for member in members:
+        manifest = _REPO_ROOT / f"packaging/{member}/pyproject.toml"
+        pyproject = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        wheel_roots[member] = set(pyproject["tool"]["hatch"]["build"]["hooks"]["custom"]["roots"])
+    assert wheel_roots == {
+        "sdk": {"base", "meiva", "meiva_builtins"},
+        "mh": {"meiva_harness"},
+        "mmh": {"meiva_meta_harness", "schedules"},
+    }
+    application = {root for roots in wheel_roots.values() for root in roots} - set(
+        select_packages(ROLES, "templates")
+    )
+    assert application == set(select_packages(ROLES, "application"))
+    assert application <= set(framework_dirs(ROLES))
 
 
 def test_root_environment_regions_do_not_admit_independent_projects() -> None:
@@ -59,6 +71,7 @@ def test_root_environment_regions_do_not_admit_independent_projects() -> None:
         ("testpaths", ("tests", "application", "tooling", "templates")),
         ("names", ("application", "frontend")),
         ("names", ("application", "tooling", "tests")),
+        ("names", ("application",)),
     ]
     declared = {
         "application": ("core",),

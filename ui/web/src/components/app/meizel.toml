@@ -3,4 +3,9 @@ exports = ["app-settings.tsx", "bridge.ts"]
 [uses]
 "app-settings.test.tsx" = ["app-settings.tsx", "bridge.ts"]
 "bridge-contract.test.ts" = ["bridge.ts"]
+"bridge.ts" = ["notification-bridge.ts"]
 "app-settings.tsx" = ["bridge.ts"]
+"notification-bridge.test.ts" = ["notification-bridge.ts"]
+
+[roots]
+"bridge.ts" = { kinds = ["environ"], why = "the native notification React effect reads the current browser location for notification reconciliation" }

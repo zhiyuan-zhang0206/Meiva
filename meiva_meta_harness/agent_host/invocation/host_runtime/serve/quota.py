@@ -27,13 +27,16 @@ from base.lm.system_note import wrap_system_note
 from base.log import logger
 from meiva.support.host_sdk import RestartSelf
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    read_projected_turn_for_inbox,
+)
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     NotCurrentHostError,
     OperationKey,
     OriginPrincipal,
 )
-from meiva_meta_harness.domain.inbox.sqlite_store import read_receipt
+from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact, read_receipt
 from meiva_meta_harness.harness import HarnessQuotaExhaustedError
 
 from ...host_local import (
@@ -290,7 +293,6 @@ def record_quota_note(
     clock: Callable[[], datetime],
     *,
     claim: tuple[int, datetime] | None,
-    running_inbox: Callable[[UUID], int | None] | None = None,
 ) -> bool | None:
     request = InboundRequest(
         agent, _SYSTEM, OperationKey(key), QUOTA_WARNING_KIND, wrap_system_note(text)
@@ -300,8 +302,12 @@ def record_quota_note(
             return None
         if claim is not None:
             inbox_id, reset = claim
-            active = None if running_inbox is None else running_inbox(agent)
-            if active != inbox_id or reset <= clock():
+            # Input composition happens before the harness starts the turn.
+            if (
+                reset <= clock()
+                or read_inbound_fact(conn, agent, inbox_id) is None
+                or read_projected_turn_for_inbox(conn, inbox_id) is not None
+            ):
                 return None
         if read_receipt(conn, agent, _SYSTEM, request.operation_key):
             return False
@@ -328,10 +334,8 @@ class QuotaFallback:
         ],
         current: Callable[[UUID], Harness | None],
         self_restart: bool,
-        running_inbox: Callable[[UUID], int | None] | None = None,
     ) -> None:
         self.accounts, self.writes, self.pin = accounts, writes, pin
-        self.running_inbox = running_inbox
         self.available, self.switch, self.notify = available, switch, notify
         self.pending, self.queue_restart, self.current = pending, queue_restart, current
         self.self_restart = self_restart
@@ -408,7 +412,6 @@ class QuotaFallback:
                 text,
                 self.accounts.clock,
                 claim=claim,
-                running_inbox=self.running_inbox,
             )
         except NotCurrentHostError:
             return None
@@ -566,7 +569,6 @@ async def bind_quota_fallback(
         queue_restart=harnesses.queue_restart,
         current=harnesses.active_harness,
         self_restart=config.enable_sdk,
-        running_inbox=delivery_service.running_inbox,  # type: ignore[attr-defined]
     )
     if config.enable_sdk:
         lifecycle.restart = fallback.request_restart

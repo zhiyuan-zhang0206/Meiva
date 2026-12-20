@@ -10,7 +10,7 @@ import sys
 
 def _import_entry(entry: str) -> None:
     if entry == "memory-indexer":
-        pass  # pyright: ignore[reportUnusedImport]
+        import meiva_harness.derived.memory_indexer.daemon  # noqa: F401  # pyright: ignore[reportUnusedImport]
     elif entry == "memory-search":
         import meiva_meta_harness.derived.memory_search.daemon  # pyright: ignore[reportUnusedImport]
     elif entry == "browser-mcp":

@@ -37,7 +37,7 @@ from meiva_meta_harness.history.transcript_timeline.tests.support import POLICY,
 # interrupt, a compaction and a resume; a web search and an image view; a spawned sub-agent), read through
 # the same window and live paths the Claude tests use.
 CODEX = "codex"
-FIXTURES = Path(__file__).parents[4] / "lm/harness/codex/transcript/tests/fixtures/rollout"
+FIXTURES = Path(__file__).parents[3] / "harness/codex/transcript/tests/fixtures/rollout"
 INPUTS = {
     "cid-a1-1": 1,
     "cid-a1-2": 2,

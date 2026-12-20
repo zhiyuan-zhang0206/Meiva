@@ -182,7 +182,7 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     settings = (
         PromptSettings(
             AgentSlices.resolve({"llm_model": "fixture"}),
-            Path(sys.executable),
+            Path(sys.executable).with_name("meiva-harness"),
             {"HOME": str(home)},
             home,
             None,
@@ -349,7 +349,7 @@ async def test_external_startup_delivers_ranked_meiva_memory(
     environ = {"HOME": str(home)}
     settings = PromptSettings(
         AgentSlices.resolve({"llm_model": "fixture"}),
-        Path(sys.executable),
+        Path(sys.executable).with_name("meiva-harness"),
         {"HOME": str(home)},
         home,
         None,

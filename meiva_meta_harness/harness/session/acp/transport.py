@@ -394,7 +394,9 @@ class AcpTransport:
                     stop_owned_session,
                     self._owned,
                     plan=plan,
-                    request=eof,
+                    # An unusable ACP stream can have a full stdin buffer. EOF
+                    # would wait behind those writes, so retire the owned session directly.
+                    request=None if broken else eof,
                     process_control=SYSTEM_PROCESS_CONTROL,
                 )
             if family is not None:

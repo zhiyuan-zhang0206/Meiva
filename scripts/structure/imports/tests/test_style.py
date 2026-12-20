@@ -25,7 +25,11 @@ from .. import InvalidRelativeImportError, normalize, style
             "from meiva_harness.agent.execution import run",
             "meiva_harness.agent.execution",
         ),
-        ("meiva_harness/agent/graph/run.py", "from agent import execution as subject", "agent"),
+        (
+            "meiva_harness/agent/graph/run.py",
+            "from meiva_harness import agent as subject",
+            "meiva_harness",
+        ),
         (
             "meiva_harness/agent/__init__.py",
             "from meiva_harness.agent.graph import run",
@@ -102,7 +106,7 @@ def test_mixed_imports_report_only_internal_targets_once_per_clause() -> None:
     tree = ast.parse(
         "import os, meiva_harness.agent.graph, meiva_harness.agent.execution as execute, meiva_harness.agent.graph as graph"
     )
-    errors = style.errors(tree, "agent/work.py")
+    errors = style.errors(tree, "meiva_harness/agent/work.py")
     assert len(errors) == 1
     assert errors[0][1].count("`meiva_harness.agent.graph`") == 1
     assert "`meiva_harness.agent.execution`" in errors[0][1]
@@ -112,7 +116,9 @@ def test_mixed_imports_report_only_internal_targets_once_per_clause() -> None:
 
 def test_multiple_imports_of_the_same_package_keep_their_source_lines() -> None:
     text = "from meiva_harness.agent.execution import run\n\ndef lazy():\n    import meiva_harness.agent.execution\n"
-    assert [line for line, _message in style.errors(ast.parse(text), "agent/work.py")] == [1, 4]
+    assert [
+        line for line, _message in style.errors(ast.parse(text), "meiva_harness/agent/work.py")
+    ] == [1, 4]
 
 
 def test_bare_imports_do_not_guess_a_loader_or_a_first_party_target() -> None:
@@ -123,8 +129,8 @@ def test_bare_imports_do_not_guess_a_loader_or_a_first_party_target() -> None:
 @pytest.mark.parametrize(
     ("rel", "text"),
     [
-        ("meiva_harness/agent/__init__.py", "from ..base import agents"),
-        ("meiva_harness/agent/graph/run.py", "from ...base import agents"),
+        ("meiva_harness/agent/__init__.py", "from ...base import agents"),
+        ("meiva_harness/agent/graph/run.py", "from ....base import agents"),
         ("standalone.py", "from .agent import graph"),
         ("", "from .agent import graph"),
     ],

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 from unittest.mock import AsyncMock
@@ -12,6 +13,7 @@ from langchain_core.messages import HumanMessage
 from base.host.boundary.json_values import is_object_dict
 from base.tests.langgraph_views import command_update, update_messages
 from meiva.sdk_surface import process_context
+from meiva_harness.agent.execution.tests.launch import install_harness_entrypoint
 from meiva_harness.agent.graph.exec.node import exec_node_impl
 from meiva_harness.agent.graph.exec.process import SubprocessExecProcess
 from meiva_harness.agent.graph.exec.tests.process_inputs import live_parent_facts
@@ -101,9 +103,12 @@ async def test_exec_node_checkpoints_child_attachment(tmp_path: Path):
     code = f"import meiva\nmeiva.self.attach({str(image)!r}, label='render result')"
     state = BaseAgentState(messages=[ai_message_with_code(code)], halted=False)
     runtime, config = make_runtime_and_config(AsyncMock(), {"llm_model": "claude-sonnet-5"})
+    home = tmp_path / "home"
+    install_harness_entrypoint(home)
+    facts = replace(live_parent_facts(), meiva_home=home)
 
     cmd = await exec_node_impl(
-        state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
+        state, runtime, config, process=SubprocessExecProcess(facts, rng=_rng())
     )
 
     update = command_update(cmd)
@@ -153,9 +158,12 @@ async def test_exec_node_compact_path_drops_notes_and_findings(tmp_path: Path):
         attach=AttachState(pending=[AttachEntry(path="/previous.png", label=None)]),
     )
     runtime, config = make_runtime_and_config(AsyncMock(), {"llm_model": "claude-sonnet-5"})
+    home = tmp_path / "home"
+    install_harness_entrypoint(home)
+    facts = replace(live_parent_facts(), meiva_home=home)
 
     cmd = await exec_node_impl(
-        state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
+        state, runtime, config, process=SubprocessExecProcess(facts, rng=_rng())
     )
 
     update = command_update(cmd)

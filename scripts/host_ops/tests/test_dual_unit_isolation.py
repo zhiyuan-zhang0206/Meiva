@@ -1,10 +1,13 @@
-"""Run against the two final-path, frozen wheel selections built for release verification."""
+"""Install and verify both frozen wheel selections in isolated virtual environments."""
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+
+_SOURCE = Path(__file__).resolve().parents[3]
 
 
 @pytest.mark.parametrize(
@@ -42,10 +45,34 @@ assert {'meiva-harness', 'langgraph', 'anthropic', 'openai', 'google-genai'} <= 
     ],
 )
 def test_installed_unit_resolves_only_its_payload(tmp_path: Path, unit: str, script: str) -> None:
-    root = os.environ.get("MEIVA_TEST_INSTALLED_UNITS")
-    if root is None:
-        pytest.skip("Build both frozen selections and set MEIVA_TEST_INSTALLED_UNITS")
-    executable = Path(root) / unit / "releases/proof/.venv/bin/python"
+    venv = tmp_path / unit / "releases/proof/.venv"
+    installed = subprocess.run(  # noqa: S603 - frozen installation in the test's final path
+        [
+            "uv",
+            "sync",
+            "--project",
+            str(_SOURCE),
+            "--package",
+            unit,
+            "--frozen",
+            "--no-default-groups",
+            "--no-editable",
+            "--python",
+            sys.executable,
+            "--reinstall-package",
+            unit,
+            "--reinstall-package",
+            "meiva-sdk",
+        ],
+        cwd=_SOURCE,
+        env={**os.environ, "UV_PROJECT_ENVIRONMENT": str(venv)},
+        capture_output=True,
+        text=True,
+        timeout=180,
+        check=False,
+    )
+    assert installed.returncode == 0, installed.stdout + installed.stderr
+    executable = venv / "bin/python"
     shared = """
 from importlib.metadata import distributions as installed
 from pathlib import Path

@@ -20,15 +20,15 @@ def test_a_test_that_launches_a_package_depends_on_what_its_entry_module_imports
 ) -> None:
     _write(tmp_path, "pyproject.toml", '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n')
     _write(tmp_path, "meiva_meta_harness/cli/__init__.py", "")
-    _write(tmp_path, "meiva_meta_harness/cli/__main__.py", "from cli import commands\n")
-    _write(tmp_path, "cli/commands.py", "")
+    _write(tmp_path, "meiva_meta_harness/cli/__main__.py", "from . import commands\n")
+    _write(tmp_path, "meiva_meta_harness/cli/commands.py", "")
     _write(
         tmp_path,
         "tests/unit/test_process.py",
         "import subprocess, sys\n"
         "\n"
         "def test_process():\n"
-        "    subprocess.run([sys.executable, '-m', 'cli', 'agents'])\n",
+        "    subprocess.run([sys.executable, '-m', 'meiva_meta_harness.cli', 'agents'])\n",
     )
 
     impact = test_impact.build_impact(tmp_path, frozenset({"tests/unit/test_process.py"}))
@@ -36,4 +36,6 @@ def test_a_test_that_launches_a_package_depends_on_what_its_entry_module_imports
     assert impact.runtime_tests("meiva_meta_harness/cli/__main__.py") == {
         "tests/unit/test_process.py"
     }
-    assert impact.runtime_tests("cli/commands.py") == {"tests/unit/test_process.py"}
+    assert impact.runtime_tests("meiva_meta_harness/cli/commands.py") == {
+        "tests/unit/test_process.py"
+    }

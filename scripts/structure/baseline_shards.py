@@ -2,7 +2,7 @@
 
 `scripts/structure/baseline/<component>/<area>.json` groups frozen entries
 by the first two components of their directory (`meiva_harness/agent/graph` ->
-`agent/graph.json`, `meiva_meta_harness/cli/commands/_x.py` -> `cli/commands.json`,
+`meiva_harness/agent.json`, `meiva_meta_harness/cli/commands/_x.py` -> `meiva_meta_harness/cli.json`,
 `scripts/lint_x.py` -> `scripts.json`). A shard maps section names to their
 entries and omits empty sections. One file per area
 keeps concurrent PRs off each other's lines. Existing entries can stay in their

@@ -148,10 +148,10 @@ bootstrap() {
   # System `python3` on macOS is 3.9 (no `tomllib`), so before `.venv` exists run the
   # stdlib installer under uv's checkout-pinned Python in a single uncompiled pass.
   if [ -x .venv/bin/python ]; then
-    .venv/bin/python "$REPO_ROOT/cli/python_install.py" --locked --inexact --no-compile-bytecode
+    .venv/bin/python "$REPO_ROOT/meiva_meta_harness/cli/python_install.py" --locked --inexact --no-compile-bytecode
   else
     uv run --no-project --python "$(tr -d '[:space:]' < "$REPO_ROOT/.python-version")" \
-      python "$REPO_ROOT/cli/python_install.py" --locked --inexact --no-compile-bytecode
+      python "$REPO_ROOT/meiva_meta_harness/cli/python_install.py" --locked --inexact --no-compile-bytecode
   fi
 
   # meiva:note

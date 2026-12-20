@@ -69,7 +69,7 @@ class HostShellSessions:
         env = session_env.session_environment(
             host,
             activate_venv=cwd_is_inside_checkout(cwd, host.checkout),
-            agent_id=identity.alias or 0,
+            agent_id=identity.alias,
         )
         allocated = self._host_client.allocate_shell(label=name, cwd=str(cwd), ttl_seconds=ttl)
         backend = self._backend(allocated.pty_socket)

@@ -49,8 +49,8 @@ def test_async_lint_exempts_a_package_tests_directory(
     from scripts.lint import async_no_sync_blocking as lint
 
     body = "import time\n\nasync def handler() -> None:\n    time.sleep(1)\n"
-    _write(tmp_path, "ops/agents/tests/test_handler.py", body)
-    _write(tmp_path, "ops/tests/test_ops.py", body)
+    _write(tmp_path, "meiva_meta_harness/operations/ops/agents/tests/test_handler.py", body)
+    _write(tmp_path, "meiva_meta_harness/operations/ops/tests/test_ops.py", body)
     (tmp_path / "base").mkdir()
     assert (
         lint.main(
@@ -62,7 +62,7 @@ def test_async_lint_exempts_a_package_tests_directory(
         == 0
     )
 
-    _write(tmp_path, "ops/agents/handler.py", body)
+    _write(tmp_path, "meiva_meta_harness/operations/ops/agents/handler.py", body)
     assert (
         lint.main(
             [],
@@ -104,7 +104,7 @@ def test_fixture_scope_lint_default_scan_reaches_a_package_tests_directory(
     _write(
         tmp_path,
         "pyproject.toml",
-        '[tool.pytest.ini_options]\ntestpaths = ["tests", "base/**/tests", "meiva_meta_harness/**/tests"]\n',
+        '[tool.pytest.ini_options]\ntestpaths = ["tests", "base/**/tests", "meiva_meta_harness/**/tests", "meiva_harness/**/tests"]\n',
     )
     fixture = """
         import os
@@ -124,7 +124,7 @@ def test_fixture_scope_lint_default_scan_reaches_a_package_tests_directory(
     _write(tmp_path, "meiva_harness/lm/tests/packages/conftest.py", fixture)
     assert lint.main([], repo_root=tmp_path) == 1
     in_package = capsys.readouterr().out
-    assert in_package == top_level.replace("tests/e2e/", "meiva/support/packages/tests/")
+    assert in_package == top_level.replace("tests/e2e/", "meiva_harness/lm/tests/packages/")
 
 
 def test_fixture_scope_lint_package_scope_needs_an_init_in_a_package_tests_directory(
@@ -135,11 +135,11 @@ def test_fixture_scope_lint_package_scope_needs_an_init_in_a_package_tests_direc
     _write(
         tmp_path,
         "pyproject.toml",
-        '[tool.pytest.ini_options]\ntestpaths = ["tests", "base/**/tests", "meiva_meta_harness/**/tests"]\n',
+        '[tool.pytest.ini_options]\ntestpaths = ["tests", "base/**/tests", "meiva_meta_harness/**/tests", "meiva_harness/**/tests"]\n',
     )
     _write(
         tmp_path,
-        "services/example/tests/conftest.py",
+        "meiva_meta_harness/example/tests/conftest.py",
         """
         import pytest
 
@@ -161,7 +161,7 @@ def test_fixture_scope_lint_ignores_a_module_that_is_not_a_test(
     _write(
         tmp_path,
         "pyproject.toml",
-        '[tool.pytest.ini_options]\ntestpaths = ["tests", "base/**/tests", "meiva_meta_harness/**/tests"]\n',
+        '[tool.pytest.ini_options]\ntestpaths = ["tests", "base/**/tests", "meiva_meta_harness/**/tests", "meiva_harness/**/tests"]\n',
     )
     _write(
         tmp_path,
@@ -181,7 +181,7 @@ def test_fixture_scope_lint_ignores_a_module_that_is_not_a_test(
 
 
 def _time_bomb_root(root: Path) -> None:
-    for name in (*_FRAMEWORK_DIRS, "scripts", "meizel", "tests"):
+    for name in (*_FRAMEWORK_DIRS, "scripts", "packaging", "tests"):
         (root / name).mkdir(exist_ok=True)
 
 
@@ -225,12 +225,16 @@ def _hook_selects(hook_id: str, path: str) -> bool:
             True,
         ),
         ("lint-fixture-scope", "base/packages/conftest_helper.py", False),
-        ("lint-async-no-sync-blocking", "gateway/routers/agents.py", True),
-        ("lint-async-no-sync-blocking", "gateway/agents/tests/test_x.py", False),
+        ("lint-async-no-sync-blocking", "meiva_meta_harness/browser_http/routers/agents.py", True),
+        (
+            "lint-async-no-sync-blocking",
+            "meiva_meta_harness/browser_http/agents/tests/test_x.py",
+            False,
+        ),
         ("lint-async-no-sync-blocking", "ops/tests/test_x.py", False),
-        ("types-codegen-fresh", "gateway/routers/agents.py", False),
+        ("types-codegen-fresh", "meiva_meta_harness/operations/ops/status.py", False),
         ("types-codegen-fresh", "meiva_meta_harness/browser_http/contracts/schedules.py", True),
-        ("types-codegen-fresh", "gateway/agents/tests/test_x.py", False),
+        ("types-codegen-fresh", "meiva_meta_harness/browser_http/agents/tests/test_x.py", False),
         ("types-codegen-fresh", "meiva_meta_harness/browser_http/contracts/config.py", True),
         ("types-codegen-fresh", "base/api_contracts/tests/test_contracts.py", False),
         (

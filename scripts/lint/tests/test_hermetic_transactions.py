@@ -17,7 +17,7 @@ _FRAMEWORK_DIRS = framework_dirs(roles_at(_REPO_ROOT))
 
 @pytest.fixture
 def fake_repo(tmp_path: Path) -> Path:
-    for rel in (*_FRAMEWORK_DIRS, "scripts"):
+    for rel in (*_FRAMEWORK_DIRS, "scripts", "packaging"):
         (tmp_path / rel).mkdir(parents=True, exist_ok=True)
     return tmp_path
 

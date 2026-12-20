@@ -2,8 +2,8 @@ name: Warm dependency and test caches
 
 # Hosted Actions caches are scoped by ref: a cache written by a pull-request run is
 # visible only to that PR, while the default branch's caches are readable by every
-# PR. CI runs on pull requests only (main has no push run), so nothing else writes
-# default-branch caches on push.
+# PR. This workflow seeds missing static results so those shared passes are
+# available even when a main CI run fails before reaching its cache report.
 #
 # This workflow maintains two kinds of `main` caches:
 # 1. Dependency caches (`python`, `node`, `native`): rebuilt whenever any dependency
@@ -87,7 +87,7 @@ jobs:
           warm_deps="false"
           while IFS= read -r path; do
             case "${path}" in
-              uv.lock|.python-version|.pre-commit-config.yaml|ui/web/pnpm-lock.yaml|base/cluster/dataplane/runtime_binaries.py|.github/actions/*|.github/workflows/cache-warm.yml)
+              uv.lock|.python-version|.pre-commit-config.yaml|ui/web/pnpm-lock.yaml|.github/actions/*|.github/workflows/cache-warm.yml)
                 warm_deps="true"
                 echo "Dependency input changed since ${base_sha}: ${path}"
                 break
@@ -160,7 +160,7 @@ jobs:
         uses: ./.github/actions/pnpm-install
 
   native:
-    name: Warm native runtime caches (Postgres, Redis, Playwright)
+    name: Warm Playwright browser cache
     needs: [decide]
     runs-on: ubuntu-24.04
     timeout-minutes: 30

@@ -357,7 +357,9 @@ async def test_a_byte_cut_resumes_after_the_last_accepted_row_even_if_it_is_a_cl
     publication = _cli_turn(writes, "newer")
     cli_key = f"reply:{publication}"
 
-    first = await _page(routes, 32, order="desc", before_prior_id="latest")
+    first = await _page(
+        routes, 32, order="desc", before=TimelineCursor(3).encode(), before_prior_id="latest"
+    )
     assert _keys(first) == [cli_key]
     assert first["next_cursor"] == TimelineCursor(2).encode()
     (cli_row,) = _entries(first)

@@ -1,9 +1,4 @@
-"""Service entry cold imports retain their ordinary HTTPX dependency.
-
-Each probe uses the process profile supplied by the roster and a fresh home.
-ENTRIES names service entries that reach HTTPX while importing their modules. The gateway
-entry is probed by `gateway/tests/observability/test_gateway_entry_imports_httpx.py`.
-"""
+"""Check each service's HTTPX import policy from a fresh interpreter and home."""
 
 from __future__ import annotations
 
@@ -17,19 +12,18 @@ import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
-# name -> MEIVA_PROCESS_PROFILE the roster sets; `child_httpx_probe.py` owns the modules each
-# entry imports.
-ENTRIES: dict[str, str] = {
-    "memory-indexer": "gateway",
-    "memory-search": "gateway",
-    "browser-mcp": "runner",
+# Process profile and whether the entry loads HTTPX during import.
+ENTRIES: dict[str, tuple[str, bool]] = {
+    "memory-indexer": ("gateway", True),
+    "memory-search": ("gateway", False),
+    "browser-mcp": ("runner", True),
 }
 _PROBE = Path(__file__).with_name("child_httpx_probe.py")
 
 
 @pytest.mark.parametrize("entry", list(ENTRIES))
-def test_service_entry_imports_httpx_in_a_fresh_process(entry: str, tmp_path: Path) -> None:
-    profile = ENTRIES[entry]
+def test_service_entry_httpx_import_policy(entry: str, tmp_path: Path) -> None:
+    profile, loads_httpx = ENTRIES[entry]
     home = tmp_path / "home"
     home.mkdir()
     env = {key: value for key, value in os.environ.items() if not key.startswith("MEIVA_")}
@@ -49,7 +43,4 @@ def test_service_entry_imports_httpx_in_a_fresh_process(entry: str, tmp_path: Pa
     assert proc.returncode == 0, proc.stderr
     report = json.loads(proc.stdout.strip().splitlines()[-1])
 
-    assert report["httpx_loaded"], (
-        f"{entry} no longer imports httpx at boot: remove it from ENTRIES in "
-        "tests/integration/mmh_mh/test_service_entries_httpx_import.py"
-    )
+    assert report["httpx_loaded"] is loads_httpx, f"Unexpected HTTPX import for {entry}"

@@ -51,7 +51,7 @@ def test_framework_scoped_lints_cover_every_framework_dir(scan_dirs: tuple[str, 
 def test_time_bomb_default_scan_covers_every_framework_directory(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], directory: str
 ) -> None:
-    for name in (*_FRAMEWORK_DIRS, "scripts", "tests"):
+    for name in (*_FRAMEWORK_DIRS, "packaging", "scripts", "tests"):
         (tmp_path / name).mkdir()
     target = tmp_path / directory / "tests" / "test_window.py"
     target.parent.mkdir()

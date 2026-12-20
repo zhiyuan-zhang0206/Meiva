@@ -235,10 +235,7 @@ async def test_claude_cli_uses_the_host_permissions_on_start_and_resume(
             "codeact": True,
             "send_advertised": sdk_access,
             "sdk_env": [
-                str(
-                    Path(__file__).resolve().parents[5]
-                    / "meiva_meta_harness/host/env/harness/meiva_python.sh"
-                ),
+                str(Path(__file__).resolve().parents[5] / "base/host/env/harness/meiva_python.sh"),
                 sys.executable,
                 str(config.provider_home / "fixture.sock"),
             ],

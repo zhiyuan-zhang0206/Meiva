@@ -248,7 +248,6 @@ async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Pa
 
     for suffix in (
         "inbox",
-        "turns",
         "cancel",
         "roster",
         "timeline",
@@ -261,6 +260,7 @@ async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Pa
     ):
         assert ("POST", f"/host-local/{suffix}") in route_map
 
+    assert ("POST", "/host-local/turns") not in route_map
     assert ("POST", "/host-local/user-live-agents") not in route_map
 
     roster_host = await route_map["POST", "/host-local/roster"](b"{}")

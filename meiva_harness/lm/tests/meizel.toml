@@ -1,5 +1,6 @@
 exports = ["packages"]
 
 [uses]
+"path_scopes.toml" = ["packages"]
 "test_overlay_fresh_process.py" = ["_overlay_child.py"]
 "test_provider_sdk_imports.py" = ["_provider_sdk_child.py"]

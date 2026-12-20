@@ -39,23 +39,15 @@ def test_transitive_relative_helpers_and_imported_tests_are_runtime_edges(tmp_pa
     _write(root, "base/leaf.py")
     _write(root, "tests/support/inner.py", "from base import leaf\n")
     _write(root, "tests/support/outer.py", "from . import inner\n")
-    _write(
-        root, "meiva_meta_harness/tests/base/test_shared.py", "from tests.support import outer\n"
-    )
-    _write(
-        root,
-        "tests/consumer/test_scenario.py",
-        "from meiva_meta_harness.tests.base import test_shared\n",
-    )
+    _write(root, "base/tests/test_shared.py", "from tests.support import outer\n")
+    _write(root, "tests/consumer/test_scenario.py", "from base.tests import test_shared\n")
     reverse = test_selector.build_import_reverse_map(root)
     assert reverse["base/leaf.py"] == {
-        "meiva_meta_harness/tests/base/test_shared.py",
+        "base/tests/test_shared.py",
         "tests/consumer/test_scenario.py",
     }
     _assert_selected(root, "tests/support/inner.py", "tests/consumer/test_scenario.py")
-    _assert_selected(
-        root, "meiva_meta_harness/tests/base/test_shared.py", "tests/consumer/test_scenario.py"
-    )
+    _assert_selected(root, "base/tests/test_shared.py", "tests/consumer/test_scenario.py")
 
 
 def test_shared_dependency_cycle_propagates_every_consumer(tmp_path: Path) -> None:
@@ -310,7 +302,7 @@ def test_an_internal_edit_still_runs_the_test_that_asserts_the_module(tmp_path: 
     )
     _write(
         root,
-        "meiva_harness/lm/tests/test_lm.py",
+        "base/lm/tests/test_lm.py",
         "from base.lm.retry import compute_backoff\n\ndef test_lm():\n    assert compute_backoff(2) == 200\n",
     )
     _write(root, "base/lm/__init__.py", "from base.lm.retry import compute_backoff\n")
@@ -334,7 +326,7 @@ def test_an_internal_edit_still_runs_the_test_that_asserts_the_module(tmp_path: 
     )
     internal = test_selector.select_tests(["base/lm/retry.py"], repo_root=root, base_ref=base)
     assert internal.decision == "SELECTED"
-    assert internal.tests == ("meiva_harness/lm/tests/test_lm.py", "tests/consumer/test_cli.py")
+    assert internal.tests == ("base/lm/tests/test_lm.py", "tests/consumer/test_cli.py")
 
     _write(
         root,
@@ -346,10 +338,7 @@ def test_an_internal_edit_still_runs_the_test_that_asserts_the_module(tmp_path: 
         ["base/lm/retry.py"], repo_root=root, base_ref=base
     )
     assert signature_changed.decision == "SELECTED"
-    assert signature_changed.tests == (
-        "meiva_harness/lm/tests/test_lm.py",
-        "tests/consumer/test_cli.py",
-    )
+    assert signature_changed.tests == ("base/lm/tests/test_lm.py", "tests/consumer/test_cli.py")
 
 
 _BATCH_BODY = """This pull request is based on the [main branch](https://github.com/o/r/tree/main) at [SHA 02af8a4dc690](https://github.com/o/r/commit/02af8a4dc690).

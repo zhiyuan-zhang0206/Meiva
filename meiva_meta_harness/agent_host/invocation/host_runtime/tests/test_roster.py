@@ -112,6 +112,7 @@ def test_schedule_environment_is_closed_and_carries_node_machine_name(tmp_path: 
         ProcessKind.SCHEDULE,
         environ={
             "PATH": "/usr/bin",
+            "PYTHONPATH": str(tmp_path / "foreign-source"),
             "LANG": "en_US.UTF-8",
             "HTTPS_PROXY": "http://proxy.invalid:8443",
             "BRAVE_API_KEY": "brave-fixture",
@@ -125,7 +126,6 @@ def test_schedule_environment_is_closed_and_carries_node_machine_name(tmp_path: 
         launch_facts={
             "MEIVA_MACHINE_NAME": "codex-user",
             "TZ": "UTC",
-            "PYTHONPATH": str(tmp_path / "src"),
             "MEIVA_HOST_SCHEDULE_SDK_SOCKET": str(tmp_path / "sdk.sock"),
             "MEIVA_SCHEDULE_ID": "1",
             "MEIVA_SCHEDULED_FOR": "2026-12-20T05:00:00+00:00",
@@ -138,7 +138,7 @@ def test_schedule_environment_is_closed_and_carries_node_machine_name(tmp_path: 
     assert env["MEIVA_NODE_HOME"] == str(home)
     assert env["MEIVA_HOME"] == str(home)
     assert env["MEIVA_MACHINE_NAME"] == "codex-user"
-    assert env["PYTHONPATH"] == str(tmp_path / "src")
+    assert "PYTHONPATH" not in env
     for name in (
         "BRAVE_API_KEY",
         "JINA_API_KEY",

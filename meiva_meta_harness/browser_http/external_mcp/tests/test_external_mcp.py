@@ -457,6 +457,7 @@ async def test_mcp_agent_listing_messaging_and_interrupt_tools_unit() -> None:
             "agents": [{"uuid": "u-405", "alias": 405, "label": "Lead"}],
             "total": 1,
             "next_cursor": None,
+            "unavailable_hosts": [],
         }
         assert backend.directory_reads == [
             (

@@ -88,7 +88,7 @@ def test_allowlist_round_trip_is_silent(state: object, caplog: pytest.LogCapture
 # test would see fewer than 6 warnings — order-dependent.
 #
 # Freshly-written checkpoints carry the models' real module
-# (`meiva_harness.agent.state_channels`); the legacy `meiva_harness.agent.state` names only appear in checkpoints written
+# (`meiva_harness.agent.state_channels`); the legacy `agent.state` names only appear in checkpoints written
 # before the split.
 def test_default_permissive_serde_warns_for_same_types(caplog: pytest.LogCaptureFixture) -> None:
     import langgraph.checkpoint.serde.jsonplus as _jsonplus
@@ -152,23 +152,21 @@ def test_allowlist_static_entries_always_present() -> None:
 
 
 def test_pre_split_agent_state_envelopes_fail_the_load() -> None:
-    """A checkpoint naming `("meiva_harness.agent.state", ...)` predates the channel split and is refused.
+    """A checkpoint naming `("agent.state", ...)` predates the channel split and is refused.
 
     Simulated with a subclass whose `__module__` is the pre-split value (the
     envelope writes `__class__.__module__`). The stock allowlist serde would
     silently hand back a raw dict; the framework serializer raises instead.
     """
     serde = build_checkpoint_serde()
-    pre_split = type("CompactState", (CompactState,), {"__module__": "meiva_harness.agent.state"})
+    pre_split = type("CompactState", (CompactState,), {"__module__": "agent.state"})
     blob = serde.dumps_typed(pre_split(version=2))
     with pytest.raises(PreSplitCheckpointEnvelopeError, match="pre-split"):
         serde.loads_typed(blob)
     nested = serde.dumps_typed({"channel": pre_split(version=2), "other": [1, 2]})
     with pytest.raises(PreSplitCheckpointEnvelopeError):
         serde.loads_typed(nested)
-    assert not {
-        pair for pair in checkpoint_msgpack_allowlist() if pair[0] == "meiva_harness.agent.state"
-    }
+    assert not {pair for pair in checkpoint_msgpack_allowlist() if pair[0] == "agent.state"}
 
 
 def test_current_envelopes_and_lookalike_text_load_normally() -> None:
@@ -176,9 +174,7 @@ def test_current_envelopes_and_lookalike_text_load_normally() -> None:
     state = CompactState(version=2)
     assert serde.loads_typed(serde.dumps_typed(state)) == state
     # A string that happens to be exactly the legacy module name is data, not an envelope.
-    assert serde.loads_typed(serde.dumps_typed({"note": "meiva_harness.agent.state"})) == {
-        "note": "meiva_harness.agent.state"
-    }
+    assert serde.loads_typed(serde.dumps_typed({"note": "agent.state"})) == {"note": "agent.state"}
 
 
 def test_static_allowlist_covers_all_nested_substates() -> None:

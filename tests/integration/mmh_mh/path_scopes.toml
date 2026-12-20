@@ -3,3 +3,6 @@
 "meiva.tests.fixtures.sdk" = [
     "test_daemon_shutdown_bound.py",
 ]
+"meiva_harness.lm.tests.packages.model_catalog" = [
+    "test_harness_selector_keeps_priced_ids.py",
+]

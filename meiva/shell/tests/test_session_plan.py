@@ -98,6 +98,12 @@ def test_a_session_outside_the_checkout_keeps_its_interpreter_but_not_activation
     assert host.launch_facts["VIRTUAL_ENV"] == "/checkout/.venv"
 
 
-def test_every_session_names_its_owner() -> None:
+def test_a_numbered_session_exports_its_owner_alias() -> None:
     env = session_environment(_host(), activate_venv=True, agent_id=41)
     assert env["MEIVA_AGENT_ID"] == "41"
+
+
+def test_a_uuid_only_session_drops_an_inherited_alias() -> None:
+    host = SessionHost(checkout=Path("/checkout"), launch_facts={"MEIVA_AGENT_ID": "41"})
+    env = session_environment(host, activate_venv=True, agent_id=None)
+    assert "MEIVA_AGENT_ID" not in env

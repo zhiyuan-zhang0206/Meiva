@@ -10,7 +10,7 @@ from scripts.rules.state.ambient_state.module import Tree
 from scripts.rules.state.ambient_state.tests.conftest import CONFIG
 
 _BUNDLE_SOURCE = """
-    from ops.wiring_bundle import root_bundle
+    from meiva_meta_harness.wiring_bundle import root_bundle
 
     @root_bundle
     class GatewayWiring:
@@ -18,7 +18,9 @@ _BUNDLE_SOURCE = """
 """
 
 
-def _sites(root: pathlib.Path, source: str, rel: str = "ops/routers/thing.py") -> dict[str, int]:
+def _sites(
+    root: pathlib.Path, source: str, rel: str = "meiva_meta_harness/routers/thing.py"
+) -> dict[str, int]:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(textwrap.dedent(source), encoding="utf-8")
@@ -28,21 +30,21 @@ def _sites(root: pathlib.Path, source: str, rel: str = "ops/routers/thing.py") -
 
 
 def _define_bundle(root: pathlib.Path) -> None:
-    path = root / "ops/wiring.py"
+    path = root / "meiva_meta_harness/wiring.py"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(textwrap.dedent(_BUNDLE_SOURCE), encoding="utf-8")
 
 
 def test_a_parameter_annotation_naming_a_bundle_is_a_site(tmp_path: pathlib.Path) -> None:
     _define_bundle(tmp_path)
-    source = "from ops.wiring import GatewayWiring\n\ndef f(w: GatewayWiring) -> None: ...\n"
+    source = "from meiva_meta_harness.wiring import GatewayWiring\n\ndef f(w: GatewayWiring) -> None: ...\n"
     assert _sites(tmp_path, source) == {"bundle-leak:GatewayWiring": 1}
 
 
 def test_a_return_attribute_and_nested_annotation_count_too(tmp_path: pathlib.Path) -> None:
     _define_bundle(tmp_path)
     source = """
-        from ops.wiring import GatewayWiring as W
+        from meiva_meta_harness.wiring import GatewayWiring as W
 
         def make() -> W: ...
 
@@ -55,22 +57,20 @@ def test_a_return_attribute_and_nested_annotation_count_too(tmp_path: pathlib.Pa
 def test_the_defining_module_may_use_its_own_bundle(tmp_path: pathlib.Path) -> None:
     _define_bundle(tmp_path)
     source = textwrap.dedent(_BUNDLE_SOURCE) + "\n\ndef build() -> GatewayWiring: ...\n"
-    assert _sites(tmp_path, source, "ops/wiring.py") == {}
+    assert _sites(tmp_path, source, "meiva_meta_harness/wiring.py") == {}
 
 
 def test_importing_a_bundle_to_unpack_it_is_not_an_annotation(tmp_path: pathlib.Path) -> None:
     _define_bundle(tmp_path)
-    source = (
-        "from ops.wiring import GatewayWiring\n\n\ndef f():\n    return GatewayWiring(db=None)\n"
-    )
+    source = "from meiva_meta_harness.wiring import GatewayWiring\n\n\ndef f():\n    return GatewayWiring(db=None)\n"
     assert _sites(tmp_path, source) == {}
 
 
 def test_a_class_without_the_marker_is_not_a_bundle(tmp_path: pathlib.Path) -> None:
-    path = tmp_path / "ops/plain.py"
+    path = tmp_path / "meiva_meta_harness/plain.py"
     path.parent.mkdir(parents=True)
     path.write_text("class Plain:\n    pass\n", encoding="utf-8")
-    source = "from ops.plain import Plain\n\ndef f(p: Plain) -> None: ...\n"
+    source = "from meiva_meta_harness.plain import Plain\n\ndef f(p: Plain) -> None: ...\n"
     assert _sites(tmp_path, source) == {}
 
 
@@ -102,11 +102,11 @@ def test_every_importer_reads_the_defining_module_once(tmp_path: pathlib.Path) -
     _define_bundle(tmp_path)
     importers: list[str] = []
     for index in range(5):
-        rel = f"ops/routers/thing{index}.py"
+        rel = f"meiva_meta_harness/routers/thing{index}.py"
         path = tmp_path / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
-            "from ops.wiring import GatewayWiring\n\n\n"
+            "from meiva_meta_harness.wiring import GatewayWiring\n\n\n"
             f"def f{index}(w: GatewayWiring) -> None: ...\n",
             encoding="utf-8",
         )
@@ -117,7 +117,7 @@ def test_every_importer_reads_the_defining_module_once(tmp_path: pathlib.Path) -
         assert ambient_state.measure(ast.parse(source), rel, tree, CONFIG) == {
             f"{rel}::bundle-leak:GatewayWiring": [4]
         }
-    assert reads["ops/wiring.py"] == 1
+    assert reads["meiva_meta_harness/wiring.py"] == 1
 
 
 def test_a_read_that_failed_is_asked_again(tmp_path: pathlib.Path) -> None:
@@ -126,26 +126,26 @@ def test_a_read_that_failed_is_asked_again(tmp_path: pathlib.Path) -> None:
     # transient miss becomes a permanent "this module defines no bundle". The second module pins
     # the key: a cache that held one answer for every module would answer it with the first one.
     _define_bundle(tmp_path)
-    other = tmp_path / "ops/other.py"
+    other = tmp_path / "meiva_meta_harness/other.py"
     other.write_text(
-        "from ops.wiring_bundle import root_bundle\n\n\n"
+        "from meiva_meta_harness.wiring_bundle import root_bundle\n\n\n"
         "@root_bundle\nclass OtherWiring:\n    db: object\n",
         encoding="utf-8",
     )
-    reads = {"ops/wiring.py": 0}
+    reads = {"meiva_meta_harness/wiring.py": 0}
     files = {path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*.py")}
     dirs = {path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*") if path.is_dir()}
 
     def read(rel: str) -> str | None:
-        if rel == "ops/wiring.py":
+        if rel == "meiva_meta_harness/wiring.py":
             reads[rel] += 1
             if reads[rel] == 1:
                 return None
         return (tmp_path / rel).read_text(encoding="utf-8")
 
     tree = Tree(files, read, dirs)
-    assert bundles_defined_in(tree, "ops.wiring") == frozenset()
-    assert bundles_defined_in(tree, "ops.wiring") == frozenset({"GatewayWiring"})
-    assert bundles_defined_in(tree, "ops.other") == frozenset({"OtherWiring"})
-    assert bundles_defined_in(tree, "ops.other") == frozenset({"OtherWiring"})
-    assert reads["ops/wiring.py"] == 2
+    assert bundles_defined_in(tree, "meiva_meta_harness.wiring") == frozenset()
+    assert bundles_defined_in(tree, "meiva_meta_harness.wiring") == frozenset({"GatewayWiring"})
+    assert bundles_defined_in(tree, "meiva_meta_harness.other") == frozenset({"OtherWiring"})
+    assert bundles_defined_in(tree, "meiva_meta_harness.other") == frozenset({"OtherWiring"})
+    assert reads["meiva_meta_harness/wiring.py"] == 2

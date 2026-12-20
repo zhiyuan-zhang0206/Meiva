@@ -45,10 +45,8 @@ from base.host.boundary.untyped import object_of  # noqa: E402
 CORE_DOMAINS = ("meiva_harness/agent", "meiva", "meiva_meta_harness/cli", "base", "ui")
 CORE_THRESHOLD_DEFAULT = 85.0
 
-# Per-risk-domain minimum line floors (percent). Each key is a domain
-# prefix: top-level packages ("ops") or second-level subdomains
-# ("services/backup"). A prefix matches every reported file whose path is the
-# prefix itself or starts with "prefix/".
+# Per-risk-domain minimum line floors (percent). A prefix matches every reported
+# file whose path is the prefix itself or starts with "prefix/".
 #
 # Calibrated 2026-08-29 from the first measuring CI run:
 # ops 92.6% / services 73.1% / meiva_builtins 81.6%. Floors sit 2-4 points
@@ -65,19 +63,6 @@ FLOORS: dict[str, float] = {
     "meiva_meta_harness": 70.0,
     "meiva_builtins": 78.0,
 }
-
-
-def _domain_of(path: str) -> str:
-    return path.split("/", 1)[0]
-
-
-def _subdomain_of(path: str) -> str:
-    parts = path.split("/")
-    return "/".join(parts[:2]) if len(parts) > 1 else parts[0]
-
-
-def _matches_prefix(path: str, prefix: str) -> bool:
-    return path == prefix or path.startswith(prefix + "/")
 
 
 def _is_raw_dict(value: object) -> TypeGuard[dict[object, object]]:
@@ -102,51 +87,32 @@ def _line_counts(path: str, entry: object) -> tuple[int, int]:
     return covered, valid
 
 
-def _aggregate(
-    files: Mapping[str, object],
-) -> tuple[dict[str, list[int]], dict[str, list[int]]]:
-    """Aggregate covered/valid line counts from the coverage.json file map.
-
-    Returns (per_domain, per_subdomain): per_domain keys are top-level
-    packages ("ops"); per_subdomain keys are the first two path segments
-    ("services/backup") — both maps hold [covered, valid] pairs.
-    """
-    per_domain: dict[str, list[int]] = defaultdict(lambda: [0, 0])
-    per_subdomain: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+def _aggregate(files: Mapping[str, object]) -> dict[str, list[int]]:
+    """Count each file under its path and every enclosing directory."""
+    by_prefix: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     for path, entry in files.items():
         covered, valid = _line_counts(path, entry)
-        per_domain[_domain_of(path)][0] += covered
-        per_domain[_domain_of(path)][1] += valid
-        per_subdomain[_subdomain_of(path)][0] += covered
-        per_subdomain[_subdomain_of(path)][1] += valid
-    return per_domain, per_subdomain
+        parts = path.split("/")
+        for depth in range(1, len(parts) + 1):
+            counts = by_prefix["/".join(parts[:depth])]
+            counts[0] += covered
+            counts[1] += valid
+    return by_prefix
 
 
 def _rate(covered: int, valid: int) -> float:
     return round(covered * 100.0 / valid, 1) if valid else 0.0
 
 
-def _prefix_rate(
-    per_domain: dict[str, list[int]],
-    per_subdomain: dict[str, list[int]],
-    prefix: str,
-) -> tuple[float, int, int]:
-    """Aggregated (rate, covered, valid) for a domain prefix."""
-    covered = valid = 0
-    table = per_subdomain if "/" in prefix else per_domain
-    for name, (c, v) in table.items():
-        if _matches_prefix(name, prefix):
-            covered += c
-            valid += v
+def _prefix_rate(by_prefix: Mapping[str, list[int]], prefix: str) -> tuple[float, int, int]:
+    covered, valid = by_prefix.get(prefix, [0, 0])
     return _rate(covered, valid), covered, valid
 
 
-def _core_rate(
-    per_domain: dict[str, list[int]], per_subdomain: dict[str, list[int]]
-) -> tuple[float, int, int]:
-    counts = [_prefix_rate(per_domain, per_subdomain, domain) for domain in CORE_DOMAINS]
-    covered = sum(count[1] for count in counts)
-    valid = sum(count[2] for count in counts)
+def _core_rate(by_prefix: Mapping[str, list[int]]) -> tuple[float, int, int]:
+    counts = [_prefix_rate(by_prefix, domain) for domain in CORE_DOMAINS]
+    covered = sum(c for _rate_, c, _v in counts)
+    valid = sum(v for _rate_, _c, v in counts)
     return _rate(covered, valid), covered, valid
 
 
@@ -164,8 +130,7 @@ def _print_domain_table(per_domain: dict[str, list[int]], floors: Mapping[str, f
 
 
 def _print_floored_subdomains(
-    per_domain: dict[str, list[int]],
-    per_subdomain: dict[str, list[int]],
+    by_prefix: Mapping[str, list[int]],
     floors: Mapping[str, float],
 ) -> None:
     floored_subdomains = [p for p in floors if "/" in p]
@@ -173,7 +138,7 @@ def _print_floored_subdomains(
         return
     print("floored subdomains:")
     for prefix in floored_subdomains:
-        rate, covered, valid = _prefix_rate(per_domain, per_subdomain, prefix)
+        rate, covered, valid = _prefix_rate(by_prefix, prefix)
         verdict = "ok" if rate >= floors[prefix] else f"FAIL (floor {floors[prefix]}%)"
         print(f"  {prefix:>20} {rate:>6}% ({covered}/{valid}) — floor {floors[prefix]}% {verdict}")
 
@@ -184,10 +149,11 @@ def check(files: Mapping[str, object], threshold: float, *, floors: Mapping[str,
     Returns 0 when every gate passes, 1 otherwise. Always prints the
     per-domain table.
     """
-    per_domain, per_subdomain = _aggregate(files)
+    by_prefix = _aggregate(files)
+    per_domain = {name: counts for name, counts in by_prefix.items() if "/" not in name}
     failures: list[str] = []
 
-    core_rate, core_covered, core_valid = _core_rate(per_domain, per_subdomain)
+    core_rate, core_covered, core_valid = _core_rate(by_prefix)
     print(
         f"core domains {'+'.join(CORE_DOMAINS)}: {core_rate}% "
         f"({core_covered}/{core_valid} lines) — threshold {threshold}%"
@@ -196,10 +162,10 @@ def check(files: Mapping[str, object], threshold: float, *, floors: Mapping[str,
         failures.append(f"core combined coverage {core_rate}% below {threshold}%")
 
     _print_domain_table(per_domain, floors)
-    _print_floored_subdomains(per_domain, per_subdomain, floors)
+    _print_floored_subdomains(by_prefix, floors)
 
     for prefix, floor in floors.items():
-        rate, _covered, valid = _prefix_rate(per_domain, per_subdomain, prefix)
+        rate, _covered, valid = _prefix_rate(by_prefix, prefix)
         if valid == 0:
             # Existence check, independent of the floor value: a floored
             # domain with no measured lines means the package vanished or

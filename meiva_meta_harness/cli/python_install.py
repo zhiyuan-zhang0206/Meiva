@@ -24,7 +24,7 @@ from typing import Protocol
 # Resolve imports from this trusted checkout, including in updater staging trees.
 if __name__ == "__main__":
     if not __package__:
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from base.toolchain.python_lock import violations
 from meiva_meta_harness.cli._python_index import PYPI_INDEX, python_index

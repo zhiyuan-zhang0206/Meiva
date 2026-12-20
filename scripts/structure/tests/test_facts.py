@@ -95,7 +95,7 @@ def test_literal_python_module_and_embedded_imports_share_resolution(tmp_path: P
 def test_resource_chain_keeps_only_final_path_and_known_missing_target(tmp_path: Path) -> None:
     found = evidence(
         make_repo(tmp_path),
-        "from pathlib import Path\nROOT = Path(__file__).resolve().parents[2]\n(ROOT / 'base' / 'future.txt').read_text()\n",
+        "from pathlib import Path\nROOT = Path(__file__).resolve().parents[3]\n(ROOT / 'base' / 'future.txt').read_text()\n",
     )
     assert [(fact.kind, fact.target) for fact in found.records] == [
         (facts.FactKind.RESOURCE, "base/future.txt")
@@ -106,7 +106,7 @@ def test_resource_chain_keeps_only_final_path_and_known_missing_target(tmp_path:
 def test_resource_root_shadow_is_lexical(tmp_path: Path) -> None:
     found = evidence(
         make_repo(tmp_path),
-        "from pathlib import Path\nROOT = Path(__file__).resolve().parents[2]\ndef unrelated(ROOT):\n return ROOT / 'opaque.txt'\n(ROOT / 'base/net/retry.py').read_text()\n",
+        "from pathlib import Path\nROOT = Path(__file__).resolve().parents[3]\ndef unrelated(ROOT):\n return ROOT / 'opaque.txt'\n(ROOT / 'base/net/retry.py').read_text()\n",
     )
     assert [fact.target for fact in found.records] == ["base/net/retry.py"]
 
@@ -123,7 +123,7 @@ def test_resource_root_requires_real_path_constructor_and_file_anchor(
 ) -> None:
     found = evidence(
         make_repo(tmp_path),
-        f"from pathlib import Path\ndef unrelated({shadow}):\n return Path(__file__).resolve().parents[2] / 'base/data.txt'\n",
+        f"from pathlib import Path\ndef unrelated({shadow}):\n return Path(__file__).resolve().parents[3] / 'base/data.txt'\n",
     )
     assert found.records == ()
 
@@ -131,7 +131,7 @@ def test_resource_root_requires_real_path_constructor_and_file_anchor(
 def test_resource_constructor_alias_is_supported(tmp_path: Path) -> None:
     found = evidence(
         make_repo(tmp_path),
-        "from pathlib import Path as FilePath\n(FilePath(__file__).resolve().parents[2] / 'base/data.txt').read_text()\n",
+        "from pathlib import Path as FilePath\n(FilePath(__file__).resolve().parents[3] / 'base/data.txt').read_text()\n",
     )
     assert [fact.target for fact in found.records] == ["base/data.txt"]
 
@@ -180,7 +180,7 @@ def test_embedded_dynamic_import_uses_the_same_binding_resolver(tmp_path: Path) 
 def test_recognized_resource_read_without_anchor_is_unknown(tmp_path: Path, read: str) -> None:
     found = evidence(
         make_repo(tmp_path),
-        "from pathlib import Path\nROOT = Path(__file__).resolve().parents[2]\n" + read,
+        "from pathlib import Path\nROOT = Path(__file__).resolve().parents[3]\n" + read,
     )
     assert found.records == ()
     assert len(found.unknown) == 1
@@ -247,7 +247,7 @@ def test_builtin_open_of_a_factory_result_retains_resource_unknown(tmp_path: Pat
 def test_repository_root_traversal_records_the_directory(tmp_path: Path) -> None:
     found = evidence(
         make_repo(tmp_path),
-        "from pathlib import Path\nROOT = Path(__file__).resolve().parents[2]\nROOT.rglob('*.py')\n",
+        "from pathlib import Path\nROOT = Path(__file__).resolve().parents[3]\nROOT.rglob('*.py')\n",
     )
     assert [fact.target for fact in found.records] == ["."]
 
@@ -594,7 +594,7 @@ def test_completed_query_releases_its_source_tree(tmp_path: Path) -> None:
 
 def test_resource_operation_distinguishes_read_from_path_construction(tmp_path: Path) -> None:
     root = make_repo(tmp_path)
-    prefix = "from pathlib import Path\nresource = Path(__file__).resolve().parents[2] / 'base/data.txt'\n"
+    prefix = "from pathlib import Path\nresource = Path(__file__).resolve().parents[3] / 'base/data.txt'\n"
     builder = evidence(root, prefix)
     reader = evidence(root, prefix + "resource.read_text()\n")
     assert builder.resource_reads == ()
@@ -624,7 +624,7 @@ def test_read_operations_require_eager_reads_or_proven_open_modes(
 ) -> None:
     found = evidence(
         make_repo(tmp_path),
-        "from pathlib import Path\nresource = Path(__file__).resolve().parents[2] / 'base/data.txt'\n"
+        "from pathlib import Path\nresource = Path(__file__).resolve().parents[3] / 'base/data.txt'\n"
         + operation,
     )
     assert [read.operation for read in found.resource_reads] == (
@@ -639,13 +639,13 @@ def test_read_operations_require_eager_reads_or_proven_open_modes(
         "def read(resource):\n resource.read_bytes()",
         "def read():\n helper().read_text()",
         "from pathlib import Path\nPath.read_text = replacement\n"
-        "(Path(__file__).resolve().parents[2] / 'base/data.txt').read_text()",
-        "from pathlib import Path\nresource = Path(__file__).resolve().parents[2] / 'base/data.txt'\n"
+        "(Path(__file__).resolve().parents[3] / 'base/data.txt').read_text()",
+        "from pathlib import Path\nresource = Path(__file__).resolve().parents[3] / 'base/data.txt'\n"
         "resource.read_text = replacement\nresource.read_text()",
         "import builtins\nbuiltins.open = replacement\n"
-        "from pathlib import Path\nbuiltins.open(Path(__file__).resolve().parents[2] / 'base/data.txt')",
+        "from pathlib import Path\nbuiltins.open(Path(__file__).resolve().parents[3] / 'base/data.txt')",
         "import builtins\nbuiltins.open = replacement\n"
-        "from pathlib import Path\nopen(Path(__file__).resolve().parents[2] / 'base/data.txt')",
+        "from pathlib import Path\nopen(Path(__file__).resolve().parents[3] / 'base/data.txt')",
     ],
 )
 def test_unproven_or_external_reads_have_no_positive_repository_operation(
@@ -665,7 +665,7 @@ def test_unproven_or_external_reads_have_no_positive_repository_operation(
 def test_known_read_cannot_hide_an_unsupported_file_loader(tmp_path: Path, loader: str) -> None:
     found = evidence(
         make_repo(tmp_path),
-        "from pathlib import Path\nresource = Path(__file__).resolve().parents[2] / 'base/net/retry.py'\n"
+        "from pathlib import Path\nresource = Path(__file__).resolve().parents[3] / 'base/net/retry.py'\n"
         "resource.read_text()\n" + loader,
     )
     assert [read.target for read in found.resource_reads] == ["base/net/retry.py"]
@@ -689,7 +689,7 @@ def test_file_loader_gap_blocks_otherwise_complete_python_subject_lca(tmp_path: 
     source = (
         "from base.net import retry\nfrom meiva.agents import api\n"
         "from pathlib import Path\nfrom importlib.util import spec_from_file_location\n"
-        "resource = Path(__file__).resolve().parents[2] / 'base/net/retry.py'\n"
+        "resource = Path(__file__).resolve().parents[3] / 'base/net/retry.py'\n"
         "resource.read_text()\nretry.backoff()\napi.spawn()\n"
     )
     index = placement.ModuleIndex(root)
@@ -713,7 +713,7 @@ def test_changed_path_builder_has_no_positive_read_operation(tmp_path: Path) -> 
     found = evidence(
         make_repo(tmp_path),
         "from pathlib import Path\nPath.resolve = replacement\n"
-        "resource = Path(__file__).resolve().parents[2] / 'base/data.txt'\nresource.read_text()\n",
+        "resource = Path(__file__).resolve().parents[3] / 'base/data.txt'\nresource.read_text()\n",
     )
     assert found.resource_reads == ()
     assert any(fact.target == "base/data.txt" for fact in found.records)

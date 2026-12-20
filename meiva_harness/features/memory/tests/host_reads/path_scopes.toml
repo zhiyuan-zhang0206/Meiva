@@ -1,0 +1,4 @@
+"base.paths.tests.homes" = ["."]
+"meiva_harness.lm.tests.packages.model_catalog" = ["test_meiva_memory_recall_hook.py"]
+"base.cluster.tests.machine_identity" = ["test_meiva_memory_inherit.py"]
+"base.log.tests.log_records" = ["test_meiva_memory_inherit.py"]

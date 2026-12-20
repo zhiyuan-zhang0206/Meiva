@@ -58,6 +58,7 @@ class FakeAppServer:
         self.compact_gate: asyncio.Future[None] | None = None
         self.compact_turn_ids: list[str] = []
         self.on_interrupt: Callable[[], None] | None = None
+        self.close_error: RuntimeError | None = None
         # meiva:note
         # A gate a test can hold shut to keep `turn/start` unanswered, so it can push a
         # notification into the window where the turn exists but its name does not.
@@ -129,13 +130,14 @@ class FakeAppServer:
 
     async def close(self) -> None:
         # meiva:note
-        # The real app-server process ends with the transport; a fake that stayed
-        # "alive" would make every close test pay the adapter's settle window and stop
-        # modelling the fact the close path checks.
+        # The transport owns shutdown. Model the parent exiting separately from
+        # any survivors its shutdown reports to the session.
         # meiva:link meiva_meta_harness/harness/docs/harness.md
         if self.probe is not None and self._pid is not None:
             self.probe.reap(self._pid)
         self.disconnect("closed by client")
+        if self.close_error is not None:
+            raise self.close_error
 
     def disconnect(self, reason: str = "app-server closed its stdout") -> None:
         if self.closed:

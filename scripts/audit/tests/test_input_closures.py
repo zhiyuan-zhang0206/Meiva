@@ -12,14 +12,14 @@ from scripts.ci import test_selector
 _FILES = {
     "pyproject.toml": (
         "[tool.pytest.ini_options]\n"
-        'testpaths = ["tests", "base/**/tests", "meiva_meta_harness/cli/**/tests", "scripts/**/tests"]\n'
+        'testpaths = ["tests", "base/**/tests", "meiva_meta_harness/**/tests", "scripts/**/tests"]\n'
     ),
     "conftest.py": 'pytest_plugins = ["tests.fixtures.env"]\n',
     "uv.lock": "",
     "tests/fixtures/env.py": "",
     "meiva_meta_harness/cli/__init__.py": "",
-    "cli/plugins/__init__.py": "",
-    "cli/plugins/guard.py": "",
+    "meiva_meta_harness/cli/plugins/__init__.py": "",
+    "meiva_meta_harness/cli/plugins/guard.py": "",
     "tests/unit/test_a.py": "from base.lm import engine\n\ndef test_a(): pass\n",
     "tests/unit/test_b.py": "def test_b(): pass\n",
     "tests/sub/conftest.py": "",
@@ -33,10 +33,10 @@ _FILES = {
     "meizel.policy.toml": "",
     "scripts/tests/test_reads_manifest.py": 'MANIFEST = "meizel.toml"\n',
     "base/lm/schema.json": "{}\n",
-    "meiva_harness/lm/tests/test_lm.py": "from base.lm import engine\n\ndef test_lm(): pass\n",
-    "meiva_harness/lm/tests/helper.py": "",
+    "base/lm/tests/test_lm.py": "from base.lm import engine\n\ndef test_lm(): pass\n",
+    "base/lm/tests/helper.py": "",
     "base/agents/runner.py": "",
-    "ops/worker.py": "",
+    "meiva_harness/worker.py": "",
     "scripts/tests/test_reads_github.py": 'WORKFLOW = ".github/workflows/ci.yml"\n',
     "scripts/tests/test_reads_agents.py": 'SKILLS = root / ".agents" / "skills"\n',
     "scripts/tests/test_reads_skill.py": 'NAME = "SKILL.md"\n',
@@ -88,7 +88,7 @@ def test_a_data_file_reaches_the_tests_that_may_read_it_unseen(repo: Path) -> No
     entry = input_closures.closures(repo, _FILES)["scripts/tests/test_reads_data.py"]
     assert "files" in entry
     assert "base/lm/schema.json" in _files(entry)
-    assert "ops/worker.py" not in _files(entry)
+    assert "meiva_harness/worker.py" not in _files(entry)
     other = input_closures.closures(repo, _FILES)["tests/unit/test_b.py"]
     assert "base/lm/schema.json" not in _files(other)
 

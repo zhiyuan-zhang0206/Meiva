@@ -24,6 +24,10 @@ _RUNTIME_SUFFIXES = {
     ".js",
     ".html",
 }
+_EXTENSIONLESS_RUNTIME_FILES = {
+    "meiva_builtins/features/memory/template/.githooks/pre-commit",
+    "meiva_builtins/features/memory/template/memory/machines/.gitkeep",
+}
 _EXCLUDED = {"tests", "test", "fixtures", "__pycache__", ".git", ".venv"}
 
 
@@ -42,7 +46,7 @@ class PackageFiles(BuildHookInterface[WheelBuilderConfig]):
                 path.is_file()
                 and not _EXCLUDED.intersection(relative.parts)
                 and path.name not in {"conftest.py", "meizel.toml"}
-                and path.suffix in _RUNTIME_SUFFIXES
+                and (path.suffix in _RUNTIME_SUFFIXES or name in _EXTENSIONLESS_RUNTIME_FILES)
             ):
                 include[str(path)] = relative.as_posix()
         include[str(source / "LICENSE")] = f"{roots[0]}/LICENSE"

@@ -296,8 +296,8 @@ def test_a_record_round_trips_and_a_tree_without_one_is_not_a_release(tmp_path: 
 # The stdlib-only web entrypoint reads the same release-record cases through its own small
 # reader; this owner test keeps the checked-in fixture derived from `ReleaseRecord`.
 _RECORD_FIXTURE = (
-    Path(__file__).resolve().parents[2]
-    / "host"
+    Path(__file__).resolve().parents[3]
+    / "meiva_meta_harness/host"
     / "tests"
     / "fixtures"
     / "release_record_cases.json"

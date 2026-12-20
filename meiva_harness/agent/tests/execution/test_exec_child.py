@@ -9,7 +9,6 @@ from collections.abc import Mapping
 from pathlib import Path
 from uuid import UUID
 
-import pytest
 from langchain_core.messages import HumanMessage
 
 import meiva
@@ -24,7 +23,7 @@ from meiva_harness.agent.execution.protocol import (
     read_result,
     write_request,
 )
-from meiva_harness.agent.execution.tests.launch import exec_launch
+from meiva_harness.agent.execution.tests.launch import exec_launch, install_harness_entrypoint
 
 AGENT_ID = 424242
 
@@ -319,6 +318,7 @@ def test_help_is_meiva_target_accepts_only_agent_visible_sdk_objects() -> None:
 
 
 def test_child_attach_registration_reaches_result_envelope(tmp_path: Path) -> None:
+    install_harness_entrypoint(tmp_path / "home")
     image = tmp_path / "render.png"
     image.write_bytes(b"png")
     proc, _request, result = spawn_real_child(
@@ -335,6 +335,7 @@ def test_child_attach_registration_reaches_result_envelope(tmp_path: Path) -> No
 
 
 def test_child_attach_rejected_for_text_only_model(tmp_path: Path) -> None:
+    install_harness_entrypoint(tmp_path / "home")
     proc, _request, result = spawn_real_child(
         tmp_path,
         "import meiva\nmeiva.self.attach('/tmp/render.png')",
@@ -462,9 +463,10 @@ def _declare_machine_name(tmp_path: Path) -> None:
 
 
 def test_child_help_hides_attach_for_text_only_model(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     _declare_machine_name(tmp_path)
+    install_harness_entrypoint(tmp_path / "home")
     proc, _request, _result = spawn_real_child(
         tmp_path,
         "import meiva, io, contextlib\n"
@@ -480,9 +482,10 @@ def test_child_help_hides_attach_for_text_only_model(
 
 
 def test_child_help_keeps_attach_for_media_capable_model(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     _declare_machine_name(tmp_path)
+    install_harness_entrypoint(tmp_path / "home")
     proc, _request, _result = spawn_real_child(
         tmp_path,
         "import meiva, io, contextlib\n"
@@ -498,9 +501,10 @@ def test_child_help_keeps_attach_for_media_capable_model(
 
 
 def test_child_help_hides_attach_for_withdrawn_model(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     _declare_machine_name(tmp_path)
+    install_harness_entrypoint(tmp_path / "home")
     proc, _request, _result = spawn_real_child(
         tmp_path,
         "import meiva, io, contextlib\n"
@@ -511,7 +515,7 @@ def test_child_help_hides_attach_for_withdrawn_model(
         "withdrawn = replace(catalog.models['glm-5.3'], "
         "spawnable=False, unavailable_fallback='glm-5.3', "
         "media_types=frozenset({'image'}))\n"
-        "fixture = replace(catalog, models={**catalog.models, 'glm-vision-fixture': withdrawn})\n"
+        "fixture = catalog.model_copy(update={'models': {**catalog.models, 'glm-vision-fixture': withdrawn}})\n"
         "meiva.__sdk_installation__ = replace(meiva.__sdk_installation__, catalog=fixture)\n"
         "process_context.bind_context(replace(meiva.context, catalog=fixture))\n"
         "buf = io.StringIO()\n"

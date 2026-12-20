@@ -56,6 +56,7 @@ def test_linked_file_policy_accepts_workspace_under_the_antigravity_account_home
     config = HostConfig.model_validate(
         {
             **original.model_dump(),
+            "meiva_harness_executable": account / "bin" / "meiva-agent-runtime",
             "agents": [
                 {
                     **agent.model_dump(),

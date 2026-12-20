@@ -40,6 +40,7 @@ def _hostile_environment() -> dict[str, str]:
         "HOME": "/Users/attacker",
         "PATH": "/usr/bin:/bin",
         "USER": "user",
+        "PYTHONPATH": "/untrusted/source",
         "LOGNAME": "user",
         "LANG": "en_US.UTF-8",
         "LC_ALL": "en_US.UTF-8",
@@ -83,7 +84,7 @@ def _hostile_environment() -> dict[str, str]:
 
 _FACT_TEMPLATES: dict[ProcessKind, dict[str, str]] = {
     ProcessKind.HOST: {"MEIVA_MACHINE_NAME": "mini"},
-    ProcessKind.DEPLOY: {"PYTHONPATH": "{launch}"},
+    ProcessKind.DEPLOY: {},
     ProcessKind.DEPLOY_CHILD: {},
     ProcessKind.DEPLOY_DETACHED: {},
     ProcessKind.MEIVA_HARNESS: {"MEIVA_MACHINE_NAME": "mini", "TZ": "UTC"},
@@ -102,7 +103,6 @@ _FACT_TEMPLATES: dict[ProcessKind, dict[str, str]] = {
         "MEIVA_SCHEDULED_FOR": "2026-12-20T05:00:00+00:00",
         "MEIVA_MACHINE_NAME": "mini",
         "TZ": "UTC",
-        "PYTHONPATH": "{launch}",
     },
     ProcessKind.AGENT_SHELL: {"MEIVA_AGENT_ID": "42"},
     ProcessKind.WEB: {"MEIVA_NODE_GATEWAY_URL": "http://127.0.0.1:8280"},
@@ -126,7 +126,7 @@ _FACT_TEMPLATES: dict[ProcessKind, dict[str, str]] = {
 
 def _facts_for(kind: ProcessKind, *, sidecar: SidecarKind | None, root: Path) -> dict[str, str]:
     del sidecar
-    values = {"root": str(root), "launch": str(root / "launch")}
+    values = {"root": str(root)}
     return {name: value.format(**values) for name, value in _FACT_TEMPLATES[kind].items()}
 
 
@@ -231,6 +231,7 @@ def test_every_recipe_is_closed_against_a_hostile_parent(
 
     assert not (set(result) & FORBIDDEN_ENV_NAMES)
     assert _SECRET_VALUE not in result.values()
+    assert "PYTHONPATH" not in result
     assert "SOME_UNLISTED_KNOB" not in result
     assert "MEIVA_CLUSTER_SECRET" not in result
     _assert_homes(result, recipe)

@@ -220,6 +220,7 @@ def fake_repo(tmp_path: Path) -> Path:
     for rel in (
         *_FRAMEWORK_DIRS,
         "scripts",
+        "packaging",
         "tests",
         "base/lm",
     ):

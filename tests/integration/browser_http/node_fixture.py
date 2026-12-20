@@ -359,7 +359,7 @@ async def user_cli(home: Path, *args: str) -> tuple[int, str, str]:
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
-        "cli",
+        "meiva_meta_harness.cli",
         "agents",
         "--node-config",
         str(home / "user.json"),

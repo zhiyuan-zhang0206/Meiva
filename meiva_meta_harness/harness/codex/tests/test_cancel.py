@@ -69,8 +69,13 @@ async def test_a_command_that_survives_sigkill_is_reported_as_residue(tmp_path: 
         assert [observation.pid for observation in report.remaining] == [5150]
         assert report.remaining[0].command == TOOL_MARKER
         assert report.waited_ms >= 100.0
-        with pytest.raises(RuntimeError, match="process"):
+        assert harness.probe.signals == [(5150, SIGTERM), (5150, SIGKILL)]
+        assert harness.probe.is_alive(5150)
+        close_error = RuntimeError("Codex process tree did not stop: (5150,)")
+        harness.server.close_error = close_error
+        with pytest.raises(RuntimeError, match="process tree did not stop") as failure:
             await harness.session.close(reason="residue test")
+        assert failure.value is close_error
     finally:
         await harness.stop()
 

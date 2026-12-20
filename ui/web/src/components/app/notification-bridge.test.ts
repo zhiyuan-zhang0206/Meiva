@@ -20,14 +20,20 @@ function setView(view: { visible: boolean; focused: boolean; search: string }) {
   if (window.location.search !== view.search) window.history.replaceState(null, "", `/${view.search}`);
 }
 
-function mount(readSnapshot: (signal: AbortSignal) => Promise<unknown>, pending?: unknown) {
+async function mount(readSnapshot: () => Promise<unknown>, pending?: unknown) {
+  const fetch = vi.fn(async () => new Response(JSON.stringify(await readSnapshot())))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ authenticated: true })));
+  const api = createHostApi({ fetch }, vi.fn(), () => "https://console.example");
+  await api.checkAuth();
   const invoke = vi.fn((command: string, _args?: unknown) => {
     if (command !== "app_take_pending_click") return Promise.resolve(null);
     const click = pending;
     pending = undefined;
     return Promise.resolve(click);
   });
-  stop = startNotificationBridge(invoke, readSnapshot);
+  stop = startNotificationBridge(invoke, api.notificationSnapshot, () => ({
+    visible, focused, search: window.location.search,
+  }), vi.fn());
   return {
     calls: () => invoke.mock.calls.filter(([command]) => command === "app_notify").map(([, args]) => args),
     click: (value: unknown) => { pending = value; },
@@ -36,9 +42,6 @@ function mount(readSnapshot: (signal: AbortSignal) => Promise<unknown>, pending?
 
 beforeEach(() => {
   vi.useFakeTimers();
-  vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visible ? "visible" : "hidden");
-  vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
-  vi.spyOn(console, "error").mockImplementation(() => undefined);
   setView({ visible: true, focused: true, search: "" });
 });
 
@@ -52,7 +55,7 @@ afterEach(() => {
 it.each(fixture.reconciliation)("renders $name", async ({ initial, events, expected_calls }) => {
   setView(initial);
   let snapshot = snapshots.get(events[0].snapshot ?? "");
-  const bridge = mount(() => Promise.resolve(snapshot));
+  const bridge = await mount(() => Promise.resolve(snapshot));
   await settle();
   for (const event of events.slice(1)) {
     if (event.type === "state" && event.search !== undefined) {
@@ -67,7 +70,7 @@ it.each(fixture.reconciliation)("renders $name", async ({ initial, events, expec
 });
 
 it.each(fixture.pending_clicks)("opens $name while the first snapshot is unavailable", async ({ pending, expected_path }) => {
-  mount(() => Promise.reject(new Error("snapshot unavailable")), pending);
+  await mount(() => Promise.reject(new Error("snapshot unavailable")), pending);
   await settle();
   expect(window.location.pathname + window.location.search).toBe(expected_path);
 });
@@ -75,7 +78,7 @@ it.each(fixture.pending_clicks)("opens $name while the first snapshot is unavail
 it("handles a warm tap even while a previous poll is stalled", async () => {
   const { pending, expected_path } = fixture.pending_clicks[0];
   const read = vi.fn(() => new Promise(() => undefined));
-  const bridge = mount(read);
+  const bridge = await mount(read);
   await settle();
   bridge.click(pending);
   window.dispatchEvent(new Event("meiva-notification-tap"));
@@ -85,14 +88,14 @@ it("handles a warm tap even while a previous poll is stalled", async () => {
 });
 
 it("uses the production validator and leaves the presented set intact on malformed or failed snapshots", async () => {
-  const read = vi.fn<(signal: AbortSignal) => Promise<unknown>>()
+  const read = vi.fn<() => Promise<unknown>>()
     .mockResolvedValueOnce(snapshots.get("both_kinds"));
   for (const row of fixture.invalid_snapshots.filter(({ schema_rejects }) => schema_rejects)) {
     read.mockResolvedValueOnce(row.snapshot);
   }
   read.mockRejectedValueOnce(new Error("offline"));
   read.mockResolvedValue(snapshots.get("empty"));
-  const bridge = mount(read);
+  const bridge = await mount(read);
   await settle();
   const initialCalls = bridge.calls();
   expect(initialCalls).toHaveLength(2);

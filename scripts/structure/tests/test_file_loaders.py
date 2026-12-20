@@ -14,7 +14,7 @@ def test_unexecuted_or_changed_file_loader_remains_unknown(tmp_path: Path, opera
     text = (
         "from pathlib import Path\n"
         "from importlib.util import spec_from_file_location, module_from_spec\n"
-        "ROOT = Path(__file__).resolve().parents[2]\n"
+        "ROOT = Path(__file__).resolve().parents[3]\n"
         "spec = spec_from_file_location('probe', ROOT / 'base/net/probe.py')\n"
         "module = module_from_spec(spec)\n" + operation
     )
@@ -35,7 +35,7 @@ def test_loaded_source_unknown_is_not_masked_by_known_execution(tmp_path: Path) 
     text = (
         "from pathlib import Path\n"
         "from importlib.util import spec_from_file_location, module_from_spec\n"
-        "ROOT = Path(__file__).resolve().parents[2]\n"
+        "ROOT = Path(__file__).resolve().parents[3]\n"
         "spec = spec_from_file_location('probe', ROOT / 'base/net/probe.py')\n"
         "module = module_from_spec(spec)\n"
         "spec.loader.exec_module(module)\n"
@@ -53,7 +53,7 @@ def test_loaded_source_unknown_is_not_masked_by_known_execution(tmp_path: Path) 
 _PREFIX = (
     "from pathlib import Path\n"
     "from importlib.util import spec_from_file_location, module_from_spec\n"
-    "ROOT = Path(__file__).resolve().parents[2]\n"
+    "ROOT = Path(__file__).resolve().parents[3]\n"
     "spec = spec_from_file_location('probe', ROOT / 'base/net/probe.py')\n"
     "module = module_from_spec(spec)\n"
 )

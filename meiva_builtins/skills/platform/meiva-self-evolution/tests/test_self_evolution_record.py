@@ -263,20 +263,17 @@ def test_task_prompt_of_falls_back_to_the_transcript(record: Any) -> None:
     assert record.task_prompt_of(collected) == "Fix the flaky test."
 
 
-def test_msg_text_skips_thinking_and_tool_use_blocks(record: Any) -> None:
-    silent_turn = [
-        {"type": "thinking", "thinking": "internal reasoning"},
-        {"type": "tool_use", "name": "execute_code", "input": {"code": "import meiva"}},
-    ]
-    spoken_turn = [
-        {"type": "thinking", "thinking": "internal reasoning"},
-        {"type": "text", "text": "Checking the logs now."},
-        {"type": "tool_use", "name": "execute_code", "input": {"code": "import meiva"}},
-        {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAA"}},
-    ]
-
-    assert record._msg_text(silent_turn) == ""
-    assert record._msg_text(spoken_turn) == "Checking the logs now. image_url"
+def test_record_preserves_the_rendered_transcript_and_final_output(record: Any) -> None:
+    spoken = "Checking the logs now. image_url"
+    transcript = (
+        {"type": "ai", "content": ""},
+        {"type": "ai", "content": spoken},
+    )
+    result = record.build_record(
+        _run(transcript=transcript, meta=record_module.AgentMeta("user", "terminated", spoken))
+    )
+    assert result["transcript"] == list(transcript)
+    assert result["final_output"] == spoken
 
 
 _EVIDENCE_FIELDS = frozenset(
