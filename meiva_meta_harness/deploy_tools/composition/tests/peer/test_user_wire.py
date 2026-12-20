@@ -423,7 +423,8 @@ async def test_cross_node_questions_are_relayed_to_the_owning_node(tmp_path: Pat
             _JSON_OBJ.validate_json(timeline.content)["entries"]
         )
         (reply,) = entries
-        assert reply["input_source"] == "user"
+        assert reply["input_source"] == "other"
+        assert reply["input_origin"] == "system"
         assert reply["input"] == 'Re: question #1 "Ship it?"\n\nAnswer: yes'
         after = await http.get(f"/api/agents/{_RELAY_AGENT}/questions")
         assert _JSON_OBJ.validate_json(after.content)["open"] == []

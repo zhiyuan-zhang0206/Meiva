@@ -37,6 +37,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     HostScopeCheck,
     SenderLookup,
     inbound_content,
+    inbound_source,
 )
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurn,
@@ -511,7 +512,9 @@ async def render_timeline_entry(
     include_work: bool = True,
 ) -> dict[str, object]:
     fact = item.fact
-    input_source = "user" if fact.receipt.principal == user else "other"
+    input_source = (
+        "user" if fact.receipt.principal == user and inbound_source(fact) == "user" else "other"
+    )
     user_chat = fact.kind == "chat" and input_source == "user"
     details, replayed_input = await render_projected_turn(
         reader,

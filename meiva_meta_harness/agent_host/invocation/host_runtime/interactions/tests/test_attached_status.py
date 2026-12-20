@@ -8,6 +8,7 @@ from uuid import UUID
 
 import pytest
 
+from base.agents.messages.envelope import REPLY_SOURCE
 from base.api_contracts.conversation.live_timeline import LiveTimelinePage
 from base.api_contracts.external_bridge.wire import (
     BridgeBinding,
@@ -32,7 +33,12 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.
 from meiva_meta_harness.cluster.authority.peer_contract.authority import AuthorityState
 from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
-from meiva_meta_harness.domain.inbox.host_write import PrincipalNotAuthorizedError
+from meiva_meta_harness.domain.inbox.host_write import (
+    InboundRequest,
+    OperationKey,
+    OriginPrincipal,
+    PrincipalNotAuthorizedError,
+)
 
 _BINDING = BridgeBinding(
     agent_uuid=AGENT,
@@ -171,3 +177,46 @@ def test_agent_run_status_from_attached_maps_and_rejects_unknown() -> None:
     assert agent_run_status_from_attached("unavailable") == "unavailable"
     with pytest.raises(ValueError, match="Unknown attached run status"):
         agent_run_status_from_attached("unknown")  # type: ignore[arg-type]
+
+
+async def test_attached_chat_marks_question_reply_as_system_note(tmp_path: Path) -> None:
+    writes = _writes(tmp_path)
+    user = OriginPrincipal(f"user:{CLUSTER}")
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+        _ = writes.stage_inbound(
+            conn,
+            InboundRequest(AGENT, user, OperationKey("chat-1"), "chat", "Normal chat"),
+            target=AGENT,
+        )
+        _ = writes.stage_inbound(
+            conn,
+            InboundRequest(
+                AGENT,
+                user,
+                OperationKey("answer-1"),
+                "chat",
+                'Re: question #1 "Ship?"\n\nAnswer: yes',
+                json.dumps({"source": REPLY_SOURCE}),
+            ),
+            target=AGENT,
+        )
+    payload = await attached_chat_page(
+        writes,
+        AGENT,
+        before=None,
+        limit=10,
+        user=user.value,
+        authorize=lambda _state: None,
+        clock=lambda: _STAMP,
+        active_binding=lambda _agent: _BINDING,
+    )
+    assert payload is not None
+    entries = LiveTimelinePage.model_validate_json(json.dumps(payload)).entries
+    by_input = {entry.input: entry for entry in entries if entry.entry_kind != "cli_turn"}
+    chat = by_input["Normal chat"]
+    reply = by_input['Re: question #1 "Ship?"\n\nAnswer: yes']
+    assert chat.input_source == "user"
+    assert chat.input_origin == user.value
+    assert reply.input_source == "other"
+    assert reply.input_origin == "system"

@@ -16,6 +16,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     HostScopeCheck,
     bridge_home,
+    inbound_source,
     record_free_home,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import (
@@ -65,6 +66,8 @@ def _inbox_group(conn: Connection, fact: HostInboundFact, user: str, *, seq: int
         is not None
     )
     origin = fact.receipt.principal.value
+    from_user = origin in (user, "user")
+    is_user = from_user and inbound_source(fact) == "user"
     entry: dict[str, object] = {
         "inbox_id": idx,
         "inbox_id_decimal": str(idx),
@@ -73,18 +76,14 @@ def _inbox_group(conn: Connection, fact: HostInboundFact, user: str, *, seq: int
         "status": "completed" if acked else "received",
         "input": fact.content,
         "reply": None,
-        "input_source": "user" if origin in (user, "user") else "other",
-        "input_origin": origin,
+        "input_source": "user" if is_user else "other",
+        "input_origin": "system" if from_user and not is_user else origin,
         "kind": fact.kind,
         "delivery": fact.delivery.value,
     }
     if stamp is not None:
         entry["input_created_at"] = stamp.isoformat()
-    entry.update(
-        input_metadata_fields(
-            fact, user_chat=entry["input_source"] == "user" and fact.kind == "chat"
-        )
-    )
+    entry.update(input_metadata_fields(fact, user_chat=is_user and fact.kind == "chat"))
     return Group((entry,), stamp, seq - 1)
 
 

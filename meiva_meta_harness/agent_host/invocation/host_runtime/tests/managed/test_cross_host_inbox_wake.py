@@ -539,3 +539,17 @@ async def test_bridge_question_answer_hints_once(tmp_path: Path) -> None:
     await asyncio.sleep(0)
     assert queue.empty()
     bridge.hub.unsubscribe_stream(stream, queue)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=_app),
+        base_url="https://test",
+        headers={"Authorization": f"Bearer {_DAEMON_TOKEN}", PAIRING_HEADER: _PAIRING},
+    ) as daemon:
+        page = await daemon.post(BRIDGE_PULL, json=_SCOPE.model_dump(mode="json"))
+    assert page.status_code == 200, page.text
+    (item,) = BridgePage.model_validate_json(page.content).items
+    assert item.content == (
+        "<system_note>\n"
+        "Reply from the human:\n\n"
+        'Re: question #1 "Is the fixture ready?"\n\nAnswer: yes'
+        "\n</system_note>"
+    )

@@ -151,7 +151,7 @@ def inbound_source_from_origin(principal: OriginPrincipal, operation_key: str) -
 
 def inbound_source(fact: HostInboundFact) -> str:
     principal = fact.receipt.principal
-    if principal.value.startswith("user:"):
+    if principal.value == "user" or principal.value.startswith("user:"):
         source = _user_source(fact.payload_json)
     elif principal.value == "system" and fact.kind == HARNESS_HANDOFF_KIND:
         source = "system:harness_switch"

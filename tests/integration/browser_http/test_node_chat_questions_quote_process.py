@@ -152,6 +152,8 @@ async def test_sdk_questions_answer_once_via_a_different_signed_ingress(
             f"{_TARGET}/timeline?order=desc",
             lambda r: _timeline_completed(r, input_contains="Skipped by the user."),
         )
+        assert receipt.json()["entries"][0]["input_source"] == "other"
+        assert receipt.json()["entries"][0]["input_origin"] == "system"
         assert "Skipped by the user." in receipt.json()["entries"][0]["input"]
         assert "Test note" in receipt.json()["entries"][0]["input"]
 

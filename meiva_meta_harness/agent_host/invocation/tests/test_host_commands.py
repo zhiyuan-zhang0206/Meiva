@@ -204,6 +204,7 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
     [
         (f"user:{CLUSTER}", "human-chat", None, None),
         (f"user:{CLUSTER}", "answer", '{"source":"reply"}', "Reply from the human"),
+        ("user", "answer-bare", '{"source":"reply"}', "Reply from the human"),
         (
             f"agent:{_CODEX_AGENT}",
             "peer",
