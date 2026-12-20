@@ -32,6 +32,8 @@ from base.host.env.agent_env import (
     MEIVA_HOME_ENV,
     MEIVA_PYTHON_ENV,
     MEIVA_PYTHON_EXECUTABLE_ENV,
+    SCHEDULE_ID_ENV,
+    SCHEDULED_FOR_ENV,
 )
 from base.host.env.credential_contract import CREDENTIAL_NAMES
 from base.host.env.harness_paths import harness_child_path, harness_unit_path
@@ -404,17 +406,22 @@ PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] =
             agent_auth_env=AGENT_AUTH_ENV,
         ),
         _process_lifecycle.ProcessKind.EXTERNAL_PROBE: _EXTERNAL_PROBE_RECIPE,
-        _process_lifecycle.ProcessKind.SCHEDULE_JOB: _EXTERNAL_PROBE_RECIPE,
+        _process_lifecycle.ProcessKind.SCHEDULE_JOB: ProcessRecipe(
+            os_keys=_EXTERNAL,
+            path_mode=PathMode.HARNESS_CHILD,
+            host_home_env=HOST_HOME_ENV,
+            meiva_home_env=MEIVA_HOME_ENV,
+        ),
         _process_lifecycle.ProcessKind.SCHEDULE: ProcessRecipe(
-            os_keys=_BASE,
+            os_keys=_EXTERNAL,
             path_mode=PathMode.UNCHANGED,
             launch_facts=(
                 LaunchFact(HOST_NAME_ENV),
                 LaunchFact("TZ"),
-                LaunchFact(HOST_SCHEDULE_SDK_SOCKET_ENV, _PATH_FACT, required=False),
+                LaunchFact(HOST_SCHEDULE_SDK_SOCKET_ENV, _PATH_FACT),
                 LaunchFact("PYTHONPATH", _PATH_LIST_FACT),
-                LaunchFact("MEIVA_SCHEDULE_ID", _INTEGER_FACT, required=False),
-                LaunchFact("MEIVA_SCHEDULED_FOR", required=False),
+                LaunchFact(SCHEDULE_ID_ENV, _INTEGER_FACT),
+                LaunchFact(SCHEDULED_FOR_ENV),
             ),
             host_home_env=HOST_HOME_ENV,
             meiva_home_env=MEIVA_HOME_ENV,
@@ -574,7 +581,6 @@ def _recipe_for(
     external = resolved in (
         _process_lifecycle.ProcessKind.EXTERNAL_CLI,
         _process_lifecycle.ProcessKind.EXTERNAL_PROBE,
-        _process_lifecycle.ProcessKind.SCHEDULE_JOB,
     )
     rule = _resolve_harness(harness, required=external)
     if not external and harness is not None:

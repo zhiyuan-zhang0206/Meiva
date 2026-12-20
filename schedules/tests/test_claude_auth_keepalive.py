@@ -297,7 +297,9 @@ def test_credential_variables_never_reach_either_child_and_cwd_is_neutral(
             "ANTHROPIC_API_KEY": "k1",
             "ANTHROPIC_AUTH_TOKEN": "k2",
             "CLAUDE_CODE_OAUTH_TOKEN": "k3",
-            "KEEP_ME": "yes",
+            "KEEP_ME": "discarded",
+            "HTTPS_PROXY": "http://proxy.invalid:8443",
+            "CLAUDE_CONFIG_DIR": "/wrong",
         },
         locate=_locate_found,
         run_command=calls,
@@ -305,10 +307,13 @@ def test_credential_variables_never_reach_either_child_and_cwd_is_neutral(
 
     assert len(calls.envs) == 2
     for env in calls.envs:
-        assert env["ANTHROPIC_API_KEY"] == ""
-        assert env["ANTHROPIC_AUTH_TOKEN"] == ""
-        assert env["CLAUDE_CODE_OAUTH_TOKEN"] == ""
-        assert env["KEEP_ME"] == "yes"
+        assert env == {
+            "PATH": env["PATH"],
+            "HOME": str(tmp_path / "user"),
+            "MEIVA_NODE_HOME": str(tmp_path / "user" / ".meiva" / "host"),
+            "MEIVA_HOME": str(tmp_path),
+            "HTTPS_PROXY": "http://proxy.invalid:8443",
+        }
     assert calls.cwds == [tmp_path / "user", tmp_path / "user"]
 
 

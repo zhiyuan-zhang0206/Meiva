@@ -13,11 +13,13 @@ import httpx
 
 from base.agents.inbox.host_write import OperationKey
 from base.agents.inbox.sqlite_store import read_inbound_facts
+from base.clock import SYSTEM_TIMERS
 from base.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.daemon.http_transport import start_daemon_http
 from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_of
+from base.host.env.processes import ProcessHomes
 from services.agent_runner.agent_host.invocation.agent_message_delivery import (
     NODE_OUTBOX,
     AgentHome,
@@ -95,8 +97,17 @@ def _engine(delivery: AgentMessageDelivery, work: Path) -> HostScheduleEngine:
     engine = HostScheduleEngine(
         HostScheduleDatabases(writes, lambda: (OTHER_AGENT,)),
         HostScheduleSink(writes, delivery),
-        ScriptLaunch(Path("python"), work, {}, work / "node-schedules"),
+        ScriptLaunch(
+            Path("python"),
+            work,
+            {},
+            work / "work",
+            ProcessHomes(work, work, work),
+            "mini",
+            work / "schedule.sock",
+        ),
         lambda: _NOW,
+        timers=SYSTEM_TIMERS,
     )
     engine.recover()
     return engine

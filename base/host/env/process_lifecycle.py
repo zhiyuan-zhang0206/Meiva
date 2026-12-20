@@ -430,7 +430,7 @@ def _unit(
 
 
 _EXTERNAL_KINDS: Final[frozenset[ProcessKind]] = frozenset(
-    {ProcessKind.EXTERNAL_CLI, ProcessKind.EXTERNAL_PROBE, ProcessKind.SCHEDULE_JOB}
+    {ProcessKind.EXTERNAL_CLI, ProcessKind.EXTERNAL_PROBE}
 )
 
 
@@ -548,6 +548,7 @@ def _normalized_table() -> dict[tuple[ProcessKind, str | None], Lifecycle]:
             _stop(_SIGTERM, STOP_DEFAULT_GRACE_S, StopTarget.PID),
             HostDeath.PARENT_GROUP,
         ),
+        (ProcessKind.SCHEDULE_JOB, None): _schedule_job(),
         (ProcessKind.SCHEDULE, None): _lifecycle(
             RestartOwner.SCHEDULE,
             Group.OWN_SESSION,
@@ -653,9 +654,6 @@ def _normalized_table() -> dict[tuple[ProcessKind, str | None], Lifecycle]:
         }
     )
     rows.update({(ProcessKind.EXTERNAL_PROBE, harness): _probe() for harness in EXTERNAL_HARNESSES})
-    rows.update(
-        {(ProcessKind.SCHEDULE_JOB, harness): _schedule_job() for harness in EXTERNAL_HARNESSES}
-    )
     rows.update(
         {(ProcessKind.SIDECAR, sidecar.value): _sidecar(sidecar) for sidecar in SidecarKind}
     )

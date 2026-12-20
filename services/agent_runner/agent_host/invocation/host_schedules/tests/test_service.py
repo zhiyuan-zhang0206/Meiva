@@ -19,8 +19,10 @@ from base.api_contracts.web.schedules import (
     ScheduleLogsView,
     ScheduleRunView,
 )
+from base.clock import SYSTEM_TIMERS
 from base.db.sqlite.schema import ensure_database
 from base.db.sqlite.schemas.host import HOST_DB
+from base.host.env.processes import ProcessHomes
 from base.host.net.peer_exchange import PeerErrorReply
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.host_schedules.contracts import (
@@ -92,8 +94,17 @@ def service(tmp_path: Path) -> HostSchedulesService:
     engine = HostScheduleEngine(
         _Databases(tmp_path),
         _Sink(),
-        ScriptLaunch(Path(sys.executable), tmp_path, {"PATH": "/usr/bin:/bin"}, tmp_path / "work"),
+        ScriptLaunch(
+            Path(sys.executable),
+            tmp_path,
+            {"PATH": "/usr/bin:/bin"},
+            tmp_path / "work",
+            ProcessHomes(tmp_path, tmp_path, tmp_path),
+            "mini",
+            tmp_path / "schedule.sock",
+        ),
         lambda: _NOW,
+        timers=SYSTEM_TIMERS,
     )
     _ = engine.create(
         None,

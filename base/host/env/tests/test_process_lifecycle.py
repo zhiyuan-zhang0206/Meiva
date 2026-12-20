@@ -46,10 +46,7 @@ def _all_lifecycles() -> list[tuple[tuple[ProcessKind, str | None], Lifecycle]]:
 def _all_plans() -> list[tuple[ProcessKind, str | None, SpawnPlan]]:
     plans: list[tuple[ProcessKind, str | None, SpawnPlan]] = []
     for (kind, variant), _lifecycle in _all_lifecycles():
-        if kind is ProcessKind.EXTERNAL_CLI or kind in (
-            ProcessKind.EXTERNAL_PROBE,
-            ProcessKind.SCHEDULE_JOB,
-        ):
+        if kind is ProcessKind.EXTERNAL_CLI or kind in (ProcessKind.EXTERNAL_PROBE,):
             plans.append((kind, variant, spawn_plan(kind, harness=variant)))
         elif kind is ProcessKind.SIDECAR:
             plans.append((kind, variant, spawn_plan(kind, sidecar=SidecarKind(variant))))
@@ -82,7 +79,6 @@ def test_the_lifecycle_table_covers_every_kind_and_variant_once() -> None:
         if kind in (
             ProcessKind.EXTERNAL_CLI,
             ProcessKind.EXTERNAL_PROBE,
-            ProcessKind.SCHEDULE_JOB,
         ):
             expected.update((kind, harness) for harness in EXTERNAL_HARNESSES)
         elif kind is ProcessKind.SIDECAR:
@@ -117,7 +113,7 @@ def test_own_session_kinds_and_host_turn_children() -> None:
     assert (ProcessKind.EXTERNAL_CLI, "codex") not in own
     assert (ProcessKind.EXTERNAL_CLI, "claude_code") not in own
     assert (ProcessKind.TOOL, None) not in own
-    assert (ProcessKind.SCHEDULE_JOB, "claude_code") not in own
+    assert (ProcessKind.SCHEDULE_JOB, None) not in own
 
 
 def test_host_death_for_turn_children_stays_in_the_launchd_group() -> None:
@@ -255,7 +251,6 @@ def test_unit_lifecycle_yields_canonical_plist_values() -> None:
         - {
             ProcessKind.EXTERNAL_CLI,
             ProcessKind.EXTERNAL_PROBE,
-            ProcessKind.SCHEDULE_JOB,
         }
     ):
         with pytest.raises(ValueError, match="not a launchd unit"):

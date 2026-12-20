@@ -97,6 +97,9 @@ _FACT_TEMPLATES: dict[ProcessKind, dict[str, str]] = {
     ProcessKind.EXTERNAL_PROBE: {},
     ProcessKind.SCHEDULE_JOB: {},
     ProcessKind.SCHEDULE: {
+        "MEIVA_HOST_SCHEDULE_SDK_SOCKET": "{root}/schedule.sock",
+        "MEIVA_SCHEDULE_ID": "1",
+        "MEIVA_SCHEDULED_FOR": "2026-12-20T05:00:00+00:00",
         "MEIVA_MACHINE_NAME": "mini",
         "TZ": "UTC",
         "PYTHONPATH": "{launch}",
@@ -133,7 +136,6 @@ def _cases() -> list[tuple[ProcessKind, SidecarKind | None, str | None]]:
         if kind in (
             ProcessKind.EXTERNAL_CLI,
             ProcessKind.EXTERNAL_PROBE,
-            ProcessKind.SCHEDULE_JOB,
         ):
             cases.extend((kind, None, harness) for harness in _EXTERNAL_HARNESSES)
         elif kind is ProcessKind.SIDECAR:
@@ -183,7 +185,6 @@ def _assert_recipe_shape(kind: ProcessKind, recipe: object) -> None:
         assert kind in (
             ProcessKind.EXTERNAL_CLI,
             ProcessKind.EXTERNAL_PROBE,
-            ProcessKind.SCHEDULE_JOB,
         )
     names = set(recipe.os_keys) | {name for name, _ in recipe.fixed_env}
     names.update(fact.name for fact in recipe.launch_facts)

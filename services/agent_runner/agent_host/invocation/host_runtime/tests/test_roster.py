@@ -125,6 +125,9 @@ def test_schedule_environment_is_closed_and_carries_node_machine_name(tmp_path: 
             "MEIVA_MACHINE_NAME": "codex-user",
             "TZ": "UTC",
             "PYTHONPATH": str(tmp_path / "src"),
+            "MEIVA_HOST_SCHEDULE_SDK_SOCKET": str(tmp_path / "sdk.sock"),
+            "MEIVA_SCHEDULE_ID": "1",
+            "MEIVA_SCHEDULED_FOR": "2026-12-20T05:00:00+00:00",
         },
     )
     assert env["PATH"] == "/usr/bin"

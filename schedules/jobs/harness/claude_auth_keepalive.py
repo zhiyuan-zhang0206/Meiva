@@ -22,8 +22,11 @@ from base import telemetry
 from base.daemon.schedules.inputs import ScheduleInputs
 
 from base.host.env.harness.convergence import CommandResult
-from base.host.env.harness_binaries import locate_harness_binary, with_harness_path
-from base.host.env.processes import closed_cli_environment
+from base.host.env.harness_binaries import locate_harness_binary
+from base.host.env.lifecycle import run_bounded
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import ProcessHomes, process_environment
+from base.paths.host_home import host_home
 from base.telemetry.process_logging import init_gateway_process
 from schedules.plans.harness.claude_keepalive import (
     KEEPALIVE_PROMPT,
@@ -64,15 +67,15 @@ def default_command_runner(
     stdin: str | None,
 ) -> CommandResult:
     try:
-        res = subprocess.run(
+        res = run_bounded(
+            ProcessKind.SCHEDULE_JOB,
             list(argv),
             input=stdin,
-            timeout=timeout,
+            timeout_s=timeout,
             capture_output=True,
             text=True,
             env=dict(env),
             cwd=cwd,
-            check=False,
         )
     except subprocess.TimeoutExpired as exc:
         return CommandResult(
@@ -98,15 +101,10 @@ def _decide(
     *,
     now: datetime,
     user_home: Path,
-    base_env: Mapping[str, str],
+    env: Mapping[str, str],
     locate: Callable[[Path, Mapping[str, str]], str | None],
     run_command: CommandRunner,
 ) -> KeepaliveDecision:
-    env = closed_cli_environment(
-        "claude_code",
-        parent=base_env,
-        recipe=with_harness_path(base_env, home=user_home),
-    )
     claude = locate(user_home, env)
     if claude is None:
         return decide_without_run("claude_not_found")
@@ -141,10 +139,15 @@ def execute_round(
     locate: Callable[[Path, Mapping[str, str]], str | None],
     run_command: CommandRunner,
 ) -> None:
+    environment = process_environment(
+        ProcessKind.SCHEDULE_JOB,
+        environ=base_env,
+        homes=ProcessHomes(user_home, host_home(base_env, user_home=user_home), inputs.home),
+    )
     decision = _decide(
         now=slot,
         user_home=user_home,
-        base_env=base_env,
+        env=environment,
         locate=locate,
         run_command=run_command,
     )

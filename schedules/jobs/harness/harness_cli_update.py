@@ -11,6 +11,10 @@ from pathlib import Path
 
 from base import telemetry
 from base.daemon.schedules.inputs import ScheduleInputs
+from base.host.env.lifecycle import run_bounded
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import ProcessHomes, process_environment
+from base.paths.host_home import host_home
 from base.telemetry.process_logging import init_gateway_process
 from base.host.env.harness.convergence import (
     CommandResult,
@@ -25,13 +29,13 @@ _EVENT_NAME = "harness_cli_update_round"
 
 def default_shell_runner(command: str, *, timeout: float, env: Mapping[str, str]) -> CommandResult:
     try:
-        res = subprocess.run(
+        res = run_bounded(
+            ProcessKind.SCHEDULE_JOB,
             ["bash", "-c", command],
-            timeout=timeout,
+            timeout_s=timeout,
             capture_output=True,
             text=True,
             env=dict(env),
-            check=False,
         )
         return CommandResult(
             exit_code=res.returncode,
@@ -55,12 +59,17 @@ def execute_round(
     base_env: Mapping[str, str],
     run_shell: ShellRunner,
 ) -> None:
+    environment = process_environment(
+        ProcessKind.SCHEDULE_JOB,
+        environ=base_env,
+        homes=ProcessHomes(user_home, host_home(base_env, user_home=user_home), inputs.home),
+    )
     report = converge_local_harness_clis(
         user_home=user_home,
         meiva_home=inputs.home,
         now=slot,
         source="schedule",
-        base_env=base_env,
+        exec_env=environment,
         run_shell=run_shell,
     )
     decision = decide_round(report)

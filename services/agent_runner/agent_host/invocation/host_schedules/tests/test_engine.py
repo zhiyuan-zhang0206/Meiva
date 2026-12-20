@@ -14,11 +14,12 @@ from uuid import UUID
 
 import pytest
 
+from base.clock import SYSTEM_TIMERS
 from base.db.sqlite.schema import ensure_database
 from base.db.sqlite.schemas.host import HOST_DB
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.env.agent_env import HOST_SCHEDULE_SDK_SOCKET_ENV
+from base.host.env.processes import ProcessHomes
 from services.agent_runner.agent_host.invocation.host_schedules.engine import (
     LOG_FILE,
     HostScheduleEngine,
@@ -33,6 +34,7 @@ from services.agent_runner.agent_host.invocation.host_schedules.plan import (
 from services.agent_runner.agent_host.invocation.host_schedules.store import (
     NewSchedule,
     RunRow,
+    format_instant,
     read_schedule,
     recent_runs,
     start_run,
@@ -118,11 +120,14 @@ def rig(tmp_path: Path) -> _Rig:
     launch = ScriptLaunch(
         interpreter=Path(sys.executable),
         source_root=tmp_path,
-        environment={"PATH": "/usr/bin:/bin"},
+        environ={"PATH": "/usr/bin:/bin"},
+        homes=ProcessHomes(tmp_path, tmp_path, tmp_path),
+        node="mini",
+        sdk_socket=tmp_path / "schedule.sock",
         work_root=tmp_path / "node-schedules",
         builtins={"hello": release},
     )
-    engine = HostScheduleEngine(databases, sink, launch, clock)
+    engine = HostScheduleEngine(databases, sink, launch, clock, SYSTEM_TIMERS)
     engine.recover()
     return _Rig(engine, databases, sink, clock)
 
@@ -243,17 +248,22 @@ def test_a_launched_script_binds_the_schedule_identity_and_socket_environment(
     launch = ScriptLaunch(
         interpreter=Path(sys.executable),
         source_root=Path(__file__).resolve().parents[6],
-        environment={
-            "PATH": os.environ.get("PATH", os.defpath),
-            "HOME": str(tmp_path),
-            "MEIVA_HOME": str(home),
-            "MEIVA_MACHINE_NAME": "mini",
+        environ={
+            "PATH": os.defpath,
+            "LC_CTYPE": "C.UTF-8",
+            "HOME": "/wrong",
+            "MEIVA_MACHINE_NAME": "stale",
             "TZ": "UTC",
-            HOST_SCHEDULE_SDK_SOCKET_ENV: str(socket),
+            "HTTPS_PROXY": "http://proxy.invalid:8443",
+            "ANTHROPIC_API_KEY": "credential-fixture",
+            "UNRELATED": "discarded",
         },
+        homes=ProcessHomes(tmp_path, tmp_path / "node", home),
+        node="mini",
+        sdk_socket=socket,
         work_root=tmp_path / "node-schedules",
     )
-    engine = HostScheduleEngine(rig.databases, rig.sink, launch, rig.clock)
+    engine = HostScheduleEngine(rig.databases, rig.sink, launch, rig.clock, SYSTEM_TIMERS)
     engine.recover()
     script = """
 import json
@@ -286,6 +296,10 @@ with open_schedule_entry(home=resolve_meiva_home()) as inputs:
         ).isoformat(),
         "socket": os.environ.get("MEIVA_HOST_SCHEDULE_SDK_SOCKET"),
         "argv": sys.argv[1:],
+        # macOS adds this key when starting Python.
+        "environment": {
+            key: value for key, value in os.environ.items() if key != "__CF_USER_TEXT_ENCODING"
+        },
         "errors": errors,
     }))
 """
@@ -312,6 +326,20 @@ with open_schedule_entry(home=resolve_meiva_home()) as inputs:
     )
     outcome = object_of(json.loads, line.removeprefix("CONTRACT "))
     assert is_object_dict(outcome)
+    assert outcome.pop("environment") == {
+        "PATH": os.defpath,
+        "LC_CTYPE": "C.UTF-8",
+        "HOME": str(tmp_path),
+        "MEIVA_NODE_HOME": str(tmp_path / "node"),
+        "MEIVA_HOME": str(home),
+        "MEIVA_MACHINE_NAME": "mini",
+        "TZ": "Asia/Shanghai",
+        "HTTPS_PROXY": "http://proxy.invalid:8443",
+        "PYTHONPATH": str(launch.source_root),
+        "MEIVA_SCHEDULE_ID": str(row.id),
+        "MEIVA_SCHEDULED_FOR": format_instant(_T0),
+        "MEIVA_HOST_SCHEDULE_SDK_SOCKET": str(socket),
+    }
     assert outcome == {
         "agent_id": None,
         "owns_loop": False,

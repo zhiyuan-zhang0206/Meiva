@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import logging
 import os
-import signal
 import subprocess
 import threading
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import AbstractContextManager, suppress
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -14,7 +13,16 @@ from sqlite3 import Connection
 from typing import Final, Protocol
 from uuid import UUID
 
-from base.agents.context.identity import SCHEDULE_ID_ENV, SCHEDULED_FOR_ENV
+from base.clock import Timers
+from base.host.env.agent_env import (
+    HOST_NAME_ENV,
+    HOST_SCHEDULE_SDK_SOCKET_ENV,
+    SCHEDULE_ID_ENV,
+    SCHEDULED_FOR_ENV,
+)
+from base.host.env.lifecycle import stop
+from base.host.env.process_lifecycle import ProcessKind, spawn_plan
+from base.host.env.processes import ProcessHomes, process_environment
 
 from .builtins import BUILTIN_PREFIX
 from .plan import FireDecision, RunObservation, RunState, decide_fire, settle_run
@@ -88,8 +96,11 @@ class MessageSink(Protocol):
 class ScriptLaunch:
     interpreter: Path
     source_root: Path
-    environment: Mapping[str, str]
+    environ: Mapping[str, str]
     work_root: Path
+    homes: ProcessHomes
+    node: str
+    sdk_socket: Path
     # The release's built-in scripts by name, for rows whose `script_ref` is `builtin:<name>`.
     builtins: Mapping[str, Path] = field(default_factory=dict[str, Path])
 
@@ -134,6 +145,7 @@ class HostScheduleEngine:
     sink: MessageSink
     launch: ScriptLaunch
     now: Callable[[], datetime]
+    timers: Timers
     register_process: RegisterProcess | None = None
     wake: Callable[[], None] = field(default=lambda: None, repr=False)
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False, repr=False)
@@ -149,8 +161,7 @@ class HostScheduleEngine:
         now = self.now()
         with self.databases.host_transaction(write=True) as conn:
             for run in running_runs(conn):
-                with suppress(ProcessLookupError, PermissionError):
-                    os.killpg(run.pgid, signal.SIGKILL)
+                _ = stop(ProcessKind.SCHEDULE, run.pgid, timers=self.timers)
                 finish_run(
                     conn,
                     run.schedule_id,
@@ -167,9 +178,7 @@ class HostScheduleEngine:
         # A run never outlives the host: it ends `interrupted` whatever it was doing, so there is
         # no grace period to wait out.
         for run in runs.values():
-            with suppress(ProcessLookupError, PermissionError):
-                os.killpg(run.process.pid, signal.SIGKILL)
-            _ = run.process.wait()
+            _ = stop(ProcessKind.SCHEDULE, run.process, timers=self.timers)
         now = self.now()
         with self.databases.host_transaction(write=True) as conn:
             for schedule_id, nominal in runs:
@@ -306,13 +315,19 @@ class HostScheduleEngine:
         workdir = self.launch.work_root / str(row.id)
         workdir.mkdir(mode=0o700, parents=True, exist_ok=True)
         _ = (workdir / SCRIPT_FILE).write_text(text, encoding="utf-8")
-        environment = {
-            **self.launch.environment,
-            "TZ": row.trigger.timezone,
-            "PYTHONPATH": str(self.launch.source_root),
-            SCHEDULE_ID_ENV: str(row.id),
-            SCHEDULED_FOR_ENV: format_instant(nominal),
-        }
+        environment = process_environment(
+            ProcessKind.SCHEDULE,
+            environ=self.launch.environ,
+            homes=self.launch.homes,
+            launch_facts={
+                HOST_NAME_ENV: self.launch.node,
+                HOST_SCHEDULE_SDK_SOCKET_ENV: str(self.launch.sdk_socket),
+                "TZ": row.trigger.timezone,
+                "PYTHONPATH": str(self.launch.source_root),
+                SCHEDULE_ID_ENV: str(row.id),
+                SCHEDULED_FOR_ENV: format_instant(nominal),
+            },
+        )
         with (workdir / LOG_FILE).open("wb") as log:
             process = subprocess.Popen(  # noqa: S603 - the interpreter and a fixed file name
                 [str(self.launch.interpreter), SCRIPT_FILE],
@@ -321,7 +336,7 @@ class HostScheduleEngine:
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=subprocess.STDOUT,
-                start_new_session=True,
+                start_new_session=spawn_plan(ProcessKind.SCHEDULE).start_new_session,
             )
         try:
             with self.databases.host_transaction(write=True) as conn:
@@ -329,9 +344,7 @@ class HostScheduleEngine:
             if self.register_process is not None:
                 self.register_process(process.pid, row.id, nominal)
         except BaseException:
-            with suppress(ProcessLookupError, PermissionError):
-                os.killpg(process.pid, signal.SIGKILL)
-            _ = process.wait()
+            _ = stop(ProcessKind.SCHEDULE, process, timers=self.timers)
             raise
         self._runs[(row.id, nominal)] = _Run(process, now + timedelta(seconds=row.timeout_seconds))
 
@@ -349,9 +362,7 @@ class HostScheduleEngine:
             if verdict is None:
                 continue
             # The leader is gone or past its deadline: nothing of the run outlives it.
-            with suppress(ProcessLookupError, PermissionError):
-                os.killpg(run.process.pid, signal.SIGKILL)
-            _ = run.process.wait()
+            _ = stop(ProcessKind.SCHEDULE, run.process, timers=self.timers)
             del self._runs[key]
             failed = verdict.state is RunState.FAILED
             error = self._failure(key[0], verdict.error or "failed") if failed else verdict.error

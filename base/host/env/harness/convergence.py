@@ -30,7 +30,7 @@ from base.host.env.harness.catalog import (
     parse_cli_version,
     staged_install_command,
 )
-from base.host.env.harness_binaries import locate_harness_binary, with_harness_path
+from base.host.env.harness_binaries import locate_harness_binary
 from base.native_process.os_platform import file_lock
 
 __all__ = [
@@ -308,7 +308,7 @@ def converge_local_harness_clis(
     meiva_home: Path,
     now: datetime,
     source: UpdateSource,
-    base_env: Mapping[str, str],
+    exec_env: Mapping[str, str],
     run_shell: ShellRunner,
     harnesses: Sequence[HarnessSpec] | None = None,
 ) -> ConvergenceReport:
@@ -316,8 +316,7 @@ def converge_local_harness_clis(
     lock_path.parent.mkdir(parents=True, exist_ok=True)
 
     with file_lock(lock_path, timeout_s=120.0):
-        exec_env = with_harness_path(base_env, home=user_home)
-        search_path = base_env.get("PATH", "")
+        search_path = exec_env.get("PATH")
         targets = tuple(CATALOG.values()) if harnesses is None else harnesses
         outcomes: list[HarnessUpdateOutcome] = []
         backup_dir = meiva_home / "backups" / "harness-cli"

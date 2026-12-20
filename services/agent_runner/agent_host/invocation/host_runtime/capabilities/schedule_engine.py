@@ -26,7 +26,7 @@ from base.agents.inbox.host_write import (
 )
 from base.daemon.schedules.builtin_schedules import BuiltinSchedule, load_manifest
 from base.db.sqlite.schemas.host import HOST_DB
-from base.host.env.agent_env import HOST_SCHEDULE_SDK_SOCKET_ENV
+from base.host.env.processes import ProcessHomes
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_schedules import (
@@ -50,33 +50,32 @@ _STOP_POLL_S = 1.0
 
 
 # meiva:note
-# What a schedule script is launched with: the host's allowlisted schedule environment
-# (`MEIVA_HOME`, `MEIVA_MACHINE_NAME`, the provider variables a script needs), the interpreter of
-# the running host and the code tree it loaded (`LoadedCommit.source_root`). A release venv is
-# built without the project installed, so the engine puts `source_root` on the child's
-# `PYTHONPATH`.
+# Host launch inputs for the schedule recipe. A release venv is built without the project
+# installed, so the engine puts the loaded source root on the child's `PYTHONPATH`.
 @dataclass(frozen=True, slots=True)
 class ScheduleLaunch:
     interpreter: Path
-    environment: Mapping[str, str]
+    environ: Mapping[str, str]
     source_root: Path
+    homes: ProcessHomes
+    node: str
 
 
 def script_launch(
     launch: ScheduleLaunch,
     *,
     sdk_socket: Path,
-    home: Path,
     builtins: Sequence[BuiltinSchedule] = (),
 ) -> ScriptLaunch:
-    environment = dict(launch.environment)
-    environment[HOST_SCHEDULE_SDK_SOCKET_ENV] = str(sdk_socket)
     scripts = launch.source_root / _MANIFEST.parent
     return ScriptLaunch(
         interpreter=launch.interpreter,
         source_root=launch.source_root,
-        environment=environment,
-        work_root=home / "state" / WORK_DIRECTORY,
+        environ=launch.environ,
+        homes=launch.homes,
+        node=launch.node,
+        sdk_socket=sdk_socket,
+        work_root=launch.homes.host_home / "state" / WORK_DIRECTORY,
         builtins={builtin.name: scripts / builtin.script for builtin in builtins},
     )
 

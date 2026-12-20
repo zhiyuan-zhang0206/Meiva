@@ -574,8 +574,9 @@ async def _run_live_services(
         engine = HostScheduleEngine(
             HostScheduleDatabases(writes, lambda: tuple(active)),
             HostScheduleSink(writes, delivery),
-            script_launch(process.schedules, sdk_socket=sdk.path, home=home, builtins=builtins),
+            script_launch(process.schedules, sdk_socket=sdk.path, builtins=builtins),
             process.clock.now,
+            timers=process.clock.timers,
             register_process=sdk.register_schedule_process,
         )
         mcp_bridge, mcp_router = build_external_mcp_router(

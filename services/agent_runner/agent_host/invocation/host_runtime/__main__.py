@@ -366,16 +366,6 @@ def main() -> None:
             homes=homes,
             launch_facts={HOST_NAME_ENV: config.node, "TZ": timezone_name},
         )
-        schedule_environment = process_environment(
-            ProcessKind.SCHEDULE,
-            environ=launch_environ,
-            homes=homes,
-            launch_facts={
-                HOST_NAME_ENV: config.node,
-                "TZ": timezone_name,
-                "PYTHONPATH": str(image.source_root),
-            },
-        )
         meiva_harness = _meiva_harness_configs(
             config,
             home,
@@ -383,8 +373,6 @@ def main() -> None:
             meiva_harness_environment,
             credentials,
         )
-        os.environ.clear()
-        os.environ.update(schedule_environment)
         process = HostProcess(
             config,
             image,
@@ -392,7 +380,9 @@ def main() -> None:
             external_environment,
             sys.platform == "darwin",
             clock,
-            ScheduleLaunch(Path(sys.executable), schedule_environment, image.source_root),
+            ScheduleLaunch(
+                Path(sys.executable), launch_environ, image.source_root, homes, config.node
+            ),
             os.geteuid(),
             os.getpid(),
             meiva_harness,
@@ -402,7 +392,7 @@ def main() -> None:
             ),
             browser=browser,
             user_home=user_home,
-            parent_environ=schedule_environment,
+            parent_environ=launch_environ,
             config_path=args.config.resolve(),
             system_timezone=system_timezone,
             credentials=credentials,

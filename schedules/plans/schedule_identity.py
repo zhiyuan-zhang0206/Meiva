@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from base.agents.context.identity import SCHEDULED_FOR_ENV
+from base.host.env.agent_env import SCHEDULED_FOR_ENV
 
 __all__ = ["parse_scheduled_for"]
 

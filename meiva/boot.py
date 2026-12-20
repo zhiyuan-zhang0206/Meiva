@@ -22,7 +22,7 @@ from typing import assert_never
 
 from base.agents.context import MeivaContext
 from base.agents.context.clients import ClientSet
-from base.agents.context.identity import SCHEDULE_ID_ENV, launched_identity
+from base.agents.context.identity import launched_identity
 from base.agents.messages.external_caller import external_caller
 from base.agents.sdk import call_policy
 from base.agents.sdk.call_policy import SamplingPolicyOwner
@@ -37,7 +37,7 @@ from base.clock.system_zone import system_clock
 from base.cluster.machine import MachineFacts, MachineIdentityReader
 from base.host.boundary.untyped import object_mapping
 from base.host.credentials import CredentialSource, HostCredentials
-from base.host.env.agent_env import AGENT_ID_ENV
+from base.host.env.agent_env import AGENT_ID_ENV, SCHEDULE_ID_ENV
 from base.host.env.agent_slices import CHILD_SETTING_NAMES, LaunchedFields, setting_default
 from base.lm.catalog import ModelCatalog
 from base.log import guard_default_logging

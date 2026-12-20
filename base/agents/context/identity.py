@@ -13,10 +13,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from base.host.env.agent_env import AGENT_ID_ENV
-
-SCHEDULE_ID_ENV = "MEIVA_SCHEDULE_ID"
-SCHEDULED_FOR_ENV = "MEIVA_SCHEDULED_FOR"
+from base.host.env.agent_env import AGENT_ID_ENV, SCHEDULE_ID_ENV
 
 
 def parse_schedule_id(raw: str | None) -> int:

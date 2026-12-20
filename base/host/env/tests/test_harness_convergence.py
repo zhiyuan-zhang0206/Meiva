@@ -112,7 +112,7 @@ def test_skips_uninstalled_clis_with_zero_shell_calls(tmp_path: Path) -> None:
         meiva_home=meiva_home,
         now=datetime.now(UTC),
         source="converge",
-        base_env={"PATH": ""},
+        exec_env={"PATH": ""},
         run_shell=runner,
         harnesses=[absent_spec],
     )
@@ -144,7 +144,7 @@ def test_skips_up_to_date_clis_without_installing(tmp_path: Path) -> None:
         meiva_home=meiva_home,
         now=datetime.now(UTC),
         source="converge",
-        base_env={"PATH": str(bin_dir)},
+        exec_env={"PATH": str(bin_dir)},
         run_shell=runner,
         harnesses=[CATALOG["claude"]],
     )
@@ -165,6 +165,10 @@ def test_updates_pinned_npm_cli_with_fallback_prefix(tmp_path: Path) -> None:
     codex_bin = bin_dir / "codex"
     codex_bin.write_text("#!/bin/sh\n")
     codex_bin.chmod(0o755)
+
+    npm = bin_dir / "npm"
+    _ = npm.write_text("#!/bin/sh\n")
+    npm.chmod(0o755)
 
     meiva_home = (tmp_path / "meiva").resolve()
     meiva_home.mkdir()
@@ -193,7 +197,7 @@ def test_updates_pinned_npm_cli_with_fallback_prefix(tmp_path: Path) -> None:
         meiva_home=meiva_home,
         now=now,
         source="schedule",
-        base_env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
+        exec_env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
         run_shell=runner,
         harnesses=[CATALOG["codex"]],
     )
@@ -253,7 +257,7 @@ def test_updates_unpinned_agy_atomically_via_staging(tmp_path: Path) -> None:
         meiva_home=meiva_home,
         now=now,
         source="converge",
-        base_env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
+        exec_env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
         run_shell=runner,
         harnesses=[CATALOG["agy"]],
     )
@@ -294,7 +298,7 @@ def test_agy_leaves_existing_binary_untouched_on_staging_failure(tmp_path: Path)
         meiva_home=meiva_home,
         now=datetime.now(UTC),
         source="converge",
-        base_env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
+        exec_env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
         run_shell=runner,
         harnesses=[CATALOG["agy"]],
     )
@@ -331,7 +335,7 @@ def test_rollback_on_pinned_cli_failure(tmp_path: Path) -> None:
         meiva_home=meiva_home,
         now=datetime.now(UTC),
         source="converge",
-        base_env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
+        exec_env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
         run_shell=runner,
         harnesses=[CATALOG["claude"]],
     )

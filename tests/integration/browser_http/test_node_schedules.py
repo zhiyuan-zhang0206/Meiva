@@ -1,4 +1,6 @@
 import asyncio
+import os
+import signal
 from collections.abc import Callable
 from contextlib import AsyncExitStack, suppress
 from datetime import UTC, datetime, timedelta
@@ -6,11 +8,13 @@ from functools import partial
 from pathlib import Path
 
 import httpx
+import psutil
 from pydantic import JsonValue, TypeAdapter
 
-from base.api_contracts.web.schedules import ScheduleLogsView
+from base.api_contracts.web.schedules import ScheduleLogsView, ScheduleRunView
 from base.daemon.schedules.builtin_schedules import load_manifest
 from base.db.sqlite.schemas.host import HOST_DB
+from base.native_process.ownership import OwnedProcess
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import ensure_host_db
 from services.agent_runner.agent_host.invocation.host_schedules.plan import ScheduleTrigger
 from services.agent_runner.agent_host.invocation.host_schedules.store import (
@@ -272,3 +276,76 @@ async def test_node_schedules_api_aggregates_peers_disambiguates_ids_and_control
         except _PortBindConflictError:
             if attempt == 2:
                 raise
+
+
+_CRASH_JOB = """
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
+pending = Path("tree.pending")
+pending.write_text(f"{os.getpid()} {child.pid}")
+pending.rename("tree.ready")
+time.sleep(300)
+"""
+
+
+async def _schedule_tree(marker: Path) -> tuple[OwnedProcess, OwnedProcess]:
+    async with asyncio.timeout(10):
+        while not marker.is_file():
+            await asyncio.sleep(0.02)
+    leader, child = (int(pid) for pid in marker.read_text().split())
+    assert os.getpgid(leader) == os.getpgid(child) == leader
+    return OwnedProcess.capture(psutil.Process(leader)), OwnedProcess.capture(psutil.Process(child))
+
+
+async def test_host_restart_purges_the_schedule_process_group(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    home = tmp_path.resolve()
+    config = configure_node(home, unused_tcp_port_factory(), activate=False)
+    browser_port = unused_tcp_port_factory()
+    _seed_machine_schedule(
+        home, "mini", name="orphan-tree", script=_CRASH_JOB, now=datetime.now(UTC)
+    )
+    start = partial(start_host, home, config, browser_port=browser_port)
+    runs_url = "/api/schedules/runs?host=mini&scope=machine&id=1"
+    runs_adapter = TypeAdapter(list[ScheduleRunView])
+    async with httpx.AsyncClient(
+        base_url=f"http://127.0.0.1:{browser_port}",
+        headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+        trust_env=False,
+    ) as client:
+        tree: tuple[OwnedProcess, ...] = ()
+        try:
+            async with serve_fixture(home, "before-crash.log", start) as host:
+                _ = await get_when(client, runs_url, lambda response: response.status_code == 200)
+                started = await client.post(
+                    "/api/schedules/run-now", json={"host": "mini", "scope": "machine", "id": 1}
+                )
+                assert started.status_code == 200, started.text
+                tree = await _schedule_tree(home / "state/node-schedules/1/tree.ready")
+                host.kill()
+                _ = await asyncio.wait_for(host.wait(), 10)
+                assert all(process.live() for process in tree)
+            async with serve_fixture(home, "after-crash.log", start):
+                recovered = await get_when(
+                    client,
+                    runs_url,
+                    lambda response: (
+                        response.status_code == 200
+                        and any(
+                            run.note == "host restarted"
+                            for run in runs_adapter.validate_json(response.content)
+                        )
+                    ),
+                )
+                [run] = runs_adapter.validate_json(recovered.content)
+                assert run.note == "host restarted"
+                assert not any(process.live() for process in tree)
+        finally:
+            for process in tree:
+                _ = process.send_signal(signal.SIGKILL)

@@ -19,11 +19,13 @@ import pytest
 from base.agents.inbox.host_write import OriginPrincipal
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
+from base.clock import SYSTEM_TIMERS
 from base.cluster.authority.peer_contract.tests.ids import CLUSTER
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.daemon.health import RouteHandler
 from base.db.sqlite.schema import ensure_database
 from base.db.sqlite.schemas.host import HOST_DB
+from base.host.env.processes import ProcessHomes
 from services.agent_runner.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
 )
@@ -105,9 +107,16 @@ def schedule_routes(tmp_path: Path) -> tuple[_RouteMap, HostSchedulesService]:
         _ScheduleDatabases(schedules),
         _ScheduleSink(),
         ScriptLaunch(
-            Path(sys.executable), schedules, {"PATH": "/usr/bin:/bin"}, schedules / "work"
+            Path(sys.executable),
+            schedules,
+            {"PATH": "/usr/bin:/bin"},
+            schedules / "work",
+            ProcessHomes(schedules, schedules, schedules),
+            "mini",
+            schedules / "schedule.sock",
         ),
         lambda: _SCHEDULE_NOW,
+        timers=SYSTEM_TIMERS,
     )
     _ = engine.create(
         None,

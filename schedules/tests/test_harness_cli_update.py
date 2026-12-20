@@ -98,6 +98,13 @@ def test_execute_round_runs_and_emits_telemetry_on_production(
         timeout: float,
         env: Mapping[str, str],
     ) -> CommandResult:
+        assert env == {
+            "PATH": env["PATH"],
+            "HOME": str(user_home),
+            "MEIVA_NODE_HOME": str(user_home / ".meiva" / "host"),
+            "MEIVA_HOME": str(home),
+            "HTTPS_PROXY": "http://proxy.invalid:8443",
+        }
         for spec in CATALOG.values():
             if spec.cli in command:
                 return CommandResult(exit_code=0, stdout=f"{spec.pinned_version}\n", stderr="")
@@ -108,7 +115,14 @@ def test_execute_round_runs_and_emits_telemetry_on_production(
         None,
         inputs=inputs,
         user_home=user_home,
-        base_env={"PATH": "/usr/bin:/bin"},
+        base_env={
+            "PATH": "/usr/bin:/bin",
+            "HOME": "/wrong",
+            "HTTPS_PROXY": "http://proxy.invalid:8443",
+            "OPENAI_API_KEY": "credential-fixture",
+            "CODEX_HOME": "/wrong",
+            "UNRELATED": "discarded",
+        },
         run_shell=_runner,
     )
 

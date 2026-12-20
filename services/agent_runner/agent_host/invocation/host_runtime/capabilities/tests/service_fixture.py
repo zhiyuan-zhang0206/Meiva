@@ -32,7 +32,9 @@ from base.api_contracts.inbox_delivery import InboxDelivery
 from base.api_contracts.live_chat import AgentRunStatus, AttachedRunStatus
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.api_contracts.status import LiveHostPeerObservation, LiveHostState
+from base.clock import SYSTEM_TIMERS
 from base.cluster.authority.tests.hosting_fixture import record_hosts
+from base.host.env.processes import ProcessHomes
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
@@ -144,8 +146,17 @@ def recorded_schedule_engine(
     return HostScheduleEngine(
         _Databases(host_db, root),
         RecordedSink(),
-        ScriptLaunch(Path("python"), root, {}, root / "work"),
+        ScriptLaunch(
+            Path("python"),
+            root,
+            {},
+            root / "work",
+            ProcessHomes(root, root, root),
+            "mini",
+            root / "schedule.sock",
+        ),
         now,
+        timers=SYSTEM_TIMERS,
     )
 
 
