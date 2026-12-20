@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import sys
+from collections import ChainMap
 from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
@@ -245,18 +246,32 @@ async def test_turn_passes_configured_proxy_and_no_ambient_credentials(
         environ=hostile,
         homes=ProcessHomes(
             config.provider_home.parent,
-            config.workspace.parent,
-            config.workspace.parent / "meiva",
+            config.workspace.parent / "host-home",
+            config.workspace.parent / "meiva-home",
         ),
         launch_facts={},
     )
-    matched = replace(config, environ=base, parent_environ=hostile)
+    matched = replace(config, environ=base, parent_environ=ChainMap(hostile, os.environ))
     result = await _run(matched, "env", "check provider environment")
     assert result.status == "completed" and result.session_id is not None, result
     evidence = prove_host_turn(config.provider_home, config.workspace, result.session_id, "env")
-    assert read_host_reply(config.provider_home, config.workspace, evidence) == (
-        "explicit proxy and no ambient credentials"
-    )
+    observed = json.loads(read_host_reply(config.provider_home, config.workspace, evidence))
+    assert observed["HOME"] == str(config.provider_home.parent)
+    assert observed["HTTPS_PROXY"] == "https://fixture.invalid:8443"
+    assert observed["MEIVA_NODE_HOME"] == str(config.workspace.parent / "host-home")
+    assert observed["CLAUDE_CODE_SDK_READS_SESSION_STATE"] == "1"
+    for name in (
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAUDE_CONFIG_DIR",
+        "CODEX_HOME",
+        "OPENAI_API_KEY",
+        "MEIVA_CLUSTER_SECRET",
+        "PYTEST_CURRENT_TEST",
+    ):
+        assert observed[name] == ""
+    assert not config.executable.with_name("version-probe").exists()
 
 
 @pytest.mark.parametrize("sdk_access", [False, True], ids=["sdk-disabled", "sdk-authorized"])

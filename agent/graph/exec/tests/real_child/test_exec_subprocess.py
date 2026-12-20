@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 import re
 import sys
@@ -185,6 +186,58 @@ async def test_subprocess_bootstrap_ignores_agent_package_in_process_cwd(tmp_pat
     assert isinstance(result, ExecDone)
     expected_entry = Path(__file__).resolve().parents[4] / "execution" / "child.py"
     assert str(expected_entry) in result.output
+
+
+async def test_exec_child_gets_host_credentials_lazily_from_its_launch_home(tmp_path: Path) -> None:
+    host_home = tmp_path.resolve()
+    user_home = host_home / "account"
+    meiva_home = host_home / "meiva"
+    config = host_home / "host.json"
+    _ = config.write_text('{"credentials_file": "credentials"}', encoding="utf-8")
+    credentials = host_home / "credentials"
+    parent = replace(
+        real_parent(
+            environ={
+                "HOME": "/ambient-home",
+                "MEIVA_NODE_HOME": "/ambient-host",
+                "ANTHROPIC_API_KEY": "ambient-key",
+                "CLAUDE_CONFIG_DIR": "/ambient-claude",
+                "HTTPS_PROXY": "https://fixture.invalid:8443",
+            }
+        ),
+        host_home=host_home,
+        user_home=user_home,
+        meiva_home=meiva_home,
+    )
+    result = await run_exec_child(
+        tmp_path,
+        rf"""
+import json
+import os
+from pathlib import Path
+from meiva.sdk_surface.settings import provider_keys
+
+file = Path({str(credentials)!r})
+file.write_text("ANTHROPIC_API_KEY=file-key\n", encoding="utf-8")
+file.chmod(0o600)
+print(json.dumps({{
+    "key_matches": provider_keys().get("ANTHROPIC_API_KEY") == "file-key",
+    "key_in_env": "ANTHROPIC_API_KEY" in os.environ,
+    "cli_override_in_env": "CLAUDE_CONFIG_DIR" in os.environ,
+    "home": os.environ["HOME"],
+    "proxy": os.environ["HTTPS_PROXY"],
+}}))
+""",
+        parent=parent,
+    )
+    assert isinstance(result, ExecDone), result
+    assert json.loads(result.output) == {
+        "key_matches": True,
+        "key_in_env": False,
+        "cli_override_in_env": False,
+        "home": str(user_home),
+        "proxy": "https://fixture.invalid:8443",
+    }
 
 
 async def test_subprocess_bootstrap_forces_utf8_when_python_env_is_ignored(tmp_path: Path) -> None:

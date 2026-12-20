@@ -187,11 +187,21 @@ def _reply_to_attachment(prompt: str) -> str | None:
 
 
 def _environment_reply() -> str:
-    keys = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "MEIVA_CLUSTER_SECRET")
-    leaked = any(os.environ.get(name) for name in keys)
-    proxy = os.environ.get("HTTPS_PROXY") == "https://fixture.invalid:8443"
-    ok = "explicit proxy and no ambient credentials"
-    return ok if proxy and not leaked else "unexpected provider environment"
+    keys = (
+        "HOME",
+        "HTTPS_PROXY",
+        "MEIVA_NODE_HOME",
+        "CLAUDE_CODE_SDK_READS_SESSION_STATE",
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAUDE_CONFIG_DIR",
+        "CODEX_HOME",
+        "OPENAI_API_KEY",
+        "MEIVA_CLUSTER_SECRET",
+        "PYTEST_CURRENT_TEST",
+    )
+    return json.dumps({key: os.environ.get(key) for key in keys})
 
 
 def _sdk_home_reply() -> str:
@@ -740,6 +750,7 @@ def _compact_command(frame: dict[str, object]) -> bool:
 
 def main() -> None:
     if sys.argv[1:] == ["-v"]:
+        Path(sys.argv[0]).with_name("version-probe").touch()
         _ = sys.stdout.write("2.1.351 (Claude Code)\n")
         return
     session, resumed = _session()

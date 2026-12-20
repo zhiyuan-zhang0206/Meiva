@@ -10,6 +10,7 @@ import pytest
 
 from base.clock.tests.fakes import system_clock
 from base.host.env.process_lifecycle import ProcessKind, stop_plan
+from base.host.env.processes import ProcessHomes, process_environment
 from base.lm.harness.base_session import SessionBinding
 from base.lm.harness.codex import CodexConfig
 from base.lm.harness.codex.frames import JsonObject, JsonRpcError, TransportClosedError, as_object
@@ -257,6 +258,34 @@ async def test_transport_copies_only_its_explicit_environment_before_start(
         assert observed.get("SESSION_VALUE") == environment.get("SESSION_VALUE")
         assert "PYTEST_CURRENT_TEST" not in observed
         assert "MEIVA_HOME" not in observed
+    finally:
+        await server.close()
+
+
+async def test_app_server_receives_the_closed_cli_recipe(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    proxy = "http://fixture.invalid:8443"
+    environment = process_environment(
+        ProcessKind.EXTERNAL_CLI,
+        environ={
+            "HOME": "/ambient-home",
+            "OPENAI_API_KEY": "ambient",
+            "CODEX_HOME": "/ambient",
+            "HTTPS_PROXY": proxy,
+        },
+        homes=ProcessHomes(home, home / "host", home / "meiva"),
+        harness="codex",
+    )
+    server = StdioAppServer(
+        [sys.executable, str(SERVER)], cwd=home, environ=environment, request_timeout=5
+    )
+    try:
+        await server.start()
+        observed = await server.request("environment", {})
+        assert observed["HOME"] == str(home)
+        assert observed["HTTPS_PROXY"] == proxy
+        assert "OPENAI_API_KEY" not in observed
+        assert "CODEX_HOME" not in observed
     finally:
         await server.close()
 

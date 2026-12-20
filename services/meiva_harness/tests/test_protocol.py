@@ -196,3 +196,11 @@ def test_launch_spec_rejects_the_sdk_socket_in_its_environment(tmp_path: Path) -
     path.write_bytes(json.dumps(spec).encode())
     with pytest.raises(ValueError, match="host_sdk_socket"):
         load_launch_spec(path)
+
+
+@pytest.mark.parametrize("name", ["ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", "CODEX_HOME"])
+def test_launch_spec_rejects_ambient_auth_and_config_overrides(tmp_path: Path, name: str) -> None:
+    root = tmp_path.resolve()
+    spec = _spec_dict(root, environment={name: "ambient"})
+    with pytest.raises(ValidationError, match="launch spec environment carries forbidden keys"):
+        _ = HarnessLaunchSpec.model_validate_json(json.dumps(spec))

@@ -749,7 +749,6 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         cfg,
         issuer_url="https://mini.example.ts.net/",
         allow_fake_ip_webhooks=True,
-        environ={"MEIVA_MEMORY_SEARCH_URI": "http://127.0.0.1:9999/"},
     )
     assert (
         over.external_mcp_issuer_url,

@@ -10,8 +10,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from base.api_contracts.runtime_event import MAX_SEQ
-from base.host.credentials import CREDENTIAL_NAMES
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
+from base.host.env.processes import FORBIDDEN_ENV_NAMES
 
 
 class LaunchSpecError(ValueError):
@@ -31,7 +31,7 @@ class HarnessLaunchSpec(BaseModel):
     executable: Path
     node: str = Field(min_length=1)
     darwin: bool
-    environment: dict[str, str]
+    environment: dict[str, str] = Field(repr=False)
     settings: dict[str, JsonValue]
     model: str = Field(min_length=1)
     model_unavailable_reason: str | None = None
@@ -64,9 +64,9 @@ class HarnessLaunchSpec(BaseModel):
             raise ValueError("launch spec credentials_uid must not be negative")
         if self.model_unavailable_reason is None and self.credentials_file is None:
             raise ValueError("launch spec requires credentials_file or model_unavailable_reason")
-        leaked = sorted(set(self.environment) & CREDENTIAL_NAMES)
+        leaked = sorted(set(self.environment) & FORBIDDEN_ENV_NAMES)
         if leaked:
-            raise ValueError(f"launch spec environment carries credentials: {leaked}")
+            raise ValueError(f"launch spec environment carries forbidden keys: {leaked}")
         return self
 
 

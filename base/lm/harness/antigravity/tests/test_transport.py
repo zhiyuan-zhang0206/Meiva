@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 from datetime import UTC, datetime, timedelta
@@ -12,6 +13,8 @@ import pytest
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import clock_over, system_clock
 from base.clock.tests.manual_timers import ManualTimers
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import ProcessHomes, process_environment
 from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.tests.fake_agy import declare_child
 from base.lm.harness.antigravity.tests.support import Harness, seed_replay_history, start
@@ -139,6 +142,50 @@ async def test_cli_that_cannot_start_acp_reports_version_exit_and_stderr(
         await transport.close()
     extras = loguru_records.extras(level="INFO", message="antigravity stderr: unknown command acp")
     assert [extra["agent_id"] for extra in extras] == [456]
+
+
+async def test_acp_child_receives_closed_cli_environment(
+    tmp_path: Path, loguru_records: LogRecords
+) -> None:
+    home = tmp_path.resolve()
+    proxy = "http://fixture.invalid:8443"
+    environment = process_environment(
+        ProcessKind.EXTERNAL_CLI,
+        environ={
+            "HOME": "/ambient-home",
+            "GEMINI_API_KEY": "ambient",
+            "GOOGLE_APPLICATION_CREDENTIALS": "/ambient-credentials",
+            "HTTPS_PROXY": proxy,
+        },
+        homes=ProcessHomes(home, home / "host", home / "meiva"),
+        harness="antigravity",
+    )
+    transport = AgyTransport(
+        AntigravityConfig(
+            cwd=home, executable=(sys.executable, str(FAKE_CLI)), extra_args=("--test-env",)
+        ),
+        environ=environment,
+        owner_uid=os.getuid(),
+        generation_id=uuid4().hex,
+        clock=system_clock(),
+    )
+    try:
+        await transport.start(agent_id=456)
+        with pytest.raises(RuntimeError, match="requires agy"):
+            _ = await transport.open_session(resume=None)
+    finally:
+        await transport.close()
+    [line] = [
+        message.removeprefix("antigravity stderr: ")
+        for message in loguru_records.messages()
+        if message.startswith("antigravity stderr: {")
+    ]
+    observed = json.loads(line)
+    assert observed["HOME"] == str(home)
+    assert observed["HTTPS_PROXY"] == proxy
+    assert "GEMINI_API_KEY" not in observed
+    assert "GOOGLE_APPLICATION_CREDENTIALS" not in observed
+    assert "PYTEST_CURRENT_TEST" not in observed
 
 
 @pytest.mark.parametrize("overflow", [False, True])

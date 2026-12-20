@@ -786,7 +786,9 @@ if __name__ == "__main__":
             sys.stderr.write("unknown command acp\n")
             sys.exit(2)
         marker.touch()
-    if "--test-no-acp" in sys.argv:
+    if "--test-env" in sys.argv:
+        _ = sys.stderr.write(json.dumps(dict(os.environ)) + "\n")
+    elif "--test-no-acp" in sys.argv:
         sys.stderr.write("unknown command acp\n")
         sys.exit(2)
     elif "--test-legacy" in sys.argv:

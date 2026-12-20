@@ -23,6 +23,7 @@ from typing import Final
 
 from base.host.env import process_lifecycle as _process_lifecycle
 from base.host.env.agent_env import (
+    AGENT_ID_ENV,
     CHROME_MCP_SOCKET_ENV,
     COMPUTER_MCP_SOCKET_ENV,
     GATEWAY_URL_ENV,
@@ -77,6 +78,7 @@ __all__ = [
     "DEPLOY_UV_PNPM_TIMEOUT_S",
     "EXTERNAL_HARNESSES",
     "EXTERNAL_OS_KEYS",
+    "FORBIDDEN_ENV_NAMES",
     "NETWORK_PROXY_KEYS",
     "DeployOperation",
     "DurableRecord",
@@ -281,7 +283,7 @@ _INTEGER_FACT = FactKind.INTEGER
 _PATH_FACT = FactKind.PATH
 _PATH_LIST_FACT = FactKind.PATH_LIST
 _TOOL_FACTS = (
-    LaunchFact("MEIVA_AGENT_ID", _INTEGER_FACT, required=False),
+    LaunchFact(AGENT_ID_ENV, _INTEGER_FACT, required=False),
     LaunchFact(HOST_SDK_SOCKET_ENV, _PATH_FACT, required=False),
     LaunchFact(CHROME_MCP_SOCKET_ENV, _PATH_FACT, required=False),
     LaunchFact(COMPUTER_MCP_SOCKET_ENV, _PATH_FACT, required=False),
@@ -369,7 +371,7 @@ _BASE_RECIPE = ProcessRecipe(
 PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] = MappingProxyType(
     {
         _process_lifecycle.ProcessKind.HOST: ProcessRecipe(
-            os_keys=_BASE,
+            os_keys=_EXTERNAL,
             path_mode=PathMode.UNCHANGED,
             launch_facts=(LaunchFact(HOST_NAME_ENV),),
             host_home_env=HOST_HOME_ENV,
@@ -401,7 +403,7 @@ PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] =
             os_keys=_BASE | frozenset({"VIRTUAL_ENV"}),
             path_mode=PathMode.UNCHANGED,
             launch_facts=(
-                LaunchFact("MEIVA_AGENT_ID", _INTEGER_FACT, required=False),
+                LaunchFact(AGENT_ID_ENV, _INTEGER_FACT, required=False),
                 LaunchFact("MEIVA_PROCESS_PROFILE"),
                 LaunchFact("MEIVA_EXEC_REQUEST_FILE", _PATH_FACT),
                 LaunchFact("MEIVA_EXEC_RESULT_FILE", _PATH_FACT),
@@ -838,7 +840,7 @@ def closed_cli_environment(
         _ = result.pop(name, None)
     # The closure may add only empty blanks for parent keys; any non-empty credential value is a bug
     # in the recipe/closure boundary and fails fast.
-    leaked = sorted(name for name in CREDENTIAL_NAMES if result.get(name, "") != "")
+    leaked = sorted(name for name in FORBIDDEN_ENV_NAMES if result.get(name, "") != "")
     if leaked:
         raise ValueError(
             f"closed CLI environment for {harness} carries credential values: {leaked}"

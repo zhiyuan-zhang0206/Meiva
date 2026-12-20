@@ -392,6 +392,33 @@ async def test_real_process_self_stops_on_a_stall_with_a_stall_receipt(tmp_path:
         await _stop_real(process)
 
 
+async def test_real_harness_reads_its_credentials_file_only_when_a_turn_arrives(
+    tmp_path: Path,
+) -> None:
+    spec = _real_spec(tmp_path.resolve() / "lazy-credentials")
+    assert spec.credentials_file is not None
+    spec.credentials_file.unlink()
+    spec_path = tmp_path / "launch.json"
+    idle = await _spawn_real(spec, spec_path)
+    try:
+        assert idle.stdin is not None and idle.stdout is not None
+        idle.stdin.close()
+        assert await asyncio.wait_for(idle.stdout.read(), timeout=15) == b""
+        assert await _wait_real_exit(idle) == 0
+    finally:
+        await _stop_real(idle)
+
+    active = await _spawn_real(spec, spec_path)
+    try:
+        await _write_frame(active, _input_frame("d" * 64))
+        error = await _read_real_frame(active)
+        assert isinstance(error, ErrorFrame)
+        assert error.phase == "before_accept"
+        assert str(spec.credentials_file) in error.detail
+    finally:
+        await _stop_real(active)
+
+
 async def test_real_process_discovers_host_sdk_and_direct_desktop_mcp_sockets(
     tmp_path: Path,
 ) -> None:

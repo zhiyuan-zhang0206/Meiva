@@ -9,8 +9,6 @@ from uuid import UUID
 
 from pydantic import JsonValue
 
-from base.host.env.process_lifecycle import ProcessKind
-from base.host.env.processes import with_launch_facts
 from services.meiva_harness.launch_spec import HarnessLaunchSpec
 
 
@@ -42,11 +40,6 @@ class MeivaHarnessConfig:
         _ = self.launch_spec(host_sdk_socket=None)
 
     def launch_spec(self, *, host_sdk_socket: Path | None) -> HarnessLaunchSpec:
-        environment = with_launch_facts(
-            ProcessKind.MEIVA_HARNESS,
-            self.environment,
-            {},
-        )
         return HarnessLaunchSpec(
             version=1,
             agent=self.agent,
@@ -58,7 +51,7 @@ class MeivaHarnessConfig:
             executable=self.executable,
             node=self.node,
             darwin=self.darwin,
-            environment=environment,
+            environment=dict(self.environment),
             settings=dict(self.settings),
             model=self.model,
             model_unavailable_reason=self.model_unavailable_reason,

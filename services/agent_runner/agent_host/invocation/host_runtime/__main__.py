@@ -96,14 +96,10 @@ def apply_external_runtime_overrides(
     *,
     issuer_url: str | None,
     allow_fake_ip_webhooks: bool = False,
-    environ: Mapping[str, str],
 ) -> HostConfig:
     updates: dict[str, object] = {}
-    raw_issuer = (
-        issuer_url if issuer_url is not None else environ.get("MEIVA_EXTERNAL_MCP_ISSUER_URL")
-    )
-    if raw_issuer is not None and (issuer_url is not None or raw_issuer.strip()):
-        updates["external_mcp_issuer_url"] = validate_http_url(raw_issuer)
+    if issuer_url is not None:
+        updates["external_mcp_issuer_url"] = validate_http_url(issuer_url)
     if allow_fake_ip_webhooks:
         updates["external_mcp_allow_fake_ip_webhooks"] = True
     return config.model_copy(update=updates) if updates else config
@@ -309,20 +305,25 @@ def main() -> None:
     home = require_directory(args.home)
     image = _start(home)
     clock = Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS)
-    system_timezone = system_timezone_of(
-        os.environ, local_zone=clock.now().astimezone().tzinfo or UTC
-    )
     config = apply_external_runtime_overrides(
         read_config(args.config, home=home),
         issuer_url=args.external_mcp_issuer_url,
         allow_fake_ip_webhooks=args.external_mcp_allow_fake_ip_webhooks,
-        environ=os.environ,
     )
     credentials = read_host_credentials(home, config.credentials_file, uid=os.geteuid())
     if credentials.names():
         _log.info("Host credentials loaded: %s", ", ".join(credentials.names()))
     user_home = resolve_user_home().resolve()
-    launch_environ = dict(os.environ)
+    homes = ProcessHomes(user_home, home, home_from_env(os.environ, user_home=user_home))
+    unit_environment = process_environment(
+        ProcessKind.HOST,
+        environ=os.environ,
+        homes=homes,
+        launch_facts={HOST_NAME_ENV: config.node},
+    )
+    system_timezone = system_timezone_of(
+        unit_environment, local_zone=clock.now().astimezone().tzinfo or UTC
+    )
     verify_sqlite_version(sqlite3.sqlite_version_info)
     instance = take_instance_lock(home)
     try:
@@ -353,16 +354,14 @@ def main() -> None:
             ),
         )
         timezone_name = zone_name(system_timezone)
-        meiva_home = home_from_env(launch_environ, user_home=user_home)
-        homes = ProcessHomes(user_home, home, meiva_home)
         external_environment = external_cli_base_environment(
-            environ=launch_environ,
+            environ=unit_environment,
             homes=homes,
             launch_facts={},
         )
         meiva_harness_environment = process_environment(
             ProcessKind.MEIVA_HARNESS,
-            environ=launch_environ,
+            environ=unit_environment,
             homes=homes,
             launch_facts={HOST_NAME_ENV: config.node, "TZ": timezone_name},
         )
@@ -381,7 +380,7 @@ def main() -> None:
             sys.platform == "darwin",
             clock,
             ScheduleLaunch(
-                Path(sys.executable), launch_environ, image.source_root, homes, config.node
+                Path(sys.executable), unit_environment, image.source_root, homes, config.node
             ),
             os.geteuid(),
             os.getpid(),
@@ -392,7 +391,7 @@ def main() -> None:
             ),
             browser=browser,
             user_home=user_home,
-            parent_environ=launch_environ,
+            parent_environ=os.environ,
             config_path=args.config.resolve(),
             system_timezone=system_timezone,
             credentials=credentials,

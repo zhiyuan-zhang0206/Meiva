@@ -5,12 +5,15 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime
 from functools import partial
-from typing import assert_never
+from types import MappingProxyType
+from typing import assert_never, override
 
 import claude_agent_sdk
+from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
 from croniter import croniter
 
 from base.host.boundary.json_values import is_object_dict
+from base.host.env.processes import closed_cli_environment
 from base.lm.harness.base_session import (
     EVENT_STREAM_END,
     BaseHarnessSession,
@@ -118,6 +121,13 @@ CANCEL_POLL_SECONDS = 0.02
 ANSWER_WAIT_SECONDS = 120.0
 
 
+class _HostClaudeTransport(SubprocessCLITransport):
+    @override
+    async def _check_claude_version(self) -> None:
+        # The SDK's diagnostic-only version probe spawns with the unfiltered process environment.
+        return
+
+
 class ClaudeSession(BaseHarnessSession[BridgeConfig]):
     harness = "claude_code"
 
@@ -126,6 +136,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         config: BridgeConfig,
         *,
         environ: Mapping[str, str],
+        parent_environ: Mapping[str, str] = MappingProxyType({}),
         binding: SessionBinding,
         sdk: ClaudeSdkProtocol | None = None,
         probe: ChildProbe | None = None,
@@ -134,6 +145,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         super().__init__(config, binding=binding, probe=probe, clock=clock)
         self._sdk: ClaudeSdkProtocol = sdk if sdk is not None else claude_agent_sdk
         self._environ = dict(environ)
+        self._parent_environ = parent_environ
         # meiva:note
         # The SDK resolves a bare `claude` with `shutil.which` against this process's own
         # PATH, and the bridge child this session runs in is handed an environment with
@@ -167,7 +179,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         resume = await self._resolve_resume(resume)
         _ = self._begin_generation()
         self._resume_candidate = resume
-        client = self._sdk.ClaudeSDKClient(options=self._build_options(resume))
+        client = self._build_client(resume)
         await client.connect()
         self._client = client
         self._cli_pid = client_pid(client)
@@ -410,17 +422,29 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         if errors:
             raise errors[0]
 
-    def _build_options(self, resume: str | None) -> object:
+    def _build_client(self, resume: str | None) -> ClaudeClientProtocol:
         options = self._sdk.ClaudeAgentOptions
-        return options(
-            **option_values(
-                self.config,
-                environ=self._environ,
-                cli_path=self._cli_path,
-                option_fields=getattr(options, "__dataclass_fields__", {}),
-                resume=resume,
-            )
+        environment = closed_cli_environment(
+            self.harness, parent=self._parent_environ, recipe=self._environ
         )
+        values = option_values(
+            self.config,
+            environ=environment,
+            cli_path=self._cli_path,
+            option_fields=getattr(options, "__dataclass_fields__", {}),
+            resume=resume,
+        )
+        if self._sdk is not claude_agent_sdk:
+            return self._sdk.ClaudeSDKClient(options=options(**values))
+
+        sdk_options = options(**values)
+        if not isinstance(sdk_options, claude_agent_sdk.ClaudeAgentOptions):
+            raise TypeError("Claude SDK returned invalid session options")
+        # The SDK supplies these defaults only when its merged environment has no override.
+        sdk_options.env["CLAUDE_CODE_ENTRYPOINT"] = "sdk-py"
+        sdk_options.env["CLAUDE_CODE_SDK_READS_SESSION_STATE"] = "1"
+        transport = _HostClaudeTransport(prompt=_one_message({}), options=sdk_options)
+        return claude_agent_sdk.ClaudeSDKClient(options=sdk_options, transport=transport)
 
     async def _read_loop(self) -> None:
         client = self._require_client()
