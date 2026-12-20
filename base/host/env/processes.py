@@ -4,7 +4,7 @@
 # facts. No child copies its parent's environment and no credential value ever rides a child
 # environment. `meiva/support/credentials.py` owns the strict file reader; Meiva-owned children read the
 # file in place, and external CLIs receive zero credential environment and have their own ambient
-# auth/config-dir variables removed or blanked.
+# auth/config-dir overrides removed, blanked or pinned to the account default.
 #
 # The closed `ProcessKind` vocabulary and the process-lifecycle columns (`Lifecycle`) are
 # owned by `base/host/env/process_lifecycle.py`; effect helpers execute those plans in
@@ -753,8 +753,9 @@ def closed_cli_environment(
     """Close a built EXTERNAL_CLI/EXTERNAL_PROBE recipe against the live parent environment.
 
     Claude's SDK spawns the CLI with `{**os.environ, **options.env}`, so every parent key outside
-    the recipe is emitted as a blank entry; its own auth/config variables are always blank. Codex
-    and Antigravity receive an explicit child environment and read presence as set, so their
+    the recipe is emitted as a blank entry. Its auth variables are blank and its config directory
+    is pinned to the trusted account home so the CLI can find existing sessions. Codex and
+    Antigravity receive an explicit child environment and read presence as set, so their
     auth/config variables are removed. In every case no host credential value can survive.
     """
     rule = _external_harness_rule(harness)
@@ -767,13 +768,15 @@ def closed_cli_environment(
         result[name] = ""
     for name in rule.remove:
         _ = result.pop(name, None)
-    # The closure may add only empty blanks for parent keys; any non-empty credential value is a bug
-    # in the recipe/closure boundary and fails fast.
     leaked = sorted(name for name in FORBIDDEN_ENV_NAMES if result.get(name, "") != "")
     if leaked:
         raise ValueError(
             f"closed CLI environment for {harness} carries credential values: {leaked}"
         )
+    if rule.home_config_dir is not None:
+        name, directory = rule.home_config_dir
+        home = _require_absolute("user_home", Path(recipe["HOME"]))
+        result[name] = str(home / directory)
     return result
 
 

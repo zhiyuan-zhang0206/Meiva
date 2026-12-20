@@ -22,6 +22,10 @@ from meiva_meta_harness.host_deploy.plist import discover_installed_services
 _SHA = "a" * 40
 
 
+def _assert_search_uri(argv: Sequence[str], expected: str) -> None:
+    assert argv[argv.index("--search-uri") + 1] == expected
+
+
 @pytest.mark.parametrize("bad_indexer", [True, False])
 def test_harness_install_switches_only_its_release_and_indexer(  # noqa: PLR0915
     tmp_path: Path,
@@ -44,12 +48,14 @@ def test_harness_install_switches_only_its_release_and_indexer(  # noqa: PLR0915
     db.parent.mkdir(parents=True)
     _ = db.write_bytes(b"existing records")
     selected = current / "bin/meiva-harness"
+    search_uri = "http://127.0.0.1:26662"
     _ = (host / "host.json").write_text(
         json.dumps(
             {
                 "node": "test",
                 "cluster": "test",
                 "meiva_harness_executable": str(selected),
+                "memory_search_uri": search_uri,
                 "credentials_file": "credentials",
                 "deploy": {
                     "python_bin": "/local/python",
@@ -93,6 +99,7 @@ def test_harness_install_switches_only_its_release_and_indexer(  # noqa: PLR0915
             return 0, f"Meiva Harness ARP 2 ({_SHA})"
         elif "--check-config" in argv:
             assert argv[1:3] == ["memory-indexer", "--check-config"]
+            _assert_search_uri(argv, search_uri)
             assert argv[argv.index("--credentials-file") + 1] == str(credentials)
             return (2, "bad indexer") if bad_indexer else (0, "")
         elif argv[0] == "plutil":
@@ -129,7 +136,9 @@ def test_harness_install_switches_only_its_release_and_indexer(  # noqa: PLR0915
         assert old.is_dir()
         (rendered,) = seen_plists
         plist = plistlib.loads(rendered)
-        assert plist["ProgramArguments"][:2] == [str(selected), "memory-indexer"]
+        argv = plist["ProgramArguments"]
+        assert argv[:2] == [str(selected), "memory-indexer"]
+        _assert_search_uri(argv, search_uri)
         assert "PYTHONPATH" not in plist["EnvironmentVariables"]
         assert "memory-indexer" not in discover_installed_services(
             tmp_path / "Library/LaunchAgents", "test", host_label=service.label, web_label=None

@@ -56,19 +56,21 @@ class CredentialSource(Protocol):
 
 
 # meiva:note
-# How one external CLI treats its own ambient-auth and config-dir variables. `blank` is for CLIs
-# that read presence as absence-or-set and whose SDK merges the parent environment under the given
-# mapping (Claude: an empty value means unset); `remove` is for CLIs whose child sees only the
-# explicit mapping and for which an empty variable still counts as present (Codex, Antigravity).
+# An external CLI's ambient-auth and config-dir policy. `blank` overrides credentials when
+# the SDK merges the parent environment under the given mapping (Claude).
+# `remove` is for CLIs whose child sees only the explicit mapping (Codex, Antigravity).
+# `home_config_dir` replaces a directory override with a path under the trusted account home.
 @dataclass(frozen=True, slots=True)
 class AgentAuthEnv:
     blank: tuple[str, ...] = ()
     remove: tuple[str, ...] = ()
     closes_parent: bool = False
+    home_config_dir: tuple[str, str] | None = None
 
     @property
     def names(self) -> tuple[str, ...]:
-        return tuple(dict.fromkeys((*self.blank, *self.remove)))
+        config = () if self.home_config_dir is None else (self.home_config_dir[0],)
+        return tuple(dict.fromkeys((*self.blank, *self.remove, *config)))
 
 
 # meiva:note
@@ -85,10 +87,10 @@ AGENT_AUTH_ENV: Final[Mapping[str, AgentAuthEnv]] = MappingProxyType(
                 "CLAUDE_CODE_OAUTH_TOKEN",
                 "ANTHROPIC_CUSTOM_HEADERS",
                 "ANTHROPIC_WORKSPACE_ID",
-                "CLAUDE_CONFIG_DIR",
                 "CLAUDECODE",
             ),
             closes_parent=True,
+            home_config_dir=("CLAUDE_CONFIG_DIR", ".claude"),
         ),
         "codex": AgentAuthEnv(
             remove=(

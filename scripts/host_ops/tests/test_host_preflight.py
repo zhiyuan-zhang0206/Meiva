@@ -41,12 +41,10 @@ def _deploy(tmp_path: Path, *, embedding: bool = False) -> LocalDeployConfig:
                 "port": 9379,
             },
             "memory-indexer": {
-                "embedding_backend": "embeddinggemma",
                 "memory_dir": str(tmp_path / "memory"),
                 "health_port": 19530,
             },
             "memory-search": {
-                "embedding_backend": "embeddinggemma",
                 "data_dir": str(tmp_path / "memory-search"),
             },
         }
@@ -300,6 +298,7 @@ def test_rendered_memory_units_share_search_and_embedding_coordinates(tmp_path: 
     assert parsed_search.home == context.meiva_home
     assert host_config.memory_search_uri is not None
     assert parsed_search.memory_search_port == urlsplit(host_config.memory_search_uri).port
+    assert parsed_search.embedding_name == "embeddinggemma"
     assert parsed_search.embedding_revision == locator.revision
     with pytest.raises((SystemExit, argparse.ArgumentError, ValueError)):
         _ = parse_explicit_config(["--port", "0"], default_home=context.meiva_home)

@@ -122,7 +122,6 @@ def test_the_child_environment_is_the_closed_cli_environment(tmp_path: Path) -> 
         "CLAUDE_CODE_OAUTH_TOKEN",
         "ANTHROPIC_CUSTOM_HEADERS",
         "ANTHROPIC_WORKSPACE_ID",
-        "CLAUDE_CONFIG_DIR",
         "OPENAI_API_KEY",
         "CODEX_HOME",
         "MEIVA_CLUSTER_SECRET",
@@ -148,6 +147,7 @@ def test_the_child_environment_is_the_closed_cli_environment(tmp_path: Path) -> 
         if key != "PATH"
     )
     assert spawned["HOME"] == str(_USER_HOME)
+    assert spawned["CLAUDE_CONFIG_DIR"] == str(_USER_HOME / ".claude")
     assert spawned["ANTHROPIC_API_KEY"] == ""
 
 

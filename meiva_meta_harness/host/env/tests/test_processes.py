@@ -382,6 +382,7 @@ def _assert_claude_closed(
     spawned = {**hostile, **closed}
     assert not any(_SECRET_VALUE in value for value in spawned.values())
     assert spawned["HOME"] == str(_USER_HOME)
+    assert spawned["CLAUDE_CONFIG_DIR"] == str(_USER_HOME / ".claude")
     assert spawned["HTTPS_PROXY"] == hostile["HTTPS_PROXY"]
     assert spawned["XDG_CONFIG_HOME"] == hostile["XDG_CONFIG_HOME"]
     for name in rule.blank:

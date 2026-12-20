@@ -149,6 +149,7 @@ def install_harness(
         credentials=read_host_credentials(host_home, host.credentials_file, uid=uid)
         if deploy.sidecars.memory_indexer is not None
         else NO_CREDENTIALS,
+        memory_search_uri=host.memory_search_uri,
     )
     candidate = release / "bin/meiva-harness"
     created = current.resolve() != release.resolve()

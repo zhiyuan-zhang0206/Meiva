@@ -135,7 +135,7 @@ def _assert_closed_probe_environment(
     claude_env: dict[str, str], tmp_path: Path, custom_bin: Path
 ) -> None:
     assert claude_env["HOME"] == str(tmp_path)
-    assert claude_env["CLAUDE_CONFIG_DIR"] == ""
+    assert claude_env["CLAUDE_CONFIG_DIR"] == str(tmp_path / ".claude")
     assert claude_env["CODEX_HOME"] == ""
     assert claude_env["XDG_CONFIG_HOME"] == str(tmp_path / "xdg-config")
     assert str(custom_bin) in claude_env["PATH"].split(":")

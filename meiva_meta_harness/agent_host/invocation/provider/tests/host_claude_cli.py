@@ -755,7 +755,9 @@ def main() -> None:
         return
     session, resumed = _session()
     workspace = Path.cwd()
-    config = Path(os.environ["HOME"]) / ".claude"
+    config = Path(os.environ["CLAUDE_CONFIG_DIR"])
+    if not config.is_absolute():
+        raise RuntimeError("Claude config directory must be absolute")
     slug = re.sub(r"[^A-Za-z0-9]", "-", str(workspace))
     record = config / "projects" / slug / f"{session}.jsonl"
     if resumed != record.exists() or "--replay-user-messages" not in sys.argv:

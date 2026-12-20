@@ -155,7 +155,7 @@ class EmbeddingGemmaSidecarConfig(SidecarDeployConfig):
 class MemoryIndexerSidecarConfig(SidecarDeployConfig):
     """Memory-indexer launch values; embedding location comes from `deploy.embedding`."""
 
-    embedding_backend: Literal["gemini", "embeddinggemma"] = "gemini"
+    embedding_backend: Literal["gemini", "embeddinggemma"] = "embeddinggemma"
     health_port: Port = FIXED_PORTS["memory_indexer"]
     memory_dir: Path
     embed_timeout: PositiveSeconds = DEFAULT_EMBED_TIMEOUT_S
@@ -170,7 +170,7 @@ class MemoryIndexerSidecarConfig(SidecarDeployConfig):
 class MemorySearchSidecarConfig(SidecarDeployConfig):
     """Memory-search launch values; its port and revision are derived from the host owners."""
 
-    embedding_backend: Literal["gemini", "embeddinggemma"] = "gemini"
+    embedding_backend: Literal["gemini", "embeddinggemma"] = "embeddinggemma"
     data_dir: Path
 
     @field_validator("data_dir")
