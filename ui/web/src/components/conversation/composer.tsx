@@ -1,6 +1,5 @@
 "use client";
 
-import { BROWSER_SEND_PREFIX } from "@/lib/contracts/constants-generated";
 import type { AgentUuid, ChatQuote, CommandItem, InboxDelivery } from "@/lib/contracts/types";
 import type { HostAttachmentUpload } from "@/lib/transport/host/live";
 
@@ -16,12 +15,9 @@ import {
   draftKey,
   quoteKey,
   readQuote,
-  isAttempt,
   readSession,
   removeSession,
-  resolveSendAttempt,
   writeSession,
-  type SendAttempt,
 } from "@/components/conversation/composer-session";
 import {
   useComposerUploads,
@@ -153,7 +149,6 @@ export function Composer({
   const [dragOver, setDragOver] = useState(false);
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
-  const sendAttemptRef = useRef<SendAttempt | null>(null);
   // meiva:note
   // The in-flight lock gates submission and attachments — never the textarea's
   // readOnly/disabled state: on Android that tears down the IME connection and
@@ -260,28 +255,17 @@ export function Composer({
     setSending(true);
     const sendingQuote = quote;
     try {
-      const attempt = resolveSendAttempt(
-        sendAttemptRef.current,
-        content,
-        fileIds,
-        fileIds.length === 0 ? () => `${BROWSER_SEND_PREFIX}${newOperationKey()}` : newOperationKey,
-        sendingQuote ?? undefined,
-      );
-      sendAttemptRef.current = attempt;
-      const ok = await onSend(content, fileIds, attempt.clientMessageId, attempt.quote, delivery);
+      const ok = await onSend(content, fileIds, newOperationKey(), sendingQuote ?? undefined, delivery);
       if (!ok) return;
       if (suggestions) {
         setReplySelection({ options: suggestions, index: replyIndex, consumed: true });
       }
-      setValue((current) => (current.trim() === content ? "" : current));
+      setValue((current) => (current === value ? "" : current));
       if (quoteRef.current === sendingQuote) setQuote(null);
       setCaret(0);
       clearSubmittedAttachments();
       if (quoteId !== undefined && sendingQuote && JSON.stringify(readQuote(session, quoteId)) === JSON.stringify(sendingQuote)) {
         removeSession(session, quoteKey(quoteId));
-      }
-      if (isAttempt(sendAttemptRef.current, attempt.clientMessageId)) {
-        sendAttemptRef.current = null;
       }
     } finally {
       sendingRef.current = false;

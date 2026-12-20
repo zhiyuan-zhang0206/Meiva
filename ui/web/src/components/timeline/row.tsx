@@ -1,7 +1,5 @@
 "use client";
 
-import * as Popover from "@radix-ui/react-popover";
-import { CircleX } from "lucide-react";
 import { memo, useContext, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import { cn } from "@/lib/format/utils";
@@ -44,36 +42,6 @@ export function cardConfigFor(item: BackendTimelineItem): CardConfig | null {
   const config = messageCardConfig(item);
   configCache.set(item, config);
   return config;
-}
-
-function MessageDeliveryFailure({ detail: failureDetail }: { readonly detail?: string }) {
-  const detail = failureDetail ?? "This message did not reach the agent. Please send it again.";
-  return (
-    <Popover.Root>
-      <Popover.Trigger asChild>
-        <button
-          type="button"
-          aria-label={"Message not delivered"}
-          title={detail}
-          className="mr-1 inline-flex size-11 shrink-0 items-center justify-center self-start rounded-md text-destructive hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-ring"
-        >
-          <CircleX aria-hidden="true" className="size-4" />
-        </button>
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content
-          aria-label={"Message not delivered"}
-          side="top"
-          align="start"
-          sideOffset={4}
-          collisionPadding={8}
-          className="z-50 max-w-64 rounded-md border border-destructive/40 bg-popover px-3 py-2 text-xs text-destructive shadow-md"
-        >
-          {detail}
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
-  );
 }
 
 // meiva:note
@@ -193,7 +161,6 @@ export const TimelineRow = memo(function TimelineRow({
         className="timeline-item"
       >
         <div className={cn("justify-end", FLEX, MIN_W_0)}>
-          {item.hostSendNotSubmitted && <MessageDeliveryFailure detail={item.hostSendFailureDetail} />}
           {item.queued && <QueuedBadge className="mr-1.5 self-start" />}
           <div
             data-testid="user-message-hover-scope"

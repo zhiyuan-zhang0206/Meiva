@@ -7,7 +7,6 @@ import { liveConversationLabel, type AgentUuid, type ConversationAddress, type L
 import { useStore } from "@/lib/state/store";
 import type { LiveChatClient } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
-import type { PendingSendIO } from "@/lib/transport/api";
 import { LiveChatViewProvider, type HostCommandCatalog, type LiveContinuationView } from "@/lib/transport/transport-context";
 
 import { useLiveReadState } from "./read-state";
@@ -22,12 +21,11 @@ function rowMatches(row: LiveChatAgent, address: ConversationAddress): boolean {
   return typeof address === "number" ? row.alias === String(address) : row.agent === address;
 }
 
-export function LiveChat({ children, client, getJournal }: {
+export function LiveChat({ children, client, attachmentDigest }: {
   readonly children: ReactNode;
   readonly client: LiveChatClient;
-  readonly getJournal: () => PendingSendIO | null;
+  readonly attachmentDigest?: Pick<SubtleCrypto, "digest">;
 }) {
-  const [journal] = useState(getJournal);
   const queryClient = useQueryClient();
   const scope = useId();
   const selected = useStore((state) => state.activeId);
@@ -38,29 +36,22 @@ export function LiveChat({ children, client, getJournal }: {
   const roster = useQuery({
     queryKey: rosterKey,
     queryFn: async ({ signal }) => {
-      // Only an opened Agent the plain roster did not list is sent as the focus, and stays the focus
+      // An opened Agent missing from the roster is sent as the focus, and stays the focus
       // while it is open: the plain roster remains the common request (and the wire a peer without
       // focus support accepts), and a focused hidden worker does not drop out on the next poll.
       const opened = useStore.getState().activeId;
-      const known = queryClient.getQueryData<RosterSnapshot>(rosterKey)?.agents;
+      const previous = queryClient.getQueryState<RosterSnapshot>(rosterKey);
+      // A failed refresh invalidates what we know about the open Agent's placement.
+      const known = previous?.data === undefined ? undefined
+        : previous.status === "error" ? EMPTY_ROSTER : previous.data.agents;
       const focus = opened !== null && (focusedRef.current === opened ||
         (known !== undefined && !known.some((row) => rowMatches(row, opened))))
         ? opened
         : null;
       focusedRef.current = focus;
-      try {
-        const snapshot = await client.roster(signal, focus);
-        if (!signal.aborted) {
-          if (focus !== null && snapshot.unavailableHosts.length === 0) setAnsweredFocus(focus);
-        }
-        return snapshot;
-      } catch (error: unknown) {
-        if (!signal.aborted) {
-          queryClient.setQueryData<RosterSnapshot>(rosterKey, (previous) =>
-            previous === undefined ? undefined : { agents: [], unavailableHosts: [] });
-        }
-        throw error;
-      }
+      const snapshot = await client.roster(signal, focus);
+      if (!signal.aborted && focus !== null && snapshot.unavailableHosts.length === 0) setAnsweredFocus(focus);
+      return snapshot;
     },
     gcTime: 0,
     refetchInterval: 5_000,
@@ -111,7 +102,9 @@ export function LiveChat({ children, client, getJournal }: {
   const readActivity = useMemo(() => grant?.capabilities.activity
     ? (hours: number | null, signal: AbortSignal) => client.activity(grant, hours, signal)
     : undefined, [client, grant]);
-  const attachmentUploads = useMemo(() => grant?.capabilities.attachments && journal !== null ? client.attachmentUploads(grant, journal.subtle) : undefined, [client, grant, journal]);
+  const attachmentUploads = useMemo(() => grant?.capabilities.attachments && attachmentDigest
+    ? client.attachmentUploads(grant, attachmentDigest)
+    : undefined, [attachmentDigest, client, grant]);
   const hostCommands = useMemo<HostCommandCatalog | undefined>(() => grant ? {
     key: `${grant.node}:${grant.agent}:${grant.harness}`,
     load: (signal?: AbortSignal) => client.agentCommands(grant, signal),
@@ -122,7 +115,7 @@ export function LiveChat({ children, client, getJournal }: {
   const invalidateRoster = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: rosterKey }, { cancelRefetch: false });
   }, [queryClient, rosterKey]);
-  const continuation = useLiveConversation(grant, client, journal, invalidateRoster);
+  const continuation = useLiveConversation(grant, client, invalidateRoster);
   const updateView = useCallback(async (agent: AgentUuid, change: LiveChatViewChange) => {
     const currentAgents = queryClient.getQueryData<RosterSnapshot>(rosterKey)?.agents ?? EMPTY_ROSTER;
     const row = currentAgents.find((candidate) => candidate.agent === agent);

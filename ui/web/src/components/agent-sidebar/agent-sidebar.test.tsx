@@ -185,7 +185,7 @@ it("skips multiple hidden roster rows and restores their branches when shown", (
   expect(parentOfChild()).toBe(screen.getByRole("button", { name: "#3" }).closest("li"));
 });
 
-it("allows immediate repeated optimistic context-menu actions and clears manual unread when clicking an already-selected live row", async () => {
+it("dispatches sidebar actions while still rendering the supplied roster snapshot", async () => {
   const agent = "0190a000-0000-7000-8000-000000002101" as const;
   const pending = new Promise<void>(() => undefined);
   const updateView = vi.fn().mockReturnValue(pending);
@@ -203,7 +203,7 @@ it("allows immediate repeated optimistic context-menu actions and clears manual 
     { activeId: 2697 },
   );
 
-  // Clicking an already-selected manually-unread live row immediately clears manual unread.
+  // Clicking an already-selected manually unread row requests a clear for its snapshot revision.
   fireEvent.click(screen.getByRole("button", { name: "#2101" }));
   expect(updateView).toHaveBeenNthCalledWith(1, agent, {
     action: "clear_chat_unread",
@@ -222,6 +222,8 @@ it("allows immediate repeated optimistic context-menu actions and clears manual 
   expect(hide.getAttribute("aria-disabled")).toBeNull();
   fireEvent.click(hide);
   expect(updateView).toHaveBeenNthCalledWith(3, agent, { action: "set_chat_visibility", hidden: true });
+  fireEvent.click(screen.getByRole("button", { name: "#2101" }));
+  expect(updateView).toHaveBeenNthCalledWith(4, agent, { action: "clear_chat_unread", observed_revision: "19" });
 });
 
 it("counts only active hidden subagents in live sidebar fallback badge to match Inspector", () => {

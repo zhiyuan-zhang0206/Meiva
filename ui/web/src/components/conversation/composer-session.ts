@@ -18,18 +18,6 @@ export function readQuote(session: BrowserStorage, agentId: ConversationAddress)
 }
 
 export const draftKey = (id: ConversationAddress) => `composer-draft-${id}`;
-export interface SendAttempt {
-  signature: string;
-  clientMessageId: string;
-  content: string;
-  fileIds: string[];
-  quote?: ChatQuote;
-}
-
-export function isAttempt(attempt: SendAttempt | null, clientMessageId: string): boolean {
-  return attempt?.clientMessageId === clientMessageId;
-}
-
 const memorySession = new Map<string, string | null>();
 
 export function readSession(session: BrowserStorage, key: string): string | null {
@@ -62,27 +50,4 @@ export function removeSession(session: BrowserStorage, key: string): void {
     return;
   }
   memorySession.set(key, null);
-}
-
-// meiva:note
-// `mintClientMessageId` is the transport's own key source: a message id has to survive a retry of
-// the same attempt, and which origin can mint one (crypto.randomUUID, or random bytes on plain
-// HTTP) is the transport's business, not a component's.
-export function resolveSendAttempt(
-  current: SendAttempt | null,
-  content: string,
-  fileIds: string[],
-  mintClientMessageId: () => string,
-  quote?: ChatQuote,
-): SendAttempt {
-  const signature = JSON.stringify(quote ? [content, fileIds, quote] : [content, fileIds]);
-  return current?.signature === signature
-    ? current
-    : {
-        signature,
-        clientMessageId: mintClientMessageId(),
-        content,
-        fileIds: [...fileIds],
-        ...(quote ? { quote } : {}),
-      };
 }

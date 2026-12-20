@@ -188,7 +188,7 @@ it("refreshes unread from the roster after mark_chat_unread", async () => {
   const initial = { hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null };
   const harness = setupLiveHarness(initial);
   renderWithProviders(
-    <LiveChat client={harness.client} getJournal={() => null}>
+    <LiveChat client={harness.client}>
       <harness.Surface />
     </LiveChat>,
     { wallNow: Date.now },
@@ -222,7 +222,7 @@ it("preserves the roster while clear_chat_unread and advance_chat_seen are pendi
   const initial = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "4" };
   const harness = setupLiveHarness(initial);
   renderWithProviders(
-    <LiveChat client={harness.client} getJournal={() => null}>
+    <LiveChat client={harness.client}>
       <harness.Surface />
     </LiveChat>,
     { wallNow: Date.now },
@@ -233,6 +233,10 @@ it("preserves the roster while clear_chat_unread and advance_chat_seen are pendi
 
   fireEvent.click(screen.getByRole("button", { name: "Read tail" }));
   await waitFor(() => expect(harness.viewCalls).toHaveLength(2));
+  expect(harness.viewCalls.map(({ body }) => body)).toEqual([
+    { action: "clear_chat_unread", observed_revision: "4" },
+    { action: "advance_chat_seen", up_to_seq: "11" },
+  ]);
 
   const view = screen.getByTestId("agent-view");
   expect(view.getAttribute("data-unread")).toBe("true");
@@ -261,7 +265,7 @@ it("refreshes visibility from the roster after hide and unhide", async () => {
   const initial = { hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null };
   const harness = setupLiveHarness(initial);
   renderWithProviders(
-    <LiveChat client={harness.client} getJournal={() => null}>
+    <LiveChat client={harness.client}>
       <harness.Surface />
     </LiveChat>,
     { wallNow: Date.now },
@@ -308,7 +312,7 @@ it("preserves the roster on failure without triggering a useLiveReadState retry 
   const initial = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "4" };
   const harness = setupLiveHarness(initial);
   renderWithProviders(
-    <LiveChat client={harness.client} getJournal={() => null}>
+    <LiveChat client={harness.client}>
       <harness.Surface />
     </LiveChat>,
     { wallNow: Date.now },
@@ -344,7 +348,7 @@ it("uses successive roster snapshots even when a receipt reports a different vie
   const confirmed = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: "1" };
   const harness = setupLiveHarness(baseline);
   const { queryClient } = renderWithProviders(
-    <LiveChat client={harness.client} getJournal={() => null}>
+    <LiveChat client={harness.client}>
       <harness.Surface />
     </LiveChat>,
     { wallNow: Date.now },
@@ -404,7 +408,7 @@ it("keeps continuation available and omits readDocument/readActivity unless capa
   const initial = { hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null };
   const withoutCaps = setupLiveHarness(initial);
   const view = renderWithProviders(
-    <LiveChat client={withoutCaps.client} getJournal={() => null}>
+    <LiveChat client={withoutCaps.client}>
       <withoutCaps.Surface />
     </LiveChat>,
     { wallNow: Date.now },
@@ -417,7 +421,7 @@ it("keeps continuation available and omits readDocument/readActivity unless capa
 
   const withCaps = setupLiveHarness(initial, { workspaceFiles: true, activity: true });
   renderWithProviders(
-    <LiveChat client={withCaps.client} getJournal={() => null}>
+    <LiveChat client={withCaps.client}>
       <withCaps.Surface />
     </LiveChat>,
     { wallNow: Date.now },
@@ -433,7 +437,7 @@ it("uses the roster run status for external and managed agents", async () => {
   const initial = { hidden: false, unread: false, seen_seq: "11", manual_unread_revision: null };
   const extHarness = setupLiveHarness(initial, { kind: "external", status: "running" });
   const extView = renderWithProviders(
-    <LiveChat client={extHarness.client} getJournal={() => null}>
+    <LiveChat client={extHarness.client}>
       <extHarness.Surface />
     </LiveChat>,
     { wallNow: Date.now },
@@ -445,7 +449,7 @@ it("uses the roster run status for external and managed agents", async () => {
 
   const clusterHarness = setupLiveHarness(initial, { kind: "cluster", status: "running" });
   renderWithProviders(
-    <LiveChat client={clusterHarness.client} getJournal={() => null}>
+    <LiveChat client={clusterHarness.client}>
       <clusterHarness.Surface />
     </LiveChat>,
     { wallNow: Date.now },

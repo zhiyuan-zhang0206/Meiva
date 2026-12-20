@@ -81,7 +81,7 @@ describe("Composer input lifecycle", () => {
     deferred.resolve(true);
     await waitFor(() => expect(ta.value).toBe(""));
   });
-  it("retrying an uncertain send reuses its client message id", async () => {
+  it("each click sends with a fresh client message id", async () => {
     const onSend = vi
       .fn<(content: string, fileIds: string[], clientMessageId: string) => Promise<boolean>>()
       .mockResolvedValueOnce(false)
@@ -98,7 +98,7 @@ describe("Composer input lifecycle", () => {
     const retryId = onSend.mock.calls[1][2];
     expect(firstId).toEqual(expect.any(String));
     expect(firstId.length).toBeGreaterThan(0);
-    expect(retryId).toBe(firstId);
+    expect(retryId).not.toBe(firstId);
   });
   it("keeps edits typed while a send is in flight and still refuses attachments", async () => {
     let resolveSend: (value: boolean) => void = () => undefined;
@@ -163,7 +163,7 @@ describe("selected quote draft", () => {
   const address: AgentUuid = "00000000-0000-7000-8000-000000000042";
   const quote: HostQuote = { source_agent_id: address, source_role: "assistant", source_item_id: "9.0", author: "Agent", created_at: "2026-11-17T09:00:00Z", text: "selected\ncontext" };
   const at = { draftAddress: address, quoteAddress: address };
-  it("keeps a quote and draft through reload, reuses retry identity, and changes identity for a new selection", async () => {
+  it("keeps the quote and draft through reload and sends the current quote on each click", async () => {
     const browser = fakeBrowser();
     const onSend = vi.fn<(content: string, files: string[], id: string, quote?: ChatQuote) => Promise<boolean>>().mockResolvedValue(false);
     const view = renderWithProviders(<Composer {...baseProps} {...at} mode="idle" onSend={onSend} quoteSelection={{quote, revision: 1}} />, { browser });
@@ -176,12 +176,13 @@ describe("selected quote draft", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Sending" })).toBeNull());
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
-    expect(onSend.mock.calls[1][2]).toBe(firstId);
+    expect(onSend.mock.calls[1][2]).not.toBe(firstId);
+    expect(onSend.mock.calls[1][3]).toEqual(quote);
     view.rerender(<Composer {...baseProps} {...at} mode="idle" onSend={onSend} quoteSelection={{quote: {...quote,text:"different"}, revision: 2}} />);
     await waitFor(() => expect(screen.queryByRole("button", { name: "Sending" })).toBeNull());
     fireEvent.click(screen.getByTestId("composer-send"));
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(3));
-    expect(onSend.mock.calls[2][2]).not.toBe(firstId);
+    expect(onSend.mock.calls[2][3]).toEqual({ ...quote, text: "different" });
     view.unmount();
     renderWithProviders(<Composer {...baseProps} {...at} mode="idle" onSend={onSend} />, { browser });
     expect(screen.getByTestId("composer-quote").textContent).toContain("different");

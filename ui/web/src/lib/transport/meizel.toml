@@ -1,7 +1,7 @@
 exports = ["api.ts", "deploy-state.ts", "host", "gateway-origin.ts", "operation-key.ts", "system-transport.ts", "tests", "transport-context.tsx", "transport.ts"]
 
 [uses]
-"api.ts" = ["api-error.ts", "host", "system-transport.ts"]
+"api.ts" = ["api-error.ts", "host"]
 "deploy-state.ts" = ["transport.ts"]
 "host" = ["api-error.ts", "deploy-state.ts", "transport.ts"]
 "operation-key.test.ts" = ["operation-key.ts", "transport.ts"]
@@ -17,4 +17,4 @@ exports = ["api.ts", "deploy-state.ts", "host", "gateway-origin.ts", "operation-
 "transport.ts" = "strict"
 
 [roots]
-"system-transport.ts" = { kinds = ["clock", "environ", "random"], why = "the transport capability port's system implementation: the one file that reads the page's wall clock, tab retry storage, its document and its crypto keys, and hands them to every caller as KeySource/HttpTransport/PagePort values" }
+"system-transport.ts" = { kinds = ["clock", "environ", "random"], why = "the transport capability port's system implementation: the one file that reads the page's wall clock, its document and its cryptography APIs, and hands them to every caller as KeySource/HttpTransport/PagePort values" }

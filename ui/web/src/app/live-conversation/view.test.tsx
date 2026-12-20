@@ -9,7 +9,7 @@ import { PendingStrip } from "@/components/conversation/pending-strip";
 import { AgentStepsCard } from "@/components/conversation/steps/agent-steps";
 import { TimelineView } from "@/components/timeline";
 import { formatAbsolute } from "@/lib/format/time";
-import { createLiveChatClient, INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient, type LiveChatFrame } from "@/lib/transport/host/live";
+import { createLiveChatClient, type LiveChatClient, type LiveChatFrame } from "@/lib/transport/host/live";
 import { ApiError } from "@/lib/transport/api";
 import type { LiveChatAgent, LiveCliTurn, LiveInboxTurn, LiveTimelinePage, LiveTurn } from "@/lib/transport/host/live-wire";
 import { renderWithProviders } from "@/test-support/render";
@@ -39,11 +39,11 @@ const initial: LiveInboxTurn = {
 };
 
 function ConversationStatus({ client, row = agent }: { client: LiveChatClient; row?: LiveChatAgent }) {
-  const turn = useLiveConversation(row, client, { storage: window.sessionStorage, subtle: crypto.subtle });
+  const turn = useLiveConversation(row, client);
   return (
     <>
-      {turn.items.map(({ item_id, hostSendNotSubmitted, payload }) => (
-        <div key={item_id} data-testid="conversation-item" data-not-submitted={hostSendNotSubmitted}>{payload}</div>
+      {turn.items.map(({ item_id, payload }) => (
+        <div key={item_id} data-testid="conversation-item">{payload}</div>
       ))}
       <PendingStrip items={turn.pendingMessages} />
       <div data-testid="turn-notice">{turn.status}</div>
@@ -96,7 +96,7 @@ it.each([
 ])("updates attached Working after $failedRefreshes failed head refreshes", async ({ history, failedRefreshes }) => {
   const row: LiveChatAgent = { ...agent, harness: "antigravity", capabilities: { submit: true, stop: false } };
   function AttachedTimeline({ client }: { client: LiveChatClient }) {
-    const turn = useLiveConversation(row, client, null);
+    const turn = useLiveConversation(row, client);
     return <TimelineView items={turn.items} turnActive={turn.hasActiveWork} attachedRunning={turn.attachedRunning} />;
   }
   const acknowledged: LiveTurn = { ...initial, reply: null };
@@ -137,7 +137,7 @@ it("shows both Host message times in the original hover and touch footers", asyn
   const inputTime = "2026-12-14T03:10:01+00:00";
   const replyTime = "2026-12-14T03:11:02+00:00";
   function ConversationTimeline({ client }: { client: LiveChatClient }) {
-    const turn = useLiveConversation(agent, client, null);
+    const turn = useLiveConversation(agent, client);
     return <TimelineView items={turn.items} />;
   }
   renderTurn({ ...initial, input_created_at: inputTime, reply_created_at: replyTime }, {
@@ -182,7 +182,7 @@ it("keeps counting Host work across SSE updates and freezes the proven duration"
   );
 
   function ConversationTimeline() {
-    const turn = useLiveConversation(agent, client, null);
+    const turn = useLiveConversation(agent, client);
     return <TimelineView items={turn.items} turnActive={turn.hasActiveWork}
       activeTurnStartedAt={turn.activeTurnStartedAt} serverClockOffsetMs={turn.serverClockOffsetMs} />;
   }
@@ -242,20 +242,9 @@ it.each([
   expect(screen.getByRole("button", { name: "Send test message" }).hasAttribute("disabled")).toBe(false);
 });
 
-it.each([
-  { status: "failed", failure_reason: "interrupted" },
-  { status: "failed", failure_reason: "not_submitted", input_source: "other" },
-] as const)("keeps the message and composer without showing $failure_reason", async (terminal) => {
-  renderTurn({ ...initial, ...terminal, reply: null });
-  expect((await screen.findByText(initial.input)).getAttribute("data-not-submitted")).toBeNull();
-  expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.getByTestId("turn-notice").childElementCount).toBe(0);
-  expect(screen.getByRole("button", { name: "Send test message" }).hasAttribute("disabled")).toBe(false);
-});
-
-it("flags the user message that did not reach the harness and keeps sending available", async () => {
-  renderTurn({ ...initial, status: "failed", failure_reason: "not_submitted", reply: null });
-  expect((await screen.findByText(initial.input)).getAttribute("data-not-submitted")).toBe("true");
+it("keeps the interrupted message and composer available", async () => {
+  renderTurn({ ...initial, status: "failed", failure_reason: "interrupted", reply: null });
+  expect(await screen.findByText(initial.input)).toBeTruthy();
   expect(screen.getByTestId("turn-notice").childElementCount).toBe(0);
   expect(screen.getByRole("button", { name: "Send test message" }).hasAttribute("disabled")).toBe(false);
 });
@@ -509,6 +498,7 @@ function renderPendingConversation({ upload = false } = {}) {
   let entries: LiveInboxTurn[] = [running];
   let emitFrame: ((event: LiveChatFrame) => void) | undefined;
   const attachmentReads: string[] = [];
+  const timelineReads = vi.fn();
   const requests: unknown[] = [];
   const submissions: ReturnType<typeof Promise.withResolvers<unknown>>[] = [];
   const scope = { roster: null, liveAgents: new Map([[row.agent, row]]) };
@@ -527,6 +517,7 @@ function renderPendingConversation({ upload = false } = {}) {
         attachmentReads.push(path);
         return { id: imageId, name: "preview.png", size: 1, content_type: "image/png", data: "AA==", next_offset: null };
       }
+      timelineReads();
       return { entries, next_cursor: null };
     },
     async (_path, signal, emit) => {
@@ -540,11 +531,12 @@ function renderPendingConversation({ upload = false } = {}) {
     discard: vi.fn(() => Promise.resolve()),
   };
   function Surface() {
-    const turn = useLiveConversation(row, client, { storage: window.sessionStorage, subtle: crypto.subtle });
+    const turn = useLiveConversation(row, client);
     return <>
       <section aria-label="Timeline">
         <TimelineView items={turn.items} turnActive={turn.hasActiveWork} activeTurnStartedAt={turn.activeTurnStartedAt} />
       </section>
+      {turn.status}
       <div data-testid="composer-bottom-dock">
         <PendingStrip items={turn.pendingMessages} host={{ ...row, readAttachment }} />
         <Composer
@@ -562,7 +554,7 @@ function renderPendingConversation({ upload = false } = {}) {
     </>;
   }
   return {
-    ...renderWithProviders(<Surface />, { wallNow: () => Date.now() }), attachmentReads, requests, submissions, hostUploads, files,
+    ...renderWithProviders(<Surface />, { wallNow: () => Date.now() }), attachmentReads, timelineReads, requests, submissions, hostUploads, files,
     publish: (state: "received" | "running", operationKey?: string) => {
       const message = operationKey ? {
         ...queued, browser_send_id: operationKey.replace(/^node-send-v2:/, "web-send:"),
@@ -576,9 +568,8 @@ function renderPendingConversation({ upload = false } = {}) {
   };
 }
 
-it("spins the Send button until receipt and moves the pending card into the timeline on claim", async () => {
-  window.sessionStorage.clear();
-  const { attachmentReads, publish, requests, submissions, files } = renderPendingConversation();
+it("shows submitted messages only when the timeline snapshot includes them", async () => {
+  const { attachmentReads, timelineReads, publish, requests, submissions, files } = renderPendingConversation();
   const timeline = within(screen.getByRole("region", { name: "Timeline" }));
   const first = await timeline.findByText(initial.input);
   const working = await timeline.findByText(/^Working/);
@@ -593,13 +584,18 @@ it("spins the Send button until receipt and moves the pending card into the time
   expect(composer.disabled || composer.readOnly).toBe(false);
   await waitFor(() => expect(submissions).toHaveLength(1));
   const request = requests[0] as { operation_key: string };
+  const readsBeforeSend = timelineReads.mock.calls.length;
   act(() => submissions[0].resolve({
     ...request, agent: agent.agent, digest: "fixture", inbox_operation_id: "fixture", inbox_id: 2, inserted: true,
     attachment_payload: JSON.stringify({ attachments: files }),
   }));
   const dock = within(screen.getByTestId("composer-bottom-dock"));
+  await waitFor(() => expect(composer.value).toBe(""));
+  await waitFor(() => expect(timelineReads.mock.calls.length).toBeGreaterThan(readsBeforeSend));
+  expect(dock.queryByTestId("pending-strip")).toBeNull();
+  expect(timeline.queryByText(queuedText)).toBeNull();
+  act(() => publish("received", request.operation_key));
   expect(await dock.findByText("1 pending")).toBeTruthy();
-  expect(composer.value).toBe("");
   expect(dock.queryByRole("button", { name: "Sending" })).toBeNull();
   expect(within(dock.getByTestId("pending-strip")).getByTestId("pending-quote").textContent).toContain(quote.text);
   expect(dock.getAllByText(queuedText)).toHaveLength(1);
@@ -616,19 +612,17 @@ it("spins the Send button until receipt and moves the pending card into the time
   expect(within(dock.getByTestId("pending-strip")).getByTestId("pending-quote").textContent).toContain(quote.text);
   expect(timeline.getByText(/^Working/)).toBe(working);
 
-  await act(() => {
-    publish("received", request.operation_key);
-    return Promise.resolve();
-  });
-  expect(dock.getAllByText(queuedText)).toHaveLength(1);
   act(() => publish("running", request.operation_key));
   expect(await timeline.findByText(queuedText)).toBeTruthy();
   expect(screen.queryByTestId("pending-strip")).toBeNull();
   expect(screen.getAllByText(queuedText)).toHaveLength(1);
 });
 
-it.each([503, 422])("preserves the editable quoted draft, files and send key after HTTP %s", async (status) => {
-  window.sessionStorage.clear();
+it.each([
+  ["HTTP 503", new ApiError(503, "Unavailable")],
+  ["HTTP 422", new ApiError(422, "Rejected")],
+  ["network failure", new TypeError("Failed to fetch")],
+])("keeps the draft editable and allows a fresh send after %s", async (_scenario, error) => {
   const { requests, submissions } = renderPendingConversation({ upload: true });
   await screen.findByText(initial.input);
   const composer = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message your agent" });
@@ -638,26 +632,42 @@ it.each([503, 422])("preserves the editable quoted draft, files and send key aft
   send();
   expect(screen.getByRole("button", { name: "Sending" })).toBeTruthy();
   expect(screen.queryByTestId("pending-strip")).toBeNull();
-  await waitFor(() => expect(submissions).toHaveLength(1));
-  act(() => submissions[0].reject(new ApiError(status, "Rejected", status === 422 ? { code: INBOX_REJECTED_BEFORE_ADMISSION } : undefined)));
-  await screen.findByRole("button", { name: "Send message" });
+  act(() => submissions[0].reject(error));
+  expect((await screen.findByRole("alert")).textContent).toContain("Could not confirm the send.");
   expect(screen.queryByTestId("pending-strip")).toBeNull();
   expect(composer.value).toBe(queuedText);
   expect(composer.disabled || composer.readOnly).toBe(false);
   expect(screen.getByText(quote.text)).toBeTruthy();
   expect(screen.getByText("draft.txt")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss send error" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(composer.value).toBe(queuedText);
   send();
-  await waitFor(() => expect(requests).toHaveLength(2));
-  expect(requests[0]).toMatchObject({ attachment_ids: [fileId], quote: { text: quote.text } });
-  expect(requests[1]).toEqual(requests[0]);
-  act(() => submissions[1].reject(new ApiError(503, "Unavailable")));
-  await screen.findByRole("button", { name: "Send message" });
+  expect(requests).toHaveLength(2);
+  const first = requests[0] as { operation_key: string };
+  const retry = requests[1] as { operation_key: string };
+  expect(retry).toEqual({ ...first, operation_key: retry.operation_key });
+  expect(retry.operation_key).not.toBe(first.operation_key);
+  act(() => submissions[1].reject(error));
+  await screen.findByRole("alert");
+
+  fireEvent.change(composer, { target: { value: "Edited draft" } });
+  send();
+  expect(requests[2]).toMatchObject({
+    content: "Edited draft", attachment_ids: [fileId], quote: { text: quote.text },
+  });
+  const edited = requests[2] as { operation_key: string };
+  act(() => submissions[2].resolve({
+    operation_key: edited.operation_key, agent: agent.agent, digest: "fixture",
+    inbox_operation_id: "fixture", inbox_id: 2, inserted: true,
+  }));
+  await waitFor(() => expect(composer.value).toBe(""));
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByTestId("pending-strip")).toBeNull();
-  window.sessionStorage.clear();
 });
 
 it("discards staged files on leaving their Host composer", async () => {
-  window.sessionStorage.clear();
   const { hostUploads, unmount } = renderPendingConversation({ upload: true });
   await screen.findByText("draft.txt");
   await waitFor(() => expect(screen.getByRole("button", { name: /Remove draft.txt/i })).toBeTruthy());
@@ -665,9 +675,8 @@ it("discards staged files on leaving their Host composer", async () => {
   expect(hostUploads.discard).toHaveBeenCalledExactlyOnceWith(fileId);
 });
 
-it("waits for the receipt when a timeline read sees the queued row first and preserves edits made during the POST", async () => {
-  window.sessionStorage.clear();
-  const { publish, requests, submissions, queryClient } = renderPendingConversation();
+it("shows a queued snapshot during the POST and preserves later edits", async () => {
+  const { publish, requests, submissions } = renderPendingConversation();
   await screen.findByText(initial.input);
   const composer = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message your agent" });
   fireEvent.change(composer, { target: { value: queuedText } });
@@ -678,18 +687,14 @@ it("waits for the receipt when a timeline read sees the queued row first and pre
     publish("received", request.operation_key);
     return Promise.resolve();
   });
-  const [timeline] = queryClient.getQueriesData<{ pages: LiveTimelinePage[] }>({
-    queryKey: ["original-chat", "live-timeline", agent.agent],
-  });
-  expect(timeline[1]?.pages[0]?.entries[0]).toMatchObject({ status: "received" });
-  expect(screen.getByRole("button", { name: "Sending" })).toBeTruthy();
-  expect(screen.queryByTestId("pending-strip")).toBeNull();
-  fireEvent.change(composer, { target: { value: "Next draft" } });
-  act(() => submissions[0].resolve({ ...request, agent: agent.agent, digest: "fixture", inbox_operation_id: "fixture", inbox_id: 2, inserted: true }));
   expect(await screen.findByText("1 pending")).toBeTruthy();
-  expect(composer.value).toBe("Next draft");
-  expect(screen.queryByRole("button", { name: "Sending" })).toBeNull();
-  expect(screen.getAllByText(queuedText)).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Sending" })).toBeTruthy();
+  expect(composer.disabled || composer.readOnly).toBe(false);
+  fireEvent.change(composer, { target: { value: ` ${queuedText} ` } });
+  act(() => submissions[0].resolve({ ...request, agent: agent.agent, digest: "fixture", inbox_operation_id: "fixture", inbox_id: 2, inserted: true }));
+  await screen.findByRole("button", { name: "Send message" });
+  expect(composer.value).toBe(` ${queuedText} `);
+  expect(within(screen.getByTestId("pending-strip")).getAllByText(queuedText)).toHaveLength(1);
 });
 
 it("reads through a queue-filled head page to the active turn", async () => {
@@ -885,7 +890,7 @@ it("renders at most one active Working block across steered user and agent messa
   );
 
   function SteeredSurface() {
-    const turn = useLiveConversation(agent, client, null);
+    const turn = useLiveConversation(agent, client);
     return (
       <>
         <button type="button" disabled={!turn.canStop}>Stop steered</button>
@@ -981,7 +986,7 @@ it("keeps ticking the Working for Xs timer every second when a first tool call f
     );
 
     function ClockSurface() {
-      const turn = useLiveConversation(agent, client, null);
+      const turn = useLiveConversation(agent, client);
       return (
         <section aria-label="Timeline">
           <TimelineView
@@ -1099,7 +1104,7 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
   );
 
   function ExternalSurface() {
-    const turn = useLiveConversation(externalAgent, client, { storage: window.sessionStorage, subtle: crypto.subtle });
+    const turn = useLiveConversation(externalAgent, client);
     const onReadingTail = useLiveReadState(externalAgent, turn.observedPublication, async (target, change) => {
       await client.changeChatView({ ...externalAgent, agent: target }, change);
     });
@@ -1189,7 +1194,7 @@ it("loads live steps, refreshes them on SSE wakeups, and hides cleanly on 404/40
   );
 
   function StepsSurface() {
-    const turn = useLiveConversation(agent, client, { storage: window.sessionStorage, subtle: crypto.subtle });
+    const turn = useLiveConversation(agent, client);
     return (
       <>
         <div data-testid="steps-notice">{turn.status}</div>

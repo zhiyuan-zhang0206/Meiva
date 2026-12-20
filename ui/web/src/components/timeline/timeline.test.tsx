@@ -14,24 +14,6 @@ import { TimelineView } from ".";
 
 afterEach(cleanupTimelineTest);
 describe("TimelineView accessibility", () => {
-  it("opens delivery failure details from the affected user message", async () => {
-    const prompt = makeItem({ item_id: "1.0", kind: "inbound_chat", source: "user", payload: "First message" });
-    render(<TimelineView items={[
-      { ...prompt, hostSendNotSubmitted: true },
-      { ...prompt, item_id: "2.0", payload: "Next message" },
-    ]} />);
-    const detail = "This message did not reach the agent. Please send it again.";
-    const trigger = screen.getByRole("button", { name: "Message not delivered" });
-    expect(trigger.closest("[data-item-id]")?.getAttribute("data-item-id")).toBe(prompt.item_id);
-    expect(trigger.getAttribute("title")).toBe(detail);
-    expect(screen.queryByText(detail)).toBeNull();
-    fireEvent.click(trigger);
-    const notice = await screen.findByRole("dialog", { name: "Message not delivered" });
-    expect(notice.textContent).toBe(detail);
-    fireEvent.keyDown(notice, { key: "Escape" });
-    expect(screen.queryByText(detail)).toBeNull();
-  });
-
   it("marks a waiting queued message with a Queued label", () => {
     render(<TimelineView items={[
       makeItem({

@@ -45,7 +45,7 @@ it("reloads the roster on its normal polling interval after failure", async () =
   vi.useFakeTimers();
   try {
     wrap(<ApiProvider api={api}>
-      <LiveChat client={api.liveChat} getJournal={() => null}><SelectedChat /></LiveChat>
+      <LiveChat client={api.liveChat}><SelectedChat /></LiveChat>
     </ApiProvider>);
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });
     expect(screen.getByText("Could not load live conversations.")).toBeTruthy();
@@ -114,7 +114,7 @@ it("unmounts a remote conversation on outage and restores its selected address o
   vi.useFakeTimers();
   try {
     wrap(<ApiProvider api={api}>
-      <LiveChat client={api.liveChat} getJournal={() => null}><SelectedChat /></LiveChat>
+      <LiveChat client={api.liveChat}><SelectedChat /></LiveChat>
     </ApiProvider>);
     await act(async () => { await vi.advanceTimersByTimeAsync(50); });
     expect(screen.getByLabelText("Roster").textContent).toBe("405");

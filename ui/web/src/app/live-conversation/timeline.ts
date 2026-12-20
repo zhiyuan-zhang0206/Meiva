@@ -136,11 +136,6 @@ function makeInputItem(
     browser_send_id: entry.browser_send_id,
     runtimeQuoteEligible: true,
     ...(waitingQueued(entry) ? { queued: true } : {}),
-    ...(entry.input_source === "user" && entry.status === "failed" && entry.failure_reason === "not_submitted"
-      ? {
-        hostSendNotSubmitted: true,
-        ...(entry.failure_detail ? { hostSendFailureDetail: entry.failure_detail } : {}),
-      } : {}),
     quote: hostQuote(entry, agent),
     files: hostFiles(entry, agent),
   };

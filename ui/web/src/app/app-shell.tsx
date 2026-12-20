@@ -13,7 +13,7 @@ import { SYSTEM_THEME } from "@/lib/layout/system-theme";
 import { createDeployState, DeployStateContext, RELEASE_HEADER } from "@/lib/transport/deploy-state";
 import { createHostApi } from "@/lib/transport/host/api";
 import { notifySessionInvalid } from "@/lib/auth/auth-context";
-import { browserSendJournal, systemHttpTransport } from "@/lib/transport/system-transport";
+import { systemAttachmentDigest, systemHttpTransport } from "@/lib/transport/system-transport";
 
 import { SettingsModalHost } from "./control/settings-modal";
 import { LiveChat } from "./live-conversation";
@@ -35,6 +35,7 @@ export function AppShell(props: AppShellProps) {
 function SelectedShell({ children, nonce, release }: AppShellProps) {
   const navigation = useNavigation();
   const [state] = useState(() => createDeployState(release));
+  const [attachmentDigest] = useState(systemAttachmentDigest);
   const [http] = useState(systemHttpTransport);
   const [nodeApi] = useState(() => createHostApi(http, notifySessionInvalid, () => {
     const href = browser.navigation.location()?.href;
@@ -53,7 +54,7 @@ function SelectedShell({ children, nonce, release }: AppShellProps) {
         <VisualViewportHeightSync />
         <AuthGuard>
           {navigation.pathname() === "/" ? (
-            <LiveChat client={nodeApi.liveChat} getJournal={browserSendJournal}>{children}</LiveChat>
+            <LiveChat client={nodeApi.liveChat} attachmentDigest={attachmentDigest}>{children}</LiveChat>
           ) : children}
           <SettingsModalHost />
         </AuthGuard>

@@ -1,39 +1,19 @@
 "use client";
 
-import { BROWSER_SEND_PREFIX, USER_SEND_OPERATION_PREFIX } from "@/lib/contracts/constants-generated";
+import { USER_SEND_OPERATION_PREFIX } from "@/lib/contracts/constants-generated";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useState } from "react";
 
-import { isHostQuote, type AnswerQuestions, type ChatQuote, type InboxDelivery, type PendingChatMessage } from "@/lib/contracts/types";
-import { INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient } from "@/lib/transport/host/live";
+import { isHostQuote, type AnswerQuestions, type ChatQuote, type InboxDelivery } from "@/lib/contracts/types";
+import { FLEX } from "@/lib/layout/layout";
+import type { LiveChatClient } from "@/lib/transport/host/live";
 import type { LiveChatAgent, LiveTurn } from "@/lib/transport/host/live-wire";
-import { ApiError, loadPendingSends, type PendingSendIO } from "@/lib/transport/api";
+import { ApiError } from "@/lib/transport/api";
 import { useWallNow } from "@/lib/transport/transport-context";
 
-import { completeLiveSend, preserveLiveSend, RetryTextMismatch } from "./send";
-import { currentLiveTurn, currentTimelineItems, hostFiles, latestEntrySuggestions, liveEntries, livePendingMessages } from "./timeline";
+import { currentLiveTurn, currentTimelineItems, latestEntrySuggestions, liveEntries, livePendingMessages } from "./timeline";
 import { isInboxTurn } from "./timeline-keys";
 import { draftTimelineItems, useLiveStream } from "./use-live-stream";
-
-function savedSend(journal: PendingSendIO | null, agent: string) {
-  try { return journal ? (loadPendingSends(journal.storage).has(agent) ? "reenterRetryText" : null) : "sendJournalUnavailable"; }
-  catch { return "sendJournalUnavailable"; }
-}
-
-interface PendingReceipt {
-  scope: string;
-  message: PendingChatMessage;
-}
-
-type SendIssue = ReturnType<typeof savedSend> | "retryTextMismatch" | "sendUnconfirmed" | "sendRejected";
-
-const SEND_ISSUE_MESSAGES: Record<NonNullable<SendIssue>, string> = {
-  reenterRetryText: "Re-enter the original message to retry its existing operation.",
-  retryTextMismatch: "The text differs from the message saved for this retry.",
-  sendUnconfirmed: "Delivery could not be confirmed. Retry to check the same message.",
-  sendRejected: "The node rejected this message before accepting it. Edit it and send again.",
-  sendJournalUnavailable: "Retry information could not be saved in this tab.",
-};
 
 const MAX_HEAD_CONTINUATION_PAGES = 8;
 const INITIAL_TIMELINE_CURSOR: string | null = null;
@@ -89,18 +69,14 @@ async function readLivePage(
 export function useLiveConversation(
   row: LiveChatAgent | undefined,
   client: LiveChatClient,
-  journal: PendingSendIO | null,
   refreshRoster: () => void = () => undefined,
 ) {
   const wallNow = useWallNow();
   const queryClient = useQueryClient();
-  const [sendIssues, setSendIssues] = useState<ReadonlyMap<string, SendIssue>>(() => new Map());
-  const [inFlightSends, setInFlightSends] = useState<ReadonlyMap<string, string>>(new Map());
-  const [receipts, setReceipts] = useState<PendingReceipt[]>([]);
+  const [sendErrors, setSendErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [readerPull, setReaderPull] = useState(false);
   const agent = row?.agent;
-  const pendingSend = useMemo(() => agent === undefined ? null : savedSend(journal, agent), [agent, journal]);
-  const sendIssue = agent === undefined ? null : sendIssues.has(agent) ? sendIssues.get(agent) : pendingSend;
+  const sendError = agent === undefined ? undefined : sendErrors.get(agent);
   const { node, alias } = row ?? {};
   const key = useMemo(() => ["original-chat", "live-timeline", agent, node, alias] as const,
     [agent, node, alias]);
@@ -202,80 +178,39 @@ export function useLiveConversation(
   const requested = active?.cancel_requested === true || target?.data?.cancel_requested === true;
   const canStop = available && row?.capabilities.stop === true && activeTurnId !== undefined &&
     !requested && !target?.isPending;
-  const canSend = available && row?.capabilities.submit === true && journal !== null &&
-    sendIssue !== "sendJournalUnavailable";
+  const canSend = available && row?.capabilities.submit === true;
   const latest = entries.findLast((entry): entry is Extract<LiveTurn, { inbox_id: number }> =>
     isInboxTurn(entry) && entry.status !== "received"
   );
-  const observed = new Set(entries.filter(isInboxTurn).map((entry) => entry.inbox_id));
-  const unseenReceipts = receipts.filter(({ scope: target, message }) =>
-    target !== scope || !observed.has(message.id));
-  if (unseenReceipts.length !== receipts.length) setReceipts(unseenReceipts);
-  const inFlightSend = inFlightSends.get(scope);
-  const pendingMessages = agent === undefined ? [] : [
-    ...livePendingMessages(entries, agent),
-    ...unseenReceipts.filter((receipt) => receipt.scope === scope).map(({ message }) => message),
-  ].filter((message) => inFlightSend === undefined || message.browser_send_id !== inFlightSend)
+  const pendingMessages = agent === undefined ? [] : livePendingMessages(entries, agent)
     .sort((left, right) => left.id - right.id);
   const stopUnconfirmed = target?.isError === true && !requested;
 
-  async function submit(content: string, files: string[], composerKey: string, quote?: ChatQuote, delivery?: InboxDelivery) {
+  function setSendError(agent: string, error?: string) {
+    setSendErrors((current) => {
+      if (current.get(agent) === error) return current;
+      const next = new Map(current);
+      if (error === undefined) next.delete(agent);
+      else next.set(agent, error);
+      return next;
+    });
+  }
+
+  async function submit(content: string, files: string[], clientMessageId: string, quote?: ChatQuote, delivery?: InboxDelivery) {
     if (!row || !canSend || (files.length > 0 && row.capabilities.attachments !== true) ||
         (quote !== undefined && (!isHostQuote(quote) || quote.source_agent_id !== row.agent))) return false;
     const reference = quote && isHostQuote(quote) ? {
       source_item_id: quote.source_item_id, text: quote.text, role: quote.source_role,
     } : undefined;
-    const setSendIssue = (issue: SendIssue) => setSendIssues((current) => new Map(current).set(row.agent, issue));
-    let send: ReturnType<LiveChatClient["prepareSubmit"]>;
-    try { send = client.prepareSubmit(row); }
-    catch { setSendIssue("sendUnconfirmed"); return false; }
-    let attempt: Awaited<ReturnType<typeof preserveLiveSend>>;
     try {
-      const retryContent = reference
-        ? JSON.stringify(files.length ? [content, reference, files] : [content, reference])
-        : content;
-      attempt = await preserveLiveSend(journal, row.agent, retryContent, () => composerKey.startsWith(BROWSER_SEND_PREFIX) ? composerKey.slice(BROWSER_SEND_PREFIX.length) : composerKey, reference ? [] : files);
+      const send = client.prepareSubmit(row);
+      await send(USER_SEND_OPERATION_PREFIX + clientMessageId, content, reference, files, delivery);
     } catch (error: unknown) {
-      setSendIssue(error instanceof RetryTextMismatch ? "retryTextMismatch" : "sendJournalUnavailable");
+      const detail = error instanceof ApiError ? ` ${error.message}` : "";
+      setSendError(row.agent, `Could not confirm the send.${detail} You can edit the draft or try again.`);
       return false;
     }
-    const browserSendId = BROWSER_SEND_PREFIX + attempt.key.slice(USER_SEND_OPERATION_PREFIX.length);
-    setInFlightSends((current) => new Map(current).set(scope, browserSendId));
-    try {
-      const receipt = await send(attempt.key, content, reference, files, delivery);
-      if ("inboxId" in receipt && receipt.inserted) {
-        const message: PendingChatMessage = {
-          id: receipt.inboxId, content, quote, images: null, source: "user", sender: "user",
-          browser_send_id: browserSendId,
-          files: hostFiles({ attachments: receipt.attachments }, row.agent),
-        };
-        setReceipts((current) => [...current, { scope, message }]);
-      }
-    }
-    catch (error: unknown) {
-      if (attempt.firstAttempt && error instanceof ApiError &&
-          ((error.status === 422 && error.code === INBOX_REJECTED_BEFORE_ADMISSION) ||
-           (error.status === 409 && error.code === "quote_unavailable"))) {
-        try {
-          completeLiveSend(journal, row.agent, attempt.key);
-          setSendIssue("sendRejected");
-        } catch { setSendIssue("sendJournalUnavailable"); }
-      } else {
-        setSendIssue("sendUnconfirmed");
-        void refreshAfterAction();
-      }
-      return false;
-    } finally {
-      setInFlightSends((current) => {
-        const next = new Map(current);
-        if (next.get(scope) === browserSendId) next.delete(scope);
-        return next;
-      });
-    }
-    try {
-      completeLiveSend(journal, row.agent, attempt.key);
-      setSendIssue(null);
-    } catch { setSendIssue("sendJournalUnavailable"); }
+    setSendError(row.agent);
     void refreshAfterAction();
     return true;
   }
@@ -331,11 +266,18 @@ export function useLiveConversation(
       <>
         {timeline.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">The conversation is unavailable.</p>}
         {prior.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">Earlier messages could not be loaded.</p>}
-        {(latest?.reply_unavailable === true || sendIssue != null || stopUnconfirmed) && (
+        {(latest?.reply_unavailable === true || sendError !== undefined || stopUnconfirmed) && (
           <div className="px-4 py-1 text-sm text-muted-foreground">
             {latest?.reply_unavailable && <p>{unavailable}</p>}
             {stopUnconfirmed && <p role="alert">The stop request could not be confirmed. You can retry it.</p>}
-            {sendIssue && <p role="alert">{SEND_ISSUE_MESSAGES[sendIssue]}</p>}
+            {sendError !== undefined && agent !== undefined && (
+              <div className={`${FLEX} items-start gap-2`}>
+                <p role="alert">{sendError}</p>
+                <button type="button" className="pointer-events-auto shrink-0 underline" onClick={() => setSendError(agent)}>
+                  Dismiss send error
+                </button>
+              </div>
+            )}
           </div>
         )}
       </>

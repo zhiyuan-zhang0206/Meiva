@@ -46,7 +46,7 @@ function harness(answer: (path: string) => { agents: LiveChatAgent[]; unavailabl
       </div>
     );
   }
-  renderWithProviders(<LiveChat client={client} getJournal={() => null}><Surface /></LiveChat>, { wallNow: Date.now });
+  renderWithProviders(<LiveChat client={client}><Surface /></LiveChat>, { wallNow: Date.now });
   return paths;
 }
 
