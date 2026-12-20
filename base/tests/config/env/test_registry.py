@@ -1,18 +1,9 @@
 # meiva:note
-# The environment keys derived by the configuration registry.
+# The ambient environment reader for composition roots.
 
 from __future__ import annotations
 
 import os
-
-
-def test_health_port_aliases_follow_the_env_key_shape() -> None:
-    from base.host.env.registry import health_port_env_aliases
-
-    aliases = health_port_env_aliases()
-    assert set(aliases) == {"memory_indexer", "agent_host"}
-    for svc, alias in aliases.items():
-        assert alias == f"MEIVA_{svc.upper()}_HEALTH_PORT"
 
 
 def test_process_environment_is_the_live_process_environment() -> None:

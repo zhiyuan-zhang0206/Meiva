@@ -6,7 +6,8 @@ import pytest
 
 from base import cluster
 from base.cluster import ports as cluster_ports
-from base.host.env import port_lease, registry
+from base.host.env import port_lease
+from base.host.env.health_ports import DEFAULT_PORTS
 from base.host.env.port_table import FIXED_PORTS
 
 _PRIVATE_TEST_PORTS_START = 21000
@@ -28,7 +29,7 @@ def test_the_watchdog_slots_no_daemon_binds_are_not_in_the_table(slot: str, port
     assert slot not in FIXED_PORTS
     assert port not in FIXED_PORTS.values()
     assert slot not in get_type_hints(cluster.ClusterPorts)
-    assert slot not in registry.health_port_env_aliases()
+    assert slot not in DEFAULT_PORTS
 
 
 def test_fixed_ports_are_unique() -> None:

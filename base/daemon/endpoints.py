@@ -16,8 +16,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from base.host.env.health_ports import health_port
-from base.host.env.registry import health_port_env_aliases
+from base.host.env.health_ports import DEFAULT_PORTS, health_port
 
 
 @dataclass(frozen=True)
@@ -49,7 +48,7 @@ class ServiceEndpoints:
                 name: ServiceEndpoint(
                     name, health_port(name, read_field=read_field), runtime / f"{name}.pid"
                 )
-                for name in health_port_env_aliases()
+                for name in DEFAULT_PORTS
             }
         )
 

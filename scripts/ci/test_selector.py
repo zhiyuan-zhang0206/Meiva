@@ -62,7 +62,6 @@ _GLOBAL_FILES = frozenset(
         "uv.lock",
         "conftest.py",  # root bootstrap: `pytest_plugins` loads for every test
         ".python-version",
-        ".env.example",  # the documented settings surface
     }
 )
 _GLOBAL_PREFIXES = (

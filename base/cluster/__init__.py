@@ -4,9 +4,6 @@ from base.cluster.derive import (
     DATA_PLANE_IDENTITY as DATA_PLANE_IDENTITY,
 )
 from base.cluster.derive import (
-    RUNNER_DB_PASSWORD_ENV as RUNNER_DB_PASSWORD_ENV,
-)
-from base.cluster.derive import (
     RUNNER_ROLE as RUNNER_ROLE,
 )
 from base.cluster.derive import (
@@ -14,9 +11,6 @@ from base.cluster.derive import (
 )
 from base.cluster.derive import (
     db_identity as db_identity,
-)
-from base.cluster.derive import (
-    derive_env as derive_env,
 )
 from base.cluster.derive import (
     fe_build_env as fe_build_env,
@@ -68,9 +62,6 @@ from base.cluster.record import (
 )
 from base.host.env.port_table import (
     FIXED_PORTS as FIXED_PORTS,
-)
-from base.host.env.registry import (
-    REDIS_PASSWORD_ENV as REDIS_PASSWORD_ENV,
 )
 from base.host.net.url_secret import url_with_port as url_with_port
 from base.host.net.url_secret import url_with_userinfo as url_with_userinfo

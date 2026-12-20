@@ -8,7 +8,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, TypeAdapter
 
-from base.host.env.registry import health_port_env_aliases
+from base.host.env.health_ports import HEALTH_PORT_OVERRIDES
 
 _FIXED_PORTS: Mapping[str, int] = {
     "memory_indexer": 8105,
@@ -40,14 +40,16 @@ _RETIRED_ALIASES = (
 def _rows(
     home: Path, overrides: Mapping[str, int], *, extra_env: Mapping[str, str] | None = None
 ) -> dict[str, _Row]:
-    aliases = health_port_env_aliases()
     result = subprocess.run(
         [sys.executable, "-m", "base.daemon.tests._endpoint_child"],
         env={
             "PATH": os.defpath,
             "MEIVA_HOME": str(home),
             **(extra_env or {}),
-            **{aliases[name]: str(port) for name, port in overrides.items()},
+            **{
+                f"MEIVA_{HEALTH_PORT_OVERRIDES[name].upper()}": str(port)
+                for name, port in overrides.items()
+            },
         },
         capture_output=True,
         text=True,
@@ -60,10 +62,6 @@ def _rows(
         assert row.port == (_FIXED_PORTS[name] if row.override is None else row.override), name
         assert row.pidfile == row.legacy_pidfile, name
     return rows
-
-
-def test_the_table_names_exactly_the_daemons_with_a_registered_port() -> None:
-    assert set(health_port_env_aliases()) == set(_FIXED_PORTS)
 
 
 def test_default_settings_give_the_fixed_ports_and_run_dir_pidfiles(tmp_path: Path) -> None:
@@ -98,4 +96,3 @@ def test_retired_health_port_keys_are_ignored_at_startup(tmp_path: Path) -> None
     _ = (tmp_path / ".env").write_text("".join(f"{key}=not-a-port\n" for key in _RETIRED_ALIASES))
     rows = _rows(tmp_path, {}, extra_env=dict.fromkeys(_RETIRED_ALIASES, "not-a-port"))
     assert {name: row.port for name, row in rows.items()} == _FIXED_PORTS
-    assert not set(_RETIRED_ALIASES) & set(health_port_env_aliases().values())

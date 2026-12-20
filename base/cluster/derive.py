@@ -1,13 +1,11 @@
 """Derived cluster facts — identity, labels, session names, channels, env.
 
 Everything a cluster derives rather than stores: the data-plane identity read
-from `.env` URLs as data (`identity_from_url` / `db_identity` /
+from supplied URLs (`identity_from_url` / `db_identity` /
 `redis_identity`, plus the fixed `DATA_PLANE_IDENTITY` at birth); the
 home-derived display label and short-path token (`home_label` / `home_slug`); the
 token-derived routing identity (`cluster_id`); the session-name composer (`session_name`); the redis
-channel name and admin URL; and
-`derive_env` — the record-to-env mapping a unit needs (plus its base-URL
-helper `per_cluster_base_urls`).
+channel name and admin URL.
 """
 
 from __future__ import annotations
@@ -16,27 +14,20 @@ import hashlib
 import shlex
 from collections.abc import Sequence
 from pathlib import Path
-from typing import TypeGuard
 from urllib.parse import urlsplit, urlunsplit
 
 from base.cluster.machine import MachineIdentityReader, MachineNameMissing
 from base.cluster.record import ClusterRecord
-from base.host.env.registry import health_port_env_aliases
 from base.host.net.url_secret import redacted_url
 
 # The db / Postgres-role / redis-ACL identifier a newly-born cluster uses. Fixed:
 # every cluster owns its instance (exactly one tenant), so the identifier carries
-# no cluster distinction. Existing clusters keep whatever identifier their `.env`
-# URLs carry (names-as-data) until an ops rename.
+# no cluster distinction. Existing clusters keep whatever identifier their
+# connection URLs carry (names-as-data) until an ops rename.
 DATA_PLANE_IDENTITY = "meiva"
 
-# The provider-provisioned runner role's FIXED name and the gateway-.env key
-# carrying its password, for REMOTE-MANAGED data planes only (write generations
-# are unsupported there until a user-declared provider admin authority
-# exists). A local plane's runners log in as its write generation's runner
-# login instead (`base.cluster.authority`); nothing local mints this password.
+# The fixed runner role for a provider-provisioned data plane.
 RUNNER_ROLE = "meiva_runner"
-RUNNER_DB_PASSWORD_ENV = "MEIVA_RUNNER_DB_PASSWORD"  # noqa: S105 — the env KEY name, not a credential
 
 
 def swap_db(url: str, db_name: str) -> str:
@@ -97,7 +88,7 @@ def identity_from_url(url: str) -> str:
 
     Raises:
         ValueError: the URL carries no username. The identity is READ, never
-            guessed — a wiped/malformed `.env` URL must fail loudly here, not
+            guessed — an empty or malformed URL must fail loudly here, not
             send the ensure machinery off re-affirming a wrong role/ACL user
             (which turns every downstream error into an unexplained auth
             failure). Fix the URL (e.g. `postgresql://meiva:...@host:port/meiva`).
@@ -107,7 +98,7 @@ def identity_from_url(url: str) -> str:
         raise ValueError(
             f"data-plane URL carries no username (the db/role/ACL identity): "
             f"{redacted_url(url)!r}. Identity is read from the URL as data, never "
-            "guessed — fix the .env URL (e.g. postgresql://meiva:<secret>@host:port/meiva, "
+            "guessed — fix the connection URL (e.g. postgresql://meiva:<secret>@host:port/meiva, "
             "redis://meiva:<secret>@host:port/0)."
         )
     return user
@@ -230,52 +221,12 @@ def redis_admin_url(redis_url: str, admin_password: str) -> str:
     return f"redis://default:{admin_password}@{parts.hostname or '127.0.0.1'}:{port}"
 
 
-def _is_port_map(value: object) -> TypeGuard[dict[str, int]]:
-    return isinstance(value, dict)
-
-
-def derive_env(rec: ClusterRecord, *, cluster_secret: str) -> dict[str, str]:
-    """Map a cluster record to the env vars a unit needs. Daemons read these via
-    settings, so the cluster layer touches no daemon code.
-
-    `cluster_secret` is written as `MEIVA_CLUSTER_SECRET`, the control-plane
-    bearer every enrolled runner needs. Pub/sub channels are fixed (`meiva:*`)."""
-    p = rec.ports
-    if not cluster_secret:
-        raise ValueError("identity requires a cluster secret: the cluster API always authenticates")
-    env = {
-        "MEIVA_CLUSTER_SECRET": cluster_secret,
-        "MEIVA_GATEWAY_PORT": str(p["gateway"]),
-        # A gateway box reaches its OWN gateway over loopback (same-machine call);
-        # the address remote agent-runners dial is handed to them out-of-band at
-        # runner first start, never stored here. Materialized so `meiva start` reads the URL
-        # from .env with no runtime default (an enrolled runner overwrites this with
-        # the gateway's reachable URL).
-        "MEIVA_GATEWAY_URL": f"http://localhost:{p['gateway']}",
-        "MEIVA_GATEWAY_HEALTH_URL": f"http://localhost:{p['gateway']}/api/health",
-        "MEIVA_FRONTEND_HEALTHCHECK_URL": f"http://localhost:{p['frontend']}",
-        "MEIVA_APP_PORT": str(p["app"]),
-        "MEIVA_MEMORY_SEARCH_PORT": str(p["memory_search"]),
-        "MEIVA_MEMORY_SEARCH_URI": f"http://127.0.0.1:{p['memory_search']}",
-        "MEIVA_BROWSER_CDP_PORT": str(p["browser"]),
-        "MEIVA_PERMISSIONS_HELPER_PORT": str(p["permissions_helper"]),
-    }
-    # The health-port services are a subset of the closed ClusterPorts keys.
-    if not _is_port_map(p):
-        raise TypeError("ClusterPorts must be a dict")
-    for svc, var in health_port_env_aliases().items():
-        env[var] = str(p[svc])
-    return env
-
-
 def per_cluster_base_urls(rec: ClusterRecord) -> tuple[str, str]:
     """The base `(db_url, redis_url)` for a cluster's own instance — loopback at
     the cluster's allocated pg/redis ports by default, or the record's
     `data_plane_host` when one is set (external data plane, an earlier Task). The
     host source is the registry record, never a hardcoded literal, so an
-    off-box data plane changes only the record/settings, not this derivation.
-    `derive_env` swaps in the db name, data-plane identity, and independently
-    scoped passwords on top."""
+    off-box data plane changes only the record."""
     host = (rec.data_plane_host or "").strip() or "127.0.0.1"
     return (
         f"postgresql://x@{host}:{rec.ports['postgres']}/postgres",

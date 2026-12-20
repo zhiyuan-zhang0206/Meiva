@@ -1,16 +1,8 @@
 """The fixed port table: every service's listening port, one number each.
 
-A host runs one cluster, so there is nothing to allocate and nothing to keep
-apart: every new home records this table as its ports at birth, and a unit whose
-`.env` names no port binds the same numbers through `host.env.health_ports.DEFAULT_PORTS`
-(derived from here). The table sits in a module that imports nothing because the
-settings-free half of the boot chain (`base.daemon.health`, the `.env` registry)
-needs it and must import neither configuration nor `base.cluster`.
-
-A home's recorded `ports` must cover every key in this table.
-`cli.start_identity` refuses missing slots and filters retired ones when it
-reads a record. The numbers 8103, 8107 to 8110, 8116 and 8117 to 8122 belong to
-retired slots and are reserved.
+Health daemons without a supplied override use the defaults derived in
+`base.host.env.health_ports`. The numbers 8103, 8107 to 8110, 8116 and 8117 to
+8122 belong to retired slots and are reserved.
 
 Tests never use these numbers: every port a test binds or dials comes from the
 kernel or from a private range above 21000, and `base/cluster/tests/test_fixed_ports.py`
@@ -22,10 +14,8 @@ from __future__ import annotations
 # NOT in any offset order, and "the next number after the last line" is a
 # booby trap: it once produced 8113 for `agent_host`, which `ops` already held,
 # and the whole suite passed because nothing checked this table for duplicates.
-# These are the ports a unit whose `.env` predates a key ACTUALLY BINDS, so a
-# duplicate is two daemons fighting over one socket on every existing unit, and
-# that collision would have taken the ops server's port, which the gateway dials
-# for every runner RPC. Pick a number no other entry holds;
+# Two defaults on the same port would leave one daemon unable to bind.
+# Pick a number no other entry holds.
 # `test_fixed_ports_are_unique` fails the run if you don't.
 FIXED_PORTS: dict[str, int] = {
     "gateway": 8000,

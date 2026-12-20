@@ -1,9 +1,6 @@
 from pathlib import Path
 
-import pytest
-
 from base import cluster
-from base.host.env import registry
 
 
 def _rec(tmp_path: Path):
@@ -28,35 +25,8 @@ def _rec(tmp_path: Path):
     )
 
 
-def test_derive_env_ports_and_urls(tmp_path: Path):
-    env = cluster.derive_env(
-        _rec(tmp_path),
-        cluster_secret="sekret",  # noqa: S106 — test fixture, not a real secret
-    )
-    # the secret is written into the cluster .env so every cluster process has it
-    assert env["MEIVA_CLUSTER_SECRET"] == "sekret"  # noqa: S105 — test fixture, not a real secret
-    assert env["MEIVA_GATEWAY_PORT"] == "18000"
-    # a gateway box reaches its own gateway over loopback (self-call); the address
-    # remote runners dial is given at their first start, never stored here
-    assert env["MEIVA_GATEWAY_URL"] == "http://localhost:18000"
-    assert env["MEIVA_GATEWAY_HEALTH_URL"] == "http://localhost:18000/api/health"
-    assert env["MEIVA_FRONTEND_HEALTHCHECK_URL"] == "http://localhost:18001"
-    assert set(registry.health_port_env_aliases().values()) <= env.keys()
-    assert "MEIVA_PGBOUNCER_PORT" not in env
-
-
-def test_derive_env_refuses_an_empty_cluster_secret(tmp_path: Path):
-    """Every cluster is born with a secret: there is no unauthenticated identity to derive."""
-    with pytest.raises(ValueError, match="requires a cluster secret"):
-        cluster.derive_env(
-            _rec(tmp_path),
-            cluster_secret="",
-        )
-
-
 def test_per_cluster_base_urls_point_at_own_instance_ports(tmp_path: Path):
     """Every cluster's base URLs are loopback at its recorded pg/redis ports —
-    derive_env then swaps in the db name + `meiva_<cluster>` identity + secret.
     The default (no `data_plane_host` on the record) MUST render exactly this
     local form — the A5 de-hardcoding contract: parameterizing the host source
     is not a behavior change."""
@@ -121,31 +91,3 @@ def test_url_host_reads_host_with_loopback_fallback():
     assert url_host("redis://meiva:p@10.0.0.7:6380/0") == "10.0.0.7"
     assert url_host("postgresql://x@/postgres") == "127.0.0.1"
     assert url_host("redis://:6380/0") == "127.0.0.1"
-
-
-# ── S4 isolation: health-port tables single-sourced + late-slot fallback ──
-
-
-def test_health_port_tables_in_sync():
-    """Guard: the descriptions of "daemon health ports" must name the same
-    service set, or a new daemon can silently fall out of the derive surface
-    (im_bridge / delivery_watchdog did exactly that: settings and DEFAULT_PORTS
-    knew them, the env-var derive surface did not).
-
-    The tables are derived from `_HEALTH_PORT_SERVICES` and the fixed port table
-    rather than hand-maintained; this test pins the derivation so a future hand
-    edit is a test failure, not a silent drift."""
-    from base.host.env import health_ports
-    from base.host.env.port_table import FIXED_PORTS
-
-    svcs = set(registry.health_port_env_aliases())
-    assert set(health_ports.HEALTH_PORT_OVERRIDES) == svcs
-    assert set(health_ports.DEFAULT_PORTS) == svcs
-    # every health daemon has a slot in the fixed table
-    assert svcs <= set(FIXED_PORTS)
-    # the fallback is the FIXED_PORTS subset, by construction
-    assert {svc: FIXED_PORTS[svc] for svc in svcs} == health_ports.DEFAULT_PORTS
-    # env vars follow the MEIVA_<NAME>_HEALTH_PORT shape — a rename elsewhere
-    # (settings alias, dotenv_boot force set) breaks this loudly
-    for svc, var in registry.health_port_env_aliases().items():
-        assert var == f"MEIVA_{svc.upper()}_HEALTH_PORT", f"{svc} -> {var}"

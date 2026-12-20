@@ -7,7 +7,6 @@ import pytest
 
 from base.daemon.endpoints import ServiceEndpoint, ServiceEndpoints
 from base.host.env.health_ports import DEFAULT_PORTS, health_port
-from base.host.env.registry import health_port_env_aliases
 from base.paths import meiva_home, run_dir
 
 
@@ -24,7 +23,7 @@ def _reader(environment: Mapping[str, str]) -> Callable[[str], object]:
 def test_every_health_daemon_has_an_endpoint_from_its_setting_and_the_run_dir() -> None:
     home = meiva_home()
     table = ServiceEndpoints.from_fields(lambda _name: None, runtime=run_dir(home))
-    assert {e.name for e in table} == set(health_port_env_aliases())
+    assert {e.name for e in table} == set(DEFAULT_PORTS)
     for endpoint in table:
         assert endpoint.health_port == DEFAULT_PORTS[endpoint.name]
         assert endpoint.pidfile == run_dir(home) / f"{endpoint.name}.pid"
