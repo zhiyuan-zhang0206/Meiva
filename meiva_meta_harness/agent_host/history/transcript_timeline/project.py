@@ -174,10 +174,7 @@ class RecordProjector:
         )
         is_call = draft.kind is DraftKind.TOOL_CALL
         update: dict[str, object] = {"item_id": f"h{draft.order.seq}.{index}"}
-        if self._native_session and draft.kind in (
-            DraftKind.USER_MESSAGE,
-            DraftKind.ASSISTANT_MESSAGE,
-        ):
+        if self._native_session and draft.kind.is_top_level:
             if draft.source == UNMATCHED:
                 update["source"] = "native"
             if draft.part_ref is None:

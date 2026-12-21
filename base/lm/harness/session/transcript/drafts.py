@@ -24,6 +24,10 @@ class DraftKind(StrEnum):
     TOOL_CALL_OUTPUT = "tool_call_output"
     SYSTEM_NOTE = "system_note"
 
+    @property
+    def is_top_level(self) -> bool:
+        return self in (DraftKind.USER_MESSAGE, DraftKind.ASSISTANT_MESSAGE)
+
 
 # meiva:note
 # `key` is the idempotency key the store keeps unique. `order` is the entry's position inside its own record and `slot`
