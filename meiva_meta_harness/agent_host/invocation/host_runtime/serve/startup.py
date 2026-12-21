@@ -42,6 +42,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection imp
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import resolve_members
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn,
+    read_projected_turn_for_inbox,
     read_projected_turn_inputs,
     record_input_keys,
     record_projection_gap,
@@ -185,17 +186,28 @@ def _observation_gap(observation: TurnObservation, detail: str, now: datetime) -
     )
 
 
+def _closed_owner(conn: Connection, inbox_id: int) -> bool:
+    owner = read_projected_turn_for_inbox(conn, inbox_id)
+    return owner is not None and owner.status is not ProjectedTurnStatus.INTERRUPTED
+
+
 def _already_projected(
     conn: Connection, observation: TurnObservation, inbox_ids: tuple[int, ...]
 ) -> bool:
+    """A closed projected turn owns its inputs: a record turn is already projected when its
+    canonical turn is closed, or when every input it names already belongs to a closed turn.
+    A record re-read may split one delivered batch across several turns; that later
+    partition is not new evidence."""
     previous = read_projected_turn(conn, observation.turn_key)
-    if previous is None or previous.status is ProjectedTurnStatus.INTERRUPTED:
+    if previous is None:
+        return bool(inbox_ids) and all(_closed_owner(conn, inbox_id) for inbox_id in inbox_ids)
+    if previous.status is ProjectedTurnStatus.INTERRUPTED:
         return False
     if observation.status is not ProjectedTurnStatus.INTERRUPTED and (
         previous.status != observation.status
         or previous.result != observation.result
         or (previous.origin != observation.origin and observation.result.harness != "codex")
-        or read_projected_turn_inputs(conn, previous.turn_key) != inbox_ids
+        or not set(inbox_ids) <= set(read_projected_turn_inputs(conn, previous.turn_key))
     ):
         raise ValueError("Closed record contradicts its canonical turn projection")
     return True

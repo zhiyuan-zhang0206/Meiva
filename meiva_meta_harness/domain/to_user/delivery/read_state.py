@@ -29,7 +29,7 @@ class ClearManualUnread:
 
 
 type ReadStateCommand = AdvanceSeen | MarkManualUnread | ClearManualUnread
-type LatestDeliverySeq = Callable[[sqlite3.Connection], int]
+type TimelineHeadSeq = Callable[[sqlite3.Connection], int]
 
 
 def read_state(conn: sqlite3.Connection) -> PublicationReadState:
@@ -50,14 +50,14 @@ def apply_read_state(
     conn: sqlite3.Connection,
     command: ReadStateCommand,
     *,
-    latest_delivery_seq: LatestDeliverySeq,
+    timeline_head_seq: TimelineHeadSeq,
 ) -> None:
     if not conn.in_transaction:
         raise RuntimeError("read state requires an authorized host transaction")
     match command:
         case AdvanceSeen(up_to_seq):
-            if not 0 < up_to_seq <= latest_delivery_seq(conn):
-                raise ValueError("seen position must be within the agent's newest delivery")
+            if not 0 < up_to_seq <= timeline_head_seq(conn):
+                raise ValueError("seen position must be within the agent's timeline")
             _ = conn.execute(
                 "INSERT INTO publication_read_state (singleton, seen_seq) VALUES (1, ?) "
                 "ON CONFLICT(singleton) DO UPDATE SET seen_seq = excluded.seen_seq "

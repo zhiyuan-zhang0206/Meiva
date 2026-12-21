@@ -244,7 +244,7 @@ def test_parallel_tool_calls_and_pagination() -> None:
     conn.close()
 
 
-def test_changes_latest_assistant_and_seen_seq() -> None:
+def test_changes_and_latest_assistant() -> None:
     conn = _open_v4_db()
     store = TimelineStoreV4()
     _seed_parallel_turn(conn, store)
@@ -260,15 +260,6 @@ def test_changes_latest_assistant_and_seen_seq() -> None:
     assert evaluate_assistant_visibility(latest_public).display_text == "done!"
     assert latest_any is not None and latest_any.item_id == "narration:1"
     assert latest_any.payload == "MEIVA_HIDE_FROM_USER\ninternal closing"
-    conn.execute("BEGIN")
-    store.update_seen_seq(conn, 5)
-    store.update_seen_seq(conn, 3)
-    conn.execute("COMMIT")
-    assert conn.execute("SELECT seen_seq FROM publication_read_state").fetchone()[0] == 5
-    with pytest.raises(ValueError, match=r"1\.\.head_seq"):
-        conn.execute("BEGIN")
-        store.update_seen_seq(conn, 99)
-    conn.execute("ROLLBACK")
 
 
 def test_promote_to_tail_updates_seq_rev_and_changes_since() -> None:

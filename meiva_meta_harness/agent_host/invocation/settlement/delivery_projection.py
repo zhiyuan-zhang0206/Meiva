@@ -269,6 +269,11 @@ def _split_published_reply(
     return work_steps, None, None
 
 
+def _published_at(observation: TurnObservation, now: datetime) -> datetime:
+    """A reply is published when its record turn ended, so a replayed turn keeps its record time."""
+    return now if observation.ended_at is None else datetime.fromisoformat(observation.ended_at)
+
+
 def write_projection(
     conn: Connection,
     observation: TurnObservation,
@@ -307,7 +312,7 @@ def write_projection(
             conn,
             stored,
             mode=mode,
-            created_at=now,
+            created_at=_published_at(observation, now),
             reply_text=stored_reply,
             preferred_item_id=preferred_reply_id,
         )

@@ -252,7 +252,7 @@ export function LiveChat({ children, client, attachmentDigest }: {
   }, [client, queryClient, rosterPrefixKey]);
   const onReadingTail = useLiveReadState(
     continuing,
-    continuation.observedPublication,
+    continuation.observedTailSeq,
     updateView,
     undefined,
     isManualClearAttempted,

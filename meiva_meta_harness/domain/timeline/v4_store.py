@@ -801,15 +801,3 @@ class TimelineStoreV4:
                 "ended_at": new_ended,
             }
         )
-
-    def update_seen_seq(self, conn: sqlite3.Connection, seen_seq: int) -> None:
-        _require_write_transaction(conn)
-        head_seq, _ = self.head_cursor(conn)
-        if not 0 < seen_seq <= head_seq:
-            raise ValueError("seen_seq must be within 1..head_seq")
-        _ = conn.execute(
-            "INSERT INTO publication_read_state (singleton, seen_seq) VALUES (1, ?) "
-            "ON CONFLICT(singleton) DO UPDATE SET seen_seq = excluded.seen_seq "
-            "WHERE publication_read_state.seen_seq < excluded.seen_seq",
-            (seen_seq,),
-        )

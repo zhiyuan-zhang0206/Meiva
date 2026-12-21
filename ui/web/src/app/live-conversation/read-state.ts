@@ -9,7 +9,7 @@ import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 
 export function useLiveReadState(
   row: LiveChatAgent | undefined,
-  observedPublication: string | null,
+  observedTailSeq: string | null,
   update: (agent: AgentUuid, change: LiveChatViewChange) => Promise<void>,
   viewingSource?: DocumentViewingSource,
   isManualClearAttempted?: (agent: AgentUuid, revision: string) => boolean,
@@ -41,15 +41,15 @@ export function useLiveReadState(
       });
     }
     active.entered = true;
-    if (row.capabilities.advance_chat_seen && observedPublication !== null &&
-        BigInt(observedPublication) > BigInt(row.chat_view.seen_seq) &&
-        BigInt(observedPublication) > BigInt(active.cursor)) {
-      active.cursor = observedPublication;
-      void update(row.agent, { action: "advance_chat_seen", up_to_seq: observedPublication }).catch(() => {
+    if (row.capabilities.advance_chat_seen && observedTailSeq !== null &&
+        BigInt(observedTailSeq) > BigInt(row.chat_view.seen_seq) &&
+        BigInt(observedTailSeq) > BigInt(active.cursor)) {
+      active.cursor = observedTailSeq;
+      void update(row.agent, { action: "advance_chat_seen", up_to_seq: observedTailSeq }).catch(() => {
         // Keep active.cursor at the failed seq so an optimistic rollback re-render cannot loop retries.
       });
     }
-  }, [isManualClearAttempted, observedPublication, reading, row, scope, update, viewing]);
+  }, [isManualClearAttempted, observedTailSeq, reading, row, scope, update, viewing]);
 
   return onReadingTail;
 }

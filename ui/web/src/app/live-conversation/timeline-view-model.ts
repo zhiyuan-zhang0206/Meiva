@@ -121,14 +121,9 @@ export function latestSuggestions(items: readonly LocalTimelineItem[]): string[]
   return [];
 }
 
-export function latestAssistantSeq(items: readonly LocalTimelineItem[]): string | null {
-  for (let i = items.length - 1; i >= 0; i -= 1) {
-    const item = items[i].item;
-    if (isVisibleAssistant(item)) {
-      return item.seq;
-    }
-  }
-  return null;
+/** The newest loaded timeline position, of any kind: reading the tail sees everything up to it. */
+export function tailSeq(items: readonly LocalTimelineItem[]): string | null {
+  return items.at(-1)?.item.seq ?? null;
 }
 
 export function hasActiveItem(items: readonly LocalTimelineItem[]): boolean {

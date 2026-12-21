@@ -25,8 +25,16 @@ from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixtu
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.startup import recover_startup
-from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus, RecordScan
-from meiva_meta_harness.agent_host.invocation.provider.record_analysis import RecordAnalysisBatch
+from meiva_meta_harness.agent_host.invocation.projected_turn import (
+    ProjectedTurn,
+    ProjectedTurnStatus,
+    RecordScan,
+    TurnObservation,
+)
+from meiva_meta_harness.agent_host.invocation.provider.record_analysis import (
+    RecordAnalysisBatch,
+    load_record_analysis,
+)
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import RecordProfile
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
@@ -35,7 +43,10 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_sessions,
+    read_projected_turn,
     read_projected_turn_for_inbox,
+    record_input_keys,
+    write_projected_turn,
 )
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -168,7 +179,9 @@ def _profiles(config: HostHarnessConfig) -> Callable[[UUID, str], RecordProfile]
     return profile_for
 
 
-async def _recover(writes: HostLocalWrites, config: HostHarnessConfig) -> None:
+def _startup_observations(
+    writes: HostLocalWrites, config: HostHarnessConfig
+) -> Callable[[UUID, tuple[str, ...], RecordAnalysisBatch], RecordScan]:
     source = ExternalRecordSource("claude_code", config.provider_home, config.workspace)
 
     def startup_observations(
@@ -188,12 +201,16 @@ async def _recover(writes: HostLocalWrites, config: HostHarnessConfig) -> None:
             legacy_digests=legacy_digests,
         )
 
+    return startup_observations
+
+
+async def _recover(writes: HostLocalWrites, config: HostHarnessConfig) -> None:
     _ = await recover_startup(
         writes,
         system_clock(),
         _profiles(config),
         None,
-        startup_observations,
+        _startup_observations(writes, config),
         AGENT,
     )
 
@@ -262,3 +279,114 @@ async def test_startup_projects_consumed_open_input_as_interrupted(
     assert turn is not None
     assert turn.status is ProjectedTurnStatus.INTERRUPTED
     assert turn.reply_item_id is None
+
+
+def _deliver(
+    writes: HostLocalWrites, config: HostHarnessConfig, *batches: tuple[str, ...]
+) -> list[tuple[int, ...]]:
+    """Accept each batch's messages, record its delivery batch and write its closed record turn."""
+    delivered: list[tuple[int, ...]] = []
+    for texts in batches:
+        inbox_ids = tuple(writes.accept(_inbound(text)).receipt.inbox_id for text in texts)
+        with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+            key = combined_input_key(AGENT, inbox_ids)
+            record_delivery_batch(conn, key, inbox_ids, agent=AGENT, created_at=_now().isoformat())
+        _write_turn(_record_path(config), key, " / ".join(texts))
+        delivered.append(inbox_ids)
+    return delivered
+
+
+def _observe(writes: HostLocalWrites, config: HostHarnessConfig) -> tuple[TurnObservation, ...]:
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        keys = record_input_keys(conn)
+    scan = _startup_observations(writes, config)(
+        AGENT, keys, RecordAnalysisBatch(load_record_analysis)
+    )
+    assert not scan.gaps
+    return scan.turns
+
+
+def _seed_canonical(
+    writes: HostLocalWrites, observation: TurnObservation, inbox_ids: tuple[int, ...]
+) -> None:
+    """Project a closed turn the way an earlier live projection batched its inputs."""
+    turn = ProjectedTurn(
+        observation.turn_key,
+        observation.status,
+        observation.result,
+        started_at=observation.started_at,
+        ended_at=observation.ended_at,
+        origin=observation.origin,
+    )
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = write_projected_turn(conn, turn, inbox_ids=inbox_ids)
+
+
+def _gap_details(writes: HostLocalWrites) -> list[str]:
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        rows: list[tuple[str]] = conn.execute("SELECT detail FROM host_projection_gaps").fetchall()
+        notes: list[tuple[int]] = conn.execute(
+            "SELECT COUNT(*) FROM timeline_items WHERE source = 'projection_gap'"
+        ).fetchall()
+    assert notes == [(len(rows),)]
+    return [detail for (detail,) in rows]
+
+
+async def test_startup_replays_a_reply_at_its_record_time(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home, _Wake())
+    config = _config(home)
+    _ = _deliver(writes, config, ("Answered last week",))
+
+    await _recover(writes, config)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        created: list[tuple[str]] = conn.execute(
+            "SELECT created_at FROM timeline_items "
+            "WHERE kind = 'assistant_message' AND source_key IS NOT NULL"
+        ).fetchall()
+    assert [datetime.fromisoformat(at) for (at,) in created] == [_now()]
+
+
+async def test_startup_keeps_a_batch_with_its_canonical_turn_when_the_record_splits_it(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home, _Wake())
+    config = _config(home)
+    (first,), (steered,) = _deliver(writes, config, ("Start the task",), ("Steer it",))
+    observed = _observe(writes, config)
+    assert len(observed) == 2
+    canonical, split = observed
+    # The live projection absorbed the steered input into the running turn.
+    _seed_canonical(writes, canonical, (first, steered))
+
+    await _recover(writes, config)
+    assert _gap_details(writes) == []
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        owner = read_projected_turn_for_inbox(conn, steered)
+        assert owner is not None and owner.turn_key == canonical.turn_key
+        assert read_projected_turn(conn, split.turn_key) is None
+
+
+async def test_startup_records_gaps_for_inputs_no_canonical_turn_accounts_for(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home, _Wake())
+    config = _config(home)
+    (first,), (steered, unclaimed) = _deliver(
+        writes, config, ("Start the task",), ("Steer it", "Unclaimed follow-up")
+    )
+    canonical, split = _observe(writes, config)
+    # The canonical turn claims an input its record turn never named and misses its own.
+    _seed_canonical(writes, canonical, (steered,))
+
+    await _recover(writes, config)
+    assert sorted(_gap_details(writes)) == [
+        "An inbox input cannot belong to two projected turns",
+        "Closed record contradicts its canonical turn projection",
+    ]
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert read_projected_turn(conn, split.turn_key) is None
+        assert read_projected_turn_for_inbox(conn, first) is None
+        assert read_projected_turn_for_inbox(conn, unclaimed) is None

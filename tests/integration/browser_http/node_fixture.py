@@ -45,7 +45,7 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
     OTHER_AGENT,
 )
 from meiva_meta_harness.domain.to_user.delivery.read_state import AdvanceSeen, apply_read_state
-from meiva_meta_harness.domain.to_user.delivery.sqlite_store import latest_publication_seq
+from meiva_meta_harness.domain.to_user.delivery.sqlite_store import timeline_head_seq
 from meiva_meta_harness.fleet.config import read_fleet_bootstrap
 from meiva_meta_harness.host.host_bootstrap import meiva_token_file
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
@@ -359,7 +359,7 @@ def seed_publications(home: Path) -> Path:
                 "ON CONFLICT(singleton) DO UPDATE SET rev = MAX(timeline_meta.rev, excluded.rev)",
                 (publication_id,),
             )
-        apply_read_state(conn, AdvanceSeen(12000), latest_delivery_seq=latest_publication_seq)
+        apply_read_state(conn, AdvanceSeen(12000), timeline_head_seq=timeline_head_seq)
     return database
 
 

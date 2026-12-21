@@ -68,6 +68,30 @@ const replyPage: TimelinePageV4 = {
   ],
 };
 
+// The newest page of an Agent whose last visible reply is older than the page: only hidden
+// narration and projection notices remain at the tail.
+const hiddenTailPage: TimelinePageV4 = {
+  ...replyPage,
+  head_seq: "327",
+  head_rev: "327",
+  next_before_seq: "200",
+  items: Array.from({ length: 128 }, (_, index) => {
+    const seq = String(200 + index);
+    return index % 2
+      ? {
+        seq, rev: seq, item_id: `hidden:${seq}`, kind: "assistant_message" as const, status: "completed" as const,
+        show_timestamp: true, payload: "MEIVA_HIDE_FROM_USER\nwork", body_state: "available" as const,
+        created_at: "2026-12-15T08:00:00Z", meta: { reply_mode: "prefix" as const },
+      }
+      : {
+        seq, rev: seq, item_id: `gap:${seq}`, kind: "system_note" as const, status: "failed" as const,
+        note_type: "platform_notice", source: "projection_gap", show_timestamp: true,
+        payload: "Closed record contradicts its canonical turn projection", body_state: "available" as const,
+        created_at: "2026-12-15T08:00:00Z", meta: {},
+      };
+  }),
+};
+
 interface ViewCall {
   readonly body: Record<string, unknown>;
   readonly reply: Deferred<unknown>;
@@ -81,6 +105,7 @@ function setupLiveHarness(
     readonly kind?: LiveChatAgent["kind"];
     readonly status?: LiveChatAgent["status"];
   } = {},
+  page: TimelinePageV4 = replyPage,
 ) {
   let serverAgents: LiveChatAgent[] = [makeAgent(initialView, capabilities)];
   const rosterQueue: Deferred<LiveChatAgent[]>[] = [];
@@ -106,7 +131,7 @@ function setupLiveHarness(
       }
       if (path.endsWith("/questions")) return Promise.resolve({ open: [] });
       if (path.endsWith("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
-      if (path.includes("/timeline?")) return Promise.resolve(replyPage);
+      if (path.includes("/timeline?")) return Promise.resolve(page);
       throw new Error(`Unexpected request: ${path}`);
     },
     (_path, signal) => new Promise<void>((resolve) => {
@@ -287,6 +312,26 @@ it("applies clear_chat_unread and advance_chat_seen optimistically and rolls bac
 
   await waitFor(() => expect(view.getAttribute("data-unread")).toBe("false"));
   expect(view.getAttribute("data-seen-seq")).toBe("11");
+});
+
+it("reading a tail of only hidden work and notices advances seen to the tail and clears unread", async () => {
+  useStore.getState().setActiveId(AGENT_ID);
+  const initial = { hidden: false, unread: true, seen_seq: "5", manual_unread_revision: null };
+  const harness = setupLiveHarness(initial, {}, hiddenTailPage);
+  renderWithProviders(
+    <LiveChat client={harness.client}>
+      <harness.Surface />
+    </LiveChat>,
+    { wallNow: Date.now },
+  );
+
+  await waitFor(() => expect(screen.getByTestId("has-continuation").textContent).toBe("true"));
+  fireEvent.click(screen.getByRole("button", { name: "Read tail" }));
+  await waitFor(() => expect(harness.viewCalls).toHaveLength(1));
+  expect(harness.viewCalls[0].body).toEqual({ action: "advance_chat_seen", up_to_seq: "327" });
+  const view = screen.getByTestId("agent-view");
+  expect(view.getAttribute("data-unread")).toBe("false");
+  expect(view.getAttribute("data-seen-seq")).toBe("327");
 });
 
 it("applies hide and unhide optimistically at 0ms and rolls back on failure", async () => {

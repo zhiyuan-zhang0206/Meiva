@@ -23,9 +23,9 @@ import {
 } from "./timeline";
 import {
   hasActiveItem,
-  latestAssistantSeq,
   latestSuggestions,
   pendingUserMessages,
+  tailSeq,
   toBackendTimelineItem,
 } from "./timeline-view-model";
 import { useLiveStream } from "./use-live-stream";
@@ -239,7 +239,7 @@ export function useLiveConversation(
     [ordered, row],
   );
   const suggestions = useMemo(() => latestSuggestions(ordered), [ordered]);
-  const observedPublication = useMemo(() => latestAssistantSeq(ordered), [ordered]);
+  const observedTailSeq = useMemo(() => tailSeq(ordered), [ordered]);
   const available = row !== undefined && loadedScope === scope && !loadFailed;
   const hasActive = available && (working || activeTurnId !== null || hasActiveItem(ordered));
   const canStop = available && row.capabilities.stop && activeTurnId !== null;
@@ -312,7 +312,7 @@ export function useLiveConversation(
     canSend,
     canStop,
     available,
-    observedPublication,
+    observedTailSeq,
     loading: row !== undefined && loadedScope !== scope && !loadFailed,
     hasMoreOlder: nextBeforeSeq !== null,
     loadingOlder,

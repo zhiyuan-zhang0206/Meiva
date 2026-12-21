@@ -19,7 +19,10 @@ from meiva_meta_harness.domain.to_user.delivery.read_state import (
     apply_read_state,
     read_state,
 )
-from meiva_meta_harness.domain.to_user.delivery.sqlite_store import latest_publication_seq
+from meiva_meta_harness.domain.to_user.delivery.sqlite_store import (
+    latest_publication_seq,
+    timeline_head_seq,
+)
 
 
 class ChatViewSubmission(StrictJSON):
@@ -66,5 +69,5 @@ def write_chat_view(
             step = MarkManualUnread()
         case ClearChatUnread(observed_revision=revision):
             step = ClearManualUnread(int(revision))
-    apply_read_state(conn, step, latest_delivery_seq=latest_publication_seq)
+    apply_read_state(conn, step, timeline_head_seq=timeline_head_seq)
     return read_chat_view(conn, born_displayed=born_displayed)
