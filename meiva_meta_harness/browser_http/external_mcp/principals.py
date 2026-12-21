@@ -12,7 +12,7 @@ class Wakeability(StrEnum):
 @dataclass(frozen=True, slots=True)
 class CloudMcpPrincipal:
     client_id: str
-    agent_uuid: str
+    agent_uuid: str | None
     wakeability: Wakeability
 
 

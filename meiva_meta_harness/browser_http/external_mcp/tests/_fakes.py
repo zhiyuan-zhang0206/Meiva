@@ -567,7 +567,7 @@ async def init_session(client: httpx.AsyncClient, hdrs: dict[str, str]) -> dict[
 
 
 async def issue_oauth_tokens(
-    client: httpx.AsyncClient, agent_uuid: str
+    client: httpx.AsyncClient, agent_uuid: str | None = None
 ) -> tuple[str, str, str, str]:
     reg = await client.post(
         "/oauth/register",
@@ -584,20 +584,22 @@ async def issue_oauth_tokens(
         .rstrip("=")
     )
     resource_uri = "https://net.ts.net/mcp"
+    data = {
+        "client_id": client_id,
+        "redirect_uri": "https://claude.ai/api/mcp/auth_callback",
+        "scope": "mcp:cluster",
+        "state": "s1",
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "resource": resource_uri,
+        "gateway_token": TEST_TOKEN,
+        "decision": "approve",
+    }
+    if agent_uuid is not None:
+        data["agent_uuid"] = agent_uuid
     ok = await client.post(
         "/oauth/authorize",
-        data={
-            "client_id": client_id,
-            "redirect_uri": "https://claude.ai/api/mcp/auth_callback",
-            "scope": "mcp:cluster",
-            "state": "s1",
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-            "resource": resource_uri,
-            "gateway_token": TEST_TOKEN,
-            "agent_uuid": agent_uuid,
-            "decision": "approve",
-        },
+        data=data,
         follow_redirects=False,
     )
     code = parse_qs(urlparse(ok.headers["location"]).query)["code"][0]

@@ -609,9 +609,21 @@ async def test_oauth_protected_resource_metadata_unit() -> None:
         assert root_meta.json()["resource"] == "https://net.ts.net/mcp"
 
 
+def _assert_token_only_consent_html(
+    response: httpx.Response, *, status_code: int, resource_uri: str
+) -> None:
+    assert response.status_code == status_code
+    assert 'action="/oauth/authorize"' in response.text
+    assert 'name="agent_uuid"' not in response.text
+    assert f'name="resource" value="{resource_uri}"' in response.text
+    assert (
+        response.headers["content-security-policy"]
+        == "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://claude.ai"
+    )
+
+
 async def test_oauth_pkce_dcr_claude_duet_resource_and_rotation_unit() -> None:
-    app, now_box, backend = make_unit_app()
-    agent_uuid = str((await backend.register_agent("Claude Duet"))["uuid"])
+    app, now_box, _backend = make_unit_app()
     async with httpx.AsyncClient(
         base_url="https://net.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
@@ -646,13 +658,9 @@ async def test_oauth_pkce_dcr_claude_duet_resource_and_rotation_unit() -> None:
                 "resource": resource_uri,
             },
         )
-        assert consent.status_code == 200 and "Claude Duet" in consent.text
+        _assert_token_only_consent_html(consent, status_code=200, resource_uri=resource_uri)
+        assert "Claude Duet" in consent.text
         assert consent.text.index('value="approve"') < consent.text.index('value="deny"')
-        assert f'name="resource" value="{resource_uri}"' in consent.text
-        assert (
-            consent.headers["content-security-policy"]
-            == "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://claude.ai"
-        )
 
         bad = await client.post(
             "/oauth/authorize",
@@ -669,12 +677,8 @@ async def test_oauth_pkce_dcr_claude_duet_resource_and_rotation_unit() -> None:
             },
             follow_redirects=False,
         )
-        assert bad.status_code == 401 and f'name="resource" value="{resource_uri}"' in bad.text
+        _assert_token_only_consent_html(bad, status_code=401, resource_uri=resource_uri)
         assert bad.headers["cache-control"] == "no-store"
-        assert (
-            bad.headers["content-security-policy"]
-            == "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://claude.ai"
-        )
 
         ok = await client.post(
             "/oauth/authorize",
@@ -687,7 +691,6 @@ async def test_oauth_pkce_dcr_claude_duet_resource_and_rotation_unit() -> None:
                 "code_challenge_method": "S256",
                 "resource": resource_uri,
                 "gateway_token": TEST_TOKEN,
-                "agent_uuid": agent_uuid,
                 "decision": "approve",
             },
             follow_redirects=False,
@@ -705,15 +708,21 @@ async def test_oauth_pkce_dcr_claude_duet_resource_and_rotation_unit() -> None:
             },
         )
         assert tok.status_code == 200
-        access = str(OBJ.validate_python(tok.json())["access_token"])
-        refresh = str(OBJ.validate_python(tok.json())["refresh_token"])
+        tok_json = OBJ.validate_python(tok.json())
+        access = str(tok_json["access_token"])
+        refresh = str(tok_json["refresh_token"])
 
+        auth_hdrs = {"Authorization": f"Bearer {access}"}
         ping = await client.post(
             "/mcp",
             json={"jsonrpc": "2.0", "id": 9, "method": "ping"},
-            headers={"Authorization": f"Bearer {access}"},
+            headers=auth_hdrs,
         )
-        assert ping.status_code == 200 and ping.json()["result"] == {}
+        assert ping.status_code == 200
+        assert ping.json()["result"] == {}
+
+        agents = await call_tool(client, 10, "list_agents", {}, auth_hdrs)
+        assert agents["isError"] is False
 
         now_box[0] = now_box[0] + timedelta(minutes=5)
         await _assert_refresh_token_rotation(client, client_id, refresh, access, resource_uri)

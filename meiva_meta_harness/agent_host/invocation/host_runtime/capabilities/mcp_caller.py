@@ -52,7 +52,7 @@ async def admit_mcp_caller(
         return external(None)
     if rule == "optional" and "caller" not in query.model_fields_set:
         principal = context.local_principal or context.cloud_principal
-        if principal is None:
+        if principal is None or principal.agent_uuid is None:
             return external(None)
         return external(await context.require_caller(principal.agent_uuid))
     raw = getattr(query, "caller", None)

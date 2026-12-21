@@ -140,6 +140,70 @@ async def test_cloud_oauth_is_bound_to_one_provisioned_agent_and_session() -> No
         ).status_code == 404
 
 
+async def test_unbound_oauth_client_isolates_sessions_and_refuses_webhooks() -> None:
+    app, _now, backend = make_unit_app()
+    agent = str((await backend.register_agent("Target Agent"))["uuid"])
+    async with httpx.AsyncClient(
+        base_url="https://net.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        _, access_a, _, _ = await issue_oauth_tokens(client)
+        _, access_b, _, _ = await issue_oauth_tokens(client)
+        headers_a = await init_session(client, {"Authorization": f"Bearer {access_a}"})
+
+        listed = await call_tool(client, 1, "list_agents", {}, headers_a)
+        assert listed["isError"] is False
+
+        sched = await call_tool(
+            client,
+            2,
+            "create_schedule",
+            {
+                "name": "unbound-health",
+                "trigger_kind": "every",
+                "interval_seconds": 60,
+                "message": "Check health",
+                "target_agent": 405,
+            },
+            headers_a,
+        )
+        assert sched["isError"] is False
+
+        cross_session = await client.post(
+            "/mcp",
+            headers={
+                "Authorization": f"Bearer {access_b}",
+                "Mcp-Session-Id": headers_a["Mcp-Session-Id"],
+            },
+            json={"jsonrpc": "2.0", "id": 3, "method": "ping"},
+        )
+        assert cross_session.status_code == 404
+
+        sub_resp = await client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "events/subscribe",
+                "params": {
+                    "name": "inbox.message_received",
+                    "arguments": {"agent_uuid": agent},
+                    "delivery": {
+                        "mode": "webhook",
+                        "url": "https://hooks.example.com/cb",
+                        "secret": "whsec_" + ("A" * 44),
+                    },
+                },
+            },
+            headers=headers_a,
+        )
+        sub_body = OBJ.validate_python(sub_resp.json())
+        assert "error" in sub_body
+        assert "wakeable OAuth client" in str(sub_body["error"])
+
+        sse = await client.get("/mcp", headers=headers_a)
+        assert sse.status_code == 400
+
+
 async def test_sse_requires_one_explicit_identity() -> None:
     app, _now, _backend = make_unit_app()
     hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}

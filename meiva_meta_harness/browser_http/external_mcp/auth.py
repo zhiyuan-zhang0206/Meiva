@@ -138,7 +138,6 @@ def _render_consent_html(
     code_challenge: str,
     code_challenge_method: str,
     resource: str = "",
-    agent_uuid: str = "",
     error_message: str | None = None,
 ) -> str:
     err_html = (
@@ -167,11 +166,11 @@ button{{flex:1;padding:10px 14px;border-radius:8px;font-size:14px;font-weight:60
 <body>
 <div class="card">
 <h2>Meiva Agent Network</h2>
-<p><strong>{html.escape(client_name)}</strong> requests Cloud Personal Agent access.</p>
+<p><strong>{html.escape(client_name)}</strong> requests access to this Meiva Agent Network.</p>
 <div class="meta">Scope: <code>{html.escape(scope)}</code></div>
 <div class="meta">Redirect: <code>{html.escape(redirect_uri)}</code></div>
 {err_html}
-<form method="post" action=OAUTH_AUTHORIZE>
+<form method="post" action="{OAUTH_AUTHORIZE}">
 <input type="hidden" name="client_id" value="{html.escape(client_id)}" />
 <input type="hidden" name="redirect_uri" value="{html.escape(redirect_uri)}" />
 <input type="hidden" name="scope" value="{html.escape(scope)}" />
@@ -179,9 +178,7 @@ button{{flex:1;padding:10px 14px;border-radius:8px;font-size:14px;font-weight:60
 <input type="hidden" name="code_challenge" value="{html.escape(code_challenge)}" />
 <input type="hidden" name="code_challenge_method" value="{html.escape(code_challenge_method)}" />
 <input type="hidden" name="resource" value="{html.escape(resource)}" />
-<label for="agent">Provisioned Agent UUID</label>
-<input type="text" id="agent" name="agent_uuid" value="{html.escape(agent_uuid)}" required />
-<label for="token">Meiva User / Gateway Token</label>
+<label for="token">Meiva Token</label>
 <input id="token" name="gateway_token" type="password" autocomplete="current-password" required />
 <div class="actions">
 <button class="approve" type="submit" name="decision" value="approve">Approve Access</button>
@@ -557,7 +554,6 @@ class McpAuthService:
                 code_challenge=code_challenge,
                 code_challenge_method=code_challenge_method,
                 resource=resource,
-                agent_uuid=client.agent_uuid or "",
             )
             return HTMLResponse(
                 page,
@@ -611,11 +607,11 @@ class McpAuthService:
                     code_challenge=code_challenge,
                     code_challenge_method=code_challenge_method,
                     resource=resource,
-                    agent_uuid=client.agent_uuid or "",
                     error_message="Invalid gateway token",
                 )
                 return HTMLResponse(page, status_code=401, headers=_consent_headers(redirect_uri))
-            await self._assign_agent(client, agent_uuid, can_authorize_agent)
+            if agent_uuid.strip() or client.agent_uuid is not None:
+                await self._assign_agent(client, agent_uuid, can_authorize_agent)
             raw_code = self.config.mint_secret()
             self.store.issue_auth_code(
                 code_hash=_sha256_hex(raw_code),

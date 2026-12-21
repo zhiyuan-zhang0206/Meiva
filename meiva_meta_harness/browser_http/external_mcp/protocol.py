@@ -294,9 +294,12 @@ class McpService:
         principal = ctx.surface_principal
         if (
             not isinstance(principal, CloudMcpPrincipal)
+            or principal.agent_uuid is None
             or principal.wakeability is not Wakeability.WAKEABLE
         ):
-            raise ValueError("Webhook subscriptions require a wakeable OAuth client")
+            raise ValueError(
+                "Webhook subscriptions require a wakeable OAuth client with a provisioned Agent"
+            )
         name = McpArgs.req_str(params, "name")
         if name != INBOX_MESSAGE_RECEIVED_EVENT_NAME:
             raise ValueError(f"Unsupported event name: {name!r}")

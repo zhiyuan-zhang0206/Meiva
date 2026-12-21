@@ -81,8 +81,6 @@ def create_external_mcp_router(
             )
         if isinstance(raw, GatewayMcpPrincipal):
             return raw
-        if raw.agent_uuid is None:
-            raise HTTPException(403, "OAuth client has no provisioned Agent")
         return CloudMcpPrincipal(raw.client_id, raw.agent_uuid, raw.wakeability)
 
     @router.options(MCP, status_code=204)
