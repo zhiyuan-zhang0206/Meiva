@@ -789,3 +789,94 @@ def _assert_unified_parent_row(row: dict[str, object], child_alias: int) -> None
         ("platform", "shell:0", "dev-server"),
         ("harness", "harness:cmd-1", "pnpm test --watch"),
     ]
+
+
+async def test_bridge_background_store_feeds_user_activity_and_roster(tmp_path: Path) -> None:
+    from base.api_contracts.external_bridge.wire import BridgeBackgroundItem, BridgeBinding
+    from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
+        BridgeBackgroundStore,
+    )
+
+    request, parent, state, now = _managed_worker_fixture(tmp_path)
+    writes = birth_writer(request, state.config)
+    _ = provision(writes, state.config, home=request.home, user_home=request.home)
+    store = BridgeBackgroundStore()
+    binding = BridgeBinding(
+        agent_uuid=parent.agent,
+        binding_id="c" * 32,
+        generation=1,
+        provider="antigravity",
+        native_session_id="cascade-18",
+    )
+    _ = store.update(
+        binding,
+        "running",
+        [
+            BridgeBackgroundItem(
+                kind="agent",
+                description="Worker (sub-1)",
+                item_id="sub-1",
+                started_at=now.timestamp(),
+                active_workers_count=1,
+            ),
+            BridgeBackgroundItem(
+                kind="command",
+                description="[daemon] http.server 8766",
+                item_id="cascade-18/task-8186",
+                started_at=now.timestamp(),
+            ),
+            BridgeBackgroundItem(
+                kind="schedule",
+                description="schedule */5 * * * *",
+                item_id="cascade-18/task-10",
+                until=now.timestamp() + 3600.0,
+            ),
+        ],
+    )
+    aliases = LegacyAgentAliases({18: parent.agent}, {parent.agent: 18})
+    activity = UserActivity(
+        writes,
+        {parent.agent: Harness.ANTIGRAVITY},
+        aliases,
+        lambda agent: store.pending_for(agent, now=now.timestamp()),
+        {},
+        {},
+        running_turn_id=lambda _agent: None,
+    )
+
+    async def unused(*_args: object) -> tuple[int, bytes, str]:
+        raise AssertionError("Live roster must use the read-only activity path")
+
+    relay = UserRelay(
+        HostLocalAPI(
+            writes=writes,
+            apply=unused,
+            local_agents=lambda: (parent.agent,),
+            activity=activity.read,
+            local_children=activity.children,
+        ),
+        exchange=None,
+    )
+    row = await _only_live_row(relay)
+    assert row["active_workers_count"] == 1
+    assert row["active_shells_count"] == 1
+    subagents = TypeAdapter(list[dict[str, object]]).validate_python(row["subagents"])
+    assert [(s["source"], s["external_id"], s["label"]) for s in subagents] == [
+        ("harness", "sub-1", "Worker (sub-1)")
+    ]
+    shells = TypeAdapter(list[dict[str, object]]).validate_python(row["shells"])
+    assert [(s["source"], s["task_id"], s["label"]) for s in shells] == [
+        ("harness", "harness:cascade-18-task-8186", "[daemon] http.server 8766")
+    ]
+    schedules = TypeAdapter(list[dict[str, object]]).validate_python(row["active_schedules"])
+    assert len(schedules) == 1
+    assert schedules[0]["source"] == "harness"
+
+    # Going unavailable clears counts and Inspector rows immediately.
+    _ = store.update(binding, "unavailable", [])
+    cleared = await _only_live_row(relay)
+    assert cleared.get("active_workers_count", 0) == 0
+    assert cleared.get("active_shells_count", 0) == 0
+    assert "subagents" not in cleared
+    assert "shells" not in cleared
+    assert "active_schedules" not in cleared

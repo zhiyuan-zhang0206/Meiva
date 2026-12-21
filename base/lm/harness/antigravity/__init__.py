@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from base.lm.harness.antigravity.background import sealed_command_completions
+from base.lm.harness.antigravity.background import BackgroundState, sealed_command_completions
 from base.lm.harness.antigravity.config import (
     DEFAULT_MODEL,
     AntigravityConfig,
@@ -25,6 +25,7 @@ __all__ = [
     "AgyTransport",
     "AntigravityConfig",
     "AntigravityServer",
+    "BackgroundState",
     "CancelReport",
     "SessionClosedError",
     "SessionTotals",

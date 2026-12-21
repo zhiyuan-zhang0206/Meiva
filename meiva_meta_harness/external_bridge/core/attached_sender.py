@@ -11,8 +11,14 @@ from pathlib import Path
 
 import httpx
 
-from base.api_contracts.external_bridge.wire import AdmissionReceipt, BridgeInboxItem, BridgeStatus
+from base.api_contracts.external_bridge.wire import (
+    AdmissionReceipt,
+    BridgeBackgroundItem,
+    BridgeInboxItem,
+    BridgeStatus,
+)
 from base.api_contracts.harness.values import AttachedRunStatus
+from base.lm.harness.antigravity.rpc import AgySubagentInfo
 
 from .antigravity_record import AntigravityRecord
 from .bridge_client import BridgeClient, EventConflictError
@@ -37,7 +43,11 @@ class AttachedSender:
     record: AntigravityRecord
     send: Callable[[str, str], Awaitable[None]]
     observe: Callable[[], Awaitable[tuple[AttachedRunStatus, frozenset[str]]]]
+    active_subagents: Callable[[], tuple[AgySubagentInfo, ...]] | None = None
+    clock: Callable[[], float] | None = None
     _hint_watermark: int | None = field(default=None, init=False)
+    _last_background: tuple[BridgeBackgroundItem, ...] | None = field(default=None, init=False)
+    _resync_status: bool = field(default=False, init=False)
 
     def _native_key(self, item: BridgeInboxItem) -> str:
         scope = self.bridge.binding
@@ -96,6 +106,7 @@ class AttachedSender:
             except EventConflictError as error:
                 self.state.rebase(error.watermark)
                 self.record.reset()
+                self._last_background = None
                 return
             if not events[-1].seq <= watermark <= self.state.checkpoint().seq:
                 raise ValueError("Host returned a watermark outside the Bridge outbox")
@@ -110,22 +121,39 @@ class AttachedSender:
         except FileNotFoundError:
             next_point, payloads, openings = point, [], []
         hinted, self._hint_watermark = self._hint_watermark, None
-        if status != next_point.status or (hinted is not None and hinted != point.seq):
-            payloads.append(BridgeStatus(status=status))
+        subagents = self.active_subagents() if self.active_subagents is not None else ()
+        items = (
+            ()
+            if status == "unavailable"
+            else self.record.background_items(
+                now=self.clock() if self.clock is not None else 0.0,
+                active_subagents=subagents,
+            )
+        )
+        resync = self._resync_status or (hinted is not None and hinted != point.seq)
+        self._resync_status = False
+        if status != next_point.status or items != self._last_background or resync:
+            payloads.append(BridgeStatus(status=status, background_items=list(items)))
             next_point = replace(next_point, status=status)
+            self._last_background = items
         if payloads or openings or next_point != point:
             self.state.stage(next_point, payloads, openings)
         await self._flush_events()
 
     async def _watch(self, wake: asyncio.Event) -> None:
+        reconnecting = False
         while True:
             try:
                 async with aclosing(self.bridge.hints()) as hints:
                     async for hint in hints:
+                        if reconnecting:
+                            self._resync_status = True
+                            reconnecting = False
                         self._hint_watermark = hint.event_watermark
                         wake.set()
             except httpx.TransportError as error:
                 _log.debug("Bridge Host connection unavailable (%s)", type(error).__name__)
+            reconnecting = True
             await asyncio.sleep(1)
 
     async def _serve(self, wake: asyncio.Event) -> None:

@@ -22,7 +22,12 @@ from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites,
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeCredentials, BridgeRequestError
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 
-from .events import append_events_with_items, event_watermark
+from .events import (
+    BridgeBackgroundStore,
+    append_events_with_items,
+    event_watermark,
+    latest_applied_status,
+)
 from .inbox import acknowledge, inbox_watermark, read_inbox_page
 
 
@@ -34,6 +39,11 @@ class HostBridgeProtocol:
     sender_lookup: SenderLookup | None = None
     notify: Callable[[UUID], None] | None = None
     publish_item: Callable[[UUID, TimelineItemV4], None] | None = None
+    background: BridgeBackgroundStore | None = None
+
+    def clear_background(self, agent: UUID, *, keep: tuple[str, int] | None = None) -> None:
+        if self.background is not None:
+            self.background.clear(agent, keep=keep)
 
     @contextmanager
     def _transaction(
@@ -80,7 +90,16 @@ class HostBridgeProtocol:
     async def events(self, body: BridgeEvents, credentials: BridgeCredentials) -> BridgeWatermark:
         def write() -> tuple[int, bool, tuple[TimelineItemV4, ...]]:
             with self._transaction(body, credentials, write=True) as conn:
-                return append_events_with_items(conn, body, body.events)
+                before = event_watermark(conn, body)
+                watermark, changed, items = append_events_with_items(conn, body, body.events)
+                if (
+                    self.background is not None
+                    and (latest_status := latest_applied_status(body.events, before)) is not None
+                ):
+                    _ = self.background.update(
+                        body, latest_status.status, latest_status.background_items
+                    )
+                return watermark, changed, items
 
         watermark, changed, items = await asyncio.to_thread(write)
         if self.publish_item is not None:

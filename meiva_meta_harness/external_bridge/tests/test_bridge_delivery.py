@@ -601,3 +601,253 @@ def test_antigravity_user_input_projects_media_and_degrades_when_missing(tmp_pat
     assert second.images is not None and second.images[0].startswith("data:image/webp;base64,")
     assert len(second.images) == 1 and len(second.images[0]) <= 220 * 1024
     assert second.image_dimensions is not None and second.image_dimensions[0] is not None
+
+
+def _background_record_rows() -> list[dict[str, object]]:
+    return [
+        {
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-19T00:00:00Z",
+            "tool_calls": [
+                {
+                    "name": "run_command",
+                    "args": {
+                        "CommandLine": "python3 -m http.server 8766",
+                        "toolSummary": "Live daemon",
+                        "IsDaemon": True,
+                    },
+                },
+                {
+                    "name": "run_command",
+                    "args": {
+                        "CommandLine": "sleep 99",
+                        "toolSummary": "Canceled daemon",
+                        "IsDaemon": True,
+                    },
+                },
+                {
+                    "name": "run_command",
+                    "args": {
+                        "CommandLine": "gh pr checks --watch",
+                        "toolSummary": "Old bg command",
+                    },
+                },
+                {
+                    "name": "schedule",
+                    "args": {"CronExpression": "*/15 * * * *", "Prompt": "killed cron"},
+                },
+            ],
+        },
+        {
+            "step_index": 2,
+            "source": "MODEL",
+            "type": "GENERIC",
+            "status": "RUNNING",
+            "created_at": "2026-12-19T00:00:01Z",
+            "content": "Tool is running as a background task with task id: cascade-example/task-2\n",
+        },
+        {
+            "step_index": 3,
+            "source": "MODEL",
+            "type": "GENERIC",
+            "status": "RUNNING",
+            "created_at": "2026-12-19T00:00:02Z",
+            "content": "Tool is running as a background task with task id: cascade-example/task-3\n",
+        },
+        {
+            "step_index": 4,
+            "source": "MODEL",
+            "type": "GENERIC",
+            "status": "RUNNING",
+            "created_at": "2026-12-19T00:00:03Z",
+            "content": "Tool is running as a background task with task id: cascade-example/task-4\n",
+        },
+        {
+            "step_index": 5,
+            "source": "MODEL",
+            "type": "GENERIC",
+            "status": "RUNNING",
+            "created_at": "2026-12-19T00:00:04Z",
+            "content": "Tool is running as a background task with task id: cascade-example/task-5\n",
+        },
+        {
+            "step_index": 6,
+            "source": "SYSTEM",
+            "type": "SYSTEM_MESSAGE",
+            "status": "DONE",
+            "created_at": "2026-12-19T00:10:00Z",
+            "content": (
+                "<SYSTEM_MESSAGE>\n"
+                "[Message] timestamp=2026-12-19T00:10:00Z sender=cascade-example/task-3 "
+                "priority=MESSAGE_PRIORITY_LOW "
+                'content=Task id "cascade-example/task-3" was canceled with result:\n'
+                "Tool execution was canceled\n"
+                "</SYSTEM_MESSAGE>"
+            ),
+        },
+        {
+            "step_index": 7,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-19T00:11:00Z",
+            "tool_calls": [
+                {
+                    "name": "manage_task",
+                    "args": {"Action": "kill", "TaskId": "cascade-example/task-5"},
+                }
+            ],
+        },
+        {
+            "step_index": 8,
+            "source": "MODEL",
+            "type": "GENERIC",
+            "status": "DONE",
+            "created_at": "2026-12-19T00:11:01Z",
+            "content": 'Task "cascade-example/task-5" cancelled.',
+        },
+        {
+            "step_index": 9,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-21T08:50:00Z",
+            "tool_calls": [
+                {
+                    "name": "schedule",
+                    "args": {"CronExpression": "*/5 * * * *", "Prompt": "active cron"},
+                }
+            ],
+        },
+        {
+            "step_index": 10,
+            "source": "MODEL",
+            "type": "GENERIC",
+            "status": "RUNNING",
+            "created_at": "2026-12-21T08:50:01Z",
+            "content": "Tool is running as a background task with task id: cascade-example/task-10\n",
+        },
+    ]
+
+
+def test_antigravity_record_recovers_background_items_during_warmup_and_live(
+    tmp_path: Path,
+) -> None:
+    from datetime import UTC, datetime
+
+    record = tmp_path / "record.jsonl"
+    _ = record.write_text("\n".join(json.dumps(r) for r in _background_record_rows()) + "\n")
+    now = datetime(2026, 12, 21, 9, 0, tzinfo=UTC).timestamp()
+
+    first = AntigravityRecord(record)
+    state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
+    point, _, _ = first.read(state.checkpoint())
+    active_sub = AgySubagentInfo(
+        external_id="sub-1",
+        running=True,
+        label="Worker",
+        started_at="2026-12-21T08:55:00Z",
+        active_workers_count=2,
+    )
+    idle_sub = AgySubagentInfo(external_id="sub-2", running=False, label="Done")
+
+    restarted = AntigravityRecord(record)
+    _, _, _ = restarted.read(point)
+    items = restarted.background_items(now=now, active_subagents=(active_sub, idle_sub))
+    assert [(item.kind, item.item_id, item.active_workers_count) for item in items] == [
+        ("schedule", "cascade-example/task-10", 0),
+        ("agent", "sub-1", 2),
+        ("command", "cascade-example/task-2", 0),
+    ]
+    # Live daemon keeps until=None even after >24h; started_at matches its launch row.
+    assert items[2].until is None
+    assert items[2].started_at == datetime(2026, 12, 19, 0, 0, 1, tzinfo=UTC).timestamp()
+    assert items[1].description == "Worker (sub-1)"
+    assert items[1].started_at == datetime(2026, 12, 21, 8, 55, tzinfo=UTC).timestamp()
+    assert items[2].description.startswith("[daemon] Live daemon:")
+
+
+async def test_session_observe_extracts_subagents_even_when_main_running() -> None:
+    server = AntigravityServer("127.0.0.1:4105", "fixture-csrf")
+    calls: list[str] = []
+    main_status = "CASCADE_RUN_STATUS_RUNNING"
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        method = request.url.path.rsplit("/", 1)[-1]
+        calls.append(method)
+        assert method == "GetAllCascadeTrajectories"
+        return httpx.Response(
+            200,
+            json={
+                "trajectorySummaries": {
+                    "cascade-example": {"status": main_status},
+                    "child-live": {
+                        "status": "CASCADE_RUN_STATUS_RUNNING",
+                        "killed": False,
+                        "createdTime": "2026-12-21T09:00:00Z",
+                        "trajectoryMetadata": {
+                            "parentConversationId": "cascade-example",
+                            "subagentSpec": {"role": "Active Worker"},
+                        },
+                    },
+                    "child-idle": {
+                        "status": "CASCADE_RUN_STATUS_IDLE",
+                        "killed": False,
+                        "trajectoryMetadata": {
+                            "parentConversationId": "cascade-example",
+                            "subagentSpec": {"role": "Finished Worker"},
+                        },
+                    },
+                }
+            },
+        )
+
+    async def connect() -> AntigravityServer:
+        return server
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+        session = AntigravitySession("cascade-example", http, connect, server=server)
+        assert await session.observe() == ("running", frozenset())
+        assert [(s.external_id, s.label, s.running) for s in session.last_subagents] == [
+            ("child-live", "Active Worker", True)
+        ]
+        # Unavailable clears last_subagents cleanly.
+        main_status = "CASCADE_RUN_STATUS_UNKNOWN_BROKEN"
+        with pytest.raises(RuntimeError):
+            _ = await session.observe()
+    assert calls == ["GetAllCascadeTrajectories", "GetAllCascadeTrajectories"]
+
+
+async def test_attached_sender_publishes_background_deltas_and_clears_on_unavailable(
+    tmp_path: Path,
+) -> None:
+    host = _Host()
+    subs: tuple[AgySubagentInfo, ...] = (
+        AgySubagentInfo(external_id="sub-1", running=True, label="Researcher"),
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http:
+        with _sender(tmp_path, http) as sender:
+            sender.active_subagents = lambda: subs
+            sender.clock = lambda: 1_797_843_600.0
+            await sender.publish_projection("running")
+            await sender.publish_projection("running")
+            subs = ()
+            await sender.publish_projection("running")
+            subs = (AgySubagentInfo(external_id="sub-2", running=True, label="Builder"),)
+            await sender.publish_projection("running")
+            await sender.publish_projection("unavailable")
+
+    statuses = [
+        event.payload
+        for batch in host.events
+        for event in batch.events
+        if isinstance(event.payload, BridgeStatus)
+    ]
+    assert [
+        (s.status, [item.item_id for item in (s.background_items or ())]) for s in statuses
+    ] == [
+        ("running", ["sub-1"]),
+        ("running", []),
+        ("running", ["sub-2"]),
+        ("unavailable", []),
+    ]

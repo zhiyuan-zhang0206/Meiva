@@ -20,6 +20,7 @@ from base.api_contracts.external_bridge.wire import (
     BRIDGE_PULL,
     PAIRING_HEADER,
     BridgeArp,
+    BridgeBackgroundItem,
     BridgeBinding,
     BridgeEvent,
     BridgeHint,
@@ -31,11 +32,13 @@ from base.api_contracts.external_bridge.wire import (
 )
 from base.api_contracts.harness.arp.events import AssistantText, TextDelta
 from base.api_contracts.harness.values import TimelineItem
+from base.lm.harness.session import BackgroundKind
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
     record_local,
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
+    BridgeBackgroundStore,
     read_projected_status,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.service import (
@@ -96,7 +99,9 @@ class _Grant:
             _ = self.loop.call_soon_threadsafe(self.checked.set)
 
 
-def _fixture(path: Path) -> tuple[httpx.AsyncClient, HostLocalWrites, EventHub, _Grant]:
+def _fixture(
+    path: Path, *, background: BridgeBackgroundStore | None = None
+) -> tuple[httpx.AsyncClient, HostLocalWrites, EventHub, _Grant]:
     node = HostLocalNode(
         path, path / "host.db", CLUSTER, frozenset({"mini"}), "mini", False, 2, Lock()
     )
@@ -108,7 +113,10 @@ def _fixture(path: Path) -> tuple[httpx.AsyncClient, HostLocalWrites, EventHub, 
     hub = EventHub(clock=lambda: datetime(2026, 12, 20, tzinfo=UTC))
     app = FastAPI()
     app.include_router(
-        create_bridge_router(HostBridgeProtocol(writes, grant.authenticate, grant.authorize), hub)
+        create_bridge_router(
+            HostBridgeProtocol(writes, grant.authenticate, grant.authorize, background=background),
+            hub,
+        )
     )
     return (
         httpx.AsyncClient(
@@ -366,3 +374,73 @@ async def test_stream_reports_durable_watermark_and_stops_after_revoke(tmp_path:
                         "events": [_event(1, BridgeStatus(status="idle")).model_dump(mode="json")]
                     }
             assert (await _post(client, path, payload)).status_code == 409
+
+
+def _running_background_status() -> BridgeStatus:
+    return BridgeStatus(
+        status="running",
+        background_items=[
+            BridgeBackgroundItem(
+                kind="agent",
+                description="Researcher (sub-1)",
+                item_id="sub-1",
+                active_workers_count=1,
+            ),
+            BridgeBackgroundItem(
+                kind="command",
+                description="[daemon] http.server",
+                item_id="cascade/task-8186",
+            ),
+            BridgeBackgroundItem(
+                kind="schedule",
+                description="cron tick",
+                item_id="cascade/task-10",
+                until=200.0,
+            ),
+        ],
+    )
+
+
+async def test_bridge_status_updates_and_expires_background_store(tmp_path: Path) -> None:
+    store = BridgeBackgroundStore()
+    client, _writes, _hub, _grant = _fixture(tmp_path, background=store)
+    running = _running_background_status()
+    async with client:
+        assert (await _events(client, _event(1, running))).status_code == 200
+        active = store.pending_for(AGENT, now=100.0)
+        assert [(item.kind, item.item_id, item.active_workers_count) for item in active] == [
+            (BackgroundKind.AGENT, "sub-1", 1),
+            (BackgroundKind.COMMAND, "cascade/task-8186", 0),
+            (BackgroundKind.SCHEDULE, "cascade/task-10", 0),
+        ]
+        assert [item.item_id for item in store.pending_for(AGENT, now=200.0)] == [
+            "sub-1",
+            "cascade/task-8186",
+        ]
+        assert (
+            await _events(client, _event(2, BridgeStatus(status="idle", background_items=[])))
+        ).status_code == 200
+        assert store.pending_for(AGENT, now=100.0) == ()
+        # Duplicate replay does not overwrite newer state.
+        assert (await _events(client, _event(1, running))).status_code == 200
+        assert store.pending_for(AGENT, now=100.0) == ()
+
+
+async def test_bridge_status_clears_background_on_unavailable_and_new_binding(
+    tmp_path: Path,
+) -> None:
+    store = BridgeBackgroundStore()
+    client, _writes, _hub, _grant = _fixture(tmp_path, background=store)
+    running = _running_background_status()
+    async with client:
+        assert (await _events(client, _event(1, running))).status_code == 200
+        assert len(store.pending_for(AGENT, now=100.0)) == 3
+        assert (
+            await _events(client, _event(2, BridgeStatus(status="unavailable")))
+        ).status_code == 200
+        assert store.pending_for(AGENT, now=100.0) == ()
+        assert (await _events(client, _event(3, running))).status_code == 200
+        store.clear(AGENT, keep=(_SCOPE.binding_id, _SCOPE.generation))
+        assert len(store.pending_for(AGENT, now=100.0)) == 3
+        store.clear(AGENT, keep=("b" * 32, 1))
+        assert store.pending_for(AGENT, now=100.0) == ()

@@ -48,6 +48,7 @@ __all__ = [
     "antigravity_server_from_environment",
     "discover_antigravity_server",
     "discover_process_antigravity_server",
+    "extract_subagents_from_summaries",
 ]
 
 _ANTIGRAVITY_SERVICE_PREFIX = "/exa.language_server_pb.LanguageServerService/"
@@ -563,7 +564,7 @@ def _resolve_subagent_label(
     return non_empty_str(summary.get("summary"))
 
 
-def _extract_subagents_from_summaries(
+def extract_subagents_from_summaries(
     summaries: Mapping[str, object],
     session_id: str,
     *,
@@ -687,7 +688,7 @@ class HttpAgyConversationPort(AgyConversationPort):
             partial(read_trajectory_summaries, timeout=self.timeout_s, client=self.http_client)
         )
         return await asyncio.to_thread(
-            _extract_subagents_from_summaries, summaries, session_id, app_data_dir=self.app_data_dir
+            extract_subagents_from_summaries, summaries, session_id, app_data_dir=self.app_data_dir
         )
 
     async def send_user_message(

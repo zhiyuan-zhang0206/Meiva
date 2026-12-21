@@ -361,7 +361,12 @@ class Schedules:
         if is_error:
             return replace(self, pending_kills=rest_kills)
         timers = tuple(t for t in self.timers if not _kill_matches(t, kill))
-        return replace(self, pending_kills=rest_kills, timers=timers)
+        items = (
+            tuple(item for item in self.items if item.item_id != kill.task_id)
+            if kill.task_id is not None
+            else self.items
+        )
+        return replace(self, pending_kills=rest_kills, timers=timers, items=items)
 
     def _prune_on_activity(
         self,

@@ -3,8 +3,10 @@
 import base64
 import json
 import logging
+import math
 import os
 import stat as stat_mod
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from io import BytesIO
@@ -13,21 +15,37 @@ from pathlib import Path
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.external_bridge.wire import (
+    MAX_BRIDGE_BACKGROUND_ITEMS,
+    BridgeBackgroundItem,
     BridgePayload,
     BridgeProjection,
     BridgeProjectionReset,
 )
-from base.api_contracts.harness.arp.events import HarnessCause
+from base.api_contracts.harness.arp.events import HarnessCause, ToolUse
+from base.api_contracts.harness.arp.events import ToolResult as ArpToolResult
 from base.api_contracts.harness.values import TimelineItem
 from base.api_contracts.runtime_event import ImageDimensions
 from base.host.boundary.image_probe import verified_image_dimensions
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.lm.harness.antigravity import BackgroundState
+from base.lm.harness.antigravity.mapping import BackgroundNotice
+from base.lm.harness.antigravity.rpc import AgySubagentInfo
 from base.lm.harness.antigravity.transcript.window import (
     EntryParser,
     desktop_input_id,
     system_message_subagent,
 )
+from base.lm.harness.session import describe
+from base.lm.harness.session.transcript import stamp_of
 from base.lm.harness.session.transcript.drafts import DraftKind, Projection, TimelineDraft
+from base.lm.harness.session.transcript.entries import (
+    AnyEntry,
+    ToolCall,
+    ToolStatus,
+)
+from base.lm.harness.session.transcript.entries import (
+    ToolResult as EntryToolResult,
+)
 from base.lm.harness.session.transcript.projection import COMPACTION_MARKER, Projector
 from base.lm.harness.session.transcript.record_file import (
     BLOCK_BYTES,
@@ -54,6 +72,30 @@ _MAX_INLINE_MESSAGE_BYTES = 160 * 1024
 _MIN_INLINE_IMAGE_BYTES = 16 * 1024
 _WEBP_QUALITIES = (82, 72, 60, 48)
 _MAX_EDGES = (None, 1600, 1280, 960, 640)
+_BACKGROUND_LABEL_LIMIT = 120
+_FAILED_TOOL_STATUSES = frozenset({ToolStatus.ERROR, ToolStatus.DENIED, ToolStatus.ABORTED})
+
+
+def _new_background_state() -> BackgroundState:
+    return BackgroundState.configured(daemon_ttl_seconds=math.inf)
+
+
+def _row_epoch(value: object, fallback: float) -> float:
+    parsed = stamp_of(value)
+    return parsed.timestamp() if parsed is not None else fallback
+
+
+def _finite_epoch(value: float | None) -> float | None:
+    return value if value is not None and math.isfinite(value) else None
+
+
+def _subagent_label(sub: AgySubagentInfo, transcript_state: BackgroundState) -> str:
+    if sub.label:
+        return describe(f"{sub.label} ({sub.external_id})", limit=_BACKGROUND_LABEL_LIMIT)
+    for entry in transcript_state.subagents.entries:
+        if entry.conversation_id == sub.external_id:
+            return describe(entry.label, limit=_BACKGROUND_LABEL_LIMIT)
+    return describe(f"sub-agent ({sub.external_id})", limit=_BACKGROUND_LABEL_LIMIT)
 
 
 def _anchor(path: Path, offset: int) -> str:
@@ -336,13 +378,35 @@ def _render_projection(
     return projected, openings
 
 
+def _tool_event(entry: AnyEntry) -> ToolUse | ArpToolResult | None:
+    if isinstance(entry, ToolCall):
+        return ToolUse(
+            turn_id=entry.turn or "",
+            tool_use_id=entry.call_id,
+            name=entry.name,
+            tool_input=dict(entry.tool_input),
+        )
+    if isinstance(entry, EntryToolResult):
+        return ArpToolResult(
+            turn_id=entry.turn or "",
+            tool_use_id=entry.call_id,
+            is_error=entry.status in _FAILED_TOOL_STATUSES,
+            content=entry.content,
+        )
+    return None
+
+
 @dataclass(slots=True)
 class AntigravityRecord:
     path: Path
     media_root: Path | None = None
+    clock: Callable[[], float] | None = None
     offset: int = field(default=0, init=False)
     parser: EntryParser = field(default_factory=lambda: EntryParser(UnreadRows()), init=False)
     projector: Projector = field(default_factory=Projector, init=False)
+    background: BackgroundState = field(default_factory=_new_background_state, init=False)
+    _command_starts: dict[str, float] = field(default_factory=dict, init=False)
+    _last_row_ts: float = field(default=0.0, init=False)
 
     def _effective_media_root(self) -> Path | None:
         if self.media_root is not None:
@@ -360,6 +424,89 @@ class AntigravityRecord:
         self.offset = 0
         self.parser = EntryParser(UnreadRows())
         self.projector = Projector()
+        self.background = _new_background_state()
+        self._command_starts.clear()
+        self._last_row_ts = 0.0
+
+    def _record_command_starts(self, ts: float) -> None:
+        for cmd in self.background.commands.commands:
+            _ = self._command_starts.setdefault(cmd.task_id, ts)
+
+    def _observe_notices(self, rows: Sequence[FileRow], row_times: dict[int, float]) -> None:
+        for row in rows:
+            if row.row.get("type") != "SYSTEM_MESSAGE" or row.row.get("status") != "DONE":
+                continue
+            notice = BackgroundNotice.from_record(dict(row.row), row.offset)
+            if notice is None:
+                continue
+            ts = row_times[row.offset]
+            self.background, _, _ = self.background.observe_notice(
+                notice.sender, notice.prompt, now=ts, row_index=row.offset
+            )
+            self._record_command_starts(ts)
+
+    def _observe_background(self, rows: Sequence[FileRow], entries: Sequence[AnyEntry]) -> None:
+        fallback = self.clock() if self.clock is not None else self._last_row_ts
+        row_times = {row.offset: _row_epoch(row.row.get("created_at"), fallback) for row in rows}
+        if row_times:
+            self._last_row_ts = max(self._last_row_ts, *row_times.values())
+        for entry in entries:
+            event = _tool_event(entry)
+            if event is None:
+                continue
+            ts = row_times.get(entry.order.seq, fallback)
+            self.background, _, _ = self.background.observe_tool(event, now=ts, mono=ts)
+            self._record_command_starts(ts)
+        self._observe_notices(rows, row_times)
+        active_ids = {cmd.task_id for cmd in self.background.commands.commands}
+        if len(self._command_starts) != len(active_ids):
+            self._command_starts = {
+                tid: start for tid, start in self._command_starts.items() if tid in active_ids
+            }
+
+    def background_items(
+        self,
+        *,
+        now: float,
+        active_subagents: Sequence[AgySubagentInfo] = (),
+    ) -> tuple[BridgeBackgroundItem, ...]:
+        items: list[BridgeBackgroundItem] = []
+        for sched in self.background.schedules.pending_at(now):
+            items.append(
+                BridgeBackgroundItem(
+                    kind=sched.kind.value,
+                    description=describe(sched.description, limit=_BACKGROUND_LABEL_LIMIT),
+                    until=_finite_epoch(sched.until),
+                    item_id=sched.item_id,
+                    started_at=_finite_epoch(sched.started_at),
+                    scheduled_at=_finite_epoch(sched.scheduled_at),
+                )
+            )
+        for sub in active_subagents:
+            if not (sub.running or sub.active_workers_count > 0):
+                continue
+            started = stamp_of(sub.started_at) if sub.started_at else None
+            items.append(
+                BridgeBackgroundItem(
+                    kind="agent",
+                    description=_subagent_label(sub, self.background),
+                    until=None,
+                    item_id=sub.external_id,
+                    started_at=started.timestamp() if started is not None else None,
+                    active_workers_count=max(0, sub.active_workers_count),
+                )
+            )
+        for cmd in self.background.commands.pending_at(now):
+            items.append(
+                BridgeBackgroundItem(
+                    kind=cmd.kind.value,
+                    description=describe(cmd.description, limit=_BACKGROUND_LABEL_LIMIT),
+                    until=_finite_epoch(cmd.until),
+                    item_id=cmd.item_id,
+                    started_at=self._command_starts.get(cmd.item_id) if cmd.item_id else None,
+                )
+            )
+        return tuple(items[:MAX_BRIDGE_BACKGROUND_ITEMS])
 
     def _block(self, bound: int) -> Block:
         record = RecordFile(self.path)
@@ -399,9 +546,9 @@ class AntigravityRecord:
                 )
             if block.end == self.offset:
                 return point, [], []
-            _ = self.projector.feed(
-                self.parser.entries(block.rows), release_held=block.end == point.offset
-            )
+            entries = self.parser.entries(block.rows)
+            self._observe_background(block.rows, entries)
+            _ = self.projector.feed(entries, release_held=block.end == point.offset)
             self.offset = block.end
         bound = before.st_size
         block = self._block(bound)
@@ -409,9 +556,9 @@ class AntigravityRecord:
         if _changed(before, self.path.stat()):
             # The next scan reads the changed source from the last durable row boundary.
             return point if not payloads else replace(point, file_id="", anchor=""), payloads, []
-        projection = self.projector.feed(
-            self.parser.entries(block.rows), release_held=block.end == bound
-        )
+        entries = self.parser.entries(block.rows)
+        self._observe_background(block.rows, entries)
+        projection = self.projector.feed(entries, release_held=block.end == bound)
         self.offset = block.end
         projected, openings = _render_projection(
             block, projection, media_root=self._effective_media_root()

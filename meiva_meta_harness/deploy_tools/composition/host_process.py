@@ -10,6 +10,7 @@ from uuid import UUID
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.host.host_capability_wire import RESTART_REQUEST_LIMIT
 from base.daemon.health import RouteHandler, start_health_server, stop_health_server
+from base.lm.harness.session import BackgroundItem
 from base.paths import memory_dir
 from meiva_meta_harness.agent_host.daemon.schedules.builtin_schedules import BuiltinSchedule
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
@@ -61,6 +62,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity
     ActivityRequest,
     ActivitySnapshot,
     read_local_activity,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
+    BridgeBackgroundStore,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
@@ -208,6 +212,33 @@ async def _reconcile_builtins(
         now=process.clock.now(),
     )
     return builtins
+
+
+def _combined_schedule_work(
+    delivery_service: DeliveryService,
+    now_epoch: Callable[[], float],
+) -> tuple[BridgeBackgroundStore, Callable[[UUID], tuple[BackgroundItem, ...]]]:
+    bridge_background = BridgeBackgroundStore()
+
+    def schedule_work(agent: UUID) -> tuple[BackgroundItem, ...]:
+        managed_items = delivery_service.schedule_work(agent)
+        bridge_items = bridge_background.pending_for(agent, now=now_epoch())
+        return (*managed_items, *bridge_items) if bridge_items else managed_items
+
+    return bridge_background, schedule_work
+
+
+def _attached_displays(
+    base_displays: Callable[[UUID], bool],
+    attached_agents: frozenset[UUID],
+    clients: PreparedClients,
+) -> Callable[[UUID], bool]:
+    def displays(agent: UUID) -> bool:
+        return base_displays(agent) and (
+            agent not in attached_agents or clients.identity.active_binding(agent) is not None
+        )
+
+    return displays
 
 
 def _steps_publisher(watch: ConversationStreams) -> Callable[[UUID], None]:
@@ -457,6 +488,9 @@ async def _run_live_services(
             timers=process.clock.timers,
             register_process=sdk.register_schedule_process,
         )
+        bridge_background, schedule_work = _combined_schedule_work(
+            delivery_service, lambda: process.clock.now().timestamp()
+        )
         mcp_bridge, mcp_router = build_external_mcp_router(
             state_dir=home / "state",
             local_node=config.node,
@@ -467,6 +501,7 @@ async def _run_live_services(
             mint_secret=clients.identity.mint_secret,
             hub=clients.signals.hub,
             bridge_identity=clients.identity,
+            bridge_background=bridge_background,
             writes=writes,
             provider_roster=provider_roster,
             aliases=provisioned.aliases,
@@ -516,13 +551,9 @@ async def _run_live_services(
         )
         clients.signals.cloud_delivery = mcp_bridge.inbox_committed
         mcp_bridge.notify = _steps_publisher(watch)
-        base_displays = birth_displays(config.agents, usage.births)
-
-        def displays(agent: UUID) -> bool:
-            return base_displays(agent) and (
-                agent not in provisioned.attached_agents
-                or clients.identity.active_binding(agent) is not None
-            )
+        displays = _attached_displays(
+            birth_displays(config.agents, usage.births), provisioned.attached_agents, clients
+        )
 
         notifications, notifications_link = _host_notifications(
             writes,
@@ -565,7 +596,7 @@ async def _run_live_services(
             writes,
             provider_roster,
             provisioned.aliases,
-            delivery_service.schedule_work,
+            schedule_work,
             harness.models,
             worker_identities,
             shells.active_count,

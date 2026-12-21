@@ -3,7 +3,8 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 
 import httpx
 
@@ -13,6 +14,7 @@ from base.lm.harness.antigravity.rpc import (
     AgySubagentInfo,
     AntigravityServer,
     HttpAgyConversationPort,
+    extract_subagents_from_summaries,
     read_trajectory_steps,
     read_trajectory_summaries,
 )
@@ -20,7 +22,6 @@ from base.lm.harness.antigravity.trajectory import (
     RunStatus,
     TrajectoryStep,
     UnknownRunStatusError,
-    direct_child_descendants,
     live_step_status,
 )
 
@@ -46,22 +47,37 @@ class AntigravitySession:
     list_subagents: (
         Callable[[AntigravityServer, str], Awaitable[tuple[AgySubagentInfo, ...]]] | None
     ) = None
+    app_data_dir: Path | None = None
+    last_subagents: tuple[AgySubagentInfo, ...] = field(default=(), init=False)
 
-    async def _has_active_subagents(
-        self, server: AntigravityServer, summaries: Mapping[str, object]
-    ) -> bool:
+    async def _active_subagents(
+        self,
+        server: AntigravityServer,
+        summaries: Mapping[str, object],
+        *,
+        skip_rpc: bool,
+    ) -> tuple[AgySubagentInfo, ...]:
         if self.list_subagents is None:
-            snapshot = direct_child_descendants(summaries, self.cascade)
-            return bool(snapshot.active_direct) or any(
-                count > 0 for count in snapshot.active_descendants.values()
-            )
+            try:
+                found = await asyncio.to_thread(
+                    extract_subagents_from_summaries,
+                    summaries,
+                    self.cascade,
+                    app_data_dir=self.app_data_dir,
+                )
+            except (OSError, ValueError) as error:
+                _log.debug("Antigravity subagent descriptor read failed (%s)", type(error).__name__)
+                found = extract_subagents_from_summaries(summaries, self.cascade)
+            return tuple(sub for sub in found if sub.running or sub.active_workers_count > 0)
+        if skip_rpc:
+            return self.last_subagents
         try:
             async with asyncio.timeout(_STATUS_TIMEOUT):
                 subagents = await self.list_subagents(server, self.cascade)
         except (OSError, RuntimeError, TimeoutError, ValueError, httpx.HTTPError) as error:
             _log.debug("Antigravity subagent status unavailable (%s)", type(error).__name__)
-            return False
-        return any(sub.running or sub.active_workers_count > 0 for sub in subagents)
+            return ()
+        return tuple(sub for sub in subagents if sub.running or sub.active_workers_count > 0)
 
     async def _read_tail_steps(
         self, server: AntigravityServer, step_count: int
@@ -98,10 +114,12 @@ class AntigravitySession:
             raise
         except (OSError, RuntimeError, TimeoutError, ValueError, httpx.HTTPError) as error:
             self.server = None
+            self.last_subagents = ()
             _log.debug("Antigravity status unavailable (%s)", type(error).__name__)
             return "unavailable", frozenset()
         summary = summaries.get(self.cascade)
         if not is_object_dict(summary):
+            self.last_subagents = ()
             _log.debug("Antigravity cascade %s absent from trajectory summaries", self.cascade)
             return "unavailable", frozenset()
         raw_status = summary.get("status")
@@ -116,11 +134,10 @@ class AntigravitySession:
         client_ids = frozenset(
             step.client_message_id for step in tail_steps if step.client_message_id
         )
-        running = (
-            main_running
-            or any(live_step_status(step.status) for step in tail_steps)
-            or await self._has_active_subagents(server, summaries)
-        )
+        parent_busy = main_running or any(live_step_status(step.status) for step in tail_steps)
+        active_subagents = await self._active_subagents(server, summaries, skip_rpc=parent_busy)
+        self.last_subagents = active_subagents
+        running = parent_busy or bool(active_subagents)
         status: AttachedRunStatus = "running" if running else "idle"
         return status, client_ids
 

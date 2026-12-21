@@ -58,6 +58,7 @@ from ..host_db import (
     host_db_connection,
 )
 from ..host_db.bridge_identity import BridgeIdentityStore
+from .bridge_daemon.events import BridgeBackgroundStore
 from .bridge_daemon.service import HostBridgeProtocol
 from .mcp_ops.attached_status import AttachedRunStatusReader
 from .mcp_ops.bridge_routes import bridge_routes, daemon_credentials
@@ -291,6 +292,7 @@ def build_external_mcp_router(
     steps_notify: Callable[[UUID], None] | None = None,
     hub: EventHub | None = None,
     bridge_identity: BridgeIdentityStore | None = None,
+    bridge_background: BridgeBackgroundStore | None = None,
     attached_status: AttachedRunStatusReader,
     lifecycle: LifecycleAccess | None = None,
     user: UserAccess | None = None,
@@ -358,6 +360,7 @@ def build_external_mcp_router(
             authorize,
             sender_lookup=bridge._sender,
             notify=bridge._notify_snapshot,
+            background=bridge_background,
         )
         router.include_router(
             bridge_routes(

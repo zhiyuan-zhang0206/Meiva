@@ -92,6 +92,7 @@ def _local_router(
     store: BridgeIdentityStore,
     backend: ClusterMcpBackend,
     capabilities: HostCapabilityService,
+    bridge_service: HostBridgeProtocol,
 ) -> APIRouter:
     async def authenticate(authorization: str | None) -> LocalMcpPrincipal | None:
         scheme, _, token = (authorization or "").partition(" ")
@@ -116,6 +117,9 @@ def _local_router(
             store.claim_with_status, context.local_principal.client_id, request
         )
         if created:
+            bridge_service.clear_background(
+                result.agent_uuid, keep=(result.binding_id, result.generation)
+            )
             await capabilities.apply_claim_label(result.agent_uuid, request.label)
         return result
 
@@ -150,12 +154,13 @@ def bridge_routes(
     notify: Callable[[UUID], None],
 ) -> APIRouter:
     def changed(agent: UUID) -> None:
+        service.clear_background(agent)
         hub.nudge(bridge_hint_key(agent))
         notify(agent)
 
     router = APIRouter()
     router.include_router(_admin_router(store, gateway_digest, changed))
-    router.include_router(_local_router(store, backend, capabilities))
+    router.include_router(_local_router(store, backend, capabilities, service))
     router.include_router(create_bridge_router(service, hub))
     return router
 

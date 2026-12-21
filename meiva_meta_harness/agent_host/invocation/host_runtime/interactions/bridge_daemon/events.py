@@ -1,8 +1,12 @@
 """Transactional Bridge event replay writing directly into Timeline v4 `timeline_items`."""
 
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from hashlib import sha256
 from itertools import pairwise
 from sqlite3 import Connection, IntegrityError
+from threading import Lock
+from uuid import UUID
 
 from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemKind,
@@ -12,6 +16,7 @@ from base.api_contracts.conversation.timeline_v4 import (
 )
 from base.api_contracts.external_bridge.wire import (
     BridgeArp,
+    BridgeBackgroundItem,
     BridgeBinding,
     BridgeEvent,
     BridgeProjection,
@@ -21,11 +26,79 @@ from base.api_contracts.external_bridge.wire import (
 from base.api_contracts.harness.arp.events import is_droppable
 from base.api_contracts.harness.values import AttachedRunStatus
 from base.host.boundary.untyped import object_of
+from base.lm.harness.session import BackgroundItem, BackgroundKind
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
 from meiva_meta_harness.domain.timeline.mapping import timeline_item_write_from_item
 from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
 
 _STORE = TimelineStoreV4()
+
+
+def _to_background_item(entry: BridgeBackgroundItem) -> BackgroundItem:
+    return BackgroundItem(
+        kind=BackgroundKind(entry.kind),
+        description=entry.description,
+        until=entry.until,
+        item_id=entry.item_id,
+        started_at=entry.started_at,
+        active_workers_count=entry.active_workers_count,
+        scheduled_at=entry.scheduled_at,
+    )
+
+
+@dataclass(slots=True)
+class BridgeBackgroundStore:
+    """In-memory latest Bridge-reported background work per Agent binding generation."""
+
+    _items: dict[UUID, tuple[str, int, tuple[BackgroundItem, ...]]] = field(default_factory=dict)
+    _lock: Lock = field(default_factory=Lock)
+
+    def update(
+        self,
+        binding: BridgeBinding,
+        status: AttachedRunStatus,
+        items: Sequence[BridgeBackgroundItem] | None,
+    ) -> bool:
+        next_items: tuple[BackgroundItem, ...] = (
+            ()
+            if status == "unavailable" or not items
+            else tuple(_to_background_item(entry) for entry in items)
+        )
+        with self._lock:
+            prev = self._items.get(binding.agent_uuid)
+            if next_items:
+                entry = (binding.binding_id, binding.generation, next_items)
+                self._items[binding.agent_uuid] = entry
+                return prev != entry
+            _ = self._items.pop(binding.agent_uuid, None)
+            return prev is not None
+
+    def clear(self, agent: UUID, *, keep: tuple[str, int] | None = None) -> None:
+        with self._lock:
+            if keep is None:
+                _ = self._items.pop(agent, None)
+                return
+            stored = self._items.get(agent)
+            if stored is not None and (stored[0], stored[1]) != keep:
+                _ = self._items.pop(agent, None)
+
+    def pending_for(self, agent: UUID, *, now: float) -> tuple[BackgroundItem, ...]:
+        with self._lock:
+            stored = self._items.get(agent)
+        if stored is None:
+            return ()
+        return tuple(item for item in stored[2] if item.pending_at(now))
+
+
+def latest_applied_status(events: Sequence[BridgeEvent], before_seq: int) -> BridgeStatus | None:
+    return next(
+        (
+            event.payload
+            for event in reversed(events)
+            if event.seq > before_seq and isinstance(event.payload, BridgeStatus)
+        ),
+        None,
+    )
 
 
 def event_watermark(conn: Connection, binding: BridgeBinding) -> int:

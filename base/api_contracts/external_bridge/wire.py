@@ -17,6 +17,7 @@ BRIDGE_EVENTS = "/bridge/v1/events"
 BRIDGE_HINTS = "/bridge/v1/hints"
 MAX_BRIDGE_BODY_BYTES = 16 * 1024 * 1024
 MAX_BRIDGE_BATCH = 100
+MAX_BRIDGE_BACKGROUND_ITEMS = 256
 
 type Provider = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
 type NativeKey = Annotated[
@@ -91,9 +92,25 @@ class BridgeProjectionReset(BridgeWire):
     kind: Literal["projection_reset"] = "projection_reset"
 
 
+type BackgroundItemKind = Literal["command", "agent", "turn", "cron", "wakeup", "schedule"]
+
+
+class BridgeBackgroundItem(BridgeWire):
+    kind: BackgroundItemKind
+    description: Annotated[str, StringConstraints(min_length=1, max_length=256)]
+    until: Annotated[float, Field(allow_inf_nan=False)] | None = None
+    item_id: Annotated[str, StringConstraints(min_length=1, max_length=256)] | None = None
+    started_at: Annotated[float, Field(allow_inf_nan=False)] | None = None
+    active_workers_count: Annotated[int, Field(ge=0)] = 0
+    scheduled_at: Annotated[float, Field(allow_inf_nan=False)] | None = None
+
+
 class BridgeStatus(BridgeWire):
     kind: Literal["status"] = "status"
     status: AttachedRunStatus
+    background_items: (
+        Annotated[list[BridgeBackgroundItem], Field(max_length=MAX_BRIDGE_BACKGROUND_ITEMS)] | None
+    ) = None
 
 
 type BridgePayload = Annotated[

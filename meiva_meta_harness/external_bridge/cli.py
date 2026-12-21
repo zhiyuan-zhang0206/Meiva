@@ -43,6 +43,7 @@ class BridgeCliContext:
     python_executable: Path
     darwin: bool
     uid: int
+    clock: Callable[[], float] | None = None
 
 
 class _BridgeArgs(BaseModel):
@@ -193,6 +194,9 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
     pairing = _pairing(args.pairing_file)
     args.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     state_path = args.state_dir / f"{binding.binding_id}.{binding.generation}.db"
+    if ctx.clock is None:
+        raise ValueError("The attached sender requires an injected wall clock")
+    clock = ctx.clock
     with sender_lock(record.with_name(".meiva-attached-sender.lock")):
         state = open_state(state_path, binding, darwin=ctx.darwin)
         async with httpx.AsyncClient(trust_env=False) as http:
@@ -206,7 +210,13 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
             server = await wait_for_antigravity_server(connect)
             session = AntigravitySession(args.session_id, http, connect, server=server)
             await AttachedSender(
-                bridge, state, AntigravityRecord(record), session.send, session.observe
+                bridge,
+                state,
+                AntigravityRecord(record, clock=clock),
+                session.send,
+                session.observe,
+                active_subagents=lambda: session.last_subagents,
+                clock=clock,
             ).run()
 
 

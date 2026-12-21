@@ -755,3 +755,58 @@ def test_provisional_running_launch_row_cleared_when_row_transitions_to_sync_don
     assert not state.pending_at(NOW)
     resurrected = state.observe_launched_command(task_id, args, content, now=NOW + 1)
     assert resurrected.pending_at(NOW + 1) == ()
+
+
+def test_was_canceled_notice_and_manage_task_kill_close_daemon_and_schedule() -> None:
+    state = BackgroundState.configured(daemon_ttl_seconds=3600.0)
+    state, _, _ = state.observe_tool(
+        ToolUse(
+            "t1",
+            "c-daemon",
+            "run_command",
+            {"CommandLine": "python3 -m http.server 8766", "IsDaemon": True},
+        ),
+        now=NOW,
+        mono=1.0,
+    )
+    state, _, _ = state.observe_tool(
+        ToolResult("t1", "c-daemon", is_error=False, content=_bg_cmd_result("conv/task-8020")),
+        now=NOW,
+        mono=1.0,
+    )
+    state, _, _ = state.observe_tool(
+        ToolUse("t1", "sch-1", "schedule", {"CronExpression": "*/15 * * * *", "Prompt": "tick"}),
+        now=NOW,
+        mono=2.0,
+    )
+    state, _, _ = state.observe_tool(
+        ToolResult("t1", "sch-1", is_error=False, content=_bg_cmd_result("conv/task-717")),
+        now=NOW,
+        mono=2.0,
+    )
+    assert {item.kind for item in state.pending_at(NOW)} == {
+        BackgroundKind.COMMAND,
+        BackgroundKind.SCHEDULE,
+    }
+
+    state, _, changed = state.observe_notice(
+        "conv/task-8020",
+        'Task id "conv/task-8020" was canceled with result:\nTool execution was canceled',
+        now=NOW + 10,
+        row_index=10,
+    )
+    assert changed
+    assert [item.item_id for item in state.pending_at(NOW + 10)] == ["conv/task-717"]
+
+    state, _, _ = state.observe_tool(
+        ToolUse("t2", "k-sch", "manage_task", {"Action": "kill", "TaskId": "conv/task-717"}),
+        now=NOW + 20,
+        mono=20.0,
+    )
+    state, sched_changed, _ = state.observe_tool(
+        ToolResult("t2", "k-sch", is_error=False, content='Task "conv/task-717" cancelled.'),
+        now=NOW + 20,
+        mono=20.0,
+    )
+    assert sched_changed
+    assert state.pending_at(NOW + 20) == ()
