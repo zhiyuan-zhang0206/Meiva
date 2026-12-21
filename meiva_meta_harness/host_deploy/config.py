@@ -6,6 +6,7 @@ from typing import Annotated, Final, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from base.api_contracts.host.root import DEFAULT_ROOT_PORT
 from base.host.env.credential_contract import CREDENTIAL_NAMES
 from base.host.env.port_table import FIXED_PORTS
 from base.host.env.processes import NETWORK_PROXY_KEYS
@@ -169,6 +170,7 @@ class LocalDeployConfig(BaseModel):
     web_label: Annotated[str, Field(min_length=1)] | None = None
     browser_port: Port = DEFAULT_BROWSER_PORT
     web_port: Port = DEFAULT_WEB_PORT
+    root_port: Port = DEFAULT_ROOT_PORT
     # The Agent Host browser port is the single origin: the web build is same-origin.
     single_origin: bool = False
     keep_releases: Annotated[int, Field(ge=1, le=20)] = 2
@@ -220,6 +222,12 @@ class LocalDeployConfig(BaseModel):
     def _validate_web_tools(self) -> Self:
         if self.web_label is not None and (self.node_bin is None or self.pnpm_bin is None):
             raise ValueError("web_label requires node_bin and pnpm_bin")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_root_port(self) -> Self:
+        if self.root_port in (self.browser_port, self.web_port):
+            raise ValueError("root_port must be distinct from browser_port and web_port")
         return self
 
     def meiva_home_for(self, *, user_home: Path) -> Path:

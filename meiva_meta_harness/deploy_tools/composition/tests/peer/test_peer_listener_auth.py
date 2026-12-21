@@ -667,3 +667,27 @@ async def test_deploy_routes_require_the_cluster_bearer_token(
         stop.set()
         with suppress(asyncio.CancelledError):
             await asyncio.wait_for(task, timeout=5.0)
+
+
+def test_fleet_bootstrap_rejects_root_port_collisions(tmp_path: Path) -> None:
+    deploy: dict[str, object] = {
+        "python_bin": "/opt/homebrew/bin/python3.12",
+        "uv_bin": "/opt/homebrew/bin/uv",
+        "host_label": "io.meiva.host.mini",
+        "host": {"browser_session_db": str(tmp_path / "sessions.sqlite3")},
+    }
+    base: dict[str, object] = {"node": "mini", "cluster": CLUSTER, "port": 18281}
+    with pytest.raises(ValueError, match=r"deploy\.root_port must be distinct from local port"):
+        _ = FleetBootstrap.model_validate_json(
+            json.dumps({**base, "deploy": {**deploy, "root_port": 18281}})
+        )
+    with pytest.raises(ValueError, match=r"deploy\.root_port must be distinct from peer\.port"):
+        _ = FleetBootstrap.model_validate_json(
+            json.dumps(
+                {
+                    **base,
+                    "peer": {"host": "127.0.0.1", "port": 18442, "endpoints": {}},
+                    "deploy": {**deploy, "root_port": 18442},
+                }
+            )
+        )

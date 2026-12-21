@@ -1,0 +1,184 @@
+from __future__ import annotations
+
+import plistlib
+from collections.abc import Sequence
+from pathlib import Path
+from stat import S_IMODE
+
+import pytest
+from pydantic import TypeAdapter
+
+from base.host.env.credential_contract import FORBIDDEN_ENV_NAMES
+from base.host.env.process_lifecycle import DeployOperation
+from meiva_meta_harness.host.system.process_supervisor import ServiceState
+from meiva_meta_harness.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
+from meiva_meta_harness.host_deploy.config import HostUnitConfig, LocalDeployConfig
+from meiva_meta_harness.host_root.config import RootConfig, root_plist_label
+from meiva_meta_harness.host_root.install import (
+    check_aqua_gui_session,
+    install_root,
+    render_root_plist,
+    render_root_systemd_unit,
+    root_unit_status,
+    uninstall_root,
+)
+
+
+def _config(tmp_path: Path) -> RootConfig:
+    host_home = tmp_path / "host"
+    user_home = tmp_path / "user"
+    meiva_home = user_home / ".meiva"
+    agents_dir = user_home / "Library" / "LaunchAgents"
+    deploy = LocalDeployConfig(
+        python_bin=Path("/opt/toolchain/bin/python3.12"),
+        uv_bin=Path("/opt/toolchain/bin/uv"),
+        node_bin=Path("/opt/toolchain/bin/node"),
+        pnpm_bin=Path("/opt/toolchain/bin/pnpm"),
+        host_label="io.meiva.host.mini",
+        web_label="io.meiva.web.mini",
+        host=HostUnitConfig(browser_session_db=host_home / "state" / "sessions.sqlite3"),
+    )
+    return RootConfig(
+        node="mini",
+        host_home=host_home,
+        user_home=user_home,
+        meiva_home=meiva_home,
+        config_path=host_home / "host.json",
+        agents_dir=agents_dir,
+        local_port=18281,
+        bind_host="127.0.0.1",
+        root_port=18283,
+        deploy=deploy,
+        credentials_file=None,
+        memory_search_uri=None,
+        meiva_harness_executable=None,
+    )
+
+
+def _manager_runner(code: int, output: str):
+    def run(
+        args: Sequence[str],
+        _env: dict[str, str] | None,
+        /,
+        *,
+        cwd: Path | None = None,
+        operation: DeployOperation = DeployOperation.PREFLIGHT,
+    ) -> tuple[int, str]:
+        del cwd, operation
+        assert list(args) == ["launchctl", "managername"]
+        return code, output
+
+    return run
+
+
+_PLIST_DICT = TypeAdapter(dict[str, object])
+_ENV_DICT = TypeAdapter(dict[str, str])
+
+
+def test_render_root_plist_pins_aqua_session_and_excludes_credentials(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    raw = render_root_plist(cfg, python_bin=Path("/opt/root/bin/python3.12"))
+    parsed = _PLIST_DICT.validate_python(plistlib.loads(raw))
+    assert parsed["Label"] == "io.meiva.root.mini"
+    assert parsed["LimitLoadToSessionType"] == "Aqua"
+    assert parsed["KeepAlive"] is True
+    assert parsed["RunAtLoad"] is True
+    assert parsed["ProgramArguments"] == [
+        "/opt/root/bin/python3.12",
+        "-I",
+        "-B",
+        "-m",
+        "meiva_meta_harness.host_root",
+        "--host-home",
+        str(cfg.host_home),
+    ]
+    assert parsed["WorkingDirectory"] == str(cfg.host_home)
+    assert not (
+        set(_ENV_DICT.validate_python(parsed["EnvironmentVariables"])) & FORBIDDEN_ENV_NAMES
+    )
+
+
+def test_check_aqua_gui_session_rejects_ssh_and_non_aqua() -> None:
+    with pytest.raises(RuntimeError, match="SSH session"):
+        check_aqua_gui_session(
+            platform="darwin",
+            environ={"SSH_CONNECTION": "10.0.0.1 12345 10.0.0.2 22"},
+            run_subprocess=_manager_runner(0, "Aqua\n"),
+        )
+    with pytest.raises(RuntimeError, match="SSH session"):
+        check_aqua_gui_session(
+            platform="darwin",
+            environ={"SSH_TTY": "/dev/ttys001"},
+            run_subprocess=_manager_runner(0, "Aqua\n"),
+        )
+    with pytest.raises(RuntimeError, match="Background"):
+        check_aqua_gui_session(
+            platform="darwin",
+            environ={},
+            run_subprocess=_manager_runner(0, "Background\n"),
+        )
+    with pytest.raises(RuntimeError, match="unavailable"):
+        check_aqua_gui_session(
+            platform="darwin",
+            environ={},
+            run_subprocess=_manager_runner(1, ""),
+        )
+    check_aqua_gui_session(
+        platform="darwin",
+        environ={},
+        run_subprocess=_manager_runner(0, "Aqua\n"),
+    )
+    check_aqua_gui_session(
+        platform="linux",
+        environ={"SSH_CONNECTION": "1 2 3 4"},
+        run_subprocess=_manager_runner(1, ""),
+    )
+
+
+def test_install_status_and_uninstall_root_macos(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    supervisor = FakeProcessSupervisor()
+    with pytest.raises(RuntimeError, match="SSH session"):
+        _ = install_root(
+            cfg,
+            platform="darwin",
+            environ={"SSH_CONNECTION": "1 2 3 4"},
+            run_subprocess=_manager_runner(0, "Aqua\n"),
+            supervisor=supervisor,
+            python_bin=Path("/opt/root/bin/python3.12"),
+            uid=501,
+        )
+    assert supervisor.calls == []
+
+    unit_path = install_root(
+        cfg,
+        platform="darwin",
+        environ={},
+        run_subprocess=_manager_runner(0, "Aqua\n"),
+        supervisor=supervisor,
+        python_bin=Path("/opt/root/bin/python3.12"),
+        uid=501,
+    )
+    assert unit_path == cfg.agents_dir / f"{root_plist_label('mini')}.plist"
+    assert S_IMODE(unit_path.stat().st_mode) == 0o600
+    assert plistlib.loads(unit_path.read_bytes())["LimitLoadToSessionType"] == "Aqua"
+    assert root_unit_status(cfg, platform="darwin", supervisor=supervisor, uid=501).state is (
+        ServiceState.RUNNING
+    )
+
+    removed = uninstall_root(cfg, platform="darwin", supervisor=supervisor, uid=501)
+    assert removed == unit_path
+    assert not unit_path.exists()
+    assert root_unit_status(cfg, platform="darwin", supervisor=supervisor, uid=501).state is (
+        ServiceState.NOT_LOADED
+    )
+
+
+def test_render_root_systemd_unit(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    unit = render_root_systemd_unit(cfg, python_bin=Path("/opt/root/bin/python3.12"))
+    assert "[Unit]" in unit
+    assert "[Service]" in unit
+    assert "ExecStart=/opt/root/bin/python3.12 -I -B -m meiva_meta_harness.host_root" in unit
+    assert "Restart=always" in unit
+    assert "WantedBy=default.target" in unit

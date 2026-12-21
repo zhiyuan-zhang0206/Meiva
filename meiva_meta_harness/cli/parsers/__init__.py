@@ -40,6 +40,7 @@ from meiva_meta_harness.cli.parsers.host import add_host_lifecycle_parsers
 from meiva_meta_harness.cli.parsers.logs import add_logs_parser
 from meiva_meta_harness.cli.parsers.management import add_schedules_parser
 from meiva_meta_harness.cli.parsers.permissions import add_permissions_parser
+from meiva_meta_harness.cli.parsers.root import add_root_parser
 from meiva_meta_harness.host.host_bootstrap import LocalHostConnection
 
 __all__ = ["build_parser", "command_options", "node_connection", "parse_args"]
@@ -56,6 +57,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     add_host_lifecycle_parsers(sub)
+    add_root_parser(sub)
     add_harness_parser(sub)
     add_firewall_parser(sub)
     add_permissions_parser(sub)

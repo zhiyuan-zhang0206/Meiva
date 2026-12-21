@@ -2,7 +2,13 @@ from __future__ import annotations
 
 from meiva_meta_harness.host.system.systemd_supervisor import SystemdSupervisor
 
-from .config import DEFAULT_BROWSER_PORT, DEFAULT_EXTRA_PATH, HostUnitConfig, LocalDeployConfig
+from .config import (
+    DEFAULT_BROWSER_PORT,
+    DEFAULT_EXTRA_PATH,
+    DEFAULT_WEB_PORT,
+    HostUnitConfig,
+    LocalDeployConfig,
+)
 from .contracts import (
     ActivateSpec,
     Clock,
@@ -23,6 +29,7 @@ from .contracts import (
     validate_node_name,
     validate_release_id,
 )
+from .deploy_prune import PruneFn, prune_superseded
 from .deploy_timings import (
     StageRecord,
     StageRecorder,
@@ -53,12 +60,22 @@ from .launchd import (
     LAUNCHD_SIGTERM_RESTART_SH,
     LaunchdSupervisor,
     reap_stale_deploy_plists,
+    web_serves_release,
 )
+from .meiva_entry import write_release_entry
 from .node_deploy import (
     DEFAULT_HOST_LABEL,
     AgentRegistryMissingError,
     CoreHostDeployer,
+    DeployHostInputs,
+    HttpPost,
+    default_http_post,
+    host_plist_path,
     read_active_agent_ids,
+    read_deploy_host_inputs,
+    read_local_token,
+    run_backend_preflight,
+    run_host_preflight,
     running_host_local_endpoint,
 )
 from .plist import (
@@ -69,10 +86,14 @@ from .plist import (
     UnitSpecContext,
     UnitSpecRecipe,
     deploy_plist_label,
+    discover_installed_services,
     host_plist_label,
     installed_sidecar_kinds,
     make_unit_context,
+    memory_indexer_command,
+    memory_indexer_environment,
     render_deploy_plist,
+    render_memory_indexer,
     render_unit_content,
     render_unit_spec,
     selected_unit_kinds,
@@ -81,7 +102,12 @@ from .plist import (
     web_plist_label,
 )
 from .release_build import ImmutableOciRelease
-from .shared_pools import install_unit_venv
+from .shared_pools import (
+    ensure_shared_node_modules,
+    ensure_web_build,
+    install_unit_venv,
+    install_web_output,
+)
 from .staging import ensure_disk_headroom, prepare_peer_release
 from .updater import (
     load_activate_spec,
@@ -112,6 +138,7 @@ __all__ = [
     "DEFAULT_BROWSER_PORT",
     "DEFAULT_EXTRA_PATH",
     "DEFAULT_HOST_LABEL",
+    "DEFAULT_WEB_PORT",
     "DEPLOY_ACTIVATE_PATH",
     "DEPLOY_BUNDLE_PATH",
     "DEPLOY_PLIST_PREFIX",
@@ -127,6 +154,7 @@ __all__ = [
     "DeployActionRequest",
     "DeployActivateReply",
     "DeployErrorReply",
+    "DeployHostInputs",
     "DeployPrepareReply",
     "DeployPrepareRequest",
     "DeployPruneRecord",
@@ -141,11 +169,13 @@ __all__ = [
     "HealthProbe",
     "HostLayout",
     "HostUnitConfig",
+    "HttpPost",
     "ImmutableOciRelease",
     "LaunchdSupervisor",
     "LocalDeployConfig",
     "Monotonic",
     "PathLookup",
+    "PruneFn",
     "PruneResult",
     "ReleaseAnnouncement",
     "Sleep",
@@ -160,32 +190,46 @@ __all__ = [
     "atomic_symlink",
     "default_disk_free_bytes",
     "default_health_probe",
+    "default_http_post",
     "default_probe_url",
     "default_run_subprocess",
     "default_spawn_detached",
     "deploy_plist_label",
+    "discover_installed_services",
     "ensure_disk_headroom",
+    "ensure_shared_node_modules",
+    "ensure_web_build",
     "events_path_for",
     "format_release_id",
     "host_plist_label",
+    "host_plist_path",
     "install_unit_venv",
+    "install_web_output",
     "installed_sidecar_kinds",
     "iso_utc",
     "load_activate_spec",
     "make_unit_context",
+    "memory_indexer_command",
+    "memory_indexer_environment",
     "merge_into_status",
     "monotonic_from_clock",
     "prepare_peer_release",
     "prune_backups",
     "prune_releases",
+    "prune_superseded",
     "read_active_agent_ids",
+    "read_deploy_host_inputs",
     "read_deploy_status",
+    "read_local_token",
     "read_symlink_target",
     "reap_stale_deploy_plists",
     "render_deploy_plist",
+    "render_memory_indexer",
     "render_unit_content",
     "render_unit_spec",
     "resolve_host_config_path",
+    "run_backend_preflight",
+    "run_host_preflight",
     "run_transient_update",
     "running_host_local_endpoint",
     "safe_extract_tar_gz",
@@ -199,8 +243,10 @@ __all__ = [
     "validate_release_id",
     "verify_deploy_action",
     "web_plist_label",
+    "web_serves_release",
     "write_activate_spec",
     "write_bytes_atomic",
     "write_deploy_status",
+    "write_release_entry",
     "write_text_atomic",
 ]

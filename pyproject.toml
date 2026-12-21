@@ -722,6 +722,9 @@ root = "meiva_meta_harness/host/tests"
 root = "meiva_meta_harness/host_deploy/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/host_root/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/operations/ops/cluster_status/tests"
 
 [[tool.pyright.executionEnvironments]]

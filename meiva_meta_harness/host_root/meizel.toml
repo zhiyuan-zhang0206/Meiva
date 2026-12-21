@@ -1,0 +1,17 @@
+exports = ["__init__.py", "__main__.py", "app.py", "bridges.py", "config.py", "install.py", "lifecycle.py", "server.py", "staging.py", "tests"]
+
+[uses]
+"__main__.py" = ["server.py"]
+"app.py" = ["config.py", "lifecycle.py"]
+"bridges.py" = ["config.py"]
+"install.py" = ["config.py"]
+"lifecycle.py" = ["bridges.py", "config.py", "staging.py"]
+"server.py" = ["app.py", "config.py", "lifecycle.py"]
+"staging.py" = ["bridges.py", "config.py"]
+"tests" = ["__init__.py", "__main__.py", "app.py", "bridges.py", "config.py", "install.py", "lifecycle.py", "staging.py"]
+
+[purity]
+"__init__.py" = "strict"
+
+[roots]
+"server.py" = { kinds = ["argv", "clock", "environ", "home", "pid", "platform"], why = "meiva-root daemon entry parses CLI flags, resolves user/host homes, platform, uid and pid, reads process environment, and binds wall clock/monotonic/sleep" }

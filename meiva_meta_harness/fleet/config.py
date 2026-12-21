@@ -61,6 +61,11 @@ class FleetBootstrap(NodeConfig):
     def validate_peer_port(self) -> Self:
         if self.peer is not None and self.peer.port == self.port:
             raise ValueError("local and peer listeners must have distinct ports")
+        if self.deploy is not None:
+            if self.deploy.root_port == self.port:
+                raise ValueError("deploy.root_port must be distinct from local port")
+            if self.peer is not None and self.deploy.root_port == self.peer.port:
+                raise ValueError("deploy.root_port must be distinct from peer.port")
         return self
 
     def local(self) -> NodeConfig:

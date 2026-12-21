@@ -1,7 +1,7 @@
 exports = ["__init__.py", "config.py", "contracts.py", "deploy_timings.py", "fs_ops.py", "git_store.py", "launchd.py", "meiva_entry.py", "node_deploy.py", "plist.py", "release_build.py", "staging.py", "updater.py", "wire.py"]
 
 [uses]
-"__init__.py" = ["shared_pools.py", "config.py", "contracts.py", "deploy_timings.py", "fs_ops.py", "launchd.py", "node_deploy.py", "plist.py", "release_build.py", "staging.py", "updater.py", "wire.py"]
+"__init__.py" = ["config.py", "contracts.py", "deploy_prune.py", "deploy_timings.py", "fs_ops.py", "launchd.py", "meiva_entry.py", "node_deploy.py", "plist.py", "release_build.py", "shared_pools.py", "staging.py", "updater.py", "wire.py"]
 "contracts.py" = ["config.py"]
 "deploy_inputs.py" = ["fs_ops.py"]
 "deploy_prune.py" = ["contracts.py", "deploy_timings.py", "fs_ops.py", "git_store.py", "shared_pools.py"]
