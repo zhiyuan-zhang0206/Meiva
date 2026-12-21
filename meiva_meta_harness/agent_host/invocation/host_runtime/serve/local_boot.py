@@ -44,6 +44,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings imp
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.provision import (
     ProvisionedHost,
+    ensure_existing_agent_dbs,
     provision,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
@@ -156,6 +157,7 @@ async def prepare_host(
         boot.open_writer(instance, local_node=config.node, darwin=process.darwin),
         notify_delivery=signals.committed,
     )
+    await asyncio.to_thread(ensure_existing_agent_dbs, writes)
     runtime = RuntimeStore(writes, config)
     resume_config = await asyncio.to_thread(runtime.load)
     balance_db = await asyncio.to_thread(

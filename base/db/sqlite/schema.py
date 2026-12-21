@@ -45,6 +45,20 @@ class SqliteSchema:
     def ensure(self, database: Path, *, darwin: bool, timeout_s: float) -> None:
         ensure_database(database, self, darwin=darwin, timeout_s=timeout_s)
 
+    def migrate_existing(self, database: Path, *, darwin: bool, timeout_s: float) -> bool:
+        """Run declared migrations on an existing database without writing when current."""
+        with _read_transaction(database, timeout_s=timeout_s) as conn:
+            action, _ = _install_action(conn, database, self)
+        if action == "none":
+            return False
+        if action == "install":
+            raise SchemaVersionError(
+                f"{database}: SQLite schema version 0, expected {self.version}; "
+                "database has no initialized tables"
+            )
+        ensure_database(database, self, darwin=darwin, timeout_s=timeout_s)
+        return True
+
     @contextmanager
     def read(self, database: Path, *, timeout_s: float) -> Generator[Connection]:
         with _read_transaction(database, timeout_s=timeout_s) as conn:

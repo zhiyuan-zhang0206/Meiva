@@ -82,6 +82,31 @@ def ensure_placement_directory(writes: HostLocalWrites, agent: UUID) -> Path:
     return directory
 
 
+def ensure_existing_agent_dbs(writes: HostLocalWrites) -> None:
+    """Run declared AGENT_DB migrations on every existing local agent.db before reads."""
+    state_dir = writes.node.agent_state_dir
+    if not state_dir.is_dir():
+        return
+    for entry in sorted(state_dir.iterdir()):
+        if not entry.is_dir():
+            continue
+        _ensure_existing_agent_db_path(writes, entry / "agent.db")
+
+
+def _agent_db_path(writes: HostLocalWrites, agent: UUID) -> Path:
+    return writes.node.agent_state_dir / str(agent) / "agent.db"
+
+
+def _ensure_existing_agent_db_path(writes: HostLocalWrites, database: Path) -> None:
+    node = writes.node
+    with node.commit_gate:
+        if database.resolve() != database:
+            raise ValueError("agent database must belong to the locked daemon home")
+        if not database.is_file():
+            return
+        _ = AGENT_DB.migrate_existing(database, darwin=node.darwin, timeout_s=node.timeout_s)
+
+
 def _open_local_placement(
     writes: HostLocalWrites,
     entry: AgentConfig,
@@ -92,6 +117,7 @@ def _open_local_placement(
     user_home: Path,
     prepare_agent: Callable[[AgentConfig], None] | None,
 ) -> Literal["managed", "attached", "record_free"] | None:
+    _ensure_existing_agent_db_path(writes, _agent_db_path(writes, entry.agent))
     try:
         _reap_harness_process(writes, entry.agent)
     except (OSError, RuntimeError, ValueError) as exc:
@@ -172,7 +198,7 @@ def _verify_local_alias(entry: AgentConfig, aliases: LegacyAgentAliases | None) 
 @contextmanager
 def _agent_snapshot(writes: HostLocalWrites, agent: UUID) -> Generator[Connection | None]:
     node = writes.node
-    database = node.agent_state_dir / str(agent) / "agent.db"
+    database = _agent_db_path(writes, agent)
     if database.resolve() != database:
         raise ValueError("agent database must belong to the locked daemon home")
     if not database.is_file():

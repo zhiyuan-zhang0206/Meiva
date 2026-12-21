@@ -155,3 +155,64 @@ def test_incomplete_ddl_is_rejected(tmp_path: Path) -> None:
 def test_schema_version_must_be_positive() -> None:
     with pytest.raises(ValueError, match="at least 1"):
         _ = SqliteSchema(version=0, ddl=_DDL)
+
+
+def test_migrate_existing_upgrades_declared_source_and_skips_current_writes(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "migrate.db"
+    v1 = SqliteSchema(version=1, ddl=_DDL)
+    v1.ensure(database, darwin=False, timeout_s=0)
+    with v1.write(database, darwin=False, timeout_s=0) as conn:
+        _ = conn.execute("INSERT INTO items (name) VALUES ('kept')")
+
+    def upgrade_v1_to_v2(conn: sqlite3.Connection) -> None:
+        _ = conn.execute("ALTER TABLE items ADD COLUMN extra TEXT NOT NULL DEFAULT ''")
+
+    v2 = SqliteSchema(
+        version=2,
+        ddl="""
+CREATE TABLE items (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    extra TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE INDEX idx_items_name ON items (name);
+""",
+        migrations=((1, 2, upgrade_v1_to_v2),),
+    )
+    with pytest.raises(SchemaVersionError), v2.read(database, timeout_s=0):
+        pytest.fail("read must stay fail-closed before migration")
+
+    assert v2.migrate_existing(database, darwin=False, timeout_s=0) is True
+    with v2.read(database, timeout_s=0) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone() == (2,)
+        assert conn.execute("SELECT name, extra FROM items").fetchall() == [("kept", "")]
+
+    wal = Path(f"{database}-wal")
+    before = (database.read_bytes(), wal.stat().st_size if wal.exists() else 0)
+    assert v2.migrate_existing(database, darwin=False, timeout_s=0) is False
+    assert (database.read_bytes(), wal.stat().st_size if wal.exists() else 0) == before
+
+
+@pytest.mark.parametrize(("version", "table"), [(0, False), (0, True), (3, True), (7, True)])
+def test_migrate_existing_rejects_undeclared_or_empty_versions_without_modifying(
+    tmp_path: Path, version: int, table: bool
+) -> None:
+    database = tmp_path / "unsupported.db"
+    if version == 0 and not table:
+        database.touch()
+        before = database.read_bytes()
+    else:
+        before = _seed_legacy(database, table=table, version=version)
+
+    migrated_schema = SqliteSchema(
+        version=2,
+        ddl=_DDL,
+        migrations=((1, 2, lambda _conn: None),),
+    )
+    with pytest.raises(SchemaVersionError):
+        _ = migrated_schema.migrate_existing(database, darwin=False, timeout_s=0)
+    assert database.read_bytes() == before
+    assert not Path(f"{database}-wal").exists()
+    assert not Path(f"{database}-shm").exists()
