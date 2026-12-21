@@ -27,6 +27,7 @@ def test_defaults_derive_from_home(tmp_path: Path) -> None:
     assert config.memory_search_pidfile == home / "run" / "memory_search.pid"
     assert config.memory_search_port == 19531
     assert config.bind_host == "127.0.0.1"
+    assert config.embedding_timeout_s == 8.0
     assert config.require_auth is False
     assert config.credentials_file is None
     assert config.require_api_key is False

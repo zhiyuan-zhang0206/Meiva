@@ -6,6 +6,7 @@ from __future__ import annotations
 # `base/host/env/process_lifecycle.py` (`unit_lifecycle`).
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Final
 from urllib.parse import urlsplit
@@ -260,6 +261,23 @@ def _credential_args(context: UnitSpecContext, kind: str, *, key_env: str) -> li
     return args
 
 
+def _memory_indexer_search_uri(context: UnitSpecContext) -> str:
+    uri = _memory_search_uri(context)
+    memory_search = context.deploy.sidecars.memory_search
+    if memory_search is None:
+        return uri
+    address = ip_address(memory_search.bind_host)
+    effective = (
+        address.ipv4_mapped if address.version == 6 and address.ipv4_mapped is not None else address
+    )
+    if effective.is_loopback:
+        return uri
+    parsed = urlsplit(uri)
+    if parsed.port is None:
+        raise ValueError(f"memory_search_uri must name an explicit port: {uri!r}")
+    return f"{parsed.scheme}://127.0.0.1:{parsed.port}"
+
+
 def _memory_indexer_args(context: UnitSpecContext, config: MemoryIndexerSidecarConfig) -> list[str]:
     args = [
         "--memory-dir",
@@ -267,10 +285,14 @@ def _memory_indexer_args(context: UnitSpecContext, config: MemoryIndexerSidecarC
         "--health-port",
         str(config.health_port),
         "--search-uri",
-        _memory_search_uri(context),
+        _memory_indexer_search_uri(context),
         "--embed-timeout",
         str(config.embed_timeout),
     ]
+    memory_search = context.deploy.sidecars.memory_search
+    if memory_search is not None and memory_search.require_auth:
+        token_path = meiva_token_file(context.host_home).resolve()
+        args += ["--token-file", str(token_path)]
     args += _credential_args(context, "memory-indexer", key_env="GEMINI_API_KEY")
     return args
 
@@ -284,6 +306,8 @@ def _memory_search_args(context: UnitSpecContext, config: MemorySearchSidecarCon
         "--bind-host",
         config.bind_host,
     ]
+    if config.embedding_timeout is not None:
+        args += ["--embedding-timeout", str(config.embedding_timeout)]
     if config.require_auth:
         token_path = meiva_token_file(context.host_home).resolve()
         args += ["--require-auth", "--token-file", str(token_path)]

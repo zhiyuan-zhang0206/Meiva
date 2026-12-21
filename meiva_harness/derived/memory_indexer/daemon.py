@@ -443,10 +443,15 @@ async def connect_backend_with_retry(
     *,
     uri: str,
     timers: Timers,
+    cluster_token: str | None = None,
     deadline_s: float = 30.0,
 ) -> NumPyBackend:
     """Wait for the memory-search listener and validate its embedding space."""
-    backend = NumPyBackend(uri=uri, fingerprint=provider.fingerprint)
+    backend = NumPyBackend(
+        uri=uri,
+        fingerprint=provider.fingerprint,
+        cluster_token=cluster_token,
+    )
     start = timers.monotonic()
     last_exc: Exception | None = None
     while timers.monotonic() - start < deadline_s:
@@ -525,6 +530,7 @@ async def run(
         provider,
         uri=inputs.search_uri,
         timers=SYSTEM_TIMERS,
+        cluster_token=inputs.cluster_token,
     )
     _log.info("[indexer] connected to memory search at %s", inputs.search_uri)
 

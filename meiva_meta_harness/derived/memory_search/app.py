@@ -12,7 +12,9 @@ and emits them as a `memory_search_stats` local log event.
 When configured as a fleet-level shared service (`cluster_token` set), all
 `/v1/*` and `/stats` routes require `Authorization: Bearer <meiva.token>`
 (HTTP 401 on missing/invalid). Write endpoints (`/v1/upsert*`, `/v1/delete*`)
-are always restricted to loopback clients (HTTP 403 otherwise).
+are always restricted to loopback clients (HTTP 403 otherwise); non-loopback
+listeners also bind `127.0.0.1` on the same port so the local `memory-indexer`
+can write over loopback while remote peers can only read.
 """
 
 import asyncio

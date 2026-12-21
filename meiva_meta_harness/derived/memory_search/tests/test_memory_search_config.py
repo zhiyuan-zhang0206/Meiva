@@ -60,6 +60,69 @@ async def test_storage_boot_serves_the_provider_width_over_a_real_socket(tmp_pat
     assert unconfigured_text.status_code == 503
 
 
+def test_listener_bind_hosts_adds_loopback_for_non_loopback_only() -> None:
+    assert daemon.listener_bind_hosts("127.0.0.1") == ("127.0.0.1",)
+    assert daemon.listener_bind_hosts("::1") == ("::1",)
+    assert daemon.listener_bind_hosts("::ffff:127.0.0.1") == ("::ffff:127.0.0.1",)
+    assert daemon.listener_bind_hosts("10.20.30.40") == ("10.20.30.40", "127.0.0.1")
+    assert daemon.listener_bind_hosts("fd00::1") == ("fd00::1", "127.0.0.1")
+
+
+def test_bind_listener_sockets_handles_single_and_dual_bind_and_cleans_up() -> None:
+    single = daemon.bind_listener_sockets(daemon.listener_bind_hosts("127.0.0.1"), 0)
+    try:
+        assert len(single) == 1
+        assert single[0].getsockname()[0] == "127.0.0.1"
+    finally:
+        for sock in single:
+            sock.close()
+
+    dual = daemon.bind_listener_sockets(("::1", "127.0.0.1"), 0)
+    try:
+        assert len(dual) == 2
+        assert dual[0].getsockname()[1] == dual[1].getsockname()[1]
+        assert {sock.getsockname()[0] for sock in dual} == {"::1", "127.0.0.1"}
+    finally:
+        for sock in dual:
+            sock.close()
+
+    with pytest.raises(OSError):
+        _ = daemon.bind_listener_sockets(("127.0.0.1", "192.0.2.1"), 0)
+
+
+async def test_run_serves_over_explicit_socket_bind(tmp_path: Path) -> None:
+    config = MemorySearchConfig(
+        home=tmp_path,
+        memory_search_pidfile=tmp_path / "memory-search.pid",
+        memory_search_data_dir=tmp_path,
+        memory_search_port=_free_port(),
+        memory_search_max_batch_rows=10,
+    )
+    assert config.embedding_timeout_s == 8.0
+    server = await daemon.build_server(config)
+    sockets = daemon.bind_listener_sockets(
+        daemon.listener_bind_hosts(config.bind_host), config.memory_search_port
+    )
+    serving = asyncio.create_task(server.serve(sockets=sockets))
+    try:
+        deadline = time.monotonic() + 10.0
+        while not server.started:
+            assert not serving.done(), "the server stopped before it started"
+            assert time.monotonic() < deadline, "the server did not start"
+            await asyncio.sleep(0.02)
+        async with httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{config.memory_search_port}"
+        ) as client:
+            resp = await client.get("/healthz")
+            assert resp.status_code == 200
+            assert resp.json() == {"status": "ok"}
+    finally:
+        server.should_exit = True
+        await serving
+        for sock in sockets:
+            sock.close()
+
+
 def test_build_query_embedder_uses_gemini_api_key_from_credentials_file(tmp_path: Path) -> None:
     from base.embeddings.gemini import GeminiQueryEmbedder
 

@@ -11,6 +11,7 @@ import pytest
 
 from base.api_contracts.memory_search import MemoryContextBlock, memory_content_hash
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.memory import (
+    DEFAULT_SEARCH_TIMEOUT_S,
     SemanticMemory,
     search_memory,
     semantic_memory,
@@ -43,7 +44,9 @@ def test_no_memory_search_uri_disables_semantic_recall() -> None:
 
 def test_service_address_is_normalized() -> None:
     configured = semantic_memory("http://h:1/")
+    assert configured is not None
     assert configured == SemanticMemory("http://h:1")
+    assert configured.timeout_s == DEFAULT_SEARCH_TIMEOUT_S == 10.0
 
 
 def test_host_json_uri_enables_semantic_recall() -> None:

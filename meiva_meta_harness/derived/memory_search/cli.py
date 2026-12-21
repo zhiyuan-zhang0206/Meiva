@@ -11,12 +11,14 @@ from ipaddress import ip_network
 from pathlib import Path
 
 from base.host.env.port_table import FIXED_PORTS
-from meiva_meta_harness.derived.memory_search.config import MemorySearchConfig
+from meiva_meta_harness.derived.memory_search.config import (
+    DEFAULT_EMBEDDING_TIMEOUT_S,
+    MemorySearchConfig,
+)
 
 DEFAULT_PORT = FIXED_PORTS["memory_search"]
 DEFAULT_MAX_BATCH_ROWS = 65536
 DEFAULT_BIND_HOST = "127.0.0.1"
-DEFAULT_EMBEDDING_TIMEOUT_S = 3.0
 
 
 class _Args(argparse.Namespace):

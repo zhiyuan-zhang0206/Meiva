@@ -87,6 +87,41 @@ def test_credentials_file_uses_the_shared_strict_reader(tmp_path: Path) -> None:
         )
 
 
+def test_token_file_loads_strictly_and_stays_out_of_repr(tmp_path: Path) -> None:
+    token = "t" * 40
+    token_path = tmp_path / "meiva.token"
+    _ = token_path.write_text(f"{token}\n", encoding="utf-8")
+    token_path.chmod(0o600)
+    launch = parse_explicit_launch(
+        ["--token-file", str(token_path)], default_home=tmp_path, uid=os.geteuid()
+    )
+    assert launch.inputs.cluster_token == token
+    assert token not in repr(launch.inputs)
+
+    without = parse_explicit_launch([], default_home=tmp_path, uid=os.geteuid())
+    assert without.inputs.cluster_token is None
+
+    symlink_path = tmp_path / "link.token"
+    symlink_path.symlink_to(token_path)
+    with pytest.raises(SystemExit):
+        _ = parse_explicit_launch(
+            ["--token-file", str(symlink_path)], default_home=tmp_path, uid=os.geteuid()
+        )
+
+    token_path.chmod(0o644)
+    with pytest.raises(SystemExit):
+        _ = parse_explicit_launch(
+            ["--token-file", str(token_path)], default_home=tmp_path, uid=os.geteuid()
+        )
+
+    token_path.chmod(0o600)
+    _ = token_path.write_text("short\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        _ = parse_explicit_launch(
+            ["--token-file", str(token_path)], default_home=tmp_path, uid=os.geteuid()
+        )
+
+
 def test_explicit_launch_serves_healthz(tmp_path: Path) -> None:
     port = port_lease.lease_ports(1, rng=random.SystemRandom())[0]
     proc = subprocess.Popen(  # noqa: S603

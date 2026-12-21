@@ -26,6 +26,7 @@ from base.api_contracts.memory_search import (
     KIND_BODY,
     ChunkHit,
 )
+from base.host.net.auth import bearer_header
 from meiva_harness.derived.memory_indexer.backends.base import BATCH_COMMIT_TIMEOUT_S
 
 
@@ -68,9 +69,22 @@ def _hits_of(content: bytes) -> list[ChunkHit]:
 class NumPyBackend:
     """HTTP client for the NumPy memory-search service."""
 
-    def __init__(self, *, uri: str, fingerprint: str, readonly: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        uri: str,
+        fingerprint: str,
+        readonly: bool = False,
+        cluster_token: str | None = None,
+    ) -> None:
         self._uri = uri
-        self._headers = {EMBEDDING_SPACE_HEADER: fingerprint}
+        headers = {EMBEDDING_SPACE_HEADER: fingerprint}
+        if cluster_token is not None:
+            token = cluster_token.strip()
+            if not token:
+                raise ValueError("cluster_token must not be empty")
+            headers.update(bearer_header(token))
+        self._headers = headers
         self._client: httpx.Client | None = None
         self._readonly = readonly
 

@@ -516,9 +516,7 @@ def test_node_modules_pool_installs_with_workspace_settings_and_patches(tmp_path
     )
 
 
-def test_memory_search_shared_mode_plist_and_fail_closed_config(tmp_path: Path) -> None:
-    from pydantic import ValidationError
-
+def _shared_memory_context(tmp_path: Path) -> tuple[UnitSpecContext, UnitSpecContext, Path]:
     from meiva_meta_harness.host_deploy.config import MemorySearchSidecarConfig
 
     token_file = (tmp_path / "host" / "meiva.token").resolve()
@@ -528,14 +526,35 @@ def test_memory_search_shared_mode_plist_and_fail_closed_config(tmp_path: Path) 
         bind_host="10.20.30.40",
         require_auth=True,
         protected_peer_network="10.20.30.0/24",
+        embedding_timeout=12.5,
     )
     deploy = base.deploy.model_copy(
         update={"sidecars": base.deploy.sidecars.model_copy(update={"memory_search": shared})}
     )
-    args = _module_args(
-        render_unit_content("memory-search", _unit_context(tmp_path, deploy=deploy))
+    shared_ctx = _unit_context(tmp_path, deploy=deploy)
+    shared_ctx = make_unit_context(
+        host_home=shared_ctx.host_home,
+        user_home=shared_ctx.user_home,
+        config_path=shared_ctx.config_path,
+        node=shared_ctx.node,
+        deploy=deploy,
+        agents_dir=shared_ctx.agents_dir,
+        credentials_file=shared_ctx.credentials_file,
+        credentials=shared_ctx.credentials,
+        memory_search_uri="http://10.20.30.40:19531",
     )
+    return base, shared_ctx, token_file
+
+
+def test_memory_search_shared_mode_plist_and_fail_closed_config(tmp_path: Path) -> None:
+    from pydantic import ValidationError
+
+    from meiva_meta_harness.host_deploy.config import MemorySearchSidecarConfig
+
+    base, shared_ctx, token_file = _shared_memory_context(tmp_path)
+    args = _module_args(render_unit_content("memory-search", shared_ctx))
     assert args[args.index("--bind-host") + 1] == "10.20.30.40"
+    assert args[args.index("--embedding-timeout") + 1] == "12.5"
     assert "--require-auth" in args
     assert args[args.index("--token-file") + 1] == str(token_file)
     assert args[args.index("--protected-peer-network") + 1] == "10.20.30.0/24"
@@ -544,6 +563,7 @@ def test_memory_search_shared_mode_plist_and_fail_closed_config(tmp_path: Path) 
     assert "--embedding-revision" not in args
     assert "--credentials-file" in args
     assert "--require-api-key" in args
+    assert "--embedding-timeout" not in _module_args(render_unit_content("memory-search", base))
 
     with pytest.raises(ValidationError):
         _ = MemorySearchSidecarConfig(
@@ -556,3 +576,19 @@ def test_memory_search_shared_mode_plist_and_fail_closed_config(tmp_path: Path) 
             bind_host="10.20.30.40",
             protected_peer_network="10.20.30.0/24",
         )
+
+
+def test_memory_indexer_shared_mode_plist_uses_loopback_and_token_file(tmp_path: Path) -> None:
+    from meiva_meta_harness.host_deploy.plist import render_memory_indexer
+
+    base, shared_ctx, token_file = _shared_memory_context(tmp_path)
+    indexer_unit = render_memory_indexer(shared_ctx, tmp_path / "meiva-harness", uid=501)
+    indexer_args = _plist_arguments(indexer_unit.content)
+    assert indexer_args[indexer_args.index("--token-file") + 1] == str(token_file)
+    assert indexer_args[indexer_args.index("--search-uri") + 1] == "http://127.0.0.1:19531"
+    assert indexer_args[indexer_args.index("--credentials-file") + 1] == str(
+        shared_ctx.credentials_file
+    )
+    assert "--require-api-key" in indexer_args
+    assert "fixture-secret" not in _plist_env(indexer_unit.content).values()
+    assert "--token-file" not in memory_indexer_command(base, tmp_path / "meiva-harness")

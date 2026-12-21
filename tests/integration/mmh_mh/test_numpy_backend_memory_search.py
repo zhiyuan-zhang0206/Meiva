@@ -200,3 +200,34 @@ def test_new_client_refuses_legacy_protocol_before_any_write() -> None:
             backend.upsert("wrong.md", 1.0, "h", _vec(0))
         assert writes == []
         backend.close()
+
+
+def test_bearer_token_authenticates_all_requests_against_shared_server(tmp_path: Path) -> None:
+    token = "s" * 40
+    ones = np.ones(_DIM, dtype=np.float32)
+    blank = " " * 2
+    with pytest.raises(ValueError, match="empty"):
+        _ = NumPyBackend(uri="http://127.0.0.1:19531", fingerprint=_FP, cluster_token=blank)
+
+    with serve_memory_search(
+        tmp_path / "authed.npz", dim=_DIM, fingerprint=_FP, cluster_token=token
+    ) as uri:
+        unauthed = NumPyBackend(uri=uri, fingerprint=_FP)
+        with pytest.raises(httpx.HTTPStatusError) as caught:
+            unauthed.connect()
+        assert caught.value.response.status_code == 401
+        unauthed.close()
+
+        authed = NumPyBackend(uri=uri, fingerprint=_FP, cluster_token=token)
+        authed.connect()
+        try:
+            authed.upsert("a.md", 1.0, "ha", ones, kind="body", chunk_idx=0)
+            assert authed.all_meta() == {"a.md": (1.0, "ha", _FP)}
+            sync_hits = authed.search_topk(ones, k=5)
+            async_hits = asyncio.run(authed.search_topk_async(ones, 5, timeout=5.0))
+            assert [h.path for h in sync_hits] == ["a.md"]
+            assert async_hits == sync_hits
+            authed.delete("a.md")
+            assert authed.all_meta() == {}
+        finally:
+            authed.close()

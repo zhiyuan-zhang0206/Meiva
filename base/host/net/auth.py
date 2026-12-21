@@ -15,9 +15,13 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import random
+import re
+import stat
 from base64 import urlsafe_b64encode
 from collections.abc import Collection
+from pathlib import Path
 
 from base.host.net import (
     ClusterSecretMissingError as ClusterSecretMissingError,
@@ -30,8 +34,42 @@ from base.host.net import (
 )
 
 _SCHEME = "Bearer "
+_TOKEN_RE = re.compile(r"[A-Za-z0-9._~-]{32,256}")
+_MAX_TOKEN_BYTES = 1024
 _COOKIE_NAME = "meiva_session"
 _DEFAULT_SESSION_TTL_SECONDS = 24 * 3600
+
+
+def read_token_file(path: Path, *, uid: int | None = None) -> str:
+    """Read a private `meiva.token` file strictly without following symlinks."""
+    if not path.is_absolute():
+        raise ValueError(f"meiva.token path must be absolute: {path}")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        raise ValueError(f"meiva.token file does not exist: {path}") from None
+    except OSError as exc:
+        raise ValueError(f"meiva.token file cannot be opened safely: {path}: {exc}") from None
+    try:
+        with os.fdopen(fd, "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+                raise ValueError(f"meiva.token file must be private to its owner: {path}")
+            if uid is not None and info.st_uid != uid:
+                raise ValueError(f"meiva.token file must be owned by the host user: {path}")
+            raw = handle.read(_MAX_TOKEN_BYTES + 1)
+    except OSError as exc:
+        raise ValueError(f"meiva.token file cannot be read: {path}: {exc}") from None
+    if len(raw) > _MAX_TOKEN_BYTES:
+        raise ValueError(f"meiva.token file is too large: {path}")
+    try:
+        token = raw.decode("ascii").strip()
+    except UnicodeDecodeError:
+        raise ValueError(f"meiva.token file must be ASCII text: {path}") from None
+    if _TOKEN_RE.fullmatch(token) is None:
+        raise ValueError("meiva.token must be 32 to 256 URL-safe characters")
+    return token
 
 
 def verify_bearer(authorization: str | None, secret: str) -> bool:

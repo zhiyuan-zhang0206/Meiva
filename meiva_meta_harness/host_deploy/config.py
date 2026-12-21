@@ -99,6 +99,7 @@ class MemorySearchSidecarConfig(SidecarDeployConfig):
     bind_host: str = "127.0.0.1"
     require_auth: bool = False
     protected_peer_network: str | None = None
+    embedding_timeout: PositiveSeconds | None = None
 
     @field_validator("data_dir")
     @classmethod

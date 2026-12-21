@@ -3,19 +3,21 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import re
 import signal
-import stat
+import socket
 import sys
 from collections.abc import Sequence
-from pathlib import Path
+from ipaddress import ip_address
 
 import uvicorn
+from pydantic import TypeAdapter
 
 from base.api_contracts.harness.model.embedding_space import GEMINI_DESCRIPTOR
 from base.daemon.pidfile import acquire_pidfile, pidfile_holds_daemon, remove_pidfile
 from base.daemon.shutdown import cancel_and_drain, install_graceful_shutdown
+from base.host.boundary.untyped import object_of
 from base.host.exit_codes import hard_exit as _hard_exit
+from base.host.net.auth import read_token_file
 from base.log.process import start_process_logging
 from base.paths import meiva_home
 from meiva.support.credentials import read_credentials_file
@@ -25,7 +27,6 @@ from meiva_meta_harness.derived.memory_search.config import MemorySearchConfig
 from meiva_meta_harness.derived.memory_search.store import MemoryStore
 
 _log = logging.getLogger("meiva_meta_harness.derived.memory_search.daemon")
-_TOKEN_RE = re.compile(r"[A-Za-z0-9._~-]{32,256}")
 _API_KEY_ENV = "GEMINI_API_KEY"
 
 
@@ -35,19 +36,51 @@ def _is_running(config: MemorySearchConfig) -> bool:
     )
 
 
-def _read_token_file(path: Path) -> str:
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, "rb") as handle:
-        info = os.fstat(handle.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
-            raise ValueError(f"meiva.token file must be private to its owner: {path}")
-        raw = handle.read(1025)
-        if len(raw) > 1024:
-            raise ValueError(f"meiva.token file is too large: {path}")
-    token = raw.decode("ascii").strip()
-    if _TOKEN_RE.fullmatch(token) is None:
-        raise ValueError("meiva.token must be 32 to 256 URL-safe characters")
-    return token
+def listener_bind_hosts(bind_host: str) -> tuple[str, ...]:
+    """Return the IP literals to bind; non-loopback listeners also bind `127.0.0.1`."""
+    address = ip_address(bind_host)
+    effective = (
+        address.ipv4_mapped if address.version == 6 and address.ipv4_mapped is not None else address
+    )
+    if effective.is_loopback:
+        return (bind_host,)
+    return (bind_host, "127.0.0.1")
+
+
+_SOCKNAME_ADAPTER: TypeAdapter[tuple[str, int] | tuple[str, int, int, int]] = TypeAdapter(
+    tuple[str, int] | tuple[str, int, int, int]
+)
+
+
+def _bound_port(sock: socket.socket) -> int:
+    return _SOCKNAME_ADAPTER.validate_python(object_of(sock.getsockname))[1]
+
+
+def bind_listener_sockets(hosts: Sequence[str], port: int) -> list[socket.socket]:
+    sockets: list[socket.socket] = []
+    target_port = port
+    try:
+        for host in hosts:
+            address = ip_address(host)
+            family = socket.AF_INET6 if address.version == 6 else socket.AF_INET
+            sock = socket.socket(family=family, type=socket.SOCK_STREAM)
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                if family == socket.AF_INET6 and hasattr(socket, "IPV6_V6ONLY"):
+                    sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                sock.bind((host, target_port))
+                sock.settimeout(0.0)
+            except Exception:
+                sock.close()
+                raise
+            sockets.append(sock)
+            if target_port == 0:
+                target_port = _bound_port(sock)
+    except Exception:
+        for sock in sockets:
+            sock.close()
+        raise
+    return sockets
 
 
 def _read_gemini_api_key(config: MemorySearchConfig, *, uid: int) -> str | None:
@@ -97,7 +130,7 @@ async def build_server(config: MemorySearchConfig) -> uvicorn.Server:
     if config.require_auth:
         if config.token_file is None:
             raise ValueError("require_auth requires token_file")
-        cluster_token = _read_token_file(config.token_file)
+        cluster_token = read_token_file(config.token_file, uid=os.geteuid())
     uid = os.geteuid()
     query_embedder = build_query_embedder(config, uid=uid)
     decision_reranker = build_decision_reranker(config, uid=uid)
@@ -127,10 +160,18 @@ async def build_server(config: MemorySearchConfig) -> uvicorn.Server:
 
 
 # meiva:note
-# Serve until the graceful-shutdown signal fires.
+# Serve until the graceful-shutdown signal fires. Non-loopback listeners also bind
+# 127.0.0.1 on the same port so the local memory-indexer satisfies loopback-only writes.
 async def run(config: MemorySearchConfig) -> None:
     server = await build_server(config)
-    await server.serve()
+    sockets = bind_listener_sockets(
+        listener_bind_hosts(config.bind_host), config.memory_search_port
+    )
+    try:
+        await server.serve(sockets=sockets)
+    finally:
+        for sock in sockets:
+            sock.close()
 
 
 def _serve(config: MemorySearchConfig) -> int:

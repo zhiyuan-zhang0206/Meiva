@@ -16,6 +16,7 @@ from pathlib import Path
 
 from base.daemon.endpoints import ServiceEndpoint
 from base.host.env.port_table import DEFAULT_MEMORY_SEARCH_URI, FIXED_PORTS
+from base.host.net.auth import read_token_file
 from base.paths import memory_dir
 from meiva.support.credentials import NO_CREDENTIALS, HostCredentials, read_credentials_file
 
@@ -31,6 +32,7 @@ class MemoryIndexerInputs:
     embed_timeout_s: float
     api_key: str | None = field(repr=False)
     search_uri: str
+    cluster_token: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -55,6 +57,7 @@ class _Args(argparse.Namespace):
     embed_timeout: float
     credentials_file: Path | None
     require_api_key: bool
+    token_file: Path | None
 
 
 def parse_explicit_launch(argv: Sequence[str], *, default_home: Path, uid: int) -> ExplicitLaunch:
@@ -76,6 +79,12 @@ def parse_explicit_launch(argv: Sequence[str], *, default_home: Path, uid: int) 
         action="store_true",
         help="fail the start when GEMINI_API_KEY has no value",
     )
+    _ = parser.add_argument(
+        "--token-file",
+        type=Path,
+        default=None,
+        help="private bearer token file (meiva.token, mode 0600, host user owned)",
+    )
     ns = parser.parse_args(argv, namespace=_Args())
     home = ns.home.resolve()
     health_port = ns.health_port
@@ -95,6 +104,12 @@ def parse_explicit_launch(argv: Sequence[str], *, default_home: Path, uid: int) 
             f"--require-api-key needs {_GEMINI_KEY_ENV} in the host credentials file named by "
             "--credentials-file"
         )
+    cluster_token: str | None = None
+    if ns.token_file is not None:
+        try:
+            cluster_token = read_token_file(ns.token_file, uid=uid)
+        except ValueError as exc:
+            parser.error(str(exc))
     pidfile, memory = ns.pidfile, ns.memory_dir
     return ExplicitLaunch(
         home=home,
@@ -108,5 +123,6 @@ def parse_explicit_launch(argv: Sequence[str], *, default_home: Path, uid: int) 
             embed_timeout_s=ns.embed_timeout,
             api_key=gemini_key,
             search_uri=ns.search_uri,
+            cluster_token=cluster_token,
         ),
     )

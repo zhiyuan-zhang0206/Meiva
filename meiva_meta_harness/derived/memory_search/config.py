@@ -7,6 +7,8 @@ from pathlib import Path
 
 from base.host.net.predicates import admits_plaintext_peer
 
+DEFAULT_EMBEDDING_TIMEOUT_S = 8.0
+
 
 def _validate_listener(config: MemorySearchConfig) -> None:
     try:
@@ -50,7 +52,7 @@ class MemorySearchConfig:
     protected_peer_network: IPv4Network | IPv6Network | None = None
     credentials_file: Path | None = None
     require_api_key: bool = False
-    embedding_timeout_s: float = 3.0
+    embedding_timeout_s: float = DEFAULT_EMBEDDING_TIMEOUT_S
 
     def __post_init__(self) -> None:
         _validate_listener(self)

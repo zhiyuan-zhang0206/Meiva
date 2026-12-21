@@ -32,13 +32,21 @@ def free_port() -> int:
 # Serve a store persisted at `data_file` and yield the service's URI; stop it on exit.
 @contextmanager
 def serve_memory_search(
-    data_file: Path, *, dim: int, fingerprint: str, port: int | None = None
+    data_file: Path,
+    *,
+    dim: int,
+    fingerprint: str,
+    port: int | None = None,
+    cluster_token: str | None = None,
 ) -> Generator[str]:
     listen_port = free_port() if port is None else port
     server = uvicorn.Server(
         uvicorn.Config(
             build_app(
-                MemoryStore(data_file, dim=dim, fingerprint=fingerprint), 500, embedding_dim=dim
+                MemoryStore(data_file, dim=dim, fingerprint=fingerprint),
+                500,
+                embedding_dim=dim,
+                cluster_token=cluster_token,
             ),
             host="127.0.0.1",
             port=listen_port,

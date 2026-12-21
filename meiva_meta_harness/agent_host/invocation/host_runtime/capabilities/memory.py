@@ -42,7 +42,7 @@ from base.packages.docs.notes import parse_note
 _log = logging.getLogger(__name__)
 
 _PASSAGE_CHARS = 1200
-DEFAULT_SEARCH_TIMEOUT_S = 3.0
+DEFAULT_SEARCH_TIMEOUT_S = 10.0
 
 
 @dataclass(frozen=True)
