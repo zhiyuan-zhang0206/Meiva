@@ -150,6 +150,9 @@ async def get_status_sdk(
     return AgentStatusRead(
         status=row.status,
         agent=AgentDirectoryRow(uuid=row.uuid, alias=row.alias, label=row.label),
+        working=row.working,
+        active=row.active,
+        liveness=row.liveness,
     )
 
 

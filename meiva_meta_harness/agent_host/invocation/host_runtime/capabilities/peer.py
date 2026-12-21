@@ -19,10 +19,12 @@ from typing import Protocol, TypedDict
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_liveness import AgentLivenessState, derive_state
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery, delivery_argument
 from base.api_contracts.harness.values import (
     AgentRunStatus,
     AttachedRunStatus,
+    agent_liveness_from_attached,
     agent_run_status_from_attached,
 )
 from base.api_contracts.host.agent_roster import AgentDirectoryRow
@@ -178,6 +180,15 @@ class PeerAccess:
     available_harnesses: tuple[str, ...]
     allocate_uuid: Callable[[], UUID]
     directory: ReadPeerDirectory | None = None
+    read_active: Callable[[UUID], Awaitable[bool]] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PeerStatusSnapshot:
+    status: AgentRunStatus
+    working: bool
+    active: bool
+    liveness: AgentLivenessState
 
 
 def spawn_op_key(allocate_uuid: Callable[[], UUID], prefix: str) -> str:
@@ -198,6 +209,92 @@ def peer_row(
     return AgentDirectoryRow(uuid=uuid, alias=alias, label=None)
 
 
+async def _local_peer_liveness(
+    cluster_uuid: UUID,
+    *,
+    read_running: Callable[[UUID], str | None],
+    read_attached: Callable[[UUID], Awaitable[AttachedRunStatus | None]] | None,
+    read_active: Callable[[UUID], Awaitable[bool]] | None,
+) -> PeerStatusSnapshot:
+    if read_attached is not None:
+        attached = await read_attached(cluster_uuid)
+        if attached is not None:
+            status = agent_run_status_from_attached(attached)
+            if attached == "unavailable":
+                return PeerStatusSnapshot(
+                    status, working=False, active=False, liveness="unavailable"
+                )
+            working = attached == "running"
+            active = working or (False if read_active is None else await read_active(cluster_uuid))
+            return PeerStatusSnapshot(
+                status,
+                working=working,
+                active=active,
+                liveness=derive_state(reachable=True, working=working, active=active),
+            )
+    working = (await asyncio.to_thread(read_running, cluster_uuid)) is not None
+    status = "running" if working else "idling"
+    active = working or (False if read_active is None else await read_active(cluster_uuid))
+    return PeerStatusSnapshot(
+        status,
+        working=working,
+        active=active,
+        liveness=derive_state(reachable=True, working=working, active=active),
+    )
+
+
+def _snapshot_from_agent_status(res: AgentStatusRead) -> PeerStatusSnapshot:
+    if res.working is not None and res.active is not None and res.liveness is not None:
+        return PeerStatusSnapshot(
+            res.status, working=res.working, active=res.active, liveness=res.liveness
+        )
+    working = res.status == "running"
+    attached_state: AttachedRunStatus = (
+        "unavailable" if res.status == "unavailable" else ("running" if working else "idle")
+    )
+    liveness = agent_liveness_from_attached(attached_state, working=working)
+    return PeerStatusSnapshot(res.status, working=working, active=working, liveness=liveness)
+
+
+async def read_peer_liveness(
+    *,
+    cluster_uuid: UUID,
+    host_node: str | None,
+    local_node: str,
+    read_running: Callable[[UUID], str | None],
+    read_attached: Callable[[UUID], Awaitable[AttachedRunStatus | None]] | None = None,
+    read_active: Callable[[UUID], Awaitable[bool]] | None = None,
+    agent_calls: PeerCalls | None,
+    source: UUID | None = None,
+    authorize_source: Callable[[Connection], None] = no_claim,
+) -> PeerStatusSnapshot:
+    if host_node == local_node or host_node is None:
+        return await _local_peer_liveness(
+            cluster_uuid,
+            read_running=read_running,
+            read_attached=read_attached,
+            read_active=read_active,
+        )
+    if agent_calls is None:
+        return PeerStatusSnapshot(
+            "unavailable", working=False, active=False, liveness="unavailable"
+        )
+    try:
+        res = await agent_calls.call(
+            source, cluster_uuid, ReadAgentStatus(target=cluster_uuid), authorize_source
+        )
+    except PermissionError:
+        raise
+    except (OSError, ValueError, NotCurrentHostError) as error:
+        _log.debug("Remote Agent status unavailable (%s)", type(error).__name__)
+        return PeerStatusSnapshot(
+            "unavailable", working=False, active=False, liveness="unavailable"
+        )
+    if isinstance(res, AgentStatusRead):
+        return _snapshot_from_agent_status(res)
+    return PeerStatusSnapshot("unavailable", working=False, active=False, liveness="unavailable")
+
+
 async def read_peer_status(
     *,
     cluster_uuid: UUID,
@@ -205,30 +302,23 @@ async def read_peer_status(
     local_node: str,
     read_running: Callable[[UUID], str | None],
     read_attached: Callable[[UUID], Awaitable[AttachedRunStatus | None]] | None = None,
+    read_active: Callable[[UUID], Awaitable[bool]] | None = None,
     agent_calls: PeerCalls | None,
     source: UUID | None = None,
     authorize_source: Callable[[Connection], None] = no_claim,
 ) -> AgentRunStatus:
-    if host_node == local_node or host_node is None:
-        if read_attached is not None:
-            attached = await read_attached(cluster_uuid)
-            if attached is not None:
-                return agent_run_status_from_attached(attached)
-        running = await asyncio.to_thread(read_running, cluster_uuid)
-        return "running" if running is not None else "idling"
-    if agent_calls is not None:
-        try:
-            res = await agent_calls.call(
-                source, cluster_uuid, ReadAgentStatus(target=cluster_uuid), authorize_source
-            )
-        except PermissionError:
-            raise
-        except (OSError, ValueError, NotCurrentHostError) as error:
-            _log.debug("Remote Agent status unavailable (%s)", type(error).__name__)
-            return "unavailable"
-        if isinstance(res, AgentStatusRead):
-            return res.status
-    return "unavailable"
+    snapshot = await read_peer_liveness(
+        cluster_uuid=cluster_uuid,
+        host_node=host_node,
+        local_node=local_node,
+        read_running=read_running,
+        read_attached=read_attached,
+        read_active=read_active,
+        agent_calls=agent_calls,
+        source=source,
+        authorize_source=authorize_source,
+    )
+    return snapshot.status
 
 
 async def read_peer_message(

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from uuid import UUID
 
+from base.api_contracts.agent_liveness import derive_state
 from base.api_contracts.harness.values import (
     AgentRunStatus,
     AttachedRunStatus,
@@ -46,6 +47,7 @@ class LocalAgentCalls:
     turns: TurnCancelPort
     read_attached_status: ReadAttachedStatus
     projection: ProjectionReader | None
+    read_active: Callable[[UUID], Awaitable[bool]] | None = None
 
     def _target_scope(self, target: UUID, principal: OriginPrincipal) -> HostScopeCheck:
         def authorize(state: AuthorityState) -> None:
@@ -98,9 +100,30 @@ class LocalAgentCalls:
     async def _read_target_status(self, target: UUID, authorize: HostScopeCheck) -> StatusResult:
         attached = await self.read_attached_status(target, authorize)
         if attached is not None:
-            return StatusResult(status=agent_run_status_from_attached(attached))
-        status: AgentRunStatus = await asyncio.to_thread(self._turn_status, target, authorize)
-        return StatusResult(status=status)
+            status = agent_run_status_from_attached(attached)
+            if attached == "unavailable":
+                return StatusResult(
+                    status=status, working=False, active=False, liveness="unavailable"
+                )
+            working = attached == "running"
+            active = working or (
+                False if self.read_active is None else await self.read_active(target)
+            )
+            return StatusResult(
+                status=status,
+                working=working,
+                active=active,
+                liveness=derive_state(reachable=True, working=working, active=active),
+            )
+        status = await asyncio.to_thread(self._turn_status, target, authorize)
+        working = status == "running"
+        active = working or (False if self.read_active is None else await self.read_active(target))
+        return StatusResult(
+            status=status,
+            working=working,
+            active=active,
+            liveness=derive_state(reachable=True, working=working, active=active),
+        )
 
     def _turn_status(self, target: UUID, authorize: HostScopeCheck) -> AgentRunStatus:
         snapshot = self._snapshot(target, authorize)

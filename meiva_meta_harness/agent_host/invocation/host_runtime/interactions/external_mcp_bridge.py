@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -111,6 +111,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     steps_notify: Callable[[UUID], None] | None = None
     lifecycle: LifecycleAccess = field(default_factory=LifecycleAccess)
     user: UserAccess = field(default_factory=UserAccess)
+    read_active: Callable[[UUID], Awaitable[bool]] | None = None
     capabilities: HostCapabilityService = field(init=False)
     labels: ShownLabels = field(init=False)
 
@@ -128,6 +129,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             host_deliver=self.host_deliver,
             read_running=self._read_cluster_turn_id,
             read_attached=self.attached_run_status.read_if_attached,
+            read_active=self.read_active,
             peer_status=self.peer_status,
             directory=self.peer_directory,
             available_harnesses=self.available_harnesses,
@@ -294,6 +296,7 @@ def build_external_mcp_router(
     bridge_identity: BridgeIdentityStore | None = None,
     bridge_background: BridgeBackgroundStore | None = None,
     attached_status: AttachedRunStatusReader,
+    read_active: Callable[[UUID], Awaitable[bool]] | None = None,
     lifecycle: LifecycleAccess | None = None,
     user: UserAccess | None = None,
 ) -> tuple[HostExternalMcpBridge, APIRouter]:
@@ -330,6 +333,7 @@ def build_external_mcp_router(
         memory_semantic=memory_semantic,
         memory_cluster_token=memory_cluster_token,
         attached_run_status=attached_status,
+        read_active=read_active,
         bridge_identity=bridge_identity,
         send_schedule_message=send_schedule_message,
         steps_notify=steps_notify,

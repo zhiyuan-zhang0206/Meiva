@@ -11,6 +11,7 @@ from uuid import UUID
 from pydantic import ValidationError
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_liveness import AgentLivenessState, derive_state
 from base.api_contracts.conversation.inbox_delivery import delivery_argument
 from base.api_contracts.conversation.live_chat import LiveHostModel
 from base.api_contracts.conversation.quote import host_chat_payload
@@ -51,8 +52,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat 
     ConversationStreams,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
+    LiveScheduleWork,
     WorkerIdentity,
     directory_worker,
+    has_enabled_schedule,
     managed_worker,
 )
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
@@ -206,6 +209,9 @@ class LocalRoutes(UserRouteActions):
     birth_displays: Callable[[UUID], bool] = field(default_factory=lambda: birth_displays((), {}))
     runtime: RouteHandler | None = None
     active_bridge_binding: ActiveBridgeBinding | None = None
+    schedule_work: LiveScheduleWork | None = None
+    shell_counts: Callable[[UUID], int] | None = None
+    has_active_descendant: Callable[[UUID], Awaitable[bool]] | None = None
     projection: ProjectionReader | None = None
     user_access: UserAccess = field(default_factory=UserAccess)
     attention_focus: Callable[[AttentionFocusIn], Awaitable[JSONAnswer]] | None = None
@@ -640,7 +646,7 @@ class LocalRoutes(UserRouteActions):
         active_turn_id = self.delivery.running_turn_id(agent)
         server_now = self.projection_reader.now().astimezone(UTC).isoformat()
 
-        def read_page() -> TimelinePageV4:
+        def read_page() -> tuple[TimelinePageV4, bool, bool]:
             with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
                 conn,
                 _,
@@ -663,13 +669,33 @@ class LocalRoutes(UserRouteActions):
                     )
                 else:
                     run_status = "idle"
-            return page.to_wire(
-                active_turn_id=active_turn_id,
-                run_status=run_status,
-                server_now=server_now,
+                working = run_status == "running"
+                has_local_activity = False
+                if run_status == "idle":
+                    has_local_activity = (
+                        has_enabled_schedule(conn)
+                        or (self.shell_counts is not None and self.shell_counts(agent) > 0)
+                        or (self.schedule_work is not None and bool(self.schedule_work(agent)))
+                    )
+            return (
+                page.to_wire(
+                    active_turn_id=active_turn_id,
+                    run_status=run_status,
+                    server_now=server_now,
+                ),
+                working,
+                has_local_activity,
             )
 
-        wire = await asyncio.to_thread(read_page)
+        base_page, working, has_local_activity = await asyncio.to_thread(read_page)
+        reachable = base_page.run_status != "unavailable"
+        active = working or has_local_activity
+        if reachable and not active and self.has_active_descendant is not None:
+            active = await self.has_active_descendant(agent)
+        liveness: AgentLivenessState = derive_state(
+            reachable=reachable, working=working, active=active
+        )
+        wire = base_page.model_copy(update={"working": working, "liveness": liveness})
         return 200, wire.model_dump_json().encode(), "application/json"
 
     async def _send_message(self, message: AgentSend, delivery: AgentMessageDelivery) -> JSONAnswer:

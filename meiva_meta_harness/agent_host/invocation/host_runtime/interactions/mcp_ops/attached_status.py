@@ -6,6 +6,7 @@ import asyncio
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
+from sqlite3 import Connection
 from uuid import UUID
 
 from base.api_contracts.external_bridge.wire import BridgeBinding
@@ -28,17 +29,20 @@ class AttachedRunStatusReader:
     writes: HostLocalWrites
     active_binding: ActiveBridgeBinding
 
+    def read_in_conn(self, agent: UUID, conn: Connection) -> AttachedRunStatus | None:
+        if not bridge_home(conn) and not record_free_home(conn):
+            return None
+        binding = self.active_binding(agent)
+        if binding is None:
+            return "unavailable"
+        return read_projected_status(conn, binding.binding_id, binding.generation)
+
     def _read(self, agent: UUID, authorize: HostScopeCheck | None) -> AttachedRunStatus | None:
         with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
             conn,
             _,
         ):
-            if not bridge_home(conn) and not record_free_home(conn):
-                return None
-            binding = self.active_binding(agent)
-            if binding is None:
-                return "unavailable"
-            return read_projected_status(conn, binding.binding_id, binding.generation)
+            return self.read_in_conn(agent, conn)
 
     async def read_if_attached(
         self, agent: UUID, authorize: HostScopeCheck | None = None

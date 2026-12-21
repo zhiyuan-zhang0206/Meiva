@@ -16,6 +16,7 @@ from pydantic import (
 )
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_liveness import AgentLivenessState
 from base.api_contracts.conversation.ask import AskBatch
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery, StrictInboxDelivery
 from base.api_contracts.conversation.timeline_v4 import (
@@ -318,6 +319,9 @@ class AgentStatusRead(_Wire):
     result: Literal["agent_status"] = "agent_status"
     status: AgentRunStatus
     agent: AgentDirectoryRow | None = Field(default=None, exclude_if=_missing)
+    working: bool | None = Field(default=None, exclude_if=_missing)
+    active: bool | None = Field(default=None, exclude_if=_missing)
+    liveness: AgentLivenessState | None = Field(default=None, exclude_if=_missing)
 
 
 class AgentLastMessageRead(_Wire):
@@ -538,6 +542,9 @@ class HostSDKClient:
             alias=response.agent.alias,
             label=response.agent.label,
             status=response.status,
+            working=response.working,
+            active=response.active,
+            liveness=response.liveness,
         )
 
     def agent_last_message(self, target: UUID | int) -> AgentMessageRow:

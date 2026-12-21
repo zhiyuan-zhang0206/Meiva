@@ -71,7 +71,15 @@ async def test_local_status_prefers_attached_and_falls_back_to_running(tmp_path:
     assert (await host.service.read_peer_status(405, ExternalCaller(None))).status == "running"
     host.peer.attached[ROOT] = "idle"
     row = await host.service.read_peer_status(str(ROOT), ExternalCaller(None))
-    assert row == AgentStatusRow(uuid=str(ROOT), alias=405, label=None, status="idling")
+    assert row == AgentStatusRow(
+        uuid=str(ROOT),
+        alias=405,
+        label=None,
+        status="idling",
+        working=False,
+        active=False,
+        liveness="idle",
+    )
     host.peer.attached[ROOT] = "unavailable"
     assert (await host.service.read_peer_status(405, ExternalCaller(None))).status == "unavailable"
 
@@ -80,7 +88,15 @@ async def test_remote_status_uses_node_calls_or_reports_unavailable(tmp_path: Pa
     calls = RecordedCalls(status="running")
     host = capability_host(tmp_path / "remote", peer=RecordedPeer(calls=calls))
     row = await host.service.read_peer_status(407, ExternalCaller(None))
-    assert row == AgentStatusRow(uuid=str(GRANDCHILD), alias=407, label=None, status="running")
+    assert row == AgentStatusRow(
+        uuid=str(GRANDCHILD),
+        alias=407,
+        label=None,
+        status="running",
+        working=True,
+        active=True,
+        liveness="working",
+    )
     assert calls.requests[0][0] is None
     assert calls.requests[0][1] == GRANDCHILD
 
@@ -663,7 +679,13 @@ async def test_alias_matching_same_uuid_locally_and_on_peer_resolves_to_peer(
     assert resolved == ROOT
     status = await host.service.read_peer_status(405, ExternalCaller(None))
     assert status == AgentStatusRow(
-        uuid=str(ROOT), alias=405, label="memory-arbiter", status="running"
+        uuid=str(ROOT),
+        alias=405,
+        label="memory-arbiter",
+        status="running",
+        working=True,
+        active=True,
+        liveness="working",
     )
     assert len(calls.requests) == 1 and calls.requests[0][:2] == (None, ROOT)
 

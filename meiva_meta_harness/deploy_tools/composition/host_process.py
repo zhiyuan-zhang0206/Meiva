@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, replace
 from functools import partial
@@ -127,6 +127,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.standing_contex
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
     agent_alias,
     birth_displays,
+    birth_labels,
     timeline_sender_lookup,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.conversation import (
@@ -454,6 +455,28 @@ async def _run_live_services(
         birth_service = await start_birth_service(
             managed, sdk, provisioned, workers, historical_numbers=remote_aliases
         )
+        bridge_background, schedule_work = _combined_schedule_work(
+            delivery_service, lambda: process.clock.now().timestamp()
+        )
+        displays = _attached_displays(
+            birth_displays(config.agents, usage.births), provisioned.attached_agents, clients
+        )
+        user_activity = UserActivity(
+            writes,
+            provider_roster,
+            provisioned.aliases,
+            schedule_work,
+            harness.models,
+            worker_identities,
+            shells.active_count,
+            shells.active_rows,
+            birth_labels=birth_labels(config.agents, usage.births),
+            birth_displays=displays,
+            context_usage=harness.initial.context_usage_store.get,
+            read_attached_in_conn=clients.status.read_in_conn,
+            has_bridge_binding=lambda agent: clients.identity.active_binding(agent) is not None,
+            running_turn_id=delivery_service.running_turn_id,
+        )
         peer, agent_calls = _register_agent_calls(
             process,
             writes,
@@ -465,6 +488,7 @@ async def _run_live_services(
             birth_service=birth_service,
             remote_aliases=remote_aliases,
             attached_status=clients.status,
+            read_active=user_activity.is_agent_active,
         )
         live_status = _host_status(
             config, None if peer is None else peer.status, balances, writes.node.known_hosts
@@ -488,9 +512,6 @@ async def _run_live_services(
             process.clock.now,
             timers=process.clock.timers,
             register_process=sdk.register_schedule_process,
-        )
-        bridge_background, schedule_work = _combined_schedule_work(
-            delivery_service, lambda: process.clock.now().timestamp()
         )
         mcp_bridge, mcp_router = build_external_mcp_router(
             state_dir=home / "state",
@@ -538,6 +559,7 @@ async def _run_live_services(
                 else (None if peer is None else peer.bearer_token)
             ),
             attached_status=clients.status,
+            read_active=user_activity.is_agent_active,
             send_schedule_message=HostScheduleSink(writes, delivery).from_node,
             steps_notify=_steps_publisher(watch),
             lifecycle=lifecycle,
@@ -552,9 +574,6 @@ async def _run_live_services(
         )
         clients.signals.cloud_delivery = mcp_bridge.inbox_committed
         mcp_bridge.notify = _steps_publisher(watch)
-        displays = _attached_displays(
-            birth_displays(config.agents, usage.births), provisioned.attached_agents, clients
-        )
 
         notifications, notifications_link = _host_notifications(
             writes,
@@ -589,23 +608,12 @@ async def _run_live_services(
             birth_displays=displays,
             runtime=runtime_route(harness, provider_roster, worker_identities),
             active_bridge_binding=clients.identity.active_binding,
+            schedule_work=schedule_work,
+            shell_counts=shells.active_count,
+            has_active_descendant=user_activity.has_active_descendant,
             user_access=mcp_bridge.user,
             attention_focus=usage.activity.attention.record_focus,
             notifications=notifications,
-        )
-        user_activity = UserActivity(
-            writes,
-            provider_roster,
-            provisioned.aliases,
-            schedule_work,
-            harness.models,
-            worker_identities,
-            shells.active_count,
-            shells.active_rows,
-            birth_labels=mcp_bridge.labels.birth,
-            birth_displays=displays,
-            context_usage=harness.initial.context_usage_store.get,
-            running_turn_id=delivery_service.running_turn_id,
         )
         local_api = await build_local_api(
             config,
@@ -775,6 +783,7 @@ def _register_agent_calls(
     birth_service: ManagedBirthService | None = None,
     remote_aliases: RemoteAliases,
     attached_status: AttachedRunStatusReader,
+    read_active: Callable[[UUID], Awaitable[bool]] | None = None,
 ) -> tuple[PeerWorker | None, AgentPeerCalls | None]:
     if peer is None or sdk is None or not process.config.enable_sdk or process.read_nonce is None:
         return peer, None
@@ -796,6 +805,7 @@ def _register_agent_calls(
         external_birth=None if birth_service is None else birth_service.create_external_child,
         on_remote_child=on_remote_child,
         read_attached_status=attached_status.read_if_attached,
+        read_active=read_active,
     )
     return replace(peer, agent_calls=agent_calls), agent_calls
 

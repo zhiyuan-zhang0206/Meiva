@@ -43,7 +43,25 @@ def _to_background_item(entry: BridgeBackgroundItem) -> BackgroundItem:
         started_at=entry.started_at,
         active_workers_count=entry.active_workers_count,
         scheduled_at=entry.scheduled_at,
+        working=entry.working,
+        has_live_schedule=entry.has_live_schedule,
+        has_live_background=entry.has_live_background,
+        active_descendants_count=entry.active_descendants_count,
     )
+
+
+def projected_status_from_bridge(event: BridgeStatus) -> AttachedRunStatus:
+    """Map a Bridge status event to persisted foreground `host_bridge_status`.
+
+    When `event.working` is provided, foreground status tracks it strictly
+    unless the Bridge reports `"unavailable"`. Older Bridges omit `working` and
+    fall back to `event.status`.
+    """
+    if event.status == "unavailable":
+        return "unavailable"
+    if event.working is not None:
+        return "running" if event.working else "idle"
+    return event.status
 
 
 @dataclass(slots=True)
@@ -298,14 +316,15 @@ def _apply_bridge_event(
                     meta=TimelineItemMeta(source_ref=f"bridge:{binding.binding_id}:{event.seq}"),
                 ),
             )
-        case BridgeStatus(status=status):
+        case BridgeStatus() as bridge_status:
+            projected = projected_status_from_bridge(bridge_status)
             _ = conn.execute(
                 """
                 INSERT INTO host_bridge_status (binding_id, generation, status)
                 VALUES (?, ?, ?) ON CONFLICT(binding_id, generation)
                 DO UPDATE SET status = excluded.status
                 """,
-                (*key, status),
+                (*key, projected),
             )
             return None
 

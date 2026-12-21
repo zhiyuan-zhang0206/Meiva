@@ -458,6 +458,85 @@ async def test_bridge_status_clears_background_on_unavailable_and_new_binding(
         assert store.pending_for(AGENT, now=100.0) == ()
 
 
+async def test_bridge_status_working_false_allows_queue_and_preserves_liveness_axes(
+    tmp_path: Path,
+) -> None:
+    store = BridgeBackgroundStore()
+    client, writes, _hub, _grant = _fixture(tmp_path, background=store)
+    async with client:
+        event = BridgeStatus(
+            status="running",
+            working=False,
+            background_items=[
+                BridgeBackgroundItem(
+                    kind="agent",
+                    description="idle schedule child",
+                    item_id="sub-1",
+                    working=False,
+                    has_live_schedule=True,
+                    has_live_background=False,
+                    active_descendants_count=2,
+                ),
+                BridgeBackgroundItem(
+                    kind="command",
+                    description="server daemon",
+                    item_id="cmd-1",
+                    working=False,
+                    has_live_schedule=False,
+                    has_live_background=True,
+                ),
+            ],
+        )
+        assert (await _events(client, _event(1, event))).status_code == 200
+        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            assert read_projected_status(conn, _SCOPE.binding_id, 1) == "idle"
+        queued = _accept(writes, "queued-while-active", InboxDelivery.QUEUE)
+        page = await _page(client)
+        assert [(item.inbox_id, item.delivery_mode) for item in page.items] == [
+            (queued, InboxDelivery.QUEUE)
+        ]
+        pending = store.pending_for(AGENT, now=100.0)
+        assert [
+            (
+                item.item_id,
+                item.working,
+                item.has_live_schedule,
+                item.has_live_background,
+                item.active_descendants_count,
+            )
+            for item in pending
+        ] == [
+            ("sub-1", False, True, False, 2),
+            ("cmd-1", False, False, True, 0),
+        ]
+        assert (
+            await _events(client, _event(2, BridgeStatus(status="idle", working=True)))
+        ).status_code == 200
+        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            assert read_projected_status(conn, _SCOPE.binding_id, 1) == "running"
+        _ = _accept(writes, "steering-while-working", InboxDelivery.STEER)
+        blocked = _accept(writes, "queued-while-working", InboxDelivery.QUEUE)
+        pulled = [item.inbox_id for item in (await _page(client)).items]
+        assert blocked not in pulled
+        assert (
+            await _events(client, _event(3, BridgeStatus(status="unavailable", working=False)))
+        ).status_code == 200
+        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            assert read_projected_status(conn, _SCOPE.binding_id, 1) == "unavailable"
+        assert store.pending_for(AGENT, now=100.0) == ()
+
+
+async def test_legacy_bridge_status_without_working_falls_back_to_status(tmp_path: Path) -> None:
+    client, writes, _hub, _grant = _fixture(tmp_path)
+    async with client:
+        assert (await _events(client, _event(1, BridgeStatus(status="running")))).status_code == 200
+        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            assert read_projected_status(conn, _SCOPE.binding_id, 1) == "running"
+        assert (await _events(client, _event(2, BridgeStatus(status="idle")))).status_code == 200
+        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            assert read_projected_status(conn, _SCOPE.binding_id, 1) == "idle"
+
+
 def _user_projection(
     text: str,
     *,

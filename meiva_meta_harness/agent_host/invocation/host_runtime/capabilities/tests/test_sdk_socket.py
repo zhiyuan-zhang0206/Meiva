@@ -307,7 +307,15 @@ async def test_the_socket_reads_peer_status_and_last_message(tmp_path: Path) -> 
         last = await asyncio.to_thread(client.agent_last_message, 406)
         host.peer.attached[ROOT] = "idle"
         shown_idle = await asyncio.to_thread(client.agent_status, ROOT)
-    assert status == AgentStatusRow(uuid=str(ROOT), alias=405, label=None, status="running")
+    assert status == AgentStatusRow(
+        uuid=str(ROOT),
+        alias=405,
+        label=None,
+        status="running",
+        working=True,
+        active=True,
+        liveness="working",
+    )
     assert last == AgentMessageRow(uuid=str(CHILD), alias=406, label=None, text="latest reply")
     assert shown_idle.status == "idling"
 
@@ -364,7 +372,15 @@ def _read_remote_last_message(client: HostSDKClient) -> AgentMessageRow:
         (
             _read_remote_status,
             ReadAgentStatus,
-            AgentStatusRow(uuid=str(GRANDCHILD), alias=407, label=None, status="running"),
+            AgentStatusRow(
+                uuid=str(GRANDCHILD),
+                alias=407,
+                label=None,
+                status="running",
+                working=True,
+                active=True,
+                liveness="working",
+            ),
         ),
         (
             _read_remote_last_message,

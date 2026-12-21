@@ -293,7 +293,7 @@ async def test_agent_peer_interrupt_replay_leaves_a_new_harness_turn_running(
                 target=42, message="stop background work", operation_key="same-operation"
             )
             assert await calls.call(AGENT, OTHER_AGENT, status, require_claim) == AgentStatusRead(
-                status="running"
+                status="running", working=True, active=True, liveness="working"
             )
             if remote:
                 with pytest.raises(ConnectionError, match="lost acknowledgement"):
@@ -399,7 +399,7 @@ async def test_a_node_call_reaches_a_remote_agent_without_borrowing_a_local_one(
             ]
         status = ReadAgentStatus(target=alias)
         assert await mini.calls.call(NODE_CALLER, _CHILD_ONE, status) == AgentStatusRead(
-            status="idling"
+            status="idling", working=False, active=False, liveness="idle"
         )
         _publish_reply(air.writes, _CHILD_ONE, "reply:External task")
         assert await mini.calls.call(
@@ -432,7 +432,7 @@ async def test_cross_machine_spawn_bidirectional_messaging(tmp_path: Path) -> No
         )
         assert await mini.calls.call(
             AGENT, _CHILD_ONE, ReadAgentStatus(target=alias), require_claim
-        ) == AgentStatusRead(status="idling")
+        ) == AgentStatusRead(status="idling", working=False, active=False, liveness="idle")
         _publish_reply(air.writes, _CHILD_ONE, "reply:Initial task")
         assert await mini.calls.call(
             AGENT, _CHILD_ONE, ReadAgentLastMessage(target=alias), require_claim
@@ -629,6 +629,6 @@ async def test_a_not_home_answer_refreshes_the_directory_once(tmp_path: Path) ->
         )
         status = ReadAgentStatus(target=42)
         assert await calls.call(AGENT, OTHER_AGENT, status, require_claim) == AgentStatusRead(
-            status="idling"
+            status="idling", working=False, active=False, liveness="idle"
         )
     assert (addressed, locator.refreshed) == (["laptop-air", "air"], 2)

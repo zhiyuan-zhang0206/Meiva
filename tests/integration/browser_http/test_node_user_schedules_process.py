@@ -134,12 +134,24 @@ async def test_live_roster_shows_current_agent_schedule_metadata(
         await _assert_worker_schedule(client, source, worker_node)
 
 
+def _without_liveness_diff(row: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    ignored = {"active_schedules", "active", "liveness"}
+    return {key: value for key, value in row.items() if key not in ignored}
+
+
 async def _assert_parent_schedule(
     client: httpx.AsyncClient, target: Path, old_row: dict[str, JsonValue]
 ) -> None:
-    assert old_row["agent"] == str(AGENT)
-    assert old_row["alias"] == "42"
-    assert old_row["active_workers_count"] == 0
+    assert (
+        old_row["agent"],
+        old_row["alias"],
+        old_row["active_workers_count"],
+        old_row["active_descendants_count"],
+        old_row["active_hidden_descendants_count"],
+        old_row["working"],
+        old_row["active"],
+        old_row["liveness"],
+    ) == (str(AGENT), "42", 0, 0, 0, False, False, "idle")
     assert "subagents" not in old_row
     assert "active_schedules" not in old_row
     assert "host_model" not in old_row
@@ -167,7 +179,8 @@ async def _assert_parent_schedule(
         }
     ]
     assert "PRIVATE_" not in response.text
-    assert {key: value for key, value in row.items() if key != "active_schedules"} == old_row
+    assert (row["active"], row["working"], row["liveness"]) == (True, False, "active")
+    assert _without_liveness_diff(row) == _without_liveness_diff(old_row)
 
 
 async def _assert_worker_schedule(
@@ -180,9 +193,18 @@ async def _assert_worker_schedule(
     response = await client.get(_LIVE_AGENTS)
     assert response.status_code == 200
     (worker_row,) = _ROWS.validate_python(_VALUES.validate_json(response.content)["agents"])
-    assert worker_row["active_workers_count"] == 1
+    expected_count = 2 if nested else 1
+    assert worker_row["active_workers_count"] == expected_count
+    assert worker_row["active_descendants_count"] == expected_count
+    assert worker_row["active_hidden_descendants_count"] == expected_count
+    assert worker_row["active"] is True
+    assert worker_row["working"] is False
+    assert worker_row["liveness"] == "active"
     assert worker_row["subagents"] == [
         {
+            "active": True,
+            "active_descendants_count": 1 if nested else 0,
+            "active_hidden_descendants_count": 1 if nested else 0,
             "active_shells_count": 0,
             "active_schedules_count": 0 if nested else 1,
             "active_workers_count": 1 if nested else 0,
@@ -191,12 +213,16 @@ async def _assert_worker_schedule(
             "display_to_user": False,
             "external_id": None,
             "harness": "claude_code",
+            "has_live_background": False,
+            "has_live_schedule": not nested,
             "label": "Migrated checks",
             "last_active_at": "2099-12-13T17:00:00Z",
+            "liveness": "active",
             "model": None,
             "node": worker_node,
             "source": "platform",
             "started_at": None,
             "status": "idling",
+            "working": False,
         }
     ]

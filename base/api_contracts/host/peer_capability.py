@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_liveness import AgentLivenessState
 from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery
 from base.api_contracts.harness.values import AgentRunStatus
 from base.api_contracts.host.agent_roster import AgentDirectoryRow
@@ -95,8 +96,15 @@ class ListMachinesQuery(_Strict):
     """MCP host inventory takes no arguments."""
 
 
+def _unset(value: object) -> bool:
+    return value is None
+
+
 class AgentStatusRow(AgentDirectoryRow):
     status: AgentRunStatus
+    working: bool | None = Field(default=None, exclude_if=_unset)
+    active: bool | None = Field(default=None, exclude_if=_unset)
+    liveness: AgentLivenessState | None = Field(default=None, exclude_if=_unset)
 
 
 class AgentMessageRow(AgentDirectoryRow):

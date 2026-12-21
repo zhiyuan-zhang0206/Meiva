@@ -184,7 +184,16 @@ async def test_peer_status_read_uses_injected_attached_status(
             read_attached_status=_no_attached_status,
         )
         result = await calls.call(AGENT, OTHER_AGENT, ReadAgentStatus(target=42), require_claim)
-    assert result == AgentStatusRead(status=expected)
+    expected_working = expected == "running"
+    expected_liveness = (
+        "unavailable" if expected == "unavailable" else ("working" if expected_working else "idle")
+    )
+    assert result == AgentStatusRead(
+        status=expected,
+        working=expected_working,
+        active=expected_working,
+        liveness=expected_liveness,
+    )
 
 
 @pytest.mark.parametrize("has_projection", [False, True])
@@ -218,7 +227,12 @@ async def test_peer_status_reads_durable_bridge_projection(
             read_attached_status=_no_attached_status,
         )
         result = await calls.call(AGENT, OTHER_AGENT, ReadAgentStatus(target=42), require_claim)
-    assert result == AgentStatusRead(status="running" if has_projection else "unavailable")
+    assert result == AgentStatusRead(
+        status="running" if has_projection else "unavailable",
+        working=has_projection,
+        active=has_projection,
+        liveness="working" if has_projection else "unavailable",
+    )
 
 
 def _stage_attached_home(

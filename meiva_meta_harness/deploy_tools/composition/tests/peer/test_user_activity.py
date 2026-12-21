@@ -162,6 +162,9 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
         nullcontext,
     )
     expected = {
+        "active": False,
+        "active_descendants_count": 0,
+        "active_hidden_descendants_count": 0,
         "active_shells_count": 0,
         "active_schedules_count": 0,
         "active_workers_count": 0,
@@ -170,24 +173,57 @@ async def test_user_live_agents_tracks_a_spawned_hidden_worker(
         "display_to_user": False,
         "external_id": None,
         "harness": "claude_code",
+        "has_live_background": False,
+        "has_live_schedule": False,
         "label": "Checks",
         "last_active_at": None,
+        "liveness": "idle",
         "model": "child-model",
         "node": "mini",
         "source": "platform",
         "started_at": None,
+        "working": False,
     }
     turns.active_turns[_BIRTH_AGENT] = "autonomous-turn"
     row = await _only_live_row(relay)
-    assert row["active_workers_count"] == 1
-    assert row["subagents"] == [{**expected, "status": "running"}]
+    assert (
+        row["active_workers_count"],
+        row["active_descendants_count"],
+        row["active_hidden_descendants_count"],
+        row["active"],
+        row["working"],
+        row["liveness"],
+    ) == (1, 1, 1, True, False, "active")
+    assert row["subagents"] == [
+        {**expected, "status": "running", "working": True, "active": True, "liveness": "working"}
+    ]
     turns.active_turns.clear()
     await _assert_no_active_workers(relay)
 
     work[_BIRTH_AGENT] = (BackgroundItem(kind, "Pending fixture work"),)
     row = await _only_live_row(relay)
-    assert row["active_workers_count"] == 1
-    assert row["subagents"] == [{**expected, "status": "idling", field: 1}]
+    expected_flag = {
+        "active_shells_count": "has_live_background",
+        "active_schedules_count": "has_live_schedule",
+    }.get(field)
+    expected_nested = 1 if field == "active_workers_count" else 0
+    assert (
+        row["active_workers_count"],
+        row["active_descendants_count"],
+        row["active_hidden_descendants_count"],
+    ) == (1 + expected_nested, 1 + expected_nested, 1 + expected_nested)
+    expected_child = {
+        **expected,
+        "status": "idling",
+        "active": True,
+        "liveness": "active",
+        field: 1,
+        "active_descendants_count": expected_nested,
+        "active_hidden_descendants_count": expected_nested,
+    }
+    if expected_flag is not None:
+        expected_child[expected_flag] = True
+    assert row["subagents"] == [expected_child]
     del work[_BIRTH_AGENT]
 
     _ = await birth.create_child(
@@ -332,6 +368,40 @@ async def test_a_live_row_starts_hidden_when_its_agent_was_born_hidden(
     assert view["hidden"] is not displayed
 
 
+async def _assert_visible_grandchild_split(
+    relay: UserRelay,
+    identities: dict[UUID, WorkerIdentity],
+    nested: int,
+) -> None:
+    identities[_BIRTH_AGENT] = replace(identities[_BIRTH_AGENT], display_to_user=True)
+    await _assert_no_active_workers(relay)
+    (parent,) = relay.local.local_agents()
+    visible = replace(
+        relay, local=replace(relay.local, local_agents=lambda: (parent, _BIRTH_AGENT))
+    )
+    rows = {row["agent"]: row for row in await _live_rows(visible)}
+    parent_row, child_row = rows[str(parent)], rows[str(_BIRTH_AGENT)]
+    assert (
+        parent_row["active_workers_count"],
+        parent_row["active_hidden_descendants_count"],
+        parent_row["active_descendants_count"],
+        parent_row["active"],
+        parent_row["working"],
+        parent_row["liveness"],
+    ) == (0, 0, 2 + nested, True, False, "active")
+    assert "subagents" not in parent_row
+    assert child_row["parent"] == {"agent": parent_row["agent"], "alias": parent_row["alias"]}
+    assert (
+        child_row["active_workers_count"],
+        child_row["active_descendants_count"],
+        child_row["active_hidden_descendants_count"],
+    ) == (1 + nested, 1 + nested, 1 + nested)
+    identities[_BIRTH_AGENT] = replace(
+        identities[_BIRTH_AGENT], parent=_SECOND_WORKER, display_to_user=False
+    )
+    await asyncio.wait_for(_assert_no_active_workers(visible), timeout=3)
+
+
 async def _assert_grandchild_activity(
     relay: UserRelay,
     identities: dict[UUID, WorkerIdentity],
@@ -342,26 +412,24 @@ async def _assert_grandchild_activity(
     identities[_SECOND_WORKER] = replace(identities[_SECOND_WORKER], parent=_BIRTH_AGENT)
     work[_SECOND_WORKER] = (BackgroundItem(kind, "Pending grandchild work"),)
     row = await _only_live_row(relay)
-    assert row["active_workers_count"] == 1
-    assert row["subagents"] == [{**expected, "status": "idling", "active_workers_count": 1}]
-
-    identities[_BIRTH_AGENT] = replace(identities[_BIRTH_AGENT], display_to_user=True)
-    await _assert_no_active_workers(relay)
-    (parent,) = relay.local.local_agents()
-    visible = replace(
-        relay, local=replace(relay.local, local_agents=lambda: (parent, _BIRTH_AGENT))
-    )
-    rows = {row["agent"]: row for row in await _live_rows(visible)}
-    parent_row, child_row = rows[str(parent)], rows[str(_BIRTH_AGENT)]
-    assert parent_row["active_workers_count"] == 0
-    assert "subagents" not in parent_row
-    assert child_row["parent"] == {"agent": parent_row["agent"], "alias": parent_row["alias"]}
-    assert child_row["active_workers_count"] == 1
-
-    identities[_BIRTH_AGENT] = replace(
-        identities[_BIRTH_AGENT], parent=_SECOND_WORKER, display_to_user=False
-    )
-    await asyncio.wait_for(_assert_no_active_workers(visible), timeout=3)
+    nested = 1 if kind is BackgroundKind.AGENT else 0
+    assert (
+        row["active_workers_count"],
+        row["active_descendants_count"],
+        row["active_hidden_descendants_count"],
+    ) == (2 + nested, 2 + nested, 2 + nested)
+    assert row["subagents"] == [
+        {
+            **expected,
+            "status": "idling",
+            "active": True,
+            "liveness": "active",
+            "active_workers_count": 1 + nested,
+            "active_descendants_count": 1 + nested,
+            "active_hidden_descendants_count": 1 + nested,
+        }
+    ]
+    await _assert_visible_grandchild_split(relay, identities, nested)
 
 
 async def _assert_parallel_worker_snapshots(activity: UserActivity, parent: UUID) -> None:
@@ -724,6 +792,7 @@ async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
                 item_id="conv-abc",
                 started_at=started_epoch,
                 active_workers_count=2,
+                active_descendants_count=2,
             ),
             BackgroundItem(
                 BackgroundKind.COMMAND,
@@ -772,15 +841,22 @@ async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
 
 
 def _assert_unified_parent_row(row: dict[str, object], child_alias: int) -> None:
-    assert row["active_workers_count"] == 2
+    assert row["active_workers_count"] == 4
+    assert row["active_descendants_count"] == 4
+    assert row["active_hidden_descendants_count"] == 4
+    assert row["active"] is True
+    assert row["working"] is False
+    assert row["liveness"] == "active"
     subagents = TypeAdapter(list[dict[str, object]]).validate_python(row["subagents"])
     assert [
-        (s["source"], s["agent"], s["external_id"], s["label"], s["status"]) for s in subagents
+        (s["source"], s["agent"], s["external_id"], s["label"], s["status"], s["liveness"])
+        for s in subagents
     ] == [
-        ("harness", None, "conv-abc", "Codebase Researcher", "running"),
-        ("platform", str(_BIRTH_AGENT), None, "Checks", "idling"),
+        ("harness", None, "conv-abc", "Codebase Researcher", "idling", "active"),
+        ("platform", str(_BIRTH_AGENT), None, "Checks", "idling", "active"),
     ]
     assert subagents[0]["active_workers_count"] == 2
+    assert subagents[0]["active_descendants_count"] == 2
     assert (subagents[1]["alias"], subagents[1]["active_shells_count"]) == (str(child_alias), 1)
 
     assert row["active_shells_count"] == 2
@@ -818,6 +894,9 @@ async def test_bridge_background_store_feeds_user_activity_and_roster(tmp_path: 
                 item_id="sub-1",
                 started_at=now.timestamp(),
                 active_workers_count=1,
+                working=False,
+                has_live_schedule=True,
+                active_descendants_count=1,
             ),
             BridgeBackgroundItem(
                 kind="command",
@@ -858,19 +937,7 @@ async def test_bridge_background_store_feeds_user_activity_and_roster(tmp_path: 
         exchange=None,
     )
     row = await _only_live_row(relay)
-    assert row["active_workers_count"] == 1
-    assert row["active_shells_count"] == 1
-    subagents = TypeAdapter(list[dict[str, object]]).validate_python(row["subagents"])
-    assert [(s["source"], s["external_id"], s["label"]) for s in subagents] == [
-        ("harness", "sub-1", "Worker (sub-1)")
-    ]
-    shells = TypeAdapter(list[dict[str, object]]).validate_python(row["shells"])
-    assert [(s["source"], s["task_id"], s["label"]) for s in shells] == [
-        ("harness", "harness:cascade-18-task-8186", "[daemon] http.server 8766")
-    ]
-    schedules = TypeAdapter(list[dict[str, object]]).validate_python(row["active_schedules"])
-    assert len(schedules) == 1
-    assert schedules[0]["source"] == "harness"
+    _assert_bridge_background_row(row)
 
     # Going unavailable clears counts and Inspector rows immediately.
     _ = store.update(binding, "unavailable", [])
@@ -880,3 +947,31 @@ async def test_bridge_background_store_feeds_user_activity_and_roster(tmp_path: 
     assert "subagents" not in cleared
     assert "shells" not in cleared
     assert "active_schedules" not in cleared
+
+
+def _assert_bridge_background_row(row: dict[str, object]) -> None:
+    assert (
+        row["active_workers_count"],
+        row["active_descendants_count"],
+        row["active_hidden_descendants_count"],
+        row["active"],
+        row["working"],
+        row["liveness"],
+        row["active_shells_count"],
+    ) == (2, 2, 2, True, False, "active", 1)
+    subagents = TypeAdapter(list[dict[str, object]]).validate_python(row["subagents"])
+    assert [
+        (s["source"], s["external_id"], s["label"], s["status"], s["working"], s["liveness"])
+        for s in subagents
+    ] == [("harness", "sub-1", "Worker (sub-1)", "idling", False, "active")]
+    assert subagents[0]["has_live_schedule"] is True
+    assert subagents[0]["active_descendants_count"] == 1
+    shells = TypeAdapter(list[dict[str, object]]).validate_python(row["shells"])
+    assert [(s["source"], s["task_id"], s["label"]) for s in shells] == [
+        ("harness", "harness:cascade-18-task-8186", "[daemon] http.server 8766")
+    ]
+    schedules = TypeAdapter(list[dict[str, object]]).validate_python(row["active_schedules"])
+    assert len(schedules) == 1
+    assert schedules[0]["source"] == "harness"
+    assert schedules[0]["name"] == "schedule */5 * * * *"
+    assert schedules[0]["next_launch_at"] is not None

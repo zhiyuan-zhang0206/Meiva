@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Callable, Generator
+from collections.abc import Awaitable, Callable, Generator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from sqlite3 import Connection
@@ -105,6 +105,7 @@ class AgentPeerCalls:
     external_birth: ExternalBirthHandler | None = None
     on_remote_child: Callable[[UUID, int], None] | None = None
     read_attached_status: ReadAttachedStatus = field(kw_only=True)
+    read_active: Callable[[UUID], Awaitable[bool]] | None = field(default=None, kw_only=True)
     projection: ProjectionReader | None = None
 
     local: LocalAgentCalls = field(init=False, repr=False, compare=False)
@@ -113,7 +114,13 @@ class AgentPeerCalls:
         object.__setattr__(
             self,
             "local",
-            LocalAgentCalls(self.writes, self.turns, self.read_attached_status, self.projection),
+            LocalAgentCalls(
+                self.writes,
+                self.turns,
+                self.read_attached_status,
+                self.projection,
+                self.read_active,
+            ),
         )
 
     async def call(
@@ -132,7 +139,12 @@ class AgentPeerCalls:
             reply = await self._call(source, target, ReadStatus(), authorize_source)
             if not isinstance(reply, StatusResult):
                 raise PeerContractError("peer Agent status did not return a status result")
-            return AgentStatusRead(status=reply.status)
+            return AgentStatusRead(
+                status=reply.status,
+                working=reply.working,
+                active=reply.active,
+                liveness=reply.liveness,
+            )
         reply = await self._call(source, target, LastMessage(), authorize_source)
         if not isinstance(reply, LastMessageResult):
             raise PeerContractError("peer Agent did not return its last message")

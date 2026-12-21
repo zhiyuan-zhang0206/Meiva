@@ -2,6 +2,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from base.api_contracts.agent_liveness import AgentLivenessState
 from base.api_contracts.conversation.live_chat import LiveTurnID
 from base.api_contracts.harness.values import AgentRunStatus
 from base.api_contracts.runtime_event import MAX_SEQ
@@ -42,9 +43,16 @@ class LastMessageResult(_Wire):
     text: str | None
 
 
+def _unset(value: object) -> bool:
+    return value is None
+
+
 class StatusResult(_Wire):
     kind: Literal["status"] = "status"
     status: AgentRunStatus
+    working: bool | None = Field(default=None, exclude_if=_unset)
+    active: bool | None = Field(default=None, exclude_if=_unset)
+    liveness: AgentLivenessState | None = Field(default=None, exclude_if=_unset)
 
 
 class InterruptResult(_Wire):

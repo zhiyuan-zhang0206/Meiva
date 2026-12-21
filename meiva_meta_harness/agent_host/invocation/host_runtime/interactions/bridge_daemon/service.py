@@ -27,6 +27,7 @@ from .events import (
     append_events_with_items,
     event_watermark,
     latest_applied_status,
+    projected_status_from_bridge,
 )
 from .inbox import acknowledge, inbox_watermark, read_inbox_page
 
@@ -97,7 +98,9 @@ class HostBridgeProtocol:
                     and (latest_status := latest_applied_status(body.events, before)) is not None
                 ):
                     _ = self.background.update(
-                        body, latest_status.status, latest_status.background_items
+                        body,
+                        projected_status_from_bridge(latest_status),
+                        latest_status.background_items,
                     )
                 return watermark, changed, items
 

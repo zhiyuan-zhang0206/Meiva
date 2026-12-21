@@ -102,10 +102,10 @@ from .peer import (
     list_machines_snapshot as host_inventory,
 )
 from .peer import (
-    read_peer_message as read_cluster_last_message,
+    read_peer_liveness as read_cluster_liveness,
 )
 from .peer import (
-    read_peer_status as read_cluster_status,
+    read_peer_message as read_cluster_last_message,
 )
 from .reads import ancestor_path
 from .schedule_process import ScheduleProcess
@@ -376,17 +376,26 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
     ) -> AgentStatusRow:
         resolved, row, peer_host = await self._peer_details(target)
         source, authorize_source = self._peer_source(caller)
-        status = await read_cluster_status(
+        snapshot = await read_cluster_liveness(
             cluster_uuid=resolved,
             host_node=peer_host,
             local_node=self._local_node,
             read_running=self._peer.read_running,
             read_attached=self._peer.read_attached,
+            read_active=self._peer.read_active,
             agent_calls=self._peer.calls,
             source=source,
             authorize_source=authorize_source,
         )
-        return AgentStatusRow(uuid=row.uuid, alias=row.alias, label=row.label, status=status)
+        return AgentStatusRow(
+            uuid=row.uuid,
+            alias=row.alias,
+            label=row.label,
+            status=snapshot.status,
+            working=snapshot.working,
+            active=snapshot.active,
+            liveness=snapshot.liveness,
+        )
 
     async def read_peer_message(
         self, target: int | str | UUID, caller: AgentCaller | ExternalCaller
