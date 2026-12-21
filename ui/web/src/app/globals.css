@@ -484,10 +484,10 @@
    whitespace.
    meiva:link ui/web/src/docs/frontend-components/timeline-view/bounded-window.md */
 /* meiva:note
-   An open question panel rises over the timeline's bottom edge, where the arrow floats: while the
-   panel is open the arrow steps aside instead of covering the question.
+   An open composer dock rises over the timeline's bottom edge, where the arrow floats: while the
+   dock is open the arrow steps aside instead of covering its content.
    meiva:link ui/web/src/docs/frontend-state/shared-context/questions.md */
-[data-testid="timeline-surface"]:has([data-question-panel="open"]) [data-scroll-to-bottom] {
+[data-testid="timeline-surface"]:has([data-composer-dock="open"]) [data-scroll-to-bottom] {
   display: none;
 }
 

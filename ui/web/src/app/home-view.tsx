@@ -9,9 +9,7 @@ import type { AgentSidebar as AgentSidebarComponent } from "@/components/agent-s
 import { ErrorBoundary } from "@/components/connection/error-boundary";
 import { CodeHighlighterPreloader } from "@/components/content/code-highlighter-preloader";
 import type { Composer as ComposerComponent, StageQueueBatch } from "@/components/conversation/composer";
-import { QuestionPanel } from "@/components/conversation/pending-questions";
-import { PendingStrip } from "@/components/conversation/pending-strip";
-import { AgentStepsCard } from "@/components/conversation/steps/agent-steps";
+import { UnifiedComposerDock } from "@/components/conversation/dock/unified-composer-dock";
 import type { UploadButton as UploadButtonComponent } from "@/components/conversation/upload-button";
 import { CurrentSharedContextPanel } from "@/components/context/shared-context-panel";
 import { ContextPanelToggle } from "@/components/shell/context-panel-toggle";
@@ -20,10 +18,12 @@ import { HomeLayout } from "@/components/shell/home-layout";
 import type { ReloadRestoreConfig, TimelineView as TimelineViewComponent } from "@/components/timeline";
 import { InlineError } from "@/components/ui/inline-error";
 import { useBrowser } from "@/lib/browser/browser-provider";
+import { collectActiveDescendants } from "@/lib/agents/live-tree";
 import { withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
-import type { AgentUuid, ConversationAddress, LiveConversationLink } from "@/lib/contracts/types";
+import type { AgentUuid, ConversationAddress, InspectorScheduleInfo, LiveConversationLink, QuestionDisplay } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
+import { HARNESSES } from "@/lib/harness/harness";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import type { useBreakpoint } from "@/lib/layout/breakpoint";
 import type { InspectorActivitySection, Store } from "@/lib/state/store";
@@ -48,7 +48,10 @@ type TimelineViewSlot = ComponentType<ComponentProps<typeof TimelineViewComponen
 type ComposerSlot = ComponentType<ComponentProps<typeof ComposerComponent>>;
 type UploadButtonSlot = ComponentType<ComponentProps<typeof UploadButtonComponent>>;
 
-type StoreView = Pick<Store, "focusComposer" | "composerFocusToken" | "setMobileSidebarOpen">;
+type StoreView = Pick<Store, "focusComposer" | "composerFocusToken" | "setMobileSidebarOpen"> & {
+  readonly showHiddenLiveAgents?: boolean;
+  readonly selectAgent?: (agent: AgentUuid) => void;
+};
 type BreakpointView = Pick<ReturnType<typeof useBreakpoint>, "isNarrow" | "isLarge">;
 
 // The column width the conversation and the composer are held to on a wide screen.
@@ -65,8 +68,8 @@ export interface HomePageProps {
   breakpoint: BreakpointView;
   continuation?: LiveContinuationView;
   selectedAddress: ConversationAddress | null;
-  liveRoster?: LiveRosterState;
   liveAgents?: readonly LiveConversationLink[];
+  liveRoster?: LiveRosterState;
   bfcacheId: string;
   sidebar: { open: boolean; setOpen: (open: boolean) => void };
   contextPanel: { open: boolean; setOpen: (open: boolean) => void };
@@ -79,6 +82,9 @@ export interface HomePageProps {
 
 const NO_ITEMS: NonNullable<LiveContinuationView["items"]> = [];
 const NO_PENDING: NonNullable<LiveContinuationView["pendingMessages"]> = [];
+const NO_QUESTIONS: readonly QuestionDisplay[] = [];
+const NO_LIVE_AGENTS: readonly LiveConversationLink[] = [];
+const NO_SCHEDULES: readonly InspectorScheduleInfo[] = [];
 
 export function HomePageView(props: HomePageProps) {
   const {
@@ -173,6 +179,7 @@ export function HomePageView(props: HomePageProps) {
         store={store}
         continuation={continuation}
         selectedAddress={selectedAddress}
+        liveAgents={liveAgents}
         liveRoster={liveRoster}
         bfcacheId={bfcacheId}
         HeaderBar={HeaderBar}
@@ -231,6 +238,7 @@ interface HomeContentProps {
   store: StoreView;
   continuation?: LiveContinuationView;
   selectedAddress: ConversationAddress | null;
+  liveAgents?: readonly LiveConversationLink[];
   liveRoster?: LiveRosterState;
   bfcacheId: string;
   HeaderBar: HeaderBarSlot;
@@ -250,6 +258,7 @@ function HomeContent({
   store,
   continuation,
   selectedAddress,
+  liveAgents,
   liveRoster,
   bfcacheId,
   HeaderBar,
@@ -304,7 +313,26 @@ function HomeContent({
   const timelineWorking = resumed?.hasActiveWork === true;
   const composerMode: "disabled" | "idle" | "busy" = resumed?.canStop ? "busy" : resumed?.canSend ? "idle" : "disabled";
 
-  const hasSteps = (resumed?.steps?.steps.length ?? 0) > 0;
+  const dockSchedules = useMemo<readonly InspectorScheduleInfo[]>(() => {
+    const metadata = resumed?.inspector;
+    if (!metadata?.active_schedules?.length) return NO_SCHEDULES;
+    const harness = HARNESSES.find((value) => value === metadata.harness);
+    return metadata.active_schedules.map((schedule) => ({
+      ...schedule,
+      enabled: true,
+      harness,
+      machine: metadata.node,
+    }));
+  }, [resumed?.inspector]);
+  const activeDescendants = useMemo(() => {
+    if (!resumed) return [];
+    return collectActiveDescendants(
+      resumed.agent,
+      liveAgents ?? NO_LIVE_AGENTS,
+      resumed.inspector?.subagents,
+      store.showHiddenLiveAgents === true,
+    );
+  }, [liveAgents, resumed, store.showHiddenLiveAgents]);
   const dockSlotRef = useRef<HTMLDivElement>(null);
   const bottomDockRef = useRef<HTMLDivElement>(null);
   const [bottomOverlayHeight, setBottomOverlayHeight] = useState(0);
@@ -384,29 +412,10 @@ function HomeContent({
           >
             {!isLarge && contextAvailable && <ContextPanelToggle open={false} onToggle={openContextPanel} />}
           </HeaderBar>
-          {resumed && hasSteps && (
-            // meiva:note
-            // Steps take their own row in the column between the timeline and the dock, so the
-            // timeline viewport ends above them and no row scrolls underneath. The bottom margin
-            // is the dock's overhang (pending strip, questions), which floats up from the
-            // composer and would otherwise cover the steps; the order top to bottom is
-            // timeline, steps, pending, composer.
-            <div
-              data-testid="agent-steps-slot"
-              className="relative z-20 shrink-0 bg-background"
-              style={{ marginBottom: bottomOverlayHeight }}
-            >
-              <AgentStepsCard
-                key={`steps:${resumed.agent}`}
-                snapshot={resumed.steps}
-                maxWidthCss={contentColumnMaxWidth}
-              />
-            </div>
-          )}
           <div
             ref={dockSlotRef}
             data-testid="composer-dock-slot"
-            className="relative z-20 shrink-0 bg-background"
+            className="relative z-30 shrink-0 bg-background"
             style={{ height: COMPOSER_REST_HEIGHT_CSS }}
           >
             <div
@@ -414,56 +423,58 @@ function HomeContent({
               data-testid="composer-bottom-dock"
               className="pointer-events-none absolute inset-x-0 bottom-0"
             >
-              <PendingStrip
-                items={visiblePendingMessages}
-                host={resumed}
-                maxWidthCss={contentColumnMaxWidth}
-              />
-              <div className="relative">
-                {resumed?.status}
-                {resumed?.answerQuestions && resumed.refreshQuestions && (
-                  <QuestionPanel
-                    key={resumed.agent}
-                    agentId={resumed.agent}
-                    questions={resumed.pendingQuestions ?? []} failed={resumed.questionsFailed === true}
-                    maxWidthCss={contentColumnMaxWidth} answer={resumed.answerQuestions}
-                    onSettled={resumed.refreshQuestions}
-                    onChanged={resumed.applyQuestions ?? resumed.refreshQuestions}
-                    answerable={resumed.canSend}
-                    feedback={resumed.questionFeedback}
-                    preservedDraftIds={resumed.inFlightQuestionIds}
-                  />
-                )}
-                <Composer
-                  key={resumed?.agent}
-                  draftAddress={resumed?.agent}
-                  diagnostics={diagnostics}
-                  quoteAddress={resumed?.agent}
-                  quoteSelection={quoteSelection}
-                  hostUploads={resumed?.attachmentUploads}
-                  hostCommands={resumed?.hostCommands}
-                  canSend={resumed?.canSend}
+              {resumed?.status}
+              {resumed && (
+                <UnifiedComposerDock
+                  key={resumed.agent}
+                  agentId={resumed.agent}
                   maxWidthCss={contentColumnMaxWidth}
-                  mode={composerMode}
-                  emptyConversation={resumed?.available === true &&
-                    !timelineWorking && !resumed.hasMoreOlder && items.length === 0 &&
-                    visiblePendingMessages.length === 0 && !resumed.pendingQuestions?.length}
-                  onSend={(content, files, key, quote) => {
-                    if (!resumed) return Promise.resolve(false);
-                    setSendScrollSignal((count) => count + 1);
-                    return resumed.submit(content, files, key, quote);
-                  }}
-                  onStop={() => resumed?.stop()}
-                  stageQueue={stageQueue}
-                  focusToken={store.composerFocusToken}
-                  suggestions={resumed?.suggestions}
-                >
-                  {resumed?.attachmentUploads && <UploadButton
-                    enabled={resumed.canSend}
-                    onUpload={uploadHandler}
-                  />}
-                </Composer>
-              </div>
+                  questions={resumed.pendingQuestions ?? NO_QUESTIONS}
+                  questionsFailed={resumed.questionsFailed === true}
+                  answerQuestions={resumed.answerQuestions}
+                  answerable={resumed.canSend}
+                  onQuestionsSettled={resumed.refreshQuestions}
+                  onQuestionsChanged={resumed.applyQuestions ?? resumed.refreshQuestions}
+                  questionFeedback={resumed.questionFeedback}
+                  preservedDraftIds={resumed.inFlightQuestionIds}
+                  steps={resumed.steps}
+                  shells={resumed.inspector?.shells}
+                  descendants={activeDescendants}
+                  schedules={dockSchedules}
+                  pendingMessages={visiblePendingMessages}
+                  host={resumed}
+                  onSelectAgent={store.selectAgent}
+                />
+              )}
+              <Composer
+                key={resumed?.agent}
+                draftAddress={resumed?.agent}
+                diagnostics={diagnostics}
+                quoteAddress={resumed?.agent}
+                quoteSelection={quoteSelection}
+                hostUploads={resumed?.attachmentUploads}
+                hostCommands={resumed?.hostCommands}
+                canSend={resumed?.canSend}
+                maxWidthCss={contentColumnMaxWidth}
+                mode={composerMode}
+                emptyConversation={resumed?.available === true &&
+                  !timelineWorking && !resumed.hasMoreOlder && items.length === 0 &&
+                  visiblePendingMessages.length === 0 && !resumed.pendingQuestions?.length}
+                onSend={(content, files, key, quote) => {
+                  if (!resumed) return Promise.resolve(false);
+                  setSendScrollSignal((count) => count + 1);
+                  return resumed.submit(content, files, key, quote);
+                }}
+                onStop={() => resumed?.stop()}
+                stageQueue={stageQueue}
+                focusToken={store.composerFocusToken}
+                suggestions={resumed?.suggestions}
+              >
+                {resumed?.attachmentUploads && <UploadButton
+                  enabled={resumed.canSend}
+                  onUpload={uploadHandler}
+                />}
+              </Composer>
             </div>
           </div>
         </div>

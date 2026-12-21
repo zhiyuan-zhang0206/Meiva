@@ -479,67 +479,35 @@ function renderStepsHome(pending: boolean) {
 
 const follows = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
-it("renders AgentStepsCard above the composer in HomePageView when continuation.steps has items", () => {
+it("renders the unified composer dock above the composer in HomePageView when continuation.steps has items", () => {
   renderStepsHome(false);
-  expect(screen.getByText("Verify tests")).toBeTruthy();
-  expect(follows(screen.getByTestId("agent-steps"), screen.getByTestId("composer"))).toBe(true);
+  expect(screen.getByTestId("dock-tab-steps").textContent).toBe("Steps1/2");
+  expect(follows(screen.getByTestId("composer-dock"), screen.getByTestId("composer"))).toBe(true);
 });
 
-it("stacks timeline, steps, pending and composer top to bottom, with steps in flow rather than in the floating dock", () => {
+it("places the unified dock above TimelineView stacking context and keeps Pending inside the same dock slot", () => {
   renderStepsHome(true);
   const timeline = screen.getByTestId("timeline");
-  const steps = screen.getByTestId("agent-steps");
-  const pending = screen.getByTestId("pending-strip");
+  const dock = screen.getByTestId("composer-dock");
   const composer = screen.getByTestId("composer");
-  expect(follows(timeline, steps)).toBe(true);
-  expect(follows(steps, pending)).toBe(true);
-  expect(follows(pending, composer)).toBe(true);
-
-  // The floating dock is absolutely positioned over the timeline; anything inside it covers rows.
-  // Steps instead sit in a sibling row of the same column as the timeline and the dock slot, so the
-  // timeline viewport ends above them.
-  const slot = screen.getByTestId("agent-steps-slot");
-  const dock = screen.getByTestId("composer-bottom-dock");
+  const slot = screen.getByTestId("composer-dock-slot");
+  const bottomDock = screen.getByTestId("composer-bottom-dock");
   const surface = screen.getByTestId("timeline-surface");
-  expect(dock.contains(steps)).toBe(false);
-  expect(dock.contains(pending)).toBe(true);
+
+  expect(follows(timeline, dock)).toBe(true);
+  expect(follows(dock, composer)).toBe(true);
+  expect(screen.queryByTestId("agent-steps-slot")).toBeNull();
+  expect(bottomDock.contains(dock)).toBe(true);
   expect(slot.parentElement).toBe(surface);
-  expect(slot.className).toContain("shrink-0");
-  expect(slot.className).not.toMatch(/\babsolute\b/);
-  expect(slot.className).not.toMatch(/\bfixed\b/);
-  expect(screen.getByTestId("composer-dock-slot").parentElement).toBe(surface);
+  // composer-dock-slot must sit above sibling ScrollToBottomButton (z-20) to prevent click interception.
+  expect(slot.className).toContain("z-30");
+  expect(screen.getByTestId("dock-tab-steps")).toBeTruthy();
+  expect(screen.getByTestId("dock-tab-pending")).toBeTruthy();
 });
 
-it("keeps steps clear of the dock overhang that pending messages and questions float above the composer", () => {
-  // meiva:note
-  // jsdom has no layout. Give the two elements this test rendered the heights the home view reads,
-  // on the elements themselves rather than on a prototype shared with the rest of the process, and
-  // deliver the resize notification a browser would send once their boxes change.
-  const defaultResizeObserver = globalThis.ResizeObserver;
-  const callbacks = new Set<() => void>();
-  class ControlledResizeObserver implements ResizeObserver {
-    private readonly deliver = () => this.callback([], this);
-    constructor(private readonly callback: ResizeObserverCallback) {}
-    observe() {
-      callbacks.add(this.deliver);
-    }
-    unobserve() {
-      callbacks.delete(this.deliver);
-    }
-    disconnect() {
-      callbacks.delete(this.deliver);
-    }
-  }
-  globalThis.ResizeObserver = ControlledResizeObserver;
-  try {
-    renderStepsHome(true);
-    Object.defineProperty(screen.getByTestId("composer-bottom-dock"), "offsetHeight", { configurable: true, value: 150 });
-    Object.defineProperty(screen.getByTestId("composer-dock-slot"), "offsetHeight", { configurable: true, value: 100 });
-    act(() => {
-      for (const deliver of callbacks) deliver();
-    });
-    expect(screen.getByTestId("agent-steps-slot").style.marginBottom).toBe("50px");
-  } finally {
-    globalThis.ResizeObserver = defaultResizeObserver;
-  }
+it("renders no composer dock bar when an agent has no active dock items", () => {
+  const props = homePageProps();
+  const continuation = makeContinuation();
+  wrap(<HomePageView {...props} selectedAddress={405} continuation={continuation} />);
+  expect(screen.queryByTestId("composer-dock")).toBeNull();
 });

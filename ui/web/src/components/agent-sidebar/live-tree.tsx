@@ -8,8 +8,9 @@ import { Eye, EyeOff, Mail, Pencil } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { AGENT_ROW_SELECTION_CLASS, AgentHoverDetails, AgentRowPill, AgentRowWorkingSlot, ATTENTION_BAR_CLASS, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
-import { activeLiveSubagents, RowActivity } from "@/components/agents/row-activity";
+import { RowActivity } from "@/components/agents/row-activity";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { activeLiveSubagents, type LiveNode } from "@/lib/agents/live-tree";
 import {
   isAgentWorking,
   liveConversationAddress,
@@ -52,40 +53,6 @@ function focusAndSelect(input: HTMLInputElement | null) {
   if (!input) return;
   input.focus();
   input.select();
-}
-
-export interface LiveNode {
-  readonly link: LiveConversationLink;
-  readonly children: LiveNode[];
-}
-
-export function compareLiveAliases(a: { alias?: string | null }, b: { alias?: string | null }): number {
-  if (a.alias == null) return b.alias == null ? 0 : 1;
-  if (b.alias == null) return -1;
-  return b.alias.length - a.alias.length || (a.alias === b.alias ? 0 : a.alias > b.alias ? -1 : 1);
-}
-
-export function visibleAgentTree(agents: readonly LiveConversationLink[], showHidden: boolean) {
-  const byAgent = new Map(agents.map((link) => [link.agent, link]));
-  const nodes = new Map<AgentUuid, LiveNode>();
-  for (const link of agents.toSorted(compareLiveAliases)) {
-    if (showHidden || !link.chat_view?.hidden) {
-      nodes.set(link.agent, { link, children: [] });
-    }
-  }
-
-  const roots: LiveNode[] = [];
-  for (const node of nodes.values()) {
-    let parent = node.link.parent?.agent;
-    const seen = new Set([node.link.agent]);
-    while (parent && !nodes.has(parent) && !seen.has(parent)) {
-      seen.add(parent);
-      parent = byAgent.get(parent)?.parent?.agent;
-    }
-    const parentNode = parent && !seen.has(parent) ? nodes.get(parent) : undefined;
-    (parentNode?.children ?? roots).push(node);
-  }
-  return { nodes, roots };
 }
 
 interface TreeActions {

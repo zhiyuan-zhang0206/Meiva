@@ -1,7 +1,8 @@
-exports = ["sidebar-stats.ts", "status-card.ts", "use-conversation-selection.ts", "use-pending-messages.ts"]
+exports = ["live-tree.ts", "sidebar-stats.ts", "status-card.ts", "use-conversation-selection.ts", "use-pending-messages.ts"]
 
 [uses]
 "use-pending-messages.test.ts" = ["use-pending-messages.ts"]
 
 [purity]
+"live-tree.ts" = "strict"
 "status-card.ts" = "strict"

@@ -3,8 +3,7 @@ import { renderWithBrowser } from "@/test-support/render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 
-import { QuestionPanel } from "@/components/conversation/pending-questions";
-import { PendingStrip } from "@/components/conversation/pending-strip";
+import { UnifiedComposerDock } from "@/components/conversation/dock/unified-composer-dock";
 import { TimelineView } from "@/components/timeline";
 import { withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
 import type { PendingQuestion } from "@/lib/contracts/types";
@@ -69,7 +68,10 @@ function Harness({
       <button type="button" onClick={() => conv.stop()}>Stop</button>
       <button type="button" onClick={() => void conv.submit("hi", [], "msg-1")}>Send</button>
       {conv.status}
-      <PendingStrip items={withoutTimelineDuplicates(conv.pendingMessages, conv.items)} />
+      <UnifiedComposerDock
+        agentId={row.agent}
+        pendingMessages={withoutTimelineDuplicates(conv.pendingMessages, conv.items)}
+      />
       <TimelineView
         items={conv.items}
         turnActive={conv.hasActiveWork}
@@ -279,7 +281,7 @@ describe("useLiveConversation v4 single-track flow", () => {
     expect(container.querySelectorAll("[data-testid=working-ring]")).toHaveLength(0);
   });
 
-  it("renders a pending user_message exclusively in PendingStrip until promoted to completed", async () => {
+  it("renders a pending user_message exclusively in the dock Pending tab until promoted to completed", async () => {
     const scope = { roster: { agents: [row], unavailableHosts: [] } };
     let emitFrame: ((frame: LiveChatFrame) => void) | undefined;
     const pendingItem = v4Item({
@@ -317,7 +319,9 @@ describe("useLiveConversation v4 single-track flow", () => {
     );
 
     const { container } = renderHarness(client);
-    await waitFor(() => expect(screen.getByTestId("pending-strip").textContent).toContain("Queued while working"));
+    await waitFor(() => expect(screen.getByTestId("dock-tab-pending")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("dock-tab-pending"));
+    expect(screen.getByTestId("dock-panel-pending").textContent).toContain("Queued while working");
     expect([...container.querySelectorAll<HTMLElement>("[data-item-id]")].map((el) => el.dataset.itemId)).toEqual([
       "inbox:1",
     ]);
@@ -330,7 +334,7 @@ describe("useLiveConversation v4 single-track flow", () => {
         item: { ...pendingItem, seq: "4", rev: "3", status: "completed" },
       });
     });
-    await waitFor(() => expect(screen.queryByTestId("pending-strip")).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("dock-tab-pending")).toBeNull());
     expect([...container.querySelectorAll<HTMLElement>("[data-item-id]")].map((el) => el.dataset.itemId)).toEqual([
       "inbox:1",
       "inbox:55",
@@ -371,14 +375,14 @@ describe("useLiveConversation optimistic question submission", () => {
     function QuestionHarness() {
       const conv = useLiveConversation(row, client);
       return (
-        <QuestionPanel
+        <UnifiedComposerDock
           agentId={row.agent}
           questions={conv.pendingQuestions}
-          failed={conv.questionsFailed}
-          answer={conv.answerQuestions}
-          onSettled={conv.refreshQuestions}
-          onChanged={conv.applyQuestions}
-          feedback={conv.questionFeedback}
+          questionsFailed={conv.questionsFailed}
+          answerQuestions={conv.answerQuestions}
+          onQuestionsSettled={conv.refreshQuestions}
+          onQuestionsChanged={conv.applyQuestions}
+          questionFeedback={conv.questionFeedback}
           preservedDraftIds={conv.inFlightQuestionIds}
         />
       );
@@ -402,7 +406,7 @@ describe("useLiveConversation optimistic question submission", () => {
     fireEvent.change(input, { target: { value: "Ship it" } });
     fireEvent.click(screen.getByRole("button", { name: "Submit" }));
 
-    expect(screen.queryByTestId("pending-questions")).toBeNull();
+    expect(screen.queryByTestId("dock-tab-questions")).toBeNull();
     expect(useStore.getState().questionDrafts[AGENT]?.[1]?.text).toBe("Ship it");
     await waitFor(() => expect(answers).toHaveLength(1));
 
@@ -422,7 +426,7 @@ describe("useLiveConversation optimistic question submission", () => {
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "drop me" } });
     fireEvent.click(screen.getByRole("button", { name: "Submit" }));
 
-    expect(screen.queryByTestId("pending-questions")).toBeNull();
+    expect(screen.queryByTestId("dock-tab-questions")).toBeNull();
     await waitFor(() => expect(answers).toHaveLength(1));
 
     await act(async () => {
@@ -442,7 +446,7 @@ describe("useLiveConversation optimistic question submission", () => {
     fireEvent.change(await screen.findByRole("textbox"), { target: { value: "retry me" } });
     fireEvent.click(screen.getByRole("button", { name: "Submit" }));
 
-    expect(screen.queryByTestId("pending-questions")).toBeNull();
+    expect(screen.queryByTestId("dock-tab-questions")).toBeNull();
     await waitFor(() => expect(answers).toHaveLength(1));
     const firstKey = (answers[0].body as { operation_key: string }).operation_key;
 
@@ -457,5 +461,61 @@ describe("useLiveConversation optimistic question submission", () => {
     fireEvent.click(screen.getByRole("button", { name: "Submit" }));
     await waitFor(() => expect(answers).toHaveLength(2));
     expect((answers[1].body as { operation_key: string }).operation_key).toBe(firstKey);
+  });
+
+  it("shows cached open questions immediately on revisit under the 5-minute staleTime default", async () => {
+    const agentA: LiveChatAgent = { ...row, agent: "0190a000-0000-7000-8000-000000452101", alias: "2101" };
+    const agentB: LiveChatAgent = { ...row, agent: "0190a000-0000-7000-8000-000000450018", alias: "18" };
+    const scope = { roster: { agents: [agentA, agentB], unavailableHosts: [] } };
+    const client = createLiveChatClient(
+      () => scope,
+      (path) => {
+        if (path.includes(agentA.agent) && path.endsWith("/questions")) {
+          return Promise.resolve({ open: [q(1)] });
+        }
+        if (path.includes(agentB.agent) && path.endsWith("/questions")) {
+          return Promise.resolve({ open: [] });
+        }
+        if (path.includes("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
+        if (path.includes("/timeline?")) return Promise.resolve(v4Page([]));
+        return Promise.reject(new Error(`unexpected ${path}`));
+      },
+      (_path, signal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true })),
+    );
+
+    function SwitchHarness({ active }: { readonly active: LiveChatAgent }) {
+      const conv = useLiveConversation(active, client);
+      return (
+        <UnifiedComposerDock
+          key={active.agent}
+          agentId={active.agent}
+          questions={conv.pendingQuestions}
+          questionsFailed={conv.questionsFailed}
+          answerQuestions={conv.answerQuestions}
+          onQuestionsSettled={conv.refreshQuestions}
+          onQuestionsChanged={conv.applyQuestions}
+        />
+      );
+    }
+
+    useStore.setState({ questionDrafts: {}, questionPanelCollapsed: {} });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 5 * 60_000 } } });
+    const renderView = (active: LiveChatAgent) => (
+      <WallClockProvider wallNow={() => Date.parse("2026-12-21T00:00:05Z")}>
+        <QueryClientProvider client={qc}>
+          <SwitchHarness active={active} />
+        </QueryClientProvider>
+      </WallClockProvider>
+    );
+
+    const { rerender } = renderWithBrowser(renderView(agentA));
+    await waitFor(() => expect(screen.getByText("Question 1")).toBeTruthy());
+
+    rerender(renderView(agentB));
+    await waitFor(() => expect(screen.queryByTestId("dock-tab-questions")).toBeNull());
+
+    // Returning to #2101 must display the cached open question immediately without waiting for refetch.
+    rerender(renderView(agentA));
+    expect(screen.getByText("Question 1")).toBeTruthy();
   });
 });

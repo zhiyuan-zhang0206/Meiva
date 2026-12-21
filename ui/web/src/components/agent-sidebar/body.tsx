@@ -5,9 +5,10 @@ import { useMemo } from "react";
 import { AgentHoverGroup } from "@/components/agents/agent-row";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
+import { visibleAgentTree } from "@/lib/agents/live-tree";
 import { cn } from "@/lib/format/utils";
 
-import { LiveAgentTree, visibleAgentTree } from "./live-tree";
+import { LiveAgentTree } from "./live-tree";
 import type { InnerProps } from "./types";
 import { FLEX, FLEX_1, MIN_H_0 } from "@/lib/layout/layout";
 

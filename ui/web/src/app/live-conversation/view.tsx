@@ -116,6 +116,7 @@ export function useLiveConversation(
   const questions = useQuery({
     queryKey: questionsKey,
     enabled: row !== undefined,
+    staleTime: 0,
     retry: false,
     queryFn: ({ signal }) => row ? client.questions(row, signal) : Promise.reject(new Error("Missing agent.")),
   });
@@ -140,12 +141,11 @@ export function useLiveConversation(
     [questionFeedbacks, scope],
   );
   const pendingQuestions = useMemo(() => {
-    if (!questions.isFetchedAfterMount) return [];
     const rows = questions.data ?? [];
     if (!inFlightQuestionIds?.length) return rows;
     const hidden = new Set(inFlightQuestionIds);
     return rows.filter((q) => !hidden.has(q.id));
-  }, [inFlightQuestionIds, questions.data, questions.isFetchedAfterMount]);
+  }, [inFlightQuestionIds, questions.data]);
   const answerQuestions = useCallback(async (body: AnswerQuestions, operationKey: string) => {
     if (!row || !scope) throw new Error("Missing live Chat grant.");
     const targetRow = row;

@@ -1,13 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 
 import { AgentSidebar } from "@/components/agent-sidebar";
 import { Composer } from "@/components/conversation/composer";
 import { UploadButton } from "@/components/conversation/upload-button";
 import { HeaderBar } from "@/components/shell/header-bar";
 import { FocusReporter } from "@/lib/focus/focus-reporter";
+import type { AgentUuid } from "@/lib/contracts/types";
 import { useLiveChatView } from "@/lib/transport/transport-context";
 import { TimelineView } from "@/components/timeline";
 import { useConversationSelection } from "@/lib/agents/use-conversation-selection";
@@ -55,14 +56,20 @@ function HomePageWiring({ bfcacheId, selectedAddress }: {
   const focusComposer = useStore((state) => state.focusComposer);
   const composerFocusToken = useStore((state) => state.composerFocusToken);
   const setMobileSidebarOpen = useStore((state) => state.setMobileSidebarOpen);
+  const showHiddenLiveAgents = useStore((state) => state.showHiddenLiveAgents);
+  const setActiveId = useStore((state) => state.setActiveId);
+  const selectAgent = useCallback((agent: AgentUuid) => {
+    setActiveId(agent);
+    setMobileSidebarOpen(false);
+  }, [setActiveId, setMobileSidebarOpen]);
   const breakpoint = useBreakpoint();
   const live = useLiveChatView();
   useConversationSelection(live?.agents);
   const [sidebarOpen, setSidebarOpen] = useSidebarOpen();
   const [contextPanelOpen, setContextPanelOpen] = useContextPanelOpen();
   const store = useMemo(
-    () => ({ focusComposer, composerFocusToken, setMobileSidebarOpen }),
-    [focusComposer, composerFocusToken, setMobileSidebarOpen],
+    () => ({ focusComposer, composerFocusToken, setMobileSidebarOpen, showHiddenLiveAgents, selectAgent }),
+    [focusComposer, composerFocusToken, setMobileSidebarOpen, showHiddenLiveAgents, selectAgent],
   );
   const sidebar = useMemo(
     () => ({ open: sidebarOpen, setOpen: setSidebarOpen }),

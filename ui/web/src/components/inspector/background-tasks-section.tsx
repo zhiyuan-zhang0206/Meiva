@@ -13,9 +13,10 @@ import {
   LIVE_LIVENESS_LABELS,
   useAgentRowHover,
 } from "@/components/agents/agent-row";
-import { LiveAgentTree, visibleAgentTree, type LiveNode } from "@/components/agent-sidebar/live-tree";
-import { activeLiveSubagents, AGENT_ACTIVITIES, RowActivity } from "@/components/agents/row-activity";
+import { LiveAgentTree } from "@/components/agent-sidebar/live-tree";
+import { AGENT_ACTIVITIES, RowActivity } from "@/components/agents/row-activity";
 import { Section } from "@/components/inspector/inspector-section";
+import { activeLiveSubagents, visibleAgentTree, type LiveNode } from "@/lib/agents/live-tree";
 import { agentLivenessState, isAgentActive, isAgentUuid, isAgentWorking, liveConversationAddress, type AgentLivenessState, type AgentUuid, type LiveConversationLink, type LiveShell, type LiveSubagent } from "@/lib/contracts/types";
 import { useNow } from "@/lib/format/now/use-now";
 import { useWallDate } from "@/lib/format/now/use-wall-date";

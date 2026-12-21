@@ -1,0 +1,363 @@
+"use client";
+
+import { Bot, ChevronUp, CircleHelp, Clock, ListChecks, MessageSquareMore, SquareTerminal } from "lucide-react";
+import { useId, useMemo, useRef, useState } from "react";
+
+import {
+  QuestionBatchActions,
+  QuestionBatchBody,
+  useQuestionBatch,
+  type QuestionBatchAnswer,
+} from "@/components/notifications/questions-form";
+import type { DockDescendant } from "@/lib/agents/live-tree";
+import type {
+  AgentStepsSnapshot,
+  AgentUuid,
+  InspectorScheduleInfo,
+  LiveShell,
+  PendingChatMessage,
+  QuestionDisplay,
+} from "@/lib/contracts/types";
+import { cn } from "@/lib/format/utils";
+import { FLEX, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
+import { useStore } from "@/lib/state/store";
+import type { QuestionSubmitFeedback } from "@/lib/transport/transport-context";
+
+import {
+  PendingDockPanel,
+  RunningDockPanel,
+  SchedulesDockPanel,
+  StepsDockPanel,
+  userPending,
+  type AttachmentReader,
+} from "./dock-panels";
+
+type DockTabId = "questions" | "steps" | "running" | "schedules" | "pending";
+
+const EMPTY_STEPS: AgentStepsSnapshot = { goal: null, steps: [], updated_at: null, max_visible_items: 6 };
+const NO_SHELLS: readonly LiveShell[] = [];
+const NO_DESCENDANTS: readonly DockDescendant[] = [];
+const NO_SCHEDULES: readonly InspectorScheduleInfo[] = [];
+const NO_PENDING: readonly PendingChatMessage[] = [];
+const NO_QUESTIONS: readonly never[] = [];
+const NO_ANSWER = () => Promise.resolve({ kind: "settled" as const });
+const NO_SETTLED = () => undefined;
+const NO_CHANGED = () => undefined;
+
+const tabClass = (active: boolean) => cn(
+  "h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2",
+  active ? "bg-accent text-foreground font-medium" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+  FLEX,
+);
+
+function runningAriaLabel(shellCount: number, descendantCount: number): string {
+  const parts: string[] = [];
+  if (shellCount > 0) parts.push(shellCount === 1 ? "1 running shell" : `${shellCount} running shells`);
+  if (descendantCount > 0) parts.push(descendantCount === 1 ? "1 active descendant" : `${descendantCount} active descendants`);
+  return parts.join(", ");
+}
+
+export interface UnifiedComposerDockProps<T extends QuestionDisplay = QuestionDisplay> {
+  readonly agentId: string | number;
+  readonly maxWidthCss?: string;
+  readonly questions?: readonly T[];
+  readonly questionsFailed?: boolean;
+  readonly answerQuestions?: QuestionBatchAnswer<T>;
+  readonly answerable?: boolean;
+  readonly onQuestionsSettled?: (ids: number[]) => void | Promise<void>;
+  readonly onQuestionsChanged?: (open: T[]) => void;
+  readonly questionFeedback?: QuestionSubmitFeedback;
+  readonly preservedDraftIds?: readonly number[];
+  readonly steps?: AgentStepsSnapshot;
+  readonly shells?: readonly LiveShell[];
+  readonly descendants?: readonly DockDescendant[];
+  readonly schedules?: readonly InspectorScheduleInfo[];
+  readonly pendingMessages?: readonly PendingChatMessage[];
+  readonly host?: AttachmentReader;
+  readonly onSelectAgent?: (agent: AgentUuid) => void;
+}
+
+export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>({
+  agentId,
+  maxWidthCss,
+  questions = NO_QUESTIONS,
+  questionsFailed = false,
+  answerQuestions,
+  answerable = true,
+  onQuestionsSettled,
+  onQuestionsChanged,
+  questionFeedback,
+  preservedDraftIds,
+  steps,
+  shells = NO_SHELLS,
+  descendants = NO_DESCENDANTS,
+  schedules = NO_SCHEDULES,
+  pendingMessages = NO_PENDING,
+  host,
+  onSelectAgent,
+}: UnifiedComposerDockProps<T>) {
+  const questionsCollapsed = useStore((s) => Boolean(s.questionPanelCollapsed[agentId]));
+  const toggleQuestionPanel = useStore((s) => s.toggleQuestionPanel);
+  const panelId = useId();
+  const panelBodyRef = useRef<HTMLDivElement>(null);
+
+  const queuedPending = useMemo(() => userPending(pendingMessages), [pendingMessages]);
+  const hasQuestionsTab = questions.length > 0 || questionsFailed;
+  const stepCount = steps?.steps.length ?? 0;
+  const doneCount = useMemo(
+    () => (steps?.steps ?? []).filter((step) => step.status === "done").length,
+    [steps],
+  );
+  const hasStepsTab = stepCount > 0;
+  const hasRunningTab = shells.length > 0 || descendants.length > 0;
+  const hasSchedulesTab = schedules.length > 0;
+  const hasPendingTab = queuedPending.length > 0;
+
+  const visibleTabs: DockTabId[] = [];
+  if (hasQuestionsTab) visibleTabs.push("questions");
+  if (hasStepsTab) visibleTabs.push("steps");
+  if (hasRunningTab) visibleTabs.push("running");
+  if (hasSchedulesTab) visibleTabs.push("schedules");
+  if (hasPendingTab) visibleTabs.push("pending");
+
+  const [selectedTab, setSelectedTab] = useState<DockTabId | null>(() => {
+    if (hasQuestionsTab) return "questions";
+    return visibleTabs[0] ?? null;
+  });
+  const [expanded, setExpanded] = useState<boolean>(() => {
+    if (questions.length > 0) return !questionsCollapsed;
+    if (questionsFailed) return true;
+    return false;
+  });
+
+  const [prevQuestionCount, setPrevQuestionCount] = useState(questions.length);
+  if (prevQuestionCount !== questions.length) {
+    setPrevQuestionCount(questions.length);
+    if (prevQuestionCount === 0 && questions.length > 0) {
+      setSelectedTab("questions");
+      if (!questionsCollapsed) setExpanded(true);
+    }
+  }
+
+  const [prevQuestionsFailed, setPrevQuestionsFailed] = useState(questionsFailed);
+  if (prevQuestionsFailed !== questionsFailed) {
+    setPrevQuestionsFailed(questionsFailed);
+    if (!prevQuestionsFailed && questionsFailed) {
+      setSelectedTab("questions");
+      setExpanded(true);
+    }
+  }
+
+  const [prevTabCount, setPrevTabCount] = useState(visibleTabs.length);
+  if (prevTabCount !== visibleTabs.length) {
+    setPrevTabCount(visibleTabs.length);
+    if (prevTabCount > 0 && visibleTabs.length === 0) {
+      setExpanded(false);
+    }
+  }
+
+  const activeTab: DockTabId | null = selectedTab !== null && visibleTabs.includes(selectedTab)
+    ? selectedTab
+    : (visibleTabs[0] ?? null);
+
+  const canAnswerQuestions = Boolean(answerQuestions && onQuestionsSettled && onQuestionsChanged);
+  const questionBatch = useQuestionBatch<T>({
+    agentId,
+    questions,
+    answer: answerQuestions ?? NO_ANSWER,
+    answerable,
+    onSettled: onQuestionsSettled ?? NO_SETTLED,
+    onChanged: onQuestionsChanged ?? NO_CHANGED,
+    feedback: questionFeedback,
+    preservedDraftIds,
+    rootRef: panelBodyRef,
+  });
+
+  if (visibleTabs.length === 0) return null;
+
+  const syncQuestionDisclosure = (nextExpanded: boolean) => {
+    if (nextExpanded && questionsCollapsed) toggleQuestionPanel(agentId);
+    else if (!nextExpanded && !questionsCollapsed) toggleQuestionPanel(agentId);
+  };
+
+  const handleToggle = () => {
+    const nextExpanded = !expanded;
+    setExpanded(nextExpanded);
+    if (activeTab === "questions" && questions.length > 0) {
+      syncQuestionDisclosure(nextExpanded);
+    }
+  };
+
+  const handleSelectTab = (tab: DockTabId) => {
+    if (tab === activeTab) {
+      handleToggle();
+      return;
+    }
+    setSelectedTab(tab);
+    setExpanded(true);
+  };
+
+  const showQuestionActions = expanded && activeTab === "questions" && questions.length > 0 && canAnswerQuestions;
+
+  return (
+    <section
+      data-testid="composer-dock"
+      data-composer-dock={expanded ? "open" : "closed"}
+      aria-label="Agent dock"
+      className="pointer-events-auto relative z-30 mx-auto h-[54px] w-full bg-background"
+      style={maxWidthCss ? { maxWidth: maxWidthCss } : undefined}
+    >
+      <div
+        className={cn(
+          "absolute inset-x-4 bottom-2 rounded-xl border border-border/80 bg-background shadow-md dark:shadow-black/30",
+          OVERFLOW_HIDDEN,
+        )}
+      >
+        <div
+          id={panelId}
+          ref={panelBodyRef}
+          hidden={!expanded}
+          className="border-b border-border/40"
+        >
+          {hasQuestionsTab && (
+            <div hidden={activeTab !== "questions"}>
+              {questionsFailed && (
+                <p role="status" className="px-4 py-2.5 text-xs text-muted-foreground">
+                  {"Could not load pending questions."}
+                </p>
+              )}
+              {questions.length > 0 && canAnswerQuestions && (
+                <QuestionBatchBody batch={questionBatch} showAskedAt />
+              )}
+            </div>
+          )}
+          {expanded && activeTab === "steps" && (
+            <StepsDockPanel snapshot={steps ?? EMPTY_STEPS} expanded={expanded} />
+          )}
+          {expanded && activeTab === "running" && (
+            <RunningDockPanel shells={shells} descendants={descendants} onSelectAgent={onSelectAgent} />
+          )}
+          {expanded && activeTab === "schedules" && (
+            <SchedulesDockPanel schedules={schedules} />
+          )}
+          {expanded && activeTab === "pending" && (
+            <PendingDockPanel items={queuedPending} host={host} />
+          )}
+        </div>
+        <div className={cn("min-h-11 items-center gap-1.5 px-1.5 py-1.5", FLEX)}>
+          <button
+            type="button"
+            data-testid="composer-dock-toggle"
+            aria-label={expanded ? "Collapse dock" : "Expand dock"}
+            aria-expanded={expanded}
+            aria-controls={panelId}
+            onClick={handleToggle}
+            className={cn(
+              "h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2",
+              FLEX,
+            )}
+          >
+            <ChevronUp aria-hidden className={cn("size-4", expanded && "rotate-180")} />
+          </button>
+          <div
+            className={cn(
+              "overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+              MIN_W_0,
+            )}
+          >
+            <div role="tablist" aria-label="Agent dock tabs" className={cn("w-max items-center gap-0.5", FLEX)}>
+              {hasQuestionsTab && (
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="dock-tab-questions"
+                  aria-selected={activeTab === "questions"}
+                  onClick={() => handleSelectTab("questions")}
+                  className={tabClass(activeTab === "questions")}
+                >
+                  <CircleHelp aria-hidden className="size-3.5 shrink-0" />
+                  <span>Questions</span>
+                  {questions.length > 0 && <span className="tabular-nums">{questions.length}</span>}
+                </button>
+              )}
+              {hasStepsTab && (
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="dock-tab-steps"
+                  aria-selected={activeTab === "steps"}
+                  onClick={() => handleSelectTab("steps")}
+                  className={tabClass(activeTab === "steps")}
+                >
+                  <ListChecks aria-hidden className="size-3.5 shrink-0" />
+                  <span>Steps</span>
+                  <span className="tabular-nums">{`${doneCount}/${stepCount}`}</span>
+                </button>
+              )}
+              {hasRunningTab && (
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="dock-tab-running"
+                  aria-selected={activeTab === "running"}
+                  aria-label={runningAriaLabel(shells.length, descendants.length)}
+                  onClick={() => handleSelectTab("running")}
+                  className={tabClass(activeTab === "running")}
+                >
+                  {shells.length > 0 && (
+                    <span className={cn("items-center gap-1", FLEX)}>
+                      <SquareTerminal aria-hidden className="size-3.5 shrink-0" />
+                      <span className="tabular-nums">{shells.length}</span>
+                    </span>
+                  )}
+                  {shells.length > 0 && descendants.length > 0 && (
+                    <span aria-hidden className="text-muted-foreground/60">·</span>
+                  )}
+                  {descendants.length > 0 && (
+                    <span className={cn("items-center gap-1", FLEX)}>
+                      <Bot aria-hidden className="size-3.5 shrink-0" />
+                      <span className="tabular-nums">{descendants.length}</span>
+                    </span>
+                  )}
+                </button>
+              )}
+              {hasSchedulesTab && (
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="dock-tab-schedules"
+                  aria-selected={activeTab === "schedules"}
+                  onClick={() => handleSelectTab("schedules")}
+                  className={tabClass(activeTab === "schedules")}
+                >
+                  <Clock aria-hidden className="size-3.5 shrink-0" />
+                  <span>Schedules</span>
+                  <span className="tabular-nums">{schedules.length}</span>
+                </button>
+              )}
+              {hasPendingTab && (
+                <button
+                  type="button"
+                  role="tab"
+                  data-testid="dock-tab-pending"
+                  aria-selected={activeTab === "pending"}
+                  onClick={() => handleSelectTab("pending")}
+                  className={tabClass(activeTab === "pending")}
+                >
+                  <MessageSquareMore aria-hidden className="size-3.5 shrink-0" />
+                  <span>Pending</span>
+                  <span className="tabular-nums">{queuedPending.length}</span>
+                </button>
+              )}
+            </div>
+          </div>
+          {showQuestionActions && (
+            <div className={cn("ml-auto shrink-0 items-center gap-1", FLEX)}>
+              <QuestionBatchActions batch={questionBatch} />
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}

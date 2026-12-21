@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { LiveAgentTree, visibleAgentTree } from "@/components/agent-sidebar/live-tree";
+import { LiveAgentTree } from "@/components/agent-sidebar/live-tree";
+import { visibleAgentTree } from "@/lib/agents/live-tree";
 import type { LiveConversationLink } from "@/lib/contracts/types";
 import { readLiveRosterResult } from "@/lib/transport/host/live-wire";
 import { useStore } from "@/lib/state/store";

@@ -112,7 +112,7 @@ export function ScrollToBottomButton({ atBottom, onClick }: { atBottom: boolean;
       data-scroll-to-bottom
       style={{ bottom: `calc(1rem + var(${FOOTER_HEIGHT_VAR}, 0px))` }}
       className={cn(
-        "absolute left-1/2 -translate-x-1/2 z-30",
+        "absolute left-1/2 -translate-x-1/2 z-20",
         FLOATING_DISC_SURFACE_CLASS,
         "hover:shadow-lg hover:text-foreground transition-colors duration-300 ease-out",
       )}

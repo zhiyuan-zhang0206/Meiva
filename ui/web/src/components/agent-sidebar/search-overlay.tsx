@@ -9,7 +9,8 @@ import { liveConversationLabel, type ConversationAddress, type LiveConversationL
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
-import { compareLiveAliases, useSelectLiveRow } from "./live-tree";
+import { compareLiveAliases } from "@/lib/agents/live-tree";
+import { useSelectLiveRow } from "./live-tree";
 import { SEARCH_AGENTS } from "@/lib/shared-copy";
 
 const MAX_QUERY_LENGTH = 200;

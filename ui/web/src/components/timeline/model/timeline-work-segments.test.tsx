@@ -195,7 +195,7 @@ it("excludes pending user_message items from TimelineView until promoted to comp
   const work1b = makeItem({ item_id: "w2", kind: "reasoning", payload: "step 2", status: "completed", started_at: "2026-12-21T08:00:01Z", ended_at: "2026-12-21T08:00:02Z" });
   const reply1 = makeItem({ item_id: "a1", kind: "assistant_message", payload: "Assistant 1", reply_mode: "naive", status: "completed" });
 
-  // While Turn 1 is streaming, pending User 2 lives exclusively in PendingStrip and is absent from TimelineView.
+  // While Turn 1 is streaming, pending User 2 lives exclusively in the dock Pending tab and is absent from TimelineView.
   const streamingItems = [user1, pending2, work1];
   const streamingGroups = groupTimelineSegments(streamingItems);
   expect(streamingGroups.map((g) => g.kind === "turn" ? "turn" : g.member.item.item_id)).toEqual([

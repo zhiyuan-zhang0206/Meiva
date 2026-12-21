@@ -9,6 +9,7 @@ import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
 import { WorkingRing } from "@/components/ui/working-ring";
 import type { InspectorScheduleInfo } from "@/lib/contracts/types";
 import { formatEffortDisplayName, formatHarnessDisplayName } from "@/lib/format/config/config-display";
+import { formatScheduleFrequency, scheduleTriggerLabel } from "@/lib/format/schedule";
 import { formatRelative } from "@/lib/format/time";
 import { useNow } from "@/lib/format/now/use-now";
 import { useTimeFormat } from "@/lib/format/use-time-format";
@@ -17,61 +18,6 @@ import { FLEX } from "@/lib/layout/layout";
 import { harnessLabel } from "@/lib/harness/harness";
 import { useWallNow } from "@/lib/transport/transport-context";
 import { SOURCE_HARNESS, harnessSessionScope } from "@/lib/shared-copy";
-
-import { formatInterval } from "./inspector-cost-section";
-
-function formatCronFrequency(expr: string | null | undefined): string {
-  if (!expr) return "cron";
-  const parts = expr.trim().split(/\s+/);
-  if (parts.length !== 5) return expr.trim();
-  const [minute, hour, dom, month, dow] = parts;
-  if (minute === "*" && hour === "*" && dom === "*" && month === "*" && dow === "*") {
-    return "every 1m";
-  }
-  const everyMin = /^\*\/(\d+)$/.exec(minute);
-  if (everyMin && hour === "*" && dom === "*" && month === "*" && dow === "*") {
-    return `every ${everyMin[1]}m`;
-  }
-  const isFixedNum = (value: string) => /^\d+$/.test(value);
-  if (isFixedNum(minute) && hour === "*" && dom === "*" && month === "*" && dow === "*") {
-    return "hourly";
-  }
-  const everyHour = /^\*\/(\d+)$/.exec(hour);
-  if (isFixedNum(minute) && everyHour && dom === "*" && month === "*" && dow === "*") {
-    return `every ${everyHour[1]}h`;
-  }
-  if (isFixedNum(minute) && isFixedNum(hour) && dom === "*" && month === "*") {
-    return dow === "*" ? "daily" : "weekly";
-  }
-  if (isFixedNum(minute) && isFixedNum(hour) && dom !== "*" && month === "*" && dow === "*") {
-    return "monthly";
-  }
-  return expr.trim();
-}
-
-function formatScheduleFrequency(schedule: InspectorScheduleInfo): string {
-  if (schedule.trigger_kind === "at") return "once";
-  if (schedule.trigger_kind === "every" && schedule.interval_seconds != null) {
-    return `every ${formatInterval(schedule.interval_seconds)}`;
-  }
-  if (schedule.trigger_kind === "cron") {
-    return formatCronFrequency(schedule.cron_expr);
-  }
-  return schedule.trigger_kind;
-}
-
-function scheduleTriggerLabel(schedule: InspectorScheduleInfo): string {
-  if (schedule.trigger_kind === "cron" && schedule.cron_expr) {
-    return `cron ${schedule.cron_expr}`;
-  }
-  if (schedule.trigger_kind === "every" && schedule.interval_seconds != null) {
-    return `every ${formatInterval(schedule.interval_seconds)}`;
-  }
-  if (schedule.trigger_kind === "at" && schedule.run_at) {
-    return `at ${schedule.run_at}`;
-  }
-  return schedule.trigger_kind;
-}
 
 export function SchedulesSection({ schedules }: {
   schedules: readonly InspectorScheduleInfo[] | undefined;

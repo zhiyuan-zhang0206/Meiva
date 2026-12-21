@@ -125,7 +125,7 @@ export function groupTimelineSegments(
     const { item } = member;
     if (!item.runtimeTurnBoundary && isSilentTimelineItem(item, isMetadataOnly)) continue;
     // Pending inbox user messages have not yet entered the LLM context window; they live
-    // exclusively in PendingStrip and never render inside the message list.
+    // exclusively in the composer dock Pending tab and never render inside the message list.
     if (isPendingUserMessage(item)) continue;
     const activeHostInput = item.kind === "user_message" && inboundKind(item.source) === "human" &&
       item.hostWorkTurn?.active === true;

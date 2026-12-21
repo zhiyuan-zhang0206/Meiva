@@ -213,14 +213,3 @@ function usd(amount: number): string {
 function unpricedLine(count: number): string | undefined {
   return count > 0 ? `${String(count)} unpriced` : undefined;
 }
-
-export function formatInterval(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`;
-  const m = Math.round(seconds / 60);
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
-  const d = Math.floor(h / 24);
-  const remH = h % 24;
-  return remH ? `${d}d ${remH}h` : `${d}d`;
-}

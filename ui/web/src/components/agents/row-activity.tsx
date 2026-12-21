@@ -1,6 +1,5 @@
 import { Bot, Clock, SquareTerminal } from "lucide-react";
 
-import { isAgentWorking, type LiveSubagent } from "@/lib/contracts/types";
 import type { InspectorActivitySection } from "@/lib/state/store";
 
 const BACKGROUND_SHELLS_TITLE = "Background Shells";
@@ -108,23 +107,4 @@ export function RowActivity({ agent, onInspect }: {
       </button>
     );
   });
-}
-
-export function isSubagentActive(worker: LiveSubagent): boolean {
-  if (worker.active != null) return worker.active;
-  if (worker.liveness != null) return worker.liveness === "working" || worker.liveness === "active";
-  return (
-    isAgentWorking(worker) ||
-    Boolean(worker.has_live_schedule) ||
-    Boolean(worker.has_live_background) ||
-    worker.active_shells_count > 0 ||
-    worker.active_schedules_count > 0 ||
-    (worker.active_descendants_count ?? 0) > 0 ||
-    worker.active_workers_count > 0
-  );
-}
-
-export function activeLiveSubagents(workers: readonly LiveSubagent[] | undefined): LiveSubagent[] {
-  if (!workers) return [];
-  return workers.filter((worker) => !worker.display_to_user && isSubagentActive(worker));
 }
