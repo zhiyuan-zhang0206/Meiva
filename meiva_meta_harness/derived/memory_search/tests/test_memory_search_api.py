@@ -593,3 +593,62 @@ def test_search_text_single_hop_returns_content_hash_and_embedding_space(tmp_pat
     unconfigured = build_app(store, _MAX_BATCH_ROWS, embedding_dim=_DIM)
     with TestClient(unconfigured, client=("127.0.0.1", 50000)) as client:
         assert client.post("/v1/search_text", json={"query": "hello", "k": 2}).status_code == 503
+
+
+def test_search_text_uses_gemini_query_embedder_and_returns_raw_cosine_scores(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    import httpx
+
+    from base.api_contracts.harness.model.embedding_space import GEMINI_DESCRIPTOR
+    from base.embeddings.gemini import ENDPOINT, GeminiQueryEmbedder
+
+    dim = GEMINI_DESCRIPTOR.dim
+    fp = GEMINI_DESCRIPTOR.fingerprint
+    doc_a = np.zeros(dim, dtype=np.float32)
+    doc_a[0] = 1.0
+    doc_b = np.zeros(dim, dtype=np.float32)
+    doc_b[0] = 0.6
+    doc_b[1] = 0.8
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        payload = json.loads(request.content.decode("utf-8"))
+        text = payload["requests"][0]["content"]["parts"][0]["text"]
+        if text == "zero":
+            vec = [0.0] * dim
+        elif text == "nan":
+            return httpx.Response(200, content=b'{"embeddings":[{"values":[1e309]}]}')
+        else:
+            vec = doc_a.tolist()
+        return httpx.Response(200, json={"embeddings": [{"values": vec}]})
+
+    embedder = GeminiQueryEmbedder(
+        timeout_s=5.0,
+        api_key="fixture-gemini-key",
+        transport=httpx.MockTransport(respond),
+    )
+    store = MemoryStore(tmp_path / "gemini.npz", dim=dim, fingerprint=fp)
+    store.upsert("notes/a.md", 1.0, "hash-a", doc_a, kind="body", chunk_idx=0)
+    store.upsert("notes/b.md", 1.0, "hash-b", doc_b, kind="body", chunk_idx=0)
+    app = build_app(store, _MAX_BATCH_ROWS, embedding_dim=dim, query_embedder=embedder)
+
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        resp = client.post("/v1/search_text", json={"query": "hello", "k": 2})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["embedding_space"] == fp
+        assert [h["path"] for h in body["hits"]] == ["notes/a.md", "notes/b.md"]
+        assert body["hits"][0]["score"] == pytest.approx(1.0)
+        assert body["hits"][1]["score"] == pytest.approx(0.6)
+        assert client.post("/v1/search_text", json={"query": "zero", "k": 2}).status_code == 503
+        assert client.post("/v1/search_text", json={"query": "nan", "k": 2}).status_code == 503
+
+    assert str(seen[0].url) == ENDPOINT
+    assert seen[0].headers["x-goog-api-key"] == "fixture-gemini-key"
+    req_body = json.loads(seen[0].content.decode("utf-8"))
+    assert req_body["requests"][0]["taskType"] == "RETRIEVAL_QUERY"
+    assert req_body["requests"][0]["outputDimensionality"] == dim

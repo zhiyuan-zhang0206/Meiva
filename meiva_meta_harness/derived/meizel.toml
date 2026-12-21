@@ -1,1 +1,1 @@
-exports = ["embeddinggemma", "memory_search"]
+exports = ["memory_search"]

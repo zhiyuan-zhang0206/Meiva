@@ -50,7 +50,6 @@ def test_excluded_basenames_must_be_plain_file_names() -> None:
 
 def test_inputs_keep_the_api_key_out_of_the_repr() -> None:
     inputs = MemoryIndexerInputs(
-        embedding_name="gemini",
         embed_timeout_s=60.0,
         api_key="secret-value",
         search_uri="http://127.0.0.1:19531",

@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import re
 from ipaddress import ip_address, ip_network
 from pathlib import Path
-from typing import Annotated, Final, Literal, Self
-from urllib.parse import urlsplit
+from typing import Annotated, Final, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -21,10 +19,7 @@ type PositiveSeconds = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 DEFAULT_EXTRA_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 DEFAULT_BROWSER_PORT: Final[int] = 8280
 DEFAULT_WEB_PORT: Final[int] = 8290
-DEFAULT_EMBEDDING_PORT: Final[int] = 9379
 DEFAULT_EMBED_TIMEOUT_S: Final[float] = 60.0
-DEFAULT_MAX_INPUT_LENGTH: Final[int] = 8192
-_REVISION_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
 def _require_abs_path(value: Path | None, *, field_name: str) -> Path | None:
@@ -71,48 +66,6 @@ class HostUnitConfig(_Strict):
         return self
 
 
-class EmbeddingDeployConfig(_Strict):
-    """The one embedding service source: locator shared by host and memory sidecars."""
-
-    endpoint: str
-    model: str
-    revision: str
-
-    @field_validator("endpoint")
-    @classmethod
-    def _validate_endpoint(cls, value: str) -> str:
-        text = _require_non_empty(value, field_name="embedding.endpoint")
-        parsed = urlsplit(text)
-        if (
-            parsed.scheme not in {"http", "https"}
-            or not parsed.hostname
-            or parsed.username is not None
-            or parsed.password is not None
-            or parsed.query
-            or parsed.fragment
-            or not parsed.path.endswith("/v1/embeddings")
-        ):
-            raise ValueError(
-                "embedding.endpoint must be an HTTP(S) /v1/embeddings URL without credentials"
-            )
-        return text
-
-    @field_validator("model")
-    @classmethod
-    def _validate_model(cls, value: str) -> str:
-        return _require_non_empty(value, field_name="embedding.model")
-
-    @field_validator("revision")
-    @classmethod
-    def _validate_revision(cls, value: str) -> str:
-        text = _require_non_empty(value, field_name="embedding.revision")
-        if _REVISION_RE.fullmatch(text) is None:
-            raise ValueError(
-                "embedding.revision must be a lowercase 40-hex or 64-hex artifact/checkpoint id"
-            )
-        return text
-
-
 class SidecarDeployConfig(_Strict):
     """Common per-sidecar launch values; `python_bin` overrides `deploy.python_bin`."""
 
@@ -124,40 +77,9 @@ class SidecarDeployConfig(_Strict):
         return _require_abs_path(value, field_name="sidecar python_bin")
 
 
-class EmbeddingGemmaSidecarConfig(SidecarDeployConfig):
-    """Server-side launch values; `model` and `revision` come from `deploy.embedding`."""
-
-    model_path: str
-    device: Literal["cpu", "gpu"]
-    cache_dir: Path
-    max_input_length: Annotated[int, Field(ge=1)] = DEFAULT_MAX_INPUT_LENGTH
-    bind_host: str
-    port: Port = DEFAULT_EMBEDDING_PORT
-    litert_path: str | None = None
-
-    @field_validator("model_path", "bind_host")
-    @classmethod
-    def _validate_text(cls, value: str) -> str:
-        return _require_non_empty(value, field_name="embeddinggemma sidecar value")
-
-    @field_validator("cache_dir")
-    @classmethod
-    def _validate_cache_dir(cls, value: Path) -> Path:
-        _ = _require_abs_path(value, field_name="embeddinggemma cache_dir")
-        return value
-
-    @field_validator("litert_path")
-    @classmethod
-    def _validate_litert_path(cls, value: str | None) -> str | None:
-        if value is not None:
-            _ = _require_non_empty(value, field_name="embeddinggemma litert_path")
-        return value
-
-
 class MemoryIndexerSidecarConfig(SidecarDeployConfig):
-    """Memory-indexer launch values; embedding location comes from `deploy.embedding`."""
+    """Memory-indexer launch values; uses remote Gemini Embedding 2."""
 
-    embedding_backend: Literal["gemini", "embeddinggemma"] = "embeddinggemma"
     health_port: Port = FIXED_PORTS["memory_indexer"]
     memory_dir: Path
     embed_timeout: PositiveSeconds = DEFAULT_EMBED_TIMEOUT_S
@@ -170,9 +92,8 @@ class MemoryIndexerSidecarConfig(SidecarDeployConfig):
 
 
 class MemorySearchSidecarConfig(SidecarDeployConfig):
-    """Memory-search launch values; its port and revision are derived from the host owners."""
+    """Memory-search launch values; embeds queries with remote Gemini Embedding 2."""
 
-    embedding_backend: Literal["gemini", "embeddinggemma"] = "embeddinggemma"
     data_dir: Path
     bind_host: str = "127.0.0.1"
     require_auth: bool = False
@@ -233,7 +154,6 @@ class SidecarsConfig(_Strict):
     pty_sessions: SidecarDeployConfig = Field(
         default_factory=SidecarDeployConfig, alias="pty-sessions"
     )
-    embeddinggemma: EmbeddingGemmaSidecarConfig | None = None
     memory_indexer: MemoryIndexerSidecarConfig | None = Field(default=None, alias="memory-indexer")
     memory_search: MemorySearchSidecarConfig | None = Field(default=None, alias="memory-search")
 
@@ -262,7 +182,6 @@ class LocalDeployConfig(BaseModel):
     host: HostUnitConfig
     meiva_home: Path | None = None
     env: dict[str, str] = Field(default_factory=dict)
-    embedding: EmbeddingDeployConfig | None = None
     sidecars: SidecarsConfig = Field(default_factory=SidecarsConfig)
 
     @field_validator("python_bin", "uv_bin")

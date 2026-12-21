@@ -1,4 +1,4 @@
-exports = ["agent_contract.py", "conversation", "embeddinggemma.py", "ended_with.py", "external_bridge", "harness", "host", "idempotency.py", "identity.py", "lifecycle_signals.py", "machine_identity.py", "memory_search.py", "operation_ids.py", "runtime_event.py", "runtime_locators.py", "usage.py", "web"]
+exports = ["agent_contract.py", "conversation", "ended_with.py", "external_bridge", "harness", "host", "idempotency.py", "identity.py", "lifecycle_signals.py", "machine_identity.py", "memory_search.py", "operation_ids.py", "runtime_event.py", "runtime_locators.py", "usage.py", "web"]
 
 [uses]
 "conversation" = ["agent_contract.py", "harness", "idempotency.py", "runtime_event.py"]
@@ -13,7 +13,6 @@ exports = ["agent_contract.py", "conversation", "embeddinggemma.py", "ended_with
 [purity]
 "." = "ratchet"
 "__init__.py" = "strict"
-"embeddinggemma.py" = "strict"
 "idempotency.py" = "strict"
 "identity.py" = "strict"
 "lifecycle_signals.py" = "strict"

@@ -15,7 +15,6 @@ from meiva_meta_harness.derived.memory_search.config import MemorySearchConfig
 
 DEFAULT_PORT = FIXED_PORTS["memory_search"]
 DEFAULT_MAX_BATCH_ROWS = 65536
-DEFAULT_EMBEDDING_BACKEND = "embeddinggemma"
 DEFAULT_BIND_HOST = "127.0.0.1"
 DEFAULT_EMBEDDING_TIMEOUT_S = 3.0
 
@@ -27,10 +26,6 @@ class _Args(argparse.Namespace):
     port: int
     bind_host: str
     max_batch_rows: int
-    embedding_backend: str
-    embedding_revision: str | None
-    embedding_endpoint: str | None
-    embedding_model: str | None
     embedding_timeout: float
     credentials_file: Path | None
     require_api_key: bool
@@ -47,10 +42,6 @@ def parse_explicit_config(argv: Sequence[str], *, default_home: Path) -> MemoryS
     _ = parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     _ = parser.add_argument("--bind-host", default=DEFAULT_BIND_HOST)
     _ = parser.add_argument("--max-batch-rows", type=int, default=DEFAULT_MAX_BATCH_ROWS)
-    _ = parser.add_argument("--embedding-backend", default=DEFAULT_EMBEDDING_BACKEND)
-    _ = parser.add_argument("--embedding-revision", default=None)
-    _ = parser.add_argument("--embedding-endpoint", default=None)
-    _ = parser.add_argument("--embedding-model", default=None)
     _ = parser.add_argument("--embedding-timeout", type=float, default=DEFAULT_EMBEDDING_TIMEOUT_S)
     _ = parser.add_argument("--credentials-file", type=Path, default=None)
     _ = parser.add_argument("--require-api-key", action="store_true")
@@ -79,14 +70,10 @@ def parse_explicit_config(argv: Sequence[str], *, default_home: Path) -> MemoryS
             memory_search_data_dir=(data_dir or home / "memory-search"),
             memory_search_port=port,
             memory_search_max_batch_rows=max_rows,
-            embedding_name=ns.embedding_backend,
-            embedding_revision=ns.embedding_revision,
             bind_host=ns.bind_host,
             require_auth=ns.require_auth,
             token_file=token_file,
             protected_peer_network=protected_net,
-            embedding_endpoint=ns.embedding_endpoint,
-            embedding_model=ns.embedding_model,
             credentials_file=credentials_file,
             require_api_key=ns.require_api_key,
             embedding_timeout_s=ns.embedding_timeout,

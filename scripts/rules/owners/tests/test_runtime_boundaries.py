@@ -192,15 +192,14 @@ def test_owners_and_readers_pass(path: str, source: str) -> None:
     [
         ("memory_search/app.py", "meiva_meta_harness.derived.memory_search.store", False),
         ("memory_search/app.py", "meiva_meta_harness.derived.memory_search.cache", True),
-        ("embeddinggemma/app.py", "meiva_meta_harness.derived.embeddinggemma.scheduler", False),
-        ("embeddinggemma/engine.py", "meiva_meta_harness.derived.embeddinggemma.scheduler", True),
         ("memory_search/store.py", "base.api_contracts.memory_search", False),
         ("memory_search/store.py", "meiva_harness.derived.memory_indexer.backends.base", True),
         ("memory_search/store.py", "meiva_harness.derived.memory_indexer.backends.numpy", True),
-        ("memory_indexer/embeddings/factory.py", "base.embeddings.client", False),
+        ("memory_search/daemon.py", "base.embeddings.gemini", False),
+        ("memory_indexer/embeddings/factory.py", "base.embeddings.vectors", False),
         (
             "memory_indexer/embeddings/factory.py",
-            "meiva_meta_harness.derived.embeddinggemma.engine",
+            "meiva_meta_harness.derived.memory_search.store",
             True,
         ),
     ],

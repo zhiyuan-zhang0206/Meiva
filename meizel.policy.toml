@@ -42,7 +42,6 @@ usage-ledger-writer-owners = "names"
 "scripts/rules/state/ambient_state/tests/test_thread_owner.py" = "executes sample source the lint rule is exercised on"
 "scripts/audit/module_moves.py" = "imports the old and new module names the user passes on the command line"
 "scripts/ci/tests/test_watch_pr.py" = "executes the watcher template the workflow embeds"
-"meiva_meta_harness/derived/embeddinggemma/engine.py" = "imports the LiteRT-LM runtime (litert_lm) by name at startup: it is installed outside the repository environment, in the interpreter or directory the host configures"
 "tests/ci/test_structure_codegen.py" = "executes the selector script embedded in the CI workflow"
 
 [dynamic-attrs]

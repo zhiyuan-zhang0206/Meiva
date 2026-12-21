@@ -635,9 +635,6 @@ root = "meiva_meta_harness/cli/tests"
 root = "meiva_meta_harness/deploy_tools/composition/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/derived/embeddinggemma/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/derived/memory_search/tests"
 
 [[tool.pyright.executionEnvironments]]

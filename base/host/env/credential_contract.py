@@ -17,8 +17,8 @@ __all__ = ["CREDENTIAL_NAMES", "CredentialSource", "CredentialValues"]
 
 # meiva:note
 # The closed set of credential names the host and its sidecars may read. These are the consumers'
-# own variable names: provider keys, provider extras, web-search keys, and the EmbeddingGemma
-# bearer token. Desktop auto-login reads the host's separate local token file instead.
+# own variable names: provider keys, provider extras, and web-search keys. Desktop auto-login
+# reads the host's separate local token file instead.
 CREDENTIAL_NAMES: Final[frozenset[str]] = frozenset(
     {
         "ANTHROPIC_API_KEY",
@@ -33,7 +33,6 @@ CREDENTIAL_NAMES: Final[frozenset[str]] = frozenset(
         "JINA_API_KEY",
         "LIQUID_API_KEY",
         "LOCAL_DECISION_API_KEY",
-        "MEIVA_EMBEDDINGGEMMA_API_KEY",
         "MIMO_API_KEY",
         "MOONSHOT_API_KEY",
         "NACE_API_KEY",

@@ -13,7 +13,6 @@ from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 from meiva_meta_harness.host.system.process_supervisor import ProcessSupervisor
 
 from ...external.meiva_harness_config import MeivaHarnessConfig
-from ..capabilities.memory import EmbeddingLocator
 from ..capabilities.schedule_engine import ScheduleLaunch
 from ..config import AgentConfig, HostConfig
 
@@ -52,7 +51,6 @@ class HostProcess:
     config_path: Path | None = None
     system_timezone: str | tzinfo | None = None
     credentials: HostCredentials = NO_CREDENTIALS
-    embedding_locator: EmbeddingLocator | None = None
     meiva_harness_fallbacks: MeivaHarnessFallbacks | None = None
     supervisor: ProcessSupervisor = field(kw_only=True)
     local_token: str | None = field(default=None, repr=False)

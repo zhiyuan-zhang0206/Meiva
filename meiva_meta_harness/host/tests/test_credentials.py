@@ -81,7 +81,6 @@ def test_the_allowlist_is_the_consumers_own_vocabulary() -> None:
         "ANTHROPIC_WORKSPACE_ID",
         "DASHSCOPE_API_KEY",
         "GEMINI_API_KEY",
-        "MEIVA_EMBEDDINGGEMMA_API_KEY",
         "OPENAI_API_KEY",
     } <= CREDENTIAL_NAMES
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in CREDENTIAL_NAMES

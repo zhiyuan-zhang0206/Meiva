@@ -7,9 +7,8 @@ timeout, dim, shape validation) — these tests ARE the statement that
 (`httpx.AsyncClient`), with a dummy API key. Deadline guards additionally
 use a local trickling HTTP server.
 
-Also pins the factory switch: `MEIVA_EMBEDDING_BACKEND` dispatch, unknown
-values fail fast, and the provider declares the vector space (`dim` +
-`fingerprint`) the storage layer consumes.
+Also verifies the provider declares the vector space (`dim` + `fingerprint`)
+the storage layer consumes.
 """
 
 from __future__ import annotations

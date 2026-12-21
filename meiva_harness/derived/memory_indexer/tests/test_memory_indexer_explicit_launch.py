@@ -28,7 +28,6 @@ def test_defaults_derive_from_home(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     assert launch.endpoint.pidfile == home / "run" / "memory_indexer.pid"
     assert launch.memory_dir.name == "memory"
-    assert launch.inputs.embedding_name == "gemini"
 
 
 def _credentials(tmp_path: Path, text: str, *, mode: int = 0o600) -> Path:
@@ -48,46 +47,14 @@ def test_keys_come_from_the_credentials_file_never_flags(tmp_path: Path) -> None
     assert without_file.inputs.api_key is None
 
 
-def test_embeddinggemma_flags_build_its_config(tmp_path: Path) -> None:
-    path = _credentials(tmp_path, "MEIVA_EMBEDDINGGEMMA_API_KEY=sekret\n")
-    launch = parse_explicit_launch(
-        [
-            "--credentials-file",
-            str(path),
-            "--embedding-backend",
-            "embeddinggemma",
-            "--embedding-url",
-            "http://127.0.0.1:8080/v1/embeddings",
-            "--embedding-model",
-            "gemma",
-            "--embedding-revision",
-            "0" * 40,
-            "--health-port",
-            "8199",
-        ],
-        default_home=tmp_path,
-        uid=os.geteuid(),
-    )
-    config = launch.inputs.embeddinggemma_config
-    assert config is not None
-    assert (config.endpoint, config.model, config.api_key) == (
-        "http://127.0.0.1:8080/v1/embeddings",
-        "gemma",
-        "sekret",
-    )
-    assert launch.endpoint.health_port == 8199
-
-
-def test_embeddinggemma_without_its_target_is_a_usage_error(tmp_path: Path) -> None:
+def test_legacy_embedding_backend_flag_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(SystemExit):
         _ = parse_explicit_launch(
-            ["--embedding-backend", "embeddinggemma"], default_home=tmp_path, uid=os.geteuid()
+            ["--embedding-backend", "legacy"], default_home=tmp_path, uid=os.geteuid()
         )
 
 
-def test_require_api_key_fails_fast_when_the_selected_backends_key_is_missing(
-    tmp_path: Path,
-) -> None:
+def test_require_api_key_fails_fast_when_gemini_key_is_missing(tmp_path: Path) -> None:
     with pytest.raises(SystemExit):
         _ = parse_explicit_launch(["--require-api-key"], default_home=tmp_path, uid=os.geteuid())
     path = _credentials(tmp_path, "GEMINI_API_KEY=k1\n")
@@ -97,21 +64,11 @@ def test_require_api_key_fails_fast_when_the_selected_backends_key_is_missing(
         uid=os.geteuid(),
     )
     assert launch.inputs.api_key == "k1"
+    (tmp_path / "other").mkdir()
+    other_file = _credentials(tmp_path / "other", "OPENAI_API_KEY=k2\n")
     with pytest.raises(SystemExit):
         _ = parse_explicit_launch(
-            [
-                "--credentials-file",
-                str(path),
-                "--embedding-backend",
-                "embeddinggemma",
-                "--embedding-url",
-                "http://127.0.0.1:8080/v1/embeddings",
-                "--embedding-model",
-                "gemma",
-                "--embedding-revision",
-                "0" * 40,
-                "--require-api-key",
-            ],
+            ["--credentials-file", str(other_file), "--require-api-key"],
             default_home=tmp_path,
             uid=os.geteuid(),
         )

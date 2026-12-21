@@ -23,28 +23,17 @@ from base.api_contracts.memory_search import (
     clean_memory_path,
     memory_content_hash,
 )
-from base.embeddings.client import EmbeddingGemmaConfig
-from base.host.env.port_table import DEFAULT_MEMORY_SEARCH_URI
 from base.packages.docs.notes import parse_note
 
 _log = logging.getLogger(__name__)
 
 _PASSAGE_CHARS = 1200
 DEFAULT_SEARCH_TIMEOUT_S = 3.0
-API_KEY_ENV = "MEIVA_EMBEDDINGGEMMA_API_KEY"
-
-
-@dataclass(frozen=True, slots=True)
-class EmbeddingLocator:
-    endpoint: str
-    model: str
-    revision: str
 
 
 @dataclass(frozen=True)
 class SemanticMemory:
     uri: str
-    embedding: EmbeddingGemmaConfig
     timeout_s: float = DEFAULT_SEARCH_TIMEOUT_S
     transport: httpx.AsyncBaseTransport | None = None
     cluster_token: str | None = field(default=None, repr=False)
@@ -67,38 +56,19 @@ class _SearchTextResponse(BaseModel):
     embedding_space: str
 
 
-def embedding_locator(
-    *, endpoint: str | None, model: str | None, revision: str | None
-) -> EmbeddingLocator | None:
-    resolved_endpoint = None if endpoint is None or not endpoint.strip() else endpoint.strip()
-    resolved_model = None if model is None or not model.strip() else model.strip()
-    resolved_revision = None if revision is None or not revision.strip() else revision.strip()
-    if resolved_endpoint is None and resolved_model is None and resolved_revision is None:
-        return None
-    if resolved_endpoint is None or resolved_model is None or resolved_revision is None:
-        raise ValueError(
-            "host embedding locator flags must name --embedding-endpoint, --embedding-model "
-            "and --embedding-revision together"
-        )
-    return EmbeddingLocator(resolved_endpoint, resolved_model, resolved_revision)
-
-
 def semantic_memory(
     configured_uri: str | None,
     *,
-    locator: EmbeddingLocator | None,
-    api_key: str | None = None,
+    timeout_s: float = DEFAULT_SEARCH_TIMEOUT_S,
     cluster_token: str | None = None,
 ) -> SemanticMemory | None:
-    if locator is None:
+    if configured_uri is None or not configured_uri.strip():
         return None
-    try:
-        embedding = EmbeddingGemmaConfig(locator.endpoint, locator.model, locator.revision, api_key)
-    except ValueError as exc:
-        _log.warning("Semantic memory search disabled: %s", exc)
-        return None
-    uri = configured_uri or DEFAULT_MEMORY_SEARCH_URI
-    return SemanticMemory(uri.rstrip("/"), embedding, cluster_token=cluster_token)
+    return SemanticMemory(
+        configured_uri.strip().rstrip("/"),
+        timeout_s=timeout_s,
+        cluster_token=cluster_token,
+    )
 
 
 def _skip_warning(reason: str, **fields: object) -> None:

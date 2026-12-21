@@ -94,7 +94,6 @@ class SidecarKind(StrEnum):
     BROWSER = "browser"
     COMPUTER_MCP = "computer-mcp"
     PTY_SESSIONS = "pty-sessions"
-    EMBEDDINGGEMMA = "embeddinggemma"
     MEMORY_INDEXER = "memory-indexer"
     MEMORY_SEARCH = "memory-search"
 

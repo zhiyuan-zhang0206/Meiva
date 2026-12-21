@@ -1,4 +1,4 @@
-exports = ["configured_machine.py", "listener_plan.py", "port_preflight.py", "tests"]
+exports = ["configured_machine.py", "port_preflight.py", "tests"]
 
 [purity]
 "listener_plan.py" = "strict"

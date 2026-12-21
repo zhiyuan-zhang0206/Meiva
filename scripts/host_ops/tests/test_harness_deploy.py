@@ -65,7 +65,6 @@ def test_harness_install_switches_only_its_release_and_indexer(  # noqa: PLR0915
                     "host": {"browser_session_db": str(host / "browser.sqlite3")},
                     "sidecars": {
                         "memory-indexer": {
-                            "embedding_backend": "gemini",
                             "health_port": 26661,
                             "memory_dir": str(data / "memory"),
                         }

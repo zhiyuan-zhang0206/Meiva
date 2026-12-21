@@ -24,22 +24,8 @@ _STR = TypeAdapter(dict[str, str])
 
 def _deploy(tmp_path: Path, *, embedding: bool = False) -> LocalDeployConfig:
     sidecars: dict[str, Any] = {}
-    embedding_block: dict[str, Any] = {}
     if embedding:
-        embedding_block = {
-            "endpoint": "http://127.0.0.1:9379/v1/embeddings",
-            "model": "/models/pinned.litertlm,gpu",
-            "revision": "0" * 64,
-        }
         sidecars = {
-            "embeddinggemma": {
-                "model_path": "/opt/model.litertlm",
-                "device": "gpu",
-                "cache_dir": str(tmp_path / "cache"),
-                "max_input_length": 8192,
-                "bind_host": "127.0.0.1",
-                "port": 9379,
-            },
             "memory-indexer": {
                 "memory_dir": str(tmp_path / "memory"),
                 "health_port": 19530,
@@ -58,7 +44,6 @@ def _deploy(tmp_path: Path, *, embedding: bool = False) -> LocalDeployConfig:
         "host": {"browser_session_db": str(tmp_path / "sessions.sqlite3")},
     }
     if embedding:
-        document["embedding"] = embedding_block
         document["sidecars"] = sidecars
     return LocalDeployConfig.model_validate_json(json.dumps(document))
 
@@ -148,7 +133,7 @@ def test_host_preflight_requires_credentials_file_and_renders_conditional_switch
     agents.mkdir(parents=True)
     home.mkdir()
     _write_config(home, _deploy(tmp_path, embedding=True))
-    for kind in ("embeddinggemma", "memory-indexer", "memory-search"):
+    for kind in ("memory-indexer", "memory-search"):
         _ = (agents / f"io.meiva.host.mini.sidecar.{kind}.plist").write_text(
             "<plist/>", encoding="utf-8"
         )
@@ -156,12 +141,9 @@ def test_host_preflight_requires_credentials_file_and_renders_conditional_switch
     with pytest.raises(ValueError, match=r"credentials file named by host\.json does not exist"):
         _ = run_host_preflight(home, out, user_home=user_home, uid=os.geteuid())
 
-    _credentials(home, text="MEIVA_EMBEDDINGGEMMA_API_KEY=secret\n")
-    report = run_host_preflight(home, out, user_home=user_home, uid=os.geteuid())
-    assert report["units"] == ["host", "embeddinggemma", "memory-search"]
-
     _credentials(home, text="GEMINI_API_KEY=secret\n")
-    _ = run_host_preflight(home, out, user_home=user_home, uid=os.geteuid())
+    report = run_host_preflight(home, out, user_home=user_home, uid=os.geteuid())
+    assert report["units"] == ["host", "memory-search"]
 
 
 def test_host_preflight_rejects_missing_sidecar_values_and_interpreter(tmp_path: Path) -> None:
@@ -171,10 +153,10 @@ def test_host_preflight_rejects_missing_sidecar_values_and_interpreter(tmp_path:
     home.mkdir()
     _credentials(home)
     _write_config(home, _deploy(tmp_path))
-    _ = (agents / "io.meiva.host.mini.sidecar.embeddinggemma.plist").write_text(
+    _ = (agents / "io.meiva.host.mini.sidecar.memory-search.plist").write_text(
         "<plist/>", encoding="utf-8"
     )
-    with pytest.raises(ValueError, match=r"deploy\.sidecars\.embeddinggemma"):
+    with pytest.raises(ValueError, match=r"deploy\.sidecars\.memory-search"):
         _ = run_host_preflight(
             home, tmp_path / "staged.plist", user_home=user_home, uid=os.geteuid()
         )
@@ -194,7 +176,7 @@ def test_host_preflight_rejects_missing_sidecar_values_and_interpreter(tmp_path:
         ),
         encoding="utf-8",
     )
-    _ = (agents / "io.meiva.host.mini.sidecar.embeddinggemma.plist").unlink()
+    _ = (agents / "io.meiva.host.mini.sidecar.memory-search.plist").unlink()
     with pytest.raises(ValueError, match="not an executable file"):
         _ = run_host_preflight(
             home, tmp_path / "staged.plist", user_home=user_home, uid=os.geteuid()
@@ -219,10 +201,7 @@ def _render_context(tmp_path: Path):
     home = tmp_path / "host"
     home.mkdir(parents=True, exist_ok=True)
     credentials = home / "credentials"
-    _ = credentials.write_text(
-        "MEIVA_EMBEDDINGGEMMA_API_KEY=fixture-secret\nGEMINI_API_KEY=fixture-secret\n",
-        encoding="utf-8",
-    )
+    _ = credentials.write_text("GEMINI_API_KEY=fixture-secret\n", encoding="utf-8")
     credentials.chmod(0o600)
     return make_unit_context(
         host_home=home,
@@ -234,9 +213,7 @@ def _render_context(tmp_path: Path):
         ),
         agents_dir=tmp_path / "agents",
         credentials_file=credentials,
-        credentials=HostCredentials(
-            {"MEIVA_EMBEDDINGGEMMA_API_KEY": "fixture-secret", "GEMINI_API_KEY": "fixture-secret"}
-        ),
+        credentials=HostCredentials({"GEMINI_API_KEY": "fixture-secret"}),
         memory_search_uri="http://127.0.0.1:21191",
     )
 
@@ -261,7 +238,7 @@ def test_web_and_desktop_unit_argv_parse_with_the_real_daemons(tmp_path: Path) -
         _ = parse_browser_args([])
 
 
-def test_rendered_memory_units_share_search_and_embedding_coordinates(tmp_path: Path) -> None:
+def test_rendered_memory_units_share_search_coordinates(tmp_path: Path) -> None:
     import argparse
 
     from meiva.support.indexer_launch import parse_explicit_launch
@@ -269,7 +246,6 @@ def test_rendered_memory_units_share_search_and_embedding_coordinates(tmp_path: 
     from meiva_meta_harness.agent_host.invocation.host_runtime.serve.launch_args import (
         build_arg_parser,
     )
-    from meiva_meta_harness.derived.embeddinggemma.config import parse_args as parse_gemma_args
     from meiva_meta_harness.derived.memory_search.cli import parse_explicit_config
 
     context = _render_context(tmp_path)
@@ -277,28 +253,20 @@ def test_rendered_memory_units_share_search_and_embedding_coordinates(tmp_path: 
     parsed_host = build_arg_parser(exit_on_error=False).parse_args(host_args[2:])
     _write_config(context.host_home, context.deploy, memory_search_uri=context.memory_search_uri)
     host_config = read_bootstrap_config(parsed_host.config, home=parsed_host.home)
-    gemma = _module_arguments_for_test(render_unit_content("embeddinggemma", context))
-    parsed_gemma = parse_gemma_args(gemma)
-    assert parsed_gemma.require_api_key is True
     indexer = memory_indexer_command(context, tmp_path / "meiva-harness")[2:]
     parsed_indexer = parse_explicit_launch(
         indexer, default_home=context.meiva_home, uid=os.geteuid()
     )
     assert parsed_indexer.home == context.meiva_home != context.host_home
     assert parsed_indexer.inputs.search_uri == host_config.memory_search_uri
-    locator = parsed_indexer.inputs.embeddinggemma_config
-    assert locator is not None
-    assert locator.endpoint == parsed_host.embedding_endpoint
-    assert locator.model == parsed_host.embedding_model == parsed_gemma.model
-    assert locator.revision == parsed_host.embedding_revision == parsed_gemma.revision
-    assert parsed_gemma.port == urlsplit(locator.endpoint).port
+    assert parsed_indexer.inputs.api_key == "fixture-secret"
     search = _module_arguments_for_test(render_unit_content("memory-search", context))
     parsed_search = parse_explicit_config(search, default_home=context.meiva_home)
     assert parsed_search.home == context.meiva_home
     assert host_config.memory_search_uri is not None
     assert parsed_search.memory_search_port == urlsplit(host_config.memory_search_uri).port
-    assert parsed_search.embedding_name == "embeddinggemma"
-    assert parsed_search.embedding_revision == locator.revision
+    assert parsed_search.require_api_key is True
+    assert parsed_search.credentials_file == context.credentials_file
     with pytest.raises((SystemExit, argparse.ArgumentError, ValueError)):
         _ = parse_explicit_config(["--port", "0"], default_home=context.meiva_home)
 

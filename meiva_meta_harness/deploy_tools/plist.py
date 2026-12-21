@@ -110,10 +110,6 @@ def _validate_sidecar(kind: str, argv: list[str], context: UnitSpecContext) -> N
         from meiva_meta_harness.pty_sessions.daemon import parse_args as parse_pty_args
 
         _parse_or_fail(kind, lambda: parse_pty_args(args))
-    elif kind == "embeddinggemma":
-        from meiva_meta_harness.derived.embeddinggemma.config import parse_args as parse_gemma_args
-
-        _parse_or_fail(kind, lambda: parse_gemma_args(args))
     elif kind == "memory-search":
         from meiva_meta_harness.derived.memory_search.cli import parse_explicit_config
 

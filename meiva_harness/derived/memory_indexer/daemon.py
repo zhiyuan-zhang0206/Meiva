@@ -32,7 +32,7 @@ from meiva_harness.derived.memory_indexer import config as indexer_config
 from meiva_harness.derived.memory_indexer.backends.base import MemorySearchBackend, content_hash
 from meiva_harness.derived.memory_indexer.backends.numpy import NumPyBackend
 from meiva_harness.derived.memory_indexer.config import MemoryIndexerConfig
-from meiva_harness.derived.memory_indexer.embeddings.factory import get_provider
+from meiva_harness.derived.memory_indexer.embeddings.gemini import GeminiEmbeddingProvider
 from meiva_harness.derived.memory_indexer.patrol_plan import next_patrol
 from meiva_harness.derived.memory_indexer.patrol_status import PatrolStatus, emit_patrol_event
 from meiva_harness.lm.providers.registry import build_model_catalog
@@ -499,22 +499,13 @@ async def run(
     _claim_pidfile(endpoint)
     _log.info("[indexer] pidfile written: %s", endpoint.pidfile)
 
-    # Fail fast before deriving liveness or binding healthz: an unknown
-    # MEIVA_EMBEDDING_BACKEND must produce the clean configuration FATAL.
-    try:
-        catalog = build_model_catalog(home=home)
-        provider = get_provider(
-            inputs.embedding_name,
-            catalog=catalog,
-            timeout_s=inputs.embed_timeout_s,
-            api_key=inputs.api_key,
-            embeddinggemma_config=inputs.embeddinggemma_config,
-            now=now,
-        )
-    except ValueError as exc:
-        _log.critical("[indexer] embedding provider config invalid: %s", exc)
-        sys.stderr.write(f"[memory_indexer] FATAL: {exc}\n")
-        sys.exit(1)
+    catalog = build_model_catalog(home=home)
+    provider = GeminiEmbeddingProvider(
+        catalog,
+        timeout_s=inputs.embed_timeout_s,
+        api_key=inputs.api_key,
+        now=now,
+    )
 
     liveness = Liveness(indexer_config.liveness_timeout_seconds(inputs.embed_timeout_s))
     status = PatrolStatus(retry_limit=tuning.retry_limit)

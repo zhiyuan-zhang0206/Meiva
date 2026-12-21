@@ -22,8 +22,6 @@ from meiva_meta_harness.host.system.process_supervisor import ServiceRef, UnitSp
 
 from .config import (
     DEFAULT_EXTRA_PATH,
-    EmbeddingDeployConfig,
-    EmbeddingGemmaSidecarConfig,
     LocalDeployConfig,
     MemoryIndexerSidecarConfig,
     MemorySearchSidecarConfig,
@@ -42,7 +40,6 @@ def host_plist_label(node_name: str) -> str:
 SIDECAR_MODULES: Final[dict[str, str]] = {
     "browser": "meiva_meta_harness.desktop.browser.daemon",
     "computer-mcp": "meiva_meta_harness.desktop.computer.mcp_daemon",
-    "embeddinggemma": "meiva_meta_harness.derived.embeddinggemma.daemon",
     "memory-search": "meiva_meta_harness.derived.memory_search.daemon",
     "pty-sessions": "meiva_meta_harness.pty_sessions.daemon",
 }
@@ -217,7 +214,6 @@ def _sidecar_config(context: UnitSpecContext, kind: str) -> SidecarDeployConfig:
         "browser": sidecars.browser,
         "computer-mcp": sidecars.computer_mcp,
         "pty-sessions": sidecars.pty_sessions,
-        "embeddinggemma": sidecars.embeddinggemma,
         "memory-indexer": sidecars.memory_indexer,
         "memory-search": sidecars.memory_search,
     }
@@ -232,13 +228,6 @@ def _interpreter(context: UnitSpecContext, config: SidecarDeployConfig | None = 
     if config is not None and config.python_bin is not None:
         executable = config.python_bin
     return str(_normalize_executable_path(executable))
-
-
-def _embedding(context: UnitSpecContext, *, what: str) -> EmbeddingDeployConfig:
-    embedding = context.deploy.embedding
-    if embedding is None:
-        raise ValueError(f"{what} requires deploy.embedding")
-    return embedding
 
 
 def _memory_search_uri(context: UnitSpecContext) -> str:
@@ -271,38 +260,6 @@ def _credential_args(context: UnitSpecContext, kind: str, *, key_env: str) -> li
     return args
 
 
-def _embeddinggemma_args(
-    context: UnitSpecContext, config: EmbeddingGemmaSidecarConfig
-) -> list[str]:
-    embedding = _embedding(context, what="embeddinggemma sidecar")
-    endpoint = urlsplit(embedding.endpoint)
-    port = endpoint.port or (443 if endpoint.scheme == "https" else 80)
-    if port != config.port:
-        raise ValueError("deploy.embedding.endpoint port must match the embeddinggemma bind port")
-    args = [
-        "--model-path",
-        config.model_path,
-        "--device",
-        config.device,
-        "--revision",
-        embedding.revision,
-        "--model",
-        embedding.model,
-        "--cache-dir",
-        str(config.cache_dir.resolve()),
-        "--max-input-length",
-        str(config.max_input_length),
-        "--bind-host",
-        config.bind_host,
-        "--port",
-        str(config.port),
-    ]
-    if config.litert_path is not None:
-        args += ["--litert-path", config.litert_path]
-    args += _credential_args(context, "embeddinggemma", key_env="MEIVA_EMBEDDINGGEMMA_API_KEY")
-    return args
-
-
 def _memory_indexer_args(context: UnitSpecContext, config: MemoryIndexerSidecarConfig) -> list[str]:
     args = [
         "--memory-dir",
@@ -311,26 +268,10 @@ def _memory_indexer_args(context: UnitSpecContext, config: MemoryIndexerSidecarC
         str(config.health_port),
         "--search-uri",
         _memory_search_uri(context),
-        "--embedding-backend",
-        config.embedding_backend,
+        "--embed-timeout",
+        str(config.embed_timeout),
     ]
-    if config.embedding_backend == "embeddinggemma":
-        embedding = _embedding(context, what="memory-indexer embeddinggemma backend")
-        args += [
-            "--embedding-url",
-            embedding.endpoint,
-            "--embedding-model",
-            embedding.model,
-            "--embedding-revision",
-            embedding.revision,
-        ]
-    args += ["--embed-timeout", str(config.embed_timeout)]
-    key_env = (
-        "MEIVA_EMBEDDINGGEMMA_API_KEY"
-        if config.embedding_backend == "embeddinggemma"
-        else "GEMINI_API_KEY"
-    )
-    args += _credential_args(context, "memory-indexer", key_env=key_env)
+    args += _credential_args(context, "memory-indexer", key_env="GEMINI_API_KEY")
     return args
 
 
@@ -342,28 +283,14 @@ def _memory_search_args(context: UnitSpecContext, config: MemorySearchSidecarCon
         str(_memory_search_port(context)),
         "--bind-host",
         config.bind_host,
-        "--embedding-backend",
-        config.embedding_backend,
     ]
     if config.require_auth:
         token_path = meiva_token_file(context.host_home).resolve()
         args += ["--require-auth", "--token-file", str(token_path)]
     if config.protected_peer_network is not None:
         args += ["--protected-peer-network", config.protected_peer_network]
-    if config.embedding_backend == "embeddinggemma":
-        embedding = _embedding(context, what="memory-search embeddinggemma backend")
-        args += [
-            "--embedding-endpoint",
-            embedding.endpoint,
-            "--embedding-model",
-            embedding.model,
-            "--embedding-revision",
-            embedding.revision,
-        ]
-        if context.credentials_file is not None:
-            args += _credential_args(
-                context, "memory-search", key_env="MEIVA_EMBEDDINGGEMMA_API_KEY"
-            )
+    if context.credentials_file is not None:
+        args += _credential_args(context, "memory-search", key_env="GEMINI_API_KEY")
     return args
 
 
@@ -374,10 +301,6 @@ def _sidecar_args(context: UnitSpecContext, kind: str) -> list[str]:
         return ["--machine-name", node]
     if kind == "pty-sessions":
         return []
-    if kind == "embeddinggemma":
-        if not isinstance(config, EmbeddingGemmaSidecarConfig):
-            raise TypeError("embeddinggemma sidecar requires its typed deploy config")
-        return _embeddinggemma_args(context, config)
     if kind == "memory-search":
         if not isinstance(config, MemorySearchSidecarConfig):
             raise TypeError("memory-search sidecar requires its typed deploy config")
@@ -461,15 +384,6 @@ def _host_launch(context: UnitSpecContext) -> UnitLaunch:
         args += ["--browser-tls-cert-file", str(deploy.host.browser_tls_cert_file.resolve())]
     if deploy.host.browser_tls_key_file is not None:
         args += ["--browser-tls-key-file", str(deploy.host.browser_tls_key_file.resolve())]
-    if deploy.embedding is not None:
-        args += [
-            "--embedding-endpoint",
-            deploy.embedding.endpoint,
-            "--embedding-model",
-            deploy.embedding.model,
-            "--embedding-revision",
-            deploy.embedding.revision,
-        ]
     return UnitLaunch(
         label=deploy.host_label,
         program_arguments=tuple(args),

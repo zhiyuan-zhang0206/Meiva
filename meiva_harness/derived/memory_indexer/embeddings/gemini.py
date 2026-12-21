@@ -1,121 +1,50 @@
 # meiva:note
-# Gemini Embedding 2 adapter — direct REST over httpx.
+# Gemini Embedding 2 adapter for the memory-indexer daemon.
 #
-# The Gemini implementation of the `EmbeddingProvider` contract. This is
-# a thin wrapper over the
-# Gemini Developer API `batchEmbedContents` endpoint, moved verbatim from
-# the pre-abstraction `meiva_harness/derived/memory_indexer/embedder.py` — the wire
-# contract (endpoint, payload, auth header, dim, shape validation) is
-# pinned by `meiva_harness/derived/memory_indexer/embeddings/tests/test_embeddings.py`.
-#
-# Deliberately does NOT use the `google-genai` SDK: importing it eagerly
-# pulls an MCP + ASGI (starlette / uvicorn) + aiohttp stack into the
-# process (~50 MB resident) for what is a single HTTPS POST. This module
-# runs inside the memory-indexer daemon. The search service reads only the shared
-# embedding descriptor. The SDK and provider registry use their own model boundary.
-#
-# The usage ledger boundary is loaded only when a response reports billing tokens.
-#
-# The API key, the per-attempt timeout and the endpoint are values the caller passes in: the
-# memory-indexer root reads `GEMINI_API_KEY` from the host credentials file named by
-# `--credentials-file` and the timeout from `--embed-timeout` once, and nothing in this module
-# reads configuration.
-#
-# No module-level httpx client: AsyncClient belongs to its event loop, and this
-# module runs in the daemon, gateway and per-test loops. The sync path runs its
-# own loop per call via run_sync with a fresh AsyncClient; it requires a thread
-# without a running event loop. The call runs under one cancellation deadline,
-# including headers and compressed body/framing reads. Loop shutdown leaves
-# stalled DNS threads to finish in the background. Error statuses are raised at
-# headers, before reading the body, preserving the status and Retry-After.
+# The wire protocol (endpoint, payload, auth header, response validation,
+# single attempt under one cancellation deadline) lives in `base.embeddings.gemini`
+# so `memory-indexer` and `memory-search` share one implementation without
+# pulling `meiva_harness` billing into `meiva_meta_harness`. This module adds
+# the indexer's sync wrapper (`run_sync`) and usage-ledger accounting
+# (`ModelCatalog` + `log_usage_fields`).
 
 from __future__ import annotations
 
-import asyncio
-import json
 from collections.abc import Callable
 from datetime import datetime
 
 import httpx
 import numpy as np
-from pydantic import BaseModel, Field, ValidationError
 
-from base.api_contracts.harness.model.embedding_space import GEMINI_DIM as DIM
 from base.api_contracts.harness.model.embedding_space import GEMINI_FINGERPRINT, GEMINI_NAME
-from base.api_contracts.harness.model.embedding_space import GEMINI_MODEL_ID as MODEL_ID
+from base.embeddings.gemini import (
+    DIM as DIM,
+)
+from base.embeddings.gemini import (
+    ENDPOINT as ENDPOINT,
+)
+from base.embeddings.gemini import (
+    MODEL_ID as MODEL_ID,
+)
+from base.embeddings.gemini import (
+    api_key_or_raise,
+    billing_tokens,
+    build_payload,
+    post_attempt_once,
+    vectors_from_body,
+)
 from base.embeddings.sync_call import run_sync
 from base.embeddings.vectors import EmbeddingAPIError
-from base.host.boundary.untyped import object_of
 from meiva_harness.lm.catalog import ModelCatalog
 
-# Gemini Developer API (mldev). The google-genai SDK targets exactly this
-# host / version / endpoint for an api-key client; this replicates that
-# wire call. `models/<id>` is the resource name the endpoint expects.
-ENDPOINT = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL_ID}:batchEmbedContents"
-# Per-call timeout is configurable (`--embed-timeout`, an earlier task G8). Each call
-# makes one HTTP attempt under that deadline; the indexer's patrol retries the
-# remaining dirty paths on its next pass.
-
-
-def _api_key(api_key: str | None) -> str:
-    if api_key is None:
-        raise EmbeddingAPIError(
-            "GEMINI_API_KEY not set — add GEMINI_API_KEY=<key> to the host credentials file "
-            "named by host.json `credentials_file`, pass that absolute path to the "
-            "memory-indexer sidecar with `--credentials-file`, and restart the sidecar"
-        )
-    return api_key
-
-
-def _payload(texts: list[str], task_type: str) -> dict[str, object]:
-    """The batchEmbedContents request body — one request per text."""
-    return {
-        "requests": [
-            {
-                "model": f"models/{MODEL_ID}",
-                "content": {"parts": [{"text": t}]},
-                "taskType": task_type,
-                "outputDimensionality": DIM,
-            }
-            for t in texts
-        ]
-    }
-
-
-class _Embedding(BaseModel):
-    values: list[float]
-
-
-class _EmbedResponse(BaseModel):
-    embeddings: list[_Embedding] | None = None
-
-
-class _Usage(BaseModel):
-    prompt_tokens: int | None = Field(default=None, alias="promptTokenCount")
-
-
-class _BillingView(BaseModel):
-    usage: _Usage | None = Field(default=None, alias="usageMetadata")
-
-
-def _vectors_from_body(body: object, texts: list[str]) -> np.ndarray:
-    """Validate the response shape and return (N, DIM) float32."""
-    try:
-        response = _EmbedResponse.model_validate(body)
-        vectors = np.array([e.values for e in response.embeddings or []], dtype=np.float32)
-    except (ValidationError, ValueError) as exc:
-        raise EmbeddingAPIError(f"malformed embed response: {exc!r}") from exc
-    if vectors.shape != (len(texts), DIM):
-        raise EmbeddingAPIError(f"unexpected shape {vectors.shape}, expected ({len(texts)}, {DIM})")
-    return vectors
-
-
-def _billing_tokens(body: object) -> int:
-    try:
-        usage = _BillingView.model_validate(body).usage
-    except ValidationError as exc:
-        raise EmbeddingAPIError(f"malformed embed response: {exc!r}") from exc
-    return (usage.prompt_tokens if usage is not None else None) or 0
+__all__ = [
+    "DIM",
+    "ENDPOINT",
+    "MODEL_ID",
+    "GeminiEmbeddingProvider",
+    "embed",
+    "post_attempt_once",
+]
 
 
 def _emit_billing(
@@ -136,42 +65,6 @@ def _emit_billing(
     )
 
 
-async def post_attempt_once(
-    client: httpx.AsyncClient,
-    endpoint: str,
-    timeout_s: float,
-    headers: dict[str, str],
-    payload: dict[str, object],
-    on_success: Callable[[object], None],
-) -> object:
-    """Run one HTTP attempt under the shared cancellation deadline."""
-    received = False
-    try:
-        async with asyncio.timeout(timeout_s):
-            async with client.stream("POST", endpoint, json=payload, headers=headers) as response:
-                # Classify at headers: a slow error body must not hide the status
-                # or Retry-After behind a retryable timeout.
-                if not response.is_success:
-                    raise httpx.HTTPStatusError(
-                        f"Gemini embed HTTP {response.status_code}",
-                        request=response.request,
-                        response=response,
-                    )
-                body = object_of(json.loads, await response.aread())
-                received = True
-                on_success(body)
-                return body
-    except (TimeoutError, httpx.HTTPError) as exc:
-        if received:
-            raise EmbeddingAPIError(
-                "Gemini response received before local completion failed"
-            ) from exc
-        if isinstance(exc, httpx.HTTPError):
-            raise
-        # The HTTP classifier retries transport errors, not builtin TimeoutError.
-        raise httpx.ReadTimeout(f"embed attempt exceeded the deadline of {timeout_s}s") from exc
-
-
 def embed(
     texts: list[str],
     task_type: str,
@@ -188,38 +81,32 @@ def embed(
     `task_type` is RETRIEVAL_DOCUMENT or RETRIEVAL_QUERY — Gemini uses
     different internal projections for docs vs queries to improve
     retrieval quality.
-
-    Each text becomes its own request in the batch (`requests[].content`
-    = a single text part), so N texts yield N independent embeddings in
-    order.
     """
     if not texts:
         return np.empty((0, DIM), dtype=np.float32)
-    headers = {"x-goog-api-key": _api_key(api_key)}
-    payload = _payload(texts, task_type)
+    headers = {"x-goog-api-key": api_key_or_raise(api_key)}
+    payload = build_payload(texts, task_type)
 
     def bill(body: object) -> None:
-        _emit_billing(_billing_tokens(body), catalog=catalog, now=now())
+        _emit_billing(billing_tokens(body), catalog=catalog, now=now())
 
     async def _attempt() -> object:
         async with httpx.AsyncClient(timeout=timeout_s, transport=transport) as client:
             return await post_attempt_once(client, endpoint, timeout_s, headers, payload, bill)
 
-    def _call() -> object:
-        return run_sync(_attempt)
-
     try:
-        body = _call()
+        body = run_sync(_attempt)
     except httpx.HTTPError as exc:
         raise EmbeddingAPIError(f"Gemini embed failed: {exc!r}") from exc
-    return _vectors_from_body(body, texts)
+    return vectors_from_body(body, texts)
 
 
 class GeminiEmbeddingProvider:
     """`EmbeddingProvider` for Gemini Embedding 2 (text mode).
 
-    Owns the endpoint, payload, auth, dim and shape validation. The service
-    root supplies the catalog used by accounting.
+    Owns the endpoint, payload, auth, dim and shape validation via
+    `base.embeddings.gemini`. The service root supplies the catalog used by
+    accounting.
     """
 
     name = GEMINI_NAME

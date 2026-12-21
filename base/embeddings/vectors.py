@@ -1,11 +1,11 @@
 # meiva:note
 # The embedding provider contract.
 #
-# One protocol (`EmbeddingProvider`), N implementations (Gemini and EmbeddingGemma HTTP), one
-# switch (`embeddings.factory.get_provider()` receiving
-# `MEIVA_EMBEDDING_BACKEND`). The indexer daemon takes its document-batch provider
-# from the factory; the gateway's semantic recall constructs `EmbeddingGemmaProvider`
-# directly for its async query path.
+# One protocol (`EmbeddingProvider`), implemented by Gemini Embedding 2
+# (`gemini-embedding-2`, 3072d). The indexer daemon takes its document-batch
+# provider from `meiva_harness.derived.memory_indexer.embeddings.gemini`;
+# `memory-search` uses `base.embeddings.gemini.GeminiQueryEmbedder` directly
+# for its async `POST /v1/search_text` query path.
 #
 # The provider is the single source of truth for the vector space. `dim`
 # declares the row width (what every storage backend's schema must fit) and
@@ -66,10 +66,10 @@ class EmbeddingProvider(Protocol):
     - `embed_batch` — the indexer daemon's document embeds
       (`RETRIEVAL_DOCUMENT` semantics); returns (N, dim) float32.
 
-    A provider may distinguish document vs query task types internally
-    (EmbeddingGemma uses its query prefix in its query methods); the contract
-    leaves the mapping to the implementation as long as the batch path
-    embeds documents.
+    A provider distinguishes document vs query task types internally
+    (`RETRIEVAL_DOCUMENT` for indexing, `RETRIEVAL_QUERY` for search queries);
+    the contract leaves the mapping to the implementation as long as the batch
+    path embeds documents.
 
     The factory owns construction; callers only call.
     """

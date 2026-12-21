@@ -32,7 +32,6 @@ async def test_storage_boot_serves_the_provider_width_over_a_real_socket(tmp_pat
         memory_search_data_dir=tmp_path,
         memory_search_port=_free_port(),
         memory_search_max_batch_rows=10,
-        embedding_name="gemini",
     )
     server = await daemon.build_server(config)
     serving = asyncio.create_task(server.serve())
@@ -51,25 +50,51 @@ async def test_storage_boot_serves_the_provider_width_over_a_real_socket(tmp_pat
             too_wide = await client.post(
                 "/v1/search", json={"vector": [0.0] * (descriptor.dim + 1), "k": 1}
             )
+            unconfigured_text = await client.post("/v1/search_text", json={"query": "hi", "k": 1})
     finally:
         server.should_exit = True
         await serving
     assert schemas["SearchBody"]["properties"]["vector"]["maxItems"] == descriptor.dim
     assert meta == {}
     assert too_wide.status_code == 422
+    assert unconfigured_text.status_code == 503
 
 
-async def test_storage_boot_rejects_an_unknown_provider_name(tmp_path: Path) -> None:
+def test_build_query_embedder_uses_gemini_api_key_from_credentials_file(tmp_path: Path) -> None:
+    from base.embeddings.gemini import GeminiQueryEmbedder
+
+    creds = tmp_path / "credentials"
+    _ = creds.write_text("GEMINI_API_KEY=fixture-gemini\n", encoding="utf-8")
+    creds.chmod(0o600)
     config = MemorySearchConfig(
         home=tmp_path,
         memory_search_pidfile=tmp_path / "memory-search.pid",
         memory_search_data_dir=tmp_path,
         memory_search_port=_free_port(),
         memory_search_max_batch_rows=10,
-        embedding_name="unknown-provider",
+        credentials_file=creds.resolve(),
+        require_api_key=True,
     )
-    with pytest.raises(ValueError, match="unknown-provider"):
-        await daemon.build_server(config)
+    import os
+
+    embedder = daemon.build_query_embedder(config, uid=os.geteuid())
+    assert isinstance(embedder, GeminiQueryEmbedder)
+    assert embedder.fingerprint == get_descriptor("gemini").fingerprint
+
+    empty_creds = tmp_path / "empty-credentials"
+    _ = empty_creds.write_text("OPENAI_API_KEY=other\n", encoding="utf-8")
+    empty_creds.chmod(0o600)
+    missing = MemorySearchConfig(
+        home=tmp_path,
+        memory_search_pidfile=tmp_path / "memory-search.pid",
+        memory_search_data_dir=tmp_path,
+        memory_search_port=_free_port(),
+        memory_search_max_batch_rows=10,
+        credentials_file=empty_creds.resolve(),
+        require_api_key=True,
+    )
+    with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
+        _ = daemon.build_query_embedder(missing, uid=os.geteuid())
 
 
 def test_schema_vector_bound_belongs_to_each_app(tmp_path: Path) -> None:

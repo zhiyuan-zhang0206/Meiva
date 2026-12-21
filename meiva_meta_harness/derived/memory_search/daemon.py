@@ -12,7 +12,7 @@ from pathlib import Path
 
 import uvicorn
 
-from base.api_contracts.harness.model.embedding_space import get_descriptor
+from base.api_contracts.harness.model.embedding_space import GEMINI_DESCRIPTOR
 from base.daemon.pidfile import acquire_pidfile, pidfile_holds_daemon, remove_pidfile
 from base.daemon.shutdown import cancel_and_drain, install_graceful_shutdown
 from base.host.exit_codes import hard_exit as _hard_exit
@@ -26,7 +26,7 @@ from meiva_meta_harness.derived.memory_search.store import MemoryStore
 
 _log = logging.getLogger("meiva_meta_harness.derived.memory_search.daemon")
 _TOKEN_RE = re.compile(r"[A-Za-z0-9._~-]{32,256}")
-_API_KEY_ENV = "MEIVA_EMBEDDINGGEMMA_API_KEY"
+_API_KEY_ENV = "GEMINI_API_KEY"
 
 
 def _is_running(config: MemorySearchConfig) -> bool:
@@ -50,28 +50,23 @@ def _read_token_file(path: Path) -> str:
     return token
 
 
-def _build_query_embedder(config: MemorySearchConfig, *, uid: int) -> QueryEmbedder | None:
-    if config.embedding_endpoint is None or config.embedding_model is None:
-        return None
-    if config.embedding_revision is None:
-        raise ValueError("embedding_revision is required when embedding_endpoint is set")
+def build_query_embedder(config: MemorySearchConfig, *, uid: int) -> QueryEmbedder | None:
     api_key: str | None = None
     if config.credentials_file is not None:
-        api_key = read_credentials_file(config.credentials_file, uid=uid).get(_API_KEY_ENV)
+        raw = read_credentials_file(config.credentials_file, uid=uid).get(_API_KEY_ENV)
+        api_key = raw.strip() if raw and raw.strip() else None
     if config.require_api_key and not api_key:
         raise RuntimeError(
             f"memory-search requires an API key but no {_API_KEY_ENV} was read from "
             "--credentials-file"
         )
-    from base.embeddings.client import EmbeddingGemmaConfig, EmbeddingGemmaProvider
+    if api_key is None:
+        return None
+    # Keep httpx out of memory_search.daemon's module-import graph.
+    from base.embeddings.gemini import GeminiQueryEmbedder
 
-    return EmbeddingGemmaProvider(
-        EmbeddingGemmaConfig(
-            config.embedding_endpoint,
-            config.embedding_model,
-            config.embedding_revision,
-            api_key,
-        ),
+    return GeminiQueryEmbedder(
+        api_key=api_key,
         timeout_s=config.embedding_timeout_s,
     )
 
@@ -79,13 +74,13 @@ def _build_query_embedder(config: MemorySearchConfig, *, uid: int) -> QueryEmbed
 # meiva:note
 # Load the store and return the server that will serve it.
 async def build_server(config: MemorySearchConfig) -> uvicorn.Server:
-    descriptor = get_descriptor(config.embedding_name, revision=config.embedding_revision)
+    descriptor = GEMINI_DESCRIPTOR
     cluster_token: str | None = None
     if config.require_auth:
         if config.token_file is None:
             raise ValueError("require_auth requires token_file")
         cluster_token = _read_token_file(config.token_file)
-    query_embedder = _build_query_embedder(config, uid=os.geteuid())
+    query_embedder = build_query_embedder(config, uid=os.geteuid())
     store = MemoryStore(
         config.memory_search_data_dir / "vectors.npz",
         dim=descriptor.dim,

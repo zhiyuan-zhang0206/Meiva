@@ -35,9 +35,6 @@ from base.paths.home import home_from_env
 from base.paths.home import user_home as resolve_user_home
 from meiva.support.credentials import read_host_credentials
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness import clean_stale_run_files
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.memory import (
-    embedding_locator,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedule_engine import (
     ScheduleLaunch,
 )
@@ -343,11 +340,6 @@ def main() -> None:
             config_path=args.config.resolve(),
             system_timezone=system_timezone,
             credentials=credentials,
-            embedding_locator=embedding_locator(
-                endpoint=args.embedding_endpoint,
-                model=args.embedding_model,
-                revision=args.embedding_revision,
-            ),
             meiva_harness_fallbacks=MeivaHarnessFallbacks(
                 partial(
                     _build_meiva_fallback,

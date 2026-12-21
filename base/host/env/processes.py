@@ -470,7 +470,6 @@ PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] =
 _SIDECAR_CREDENTIALS: Final[Mapping[_process_lifecycle.SidecarKind, CredentialSourceKind]] = (
     MappingProxyType(
         {
-            _process_lifecycle.SidecarKind.EMBEDDINGGEMMA: CredentialSourceKind.ARGV_PATH,
             _process_lifecycle.SidecarKind.MEMORY_INDEXER: CredentialSourceKind.ARGV_PATH,
             _process_lifecycle.SidecarKind.MEMORY_SEARCH: CredentialSourceKind.ARGV_PATH,
         }

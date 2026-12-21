@@ -26,7 +26,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.lifecycl
     LifecycleAccess,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.memory import (
-    API_KEY_ENV,
     semantic_memory,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer import HostDeliverFn
@@ -491,8 +490,6 @@ async def _run_live_services(
             memory_search_uri=config.memory_search_uri,
             memory_semantic=semantic_memory(
                 config.memory_search_uri,
-                locator=process.embedding_locator,
-                api_key=process.credentials.get(API_KEY_ENV),
                 cluster_token=(
                     process.local_token
                     if process.local_token is not None

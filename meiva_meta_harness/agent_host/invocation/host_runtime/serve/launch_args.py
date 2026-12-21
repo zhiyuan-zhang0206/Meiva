@@ -14,9 +14,6 @@ class HostArguments(argparse.Namespace):
     browser_tls_key_file: Path | None
     external_mcp_issuer_url: str | None
     external_mcp_allow_fake_ip_webhooks: bool
-    embedding_endpoint: str | None
-    embedding_model: str | None
-    embedding_revision: str | None
 
 
 def build_arg_parser(*, exit_on_error: bool = True) -> argparse.ArgumentParser:
@@ -46,7 +43,4 @@ def build_arg_parser(*, exit_on_error: bool = True) -> argparse.ArgumentParser:
         action="store_true",
         help="Allow DNS-resolved 198.18.0.0/15 TUN fake-IP targets for external MCP webhooks",
     )
-    _ = parser.add_argument("--embedding-endpoint", default=None)
-    _ = parser.add_argument("--embedding-model", default=None)
-    _ = parser.add_argument("--embedding-revision", default=None)
     return parser

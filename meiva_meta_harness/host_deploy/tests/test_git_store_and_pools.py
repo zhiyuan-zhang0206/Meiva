@@ -13,7 +13,6 @@ from base.native_process.loaded_commit import ReleaseRecord
 from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
 from meiva_meta_harness.host_deploy import git_store, shared_pools
 from meiva_meta_harness.host_deploy.config import (
-    EmbeddingDeployConfig,
     HostUnitConfig,
     LocalDeployConfig,
     SidecarsConfig,
@@ -269,29 +268,14 @@ def _deploy(tmp_path: Path, *, web_label: str | None = "io.meiva.web.n1") -> Loc
             browser_origins=("http://127.0.0.1:8280",),
         ),
         env={"HTTPS_PROXY": "http://proxy.invalid:8080"},
-        embedding=EmbeddingDeployConfig(
-            endpoint="http://127.0.0.1:9379/v1/embeddings",
-            model="/models/pinned.litertlm,gpu",
-            revision="0" * 64,
-        ),
         sidecars=SidecarsConfig.model_validate_json(
             json.dumps(
                 {
-                    "embeddinggemma": {
-                        "model_path": "/opt/model.litertlm",
-                        "device": "gpu",
-                        "cache_dir": str(tmp_path / "cache"),
-                        "max_input_length": 8192,
-                        "bind_host": "127.0.0.1",
-                        "port": 9379,
-                    },
                     "memory-indexer": {
-                        "embedding_backend": "embeddinggemma",
                         "memory_dir": str(tmp_path / "memory"),
                         "health_port": 19530,
                     },
                     "memory-search": {
-                        "embedding_backend": "embeddinggemma",
                         "data_dir": str(tmp_path / "memory-search"),
                     },
                 }
@@ -305,7 +289,7 @@ def _unit_context(
     *,
     node: str = "n1",
     credentials: bool = True,
-    keys: tuple[str, ...] = ("MEIVA_EMBEDDINGGEMMA_API_KEY", "GEMINI_API_KEY"),
+    keys: tuple[str, ...] = ("GEMINI_API_KEY",),
     web_label: str | None = "io.meiva.web.n1",
     deploy: LocalDeployConfig | None = None,
 ) -> UnitSpecContext:
@@ -356,10 +340,8 @@ def test_machine_sidecar_specs_always_carry_machine_name(tmp_path: Path, kind: s
         _ = render_unit_content(kind, _unit_context(tmp_path, node="  "))
 
 
-@pytest.mark.parametrize("kind", ["embeddinggemma"])
-def test_credential_sidecar_specs_require_credentials_file_and_render_key_switch_from_file(
-    tmp_path: Path, kind: str
-) -> None:
+@pytest.mark.parametrize("kind", ["memory-search"])
+def test_credential_sidecar_specs_render_key_switch_from_file(tmp_path: Path, kind: str) -> None:
     context = _unit_context(tmp_path)
     assert context.credentials_file is not None
     args = _module_args(render_unit_content(kind, context))
@@ -368,37 +350,17 @@ def test_credential_sidecar_specs_require_credentials_file_and_render_key_switch
     without_key = _unit_context(tmp_path, keys=())
     no_key_args = _module_args(render_unit_content(kind, without_key))
     assert "--credentials-file" in no_key_args and "--require-api-key" not in no_key_args
+
+
+def test_memory_indexer_requires_credentials_file_and_gemini_key(tmp_path: Path) -> None:
+    context = _unit_context(tmp_path, keys=("GEMINI_API_KEY",))
+    command = memory_indexer_command(context, tmp_path / "meiva-harness")
+    assert "--require-api-key" in command
+    assert "--embedding-backend" not in command
     with pytest.raises(ValueError, match="credentials_file"):
-        _ = render_unit_content(kind, _unit_context(tmp_path, credentials=False))
-
-
-def test_memory_indexer_gemini_backend_does_not_require_embeddinggemma_key(tmp_path: Path) -> None:
-    base = _unit_context(tmp_path, keys=("GEMINI_API_KEY",))
-    indexer = base.deploy.sidecars.memory_indexer
-    assert indexer is not None
-    deploy = base.deploy.model_copy(
-        update={
-            "sidecars": base.deploy.sidecars.model_copy(
-                update={
-                    "memory_indexer": indexer.model_copy(update={"embedding_backend": "gemini"})
-                }
-            )
-        }
-    )
-    context = UnitSpecContext(
-        host_home=base.host_home,
-        user_home=base.user_home,
-        meiva_home=base.meiva_home,
-        config_path=base.config_path,
-        node=base.node,
-        deploy=deploy,
-        agents_dir=base.agents_dir,
-        web_label=base.web_label,
-        credentials_file=base.credentials_file,
-        credentials=base.credentials,
-        memory_search_uri=base.memory_search_uri,
-    )
-    assert "--require-api-key" in memory_indexer_command(context, tmp_path / "meiva-harness")
+        _ = memory_indexer_command(
+            _unit_context(tmp_path, credentials=False), tmp_path / "meiva-harness"
+        )
 
 
 def test_the_unit_spec_table_covers_every_sidecar_and_installs_a_spec(tmp_path: Path) -> None:
@@ -427,12 +389,8 @@ def test_host_and_web_specs_use_the_same_table_and_invariants(tmp_path: Path) ->
         "--config",
         "--browser-port",
         "--browser-origin",
-        "--embedding-endpoint",
     } <= set(host_args)
-    assert (
-        host_args[host_args.index("--embedding-endpoint") + 1]
-        == "http://127.0.0.1:9379/v1/embeddings"
-    )
+    assert "--embedding-endpoint" not in host_args
     web_args = _plist_arguments(render_unit_content("web", context))
     assert {"--home", "--port", "--gateway-port", "--host", "--node-bin"} <= set(web_args)
     no_web = _unit_context(tmp_path, web_label=None)
@@ -491,7 +449,6 @@ def test_every_unit_renderer_applies_deploy_proxy_keys(tmp_path: Path) -> None:
         "web",
         "browser",
         "computer-mcp",
-        "embeddinggemma",
         "memory-search",
     ):
         rendered_env = _plist_env(
@@ -567,7 +524,6 @@ def test_memory_search_shared_mode_plist_and_fail_closed_config(tmp_path: Path) 
     token_file = (tmp_path / "host" / "meiva.token").resolve()
     base = _unit_context(tmp_path)
     shared = MemorySearchSidecarConfig(
-        embedding_backend="embeddinggemma",
         data_dir=(tmp_path / "memory-search").resolve(),
         bind_host="10.20.30.40",
         require_auth=True,
@@ -583,10 +539,11 @@ def test_memory_search_shared_mode_plist_and_fail_closed_config(tmp_path: Path) 
     assert "--require-auth" in args
     assert args[args.index("--token-file") + 1] == str(token_file)
     assert args[args.index("--protected-peer-network") + 1] == "10.20.30.0/24"
-    assert args[args.index("--embedding-endpoint") + 1] == "http://127.0.0.1:9379/v1/embeddings"
-    assert "--embedding-model" in args
-    assert "--embedding-revision" in args
+    assert "--embedding-endpoint" not in args
+    assert "--embedding-model" not in args
+    assert "--embedding-revision" not in args
     assert "--credentials-file" in args
+    assert "--require-api-key" in args
 
     with pytest.raises(ValidationError):
         _ = MemorySearchSidecarConfig(

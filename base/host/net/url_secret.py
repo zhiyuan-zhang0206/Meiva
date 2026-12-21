@@ -94,11 +94,7 @@ def url_with_host(url: str, host: str) -> str:
     verbatim from the original netloc — no reparse / re-quote — so an already
     percent-encoded password round-trips byte-identically (re-quoting would
     double-encode it and change the credential bytes before the dial). An IPv6
-    replacement host is bracketed.
-
-    Used by the hosted-endpoint placement (`base.embeddings.placement`)
-    when it points a hosted endpoint at another host while identity/port/path stay
-    exactly as derived."""
+    replacement host is bracketed."""
     parts = urlsplit(url)
     if ":" in host and not host.startswith("["):  # IPv6 literal — netloc needs [...]
         host = f"[{host}]"
