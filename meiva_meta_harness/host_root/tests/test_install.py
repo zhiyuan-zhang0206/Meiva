@@ -34,8 +34,8 @@ def _config(tmp_path: Path) -> RootConfig:
         uv_bin=Path("/opt/toolchain/bin/uv"),
         node_bin=Path("/opt/toolchain/bin/node"),
         pnpm_bin=Path("/opt/toolchain/bin/pnpm"),
-        host_label="io.meiva.host.mini",
-        web_label="io.meiva.web.mini",
+        host_label="meiva.host.mini",
+        web_label="meiva.web.mini",
         host=HostUnitConfig(browser_session_db=host_home / "state" / "sessions.sqlite3"),
     )
     return RootConfig(
@@ -79,7 +79,7 @@ def test_render_root_plist_pins_aqua_session_and_excludes_credentials(tmp_path: 
     cfg = _config(tmp_path)
     raw = render_root_plist(cfg, python_bin=Path("/opt/root/bin/python3.12"))
     parsed = _PLIST_DICT.validate_python(plistlib.loads(raw))
-    assert parsed["Label"] == "io.meiva.root.mini"
+    assert parsed["Label"] == "meiva.root.mini"
     assert parsed["LimitLoadToSessionType"] == "Aqua"
     assert parsed["KeepAlive"] is True
     assert parsed["RunAtLoad"] is True

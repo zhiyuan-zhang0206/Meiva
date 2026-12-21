@@ -239,7 +239,7 @@ def _spec(tmp_path: Path, *, force: bool = True) -> ActivateSpec:
     agents.mkdir(parents=True, exist_ok=True)
     plist = agents / "deploy.plist"
     _ = plist.write_bytes(b"<plist/>")
-    for label in ("io.meiva.host.mini", "io.meiva.web.mini"):
+    for label in ("meiva.host.mini", "meiva.web.mini"):
         _ = (agents / f"{label}.plist").write_text("", encoding="utf-8")
     browser_label = sidecar_plist_label("mini", "browser")
     _ = (agents / f"{browser_label}.plist").write_bytes(
@@ -261,8 +261,8 @@ def _spec(tmp_path: Path, *, force: bool = True) -> ActivateSpec:
         uv_bin=Path("/opt/uv"),
         node_bin=Path("/opt/node"),
         pnpm_bin=Path("/opt/pnpm"),
-        host_label="io.meiva.host.mini",
-        web_label="io.meiva.web.mini",
+        host_label="meiva.host.mini",
+        web_label="meiva.web.mini",
         browser_port=8280,
         web_port=8290,
         host=HostUnitConfig(browser_session_db=home / "state" / "sessions.sqlite3"),
@@ -279,8 +279,8 @@ def _spec(tmp_path: Path, *, force: bool = True) -> ActivateSpec:
         port=18281,
         browser_port=8280,
         web_port=8290,
-        host_label="io.meiva.host.mini",
-        web_label="io.meiva.web.mini",
+        host_label="meiva.host.mini",
+        web_label="meiva.web.mini",
         deploy_label=deploy_plist_label("mini", "rel-new"),
         plist_path=str(plist),
         keep_releases=1,
@@ -525,13 +525,13 @@ def test_update_renders_and_installs_sidecar_specs_before_restart(
     assert args[-2:] == ["--machine-name", "mini"]
     installed = {call.service.label for call in supervisor.calls if call.action == "install"}
     assert installed == {
-        "io.meiva.host.mini",
-        "io.meiva.web.mini",
+        "meiva.host.mini",
+        "meiva.web.mini",
         browser_label,
     }
     assert _reloaded_labels(supervisor) == [
-        "io.meiva.host.mini",
-        "io.meiva.web.mini",
+        "meiva.host.mini",
+        "meiva.web.mini",
         browser_label,
     ]
     assert doc["restarted_services"] == ["host", "web", "browser"]
@@ -576,9 +576,9 @@ def test_release_marker_only_change_restarts_every_release_service(tmp_path: Pat
     assert doc["restarted_services"] == ["host", "web", "browser"]
     assert doc["changed_paths_count"] == 1
     assert _reloaded_labels(supervisor) == [
-        "io.meiva.host.mini",
-        "io.meiva.web.mini",
-        "io.meiva.host.mini.sidecar.browser",
+        "meiva.host.mini",
+        "meiva.web.mini",
+        "meiva.host.mini.sidecar.browser",
     ]
     assert posts[0][0] == "http://127.0.0.1:18281/host-local/quiesce"
     assert layout.current_link.resolve() == layout.releases_dir / "rel-new"
@@ -592,14 +592,14 @@ def test_stale_web_fails_the_update_even_if_http_would_return_200(tmp_path: Path
     assert layout.current_link.resolve() == layout.releases_dir / "rel-new"
     assert layout.previous_link.resolve() == layout.releases_dir / "rel-prev"
     assert doc["restarted_services"] == ["host", "web"] and doc["failed_service"] == "web"
-    assert _reloaded_labels(supervisor) == ["io.meiva.host.mini", "io.meiva.web.mini"]
+    assert _reloaded_labels(supervisor) == ["meiva.host.mini", "meiva.web.mini"]
 
 
 def test_host_change_quiesces_and_reports_internal_downtime(tmp_path: Path) -> None:
     posts: list[tuple[str, dict[str, object]]] = []
     res, supervisor, doc, _layout = _activate(tmp_path, changed=("services/x.py",), posts=posts)
     assert res.status == "active"
-    assert "io.meiva.host.mini" in _reloaded_labels(supervisor)
+    assert "meiva.host.mini" in _reloaded_labels(supervisor)
     assert posts[0] == ("http://127.0.0.1:18281/host-local/quiesce", {"timeout_s": 120.0})
     assert posts[1][1] == {"status_only": True}
     assert doc["host_downtime_internal_s"] == 1.5

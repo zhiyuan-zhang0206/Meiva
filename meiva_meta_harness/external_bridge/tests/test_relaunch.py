@@ -76,7 +76,7 @@ def test_installed_bridge_unit_uses_an_independent_python_and_state_dir(tmp_path
     ]
 
     assert run_cli([*bridge_args, "--install-launchd", "18"], ctx=options) == 0
-    label = "io.meiva.bridge.antigravity.18"
+    label = "meiva.bridge.antigravity.18"
     agents_dir = tmp_path / "Library" / "LaunchAgents"
     plist = agents_dir / f"{label}.plist"
     payload = _OBJ.validate_python(object_of(plistlib.loads, plist.read_bytes()))

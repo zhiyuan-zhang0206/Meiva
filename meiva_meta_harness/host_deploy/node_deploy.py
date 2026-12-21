@@ -60,7 +60,7 @@ from .plist import web_plist_label
 from .shared_pools import install_unit_venv, install_web_output
 
 _log = logging.getLogger(__name__)
-DEFAULT_HOST_LABEL: Final[str] = "com.meiva.agent-host"
+DEFAULT_HOST_LABEL: Final[str] = "meiva.agent-host"
 PREFLIGHT_SCRIPT: Final[str] = (
     "import pathlib, sys; "
     "from meiva_meta_harness.fleet.config import read_fleet_bootstrap as read_bootstrap_config; "

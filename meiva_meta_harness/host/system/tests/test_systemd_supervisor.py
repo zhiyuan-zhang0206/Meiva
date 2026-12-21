@@ -12,7 +12,7 @@ from meiva_meta_harness.host.system.process_supervisor import (
 )
 from meiva_meta_harness.host.system.systemd_supervisor import SystemdSupervisor
 
-_SERVICE = ServiceRef("io.meiva.test", 501)
+_SERVICE = ServiceRef("meiva.test", 501)
 _MESSAGE = "systemd supervision is not implemented yet"
 _PORT_METHODS = tuple(
     name

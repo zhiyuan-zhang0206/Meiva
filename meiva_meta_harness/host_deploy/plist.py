@@ -31,11 +31,11 @@ from .config import (
 from .contracts import validate_node_name, validate_release_id
 
 _HOST_ENTRY_SCRIPT: Final[str] = "node_entry.py"
-DEPLOY_PLIST_PREFIX: str = "io.meiva.deploy."
+DEPLOY_PLIST_PREFIX: str = "meiva.deploy."
 
 
 def host_plist_label(node_name: str) -> str:
-    return f"io.meiva.host.{validate_node_name(node_name)}"
+    return f"meiva.host.{validate_node_name(node_name)}"
 
 
 SIDECAR_MODULES: Final[dict[str, str]] = {
@@ -49,7 +49,7 @@ SIDECAR_MODULES: Final[dict[str, str]] = {
 def sidecar_plist_label(node_name: str, kind: str) -> str:
     if kind != "memory-indexer" and kind not in SIDECAR_MODULES:
         raise ValueError(f"Unknown sidecar kind: {kind}")
-    return f"io.meiva.host.{validate_node_name(node_name)}.sidecar.{kind}"
+    return f"meiva.host.{validate_node_name(node_name)}.sidecar.{kind}"
 
 
 def installed_sidecar_kinds(agents_dir: Path, host_name: str) -> tuple[str, ...]:
@@ -77,7 +77,7 @@ def discover_installed_services(
 
 
 def web_plist_label(node_name: str) -> str:
-    return f"io.meiva.web.{validate_node_name(node_name)}"
+    return f"meiva.web.{validate_node_name(node_name)}"
 
 
 def deploy_plist_label(node_name: str, release_id: str) -> str:

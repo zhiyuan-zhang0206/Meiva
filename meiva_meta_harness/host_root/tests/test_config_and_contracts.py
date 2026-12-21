@@ -36,8 +36,8 @@ def _base_payload(tmp_path: Path, **deploy_overrides: object) -> dict[str, objec
         "uv_bin": "/opt/toolchain/bin/uv",
         "node_bin": "/opt/toolchain/bin/node",
         "pnpm_bin": "/opt/toolchain/bin/pnpm",
-        "host_label": "io.meiva.host.mini",
-        "web_label": "io.meiva.web.mini",
+        "host_label": "meiva.host.mini",
+        "web_label": "meiva.web.mini",
         "host": {"browser_session_db": str(tmp_path / "host" / "state" / "sessions.sqlite3")},
         **deploy_overrides,
     }
@@ -73,7 +73,7 @@ def test_root_wire_contracts_are_strict_and_roundtrip() -> None:
         previous_release="rel-0",
         host_healthy=True,
         web_healthy=True,
-        services=(RootServiceState(name="host", label="io.meiva.host.mini", running=True, pid=10),),
+        services=(RootServiceState(name="host", label="meiva.host.mini", running=True, pid=10),),
         bridges=(),
     )
     assert RootStatusReply.model_validate_json(status.model_dump_json()) == status
@@ -85,7 +85,7 @@ def test_root_wire_contracts_are_strict_and_roundtrip() -> None:
     assert lifecycle_req.web_health_timeout_s == 30.0
     assert RootLifecycleReply.model_validate_json(
         RootLifecycleReply(
-            node="mini", ok=True, action="stop", stopped_or_started=("io.meiva.host.mini",)
+            node="mini", ok=True, action="stop", stopped_or_started=("meiva.host.mini",)
         ).model_dump_json()
     ).ok
 
@@ -94,7 +94,7 @@ def test_root_wire_contracts_are_strict_and_roundtrip() -> None:
         ok=True,
         release_id="rel-abc",
         sha="b" * 40,
-        staged_bridges=("io.meiva.bridge.antigravity.18",),
+        staged_bridges=("meiva.bridge.antigravity.18",),
     )
     assert RootStageReply.model_validate_json(stage_reply.model_dump_json()) == stage_reply
 
@@ -125,7 +125,7 @@ def test_local_deploy_config_validates_root_port(tmp_path: Path) -> None:
     cfg = LocalDeployConfig(
         python_bin=Path("/opt/python"),
         uv_bin=Path("/opt/uv"),
-        host_label="io.meiva.host.mini",
+        host_label="meiva.host.mini",
         host=HostUnitConfig(browser_session_db=tmp_path / "sessions.sqlite3"),
     )
     assert cfg.root_port == DEFAULT_ROOT_PORT
@@ -135,7 +135,7 @@ def test_local_deploy_config_validates_root_port(tmp_path: Path) -> None:
             _ = LocalDeployConfig(
                 python_bin=Path("/opt/python"),
                 uv_bin=Path("/opt/uv"),
-                host_label="io.meiva.host.mini",
+                host_label="meiva.host.mini",
                 root_port=bad_port,
                 host=HostUnitConfig(browser_session_db=tmp_path / "sessions.sqlite3"),
             )

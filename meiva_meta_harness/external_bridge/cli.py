@@ -233,7 +233,7 @@ def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext, suffix: str
         raise ValueError("The installed LaunchAgent uses automatic endpoint discovery")
     if _LABEL_SUFFIX.fullmatch(suffix) is None or ".." in suffix:
         raise ValueError(f"Invalid bridge label suffix: {suffix!r}")
-    label = f"io.meiva.bridge.antigravity.{suffix}"
+    label = f"meiva.bridge.antigravity.{suffix}"
     state = args.state_dir.resolve()
     program = [
         str(ctx.python_executable.parent.resolve() / ctx.python_executable.name),

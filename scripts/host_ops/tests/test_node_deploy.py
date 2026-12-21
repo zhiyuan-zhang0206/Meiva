@@ -27,7 +27,7 @@ from meiva_meta_harness.host_deploy import ActivateSpec, DeployResult
 _NODE_JSON = '{"node":"mini"}'
 
 
-def _host_json(home: Path, *, label: str = "io.meiva.host.mini") -> str:
+def _host_json(home: Path, *, label: str = "meiva.host.mini") -> str:
     return json.dumps(
         {
             "node": "mini",
@@ -204,7 +204,7 @@ def test_activate_drains_flips_and_a_failed_health_check_stays_where_it_stopped(
     sleeps: list[float] = []
     mono = [0.0]
     supervisor = FakeProcessSupervisor()
-    service = ServiceRef("com.meiva.agent-host", os.geteuid())
+    service = ServiceRef("meiva.agent-host", os.geteuid())
 
     def fake_preflight(
         args: Sequence[str],
@@ -348,14 +348,12 @@ def test_activate_bootstraps_an_unloaded_host(tmp_path: Path) -> None:
     home = tmp_path / "host"
     home.mkdir()
     user_home = tmp_path / "user"
-    installed = user_home / "Library" / "LaunchAgents" / "io.meiva.host.mini.plist"
+    installed = user_home / "Library" / "LaunchAgents" / "meiva.host.mini.plist"
     installed.parent.mkdir(parents=True)
     installed.touch()
     supervisor = FakeProcessSupervisor()
-    service = ServiceRef("io.meiva.host.mini", 501)
-    _ = (home / "host.json").write_text(
-        _host_json(home, label="io.meiva.host.mini"), encoding="utf-8"
-    )
+    service = ServiceRef("meiva.host.mini", 501)
+    _ = (home / "host.json").write_text(_host_json(home, label="meiva.host.mini"), encoding="utf-8")
 
     def run(
         args: Sequence[str],
@@ -371,7 +369,7 @@ def test_activate_bootstraps_an_unloaded_host(tmp_path: Path) -> None:
         config_path=home / "host.json",
         user_home=user_home,
         port=18281,
-        label="io.meiva.host.mini",
+        label="meiva.host.mini",
         uid=501,
         supervisor=supervisor,
         run_subprocess=run,
@@ -394,7 +392,7 @@ def test_activate_bootstraps_an_unloaded_host(tmp_path: Path) -> None:
 def test_start_loads_installed_job_and_stop_waits_for_its_pid(tmp_path: Path) -> None:
     home = tmp_path / "host"
     user_home = tmp_path / "user"
-    label = "io.meiva.host.mini"
+    label = "meiva.host.mini"
     plist = user_home / "Library" / "LaunchAgents" / f"{label}.plist"
     probes: list[str] = []
     supervisor = FakeProcessSupervisor()
@@ -437,7 +435,7 @@ def test_node_deploy_graceful_restart_on_activate(tmp_path: Path) -> None:
 
     src1 = _make_source(tmp_path, "repo-v1")
     src2 = _make_source(tmp_path, "repo-v2")
-    service = ServiceRef("com.meiva.agent-host", 501)
+    service = ServiceRef("meiva.agent-host", 501)
     supervisor = FakeProcessSupervisor(initial={service: ProcessStatus(ServiceState.RUNNING, 8801)})
     mono = [0.0]
 
@@ -550,8 +548,8 @@ def test_local_prepared_release_uses_the_fleet_updater_and_web_config(tmp_path: 
         "uv_bin": "/usr/local/bin/uv",
         "node_bin": "/usr/local/bin/node",
         "pnpm_bin": "/usr/local/bin/pnpm",
-        "host_label": "io.meiva.host.mini",
-        "web_label": "io.meiva.web.mini",
+        "host_label": "meiva.host.mini",
+        "web_label": "meiva.web.mini",
         "web_port": 8291,
         "host": {"browser_session_db": str(home / "state" / "sessions.sqlite3")},
     }
@@ -582,8 +580,8 @@ def test_local_prepared_release_uses_the_fleet_updater_and_web_config(tmp_path: 
     (spec,) = calls
     assert (spec.release_id, spec.commit_sha, spec.node_name) == (release.name, commit, "mini")
     assert (spec.host_label, spec.web_label, spec.web_port) == (
-        "io.meiva.host.mini",
-        "io.meiva.web.mini",
+        "meiva.host.mini",
+        "meiva.web.mini",
         8291,
     )
     assert spec.port == 19281

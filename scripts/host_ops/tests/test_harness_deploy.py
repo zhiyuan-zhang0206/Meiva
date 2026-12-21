@@ -60,7 +60,7 @@ def test_harness_install_switches_only_its_release_and_indexer(  # noqa: PLR0915
                 "deploy": {
                     "python_bin": "/local/python",
                     "uv_bin": "/local/uv",
-                    "host_label": "com.meiva.agent-host",
+                    "host_label": "meiva.agent-host",
                     "meiva_home": str(data),
                     "host": {"browser_session_db": str(host / "browser.sqlite3")},
                     "sidecars": {
@@ -76,7 +76,7 @@ def test_harness_install_switches_only_its_release_and_indexer(  # noqa: PLR0915
     credentials = host / "credentials"
     _ = credentials.write_text("GEMINI_API_KEY=fixture\n")
     credentials.chmod(0o600)
-    service = ServiceRef("com.meiva.agent-host", os.geteuid())
+    service = ServiceRef("meiva.agent-host", os.geteuid())
     fake = FakeProcessSupervisor(initial={service: ProcessStatus(ServiceState.RUNNING, 31337)})
     seen_plists: list[bytes] = []
 

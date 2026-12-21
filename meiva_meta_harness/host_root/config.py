@@ -49,7 +49,7 @@ def validate_host_name(raw: str) -> str:
 
 def root_plist_label(node: str) -> str:
     """LaunchAgent label for a node's resident `meiva-root` supervisor."""
-    return f"io.meiva.root.{validate_node_name(node)}"
+    return f"meiva.root.{validate_node_name(node)}"
 
 
 def root_systemd_unit_name(node: str) -> str:

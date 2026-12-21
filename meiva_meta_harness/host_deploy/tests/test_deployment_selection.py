@@ -17,7 +17,7 @@ from meiva_meta_harness.host_deploy import (
 )
 from meiva_meta_harness.host_deploy.release_build import OCI_RELEASE_NOT_IMPLEMENTED
 
-_SERVICE = ServiceRef("io.meiva.test", 501)
+_SERVICE = ServiceRef("meiva.test", 501)
 
 
 def _run(

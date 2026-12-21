@@ -208,8 +208,8 @@ def _run_updater_for_v2(
     mono = [0.0]
     supervisor = FakeProcessSupervisor(
         initial={
-            ServiceRef("io.meiva.host.mini", 501): ProcessStatus(ServiceState.RUNNING, 1001),
-            ServiceRef("io.meiva.web.mini", 501): ProcessStatus(ServiceState.RUNNING, 2001),
+            ServiceRef("meiva.host.mini", 501): ProcessStatus(ServiceState.RUNNING, 1001),
+            ServiceRef("meiva.web.mini", 501): ProcessStatus(ServiceState.RUNNING, 2001),
         }
     )
 
@@ -271,7 +271,7 @@ def _setup_activate_fixture(
     _seed_staged_release(layout, "rel-v2", _COMMIT_V2)
     atomic_symlink(layout.previous_link, layout.releases_dir / "rel-v0")
     atomic_symlink(layout.current_link, layout.releases_dir / "rel-v1")
-    for label in ("io.meiva.host.mini", "io.meiva.web.mini"):
+    for label in ("meiva.host.mini", "meiva.web.mini"):
         _ = (agents_dir / f"{label}.plist").write_text("", encoding="utf-8")
     agent_db = _seed_databases(home)
     supervisor = FakeProcessSupervisor()
@@ -281,8 +281,8 @@ def _setup_activate_fixture(
         uv_bin=Path("/opt/homebrew/bin/uv"),
         node_bin=Path("/opt/homebrew/bin/node"),
         pnpm_bin=Path("/opt/homebrew/bin/pnpm"),
-        host_label="io.meiva.host.mini",
-        web_label="io.meiva.web.mini",
+        host_label="meiva.host.mini",
+        web_label="meiva.web.mini",
         browser_port=8280,
         web_port=8290,
         keep_releases=2,
@@ -415,7 +415,7 @@ def _seed_transient_update(
     _seed_staged_release(layout, "rel-v1", _COMMIT_V1)
     _seed_staged_release(layout, "rel-v2", _COMMIT_V2)
     atomic_symlink(layout.current_link, layout.releases_dir / "rel-v1")
-    for label in ("io.meiva.host.mini", "io.meiva.web.mini"):
+    for label in ("meiva.host.mini", "meiva.web.mini"):
         _ = (agents_dir / f"{label}.plist").write_text("", encoding="utf-8")
     plist_path = agents_dir / f"{deploy_plist_label('mini', 'rel-v2')}.plist"
     _ = plist_path.write_bytes(b"<plist/>")
@@ -431,8 +431,8 @@ def _seed_transient_update(
         port=18281,
         browser_port=8280,
         web_port=8290,
-        host_label="io.meiva.host.mini",
-        web_label="io.meiva.web.mini",
+        host_label="meiva.host.mini",
+        web_label="meiva.web.mini",
         deploy_label=deploy_plist_label("mini", "rel-v2"),
         plist_path=str(plist_path),
         health_timeout_s=0.3,
@@ -443,8 +443,8 @@ def _seed_transient_update(
             uv_bin=Path("/opt/uv"),
             node_bin=Path("/opt/node"),
             pnpm_bin=Path("/opt/pnpm"),
-            host_label="io.meiva.host.mini",
-            web_label="io.meiva.web.mini",
+            host_label="meiva.host.mini",
+            web_label="meiva.web.mini",
             browser_port=8280,
             web_port=8290,
             host=HostUnitConfig(browser_session_db=home / "state" / "sessions.sqlite3"),
@@ -475,8 +475,8 @@ def test_transient_updater_fails_on_sha_mismatch_and_stays_put(tmp_path: Path) -
     mono = [0.0]
     supervisor = FakeProcessSupervisor(
         initial={
-            ServiceRef("io.meiva.host.mini", 501): ProcessStatus(ServiceState.RUNNING, 9999),
-            ServiceRef("io.meiva.web.mini", 501): ProcessStatus(ServiceState.RUNNING, 9999),
+            ServiceRef("meiva.host.mini", 501): ProcessStatus(ServiceState.RUNNING, 9999),
+            ServiceRef("meiva.web.mini", 501): ProcessStatus(ServiceState.RUNNING, 9999),
         }
     )
     res = run_transient_update(
@@ -500,7 +500,7 @@ def test_transient_updater_fails_on_sha_mismatch_and_stays_put(tmp_path: Path) -
     # The host failed its health probe, so the web was never reached.
     assert doc["restarted_services"] == ["host"] and doc["failed_service"] == "host"
     assert not any(
-        call.service.label == "io.meiva.web.mini"
+        call.service.label == "meiva.web.mini"
         for call in supervisor.calls
         if call.action in ("reload", "restart")
     )
@@ -658,7 +658,7 @@ def test_deploy_reply_models_are_closed() -> None:
     assert DeployPrepareReply.model_validate_json(prepare.model_dump_json()) == prepare
     activate = DeployActivateReply(
         release_id="rel-v2",
-        deploy_label="io.meiva.deploy.mini.rel-v2",
+        deploy_label="meiva.deploy.mini.rel-v2",
         plist_path="/srv/meiva/deploy.plist",
         message="Scheduled",
     )

@@ -109,7 +109,7 @@ def test_host_json_deploy_browser_port_uses_unified_meiva_token(tmp_path: Path) 
                 "deploy": {
                     "python_bin": "/usr/bin/python3",
                     "uv_bin": "/usr/local/bin/uv",
-                    "host_label": "com.meiva.agent-host",
+                    "host_label": "meiva.agent-host",
                     "browser_port": 9123,
                     "host": {"browser_session_db": str(host_home / "state" / "sessions.sqlite3")},
                 },

@@ -69,7 +69,7 @@ def _base_host_doc(tmp_path: Path, **overrides: object) -> dict[str, object]:
         "deploy": {
             "python_bin": "/opt/toolchain/bin/python3.12",
             "uv_bin": "/opt/toolchain/bin/uv",
-            "host_label": "io.meiva.host.mini",
+            "host_label": "meiva.host.mini",
             "root_port": 18283,
             "host": {"browser_session_db": str(tmp_path / "sessions.sqlite3")},
         },
@@ -115,13 +115,13 @@ def _status_reply(
         services=(
             RootServiceState(
                 name="host",
-                label=f"io.meiva.host.{node}",
+                label=f"meiva.host.{node}",
                 running=host_healthy,
                 pid=10 if host_healthy else None,
             ),
             RootServiceState(
                 name="web",
-                label=f"io.meiva.web.{node}",
+                label=f"meiva.web.{node}",
                 running=web_healthy,
                 pid=11 if web_healthy else None,
             ),
@@ -277,14 +277,14 @@ def test_root_control_client_streaming_and_errors(tmp_path: Path) -> None:
             return httpx.Response(
                 200,
                 json=RootLifecycleReply(
-                    node="air", ok=True, action="stop", stopped_or_started=("io.meiva.host.air",)
+                    node="air", ok=True, action="stop", stopped_or_started=("meiva.host.air",)
                 ).model_dump(mode="json"),
             )
         if path == ROOT_START_PATH:
             return httpx.Response(
                 200,
                 json=RootLifecycleReply(
-                    node="air", ok=True, action="start", stopped_or_started=("io.meiva.host.air",)
+                    node="air", ok=True, action="start", stopped_or_started=("meiva.host.air",)
                 ).model_dump(mode="json"),
             )
         if path == ROOT_STAGE_PATH:
@@ -396,7 +396,7 @@ def _stop_response(node: str, stop_fail: set[str] | None) -> httpx.Response:
     return httpx.Response(
         200,
         json=RootLifecycleReply(
-            node=node, ok=True, action="stop", stopped_or_started=(f"io.meiva.host.{node}",)
+            node=node, ok=True, action="stop", stopped_or_started=(f"meiva.host.{node}",)
         ).model_dump(mode="json"),
     )
 
@@ -464,7 +464,7 @@ def _fake_fleet_transport(
                     node=node,
                     ok=True,
                     action="start",
-                    stopped_or_started=(f"io.meiva.host.{node}",),
+                    stopped_or_started=(f"meiva.host.{node}",),
                 ).model_dump(mode="json"),
             )
         if path == ROOT_ACTIVATE_PATH:

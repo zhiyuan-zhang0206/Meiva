@@ -61,7 +61,7 @@ def _setup_runtime(runtime: CommandRuntime, tmp_path: Path) -> tuple[CommandRunt
         "deploy": {
             "python_bin": "/opt/toolchain/bin/python3.12",
             "uv_bin": "/opt/toolchain/bin/uv",
-            "host_label": "io.meiva.host.mini",
+            "host_label": "meiva.host.mini",
             "root_port": 18283,
             "host": {"browser_session_db": str(host_home / "state" / "sessions.sqlite3")},
         },
@@ -135,7 +135,7 @@ def _mock_transport(
                     web_healthy=False,
                     services=(
                         RootServiceState(
-                            name="host", label=f"io.meiva.host.{node}", running=host_healthy
+                            name="host", label=f"meiva.host.{node}", running=host_healthy
                         ),
                     ),
                     bridges=(),
@@ -146,7 +146,7 @@ def _mock_transport(
             return httpx.Response(
                 200,
                 json=RootLifecycleReply(
-                    node=node, ok=True, action=action, stopped_or_started=(f"io.meiva.host.{node}",)
+                    node=node, ok=True, action=action, stopped_or_started=(f"meiva.host.{node}",)
                 ).model_dump(mode="json"),
             )
         if path == ROOT_STAGE_PATH:

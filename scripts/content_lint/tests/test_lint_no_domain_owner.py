@@ -136,7 +136,7 @@ def test_wire_and_ui_paths_ban_schedule_and_pg_owner_names(
         ("base/paths/perms.py", "mode_desc = 'owner-only'\nowner_uid = st.st_uid\n"),
         (
             "meiva_meta_harness/cluster/authority/placement.py",
-            'payload = {"owner": "mini"}\nplist = "io.meiva.host.ordinary.owner.plist"\n',
+            'payload = {"owner": "mini"}\nplist = "meiva.host.ordinary.owner.plist"\n',
         ),
         (
             "base/cluster/dataplane/pg_admin.py",

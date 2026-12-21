@@ -142,7 +142,7 @@ async def test_stream_bundle_via_filebody_and_verify_sha(
         deploy_config=LocalDeployConfig(
             python_bin=tmp_path / "python",
             uv_bin=tmp_path / "uv",
-            host_label="io.meiva.host.air",
+            host_label="meiva.host.air",
             host=HostUnitConfig(browser_session_db=ctrl_home / "state" / "sessions.sqlite3"),
         ),
         supervisor=FakeProcessSupervisor(),

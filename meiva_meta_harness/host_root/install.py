@@ -95,7 +95,7 @@ def _root_environment(config: RootConfig) -> dict[str, str]:
 
 
 def render_root_plist(config: RootConfig, *, python_bin: Path) -> bytes:
-    """Render `io.meiva.root.<node>.plist` pinned to `LimitLoadToSessionType = Aqua`."""
+    """Render `meiva.root.<node>.plist` pinned to `LimitLoadToSessionType = Aqua`."""
     label = root_plist_label(config.node)
     logs_dir = config.host_home / "logs"
     return render_unit_plist(

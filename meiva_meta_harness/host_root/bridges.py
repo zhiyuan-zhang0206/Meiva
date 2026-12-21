@@ -1,4 +1,4 @@
-"""Discovery, isolated venv staging, and plist retargeting for `io.meiva.bridge.*` units."""
+"""Discovery, isolated venv staging, and plist retargeting for `meiva.bridge.*` units."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from meiva_meta_harness.host_deploy import (
 
 from .config import RootConfig
 
-BRIDGE_PLIST_PREFIX: Final[str] = "io.meiva.bridge."
+BRIDGE_PLIST_PREFIX: Final[str] = "meiva.bridge."
 _PLIST_DICT = TypeAdapter(dict[str, object])
 _STR_LIST = TypeAdapter(list[str])
 
@@ -82,7 +82,7 @@ def _parse_bridge_plist(plist_path: Path) -> BridgeUnit:
 
 
 def discover_bridges(agents_dir: Path) -> tuple[BridgeUnit, ...]:
-    """Discover installed `io.meiva.bridge.*.plist` LaunchAgents in `agents_dir`."""
+    """Discover installed `meiva.bridge.*.plist` LaunchAgents in `agents_dir`."""
     if not agents_dir.is_dir():
         return ()
     return tuple(

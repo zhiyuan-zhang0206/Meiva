@@ -100,7 +100,7 @@ def test_host_discovery_uses_host_json_token_and_browser_port(tmp_path: Path) ->
                 "deploy": {
                     "python_bin": "/usr/bin/python3",
                     "uv_bin": "/usr/local/bin/uv",
-                    "host_label": "com.meiva.agent-host",
+                    "host_label": "meiva.agent-host",
                     "browser_port": server.server_port,
                     "host": {"browser_session_db": str(host_home / "state" / "sessions.sqlite3")},
                 },

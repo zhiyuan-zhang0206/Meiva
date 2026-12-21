@@ -61,10 +61,10 @@ _NOW = datetime(2026, 12, 21, 9, 0, 0, tzinfo=UTC)
 _OLD_SHA = "1" * 40
 _NEW_SHA = "2" * 40
 _TOKEN = "root-test-bearer-token-0123456789"  # noqa: S105
-_HOST_LABEL = "io.meiva.host.mini"
-_WEB_LABEL = "io.meiva.web.mini"
+_HOST_LABEL = "meiva.host.mini"
+_WEB_LABEL = "meiva.web.mini"
 _SIDE_LABEL = sidecar_plist_label("mini", "pty-sessions")
-_BRIDGE_LABEL = "io.meiva.bridge.antigravity.18"
+_BRIDGE_LABEL = "meiva.bridge.antigravity.18"
 _UID = 501
 
 

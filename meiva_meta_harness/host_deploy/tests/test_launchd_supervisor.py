@@ -21,8 +21,8 @@ from meiva_meta_harness.host_deploy.launchd import (
     parse_launchctl_pid,
 )
 
-_SERVICE = ServiceRef("io.meiva.host.mini", 501)
-_TARGET = "gui/501/io.meiva.host.mini"
+_SERVICE = ServiceRef("meiva.host.mini", 501)
+_TARGET = "gui/501/meiva.host.mini"
 _Response = tuple[int, str]
 
 
@@ -74,14 +74,14 @@ def _phase_scope(phases: list[str]) -> Callable[[str], AbstractContextManager[ob
 
 
 def test_parse_launchctl_outputs() -> None:
-    running = "gui/501/io.meiva.host.mini = {\n\tstate = running\n\tpid = 4242\n}\n"
+    running = "gui/501/meiva.host.mini = {\n\tstate = running\n\tpid = 4242\n}\n"
     assert parse_launchctl_pid(running) == 4242
     assert parse_launchctl_pid("\tstate = not running\n\tpid = 4242\n") is None
     assert parse_launchctl_pid("\tstate = waiting\n") is None
     assert parse_launchctl_pid("\tpid = 0\n") is None
     assert parse_launchctl_pid("") is None
     printed = (
-        "gui/501/io.meiva.host.mini = {\n\tstate = running\n\n"
+        "gui/501/meiva.host.mini = {\n\tstate = running\n\n"
         "\targuments = {\n\t\t/py\n\t\t/h/bin/node_entry.py\n\t}\n}\n"
     )
     assert parse_launchctl_arguments(printed) == ("/py", "/h/bin/node_entry.py")
@@ -90,7 +90,7 @@ def test_parse_launchctl_outputs() -> None:
 
 def test_launchd_supervisor_install_and_status_command_lines(tmp_path: Path) -> None:
     ticker = _Ticker()
-    unit_path = tmp_path / "io.meiva.host.mini.plist"
+    unit_path = tmp_path / "meiva.host.mini.plist"
     cmds = _Commands((0, ""), (0, ""), (113, ""))
     supervisor = LaunchdSupervisor(cmds, ticker.sleep, ticker.monotonic)
     supervisor.install(UnitSpec(_SERVICE, unit_path, b"<plist/>"), start=True)
@@ -99,7 +99,7 @@ def test_launchd_supervisor_install_and_status_command_lines(tmp_path: Path) -> 
         ["launchctl", "bootout", _TARGET],
         ["launchctl", "bootstrap", "gui/501", str(unit_path)],
     ]
-    assert supervisor.status(ServiceRef("io.meiva.host.other", 501)) == ProcessStatus(
+    assert supervisor.status(ServiceRef("meiva.host.other", 501)) == ProcessStatus(
         ServiceState.NOT_LOADED
     )
     status_cmds = _Commands(
@@ -159,7 +159,7 @@ def test_launchd_supervisor_start_bootstraps_kickstarts_or_keeps_running(
     tmp_path: Path,
 ) -> None:
     ticker = _Ticker()
-    unit_path = tmp_path / "io.meiva.host.mini.plist"
+    unit_path = tmp_path / "meiva.host.mini.plist"
     phases: list[str] = []
     bootstrap_cmds = _Commands((113, ""), (0, ""))
     LaunchdSupervisor(bootstrap_cmds, ticker.sleep, ticker.monotonic).start(
@@ -189,7 +189,7 @@ def test_launchd_supervisor_install_rewrites_mode_and_skips_bootout_without_repl
     tmp_path: Path,
 ) -> None:
     ticker = _Ticker()
-    unit_path = tmp_path / "io.meiva.host.mini.plist"
+    unit_path = tmp_path / "meiva.host.mini.plist"
     _ = unit_path.write_bytes(b"<plist/>")
     unit_path.chmod(0o644)
     unit = UnitSpec(_SERVICE, unit_path, b"<plist/>", mode=0o600)
@@ -211,7 +211,7 @@ def test_launchd_supervisor_reload_times_out_and_raises_after_bootstrap_exhausti
     tmp_path: Path,
 ) -> None:
     ticker = _Ticker()
-    unit_path = tmp_path / "io.meiva.host.mini.plist"
+    unit_path = tmp_path / "meiva.host.mini.plist"
     timeout_cmds = _Commands(
         (0, "\tstate = running\n\tpid = 7\n"),
         (0, ""),
@@ -317,7 +317,7 @@ def test_launchd_supervisor_kickstart_failure_and_restart_timeout_warning(
 
 def test_launchd_supervisor_stop_reload_and_remove_command_lines(tmp_path: Path) -> None:
     ticker = _Ticker()
-    unit_path = tmp_path / "io.meiva.host.mini.plist"
+    unit_path = tmp_path / "meiva.host.mini.plist"
     _ = unit_path.write_bytes(b"<plist/>")
     stop_cmds = _Commands(
         (0, "\tstate = running\n\tpid = 9\n"),
@@ -362,7 +362,7 @@ def test_launchd_supervisor_stop_reload_and_remove_command_lines(tmp_path: Path)
 
 def test_launchd_supervisor_remove_unlinks_unit_before_bootout(tmp_path: Path) -> None:
     ticker = _Ticker()
-    unit_path = tmp_path / "io.meiva.host.mini.plist"
+    unit_path = tmp_path / "meiva.host.mini.plist"
     _ = unit_path.write_bytes(b"<plist/>")
 
     def _expect_removed(args: list[str]) -> _Response:

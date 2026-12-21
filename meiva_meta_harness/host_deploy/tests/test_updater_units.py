@@ -31,8 +31,8 @@ from meiva_meta_harness.host_deploy.updater import (
 _NOW = datetime(2026, 12, 18, 12, 0, 0, tzinfo=UTC)
 _OBJ = TypeAdapter(dict[str, object])
 _OLD, _NEW = "1" * 40, "2" * 40
-_HOST = "io.meiva.host.mini"
-_BRIDGE = "io.meiva.bridge.antigravity.18"
+_HOST = "meiva.host.mini"
+_BRIDGE = "meiva.bridge.antigravity.18"
 _ENTRY_SOURCE = Path("meiva_meta_harness") / "entrypoints"
 
 

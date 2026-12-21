@@ -30,8 +30,8 @@ def test_local_deploy_config_optional_defaults_and_strict() -> None:
                 "uv_bin": "/opt/homebrew/bin/uv",
                 "node_bin": "/opt/homebrew/bin/node",
                 "pnpm_bin": "/opt/homebrew/bin/pnpm",
-                "host_label": "io.meiva.host.mini",
-                "web_label": "io.meiva.web.mini",
+                "host_label": "meiva.host.mini",
+                "web_label": "meiva.web.mini",
                 "host": {"browser_session_db": "/Users/mini/.meiva/host/state/sessions.sqlite3"},
                 "uv_cache_dir": "/Users/mini/.cache/uv",
                 "pnpm_store_path": "/Users/mini/.local/share/pnpm/store",
@@ -47,7 +47,7 @@ def test_local_deploy_config_optional_defaults_and_strict() -> None:
                 {
                     "python_bin": "/opt/homebrew/bin/python3.12",
                     "uv_bin": "/opt/homebrew/bin/uv",
-                    "host_label": "io.meiva.host.mini",
+                    "host_label": "meiva.host.mini",
                     "host": {
                         "browser_session_db": "/Users/mini/.meiva/host/state/sessions.sqlite3"
                     },
@@ -60,7 +60,7 @@ def test_local_deploy_config_optional_defaults_and_strict() -> None:
         _ = LocalDeployConfig(
             python_bin=Path("relative/python"),
             uv_bin=Path("/opt/homebrew/bin/uv"),
-            host_label="io.meiva.host.mini",
+            host_label="meiva.host.mini",
             host=HostUnitConfig(
                 browser_session_db=Path("/Users/mini/.meiva/host/state/sessions.sqlite3")
             ),
@@ -70,8 +70,8 @@ def test_local_deploy_config_optional_defaults_and_strict() -> None:
         _ = LocalDeployConfig(
             python_bin=Path("/opt/homebrew/bin/python3.12"),
             uv_bin=Path("/opt/homebrew/bin/uv"),
-            host_label="io.meiva.host.mini",
-            web_label="io.meiva.web.mini",
+            host_label="meiva.host.mini",
+            web_label="meiva.web.mini",
             host=HostUnitConfig(
                 browser_session_db=Path("/Users/mini/.meiva/host/state/sessions.sqlite3")
             ),
@@ -181,7 +181,7 @@ def test_deploy_config_proxy_is_typed_closed_and_host_origins_validate() -> None
             {
                 "python_bin": "/opt/python",
                 "uv_bin": "/opt/uv",
-                "host_label": "io.meiva.host.mini",
+                "host_label": "meiva.host.mini",
                 "host": {
                     "browser_origins": ["https://mini.example"],
                     "browser_session_db": "/opt/host/state/sessions.sqlite3",
@@ -201,7 +201,7 @@ def test_deploy_config_proxy_is_typed_closed_and_host_origins_validate() -> None
                     {
                         "python_bin": "/opt/python",
                         "uv_bin": "/opt/uv",
-                        "host_label": "io.meiva.host.mini",
+                        "host_label": "meiva.host.mini",
                         "host": {"browser_session_db": "/opt/host/state/sessions.sqlite3"},
                         "env": bad_env,
                     }
@@ -213,7 +213,7 @@ def test_deploy_config_proxy_is_typed_closed_and_host_origins_validate() -> None
                 {
                     "python_bin": "/opt/python",
                     "uv_bin": "/opt/uv",
-                    "host_label": "io.meiva.host.mini",
+                    "host_label": "meiva.host.mini",
                     "host": {
                         "browser_origins": ["https://mini.example", "https://mini.example"],
                         "browser_session_db": "/opt/host/state/sessions.sqlite3",

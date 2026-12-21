@@ -12,7 +12,7 @@ from meiva_meta_harness.host.system.process_supervisor import (
 )
 from meiva_meta_harness.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 
-_SERVICE = ServiceRef("io.meiva.test", 501)
+_SERVICE = ServiceRef("meiva.test", 501)
 
 
 def test_process_status_requires_a_pid_exactly_while_running() -> None:

@@ -21,7 +21,7 @@ def _deploy_fixture() -> LocalDeployConfig:
     return LocalDeployConfig(
         python_bin=Path("/opt/deploy/python3"),
         uv_bin=Path("/opt/deploy/uv"),
-        host_label="io.meiva.host.fixture",
+        host_label="meiva.host.fixture",
         host=HostUnitConfig(
             browser_origins=(_PUBLIC_ORIGIN,),
             browser_session_db=Path("/opt/deploy/state/browser-sessions.sqlite3"),

@@ -246,18 +246,18 @@ def test_installed_service_discovery(tmp_path: Path) -> None:
             }
         )
     )
-    (agents / "io.meiva.host.n1.plist").write_bytes(b"x")
+    (agents / "meiva.host.n1.plist").write_bytes(b"x")
     found = discover_installed_services(
-        agents, "n1", host_label="io.meiva.host.n1", web_label="io.meiva.web.n1"
+        agents, "n1", host_label="meiva.host.n1", web_label="meiva.web.n1"
     )
-    assert found == {"host": "io.meiva.host.n1", "browser": label}
+    assert found == {"host": "meiva.host.n1", "browser": label}
 
 
-def _deploy(tmp_path: Path, *, web_label: str | None = "io.meiva.web.n1") -> LocalDeployConfig:
+def _deploy(tmp_path: Path, *, web_label: str | None = "meiva.web.n1") -> LocalDeployConfig:
     return LocalDeployConfig(
         python_bin=Path("/opt/toolchain/bin/python3"),
         uv_bin=Path("/opt/uv"),
-        host_label="io.meiva.host.n1",
+        host_label="meiva.host.n1",
         web_label=web_label,
         node_bin=Path("/opt/node") if web_label is not None else None,
         pnpm_bin=Path("/opt/pnpm") if web_label is not None else None,
@@ -290,7 +290,7 @@ def _unit_context(
     node: str = "n1",
     credentials: bool = True,
     keys: tuple[str, ...] = ("GEMINI_API_KEY",),
-    web_label: str | None = "io.meiva.web.n1",
+    web_label: str | None = "meiva.web.n1",
     deploy: LocalDeployConfig | None = None,
 ) -> UnitSpecContext:
     credentials_file: Path | None = None
@@ -405,7 +405,7 @@ def test_discovery_ignores_old_hand_written_browser_arguments(tmp_path: Path) ->
     plist = agents / f"{label}.plist"
     _ = plist.write_bytes(plistlib.dumps({"Label": label, "ProgramArguments": ["/old/unit"]}))
     found = discover_installed_services(
-        agents, "n1", host_label="io.meiva.host.n1", web_label="io.meiva.web.n1"
+        agents, "n1", host_label="meiva.host.n1", web_label="meiva.web.n1"
     )
     assert found == {"browser": label}
 

@@ -499,8 +499,8 @@ async def test_node_config_deploy_and_peer_listener_routes(
                     "uv_bin": "/opt/homebrew/bin/uv",
                     "node_bin": "/opt/homebrew/bin/node",
                     "pnpm_bin": "/opt/homebrew/bin/pnpm",
-                    "host_label": "io.meiva.host.mini",
-                    "web_label": "io.meiva.web.mini",
+                    "host_label": "meiva.host.mini",
+                    "web_label": "meiva.web.mini",
                     "host": {"browser_session_db": str(tmp_path / "sessions.sqlite3")},
                 },
             }
@@ -563,7 +563,7 @@ async def test_deploy_routes_require_the_cluster_bearer_token(
     deploy_cfg = LocalDeployConfig(
         python_bin=tmp_path / "python",
         uv_bin=tmp_path / "uv",
-        host_label="io.meiva.host.mini",
+        host_label="meiva.host.mini",
         host=HostUnitConfig(browser_session_db=tmp_path / "sessions.sqlite3"),
     )
     svc = PeerDeployService(
@@ -673,7 +673,7 @@ def test_fleet_bootstrap_rejects_root_port_collisions(tmp_path: Path) -> None:
     deploy: dict[str, object] = {
         "python_bin": "/opt/homebrew/bin/python3.12",
         "uv_bin": "/opt/homebrew/bin/uv",
-        "host_label": "io.meiva.host.mini",
+        "host_label": "meiva.host.mini",
         "host": {"browser_session_db": str(tmp_path / "sessions.sqlite3")},
     }
     base: dict[str, object] = {"node": "mini", "cluster": CLUSTER, "port": 18281}

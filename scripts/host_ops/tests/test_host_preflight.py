@@ -17,7 +17,7 @@ from meiva_meta_harness.deploy_tools.plist import run_host_preflight
 from meiva_meta_harness.host_deploy import LocalDeployConfig
 from meiva_meta_harness.host_deploy.plist import memory_indexer_command, render_unit_content
 
-_HOST = "io.meiva.host.mini"
+_HOST = "meiva.host.mini"
 _OBJ = TypeAdapter(dict[str, object])
 _STR = TypeAdapter(dict[str, str])
 
@@ -134,7 +134,7 @@ def test_host_preflight_requires_credentials_file_and_renders_conditional_switch
     home.mkdir()
     _write_config(home, _deploy(tmp_path, embedding=True))
     for kind in ("memory-indexer", "memory-search"):
-        _ = (agents / f"io.meiva.host.mini.sidecar.{kind}.plist").write_text(
+        _ = (agents / f"meiva.host.mini.sidecar.{kind}.plist").write_text(
             "<plist/>", encoding="utf-8"
         )
     out = tmp_path / "staged.plist"
@@ -153,7 +153,7 @@ def test_host_preflight_rejects_missing_sidecar_values_and_interpreter(tmp_path:
     home.mkdir()
     _credentials(home)
     _write_config(home, _deploy(tmp_path))
-    _ = (agents / "io.meiva.host.mini.sidecar.memory-search.plist").write_text(
+    _ = (agents / "meiva.host.mini.sidecar.memory-search.plist").write_text(
         "<plist/>", encoding="utf-8"
     )
     with pytest.raises(ValueError, match=r"deploy\.sidecars\.memory-search"):
@@ -176,7 +176,7 @@ def test_host_preflight_rejects_missing_sidecar_values_and_interpreter(tmp_path:
         ),
         encoding="utf-8",
     )
-    _ = (agents / "io.meiva.host.mini.sidecar.memory-search.plist").unlink()
+    _ = (agents / "meiva.host.mini.sidecar.memory-search.plist").unlink()
     with pytest.raises(ValueError, match="not an executable file"):
         _ = run_host_preflight(
             home, tmp_path / "staged.plist", user_home=user_home, uid=os.geteuid()
@@ -209,7 +209,7 @@ def _render_context(tmp_path: Path):
         config_path=home / "host.json",
         node="mini",
         deploy=_deploy(tmp_path, embedding=True).model_copy(
-            update={"web_label": "io.meiva.web.mini", "meiva_home": tmp_path / "user-data"}
+            update={"web_label": "meiva.web.mini", "meiva_home": tmp_path / "user-data"}
         ),
         agents_dir=tmp_path / "agents",
         credentials_file=credentials,
