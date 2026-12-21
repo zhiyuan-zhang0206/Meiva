@@ -17,7 +17,7 @@ from base.api_contracts.host.self_capability import (
 )
 from base.host.boundary.json_values import is_object_dict
 
-from ._tool_schemas import IDENTITY_INSTRUCTIONS, MCP_EVENTS
+from ._tool_schemas import IDENTITY_INSTRUCTIONS, LOCAL_BRIDGE_INSTRUCTIONS, MCP_EVENTS
 from ._validation import McpArgs, McpEventParams
 from .principals import CloudMcpPrincipal, LocalMcpPrincipal, SurfacePrincipal, Wakeability
 from .webhooks import CallbackEndpointError, EventHub, safe_url_host, validate_webhook_url
@@ -70,11 +70,7 @@ def _rpc_ok(rpc_id: object, result: object) -> dict[str, object]:
 def _describe_server(
     method: str, params: Mapping[str, object], *, local: bool
 ) -> dict[str, object]:
-    instructions = (
-        "Use claim_identity with your Host grant to connect your selected native session."
-        if local
-        else IDENTITY_INSTRUCTIONS
-    )
+    instructions = LOCAL_BRIDGE_INSTRUCTIONS if local else IDENTITY_INSTRUCTIONS
     capabilities: dict[str, object] = {"tools": {"listChanged": False}}
     if not local:
         capabilities["events"] = {}

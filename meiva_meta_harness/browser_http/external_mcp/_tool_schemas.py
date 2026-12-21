@@ -11,7 +11,28 @@ from base.api_contracts.host.self_capability import (
 IDENTITY_INSTRUCTIONS: Final[str] = (
     "Each conversation is its own Meiva agent. The user provisions its UUID before connecting; "
     "reuse that UUID, and pass it as caller on every call that acts as you. "
-    "register_agent is unavailable."
+    "register_agent is unavailable. "
+    "You have no auto-provisioned cluster workspace or personal Meiva memory; shared cluster "
+    "memory is read-only via memory_search and memory_read. "
+    "Read pending inbox messages with get_inbox and acknowledge them with ack_inbox. "
+    "Reply to the human user with display_to_user, ask, and set_steps; use send_message "
+    "strictly for agent-to-agent coordination. "
+    "If you have access to Meiva skills, read meiva-guide (external-bridge sub-skill) and "
+    "companion skills meiva-fleet, meiva-memory, meiva-goal, and reduce-context-switch-for-human."
+)
+LOCAL_BRIDGE_INSTRUCTIONS: Final[str] = (
+    "Use claim_identity with your Host grant to connect your selected native session, passing "
+    "your pre-provisioned agent_uuid and a required non-empty label. "
+    "Wait for the External Bridge daemon to confirm the binding before calling other tools. "
+    "You work in your own local project or native session; the Host stores your Inbox, replies, "
+    "questions, steps, schedules, and projections, not a managed workspace or personal Meiva "
+    "memory. Inbox messages are delivered by the Bridge daemon (get_inbox and ack_inbox are not "
+    "exposed here). Shared cluster memory is read-only via memory_search and memory_read. "
+    "Reply to the human user with display_to_user, ask, and set_steps; use send_message "
+    "strictly for agent-to-agent coordination. "
+    "Read meiva-guide (external-bridge sub-skill), meiva-fleet, meiva-memory, meiva-goal, and "
+    "reduce-context-switch-for-human from your harness skills directory "
+    "(~/.claude/skills, ~/.codex/skills, or ~/.gemini/config/skills)."
 )
 MCP_EVENTS: Final[tuple[dict[str, object], ...]] = (
     {

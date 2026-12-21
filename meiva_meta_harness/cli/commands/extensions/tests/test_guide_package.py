@@ -25,6 +25,7 @@ def test_builtin_namespaces_load_real_task_instructions() -> None:
         (guide.packages.install, "Find candidates"),
         (guide.schedules, "One round per wake"),
         (guide.external_agents, "External Harness Agents"),
+        (guide.external_bridge, "Connecting and Collaborating as a Bridged or External MCP Agent"),
         (meiva.skills.meiva_workflow.capability_timescale, "Gather evidence"),
     )
     for skill, instruction in expected:

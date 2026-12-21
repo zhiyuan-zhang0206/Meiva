@@ -12,7 +12,12 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.host.self_capability import InboxMessageEvent, InboxMessageEventTarget
 from base.host.boundary.json_values import is_object_dict
-from meiva_meta_harness.browser_http.external_mcp import Wakeability, sign_webhook_payload
+from meiva_meta_harness.browser_http.external_mcp import (
+    LocalMcpPrincipal,
+    McpService,
+    Wakeability,
+    sign_webhook_payload,
+)
 from meiva_meta_harness.browser_http.external_mcp._validation import McpEventParams
 
 from ._fakes import (
@@ -135,6 +140,25 @@ async def test_mcp_events_instructions_require_a_provisioned_caller() -> None:
         instructions = str(OBJ.validate_python(init_resp["result"])["instructions"])
     assert "caller" in instructions and "user" in instructions
     assert "register_agent is unavailable" in instructions
+    assert "external-bridge" in instructions
+    assert "memory_search" in instructions and "memory_read" in instructions
+
+
+async def test_local_bridge_instructions_point_to_guide_and_environment() -> None:
+    _app, _now, backend = make_unit_app()
+    service = McpService(backend, tools=())
+    principal = LocalMcpPrincipal(client_id="client-1", agent_uuid=fixture_agent_uuid(1))
+    for method in ("initialize", "server/discover"):
+        resp = await service.handle_jsonrpc(
+            {"jsonrpc": "2.0", "id": 1, "method": method, "params": {}},
+            surface_principal=principal,
+        )
+        assert resp is not None
+        instructions = str(OBJ.validate_python(resp["result"])["instructions"])
+        assert "claim_identity" in instructions
+        assert "external-bridge" in instructions
+        assert "get_inbox and ack_inbox are not exposed" in instructions
+        assert "memory_search" in instructions and "memory_read" in instructions
 
 
 async def test_only_wakeable_oauth_clients_can_request_callback_verification() -> None:
