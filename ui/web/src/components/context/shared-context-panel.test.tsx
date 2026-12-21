@@ -288,3 +288,147 @@ it.each([false, true])("renders CurrentInspector directly without shared-context
   expect(screen.queryByTestId("document-failure")).toBeNull();
   expect(screen.queryByText(/This file can't be shown here/i)).toBeNull();
 });
+
+function createFileTabWorkspace(agent: AgentUuid) {
+  const modified_at = "2026-12-13T08:00:00Z";
+  const root = { kind: "workspace", path: "", agent_id: null } as const;
+  const entries = [
+    { path: "image.png", name: "image.png", kind: "file", size: 5, modified_at },
+    { path: "other.png", name: "other.png", kind: "file", size: 5, modified_at },
+  ] as const;
+  const workspace: NonNullable<LiveContinuationView["workspace"]> = {
+    list: () => Promise.resolve({ path: "", root, parent: null, truncated: false, entries: [...entries] }),
+    content: (path) => {
+      const clean = path.replace(/^\.\//, "").split("#", 1)[0];
+      return Promise.resolve({
+        path: clean,
+        root,
+        name: clean,
+        extension: ".png",
+        size: 5,
+        binary: true,
+        content: "",
+        modified_at,
+      });
+    },
+    file: () => Promise.resolve(new Blob(["image"], { type: "image/png" })),
+  };
+  const readDocument: NonNullable<LiveContinuationView["readDocument"]> = () => Promise.resolve({
+    modified_at,
+    content: "# Shared notes\n[Open image](./image.png)",
+  });
+  return { agent, workspace, readDocument };
+}
+
+function StatefulTabsPanel({ agent }: { agent: AgentUuid }) {
+  const [byAgent, setByAgent] = useState<Record<string, {
+    active?: LiveContinuationView["workspaceFile"];
+    tabs: NonNullable<LiveContinuationView["workspaceTabs"]>;
+  }>>({});
+  const state = byAgent[agent] ?? { tabs: [] };
+  const setup = createFileTabWorkspace(agent);
+  return (
+    <CurrentSharedContextPanel
+      metadata={{ node: "mini", harness: "codex" }}
+      conversation={{
+        agent,
+        workspace: setup.workspace,
+        readDocument: setup.readDocument,
+        workspaceFile: state.active,
+        workspaceTabs: state.tabs,
+        openWorkspaceFile: (path, lineRange, sourceItemId, via) => {
+          setByAgent((old) => {
+            const current = old[agent] ?? { tabs: [] };
+            const next = path ? { path, lineRange, sourceItemId, via } : undefined;
+            const tabs = next
+              ? [...current.tabs.filter((tab) => tab.path !== next.path), next]
+              : current.tabs;
+            return { ...old, [agent]: { active: next, tabs } };
+          });
+        },
+        closeWorkspaceTab: (file) => {
+          setByAgent((old) => {
+            const current = old[agent] ?? { tabs: [] };
+            const tabs = current.tabs.filter((tab) => tab !== file);
+            const active = current.active === file ? tabs.at(-1) : current.active;
+            return { ...old, [agent]: { active, tabs } };
+          });
+        },
+      }}
+      mobile={false}
+      inspecting={false}
+      onDocument={vi.fn()}
+      onClose={vi.fn()}
+      onInspect={vi.fn()}
+    />
+  );
+}
+
+it("returns to Files when closing the last file tab opened from Files", async () => {
+  renderPanel(<StatefulTabsPanel agent={AGENT} />);
+  fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+  expect(screen.getByRole("tab", { name: "Files", selected: true })).toBeTruthy();
+
+  fireEvent.click(await screen.findByRole("button", { name: "image.png" }));
+  expect(screen.getByRole("tab", { name: "image.png", selected: true })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Close image.png" }));
+  expect(screen.getByRole("tab", { name: "Files", selected: true })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Shared context" }).getAttribute("aria-selected")).toBe("false");
+  expect(screen.getByTestId("file-tree").parentElement?.hasAttribute("hidden")).toBe(false);
+});
+
+it("handles multiple file tabs and non-active tab closes before returning to Files", async () => {
+  renderPanel(<StatefulTabsPanel agent={AGENT} />);
+  fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+  fireEvent.click(await screen.findByRole("button", { name: "image.png" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+  fireEvent.click(await screen.findByRole("button", { name: "other.png" }));
+  expect(screen.getByRole("tab", { name: "other.png", selected: true })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Close image.png" }));
+  expect(screen.getByRole("tab", { name: "other.png", selected: true })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+  fireEvent.click(await screen.findByRole("button", { name: "image.png" }));
+  expect(screen.getByRole("tab", { name: "image.png", selected: true })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Close image.png" }));
+  expect(screen.getByRole("tab", { name: "other.png", selected: true })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Close other.png" }));
+  expect(screen.getByRole("tab", { name: "Files", selected: true })).toBeTruthy();
+  expect(screen.getByTestId("file-tree").parentElement?.hasAttribute("hidden")).toBe(false);
+});
+
+it("returns to Shared context when closing a file opened from Shared context or after switching back to it", async () => {
+  renderPanel(<StatefulTabsPanel agent={AGENT} />);
+  fireEvent.click(await screen.findByRole("link", { name: "Open image" }));
+  expect(screen.getByRole("tab", { name: "image.png", selected: true })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Close image.png" }));
+  expect(screen.getByRole("tab", { name: "Shared context", selected: true })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+  fireEvent.click(await screen.findByRole("button", { name: "image.png" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Shared context" }));
+  expect(screen.getByRole("tab", { name: "Shared context", selected: true })).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "image.png" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close image.png" }));
+  expect(screen.getByRole("tab", { name: "Shared context", selected: true })).toBeTruthy();
+});
+
+it("keeps Files return state isolated per agent across agent switches", async () => {
+  const secondAgent: AgentUuid = "0190a000-0000-7000-8000-000000000008";
+  const { rerender } = renderPanel(<StatefulTabsPanel agent={AGENT} />);
+  fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+  fireEvent.click(await screen.findByRole("button", { name: "image.png" }));
+
+  rerender(<StatefulTabsPanel agent={secondAgent} />);
+  expect(screen.getByRole("tab", { name: "Shared context", selected: true })).toBeTruthy();
+  expect(screen.getByTestId("file-tree").parentElement?.hasAttribute("hidden")).toBe(true);
+
+  rerender(<StatefulTabsPanel agent={AGENT} />);
+  expect(screen.getByRole("tab", { name: "image.png", selected: true })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Close image.png" }));
+  expect(screen.getByRole("tab", { name: "Files", selected: true })).toBeTruthy();
+});

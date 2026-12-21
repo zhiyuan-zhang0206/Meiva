@@ -37,8 +37,18 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   onInspect: () => void;
 } & Pick<CurrentInspectorProps, "focusSection" | "onSectionFocused" | "onInspectSubagentActivity">) {
   const maximized = useWorkspaceFileStore((state) => state.maximized) && !mobile;
-  const [browsing, setBrowsing] = useState(false);
   const userScope = `${conversation.agent}:${metadata.node}`;
+  const [browsingScopes, setBrowsingScopes] = useState<ReadonlySet<string>>(() => new Set());
+  const browsing = browsingScopes.has(userScope);
+  const setBrowsing = (value: boolean) => {
+    setBrowsingScopes((previous) => {
+      if (previous.has(userScope) === value) return previous;
+      const next = new Set(previous);
+      if (value) next.add(userScope);
+      else next.delete(userScope);
+      return next;
+    });
+  };
   const currentFile = conversation.workspaceFile;
   const openWorkspace = conversation.openWorkspaceFile;
   const workspace = conversation.workspace;
@@ -63,8 +73,8 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
     return () => { readingPositions.current.set(documentKey, viewport.scrollTop); };
   }, [documentKey]);
   const sourceItemId = `host-doc:${conversation.agent}:0:${kind}`;
+  // Preserve browsing intent per agent scope so closing the last file tab opened from Files returns to Files.
   const choose: NonNullable<typeof openWorkspace> = (path, lines, source, via) => {
-    setBrowsing(false);
     openWorkspace?.(path, lines, source, via);
   };
   return (
