@@ -193,7 +193,7 @@ describe("Composer staged attachments", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() =>
-      expect(onSend).toHaveBeenCalledWith("review notes", [stagedId1], expect.any(String), undefined, "steer"),
+      expect(onSend).toHaveBeenCalledWith("review notes", [stagedId1], expect.any(String), undefined),
     );
     await waitFor(() => expect(ta.value).toBe(""));
     expect(screen.queryByTestId("composer-attachment-card")).toBeNull();

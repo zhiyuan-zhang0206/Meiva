@@ -23,10 +23,6 @@ const SETITEM_ALLOWLIST = new Set<string>([
   // meiva.home.contextPanelOpen: shared-context panel open/closed on this device.
   // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
   "lib/context/context-panel-open.ts",
-  // meiva:note
-  // meiva.composer.delivery: the composer's last Steer / Queue choice on this device.
-  // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
-  "components/conversation/composer.tsx",
 ]);
 
 // Files permitted to configure a react-resizable-panels split layout through
@@ -38,7 +34,6 @@ const AUTOSAVE_ALLOWLIST = new Set<string>([
 // The complete set of meiva-namespaced storage keys allowed in source.
 const ALLOWED_KEYS = new Set<string>([
   "meiva.active.agent_id",
-  "meiva.composer.delivery",
   "meiva.home.contextPanelOpen",
   "meiva.memory.graph.split",
   "meiva.home.columns.context",

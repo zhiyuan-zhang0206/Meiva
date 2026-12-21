@@ -63,7 +63,7 @@ describe("Composer reply suggestion", () => {
     expect(input().selectionStart).toBe("Use D.".length);
     expect(input().selectionEnd).toBe("Use D.".length);
     fireEvent.keyDown(input(), { key: "Enter" });
-    await waitFor(() => expect(onSend).toHaveBeenCalledWith("Use D.", [], expect.any(String), undefined, "steer"));
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("Use D.", [], expect.any(String), undefined));
     await waitFor(() => expect(input().value).toBe(""));
     expect(input().placeholder).toBe("Send a message");
     expect(fireEvent.keyDown(input(), { key: "ArrowRight" })).toBe(true);
@@ -171,7 +171,7 @@ describe("Composer reply suggestion", () => {
     });
     fireEvent.keyDown(input(), { key: "Enter" });
     await waitFor(() => {
-      expect(onSend).toHaveBeenCalledWith(SUGGESTION, [], expect.any(String), undefined, "steer");
+      expect(onSend).toHaveBeenCalledWith(SUGGESTION, [], expect.any(String), undefined);
     });
   });
   it("typing hides it, and emptying the input brings it back", () => {
@@ -301,7 +301,7 @@ describe("Composer button mode dispatch", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await Promise.resolve();
     await Promise.resolve();
-    expect(onSend).toHaveBeenCalledWith("hello", [], expect.any(String), undefined, "steer");
+    expect(onSend).toHaveBeenCalledWith("hello", [], expect.any(String), undefined);
     expect(onStop).not.toHaveBeenCalled();
   });
   it("mode='busy' + non-empty input → click triggers onSend (goes through inbound queue, doesn't stop turn)", async () => {
@@ -313,7 +313,7 @@ describe("Composer button mode dispatch", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     await Promise.resolve();
     await Promise.resolve();
-    expect(onSend).toHaveBeenCalledWith("draft", [], expect.any(String), undefined, "steer");
+    expect(onSend).toHaveBeenCalledWith("draft", [], expect.any(String), undefined);
     expect(onStop).not.toHaveBeenCalled();
   });
   it("mode='busy' + empty input → click triggers onStop (cancel path)", () => {
@@ -369,7 +369,7 @@ describe("Composer Enter / IME / Shift+Enter", () => {
     fireEvent.keyDown(ta, { key: "Enter" });
     await Promise.resolve();
     await Promise.resolve();
-    expect(onSend).toHaveBeenCalledWith("msg", [], expect.any(String), undefined, "steer");
+    expect(onSend).toHaveBeenCalledWith("msg", [], expect.any(String), undefined);
   });
   it("Enter in mode='busy' goes to onSend, not onStop (stop is click-only)", async () => {
     const onSend = vi.fn(() => Promise.resolve(true));
@@ -380,7 +380,7 @@ describe("Composer Enter / IME / Shift+Enter", () => {
     fireEvent.keyDown(ta, { key: "Enter" });
     await Promise.resolve();
     await Promise.resolve();
-    expect(onSend).toHaveBeenCalledWith("draft", [], expect.any(String), undefined, "steer");
+    expect(onSend).toHaveBeenCalledWith("draft", [], expect.any(String), undefined);
     expect(onStop).not.toHaveBeenCalled();
   });
   it("mode='busy' + empty input → Enter no-op (nothing to send, also not stop)", async () => {
@@ -452,50 +452,16 @@ it("lets the user send their own reply without dismissing the suggestion", async
   fireEvent.change(input, { target: { value: "Hold the release" } });
   fireEvent.click(screen.getByTestId("composer-send"));
   await waitFor(() => expect(input.value).toBe(""));
-  expect(onSend).toHaveBeenCalledWith("Hold the release", [], expect.any(String), undefined, "steer");
+  expect(onSend).toHaveBeenCalledWith("Hold the release", [], expect.any(String), undefined);
 });
 
-describe("Composer delivery toggle", () => {
-  it("defaults to Steer and sends a queued message as queue", async () => {
-    window.localStorage.clear();
-    const onSend = vi.fn(() => Promise.resolve(true));
-    renderComposerTree(<Composer {...baseProps} mode="busy" onSend={onSend} />);
-    const steer = screen.getByRole("button", { name: "Steer" });
-    const queue = screen.getByRole("button", { name: "Queue" });
-    expect(steer.getAttribute("aria-pressed")).toBe("true");
-    expect(queue.getAttribute("aria-pressed")).toBe("false");
-    fireEvent.click(queue);
-    expect(steer.getAttribute("aria-pressed")).toBe("false");
-    expect(queue.getAttribute("aria-pressed")).toBe("true");
-    const input = screen.getByTestId<HTMLTextAreaElement>("composer-input");
-    fireEvent.change(input, { target: { value: "wait for me" } });
-    fireEvent.click(screen.getByTestId("composer-send"));
-    await waitFor(() =>
-      expect(onSend).toHaveBeenCalledWith("wait for me", [], expect.any(String), undefined, "queue"),
-    );
-    window.localStorage.clear();
-  });
-
-  it("remembers the last choice in browser storage", () => {
-    window.localStorage.clear();
-    const view = renderComposerTree(<Composer {...baseProps} mode="idle" />);
-    fireEvent.click(screen.getByRole("button", { name: "Queue" }));
-    view.unmount();
-    renderComposerTree(<Composer {...baseProps} mode="idle" />);
-    expect(screen.getByRole("button", { name: "Queue" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByRole("button", { name: "Steer" }).getAttribute("aria-pressed")).toBe("false");
-    expect(window.localStorage.getItem("meiva.composer.delivery")).toBe("queue");
-    window.localStorage.clear();
-  });
-
-  it("falls back to Steer for an unknown stored value and unavailable storage", () => {
-    const malformed = fakeBrowser({ local: { "meiva.composer.delivery": "later" } });
-    const first = renderWithProviders(<Composer {...baseProps} mode="idle" />, { browser: malformed });
-    expect(screen.getByRole("button", { name: "Steer" }).getAttribute("aria-pressed")).toBe("true");
-    first.unmount();
-    const unavailable = fakeBrowser({ local: {} });
-    unavailable.refuseStorage(true);
-    renderWithProviders(<Composer {...baseProps} mode="idle" />, { browser: unavailable });
-    expect(screen.getByRole("button", { name: "Steer" }).getAttribute("aria-pressed")).toBe("true");
+describe("Composer delivery toggle removal", () => {
+  it("renders no Steer or Queue toggle even when storage holds a previous queue choice", () => {
+    const browser = fakeBrowser({ local: { "meiva.composer.delivery": "queue" } });
+    renderWithProviders(<Composer {...baseProps} mode="busy" />, { browser });
+    expect(screen.queryByRole("group", { name: "Message delivery" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Steer" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Queue" })).toBeNull();
+    expect(browser.local.read("meiva.composer.delivery")).toEqual({ state: "found", value: "queue" });
   });
 });

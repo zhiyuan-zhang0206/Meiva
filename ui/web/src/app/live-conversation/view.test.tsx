@@ -586,7 +586,8 @@ it("shows submitted messages only when the timeline snapshot includes them", asy
   expect(composer.value).toBe(queuedText);
   expect(composer.disabled || composer.readOnly).toBe(false);
   await waitFor(() => expect(submissions).toHaveLength(1));
-  const request = requests[0] as { operation_key: string };
+  const request = requests[0] as { operation_key: string; delivery?: string };
+  expect(request.delivery).toBe("steer");
   const readsBeforeSend = timelineReads.mock.calls.length;
   act(() => submissions[0].resolve({
     ...request, agent: agent.agent, digest: "fixture", inbox_operation_id: "fixture", inbox_id: 2, inserted: true,
@@ -1131,7 +1132,7 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
           mode={turn.canSend ? "idle" : "disabled"}
           canSend={turn.canSend}
           suggestions={turn.suggestions}
-          onSend={(content, files, key, quote, delivery) => turn.submit(content, files, key, quote, delivery)}
+          onSend={(content, files, key, quote) => turn.submit(content, files, key, quote)}
           onStop={() => turn.stop()}
         />
       </>

@@ -4,7 +4,7 @@ import { USER_SEND_OPERATION_PREFIX } from "@/lib/contracts/constants-generated"
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useState } from "react";
 
-import { isHostQuote, type AnswerQuestions, type ChatQuote, type InboxDelivery } from "@/lib/contracts/types";
+import { isHostQuote, type AnswerQuestions, type ChatQuote } from "@/lib/contracts/types";
 import { FLEX } from "@/lib/layout/layout";
 import type { LiveChatClient } from "@/lib/transport/host/live";
 import type { LiveChatAgent, LiveTurn } from "@/lib/transport/host/live-wire";
@@ -153,7 +153,7 @@ export function useLiveConversation(
     });
   }
 
-  async function submit(content: string, files: string[], clientMessageId: string, quote?: ChatQuote, delivery?: InboxDelivery) {
+  async function submit(content: string, files: string[], clientMessageId: string, quote?: ChatQuote) {
     if (!row || !canSend || (files.length > 0 && row.capabilities.attachments !== true) ||
         (quote !== undefined && (!isHostQuote(quote) || quote.source_agent_id !== row.agent))) return false;
     const reference = quote && isHostQuote(quote) ? {
@@ -161,7 +161,7 @@ export function useLiveConversation(
     } : undefined;
     try {
       const send = client.prepareSubmit(row);
-      await send(USER_SEND_OPERATION_PREFIX + clientMessageId, content, reference, files, delivery);
+      await send(USER_SEND_OPERATION_PREFIX + clientMessageId, content, reference, files, "steer");
     } catch (error: unknown) {
       const detail = error instanceof ApiError ? ` ${error.message}` : "";
       setSendError(row.agent, `Could not confirm the send.${detail} You can edit the draft or try again.`);

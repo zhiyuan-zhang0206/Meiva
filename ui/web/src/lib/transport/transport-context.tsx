@@ -2,7 +2,7 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 
-import type { AgentInspectStatistics, CommandItem, AgentStepsSnapshot, AgentUuid, AnswerQuestions, BackendTimelineItem, ChatQuote, ConversationAddress, InboxDelivery, LiveChatViewChange, QuestionDisplay, PendingChatMessage, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind } from "../contracts/types";
+import type { AgentInspectStatistics, CommandItem, AgentStepsSnapshot, AgentUuid, AnswerQuestions, BackendTimelineItem, ChatQuote, ConversationAddress, LiveChatViewChange, QuestionDisplay, PendingChatMessage, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind } from "../contracts/types";
 
 import type { Api } from "./host/api";
 import type { HostAttachmentUpload, HostWorkspace } from "./host/live";
@@ -100,7 +100,7 @@ export interface LiveContinuationView {
   readonly loadingOlder: boolean;
   readonly readerLoadingOlder: boolean;
   readonly loadOlder: (reader: boolean) => void;
-  readonly submit: (content: string, files: string[], composerKey: string, quote?: ChatQuote, delivery?: InboxDelivery) => Promise<boolean>;
+  readonly submit: (content: string, files: string[], composerKey: string, quote?: ChatQuote) => Promise<boolean>;
   readonly stop: () => void;
   readonly onReadingTail?: (reading: boolean) => void;
   readonly unhide?: () => void;
