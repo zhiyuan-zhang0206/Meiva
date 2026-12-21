@@ -24,7 +24,7 @@ from base.lm.harness.antigravity.rpc import AgySubagentInfo, AntigravityMedia
 from .antigravity_record import AntigravityRecord
 from .bridge_attachments import combine_prompt_and_notice, stage_bridge_attachments
 from .bridge_client import BridgeClient, EventConflictError
-from .state import BridgeState, Checkpoint
+from .state import BridgeState, Checkpoint, NativeOpening
 
 _log = logging.getLogger(__name__)
 _EVENT_BATCH = 25
@@ -46,6 +46,7 @@ class AttachedSender:
     send: Callable[[str, str], Awaitable[None]]
     observe: Callable[[], Awaitable[tuple[AttachedRunStatus, frozenset[str]]]]
     active_subagents: Callable[[], tuple[AgySubagentInfo, ...]] | None = None
+    live_planner_step: Callable[[], int | None] | None = None
     clock: Callable[[], float] | None = None
     send_media: Callable[[str, str, Sequence[AntigravityMedia]], Awaitable[None]] | None = None
     _hint_watermark: int | None = field(default=None, init=False)
@@ -191,13 +192,19 @@ class AttachedSender:
             self._last_model = model_pair
         return next_point
 
+    async def _read_record(
+        self, point: Checkpoint
+    ) -> tuple[Checkpoint, list[BridgePayload], list[NativeOpening]]:
+        planner_step = self.live_planner_step() if self.live_planner_step is not None else None
+        try:
+            return await asyncio.to_thread(self.record.read, point, live_planner_step=planner_step)
+        except FileNotFoundError:
+            return point, [], []
+
     async def publish_projection(self, status: AttachedRunStatus) -> None:
         await self._flush_events()
         point = self.state.checkpoint()
-        try:
-            next_point, payloads, openings = await asyncio.to_thread(self.record.read, point)
-        except FileNotFoundError:
-            next_point, payloads, openings = point, [], []
+        next_point, payloads, openings = await self._read_record(point)
         hinted, self._hint_watermark = self._hint_watermark, None
         next_point = self._append_status_if_changed(
             status, point.seq, next_point, payloads, hinted=hinted

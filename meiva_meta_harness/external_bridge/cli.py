@@ -223,6 +223,7 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
                 session.send,
                 session.observe,
                 active_subagents=lambda: session.last_subagents,
+                live_planner_step=lambda: session.last_planner_step_index,
                 clock=clock,
                 send_media=session.send,
             ).run()

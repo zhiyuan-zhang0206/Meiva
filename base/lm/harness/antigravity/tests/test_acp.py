@@ -179,8 +179,10 @@ async def test_detached_timer_reply_stays_out_of_an_already_active_turn(tmp_path
                 HarnessInput.of("steer", "steer"), tool.turn_id, harness.session.generation
             )
         )
-        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "steer")
+        await harness.wait_for(lambda e: isinstance(e, InputReceived) and e.key == "steer")
+        assert not any(isinstance(e, InputInContext) and e.key == "steer" for e in harness.events)
         harness.release("release-steer")
+        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "steer")
         done = await harness.wait_for(
             lambda e: isinstance(e, TurnCompleted) and e.turn_id == tool.turn_id
         )
@@ -198,13 +200,14 @@ async def test_foreground_tool_and_usage_precede_the_detached_reply(tmp_path: Pa
         await harness.session.deliver([HarnessInput.of("timer", "background")])
         await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
         await harness.session.deliver([HarnessInput.of("first", "overlap-first")])
-        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "first")
+        await harness.wait_for(lambda e: isinstance(e, InputReceived) and e.key == "first")
         foreground_turn_id = harness.session.active_turn_id
         assert foreground_turn_id is not None and len(harness.prompts()) == 2
         harness.release("release-tool")
         await harness.wait_for(lambda e: isinstance(e, ToolResult) and e.tool_use_id == "timer")
         harness.release("release-foreground")
         await harness.wait_for_marker("foreground-sent")
+        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "first")
         assistant = await harness.wait_for(
             lambda e: isinstance(e, AssistantText) and e.text == "FOREGROUND"
         )
@@ -242,13 +245,14 @@ async def test_early_hub_notice_settles_foreground_uncertain(
         await harness.session.deliver([HarnessInput.of("timer", "background")])
         await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
         await harness.session.deliver([HarnessInput.of("first", "overlap-first")])
-        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "first")
+        await harness.wait_for(lambda e: isinstance(e, InputReceived) and e.key == "first")
         foreground_turn_id = harness.session.active_turn_id
         assert foreground_turn_id is not None
         harness.release("release-tool")
         await harness.wait_for(lambda e: isinstance(e, ToolResult) and e.tool_use_id == "timer")
         harness.release("release-foreground")
         await harness.wait_for_marker("foreground-sent")
+        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "first")
         harness.release()
         harness.release("release-front-result")
         done = await harness.wait_for(
@@ -274,9 +278,10 @@ async def test_hub_notice_tail_settles_with_attributed_head_and_uncertain_usage(
         await harness.session.deliver([HarnessInput.of("timer", "background")])
         timer = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
         await harness.session.deliver([HarnessInput.of("first", "overlap-first")])
-        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "first")
+        await harness.wait_for(lambda e: isinstance(e, InputReceived) and e.key == "first")
         harness.release("release-foreground")
         first = await harness.wait_for(lambda e: isinstance(e, AssistantText) and e.text == "FIRST")
+        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "first")
         harness.release("release-tool")
         await harness.wait_for(lambda e: isinstance(e, ToolResult) and e.tool_use_id == "timer")
         harness.release("release-front-result")

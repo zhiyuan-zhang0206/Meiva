@@ -49,6 +49,16 @@ def _summary_signature(summary: Mapping[str, object]) -> tuple[int, str]:
     return (_step_count(summary), modified.strip() if isinstance(modified, str) else "")
 
 
+def _max_started_planner_step(steps: Sequence[TrajectoryStep], step_offset: int) -> int | None:
+    indices = [
+        step_offset + step.index
+        for step in steps
+        if step.kind == "CORTEX_STEP_TYPE_PLANNER_RESPONSE"
+        and (live_step_status(step.status) or step.status == "CORTEX_STEP_STATUS_DONE")
+    ]
+    return max(indices, default=None)
+
+
 def _is_active_subagent(sub: AgySubagentInfo) -> bool:
     return (
         sub.running
@@ -73,6 +83,7 @@ class AntigravitySession:
     record_root: Path | None = None
     clock: Callable[[], float] | None = None
     last_subagents: tuple[AgySubagentInfo, ...] = field(default=(), init=False)
+    last_planner_step_index: int | None = field(default=None, init=False)
     _child_step_cache: dict[str, tuple[tuple[int, str], bool]] = field(
         default_factory=dict, init=False
     )
@@ -89,6 +100,7 @@ class AntigravitySession:
 
     def _clear_descendant_state(self) -> None:
         self.last_subagents = ()
+        self.last_planner_step_index = None
         self._child_step_cache.clear()
         self._descendant_transcripts.clear()
 
@@ -293,10 +305,13 @@ class AntigravitySession:
                 RunStatus.from_wire(raw_status, source="GetAllCascadeTrajectories")
                 is RunStatus.RUNNING
             )
-        tail_steps = await self._read_tail_steps(server, _step_count(summary))
+        step_count = _step_count(summary)
+        step_offset = max(0, step_count - _TAIL_STEP_WINDOW)
+        tail_steps = await self._read_tail_steps(server, step_count)
         client_ids = frozenset(
             step.client_message_id for step in tail_steps if step.client_message_id
         )
+        self.last_planner_step_index = _max_started_planner_step(tail_steps, step_offset)
         parent_busy = main_running or any(live_step_status(step.status) for step in tail_steps)
         active_subagents = await self._active_subagents(server, summaries, skip_rpc=parent_busy)
         self.last_subagents = active_subagents

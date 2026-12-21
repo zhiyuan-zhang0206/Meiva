@@ -580,7 +580,7 @@ def _write_media_fixture(tmp_path: Path) -> tuple[Path, Path, Path, Path, Path]:
 
 def test_antigravity_user_input_projects_media_and_degrades_when_missing(tmp_path: Path) -> None:
     record, small_png, large_png, missing, outside = _write_media_fixture(tmp_path)
-    rows = [
+    rows: list[dict[str, object]] = [
         {
             "step_index": 1,
             "source": "USER_EXPLICIT",
@@ -602,6 +602,14 @@ def test_antigravity_user_input_projects_media_and_degrades_when_missing(tmp_pat
             "created_at": "2026-12-21T08:31:00Z",
             "content": "<USER_REQUEST>\nLarge screenshot\n</USER_REQUEST>",
             "media": [{"mime_type": "image/png", "uri": str(large_png)}],
+        },
+        {
+            "step_index": 3,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-21T08:31:01Z",
+            "content": "Reviewed both images.",
+            "tool_calls": [],
         },
     ]
     _ = record.write_text("\n".join(json.dumps(r) for r in rows) + "\n")

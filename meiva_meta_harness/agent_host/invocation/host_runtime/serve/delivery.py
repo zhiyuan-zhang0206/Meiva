@@ -302,12 +302,10 @@ class DeliveryService:
             return
         state.flush = False
         state.last_used = self._clock.monotonic()
-        ids = tuple(fact.receipt.inbox_id for fact in batch.members)
         try:
             if target is None:
                 state.opening = batch.key
                 await session.deliver((entry,))
-                self._mark_inboxes_delivered(agent, ids)
             elif not await session.steer(
                 SteerCommand(entry, target.turn.turn_id, target.turn.generation)
             ):
@@ -324,15 +322,6 @@ class DeliveryService:
         state.opening = None
         for key in event.keys:
             state.attribute(key, active)
-        self._mark_inboxes_delivered(
-            agent,
-            tuple(
-                fact.receipt.inbox_id
-                for key in event.keys
-                if (offered := state.offered.get(key)) is not None
-                for fact in offered.members
-            ),
-        )
 
         session = state.session
         harness_enum = Harness(session.harness) if session is not None else None

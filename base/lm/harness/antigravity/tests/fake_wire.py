@@ -215,6 +215,7 @@ def record_user_input(transcript: Path, text: str, *, written: bool) -> None:
             transcript,
             {
                 "type": "USER_INPUT",
+                "status": "DONE",
                 "content": f"<USER_REQUEST>\n{native_input_receipt(text)}\n</USER_REQUEST>",
             },
         )

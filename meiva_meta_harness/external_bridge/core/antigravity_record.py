@@ -34,14 +34,10 @@ from base.lm.harness.antigravity import BackgroundState
 from base.lm.harness.antigravity.config import split_antigravity_model_effort
 from base.lm.harness.antigravity.mapping import BackgroundNotice
 from base.lm.harness.antigravity.rpc import AgySubagentInfo
-from base.lm.harness.antigravity.transcript.window import (
-    EntryParser,
-    desktop_input_id,
-    system_message_subagent,
-)
+from base.lm.harness.antigravity.transcript.window import EntryParser
 from base.lm.harness.session import describe
 from base.lm.harness.session.transcript import stamp_of
-from base.lm.harness.session.transcript.drafts import DraftKind, Projection, TimelineDraft
+from base.lm.harness.session.transcript.drafts import DraftKind, TimelineDraft
 from base.lm.harness.session.transcript.entries import (
     AnyEntry,
     ToolCall,
@@ -61,6 +57,7 @@ from base.lm.harness.session.transcript.record_file import (
     UnreadRows,
 )
 
+from .antigravity_input_hold import InputHoldBuffer, ReadyDraft
 from .state import Checkpoint, NativeOpening
 
 _log = logging.getLogger(__name__)
@@ -393,34 +390,26 @@ def _changed(before: stat_result, after: stat_result) -> bool:
     )
 
 
-def _render_projection(
-    block: Block,
-    projection: Projection,
+def _render_draft(
+    draft: TimelineDraft,
     *,
+    subagent_sender: str | None = None,
+    source_row: FileRow | None = None,
+    desktop_key: str | None = None,
     media_root: Path | None = None,
-) -> tuple[list[BridgeProjection], list[NativeOpening]]:
-    senders = {
-        row.offset: sender
-        for row in block.rows
-        if (sender := system_message_subagent(row)) is not None
-    }
-    rows_by_offset = {row.offset: row for row in block.rows}
-    projected = [
-        _item(
-            draft,
-            subagent_sender=senders.get(draft.order.seq),
-            source_row=rows_by_offset.get(draft.order.seq),
-            media_root=media_root,
-        )
-        for draft in projection.drafts
-    ]
-    inputs = {row.offset: key for row in block.rows if (key := desktop_input_id(row)) is not None}
-    openings = [
-        NativeOpening(key, item.provider_turn_id)
-        for draft, item in zip(projection.drafts, projected, strict=True)
-        if draft.kind is DraftKind.USER_MESSAGE and (key := inputs.get(draft.order.seq)) is not None
-    ]
-    return projected, openings
+) -> tuple[BridgeProjection, NativeOpening | None]:
+    projected = _item(
+        draft,
+        subagent_sender=subagent_sender,
+        source_row=source_row,
+        media_root=media_root,
+    )
+    opening = (
+        NativeOpening(desktop_key, projected.provider_turn_id)
+        if draft.kind is DraftKind.USER_MESSAGE and desktop_key is not None
+        else None
+    )
+    return projected, opening
 
 
 def _tool_event(entry: AnyEntry) -> ToolUse | ArpToolResult | None:
@@ -670,6 +659,7 @@ class AntigravityRecord:
     last_raw_model: str | None = field(default=None, init=False)
     last_model: str | None = field(default=None, init=False)
     last_effort: str | None = field(default=None, init=False)
+    _held_inputs: InputHoldBuffer = field(default_factory=InputHoldBuffer, init=False)
 
     def __post_init__(self) -> None:
         if not self.session_id.strip():
@@ -697,6 +687,7 @@ class AntigravityRecord:
         self.last_raw_model = None
         self.last_model = None
         self.last_effort = None
+        self._held_inputs.clear()
 
     def _observe_planner_rows(
         self, rows: Sequence[FileRow], *, emit_usage_from: int
@@ -837,8 +828,29 @@ class AntigravityRecord:
             or _anchor(self.path, point.offset) != point.anchor
         )
 
+    def _render_ready(
+        self, ready: Sequence[ReadyDraft], *, media_root: Path | None
+    ) -> tuple[list[BridgeProjection], list[NativeOpening]]:
+        projected: list[BridgeProjection] = []
+        openings: list[NativeOpening] = []
+        for entry in ready:
+            item, opening = _render_draft(
+                entry.draft,
+                subagent_sender=entry.subagent_sender,
+                source_row=entry.source_row,
+                desktop_key=entry.desktop_key,
+                media_root=media_root,
+            )
+            projected.append(item)
+            if opening is not None:
+                openings.append(opening)
+        return projected, openings
+
     def read(
-        self, point: Checkpoint
+        self,
+        point: Checkpoint,
+        *,
+        live_planner_step: int | None = None,
     ) -> tuple[Checkpoint, list[BridgePayload], list[NativeOpening]]:
         before = self.path.stat()
         file_id = _file_id(before)
@@ -865,7 +877,8 @@ class AntigravityRecord:
             payloads.extend(
                 self._observe_planner_rows(block.rows, emit_usage_from=point.usage_offset)
             )
-            _ = self.projector.feed(entries, release_held=block.end == point.offset)
+            projection = self.projector.feed(entries, release_held=block.end == point.offset)
+            _ = self._held_inputs.consume_block(block, projection, emit=False)
             self.offset = block.end
         bound = before.st_size
         block = self._block(bound)
@@ -878,9 +891,9 @@ class AntigravityRecord:
         usage_payloads = self._observe_planner_rows(block.rows, emit_usage_from=point.usage_offset)
         projection = self.projector.feed(entries, release_held=block.end == bound)
         self.offset = block.end
-        projected, openings = _render_projection(
-            block, projection, media_root=self._effective_media_root()
-        )
+        ready = self._held_inputs.consume_block(block, projection, emit=True)
+        ready.extend(self._held_inputs.drain_live_planner(live_planner_step))
+        projected, openings = self._render_ready(ready, media_root=self._effective_media_root())
         payloads.extend(usage_payloads)
         payloads.extend(projected)
         return (

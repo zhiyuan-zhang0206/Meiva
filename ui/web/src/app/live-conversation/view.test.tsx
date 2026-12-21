@@ -4,7 +4,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 
 import { QuestionPanel } from "@/components/conversation/pending-questions";
+import { PendingStrip } from "@/components/conversation/pending-strip";
 import { TimelineView } from "@/components/timeline";
+import { withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
 import type { PendingQuestion } from "@/lib/contracts/types";
 import { useStore } from "@/lib/state/store";
 import { createLiveChatClient, type LiveChatFrame } from "@/lib/transport/host/live";
@@ -67,6 +69,7 @@ function Harness({
       <button type="button" onClick={() => conv.stop()}>Stop</button>
       <button type="button" onClick={() => void conv.submit("hi", [], "msg-1")}>Send</button>
       {conv.status}
+      <PendingStrip items={withoutTimelineDuplicates(conv.pendingMessages, conv.items)} />
       <TimelineView
         items={conv.items}
         turnActive={conv.hasActiveWork}
@@ -274,6 +277,64 @@ describe("useLiveConversation v4 single-track flow", () => {
     await waitFor(() => expect(screen.getByTestId("loading").textContent).toBe("false"));
     expect(screen.getByTestId("run-status").textContent).toBe("idle");
     expect(container.querySelectorAll("[data-testid=working-ring]")).toHaveLength(0);
+  });
+
+  it("renders a pending user_message exclusively in PendingStrip until promoted to completed", async () => {
+    const scope = { roster: { agents: [row], unavailableHosts: [] } };
+    let emitFrame: ((frame: LiveChatFrame) => void) | undefined;
+    const pendingItem = v4Item({
+      item_id: "inbox:55",
+      seq: "2",
+      rev: "2",
+      kind: "user_message",
+      status: "pending",
+      source: "user",
+      inbox_id: 55,
+      payload: "Queued while working",
+    });
+    const client = createLiveChatClient(
+      () => scope,
+      (path) => {
+        if (path.includes("/questions")) return Promise.resolve({ open: [] });
+        if (path.includes("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
+        if (path.includes("/timeline?")) {
+          return Promise.resolve(
+            v4Page(
+              [
+                v4Item({ item_id: "inbox:1", seq: "1", rev: "1", kind: "user_message", source: "user", inbox_id: 1, payload: "First task" }),
+                pendingItem,
+              ],
+              { head_seq: "2", head_rev: "2", run_status: "running", working: true },
+            ),
+          );
+        }
+        return Promise.reject(new Error(`unexpected ${path}`));
+      },
+      (_path, signal, emit) => {
+        emitFrame = emit;
+        return new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      },
+    );
+
+    const { container } = renderHarness(client);
+    await waitFor(() => expect(screen.getByTestId("pending-strip").textContent).toContain("Queued while working"));
+    expect([...container.querySelectorAll<HTMLElement>("[data-item-id]")].map((el) => el.dataset.itemId)).toEqual([
+      "inbox:1",
+    ]);
+
+    act(() => {
+      emitFrame?.({
+        type: "item_upsert",
+        rev: "3",
+        delta_seq: 0,
+        item: { ...pendingItem, seq: "4", rev: "3", status: "completed" },
+      });
+    });
+    await waitFor(() => expect(screen.queryByTestId("pending-strip")).toBeNull());
+    expect([...container.querySelectorAll<HTMLElement>("[data-item-id]")].map((el) => el.dataset.itemId)).toEqual([
+      "inbox:1",
+      "inbox:55",
+    ]);
   });
 });
 

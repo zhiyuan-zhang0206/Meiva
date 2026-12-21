@@ -30,6 +30,7 @@ from base.lm.harness.antigravity.transcript.input_store import (
     row_input_key,
     text_sha256,
     unbound_inputs,
+    verified_context_keys,
 )
 from base.lm.harness.delivery import ImageBlock, TextBlock
 from base.lm.harness.session.transcript.record_file import RecordFile
@@ -301,3 +302,29 @@ def test_projection_binding_retains_explicit_legacy_delivery_proof(
         BoundInput("steer-1", file_rows[1].offset, input_row_digest(file_rows[1].row)),
     )
     assert legacy_received_keys(bound_rows, ["steer-1", "legacy", "spoof"]) == {"legacy"}
+
+
+def test_verified_context_keys_requires_done_user_input_and_llm_entry_evidence() -> None:
+    u_pending: dict[str, object] = {**request("p"), "status": "PENDING", ROW_KEY: "k-pending"}
+    u_done_alone: dict[str, object] = {**request("a"), "status": "DONE", ROW_KEY: "k-alone"}
+    u_done_output: dict[str, object] = {**request("b"), "status": "DONE", ROW_KEY: "k-output"}
+    assert (
+        verified_context_keys(
+            [u_pending, u_done_alone, u_done_output], ["k-pending", "k-alone", "k-output"]
+        )
+        == set()
+    )
+    assert verified_context_keys(
+        [u_pending, u_done_alone, u_done_output],
+        ["k-pending", "k-alone", "k-output"],
+        model_output_keys=("k-pending", "k-output"),
+    ) == {"k-output"}
+    # A subsequent PLANNER_RESPONSE in GENERATING/RUNNING/DONE releases prior DONE inputs only.
+    for status in ("GENERATING", "RUNNING", "DONE"):
+        rows: list[dict[str, object]] = [
+            u_pending,
+            u_done_alone,
+            {"type": "PLANNER_RESPONSE", "status": status},
+            u_done_output,
+        ]
+        assert verified_context_keys(rows, ["k-pending", "k-alone", "k-output"]) == {"k-alone"}

@@ -6,6 +6,7 @@ from base.api_contracts.harness.arp.events import (
     AssistantText,
     InputInContext,
     InputLost,
+    InputReceived,
     InputRejected,
     ToolUse,
     TurnCompleted,
@@ -22,7 +23,7 @@ from base.lm.harness.delivery import HarnessInput, ImageBlock, TextBlock
 LOGS = ".gemini/antigravity-cli/brain/conv-acp/.system_generated/logs"
 
 
-async def test_equal_text_after_resume_confirms_only_the_input_with_an_acp_result(
+async def test_equal_text_after_resume_does_not_confirm_unbound_input_on_acp_result_only(
     tmp_path: Path,
 ) -> None:
     harness = await start(tmp_path, resume="conv-acp", reply_seconds=0.1)
@@ -32,12 +33,13 @@ async def test_equal_text_after_resume_confirms_only_the_input_with_an_acp_resul
         _ = sent_request(record, "crashed-before-write", "answer now")
 
         await harness.session.deliver([HarnessInput.of("submitted", "answer now")])
-        receipt = await harness.wait_for_type(InputInContext)
-
-        assert receipt.key == "submitted"
-        assert [e.key for e in harness.events if isinstance(e, InputInContext)] == ["submitted"]
         done = await harness.wait_for_type(TurnCompleted)
-        assert done.turn_id == receipt.turn_id and not done.is_error
+
+        assert not any(
+            isinstance(e, InputInContext) and e.key == "submitted" for e in harness.events
+        )
+        assert any(isinstance(e, InputLost) and e.key == "submitted" for e in harness.events)
+        assert not done.is_error
         assert done.text == "" and done.usage_uncertain
         assert not any(isinstance(e, AssistantText) for e in harness.events)
     finally:
@@ -96,15 +98,19 @@ async def test_steered_input_settles_in_context_during_running_turn_without_lega
         assert first_ack.turn_id == tool.turn_id
 
         await harness.session.deliver([HarnessInput.of("steer-live", "steer")])
+        _ = await harness.wait_for(lambda e: isinstance(e, InputReceived) and e.key == "steer-live")
+        assert not any(
+            isinstance(e, InputInContext) and e.key == "steer-live" for e in harness.events
+        )
+        assert not any(isinstance(e, TurnCompleted) for e in harness.events)
+
+        harness.release()
         steer_ack = await harness.wait_for(
             lambda e: isinstance(e, InputInContext) and e.key == "steer-live"
         )
         assert steer_ack.turn_id == tool.turn_id
-        assert not any(isinstance(e, TurnCompleted) for e in harness.events)
         ledger = load_ledger(harness.home / LOGS / "meiva-inputs.jsonl")
         assert set(ledger.bound.values()) == {"first", "steer-live"}
-
-        harness.release()
         done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
         assert done.turn_id == tool.turn_id
     finally:

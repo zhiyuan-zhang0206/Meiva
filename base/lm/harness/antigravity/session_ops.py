@@ -13,7 +13,11 @@ from base.lm.harness.antigravity.mapping import NativeReply, OutputProjection
 from base.lm.harness.antigravity.subagent_files import IdleReplies, SubagentReader
 from base.lm.harness.antigravity.trajectory import DescendantSnapshot
 from base.lm.harness.antigravity.transcript import ParseState, parse_row
-from base.lm.harness.antigravity.transcript.input_store import observe_inputs
+from base.lm.harness.antigravity.transcript.input_store import (
+    record_bound_inputs,
+    verified_context_keys,
+    verified_received_keys,
+)
 from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
 from base.lm.harness.antigravity.transport import AgyTransport, TransportClosedError
 from base.lm.harness.base_session import BaseHarnessSession, wait_compact_completion
@@ -189,9 +193,23 @@ class SessionOperations(BaseHarnessSession[AntigravityConfig]):
         if emit and self._compact is not None:
             self._compact.completion.mark_compacted()
 
-    def _observe_transcript_inputs(self, turn: PromptTurn, transcript: TranscriptSnapshot) -> None:
+    def _observe_transcript_inputs(
+        self,
+        turn: PromptTurn,
+        transcript: TranscriptSnapshot,
+        *,
+        model_output: bool = False,
+    ) -> None:
         self._observe_compaction(transcript)
-        for key in observe_inputs(transcript.rows, transcript.fresh, turn.keys):
+        if transcript.fresh is not None:
+            record_bound_inputs(*transcript.fresh)
+        if model_output:
+            turn.output_after_input_keys.update(verified_received_keys(transcript.rows, turn.keys))
+        for key in verified_context_keys(
+            transcript.rows,
+            turn.keys,
+            model_output_keys=turn.output_after_input_keys,
+        ):
             self._ack_input(turn, key)
 
     def _replay_idle(self) -> None:

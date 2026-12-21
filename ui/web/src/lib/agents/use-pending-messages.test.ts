@@ -42,4 +42,15 @@ describe("withoutTimelineDuplicates", () => {
     );
     expect(out.map((p) => p.id)).toEqual([1, 3]);
   });
+
+  it("keeps pending messages when the matching timeline item is still pending", () => {
+    const out = withoutTimelineDuplicates(
+      [pending({ id: 10, content: "waiting for LLM" }), pending({ id: 11, content: "already in context" })],
+      [
+        { inbound_id: 10, status: "pending" },
+        { inbound_id: 11, status: "completed" },
+      ],
+    );
+    expect(out.map((p) => p.id)).toEqual([10]);
+  });
 });

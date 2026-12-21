@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ import pytest
 from base.api_contracts.harness.arp.events import (
     AssistantText,
     InputInContext,
+    InputReceived,
     SessionClosed,
     SessionFailed,
     ToolResult,
@@ -159,9 +161,10 @@ async def test_unverified_background_tail_cannot_hold_foreground_completion(tmp_
         await harness.session.deliver([HarnessInput.of("timer", "background")])
         timer = await harness.wait_for(lambda e: isinstance(e, TurnCompleted))
         await harness.session.deliver([HarnessInput.of("first", "overlap-first")])
-        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "first")
+        await harness.wait_for(lambda e: isinstance(e, InputReceived) and e.key == "first")
         await release_timer(harness)
         harness.release("release-foreground")
+        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "first")
         await harness.wait_for(lambda e: isinstance(e, AssistantText) and e.text == "FOREGROUND")
         harness.release()
         await harness.wait_for_marker("background-sent")
@@ -186,6 +189,23 @@ async def test_unverified_background_tail_cannot_hold_foreground_completion(tmp_
         assert not any(isinstance(e, UnsolicitedOutput) for e in harness.events)
     finally:
         await harness.stop()
+
+
+def _has_in_context(events: Sequence[object], key: str) -> bool:
+    return any(isinstance(e, InputInContext) and e.key == key for e in events)
+
+
+async def _finish_steered_foreground(harness: Harness, turn_id: str, pid: int) -> None:
+    assert not harness.session.background_work().items
+    assert harness.session.active_turn_id == turn_id
+    assert harness.session.cli_pid == pid
+    assert not _has_in_context(harness.events, "steer")
+    harness.release("release-steer")
+    _ = await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "steer")
+    done = await harness.wait_for(lambda e: isinstance(e, TurnCompleted) and e.turn_id == turn_id)
+    assert done.text == "ORIGINAL_DONE\nSTEER_DONE" and done.generation == 1
+    await _wait_for_retired_peer(harness, pid)
+    _assert_reopened(harness, pid, await _next_prompt(harness))
 
 
 @pytest.mark.parametrize("completed_timer", [False, True])
@@ -219,7 +239,7 @@ async def test_expired_detached_timer_leaves_steered_foreground_alive(
         )
         wall.advance(13)
         await harness.session.deliver([HarnessInput.of("steer", "steer")])
-        await harness.wait_for(lambda e: isinstance(e, InputInContext) and e.key == "steer")
+        await harness.wait_for(lambda e: isinstance(e, InputReceived) and e.key == "steer")
         wall.advance(6)
         assert isinstance(tool, ToolUse)
         expected_result = ToolResult(tool.turn_id, "tool-1", False, "WORK_DONE", block=tool.block)
@@ -229,16 +249,7 @@ async def test_expired_detached_timer_leaves_steered_foreground_alive(
 
         wall.advance(31 if completed_timer else 54)
         await _wait_for_keepalive_removal(harness)
-        assert not harness.session.background_work().items
-        assert harness.session.active_turn_id == tool.turn_id
-        assert harness.session.cli_pid == pid
-        harness.release("release-steer")
-        done = await harness.wait_for(
-            lambda e: isinstance(e, TurnCompleted) and e.turn_id == tool.turn_id
-        )
-        assert done.text == "ORIGINAL_DONE\nSTEER_DONE" and done.generation == 1
-        await _wait_for_retired_peer(harness, pid)
-        _assert_reopened(harness, pid, await _next_prompt(harness))
+        await _finish_steered_foreground(harness, tool.turn_id, pid)
     finally:
         await harness.stop()
 

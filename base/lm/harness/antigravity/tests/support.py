@@ -226,7 +226,10 @@ def streaming_session(
     )
     record.parent.mkdir(parents=True, exist_ok=True)
     _ = record.write_text(
-        json.dumps({"type": "USER_INPUT", "content": sent_request(record, key, "hello")}) + "\n",
+        json.dumps(
+            {"type": "USER_INPUT", "status": "DONE", "content": sent_request(record, key, "hello")}
+        )
+        + "\n",
         encoding="utf-8",
     )
     return session, turn, emitted, record

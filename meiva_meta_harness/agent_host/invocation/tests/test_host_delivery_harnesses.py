@@ -527,6 +527,7 @@ class _GapSession:
 
     def __init__(self) -> None:
         self._events: asyncio.Queue[ArpEvent | None] = asyncio.Queue()
+        self.delivered_keys: list[str] = []
 
     @property
     def generation(self) -> int:
@@ -536,6 +537,7 @@ class _GapSession:
         del resume
 
     async def deliver(self, inputs: Sequence[HarnessInput]) -> None:
+        self.delivered_keys.extend(entry.key for entry in inputs)
         await self._events.put(
             TurnStarted(
                 turn_id="agy:gap-1",
@@ -544,6 +546,10 @@ class _GapSession:
                 keys=tuple(entry.key for entry in inputs),
             )
         )
+
+    async def confirm_in_context(self, turn_id: str, keys: Sequence[str]) -> None:
+        for key in keys:
+            await self._events.put(InputInContext(key=key, turn_id=turn_id, generation=0))
 
     async def steer(self, command: SteerCommand) -> bool:
         del command
@@ -612,6 +618,37 @@ class _GapDriver:
         self._session.push_eof()
 
 
+def _inbox_item(db_path: Path, store: TimelineStoreV4, inbox_id: int) -> TimelineItemV4:
+    with AGENT_DB.read(db_path, timeout_s=2) as conn:
+        item = store.get_item_by_inbox_id(conn, inbox_id)
+    assert item is not None
+    return item
+
+
+def _assert_gap_settled(
+    db_path: Path,
+    store: TimelineStoreV4,
+    user_inbox: int,
+    peer_inbox: int,
+    user_before_rev: str,
+    peer_before_rev: str,
+    published: Sequence[TimelineItemV4],
+) -> None:
+    user_after = _inbox_item(db_path, store, user_inbox)
+    peer_after = _inbox_item(db_path, store, peer_inbox)
+    with AGENT_DB.read(db_path, timeout_s=2) as conn:
+        assert read_projected_turn_for_inbox(conn, user_inbox) is None
+        assert read_projected_turn_for_inbox(conn, peer_inbox) is None
+    assert user_after.status is TimelineItemStatus.COMPLETED
+    assert int(user_after.rev) > int(user_before_rev)
+    assert peer_after.status is TimelineItemStatus.COMPLETED
+    assert int(peer_after.rev) > int(peer_before_rev)
+    assert any(
+        item.inbox_id == user_inbox and item.status is TimelineItemStatus.COMPLETED
+        for item in published
+    )
+
+
 async def test_inbound_marks_completed_on_delivery_despite_projection_gap(tmp_path: Path) -> None:
     root = tmp_path.resolve()
     wake = asyncio.Event()
@@ -640,38 +677,36 @@ async def test_inbound_marks_completed_on_delivery_despite_projection_gap(tmp_pa
 
     store = TimelineStoreV4()
     db_path = writes.node.agent_state_dir / str(AGENT) / "agent.db"
-    with AGENT_DB.read(db_path, timeout_s=2) as conn:
-        user_before = store.get_item_by_inbox_id(conn, user_inbox)
-        peer_before = store.get_item_by_inbox_id(conn, peer_inbox)
-    assert user_before is not None and user_before.status is TimelineItemStatus.PENDING
-    assert peer_before is not None and peer_before.status is TimelineItemStatus.PENDING
+    user_before = _inbox_item(db_path, store, user_inbox)
+    peer_before = _inbox_item(db_path, store, peer_inbox)
+    assert user_before.status is TimelineItemStatus.PENDING
+    assert peer_before.status is TimelineItemStatus.PENDING
 
     stop = asyncio.Event()
     worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
     try:
         await _wait_for(
+            lambda: len(session.delivered_keys) == 1,
+            "Batch was not handed to session.deliver()",
+        )
+        # Delivering and opening a turn must NOT mark inboxes completed before InputInContext.
+        await asyncio.sleep(0.05)
+        assert _inbox_item(db_path, store, user_inbox).status is TimelineItemStatus.PENDING
+        assert _inbox_item(db_path, store, peer_inbox).status is TimelineItemStatus.PENDING
+        await session.confirm_in_context("agy:gap-1", session.delivered_keys)
+        await _wait_for(
             lambda: (
                 {item.inbox_id for item in published if item.status is TimelineItemStatus.COMPLETED}
                 >= {user_inbox, peer_inbox}
             ),
-            "Inbound items were not marked completed on delivery",
+            "Inbound items were not marked completed on InputInContext",
         )
         # Complete the turn and wait for live record projection to fail with the gap error.
         await session._events.put(TurnFaulted(turn_id="agy:gap-1", error="gap"))
         await _wait_for(lambda: driver.projected, "Live projection did not execute")
-        with AGENT_DB.read(db_path, timeout_s=2) as conn:
-            user_after = store.get_item_by_inbox_id(conn, user_inbox)
-            peer_after = store.get_item_by_inbox_id(conn, peer_inbox)
-            assert read_projected_turn_for_inbox(conn, user_inbox) is None
-            assert read_projected_turn_for_inbox(conn, peer_inbox) is None
-        assert user_after is not None and user_after.status is TimelineItemStatus.COMPLETED
-        assert int(user_after.rev) > int(user_before.rev)
-        assert peer_after is not None and peer_after.status is TimelineItemStatus.COMPLETED
-        assert int(peer_after.rev) > int(peer_before.rev)
         assert driver.projected
-        assert any(
-            item.inbox_id == user_inbox and item.status is TimelineItemStatus.COMPLETED
-            for item in published
+        _assert_gap_settled(
+            db_path, store, user_inbox, peer_inbox, user_before.rev, peer_before.rev, published
         )
     finally:
         stop.set()
@@ -684,17 +719,20 @@ class _OrderSession(_GapSession):
     def __init__(self) -> None:
         super().__init__()
         self.turn_count = 0
+        self.turn_keys: dict[int, list[str]] = {}
         self.steered_keys: list[str] = []
         self.steer_received = asyncio.Event()
 
     async def deliver(self, inputs: Sequence[HarnessInput]) -> None:
         self.turn_count += 1
+        keys = [entry.key for entry in inputs]
+        self.turn_keys[self.turn_count] = keys
         await self._events.put(
             TurnStarted(
                 turn_id=f"turn-{self.turn_count}",
                 generation=0,
                 origin=TurnOrigin.INPUT,
-                keys=tuple(entry.key for entry in inputs),
+                keys=tuple(keys),
             )
         )
 
@@ -781,7 +819,11 @@ async def test_managed_steer_and_queued_inputs_promote_to_tail_on_llm_entry(
     stop = asyncio.Event()
     worker = asyncio.create_task(fx.delivery.run_inbox(AGENT, fx.wake, stop))
     try:
-        await fx.wait_completed(u1, "Turn 1 input did not complete")
+        await _wait_for(lambda: fx.session.turn_count == 1, "Turn 1 did not start")
+        await asyncio.sleep(0.05)
+        assert fx.item_for(u1).status is TimelineItemStatus.PENDING
+        await fx.session.confirm_in_context("turn-1", fx.session.turn_keys[1])
+        await fx.wait_completed(u1, "Turn 1 input did not complete on InputInContext")
         fx.append_step("w1", TimelineItemKind.REASONING, "worked 1")
         u2 = _accept(fx.writes, "steer 2", InboxDelivery.STEER)
         fx.wake.set()
@@ -791,9 +833,7 @@ async def test_managed_steer_and_queued_inputs_promote_to_tail_on_llm_entry(
         assert fx.item_for(u2).status is TimelineItemStatus.PENDING
 
         # Harness confirms steer entered LLM context: promotes strictly after w1b.
-        await fx.session._events.put(
-            InputInContext(key=fx.session.steered_keys[0], turn_id="turn-1", generation=0)
-        )
+        await fx.session.confirm_in_context("turn-1", [fx.session.steered_keys[0]])
         await fx.wait_completed(u2, "Steered input did not complete on InputInContext")
         fx.append_step("w2", TimelineItemKind.REASONING, "worked 2")
 
@@ -801,7 +841,11 @@ async def test_managed_steer_and_queued_inputs_promote_to_tail_on_llm_entry(
         u3 = _accept(fx.writes, "queued 3", InboxDelivery.QUEUE)
         fx.append_step("a1", TimelineItemKind.ASSISTANT_MESSAGE, "assistant 1")
         await fx.session._events.put(TurnFaulted(turn_id="turn-1", error="done"))
-        await fx.wait_completed(u3, "Queued Turn 2 input did not promote after Turn 1")
+        await _wait_for(lambda: fx.session.turn_count == 2, "Turn 2 did not start")
+        await asyncio.sleep(0.05)
+        assert fx.item_for(u3).status is TimelineItemStatus.PENDING
+        await fx.session.confirm_in_context("turn-2", fx.session.turn_keys[2])
+        await fx.wait_completed(u3, "Queued Turn 2 input did not promote after InputInContext")
         fx.append_step("w3", TimelineItemKind.REASONING, "working 2")
 
         assert fx.timeline_ids() == [

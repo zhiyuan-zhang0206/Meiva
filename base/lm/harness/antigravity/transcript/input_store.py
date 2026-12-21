@@ -5,7 +5,7 @@ import hashlib
 import json
 import os
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -442,34 +442,65 @@ def legacy_received_keys(rows: Iterable[Mapping[str, object]], keys: Sequence[st
     return found
 
 
+_PLANNER_STARTED_STATUSES = frozenset({"DONE", "GENERATING", "RUNNING"})
+
+
+def _verified_user_input_key(
+    row: Mapping[str, object],
+    wanted: Collection[str],
+    by_digest: Mapping[str, str],
+) -> str | None:
+    if row.get("type") != "USER_INPUT" or row.get("status") != "DONE":
+        return None
+    bound = row.get(ROW_KEY)
+    if isinstance(bound, str):
+        return bound if bound in wanted else None
+    content = row.get("content")
+    if isinstance(content, str):
+        return by_digest.get(legacy_marker_digest(content) or "")
+    return None
+
+
 def verified_received_keys(rows: Iterable[Mapping[str, object]], keys: Sequence[str]) -> set[str]:
     wanted = set(keys)
     by_digest = {text_sha256(key): key for key in keys}
+    return {
+        key for row in rows if (key := _verified_user_input_key(row, wanted, by_digest)) is not None
+    }
+
+
+def verified_context_keys(
+    rows: Sequence[Mapping[str, object]],
+    keys: Sequence[str],
+    *,
+    model_output_keys: Collection[str] = (),
+) -> set[str]:
+    wanted = set(keys)
+    output_proven = set(model_output_keys)
+    by_digest = {text_sha256(key): key for key in keys}
     found: set[str] = set()
-    for row in rows:
-        if row.get("type") != "USER_INPUT":
+    saw_planner_after = False
+    for row in reversed(rows):
+        if row.get("type") == "PLANNER_RESPONSE":
+            if row.get("status") in _PLANNER_STARTED_STATUSES:
+                saw_planner_after = True
             continue
-        bound = row.get(ROW_KEY)
-        if isinstance(bound, str):
-            if bound in wanted:
-                found.add(bound)
-            continue
-        content = row.get("content")
-        if isinstance(content, str):
-            key = by_digest.get(legacy_marker_digest(content) or "")
-            if key is not None:
-                found.add(key)
+        key = _verified_user_input_key(row, wanted, by_digest)
+        if key is not None and (saw_planner_after or key in output_proven):
+            found.add(key)
     return found
 
 
 def observe_inputs(
-    rows: Iterable[Mapping[str, object]],
+    rows: Sequence[Mapping[str, object]],
     fresh: FreshInputBindings | None,
     keys: Sequence[str],
+    *,
+    model_output_keys: Collection[str] = (),
 ) -> set[str]:
     if fresh is not None:
         record_bound_inputs(*fresh)
-    return verified_received_keys(rows, keys)
+    return verified_context_keys(rows, keys, model_output_keys=model_output_keys)
 
 
 def log_prompt(

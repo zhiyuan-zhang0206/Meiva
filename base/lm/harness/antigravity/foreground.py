@@ -156,6 +156,7 @@ class PromptTurn:
     completed_commands: set[str] = field(default_factory=set[str])
     stop_reason: str | None = None
     keys: list[str] = field(default_factory=list[str])
+    output_after_input_keys: set[str] = field(default_factory=set[str])
     requests: dict[int, str] = field(default_factory=dict[int, str])
     prior_timers: dict[str, frozenset[str]] = field(default_factory=dict)
     latest: int = 0

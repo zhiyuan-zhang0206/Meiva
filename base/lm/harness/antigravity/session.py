@@ -532,12 +532,19 @@ class AgySession(SessionOperations):
             self._tool_update(turn, update)
         elif turn is None:
             self._idle_replies.note_frame(update)
-        elif projection and (kind != "tool_call_update" or projection.expects_tool(tool_id)):
-            projection.pending.append(update)
-            if kind == "tool_call" and not turn.requires_output_attribution:
-                self._replay(turn, projection, self.transcript())
-                for frame in turn.unbound_frames(projection):
-                    self._tool_update(turn, frame)
+        else:
+            if (
+                kind in ("agent_message_chunk", "agent_thought_chunk", "tool_call")
+                and not turn.requires_output_attribution
+                and any(self._ledger.phase(key) is InputPhase.RECEIVED for key in turn.keys)
+            ):
+                self._observe_transcript_inputs(turn, self.transcript(), model_output=True)
+            if projection and (kind != "tool_call_update" or projection.expects_tool(tool_id)):
+                projection.pending.append(update)
+                if kind == "tool_call" and not turn.requires_output_attribution:
+                    self._replay(turn, projection, self.transcript())
+                    for frame in turn.unbound_frames(projection):
+                        self._tool_update(turn, frame)
 
     def _replay(
         self,
@@ -620,8 +627,6 @@ class AgySession(SessionOperations):
         latest = request == turn.latest
         key = turn.requests.pop(request)
         reason, error = turn.prompt_stop(request, response)
-        if reason is not None and reason != "cancelled":
-            self._ack_input(turn, key)
         transcript = self.transcript()
         self._observe_transcript_inputs(turn, transcript)
         if latest and (transcript_error := turn.transcript_error(transcript)) is not None:
