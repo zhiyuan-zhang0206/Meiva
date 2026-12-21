@@ -1,3 +1,4 @@
+import json
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -26,7 +27,9 @@ from base.api_contracts.external_bridge.wire import (
     BridgeStatus,
 )
 from base.api_contracts.harness.values import AttachedRunStatus
+from base.lm.harness.antigravity.rpc import AgySubagentInfo, AntigravityServer
 from meiva_meta_harness.external_bridge.core.antigravity_record import AntigravityRecord
+from meiva_meta_harness.external_bridge.core.antigravity_session import AntigravitySession
 from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender
 from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient
 from meiva_meta_harness.external_bridge.core.state import open_state
@@ -195,6 +198,7 @@ def test_native_projection_waits_for_complete_rows_and_resets_on_replacement(
     assert isinstance(item, BridgeProjection)
     assert item.item.kind == "assistant_message"
     assert item.item.payload == "Selected native reply"
+    assert item.item.user_facing is True
     state.stage(point, payloads)
     detached = tmp_path / "detached.jsonl"
     _ = detached.write_text(row.replace("Selected native reply", "A different reply") + "\n")
@@ -205,3 +209,213 @@ def test_native_projection_waits_for_complete_rows_and_resets_on_replacement(
     assert isinstance(replacement, BridgeProjection)
     assert replacement.position == item.position
     assert replacement.item.payload == "A different reply"
+
+
+def _subagent_record_rows(child_id: str) -> list[dict[str, object]]:
+    return [
+        {
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "step_index": 1,
+            "created_at": "2026-12-21T08:00:00Z",
+            "tool_calls": [
+                {
+                    "name": "invoke_subagent",
+                    "args": {"Role": "Rollout Worker", "TypeName": "self", "Prompt": "Do X"},
+                },
+                {
+                    "name": "send_message",
+                    "args": {"Recipient": child_id, "Message": "Proceed"},
+                },
+                {
+                    "name": "manage_subagents",
+                    "args": {"Action": "list"},
+                },
+            ],
+        },
+        {
+            "type": "GENERIC",
+            "status": "DONE",
+            "step_index": 2,
+            "created_at": "2026-12-21T08:00:01Z",
+            "content": (
+                "Created At: 2026-12-21T08:00:01Z\nCompleted At: 2026-12-21T08:00:01Z\n"
+                f'Created the following subagent:\n{{"conversationId": "{child_id}"}}'
+            ),
+        },
+        {
+            "type": "GENERIC",
+            "status": "DONE",
+            "step_index": 3,
+            "created_at": "2026-12-21T08:00:02Z",
+            "content": f'Message sent to "{child_id}".',
+        },
+        {
+            "type": "GENERIC",
+            "status": "DONE",
+            "step_index": 4,
+            "created_at": "2026-12-21T08:00:03Z",
+            "content": f'[{{"conversationId":"{child_id}","state":"running"}}]',
+        },
+        {
+            "type": "SYSTEM_MESSAGE",
+            "status": "DONE",
+            "step_index": 5,
+            "created_at": "2026-12-21T08:00:04Z",
+            "content": (
+                "<SYSTEM_MESSAGE>\n"
+                f"[Message] timestamp=2026-12-21T08:00:04Z sender={child_id} "
+                "priority=MESSAGE_PRIORITY_HIGH content=Subagent finished task\n"
+                "</SYSTEM_MESSAGE>"
+            ),
+        },
+        {
+            "type": "SYSTEM_MESSAGE",
+            "status": "DONE",
+            "step_index": 6,
+            "created_at": "2026-12-21T08:00:05Z",
+            "content": (
+                "<SYSTEM_MESSAGE>\n"
+                "[Message] timestamp=2026-12-21T08:00:05Z sender=cascade/task-9 "
+                "priority=MESSAGE_PRIORITY_HIGH "
+                'content=Task id "cascade/task-9" finished with result:\nDone\n'
+                "</SYSTEM_MESSAGE>"
+            ),
+        },
+        {
+            "type": "SYSTEM_MESSAGE",
+            "status": "DONE",
+            "step_index": 7,
+            "created_at": "2026-12-21T08:00:06Z",
+            "content": (
+                "<SYSTEM_MESSAGE>\n"
+                "[Message] timestamp=2026-12-21T08:00:06Z sender=cascade/task-10 "
+                "priority=MESSAGE_PRIORITY_HIGH content=Check progress\n"
+                "</SYSTEM_MESSAGE>"
+            ),
+        },
+        {
+            "type": "CHECKPOINT",
+            "status": "DONE",
+            "step_index": 8,
+            "created_at": "2026-12-21T08:00:07Z",
+        },
+    ]
+
+
+def test_native_projection_includes_subagent_calls_and_outputs(tmp_path: Path) -> None:
+    record = tmp_path / "record.jsonl"
+    child_id = "00000000-0000-4000-8000-00000000f013"
+    _ = record.write_text(
+        "\n".join(json.dumps(row) for row in _subagent_record_rows(child_id)) + "\n"
+    )
+    state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
+    _, payloads, _ = AntigravityRecord(record).read(state.checkpoint())
+    items = [p.item for p in payloads if isinstance(p, BridgeProjection)]
+
+    calls = [item for item in items if item.kind == "tool_call"]
+    assert all(item.user_facing is False for item in calls)
+    assert [c.source for c in calls] == ["invoke_subagent", "send_message", "manage_subagents"]
+    assert json.loads(calls[0].payload) == {
+        "Role": "Rollout Worker",
+        "TypeName": "self",
+        "Prompt": "Do X",
+    }
+    outputs = [item for item in items if item.kind == "tool_call_output"]
+    assert child_id in outputs[0].payload
+    assert f'Message sent to "{child_id}".' in outputs[1].payload
+    assert '"state":"running"' in outputs[2].payload
+
+
+def test_native_projection_tags_typed_system_notes(tmp_path: Path) -> None:
+    record = tmp_path / "record.jsonl"
+    child_id = "00000000-0000-4000-8000-00000000f013"
+    _ = record.write_text(
+        "\n".join(json.dumps(row) for row in _subagent_record_rows(child_id)) + "\n"
+    )
+    state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
+    _, payloads, _ = AntigravityRecord(record).read(state.checkpoint())
+    notes = [
+        p.item for p in payloads if isinstance(p, BridgeProjection) and p.item.kind == "system_note"
+    ]
+    assert all(item.user_facing is False for item in notes)
+    assert [(n.note_type, n.note_harness, n.source) for n in notes] == [
+        ("subagent_message", "antigravity", f"subagent:{child_id}"),
+        ("background_task", "antigravity", "background_task"),
+        ("scheduled_wake", "antigravity", "scheduled_wake"),
+        ("compact_summary", "antigravity", None),
+    ]
+    assert notes[0].payload == "status:Subagent finished task"
+
+
+async def test_session_observe_tracks_active_subagents_and_degrades_gracefully() -> None:
+    server = AntigravityServer("127.0.0.1:4101", "fixture-csrf")
+    trajectory_status = "CASCADE_RUN_STATUS_IDLE"
+
+    def handle(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "status": trajectory_status,
+                "numTotalSteps": 1,
+                "trajectory": {
+                    "steps": [
+                        {
+                            "type": "CORTEX_STEP_TYPE_USER_INPUT",
+                            "status": "CORTEX_STEP_STATUS_DONE",
+                            "userInput": {"clientMessageId": "msg-1"},
+                        }
+                    ]
+                },
+            },
+        )
+
+    async def connect() -> AntigravityServer:
+        return server
+
+    list_calls = 0
+    subagents: tuple[AgySubagentInfo, ...] = ()
+    fail_list = False
+
+    async def list_subagents(_srv: AntigravityServer, cascade: str) -> tuple[AgySubagentInfo, ...]:
+        nonlocal list_calls
+        list_calls += 1
+        assert cascade == "cascade-example"
+        if fail_list:
+            raise RuntimeError("summary endpoint unavailable")
+        return subagents
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+        session = AntigravitySession(
+            "cascade-example",
+            http,
+            connect,
+            server=server,
+            list_subagents=list_subagents,
+        )
+
+        # Idle main trajectory + idle subagent -> idle
+        subagents = (AgySubagentInfo(external_id="c1", running=False),)
+        assert await session.observe() == ("idle", frozenset({"msg-1"}))
+        assert list_calls == 1
+
+        # Idle main trajectory + active direct subagent -> running
+        subagents = (AgySubagentInfo(external_id="c1", running=True),)
+        assert await session.observe() == ("running", frozenset({"msg-1"}))
+        assert list_calls == 2
+
+        # Idle main trajectory + active descendant workers -> running
+        subagents = (AgySubagentInfo(external_id="c1", running=False, active_workers_count=2),)
+        assert await session.observe() == ("running", frozenset({"msg-1"}))
+        assert list_calls == 3
+
+        # Subagent query error degrades cleanly to idle while keeping server handle
+        fail_list = True
+        assert await session.observe() == ("idle", frozenset({"msg-1"}))
+        assert session.server is server
+        assert list_calls == 4
+
+        # Live main trajectory skips subagent query completely
+        trajectory_status = "CASCADE_RUN_STATUS_RUNNING"
+        assert await session.observe() == ("running", frozenset({"msg-1"}))
+        assert list_calls == 4

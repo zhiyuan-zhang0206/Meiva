@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
+from typing import Literal
 from uuid import UUID
 
 import httpx
@@ -238,12 +239,22 @@ async def test_running_bridge_holds_queue_after_steer_until_idle(tmp_path: Path)
         assert [item.inbox_id for item in (await _page(client)).items] == [before, steer, after]
 
 
-def _projection(text: str) -> BridgeProjection:
+def _projection(
+    text: str,
+    *,
+    kind: Literal["user_message", "assistant_message"] = "assistant_message",
+    user_facing: bool = False,
+) -> BridgeProjection:
     return BridgeProjection(
         provider_turn_id="native-turn",
-        provider_item_id="native-item",
-        position=1,
-        item=TimelineItem(item_id="native-item", kind="assistant_message", payload=text),
+        provider_item_id="native-item" if kind == "assistant_message" else f"native-{kind}",
+        position=1 if kind == "assistant_message" else 2,
+        item=TimelineItem(
+            item_id="native-item",
+            kind=kind,
+            payload=text,
+            user_facing=user_facing,
+        ),
     )
 
 
@@ -267,19 +278,28 @@ async def test_event_replay_gap_conflict_and_projection_recovery(tmp_path: Path)
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
             page = TimelineStoreV4().read_page(conn, limit=10)
             assert [item.payload for item in page.items] == ["reply"]
+            assert page.items[0].user_facing is True
             assert read_projected_status(conn, _SCOPE.binding_id, 1) == "idle"
         reset = _event(3, BridgeProjectionReset())
         updated = _event(4, _projection("new record"))
-        assert (await _events(client, reset, updated)).json() == {"watermark": 4}
-        assert (await _events(client, reset, updated)).json() == {"watermark": 4}
+        user_msg = _event(5, _projection("hello from native", kind="user_message"))
+        assert (await _events(client, reset, updated, user_msg)).json() == {"watermark": 5}
+        assert (await _events(client, reset, updated, user_msg)).json() == {"watermark": 5}
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
             page = TimelineStoreV4().read_page(conn, limit=10)
             assert [item.source for item in page.items if item.source == "projection_reset"] == [
                 "projection_reset"
             ]
             assert [
-                item.payload for item in page.items if item.kind.value == "assistant_message"
-            ] == ["new record"]
+                (item.payload, item.user_facing)
+                for item in page.items
+                if item.kind.value == "assistant_message"
+            ] == [("new record", True)]
+            assert [
+                (item.payload, item.user_facing)
+                for item in page.items
+                if item.kind.value == "user_message"
+            ] == [("hello from native", True)]
 
 
 async def test_arp_replay_retains_completed_events_and_rejects_unknown_fields(

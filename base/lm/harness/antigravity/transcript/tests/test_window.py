@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from base.lm.harness.antigravity.transcript.window import EntryParser
+from base.lm.harness.antigravity.transcript.window import EntryParser, system_message_subagent
 from base.lm.harness.session.transcript.entries import AgentText, ToolCall, ToolResult
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
 from base.log.tests.log_records import LogRecords
@@ -183,3 +183,42 @@ def test_background_running_parallel_out_of_order_and_late_step_updates_pair_1_t
         ("agy:200:call:1", "contents of b.py"),
         ("agy:200:call:0", "contents of a.py"),
     ]
+
+
+def test_plan_review_due_is_skipped_and_system_message_sender_extracts_child(
+    loguru_records: LogRecords,
+) -> None:
+    unread = UnreadRows()
+    reminder = FileRow(
+        0,
+        100,
+        {
+            "type": "SYSTEM_MESSAGE",
+            "status": "DONE",
+            "created_at": _STAMP,
+            "content": "<SYSTEM_MESSAGE>\n[plan review due] Check progress.\n</SYSTEM_MESSAGE>",
+        },
+    )
+    subagent_msg = FileRow(
+        100,
+        200,
+        {
+            "type": "SYSTEM_MESSAGE",
+            "status": "DONE",
+            "created_at": _STAMP,
+            "content": (
+                "<SYSTEM_MESSAGE>\n"
+                "[Message] timestamp=2026-12-21T08:00:00Z "
+                "sender=00000000-0000-4000-8000-00000000f013 "
+                "priority=MESSAGE_PRIORITY_HIGH content=Subagent report ready\n"
+                "</SYSTEM_MESSAGE>"
+            ),
+        },
+    )
+    entries = EntryParser(unread).entries([reminder, subagent_msg])
+    assert len(entries) == 1
+    assert not any(
+        record["extra"].get("event") == "harness_record_row_unread" for record in loguru_records
+    )
+    assert system_message_subagent(reminder) is None
+    assert system_message_subagent(subagent_msg) == "00000000-0000-4000-8000-00000000f013"

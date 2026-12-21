@@ -95,6 +95,18 @@ def test_two_layer_note_registry_layers() -> None:
     )
 
 
+def test_antigravity_note_registry_entries() -> None:
+    agy_notes = {d.note_type for d in HARNESS_NOTE_DESCRIPTORS if d.harness is Harness.ANTIGRAVITY}
+    assert agy_notes == {
+        "compact_summary",
+        "background_task",
+        "subagent_message",
+        "scheduled_wake",
+    }
+    assert lookup_note_descriptor("subagent_message", Harness.ANTIGRAVITY).icon == "messages-square"
+    assert lookup_note_descriptor("scheduled_wake", Harness.ANTIGRAVITY).icon == "clock"
+
+
 def test_note_registry_lookup_fallback_and_export() -> None:
     assert lookup_note_descriptor("compact_summary", Harness.CODEX).harness is Harness.CODEX
     assert (

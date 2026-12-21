@@ -24,6 +24,19 @@ from base.lm.harness.antigravity.acp import UnrecognisedError, classify_system_m
             "[Message] timestamp=2026-11-22T00:00:00Z sender=system priority=normal content=ignored\n"
             "</SYSTEM_MESSAGE>"
         ),
+        (
+            "The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by "
+            "the system as important information to pay attention to.\n\n"
+            "<SYSTEM_MESSAGE>\n"
+            "[plan review due] 30 invocations of the execution model have run since the plan was "
+            "handed off.\n"
+            "</SYSTEM_MESSAGE>"
+        ),
+        (
+            "<SYSTEM_MESSAGE>\n"
+            "[plan review due] The user sent the message above while you were working.\n"
+            "</SYSTEM_MESSAGE>"
+        ),
     ],
 )
 def test_known_cli_system_noise_is_ignored(content: str) -> None:
@@ -114,3 +127,25 @@ def test_task_sender_classifies_background_command_progress_separately_from_time
 def test_unknown_system_messages_still_raise(content: str) -> None:
     with pytest.raises(UnrecognisedError):
         classify_system_message(content)
+
+
+def test_truncated_message_envelope_is_recovered_unless_exact() -> None:
+    content = (
+        "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n"
+        "<SYSTEM_MESSAGE>\n"
+        "[Message] timestamp=2026-12-16T17:32:39Z sender=00000000-0000-4000-9000-00000000f023 "
+        "priority=MESSAGE_PRIORITY_HIGH content=Read-only summary\n<truncated 12154 bytes>"
+    )
+    notice = classify_system_message(content)
+    assert notice is not None
+    assert notice.sender == "00000000-0000-4000-9000-00000000f023"
+    assert notice.cause is HarnessCause.BACKGROUND_TASK
+    assert "Read-only summary" in notice.text
+    assert not notice.is_task_sender
+    task_notice = classify_system_message(
+        "[Message] timestamp=2026-12-16T17:32:39Z sender=conv-1/task-12 "
+        'priority=MESSAGE_PRIORITY_HIGH content=Task id "conv-1/task-12" finished with result:\nDone'
+    )
+    assert task_notice is not None and task_notice.is_task_sender
+    with pytest.raises(UnrecognisedError):
+        _ = classify_system_message(content, exact_envelope=True)

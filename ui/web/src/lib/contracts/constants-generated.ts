@@ -236,6 +236,27 @@ export const TIMELINE_NOTE_REGISTRY = {
         "note_type": "compact_summary",
         "label": "Context summary",
         "icon": "archive"
+      },
+      "background_task": {
+        "layer": "harness",
+        "harness": "antigravity",
+        "note_type": "background_task",
+        "label": "Background task",
+        "icon": "cog"
+      },
+      "subagent_message": {
+        "layer": "harness",
+        "harness": "antigravity",
+        "note_type": "subagent_message",
+        "label": "Sub-agent message",
+        "icon": "messages-square"
+      },
+      "scheduled_wake": {
+        "layer": "harness",
+        "harness": "antigravity",
+        "note_type": "scheduled_wake",
+        "label": "Scheduled wake",
+        "icon": "clock"
       }
     }
   }

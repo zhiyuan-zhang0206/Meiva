@@ -9,6 +9,7 @@ import httpx
 
 from base.api_contracts.harness.values import AttachedRunStatus
 from base.lm.harness.antigravity.rpc import (
+    AgySubagentInfo,
     AntigravityServer,
     HttpAgyConversationPort,
     read_trajectory,
@@ -26,6 +27,24 @@ class AntigravitySession:
     http: httpx.AsyncClient
     connect: Callable[[], Awaitable[AntigravityServer]]
     server: AntigravityServer | None = None
+    list_subagents: (
+        Callable[[AntigravityServer, str], Awaitable[tuple[AgySubagentInfo, ...]]] | None
+    ) = None
+
+    async def _has_active_subagents(self, server: AntigravityServer) -> bool:
+        try:
+            async with asyncio.timeout(_STATUS_TIMEOUT):
+                if self.list_subagents is not None:
+                    subagents = await self.list_subagents(server, self.cascade)
+                else:
+                    port = HttpAgyConversationPort(
+                        server=server, http_client=self.http, timeout_s=_STATUS_TIMEOUT
+                    )
+                    subagents = await port.list_subagents(self.cascade)
+        except (OSError, RuntimeError, TimeoutError, ValueError, httpx.HTTPError) as error:
+            _log.debug("Antigravity subagent status unavailable (%s)", type(error).__name__)
+            return False
+        return any(sub.running or sub.active_workers_count > 0 for sub in subagents)
 
     async def observe(self) -> tuple[AttachedRunStatus, frozenset[str]]:
         try:
@@ -45,7 +64,8 @@ class AntigravitySession:
             self.server = None
             _log.debug("Antigravity status unavailable (%s)", type(error).__name__)
             return "unavailable", frozenset()
-        status: AttachedRunStatus = "running" if trajectory.is_live() else "idle"
+        running = trajectory.is_live() or await self._has_active_subagents(self.server)
+        status: AttachedRunStatus = "running" if running else "idle"
         return status, frozenset(trajectory.client_message_ids())
 
     async def send(self, text: str, key: str) -> None:

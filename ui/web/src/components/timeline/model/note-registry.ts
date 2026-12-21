@@ -1,5 +1,6 @@
 import {
   Archive,
+  Clock,
   Cog,
   Info,
   MessageCircleCheck,
@@ -19,6 +20,7 @@ const NOTE_ICONS: Readonly<Record<string, LucideIcon>> = {
   info: Info,
   paperclip: Paperclip,
   archive: Archive,
+  clock: Clock,
   "minimize-2": Minimize2,
   cog: Cog,
   "sticky-note": StickyNote,

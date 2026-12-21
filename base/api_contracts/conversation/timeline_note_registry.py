@@ -146,6 +146,27 @@ HARNESS_NOTE_DESCRIPTORS: Final[tuple[HarnessNoteDescriptor, ...]] = (
         label="Context summary",
         icon="archive",
     ),
+    HarnessNoteDescriptor(
+        layer="harness",
+        harness=Harness.ANTIGRAVITY,
+        note_type="background_task",
+        label="Background task",
+        icon="cog",
+    ),
+    HarnessNoteDescriptor(
+        layer="harness",
+        harness=Harness.ANTIGRAVITY,
+        note_type="subagent_message",
+        label="Sub-agent message",
+        icon="messages-square",
+    ),
+    HarnessNoteDescriptor(
+        layer="harness",
+        harness=Harness.ANTIGRAVITY,
+        note_type="scheduled_wake",
+        label="Scheduled wake",
+        icon="clock",
+    ),
 )
 
 TIMELINE_NOTE_REGISTRY: Final[tuple[HarnessNoteDescriptor, ...]] = (

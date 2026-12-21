@@ -113,7 +113,7 @@ class UnrecognisedError(Exception):
 _RESTART_MARKER = "have been stopped due to server restart"
 _HIDDEN_SYSTEM_BLOCK = re.compile(
     r"\A(?:The following is a <SYSTEM_MESSAGE>[^\n]*\n)?"
-    r"\s*<SYSTEM_MESSAGE>\s*(?:Reminder:|Plan mode is off:|\[plan review\] Plan mode is on:)"
+    r"\s*<SYSTEM_MESSAGE>\s*(?:Reminder:|Plan mode is off:|\[plan review\] Plan mode is on:|\[plan review due\])"
     r"[ \t]*(?!\s*</?SYSTEM_MESSAGE>)\S"
     r"(?:(?!</?SYSTEM_MESSAGE>).)*</SYSTEM_MESSAGE>\s*\Z",
     re.DOTALL,
@@ -130,9 +130,18 @@ _NATIVE_WRAPPED_MESSAGE = re.compile(
     r"<SYSTEM_MESSAGE>\s*(\[Message\].*?)\s*</SYSTEM_MESSAGE>",
     re.DOTALL,
 )
+_TRUNCATED_WRAPPED_MESSAGE = re.compile(
+    r"\A(?:The following is a <SYSTEM_MESSAGE>[^\n]*\n)?"
+    r"\s*<SYSTEM_MESSAGE>\s*(\[Message\] timestamp=\S+ sender=\S+ priority=\S+ content=.*)\Z",
+    re.DOTALL,
+)
 _TASK_SENDER = re.compile(r"/task-\d+\Z")
 _TASK_FINISHED = 'Task id "'
 _TASK_STILL_RUNNING = "Background command is still running after "
+
+
+def _is_task_sender(sender: str) -> bool:
+    return _TASK_SENDER.search(sender) is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +149,10 @@ class SystemNotice:
     text: str
     cause: HarnessCause
     sender: str
+
+    @property
+    def is_task_sender(self) -> bool:
+        return _is_task_sender(self.sender)
 
 
 def classify_system_message(content: str, *, exact_envelope: bool = False) -> SystemNotice | None:
@@ -152,6 +165,8 @@ def classify_system_message(content: str, *, exact_envelope: bool = False) -> Sy
             r"<SYSTEM_MESSAGE>\s*(\[Message\].*?)\s*</SYSTEM_MESSAGE>", content, re.DOTALL
         )
     )
+    if wrapped is None and not exact_envelope:
+        wrapped = _TRUNCATED_WRAPPED_MESSAGE.match(content.strip())
     envelope = wrapped.group(1) if wrapped is not None else content
     found = _ENVELOPE.match(envelope)
     if found is None:
@@ -167,7 +182,7 @@ def classify_system_message(content: str, *, exact_envelope: bool = False) -> Sy
 
 
 def _cause(sender: str, text: str) -> HarnessCause:
-    if _TASK_SENDER.search(sender):
+    if _is_task_sender(sender):
         return (
             HarnessCause.BACKGROUND_TASK
             if text.startswith((_TASK_FINISHED, _TASK_STILL_RUNNING))

@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
+from base.lm.harness.antigravity.acp import UnrecognisedError, classify_system_message
 from base.lm.harness.antigravity.transcript.parse import (
     ParseState,
     input_wire,
@@ -90,6 +91,22 @@ def desktop_input_id(row: FileRow) -> str | None:
         return None
     value = row.row.get("clientMessageId")
     return value if isinstance(value, str) and value else None
+
+
+def system_message_subagent(row: FileRow) -> str | None:
+    """Return the child conversation ID when a completed SYSTEM_MESSAGE row comes from a sub-agent."""
+    if row.row.get("type") != "SYSTEM_MESSAGE" or row.row.get("status") != "DONE":
+        return None
+    content = row.row.get("content")
+    if not isinstance(content, str):
+        return None
+    try:
+        notice = classify_system_message(content)
+    except UnrecognisedError:
+        return None
+    if notice is None or notice.is_task_sender:
+        return None
+    return notice.sender
 
 
 def desktop_final(row: FileRow) -> str | None:

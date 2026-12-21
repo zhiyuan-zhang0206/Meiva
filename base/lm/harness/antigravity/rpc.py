@@ -39,6 +39,7 @@ from base.lm.harness.antigravity.trajectory import (
 
 __all__ = [
     "LIVE_SUBMIT_TIMEOUT_SECONDS",
+    "AgySubagentInfo",
     "AntigravityServer",
     "HttpAgyConversationPort",
     "antigravity_rpc",

@@ -6,15 +6,21 @@ from hashlib import sha256
 from os import stat_result
 from pathlib import Path
 
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.external_bridge.wire import (
     BridgePayload,
     BridgeProjection,
     BridgeProjectionReset,
 )
+from base.api_contracts.harness.arp.events import HarnessCause
 from base.api_contracts.harness.values import TimelineItem
-from base.lm.harness.antigravity.transcript.window import EntryParser, desktop_input_id
+from base.lm.harness.antigravity.transcript.window import (
+    EntryParser,
+    desktop_input_id,
+    system_message_subagent,
+)
 from base.lm.harness.session.transcript.drafts import DraftKind, Projection, TimelineDraft
-from base.lm.harness.session.transcript.projection import Projector
+from base.lm.harness.session.transcript.projection import COMPACTION_MARKER, Projector
 from base.lm.harness.session.transcript.record_file import (
     BLOCK_BYTES,
     MAX_BLOCK_BYTES,
@@ -55,12 +61,29 @@ def _payload(draft: TimelineDraft) -> str:
     return text
 
 
-def _item(draft: TimelineDraft) -> BridgeProjection:
+def _note_metadata(
+    draft: TimelineDraft, subagent_sender: str | None
+) -> tuple[str | None, str | None, str | None]:
+    if draft.kind is not DraftKind.SYSTEM_NOTE:
+        return None, None, draft.tool_name or draft.source
+    if draft.source == HarnessCause.BACKGROUND_TASK.value:
+        if subagent_sender is not None:
+            return "subagent_message", Harness.ANTIGRAVITY.value, f"subagent:{subagent_sender}"
+        return "background_task", Harness.ANTIGRAVITY.value, draft.source
+    if draft.source == HarnessCause.SCHEDULED_WAKE.value:
+        return "scheduled_wake", Harness.ANTIGRAVITY.value, draft.source
+    if draft.payload == COMPACTION_MARKER:
+        return "compact_summary", Harness.ANTIGRAVITY.value, draft.source
+    return None, None, draft.source
+
+
+def _item(draft: TimelineDraft, *, subagent_sender: str | None = None) -> BridgeProjection:
     slot = draft.order.sub * 1000 + draft.slot
     if slot >= _ITEMS_PER_ROW:
         raise ValueError("The provider record row has too many items")
     position = draft.order.seq * _ITEMS_PER_ROW + slot + 1
     item_id = f"h{draft.order.seq}.{draft.order.sub}.{draft.slot}"
+    note_type, note_harness, source = _note_metadata(draft, subagent_sender)
     return BridgeProjection(
         provider_turn_id=draft.turn or "native-initial",
         provider_item_id=item_id,
@@ -68,10 +91,12 @@ def _item(draft: TimelineDraft) -> BridgeProjection:
         item=TimelineItem(
             item_id=item_id,
             kind=draft.kind.value,
+            note_type=note_type,
+            note_harness=note_harness,
             payload=_payload(draft),
             created_at=draft.at,
-            source=draft.tool_name or draft.source,
-            user_facing=False,
+            source=source,
+            user_facing=draft.kind in (DraftKind.USER_MESSAGE, DraftKind.ASSISTANT_MESSAGE),
         ),
     )
 
@@ -91,7 +116,14 @@ def _changed(before: stat_result, after: stat_result) -> bool:
 def _render_projection(
     block: Block, projection: Projection
 ) -> tuple[list[BridgeProjection], list[NativeOpening]]:
-    projected = [_item(draft) for draft in projection.drafts]
+    senders = {
+        row.offset: sender
+        for row in block.rows
+        if (sender := system_message_subagent(row)) is not None
+    }
+    projected = [
+        _item(draft, subagent_sender=senders.get(draft.order.seq)) for draft in projection.drafts
+    ]
     inputs = {row.offset: key for row in block.rows if (key := desktop_input_id(row)) is not None}
     openings = [
         NativeOpening(key, item.provider_turn_id)

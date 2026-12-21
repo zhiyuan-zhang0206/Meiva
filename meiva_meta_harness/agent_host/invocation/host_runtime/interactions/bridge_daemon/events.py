@@ -87,6 +87,11 @@ def _apply_bridge_event(
                     turn_id=f"br:{binding.binding_id}:{item.provider_turn_id}",
                     status=status,
                     provider_turn_id=item.provider_turn_id,
+                    user_facing=item.item.kind
+                    in {
+                        TimelineItemKind.USER_MESSAGE.value,
+                        TimelineItemKind.ASSISTANT_MESSAGE.value,
+                    },
                 ),
             )
         case BridgeProjectionReset():

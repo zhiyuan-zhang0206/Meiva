@@ -32,7 +32,7 @@ def _projection(turn_id: str, item: JsonObject, native: NativeInput | None) -> T
         kind=kind,
         source=source,
         payload=text if len(raw) <= _MAX_TEXT else excerpt,
-        user_facing=False,
+        user_facing=kind in {"user_message", "assistant_message"},
     )
 
 
