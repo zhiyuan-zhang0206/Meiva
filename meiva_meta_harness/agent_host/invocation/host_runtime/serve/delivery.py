@@ -228,7 +228,7 @@ class DeliveryService:
         if state.session is None and self._previous_turn is not None:
             previous = await self._previous_turn(agent)
         batch = HarnessTurn(
-            combined_input_key(tuple(fact.receipt.inbox_id for fact in facts)),
+            combined_input_key(agent, tuple(fact.receipt.inbox_id for fact in facts)),
             facts,
             previous=previous,
             sender_lookup=None if self._sender_lookup is None else self._sender_lookup(agent),
@@ -244,7 +244,9 @@ class DeliveryService:
         with self._writes.local_turn_transaction(agent, write=True) as (conn, authority):
             if not authority.writable or client_owned_home(conn):
                 return False
-            record_delivery_batch(conn, batch.key, ids, created_at=self.now().isoformat())
+            record_delivery_batch(
+                conn, batch.key, ids, agent=agent, created_at=self.now().isoformat()
+            )
         for inbox_id in ids:
             _ = state.pending.pop(inbox_id, None)
         if state.handoff is not None and state.handoff.receipt.inbox_id in ids:

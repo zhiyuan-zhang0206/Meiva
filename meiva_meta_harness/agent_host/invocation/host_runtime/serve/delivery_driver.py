@@ -22,6 +22,7 @@ from base.lm.harness.protocol import HarnessSession
 from base.lm.pricing import PriceBook
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
+    read_discovery_key_scope,
     startup_external_scan,
 )
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness import MeivaHarnessSessions
@@ -268,6 +269,7 @@ class HostDrivers:
         gaps: list[ProjectionGap] = []
         with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
             known = {source: read_projected_sessions(conn, source.harness) for source in sources}
+            scoped_keys, legacy_digests = read_discovery_key_scope(conn, agent)
         for source in sources:
             scan = startup_external_scan(
                 source,
@@ -275,6 +277,9 @@ class HostDrivers:
                 (*self.harness.initial.bound_sessions(agent, source), *known[source]),
                 now=self.harness.clock.now(),
                 analyses=analyses,
+                agent=agent,
+                scoped_keys=scoped_keys,
+                legacy_digests=legacy_digests,
             )
             turns.extend(scan.turns)
             gaps.extend(scan.gaps)

@@ -222,8 +222,10 @@ def test_follow_external_record_projects_a_combined_delivery_batch(tmp_path: Pat
     conn = _database()
     first, _first_key = _fact(conn, "batch-first", "first")
     second, _ = _fact(conn, "batch-second", "second")
-    key = combined_input_key([first, second])
-    record_delivery_batch(conn, key, [first, second], created_at="2026-12-19T11:00:00+00:00")
+    key = combined_input_key(_AGENT, [first, second])
+    record_delivery_batch(
+        conn, key, [first, second], agent=_AGENT, created_at="2026-12-19T11:00:00+00:00"
+    )
     _ = _claude_record(
         home,
         workspace,

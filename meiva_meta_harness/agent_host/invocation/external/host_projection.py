@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from collections import OrderedDict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -23,9 +23,18 @@ import zstandard
 
 from base.api_contracts.harness.values import TimelineItem
 from base.api_contracts.runtime_locators import RecordHarness
-from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.untyped import object_of
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of, object_sequence
+from base.lm.harness.antigravity.transcript.input_store import (
+    LEDGER_NAME,
+    BoundInput,
+    SentInput,
+    decode_ledger_entry,
+    text_sha256,
+)
+from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
+from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from meiva_meta_harness.agent_host.invocation.host_local import public_reply, public_reply_blocks
 from meiva_meta_harness.agent_host.invocation.host_turn_projection import (
     ProjectedTurnEvidence,
@@ -70,7 +79,11 @@ from meiva_meta_harness.agent_host.invocation.provider.codex_record import (
     scan_codex_record,
 )
 from meiva_meta_harness.agent_host.invocation.provider.record_analysis import RecordAnalysisBatch
-from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import read_delivery_batches
+from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
+    combined_input_key,
+    legacy_combined_input_key,
+    read_delivery_batches,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     persist_record_scan,
     read_inbox_operation_ids,
@@ -82,6 +95,7 @@ __all__ = [
     "ExternalRecordSource",
     "discover_external_sessions",
     "follow_external_record",
+    "read_discovery_key_scope",
     "scan_external_record",
     "startup_external_scan",
     "verify_external_turn",
@@ -375,27 +389,261 @@ def _codex_record_sessions(source: ExternalRecordSource) -> set[str]:
     return sessions
 
 
-def _agy_record_sessions(source: ExternalRecordSource, keys: Sequence[str]) -> set[str]:
+def _batch_text_digests(conn: Connection, inbox_ids: tuple[int, ...]) -> frozenset[str]:
+    rows = object_sequence(
+        conn.execute(
+            "SELECT id, content FROM host_inbox WHERE id IN (SELECT value FROM json_each(?))",
+            (json.dumps(list(inbox_ids)),),
+        ).fetchall()
+    )
+    by_id: dict[int, str] = {}
+    for row in rows:
+        match row:
+            case (int() as row_id, str() as content):
+                by_id[row_id] = content
+            case _:
+                raise ValueError("Malformed host inbox row")
+    if len(by_id) != len(inbox_ids):
+        return frozenset()
+    contents = [by_id[row_id] for row_id in inbox_ids]
+    return frozenset(
+        (
+            text_sha256("".join(contents).strip()),
+            text_sha256("\n\n".join(contents).strip()),
+        )
+    )
+
+
+def read_discovery_key_scope(
+    conn: Connection, agent: UUID
+) -> tuple[frozenset[str], dict[str, frozenset[str]]]:
+    """Split record keys into agent-scoped keys and retired v1 batch keys with text digests."""
+    scoped = set(read_inbox_operation_ids(conn))
+    legacy: dict[str, frozenset[str]] = {}
+    for input_key, inbox_ids in read_delivery_batches(conn).items():
+        if not inbox_ids or len(set(inbox_ids)) != len(inbox_ids):
+            continue
+        if input_key == combined_input_key(agent, inbox_ids):
+            scoped.add(input_key)
+        elif input_key == legacy_combined_input_key(inbox_ids):
+            legacy[input_key] = _batch_text_digests(conn, inbox_ids)
+    return frozenset(scoped), legacy
+
+
+def _decode_agy_ledger_row(
+    raw_line: bytes, *, terminated: bool
+) -> Mapping[str, object] | Literal["skip", "reject"]:
+    if not raw_line.strip():
+        return "skip"
+    try:
+        row = object_of(json.loads, raw_line.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return "skip" if not terminated else "reject"
+    return row if is_object_dict(row) else "skip"
+
+
+def _agy_entry_matches(
+    row: Mapping[str, object],
+    *,
+    wanted_agent: str | None,
+    scoped: frozenset[str],
+    legacy: Mapping[str, frozenset[str]],
+) -> Literal["match", "skip", "reject"]:
+    entry = decode_ledger_entry(row)
+    if entry is None:
+        return "skip"
+    row_agent = row.get("agent_uuid")
+    if row_agent is not None and (wanted_agent is None or row_agent != wanted_agent):
+        return "reject"
+    if isinstance(entry, SentInput):
+        digests = legacy.get(entry.key)
+        if entry.key in scoped or (digests is not None and entry.text_sha256 in digests):
+            return "match"
+        return "skip"
+    if isinstance(entry, BoundInput) and entry.key in scoped:
+        return "match"
+    return "skip"
+
+
+def _agy_ledger_matches(
+    ledger_path: Path,
+    *,
+    scoped: frozenset[str],
+    legacy: Mapping[str, frozenset[str]],
+    agent: UUID | None,
+) -> bool:
+    wanted_agent = None if agent is None else str(agent)
+    matched = False
+    bytes_read = 0
+    try:
+        with ledger_path.open("rb") as handle:
+            while raw_line := handle.readline(MAX_BLOCK_BYTES - bytes_read + 1):
+                bytes_read += len(raw_line)
+                if bytes_read > MAX_BLOCK_BYTES:
+                    return False
+                decoded = _decode_agy_ledger_row(raw_line, terminated=raw_line.endswith(b"\n"))
+                if decoded == "reject":
+                    return False
+                if decoded == "skip":
+                    continue
+                verdict = _agy_entry_matches(
+                    decoded, wanted_agent=wanted_agent, scoped=scoped, legacy=legacy
+                )
+                if verdict == "reject":
+                    return False
+                matched = matched or verdict == "match"
+    except OSError:
+        return False
+    return matched
+
+
+def _agy_record_sessions(
+    source: ExternalRecordSource,
+    *,
+    scoped: frozenset[str],
+    legacy: Mapping[str, frozenset[str]],
+    agent: UUID | None,
+) -> set[str]:
     root = source.provider_home / ".gemini" / "antigravity-cli" / "brain"
-    wanted = tuple(key for key in keys if key)
-    if not root.is_dir() or not wanted:
+    if not root.is_dir() or (not scoped and not legacy):
         return set()
     sessions: set[str] = set()
     for directory in root.iterdir():
         if not directory.is_dir() or not _is_uuid(directory.name):
             continue
-        ledger = directory / ".system_generated" / "logs" / "meiva-inputs.jsonl"
-        try:
-            text = ledger.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        if any(key in text for key in wanted):
+        ledger = directory / ".system_generated" / "logs" / LEDGER_NAME
+        if _agy_ledger_matches(ledger, scoped=scoped, legacy=legacy, agent=agent):
             sessions.add(directory.name)
     return sessions
 
 
+def _partition_discovery_keys(
+    keys: Sequence[str],
+    scoped_keys: Collection[str] | None,
+    legacy_digests: Mapping[str, frozenset[str]] | None,
+) -> tuple[frozenset[str], Mapping[str, frozenset[str]]]:
+    legacy: Mapping[str, frozenset[str]] = {} if legacy_digests is None else legacy_digests
+    base_scoped = frozenset(keys) if scoped_keys is None else frozenset(scoped_keys)
+    scoped = frozenset(key for key in base_scoped if key and key not in legacy)
+    return scoped, legacy
+
+
+def _text_blocks_text(content: object, *, types: tuple[str, ...]) -> str | None:
+    if not is_object_list(content):
+        return None
+    parts: list[str] = []
+    for block in content:
+        if (
+            is_object_dict(block)
+            and block.get("type") in types
+            and isinstance(block_text := block.get("text"), str)
+        ):
+            parts.append(block_text)
+    return "".join(parts)
+
+
+def _claude_opening_text(row: Mapping[str, object]) -> str | None:
+    message = row.get("message")
+    if not is_object_dict(message):
+        return None
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    return _text_blocks_text(content, types=("text",))
+
+
+def _codex_input_text(row: Mapping[str, object]) -> str | None:
+    payload = row.get("payload")
+    if not is_object_dict(payload):
+        return None
+    item = payload.get("item")
+    if not is_object_dict(item):
+        return None
+    return _text_blocks_text(item.get("content"), types=("text", "Text"))
+
+
+def _claude_matches_legacy_key(
+    context: ClaudeRecordContext, key: str, digests: frozenset[str]
+) -> bool:
+    target_uuid = key_uuid(key)
+    for turn in context.ledger.turns:
+        if not turn.inputs or turn.inputs[0] != key:
+            continue
+        opening = context.openings.get(turn.turn)
+        if opening is None or opening.row.get("uuid") != target_uuid:
+            continue
+        text = _claude_opening_text(opening.row)
+        if text is not None and text_sha256(text.strip()) in digests:
+            return True
+    return False
+
+
+def _codex_matches_legacy_key(
+    context: CodexRecordAnalysis, key: str, digests: frozenset[str]
+) -> bool:
+    for row in context.input_rows.get(key, ()):
+        text = _codex_input_text(row.fields)
+        if text is not None and text_sha256(text.strip()) in digests:
+            return True
+    return False
+
+
+def _session_matches_legacy_key(
+    source: ExternalRecordSource,
+    session_id: str,
+    key: str,
+    digests: frozenset[str],
+    keys: Sequence[str],
+    analyses: RecordAnalysisBatch,
+) -> bool:
+    if not digests:
+        return False
+    context = analyses.get(
+        (source.harness, source.provider_home, source.workspace, session_id),
+        lambda: tuple(dict.fromkeys(keys)),
+    )
+    match context:
+        case AgyRecordAnalysis():
+            sent = context.journal.sent_by_key.get(key)
+            return sent is not None and sent.text_sha256 in digests
+        case ClaudeRecordContext():
+            return _claude_matches_legacy_key(context, key, digests)
+        case CodexRecordAnalysis():
+            return _codex_matches_legacy_key(context, key, digests)
+        case None:
+            return False
+
+
+def _scan_links_unknown_session(
+    source: ExternalRecordSource,
+    session_id: str,
+    scan: RecordScan,
+    *,
+    keys: Sequence[str],
+    scoped: frozenset[str],
+    legacy: Mapping[str, frozenset[str]],
+    analyses: RecordAnalysisBatch,
+) -> bool:
+    for item in scan.turns:
+        if scoped.intersection(item.input_keys):
+            return True
+    for item in scan.turns:
+        for key in item.input_keys:
+            digests = legacy.get(key)
+            if digests is not None and _session_matches_legacy_key(
+                source, session_id, key, digests, keys, analyses
+            ):
+                return True
+    return False
+
+
 def discover_external_sessions(
-    source: ExternalRecordSource, *, keys: Sequence[str]
+    source: ExternalRecordSource,
+    *,
+    keys: Sequence[str],
+    agent: UUID | None = None,
+    scoped_keys: Collection[str] | None = None,
+    legacy_digests: Mapping[str, frozenset[str]] | None = None,
 ) -> tuple[str, ...]:
     """Sessions present in the provider record home that belong to this Agent's workspace."""
     if source.harness == "claude_code":
@@ -403,7 +651,8 @@ def discover_external_sessions(
     elif source.harness == "codex":
         sessions = _codex_record_sessions(source)
     else:
-        sessions = _agy_record_sessions(source, keys)
+        scoped, legacy = _partition_discovery_keys(keys, scoped_keys, legacy_digests)
+        sessions = _agy_record_sessions(source, scoped=scoped, legacy=legacy, agent=agent)
     return tuple(sorted(sessions))
 
 
@@ -414,21 +663,27 @@ def startup_external_scan(
     *,
     now: datetime,
     analyses: RecordAnalysisBatch,
+    agent: UUID | None = None,
+    scoped_keys: Collection[str] | None = None,
+    legacy_digests: Mapping[str, frozenset[str]] | None = None,
 ) -> RecordScan:
     """Scan the Agent's known sessions and discover first sends in existing provider records."""
+    scoped, legacy = _partition_discovery_keys(keys, scoped_keys, legacy_digests)
     known = dict.fromkeys(known_sessions)
-    sessions = dict.fromkeys((*known, *discover_external_sessions(source, keys=keys)))
-    wanted = set(keys)
+    discovered = discover_external_sessions(
+        source, keys=keys, agent=agent, scoped_keys=scoped, legacy_digests=legacy
+    )
+    sessions = dict.fromkeys((*known, *discovered))
     turns: list[TurnObservation] = []
     gaps: list[ProjectionGap] = []
     for session_id in sessions:
         scan = scan_external_record(source, session_id, keys, now=now, analyses=analyses)
-        linked = session_id in known or any(
-            wanted.intersection(item.input_keys) for item in scan.turns
+        linked = session_id in known or _scan_links_unknown_session(
+            source, session_id, scan, keys=keys, scoped=scoped, legacy=legacy, analyses=analyses
         )
         if linked:
             turns.extend(scan.turns)
-        gaps.extend(scan.gaps)
+            gaps.extend(scan.gaps)
     return RecordScan(tuple(turns), tuple(gaps))
 
 

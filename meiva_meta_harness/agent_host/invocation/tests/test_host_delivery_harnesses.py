@@ -357,7 +357,7 @@ async def test_codex_delivery_batches_pending_rows(tmp_path: Path) -> None:
     worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
     try:
         turn_id, key, prompt = await server.wait_turn(1)
-        assert key == combined_input_key([first, second])
+        assert key == combined_input_key(AGENT, [first, second])
         assert prompt.index("first codex input") < prompt.index("second codex input")
         server.complete_turn(turn_id, "codex batched answer")
         first_turn = await _wait_turn(writes, first)
@@ -425,7 +425,7 @@ async def test_codex_rejected_flush_returns_the_steer_row_to_the_next_turn(
     worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
     try:
         first_turn_id, first_key, _ = await server.wait_turn(1)
-        assert first_key == combined_input_key([root_id])
+        assert first_key == combined_input_key(AGENT, [root_id])
         server.steer_error = JsonRpcError(-32600, "no active turn to steer")
         steered = _accept(writes, "codex rejected steer", InboxDelivery.STEER)
         wake.set()
@@ -438,7 +438,7 @@ async def test_codex_rejected_flush_returns_the_steer_row_to_the_next_turn(
         )
         server.complete_turn(first_turn_id, "codex root answer")
         second_turn_id, second_key, second_prompt = await server.wait_turn(2)
-        assert second_key == combined_input_key([steered])
+        assert second_key == combined_input_key(AGENT, [steered])
         assert "codex rejected steer" in second_prompt
         assert first_turn_id != second_turn_id
         server.complete_turn(second_turn_id, "codex steered answer")

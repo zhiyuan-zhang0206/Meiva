@@ -93,13 +93,13 @@ def test_activation_installs_exact_schema_and_operations_run_without_ddl(tmp_pat
     first = submit_chat(writes, "first")
     second = submit_chat(writes, "second")
     members = (first, second)
-    key = combined_input_key(members)
+    key = combined_input_key(AGENT, members)
     now = datetime(2026, 12, 20, tzinfo=UTC)
     statements: list[str] = []
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         conn.set_trace_callback(statements.append)
         record_directory_activity(conn, now)
-        record_delivery_batch(conn, key, members, created_at=now.isoformat())
+        record_delivery_batch(conn, key, members, agent=AGENT, created_at=now.isoformat())
         assert read_delivery_batches(conn) == {key: members}
         assert read_directory_activity(conn) == (1, now)
     assert not any(

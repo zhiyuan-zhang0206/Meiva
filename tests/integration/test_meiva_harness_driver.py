@@ -213,7 +213,7 @@ def _offer(
         facts = tuple(read_inbound_fact(conn, AGENT, row_id) for row_id in ids)
     assert all(fact is not None for fact in facts)
     return HarnessTurn(
-        combined_input_key(ids),
+        combined_input_key(AGENT, ids),
         tuple(fact for fact in facts if fact is not None),
         hosted_context=hosted,
     )

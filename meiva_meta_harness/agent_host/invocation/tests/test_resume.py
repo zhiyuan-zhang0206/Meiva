@@ -216,8 +216,10 @@ def test_verify_startup_session_checks_the_projected_record_identity(
     writes = fixture_host(home)
     inbox_id = submit_chat(writes, "completed turn")
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        key = combined_input_key([inbox_id])
-        record_delivery_batch(conn, key, [inbox_id], created_at=fixed_now().isoformat())
+        key = combined_input_key(AGENT, [inbox_id])
+        record_delivery_batch(
+            conn, key, [inbox_id], agent=AGENT, created_at=fixed_now().isoformat()
+        )
     provider = home / ".claude"
     workspace = home / "workspace"
     workspace.mkdir()

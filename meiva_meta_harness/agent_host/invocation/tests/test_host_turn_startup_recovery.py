@@ -17,6 +17,7 @@ from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
+    read_discovery_key_scope,
     startup_external_scan,
 )
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
@@ -175,7 +176,17 @@ async def _recover(writes: HostLocalWrites, config: HostHarnessConfig) -> None:
     ) -> RecordScan:
         with writes.local_turn_transaction(agent, write=False) as (conn, _):
             known = read_projected_sessions(conn, source.harness)
-        return startup_external_scan(source, keys, known, now=_now(), analyses=analyses)
+            scoped_keys, legacy_digests = read_discovery_key_scope(conn, agent)
+        return startup_external_scan(
+            source,
+            keys,
+            known,
+            now=_now(),
+            analyses=analyses,
+            agent=agent,
+            scoped_keys=scoped_keys,
+            legacy_digests=legacy_digests,
+        )
 
     _ = await recover_startup(
         writes,
@@ -213,8 +224,8 @@ async def test_startup_projects_a_closed_delivered_turn_and_does_not_redeliver(
     config = _config(home)
     inbox_id = writes.accept(_inbound("Completed before the host crashed")).receipt.inbox_id
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        key = combined_input_key([inbox_id])
-        record_delivery_batch(conn, key, [inbox_id], created_at=_now().isoformat())
+        key = combined_input_key(AGENT, [inbox_id])
+        record_delivery_batch(conn, key, [inbox_id], agent=AGENT, created_at=_now().isoformat())
     _write_turn(_record_path(config), key, "Completed before the host crashed")
 
     # Recover after a new host starts: no running worker yet.
@@ -241,8 +252,8 @@ async def test_startup_projects_consumed_open_input_as_interrupted(
     config = _config(home)
     inbox_id = writes.accept(_inbound("Crashed mid-turn")).receipt.inbox_id
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        key = combined_input_key([inbox_id])
-        record_delivery_batch(conn, key, [inbox_id], created_at=_now().isoformat())
+        key = combined_input_key(AGENT, [inbox_id])
+        record_delivery_batch(conn, key, [inbox_id], agent=AGENT, created_at=_now().isoformat())
     _write_turn(_record_path(config), key, "Crashed mid-turn", closed=False)
 
     await _recover(writes, config)

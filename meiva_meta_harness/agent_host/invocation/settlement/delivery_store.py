@@ -1,10 +1,10 @@
 """Durable delivery-batch membership in one Agent database.
 
 A delivery sends every pending inbox row as one harness input under one deterministic key. The
-key is derived from the ordered member inbox row ids; this table keeps that mapping so the
-projection can attribute every member row to the turn that consumed the combined input and a
-redelivery of the same rows reuses the same key. The agent database schema owns both delivery
-tables.
+key is derived from the owning agent UUID and the ordered member inbox row ids; this table keeps
+that mapping so the projection can attribute every member row to the turn that consumed the
+combined input and a redelivery of the same rows reuses the same key. The agent database schema
+owns both delivery tables.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import json
 from collections.abc import Mapping, Sequence
 from hashlib import sha256
 from sqlite3 import Connection
+from uuid import UUID
 
 from pydantic import TypeAdapter
 
@@ -20,8 +21,7 @@ from base.host.boundary.untyped import object_of, object_sequence
 from meiva_meta_harness.agent_host.invocation.projected_turn import TurnObservation
 
 
-def combined_input_key(inbox_ids: Sequence[int]) -> str:
-    """The deterministic harness input key of one delivery batch."""
+def _batch_members(inbox_ids: Sequence[int]) -> tuple[int, ...]:
     members = tuple(inbox_ids)
     if not members:
         raise ValueError("A delivery batch needs at least one inbox row")
@@ -30,8 +30,24 @@ def combined_input_key(inbox_ids: Sequence[int]) -> str:
             raise ValueError("Delivery batch inbox ids must be positive integers")
     if len(set(members)) != len(members):
         raise ValueError("A delivery batch cannot list an inbox row twice")
-    encoded = json.dumps(list(members), separators=(",", ":")).encode()
-    return sha256(b"meiva.host-delivery-input.v1:" + encoded).hexdigest()
+    return members
+
+
+def _encode_members(members: tuple[int, ...]) -> bytes:
+    return json.dumps(list(members), separators=(",", ":")).encode()
+
+
+def combined_input_key(agent: UUID, inbox_ids: Sequence[int]) -> str:
+    """The deterministic harness input key of one Agent's delivery batch."""
+    encoded = _encode_members(_batch_members(inbox_ids))
+    return sha256(f"meiva.host-delivery-input.v2:{agent}:".encode() + encoded).hexdigest()
+
+
+def legacy_combined_input_key(inbox_ids: Sequence[int]) -> str:
+    """The retired unscoped v1 batch key, kept solely to recognize historical collisions."""
+    return sha256(
+        b"meiva.host-delivery-input.v1:" + _encode_members(_batch_members(inbox_ids))
+    ).hexdigest()
 
 
 def expand_members(
@@ -125,12 +141,12 @@ def read_delivery_interrupt(
 
 
 def record_delivery_batch(
-    conn: Connection, input_key: str, inbox_ids: Sequence[int], *, created_at: str
+    conn: Connection, input_key: str, inbox_ids: Sequence[int], *, agent: UUID, created_at: str
 ) -> None:
     if not conn.in_transaction:
         raise ValueError("A delivery batch requires the current transaction")
     members = tuple(inbox_ids)
-    if combined_input_key(members) != input_key:
+    if combined_input_key(agent, members) != input_key:
         raise ValueError("A delivery batch key does not match its inbox rows")
     encoded = json.dumps(list(members), separators=(",", ":"))
     row = object_of(
