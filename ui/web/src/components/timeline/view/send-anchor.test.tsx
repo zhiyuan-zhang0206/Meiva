@@ -114,49 +114,72 @@ describe("a send", () => {
   });
 });
 
-describe("bottom overlay slack (grown composer and pending strip)", () => {
-  it("growing bottomOverlayHeight at the tail moves no messages and opens manual scroll slack", () => {
+// meiva:note
+// The composer dock rises over the timeline's bottom edge. The slack below the log is never shorter
+// than the dock, so the tail always clears it: a growing dock lifts a reader on the tail by its
+// growth, and a shrinking dock leaves the rows where they are until new rows fill the freed band or
+// the reader scrolls away from it.
+// meiva:link ui/web/src/docs/frontend-components/timeline-view/send-anchor.md
+const VIEWPORT = 600;
+const lastRowBottom = (model: ReturnType<typeof timelineLayout>, id: string, height: number) => model.rowTop(id) + height;
+
+describe("the composer dock over the timeline's bottom edge", () => {
+  it("a growing dock lifts a reader on the tail by its growth, clear of the dock", () => {
     const model = layout();
     const view = render(<TimelineView items={[earlier, sent]} bottomOverlayHeight={0} />);
-    const restingTail = model.naturalEnd();
+    const restingTail = model.top();
     const restingRowTop = model.rowTop("2.0");
-    expect(model.top()).toBe(restingTail);
 
     view.rerender(<TimelineView items={[earlier, sent]} bottomOverlayHeight={180} />);
-    expect(model.top()).toBe(restingTail);
-    expect(model.rowTop("2.0")).toBe(restingRowTop);
-    expect(model.naturalEnd()).toBe(restingTail);
-    expect(model.max()).toBe(restingTail + 180);
+    expect(model.top()).toBe(restingTail + 180);
+    expect(model.rowTop("2.0")).toBe(restingRowTop - 180);
+    expect(model.top()).toBe(model.max());
+    expect(lastRowBottom(model, "2.0", 100)).toBeLessThanOrEqual(VIEWPORT - 180);
     expect(arrow()).toBeNull();
     view.unmount();
   });
 
-  it("holds a reader's manual scroll into overlay slack across commits and resumes tail following when the overlay collapses", () => {
+  it("a shrinking dock leaves the rows where they are until new rows fill the freed band", () => {
     const model = layout();
     const view = render(<TimelineView items={[earlier, sent]} bottomOverlayHeight={180} />);
-    const restingTail = model.naturalEnd();
-
-    model.scrollTo(restingTail + 180);
-    expect(model.top()).toBe(restingTail + 180);
-    expect(arrow()).toBeNull();
-
-    view.rerender(<TimelineView items={[earlier, sent]} bottomOverlayHeight={180} />);
-    expect(model.top()).toBe(restingTail + 180);
-
-    view.rerender(<TimelineView items={[earlier, sent]} bottomOverlayHeight={100} />);
-    expect(model.top()).toBe(restingTail + 100);
-    view.rerender(<TimelineView items={[earlier, sent]} bottomOverlayHeight={100} />);
-    expect(model.top()).toBe(restingTail + 100);
+    const lifted = model.top();
+    const liftedRowTop = model.rowTop("2.0");
 
     view.rerender(<TimelineView items={[earlier, sent]} bottomOverlayHeight={0} />);
-    expect(model.top()).toBe(restingTail);
+    expect(model.top()).toBe(lifted);
+    expect(model.rowTop("2.0")).toBe(liftedRowTop);
+    expect(model.max()).toBe(lifted);
+    expect(arrow()).toBeNull();
+
+    // The 100px reply and its 12px gap fit inside the freed 180px band: nothing moves.
     view.rerender(<TimelineView items={[earlier, sent, reply]} bottomOverlayHeight={0} />);
+    expect(model.top()).toBe(lifted);
+    expect(model.rowTop("2.0")).toBe(liftedRowTop);
+    expect(model.slack()).toBe(68);
+
+    // Once the reply outgrows the band, the reader follows the tail again.
     model.grow("3.0", 500);
+    expect(model.slack()).toBe(0);
     expect(model.top()).toBe(model.naturalEnd());
+    expect(model.top()).toBe(model.max());
     view.unmount();
   });
 
-  it("leaves a reader in history untouched and lifts the down arrow when bottomOverlayHeight grows", () => {
+  it("releases the freed band once the reader scrolls away from it", () => {
+    const model = layout();
+    const view = render(<TimelineView items={[earlier, sent]} bottomOverlayHeight={180} />);
+    view.rerender(<TimelineView items={[earlier, sent]} bottomOverlayHeight={0} />);
+    const held = model.top();
+
+    model.scrollTo(held - 300);
+    view.rerender(<TimelineView items={[earlier, sent]} bottomOverlayHeight={0} />);
+    expect(model.top()).toBe(held - 300);
+    expect(model.slack()).toBe(0);
+    expect(model.max()).toBe(model.naturalEnd());
+    view.unmount();
+  });
+
+  it("leaves a reader in history in place, lifts the arrow, and the arrow lands with the last row clear of the dock", () => {
     const model = layout();
     const view = render(<TimelineView items={[earlier, sent]} bottomOverlayHeight={0} />);
     model.scrollTo(120);
@@ -168,6 +191,25 @@ describe("bottom overlay slack (grown composer and pending strip)", () => {
     const downArrow = arrow();
     expect(downArrow).not.toBeNull();
     expect(downArrow!.parentElement!.style.getPropertyValue("--timeline-footer-h")).toBe("140px");
+
+    act(() => { screen.getByRole("button", { name: "Scroll down" }).click(); });
+    expect(model.smoothTarget()).toBe(model.max());
+    model.finishSmooth();
+    expect(model.top()).toBe(model.max());
+    expect(lastRowBottom(model, "2.0", 100)).toBeLessThanOrEqual(VIEWPORT - 140);
+    expect(arrow()).toBeNull();
+    view.unmount();
+  });
+
+  it("lets a reader in history scroll by hand until the last row clears a dock that grew", () => {
+    const model = layout();
+    const view = render(<TimelineView items={[earlier, sent]} bottomOverlayHeight={0} />);
+    model.scrollTo(120);
+    view.rerender(<TimelineView items={[earlier, sent]} bottomOverlayHeight={260} />);
+
+    model.scrollTo(model.scrollHeight());
+    expect(lastRowBottom(model, "2.0", 100)).toBeLessThanOrEqual(VIEWPORT - 260);
+    expect(model.top()).toBe(model.naturalEnd());
     view.unmount();
   });
 
@@ -187,15 +229,13 @@ describe("bottom overlay slack (grown composer and pending strip)", () => {
     view.unmount();
   });
 
-  it("resumes tail following when overlay collapses in the same commit that appends a delivered message", () => {
+  it("follows a delivered message taller than the band freed in the same commit", () => {
     const model = layout();
     const view = render(<TimelineView items={[earlier]} bottomOverlayHeight={60} />);
-    const initialEnd = model.naturalEnd();
-
-    model.scrollTo(initialEnd + 60);
-    expect(model.top()).toBe(initialEnd + 60);
+    expect(model.top()).toBe(model.max());
 
     view.rerender(<TimelineView items={[earlier, sent]} bottomOverlayHeight={0} />);
+    expect(model.slack()).toBe(0);
     expect(model.top()).toBe(model.naturalEnd());
 
     view.rerender(<TimelineView items={[earlier, sent, reply]} bottomOverlayHeight={0} />);
@@ -204,28 +244,26 @@ describe("bottom overlay slack (grown composer and pending strip)", () => {
     view.unmount();
   });
 
-  it("keeps short conversations still when overlay grows, allows manual scroll, and returns cleanly on collapse", () => {
-    const model = timelineLayout({ viewportHeight: 600, rowHeight: 200 });
+  it("lifts a short conversation only as far as the dock needs and keeps it there when the dock shrinks", () => {
+    const model = timelineLayout({ viewportHeight: VIEWPORT, rowHeight: 200 });
     const view = render(<TimelineView items={[earlier, sent]} bottomOverlayHeight={0} />);
-    expect(model.naturalEnd()).toBe(0);
     expect(model.top()).toBe(0);
     const restingRowTop = model.rowTop("2.0");
 
     view.rerender(<TimelineView items={[earlier, sent]} bottomOverlayHeight={250} />);
-    expect(model.top()).toBe(0);
-    expect(model.rowTop("2.0")).toBe(restingRowTop);
-    expect(model.max()).toBeGreaterThan(0);
-
-    const maxSlack = model.max();
-    model.scrollTo(maxSlack);
-    expect(model.top()).toBe(maxSlack);
+    const lifted = model.top();
+    expect(lifted).toBeGreaterThan(0);
+    expect(lifted).toBe(model.max());
+    expect(model.rowTop("2.0")).toBe(restingRowTop - lifted);
+    expect(lastRowBottom(model, "2.0", 200)).toBeLessThanOrEqual(VIEWPORT - 250);
 
     view.rerender(<TimelineView items={[earlier, sent]} bottomOverlayHeight={0} />);
-    expect(model.top()).toBe(0);
+    expect(model.top()).toBe(lifted);
+    expect(model.rowTop("2.0")).toBe(restingRowTop - lifted);
     view.unmount();
   });
 
-  it("collapses a turn to the natural end of the log with a grown overlay", () => {
+  it("collapses a turn to the tail above the dock and keeps that place when the dock shrinks", () => {
     const workItems = [
       earlier,
       makeItem({ item_id: "2.0", kind: "reasoning", payload: "step 1" }),
@@ -234,20 +272,21 @@ describe("bottom overlay slack (grown composer and pending strip)", () => {
       makeItem({ item_id: "2.3", kind: "assistant_message", payload: "done" }),
     ];
     const heights: Record<string, number> = { "1.0": 1000, "2.0": 200, "2.1": 200, "2.2": 200, "2.3": 80 };
-    const model = timelineLayout({ viewportHeight: 600, rowHeight: (row) => heights[row.dataset.itemId ?? ""] ?? 80 });
+    const model = timelineLayout({ viewportHeight: VIEWPORT, rowHeight: (row) => heights[row.dataset.itemId ?? ""] ?? 80 });
     const view = render(<TimelineView items={workItems} bottomOverlayHeight={100} />);
     const toggle = screen.getByTestId("turn-toggle");
     act(() => { toggle.click(); });
     model.scrollTo(model.naturalEnd() - 200);
     act(() => { toggle.click(); });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(model.slack()).toBe(100);
     expect(model.top()).toBe(model.naturalEnd());
-    expect(model.max()).toBe(model.naturalEnd() + 100);
+    expect(model.top()).toBe(model.max());
     expect(arrow()).toBeNull();
 
+    const settled = model.top();
     view.rerender(<TimelineView items={workItems} bottomOverlayHeight={0} />);
-    expect(model.top()).toBe(model.naturalEnd());
-    expect(model.max()).toBe(model.naturalEnd());
+    expect(model.top()).toBe(settled);
     view.unmount();
   });
 

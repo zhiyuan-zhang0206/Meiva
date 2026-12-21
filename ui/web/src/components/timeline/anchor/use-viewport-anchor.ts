@@ -30,6 +30,11 @@ interface Args {
   viewportRef: RefObject<HTMLDivElement | null>;
   contentRef: RefObject<HTMLDivElement | null>;
   overlaySlackRef?: RefObject<HTMLDivElement | null>;
+  // meiva:note
+  // How far the composer dock rises over the timeline's bottom edge. The slack below the log is
+  // never shorter, so the tail always clears the dock.
+  // meiva:link ui/web/src/docs/frontend-components/timeline-view/send-anchor.md
+  overlayHeight?: number;
   thresholds: StickyThresholds;
   onChange: (anchor: ViewAnchor, cause: AnchorChangeCause) => void;
   // meiva:note
@@ -71,8 +76,8 @@ export interface ViewportAnchor {
 }
 
 export function useViewportAnchor({
-  wrapperRef, viewportRef, contentRef, overlaySlackRef, thresholds, onChange, onUnresolved, pinnedHead, onFree, onRideEnd,
-  viewportObserverFactory,
+  wrapperRef, viewportRef, contentRef, overlaySlackRef, overlayHeight = 0, thresholds, onChange, onUnresolved, pinnedHead, onFree,
+  onRideEnd, viewportObserverFactory,
 }: Args): { controls: ViewportAnchor; atEnd: boolean; dragging: boolean } {
   const anchorRef = useRef<ViewAnchor | null>(null);
   const lastWrittenRef = useRef<number | null>(null);
@@ -87,16 +92,14 @@ export function useViewportAnchor({
     maxTop: number;
   } | null>(null);
   const rideRef = useRef<{ frame: number; from: number; start: number; duration: number } | null>(null);
-  const inOverlaySlackRef = useRef(false);
-  const prevOverlaySlackRef = useRef(0);
   const [atEnd, setAtEnd] = useState(true);
   // meiva:note
   // The reader is in rows that are not mounted (a scrollbar or Home jump into a virtual spacer):
   // nothing is written until rows mount there and the place can be read.
   const freeRef = useRef(false);
-  const latest = useRef({ thresholds, onChange, onUnresolved, pinnedHead, onFree, onRideEnd });
+  const latest = useRef({ overlayHeight, thresholds, onChange, onUnresolved, pinnedHead, onFree, onRideEnd });
   useLayoutEffect(() => {
-    latest.current = { thresholds, onChange, onUnresolved, pinnedHead, onFree, onRideEnd };
+    latest.current = { overlayHeight, thresholds, onChange, onUnresolved, pinnedHead, onFree, onRideEnd };
   });
   const readRow = useCallback((vp: HTMLElement) => readRowAnchor(vp, latest.current.pinnedHead), []);
 
@@ -112,22 +115,35 @@ export function useViewportAnchor({
       : vp.scrollHeight - overlaySlackHeight();
   }, [contentRef, overlaySlackHeight]);
   // meiva:note
-  // The scroll offset at which the content's last row meets the viewport bottom: the tail.
-  const naturalEnd = useCallback((vp: HTMLElement, clearance = 0) =>
-    Math.max(0, contentEnd(vp) + clearance - vp.clientHeight), [contentEnd]);
-  const boundedEnd = useCallback((vp: HTMLElement) => naturalEnd(vp, overlaySlackHeight()), [naturalEnd, overlaySlackHeight]);
+  // The scroll offset at which the content's last row clears the slack below the log, and so the
+  // dock: the tail, and the end of the scroll range.
+  const naturalEnd = useCallback((vp: HTMLElement) =>
+    Math.max(0, contentEnd(vp) + overlaySlackHeight() - vp.clientHeight), [contentEnd, overlaySlackHeight]);
 
   // meiva:note
-  // The arrow hides at the scrollable end, inside overlay scroll slack past the resting end, and
-  // inside the bottom zone of the natural end.
+  // The slack below the log is the dock's height, or the empty band the reader is looking at below
+  // the last row if that is taller and was already slack. A growing dock therefore lifts a reader on
+  // the tail by its growth, and a shrinking dock leaves the rows where they are: the band it frees
+  // stays until new rows fill it or the reader scrolls away from it.
+  // meiva:link ui/web/src/docs/frontend-components/timeline-view/send-anchor.md
+  const sizeSlack = useCallback((vp: HTMLElement) => {
+    const slack = overlaySlackRef?.current;
+    if (!slack) return;
+    const band = vp.scrollTop + vp.clientHeight - contentEnd(vp);
+    const next = Math.max(latest.current.overlayHeight, Math.min(slack.offsetHeight, Math.ceil(band)));
+    if (Math.abs(next - slack.offsetHeight) >= 0.5) slack.style.setProperty("height", `${next}px`);
+  }, [contentEnd, overlaySlackRef]);
+
+  // meiva:note
+  // The arrow hides at the scrollable end and inside the bottom zone of the natural end.
   const refreshEnd = useCallback((vp: HTMLElement) => {
     const distance = vp.scrollHeight - vp.scrollTop - vp.clientHeight;
     const natural = naturalEnd(vp) - vp.scrollTop;
     const anchor = anchorRef.current;
-    const next = anchor?.kind === "bounded-tail" ? boundedEnd(vp) - vp.scrollTop <= 1 :
+    const next = anchor?.kind === "bounded-tail" ? natural <= 1 :
       rideRef.current !== null || distance <= 1 || natural <= bottomZone(vp.clientHeight, latest.current.thresholds);
     setAtEnd((previous) => (previous === next ? previous : next));
-  }, [boundedEnd, naturalEnd]);
+  }, [naturalEnd]);
 
   const write = useCallback((vp: HTMLElement, top: number) => {
     const before = vp.scrollTop;
@@ -153,32 +169,25 @@ export function useViewportAnchor({
   }, []);
 
   // meiva:note
-  // The reader reaches the tail only at the natural end, within rounding error. Inside overlay
-  // slack, a row holds their place. The arrow's visibility zone is independent.
+  // The reader reaches the tail only at the natural end, within rounding error. The arrow's
+  // visibility zone is independent.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
   const markFree = useCallback(() => {
     if (freeRef.current) return;
     freeRef.current = true;
-    inOverlaySlackRef.current = false;
     anchorRef.current = null;
     latest.current.onFree?.();
   }, []);
 
   const derive = useCallback((vp: HTMLElement) => {
-    const distance = naturalEnd(vp) - vp.scrollTop;
-    const pastNatural = distance < -0.5;
-    if (!pastNatural && distance <= TAIL_ROUNDING_PX) {
+    if (naturalEnd(vp) - vp.scrollTop <= TAIL_ROUNDING_PX) {
       freeRef.current = false;
-      inOverlaySlackRef.current = false;
       setAnchor(TAIL, "reader");
       return;
     }
     const row = readRow(vp);
     if (row) {
       freeRef.current = false;
-      const inSlack = pastNatural && overlaySlackHeight() > 0;
-      inOverlaySlackRef.current = inSlack;
-      if (inSlack) prevOverlaySlackRef.current = overlaySlackHeight();
       setAnchor(row, "reader");
     } else {
       // meiva:note
@@ -186,11 +195,12 @@ export function useViewportAnchor({
       // until rows mount there and can be read.
       markFree();
     }
-  }, [markFree, naturalEnd, overlaySlackHeight, readRow, setAnchor]);
+  }, [markFree, naturalEnd, readRow, setAnchor]);
 
   const apply = useCallback(() => {
     const vp = viewport();
     if (!vp) return;
+    sizeSlack(vp);
     if (scrollbarDraggingRef.current) {
       refreshEnd(vp);
       return;
@@ -201,7 +211,7 @@ export function useViewportAnchor({
       refreshEnd(vp);
       return;
     }
-    let anchor = anchorRef.current;
+    const anchor = anchorRef.current;
     // meiva:note
     // While a finger is down it owns the position: the tail is not pinned under it. A row anchor still
     // takes the finger's movement as the reader's and compensates only rows changing above it (an
@@ -249,9 +259,6 @@ export function useViewportAnchor({
       refreshEnd(vp);
       return;
     }
-    const currentOverlay = overlaySlackHeight();
-    const overlayShrank = currentOverlay < prevOverlaySlackRef.current - 0.5;
-    prevOverlaySlackRef.current = currentOverlay;
     if (anchor.kind === "row" && hasDrift) {
       const hit = findRowNode(vp, anchor.row);
       if (hit) {
@@ -260,21 +267,6 @@ export function useViewportAnchor({
       syncReaderAfterDrift();
       refreshEnd(vp);
       return;
-    }
-    if (inOverlaySlackRef.current && anchor.kind === "row" && overlayShrank) {
-      if (currentOverlay <= 0.5 || (clamped && vp.scrollTop <= naturalEnd(vp) + 1)) {
-        inOverlaySlackRef.current = false;
-        anchor = TAIL;
-        setAnchor(TAIL, "reader");
-        lastWrittenRef.current = vp.scrollTop;
-      } else if (clamped) {
-        const row = readRow(vp);
-        if (row) {
-          anchor = row;
-          setAnchor(row, "reader");
-        }
-        lastWrittenRef.current = vp.scrollTop;
-      }
     }
     if (anchor.kind === "tail") {
       write(vp, naturalEnd(vp));
@@ -297,7 +289,7 @@ export function useViewportAnchor({
       const rowTop = vp.scrollTop + offsetOf(vp, hit.node) - offset;
       if (anchor.kind === "row" && anchor.clampToTail) {
         const natural = naturalEnd(vp);
-        if (!inOverlaySlackRef.current && rowTop >= natural - TAIL_ROUNDING_PX) {
+        if (rowTop >= natural - TAIL_ROUNDING_PX) {
           write(vp, natural);
           setAnchor(TAIL, "reader");
         } else {
@@ -306,12 +298,12 @@ export function useViewportAnchor({
         }
       } else {
         if (current !== anchor.row) setAnchor({ ...anchor, row: current }, "reader");
-        const target = anchor.kind === "bounded-tail" ? Math.min(boundedEnd(vp), rowTop) : rowTop;
+        const target = anchor.kind === "bounded-tail" ? Math.min(naturalEnd(vp), rowTop) : rowTop;
         write(vp, target);
       }
     }
     refreshEnd(vp);
-  }, [boundedEnd, derive, markFree, naturalEnd, overlaySlackHeight, readRow, refreshEnd, setAnchor, viewport, write]);
+  }, [derive, markFree, naturalEnd, readRow, refreshEnd, setAnchor, sizeSlack, viewport, write]);
 
   const finishRide = useCallback(() => {
     const ride = rideRef.current;
@@ -334,7 +326,6 @@ export function useViewportAnchor({
     if (!current || current.kind === "row" || (current.kind === "bounded-tail" && vp.scrollTop <= 0.5)) return;
     const row = readRow(vp);
     if (!row) return;
-    inOverlaySlackRef.current = false;
     lastWrittenRef.current = vp.scrollTop;
     setAnchor(row, "reader");
   }, [readRow, setAnchor]);
@@ -348,7 +339,6 @@ export function useViewportAnchor({
     const vp = viewport();
     cancelRide();
     freeRef.current = false;
-    inOverlaySlackRef.current = false;
     setAnchor(anchor, "placement");
     if (!vp) return;
     // meiva:note
@@ -526,8 +516,8 @@ export function useViewportAnchor({
   const atTail = useCallback(() => {
     const vp = viewport();
     return anchorRef.current?.kind === "tail" ||
-      (anchorRef.current?.kind === "bounded-tail" && vp !== null && boundedEnd(vp) - vp.scrollTop <= TAIL_ROUNDING_PX);
-  }, [boundedEnd, viewport]);
+      (anchorRef.current?.kind === "bounded-tail" && vp !== null && naturalEnd(vp) - vp.scrollTop <= TAIL_ROUNDING_PX);
+  }, [naturalEnd, viewport]);
   const controls = useMemo<ViewportAnchor>(() => ({
     viewport, current, place, apply, releaseTail, overlaySlackHeight, riding, atTail,
   }), [apply, atTail, current, overlaySlackHeight, place, releaseTail, riding, viewport]);

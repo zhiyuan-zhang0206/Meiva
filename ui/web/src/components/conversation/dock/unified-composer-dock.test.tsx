@@ -182,7 +182,7 @@ describe("UnifiedComposerDock", () => {
     });
 
     const dock = screen.getByTestId("composer-dock");
-    expect(Array.from(dock.classList)).toEqual(expect.arrayContaining(["relative", "z-30", "h-[54px]"]));
+    expect(Array.from(dock.classList)).toEqual(expect.arrayContaining(["relative", "z-30"]));
     expect(dock.style.maxWidth).toBe("768px");
 
     const tabs = within(dock).getAllByRole("tab");
@@ -442,6 +442,64 @@ describe("UnifiedComposerDock", () => {
     // Returning to agent A respects A's explicit collapse even when questions arrive.
     rerender(dockElement(AGENT_A, q));
     expect(screen.getByTestId("composer-dock").getAttribute("data-composer-dock")).toBe("closed");
+  });
+
+  // meiva:note
+  // Regression: the Background shells tab showed a gray pill whether the dock was open
+  // or closed, so it always looked selected. Only the tab whose panel is open is selected.
+  it("marks no tab selected while the dock is collapsed and only the open panel's tab while expanded", () => {
+    renderDock({ shells: [makeShell(1)], pendingMessages: [makePending({ id: 1, content: "follow up" })] });
+    const dock = screen.getByTestId("composer-dock");
+    const running = screen.getByTestId("dock-tab-running");
+    const pending = screen.getByTestId("dock-tab-pending");
+    const selectedTabs = () => within(dock).getAllByRole("tab").filter((tab) => tab.getAttribute("aria-selected") === "true");
+    const pills = () => within(dock).getAllByRole("tab").filter((tab) => tab.classList.contains("bg-accent"));
+
+    expect(dock.getAttribute("data-composer-dock")).toBe("closed");
+    expect(selectedTabs()).toEqual([]);
+    expect(pills()).toEqual([]);
+
+    fireEvent.click(running);
+    expect(dock.getAttribute("data-composer-dock")).toBe("open");
+    expect(selectedTabs()).toEqual([running]);
+    expect(pills()).toEqual([running]);
+
+    fireEvent.click(pending);
+    expect(selectedTabs()).toEqual([pending]);
+    expect(pills()).toEqual([pending]);
+
+    fireEvent.click(screen.getByTestId("composer-dock-toggle"));
+    expect(dock.getAttribute("data-composer-dock")).toBe("closed");
+    expect(selectedTabs()).toEqual([]);
+    expect(pills()).toEqual([]);
+
+    // Clicking the last tab on a closed dock opens its panel again.
+    fireEvent.click(pending);
+    expect(dock.getAttribute("data-composer-dock")).toBe("open");
+    expect(selectedTabs()).toEqual([pending]);
+  });
+
+  // meiva:note
+  // The dock sits on the composer, never floating over it with a shadow.
+  // The dock is in flow (no fixed height, no absolutely placed card), so an open panel grows the
+  // measured bottom dock and the timeline keeps the tail above it.
+  it("is a grounded, in-flow card resting on the composer's rule with no drop shadow", () => {
+    renderDock({ shells: [makeShell(1)] });
+    const dock = screen.getByTestId("composer-dock");
+    const card = screen.getByTestId("composer-dock-card");
+    expect(dock.contains(card)).toBe(true);
+    for (const element of [dock, card]) {
+      expect(element.className).not.toMatch(/(^|\s)(dark:)?shadow(-|\s|$)/);
+      expect(element.className).not.toMatch(/(^|\s)(absolute|fixed)(\s|$)/);
+      expect(element.className).not.toMatch(/(^|\s)h-\[/);
+    }
+    expect(Array.from(card.classList)).toEqual(expect.arrayContaining(["rounded-t-xl", "border", "border-b-0"]));
+    expect(Array.from(dock.classList)).toContain("-mb-0.5");
+
+    fireEvent.click(screen.getByTestId("dock-tab-running"));
+    const panel = screen.getByTestId("dock-panel-running");
+    expect(card.contains(panel)).toBe(true);
+    expect(card.className).not.toMatch(/(^|\s)(absolute|fixed)(\s|$)/);
   });
 
   it("shows failed question queue notice without dropping stale questions", () => {

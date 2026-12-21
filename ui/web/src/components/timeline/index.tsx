@@ -37,9 +37,8 @@ interface Props {
   onQuote?: (quote: ChatQuote) => void;
   quoteAgent?: ConversationAddress;
   // meiva:note
-  // How far the composer/pending dock rises above its resting band over the bottom of the
-  // timeline. It lifts the down arrow and opens scrollable slack below the content without pushing
-  // existing rows upward.
+  // How far the composer dock rises above its resting band over the bottom of the timeline. It
+  // lifts the down arrow and sizes the slack below the log, so the tail always clears the dock.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/send-anchor.md
   bottomOverlayHeight?: number;
   items: readonly BackendTimelineItem[];
@@ -144,26 +143,21 @@ export const TimelineView = memo(function TimelineView({
   const pinnedHeadRef = useRef(pinnedHeadIds);
   useLayoutEffect(() => { pinnedHeadRef.current = pinnedHeadIds; });
   const pinnedHead = useCallback((id: string) => pinnedHeadRef.current.has(id), []);
-  const { controls, atEnd, dragging } = useViewportAnchor({
-    wrapperRef, viewportRef, contentRef, overlaySlackRef, thresholds,
-    onChange: onAnchorChange, onUnresolved, pinnedHead, onFree, onRideEnd, viewportObserverFactory,
-  });
-
   // meiva:note
-  // The grown composer/pending dock's height above the resting band drives the arrow's offset and
-  // the manual scroll slack below the log without resizing the log itself, so a growing dock covers
-  // rows instead of pushing them up.
+  // The arrow sits above the dock; the slack below the log is sized by the anchor's writer.
   const normalizedOverlayHeight = Math.max(0, Math.ceil(bottomOverlayHeight));
   useLayoutEffect(() => {
     const wrapper = wrapperRef.current;
     if (!wrapper) return;
-    const next = `${normalizedOverlayHeight}px`;
-    wrapper.style.setProperty(FOOTER_HEIGHT_VAR, next);
-    if (overlaySlackRef.current) overlaySlackRef.current.style.height = next;
+    wrapper.style.setProperty(FOOTER_HEIGHT_VAR, `${normalizedOverlayHeight}px`);
     return () => {
       if (normalizedOverlayHeight === 0) wrapper.style.removeProperty(FOOTER_HEIGHT_VAR);
     };
   }, [normalizedOverlayHeight]);
+  const { controls, atEnd, dragging } = useViewportAnchor({
+    wrapperRef, viewportRef, contentRef, overlaySlackRef, overlayHeight: normalizedOverlayHeight, thresholds,
+    onChange: onAnchorChange, onUnresolved, pinnedHead, onFree, onRideEnd, viewportObserverFactory,
+  });
 
   // meiva:note
   // A first page that does not fill the viewport reads up to COLD_FILL_MAX_PAGES older pages before a

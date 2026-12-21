@@ -445,8 +445,10 @@ export function timelineLayout(options: TimelineLayoutOptions = {}) {
   const naturalEnd = () => {
     const vp = viewport();
     const content = vp.querySelector<HTMLElement>('[role="log"]');
+    const slack = vp.querySelector<HTMLElement>("[data-timeline-overlay-slack]");
     const memo = new Map<Element, number>();
-    return content ? Math.max(0, docTop(content, vp, memo) + heightOf(content, memo) - viewportHeight) : 0;
+    const slackHeight = slack ? heightOf(slack, memo) : 0;
+    return content ? Math.max(0, docTop(content, vp, memo) + heightOf(content, memo) + slackHeight - viewportHeight) : 0;
   };
 
   return {
@@ -458,8 +460,11 @@ export function timelineLayout(options: TimelineLayoutOptions = {}) {
     max: () => maxTop(viewport()),
     scrollHeight: () => scrollHeightOf(viewport()),
     // meiva:note
-    // The scroll offset at which the content's last row meets the viewport bottom.
+    // The scroll offset at which the content's last row clears the slack below the log: the tail.
     naturalEnd,
+    // meiva:note
+    // The height of the slack below the log.
+    slack: () => Number.parseFloat(viewport().querySelector<HTMLElement>("[data-timeline-overlay-slack]")?.style.height ?? "") || 0,
     // meiva:note
     // A row's top edge relative to the viewport top.
     rowTop: (itemId: string) => {

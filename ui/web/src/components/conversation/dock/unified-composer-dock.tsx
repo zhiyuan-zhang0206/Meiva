@@ -44,9 +44,9 @@ const NO_ANSWER = () => Promise.resolve({ kind: "settled" as const });
 const NO_SETTLED = () => undefined;
 const NO_CHANGED = () => undefined;
 
-const tabClass = (active: boolean) => cn(
+const tabClass = (selected: boolean) => cn(
   "h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2",
-  active ? "bg-accent text-foreground font-medium" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+  selected ? "bg-accent text-foreground font-medium" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
   FLEX,
 );
 
@@ -198,20 +198,28 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
   };
 
   const showQuestionActions = expanded && activeTab === "questions" && questions.length > 0 && canAnswerQuestions;
+  // meiva:note
+  // A collapsed dock has no selected tab: the gray pill and `aria-selected` mark the tab whose panel
+  // is open, so a closed bar never reads as permanently selected.
+  const isSelected = (tab: DockTabId) => expanded && activeTab === tab;
 
   return (
     <section
       data-testid="composer-dock"
       data-composer-dock={expanded ? "open" : "closed"}
       aria-label="Agent dock"
-      className="pointer-events-auto relative z-30 mx-auto h-[54px] w-full bg-background"
+      // meiva:note
+      // The dock is in flow above the composer, so its open panel grows the measured bottom dock and
+      // the timeline keeps the tail clear of it. It sits flat on the composer's top rule with no drop
+      // shadow: `-mb-0.5` cancels the composer's `pt-0.5`, so the card's open bottom edge rests on
+      // that rule.
+      // meiva:link ui/web/src/docs/frontend-components/timeline-view/send-anchor.md
+      className="pointer-events-auto relative z-30 mx-auto -mb-0.5 w-full bg-background px-4"
       style={maxWidthCss ? { maxWidth: maxWidthCss } : undefined}
     >
       <div
-        className={cn(
-          "absolute inset-x-4 bottom-2 rounded-xl border border-border/80 bg-background shadow-md dark:shadow-black/30",
-          OVERFLOW_HIDDEN,
-        )}
+        data-testid="composer-dock-card"
+        className={cn("rounded-t-xl border border-b-0 border-border/80 bg-background", OVERFLOW_HIDDEN)}
       >
         <div
           id={panelId}
@@ -271,9 +279,9 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
                   type="button"
                   role="tab"
                   data-testid="dock-tab-questions"
-                  aria-selected={activeTab === "questions"}
+                  aria-selected={isSelected("questions")}
                   onClick={() => handleSelectTab("questions")}
-                  className={tabClass(activeTab === "questions")}
+                  className={tabClass(isSelected("questions"))}
                 >
                   <CircleHelp aria-hidden className="size-3.5 shrink-0" />
                   <span>Questions</span>
@@ -285,9 +293,9 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
                   type="button"
                   role="tab"
                   data-testid="dock-tab-steps"
-                  aria-selected={activeTab === "steps"}
+                  aria-selected={isSelected("steps")}
                   onClick={() => handleSelectTab("steps")}
-                  className={tabClass(activeTab === "steps")}
+                  className={tabClass(isSelected("steps"))}
                 >
                   <ListChecks aria-hidden className="size-3.5 shrink-0" />
                   <span>Steps</span>
@@ -299,10 +307,10 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
                   type="button"
                   role="tab"
                   data-testid="dock-tab-running"
-                  aria-selected={activeTab === "running"}
+                  aria-selected={isSelected("running")}
                   aria-label={runningAriaLabel(shells.length, descendants.length)}
                   onClick={() => handleSelectTab("running")}
-                  className={tabClass(activeTab === "running")}
+                  className={tabClass(isSelected("running"))}
                 >
                   {shells.length > 0 && (
                     <span className={cn("items-center gap-1", FLEX)}>
@@ -326,9 +334,9 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
                   type="button"
                   role="tab"
                   data-testid="dock-tab-schedules"
-                  aria-selected={activeTab === "schedules"}
+                  aria-selected={isSelected("schedules")}
                   onClick={() => handleSelectTab("schedules")}
-                  className={tabClass(activeTab === "schedules")}
+                  className={tabClass(isSelected("schedules"))}
                 >
                   <Clock aria-hidden className="size-3.5 shrink-0" />
                   <span>Schedules</span>
@@ -340,9 +348,9 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
                   type="button"
                   role="tab"
                   data-testid="dock-tab-pending"
-                  aria-selected={activeTab === "pending"}
+                  aria-selected={isSelected("pending")}
                   onClick={() => handleSelectTab("pending")}
-                  className={tabClass(activeTab === "pending")}
+                  className={tabClass(isSelected("pending"))}
                 >
                   <MessageSquareMore aria-hidden className="size-3.5 shrink-0" />
                   <span>Pending</span>
