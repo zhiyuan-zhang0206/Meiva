@@ -1,3 +1,4 @@
+import { classifyAssistantReply } from "@/components/timeline/model/visibility";
 import type {
   AgentUuid,
   BackendTimelineItem,
@@ -48,7 +49,9 @@ export function toBackendTimelineItem(
     ended_at: item.ended_at ?? null,
     show_timestamp: item.show_timestamp,
     inbound_id: item.inbox_id ?? null,
-    user_facing: item.user_facing,
+    reply_mode: meta.reply_mode ?? null,
+    non_human_wake: meta.non_human_wake ?? null,
+    explicit_visibility: meta.explicit_visibility ?? null,
     browser_send_id: meta.browser_send_id ?? null,
     quote: hostQuote(item, agent) ?? null,
     images: meta.images ? [...meta.images] : null,
@@ -96,10 +99,22 @@ export function pendingUserMessages(
     }));
 }
 
+function isVisibleAssistant(item: TimelineItemV4Wire): boolean {
+  if (item.kind !== "assistant_message") return false;
+  return classifyAssistantReply({
+    kind: item.kind,
+    payload: item.payload,
+    source: item.source,
+    reply_mode: item.meta?.reply_mode ?? null,
+    non_human_wake: item.meta?.non_human_wake ?? null,
+    explicit_visibility: item.meta?.explicit_visibility ?? null,
+  }).userFacing;
+}
+
 export function latestSuggestions(items: readonly LocalTimelineItem[]): string[] {
   for (let i = items.length - 1; i >= 0; i -= 1) {
     const item = items[i].item;
-    if (item.kind === "assistant_message" && item.user_facing) {
+    if (isVisibleAssistant(item)) {
       return item.meta?.suggestions ? [...item.meta.suggestions] : [];
     }
   }
@@ -109,7 +124,7 @@ export function latestSuggestions(items: readonly LocalTimelineItem[]): string[]
 export function latestAssistantSeq(items: readonly LocalTimelineItem[]): string | null {
   for (let i = items.length - 1; i >= 0; i -= 1) {
     const item = items[i].item;
-    if (item.kind === "assistant_message" && item.user_facing) {
+    if (isVisibleAssistant(item)) {
       return item.seq;
     }
   }

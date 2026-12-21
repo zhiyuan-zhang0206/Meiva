@@ -62,6 +62,10 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     write_projected_turn,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import upsert_usage_rows
+from meiva_meta_harness.domain.timeline.visibility import (
+    evaluate_assistant_payload_visibility,
+    evaluate_item_visibility,
+)
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import PublicationMode
 
 type ReplyMode = PublicationMode
@@ -176,14 +180,32 @@ def _external_plan(
     if replay is None:
         raise ValueError("Projected turn no longer contains the observed input")
     reply, work = replay
+    reply_mode, stored_reply = _select_stored_reply(raw, reply)
     return TurnEvidencePlan(
         work,
         reply is not None,
-        "prefix",
+        reply_mode,
         usage,
-        reply,
+        stored_reply,
         observation.result.provider_status is None and any(map(invalid_reply_text, raw)),
     )
+
+
+def _select_stored_reply(raw: Sequence[str], reply: str | None) -> tuple[ReplyMode, str | None]:
+    if reply is None:
+        return "prefix", None
+    visible_raw = [
+        block
+        for block in raw
+        if evaluate_assistant_payload_visibility(block, reply_mode="prefix").user_facing
+    ]
+    if len(visible_raw) == 1:
+        return "prefix", visible_raw[0]
+    if len(visible_raw) > 1:
+        # Multi-block replies join already-stripped visible blocks; mark naive so later
+        # lines are not re-evaluated as a single prefixed block.
+        return "naive", reply
+    return "prefix", reply
 
 
 def plan_turn_evidence(
@@ -228,15 +250,23 @@ def plan_turn_evidence(
 
 
 def _split_published_reply(
-    work_steps: tuple[TimelineItem, ...], reply_text: str | None
-) -> tuple[tuple[TimelineItem, ...], str | None]:
+    work_steps: tuple[TimelineItem, ...],
+    reply_text: str | None,
+    reply_mode: PublicationMode,
+) -> tuple[tuple[TimelineItem, ...], str | None, str | None]:
     if reply_text is None:
-        return work_steps, None
+        return work_steps, None, None
+    target_vis = evaluate_assistant_payload_visibility(reply_text, reply_mode=reply_mode)
     for index in range(len(work_steps) - 1, -1, -1):
         item = work_steps[index]
-        if item.kind == "assistant_message" and item.user_facing and item.payload == reply_text:
-            return (*work_steps[:index], *work_steps[index + 1 :]), item.item_id
-    return work_steps, None
+        if item.kind != "assistant_message":
+            continue
+        vis = evaluate_item_visibility(item)
+        if vis.user_facing and (
+            item.payload == reply_text or vis.display_text == target_vis.display_text
+        ):
+            return (*work_steps[:index], *work_steps[index + 1 :]), item.item_id, item.payload
+    return work_steps, None, None
 
 
 def write_projection(
@@ -265,9 +295,12 @@ def write_projection(
     mode: PublicationMode = reply_mode or ("prefix" if profile.harness != "meiva" else "naive")
     publish = has_reply and observation.status is ProjectedTurnStatus.COMPLETED
     if publish:
-        filtered_steps, preferred_reply_id = _split_published_reply(work_steps, reply_text)
+        filtered_steps, preferred_reply_id, matched_raw = _split_published_reply(
+            work_steps, reply_text, mode
+        )
+        stored_reply = matched_raw if matched_raw is not None else reply_text
     else:
-        filtered_steps, preferred_reply_id = work_steps, None
+        filtered_steps, preferred_reply_id, stored_reply = work_steps, None, reply_text
     stored = write_projected_turn(conn, turn, inbox_ids=member_ids, work_steps=filtered_steps)
     if publish and stored.status is ProjectedTurnStatus.COMPLETED:
         stored = attach_projected_reply_publication(
@@ -275,7 +308,7 @@ def write_projection(
             stored,
             mode=mode,
             created_at=now,
-            reply_text=reply_text,
+            reply_text=stored_reply,
             preferred_item_id=preferred_reply_id,
         )
     if usage_rows:

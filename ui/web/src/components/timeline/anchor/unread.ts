@@ -2,13 +2,14 @@ import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { isDisplayOnlyItemId, isLiveOverlayId, isReattachedTimelineContext, parseItemIdParts, standingHeadNoteIds } from "@/lib/timeline/timeline";
 
 import { isSilentTimelineItem, type MarkdownMetadataClassifier } from "../model/runs";
+import { displayPayloadFor, isUserFacingAssistantMessage } from "../model/visibility";
 import type { RowRef } from "./dom";
 import { identify, rankOf } from "./rows";
 import type { TailDeparture } from "./saved";
 
 const isHumanMessage = (item: BackendTimelineItem) => item.kind === "user_message";
 const isReply = (item: BackendTimelineItem, isMetadataOnly?: MarkdownMetadataClassifier) =>
-  item.kind === "assistant_message" && item.user_facing !== false && !isLiveOverlayId(item.item_id) &&
+  isUserFacingAssistantMessage(item) && !isLiveOverlayId(item.item_id) &&
   !isSilentTimelineItem(item, isMetadataOnly);
 const sourceBlock = (item: BackendTimelineItem) => item.source_block_idx ?? parseItemIdParts(item.item_id)?.block;
 const refOf = (item: BackendTimelineItem): RowRef => ({
@@ -94,8 +95,9 @@ export function unreadBoundary(
   if (departure && !(missingDeparture && delivery >= 0)) {
     const partialPrefix = departure.partialPayload?.trimEnd();
     index = items.findIndex((item, position) => {
+      const candidateText = displayPayloadFor(item);
       const grewAtWatermark = position === watermark && partialPrefix !== undefined && partialPrefix.length > 0 &&
-        item.payload.startsWith(partialPrefix) && item.payload.trimEnd().length > partialPrefix.length;
+        candidateText.startsWith(partialPrefix) && candidateText.trimEnd().length > partialPrefix.length;
       if (position <= watermark && !grewAtWatermark) return false;
       if (position === delivery) return true;
       return isReply(item, isMetadataOnly);

@@ -11,6 +11,7 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
+from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     get_when,
@@ -116,15 +117,32 @@ def _assert_terminal_work(terminal: list[dict[str, JsonValue]]) -> None:
     assert any("fixture-private-result" in str(item["payload"]) for item in outputs)
 
 
+def _vis(item: dict[str, JsonValue]) -> tuple[str, bool]:
+    meta = item.get("meta")
+    reply_mode = meta.get("reply_mode") if isinstance(meta, dict) else None
+    non_human = meta.get("non_human_wake") if isinstance(meta, dict) else False
+    explicit = meta.get("explicit_visibility") if isinstance(meta, dict) else False
+    source = item.get("source")
+    payload = item.get("payload")
+    if not isinstance(payload, str):
+        return "", False
+    vis = evaluate_assistant_payload_visibility(
+        payload,
+        reply_mode=reply_mode if reply_mode in ("naive", "prefix", "bridge") else None,
+        non_human_wake=bool(non_human),
+        explicit_visibility=bool(explicit),
+        source=source if isinstance(source, str) else None,
+    )
+    return vis.display_text, vis.user_facing
+
+
 def _settled(response: httpx.Response) -> bool:
     if response.status_code != 200:
         return False
     page = _page(response)
     items = _ROWS.validate_python(page["items"])
     users = [item for item in items if item["kind"] == "user_message"]
-    replies = [
-        item for item in items if item["kind"] == "assistant_message" and item["user_facing"]
-    ]
+    replies = [item for item in items if item["kind"] == "assistant_message" and _vis(item)[1]]
     return page["run_status"] == "idle" and len(users) == 2 and len(replies) >= 2
 
 
@@ -284,7 +302,7 @@ async def _wait_agy_terminal(
             notes = [
                 item
                 for item in terminal
-                if item["kind"] == "assistant_message" and item["user_facing"] is False
+                if item["kind"] == "assistant_message" and _vis(item)[1] is False
             ]
-            assert any(item["payload"] == "fixture-private-thinking" for item in notes)
+            assert any(_vis(item)[0] == "fixture-private-thinking" for item in notes)
             return

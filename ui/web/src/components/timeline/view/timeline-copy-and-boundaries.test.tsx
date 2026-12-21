@@ -176,7 +176,7 @@ describe("block-level copy actions (hover band)", () => {
       item_id: "1.1",
       kind: "assistant_message",
       payload: "internal reply",
-      user_facing: false,
+      reply_mode: "prefix",
       created_at: "2026-05-15T12:00:00Z",
     });
     const peer = makeItem({
@@ -191,7 +191,7 @@ describe("block-level copy actions (hover band)", () => {
       item_id: "2.0",
       kind: "assistant_message",
       payload: "final reply",
-      user_facing: true,
+      reply_mode: "naive",
       created_at: "2026-05-15T12:02:00Z",
     });
     const { container } = render(
@@ -238,7 +238,7 @@ describe("block-level copy actions (hover band)", () => {
       item_id: "1.0",
       kind: "assistant_message",
       payload: "streaming internal",
-      user_facing: false,
+      reply_mode: "prefix",
       partial: true,
       created_at: "2026-05-15T12:03:00Z",
     });

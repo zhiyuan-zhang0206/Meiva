@@ -17,7 +17,7 @@ from base.api_contracts.conversation.user_delivery import PublishMessage
 from meiva_meta_harness.domain.timeline.mapping import publication_item_write
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 
-PublicationMode = Literal["naive", "prefix"]
+PublicationMode = Literal["naive", "prefix", "bridge"]
 _EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 MAX_PUBLICATION_ID: Final = 2**63 - 1
 _STORE: Final = TimelineStoreV4()

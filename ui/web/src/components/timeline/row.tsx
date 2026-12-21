@@ -24,6 +24,7 @@ import {
 import { copyPayloadFor, ItemView } from "./item";
 import { ItemErrorBoundary } from "./item-error-boundary";
 import { isRenderedKind, isSilentTimelineItem } from "./model/runs";
+import { isUserFacingAssistantMessage } from "./model/visibility";
 
 // meiva:note
 // How long a touch keeps the chrome band up: long enough to read the time and
@@ -129,8 +130,7 @@ export const TimelineRow = memo(function TimelineRow({
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/card-chrome.md
   const isHumanBubble =
     item.kind === "user_message";
-  const isAgentProse =
-    item.kind === "assistant_message" && item.user_facing !== false;
+  const isAgentProse = isUserFacingAssistantMessage(item);
   const isPrimaryMessage = isHumanBubble || isAgentProse;
   const showExpandedBody =
     expanded && !(item.kind === "reasoning" && item.payload === "" && !item.interrupted);

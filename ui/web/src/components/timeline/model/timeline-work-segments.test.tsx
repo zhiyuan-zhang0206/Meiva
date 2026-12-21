@@ -77,7 +77,7 @@ it("closes a host work segment before an intermediate public agent_chat output w
       item_id: "host-live:a:0:323:work:pub",
       kind: "assistant_message",
       payload: "Intermediate update",
-      user_facing: true,
+      reply_mode: "naive",
       created_at: answerAt,
     }),
     {
@@ -180,7 +180,7 @@ it("does not mount PendingLiveActivityWindow beneath a closed host work block wh
 it.each([
   ["empty timeline", []],
   ["trailing user_message", [makeItem({ item_id: "u1", kind: "user_message", source: "user", payload: "Hello", started_at: "2026-12-21T07:00:00Z" })]],
-  ["trailing assistant_message", [makeItem({ item_id: "a1", kind: "assistant_message", payload: "Update", user_facing: true, started_at: "2026-12-21T07:00:00Z" })]],
+  ["trailing assistant_message", [makeItem({ item_id: "a1", kind: "assistant_message", payload: "Update", reply_mode: "naive", started_at: "2026-12-21T07:00:00Z" })]],
 ])("renders PendingLiveActivityWindow without timer for %s when attachedRunning", (_label, items) => {
   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-21T08:00:00Z"));
   render(<TimelineView items={items} attachedRunning turnActive={false} />);

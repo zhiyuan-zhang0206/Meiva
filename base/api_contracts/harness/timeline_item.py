@@ -86,13 +86,13 @@ class TimelineItem(BaseModel):
     # events (memory recall + the one-time guidance notes) — see
     # `_NO_TIMESTAMP_NOTE_TAGS`. Default True keeps every other kind unchanged.
     show_timestamp: bool = True
-    # meiva:note
-    # Whether an `agent_chat` item surfaces as a primary user-facing reply in the main dialog
-    # stream and reply suggestions. False demotes unprefixed closing/narration text
-    # from non-human background wakes into the collapsible `Details` work block while keeping it
-    # inspectable and copyable.
-    # meiva:link meiva_meta_harness/agent_host/history/docs/timeline/timeline.md
-    user_facing: bool = True
+    # Objective reply provenance used by stateless read-time visibility classification.
+    # Persisted `payload` stores the raw, unmutated text emitted by the model or harness.
+    reply_mode: Literal["naive", "prefix", "bridge"] | None = Field(
+        default=None, exclude_if=_omitted_when_none
+    )
+    non_human_wake: bool | None = Field(default=None, exclude_if=_omitted_when_none)
+    explicit_visibility: bool | None = Field(default=None, exclude_if=_omitted_when_none)
     # Image urls on a multimodal `inbound_chat` / `attach` item (None
     # elsewhere): inbound_chat = gateway-relative urls from meiva_image_urls
     # (via assetUrl); attach = data URIs from content blocks (rendered raw).

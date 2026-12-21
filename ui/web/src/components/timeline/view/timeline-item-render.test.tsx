@@ -500,13 +500,13 @@ describe("ItemView: monochrome secondary headers and turn child defaults", () =>
           makeItem({
             item_id: "1.1",
             kind: "assistant_message",
-            user_facing: false,
+            reply_mode: "prefix",
             payload: "internal background note",
           }),
           makeItem({
             item_id: "2.0",
             kind: "assistant_message",
-            user_facing: true,
+            reply_mode: "naive",
             payload: "final user reply",
           }),
         ]}
@@ -530,7 +530,7 @@ describe("ItemView: monochrome secondary headers and turn child defaults", () =>
           makeItem({
             item_id: "1.0",
             kind: "assistant_message",
-            user_facing: false,
+            reply_mode: "prefix",
             payload: "Internal closing text",
           }),
         ]}
@@ -545,7 +545,7 @@ describe("ItemView: monochrome secondary headers and turn child defaults", () =>
     render(
       <TimelineView
         items={[
-          makeItem({ item_id: "1.0", kind: "assistant_message", user_facing: false, payload: "agent internal output" }),
+          makeItem({ item_id: "1.0", kind: "assistant_message", reply_mode: "prefix", payload: "agent internal output" }),
           makeItem({ item_id: "1.1", kind: "system_note", source: "sdk_hint", payload: "hidden sdk note" }),
           makeItem({ item_id: "1.2", kind: "system_note", source: "memory", payload: "hidden memory" }),
           makeItem({ item_id: "1.3", kind: "system_note", source: "lifecycle_restart", payload: "hidden lifecycle" }),

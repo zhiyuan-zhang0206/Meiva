@@ -6,9 +6,15 @@
 
 from __future__ import annotations
 
-from typing import Final
+import json
+import sqlite3
+from typing import Final, TypeGuard
+
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of, object_sequence
 
 TIMELINE_V4_VERSION: Final[int] = 4
+TIMELINE_V5_VERSION: Final[int] = 5
 
 DROPPED_V3_TIMELINE_TABLES: Final[tuple[str, ...]] = (
     "agent_timeline_row",
@@ -54,7 +60,6 @@ CREATE TABLE timeline_items (
         'antigravity'
     )),
     source TEXT,
-    user_facing INTEGER NOT NULL CHECK (user_facing IN (0, 1)),
     show_timestamp INTEGER NOT NULL DEFAULT 1 CHECK (show_timestamp IN (0, 1)),
     payload TEXT NOT NULL,
     body_state TEXT NOT NULL DEFAULT 'available' CHECK (body_state IN (
@@ -77,9 +82,6 @@ CREATE INDEX idx_timeline_items_rev
 
 CREATE INDEX idx_timeline_items_turn_seq
     ON timeline_items (turn_id, seq) WHERE turn_id IS NOT NULL;
-
-CREATE INDEX idx_timeline_items_user_facing_seq
-    ON timeline_items (seq) WHERE user_facing = 1;
 
 CREATE INDEX idx_timeline_items_active
     ON timeline_items (seq) WHERE status IN ('pending', 'streaming');
@@ -121,3 +123,93 @@ DROP_V3_TIMELINE_TABLES_SQL: Final[tuple[str, ...]] = (
     "DROP TABLE IF EXISTS host_bridge_projection",
     "DROP TABLE IF EXISTS host_bridge_projection_epoch",
 )
+
+TIMELINE_V4_TO_V5_DROP_SQL: Final[tuple[str, ...]] = (
+    "DROP INDEX IF EXISTS idx_timeline_items_user_facing_seq",
+    "ALTER TABLE timeline_items DROP COLUMN user_facing",
+)
+
+
+def _is_row_tuple(value: object) -> TypeGuard[tuple[object, ...]]:
+    return isinstance(value, tuple)
+
+
+def _has_user_facing_column(conn: sqlite3.Connection) -> bool:
+    rows = object_sequence(conn.execute("PRAGMA table_info(timeline_items)").fetchall())
+    for row in rows:
+        if not _is_row_tuple(row) or len(row) < 2 or not isinstance(row[1], str):
+            raise ValueError("Malformed PRAGMA table_info(timeline_items) row")
+        if row[1] == "user_facing":
+            return True
+    return False
+
+
+def _backfill_v4_assistant_meta(
+    item_id: str, source: str | None, user_facing: int, meta_json: str
+) -> str | None:
+    parsed = object_of(json.loads, meta_json)
+    if not is_object_dict(parsed):
+        raise ValueError(f"Malformed meta_json on timeline_items row {item_id!r}")
+    updated = dict(parsed)
+    changed = False
+    if item_id.startswith("br:"):
+        if updated.get("reply_mode") != "bridge":
+            updated["reply_mode"] = "bridge"
+            changed = True
+    elif user_facing == 1:
+        # Historical v4 visible rows already had visibility prefixes stripped on write;
+        # record `reply_mode = "naive"` so read-time evaluation preserves them verbatim.
+        if updated.get("reply_mode") != "naive":
+            updated["reply_mode"] = "naive"
+            changed = True
+    elif (
+        source == "native"
+        and "reply_mode" not in updated
+        and not updated.get("explicit_visibility")
+    ):
+        pass
+    elif updated.get("reply_mode") != "prefix":
+        updated["reply_mode"] = "prefix"
+        changed = True
+    if not changed:
+        return None
+    return json.dumps(updated, separators=(",", ":"), ensure_ascii=False)
+
+
+def upgrade_timeline_v4_to_v5(conn: sqlite3.Connection) -> None:
+    """Idempotently migrate a v4 `timeline_items` table to faithful raw v5 storage.
+
+    Backfills objective provenance (`reply_mode`) into `meta_json` for historical
+    `assistant_message` rows before dropping `idx_timeline_items_user_facing_seq`
+    and `timeline_items.user_facing`.
+    """
+    if not _has_user_facing_column(conn):
+        return
+    rows = object_sequence(
+        conn.execute(
+            "SELECT seq, item_id, source, user_facing, meta_json "
+            "FROM timeline_items WHERE kind = 'assistant_message'"
+        ).fetchall()
+    )
+    updates: list[tuple[str, int]] = []
+    for row in rows:
+        match row:
+            case (
+                int() as seq,
+                str() as item_id,
+                (str() | None) as source,
+                int() as user_facing,
+                str() as meta_json,
+            ) if user_facing in (0, 1):
+                new_meta = _backfill_v4_assistant_meta(item_id, source, user_facing, meta_json)
+                if new_meta is not None:
+                    updates.append((new_meta, seq))
+            case _:
+                raise ValueError("Malformed v4 timeline_items row during v4->v5 upgrade")
+    if updates:
+        _ = conn.executemany(
+            "UPDATE timeline_items SET meta_json = ? WHERE seq = ?",
+            updates,
+        )
+    for sql in TIMELINE_V4_TO_V5_DROP_SQL:
+        _ = conn.execute(sql)

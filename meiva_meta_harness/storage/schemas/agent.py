@@ -8,6 +8,8 @@ from meiva_meta_harness.storage.schemas.timeline_v4 import (
     HOST_PROJECTED_TURNS_V4_DDL,
     TIMELINE_V4_TABLES_DDL,
     TIMELINE_V4_VERSION,
+    TIMELINE_V5_VERSION,
+    upgrade_timeline_v4_to_v5,
 )
 
 _DDL: Final[str] = f"""
@@ -214,4 +216,8 @@ CREATE TABLE host_record_free_client (
 {AGENT_MESSAGE_OUTBOX_DDL}
 """
 
-AGENT_DB: Final[SqliteSchema] = SqliteSchema(version=TIMELINE_V4_VERSION, ddl=_DDL)
+AGENT_DB: Final[SqliteSchema] = SqliteSchema(
+    version=TIMELINE_V5_VERSION,
+    ddl=_DDL,
+    migrations=((TIMELINE_V4_VERSION, TIMELINE_V5_VERSION, upgrade_timeline_v4_to_v5),),
+)

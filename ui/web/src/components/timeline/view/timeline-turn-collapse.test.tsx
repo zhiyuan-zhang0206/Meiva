@@ -22,7 +22,7 @@ describe("work block expansion", () => {
       hostWorkTurn,
     } satisfies BackendTimelineItem;
     const note = {
-      ...makeItem({ item_id: "host-live:test:1:1:note", kind: "assistant_message", payload: "An internal note", user_facing: false, created_at: null }),
+      ...makeItem({ item_id: "host-live:test:1:1:note", kind: "assistant_message", payload: "An internal note", reply_mode: "prefix", created_at: null }),
       hostWorkTurn,
     } satisfies BackendTimelineItem;
     const draft = makeItem({
@@ -60,7 +60,7 @@ describe("work block expansion", () => {
     };
     const items = [
       { ...makeItem({ item_id: "schedule", kind: "system_note", note_type: "platform_notice", source: "schedule", payload: "Check the status" }), hostWorkTurn },
-      { ...makeItem({ item_id: "note", kind: "assistant_message", user_facing: false, payload: "Nothing to report" }), hostWorkTurn },
+      { ...makeItem({ item_id: "note", kind: "assistant_message", reply_mode: "prefix", payload: "Nothing to report" }), hostWorkTurn },
     ];
     render(<TimelineView items={items} />);
     expect(runToggle().textContent).toBe("Worked for 4s");
@@ -251,11 +251,11 @@ describe("work block expansion", () => {
     { source: null, payload: "status:Retrying attempt 2", title: "System notice" },
     { source: "future_source", payload: "unexpected marker body", title: "System note" },
   ])("keeps $source $payload collapsed in a categorized card through live updates, settling and reload", ({ source, payload, title }) => {
-    const marker = makeItem({ item_id: "h18417887.0", kind: "system_note", source, payload, user_facing: true });
+    const marker = makeItem({ item_id: "h18417887.0", kind: "system_note", source, payload });
     const { rerender, unmount } = render(<TimelineView turnActive items={[marker]} />);
     expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
     expect(screen.queryByText(/isolated failure|Retrying attempt|finished with result|unexpected marker body/)).toBeNull();
-    const reply = makeItem({ item_id: "h18417888.0", kind: "assistant_message", payload: "Visible human reply", user_facing: true });
+    const reply = makeItem({ item_id: "h18417888.0", kind: "assistant_message", payload: "Visible human reply", reply_mode: "naive" });
     const updated = [marker, makeItem({ item_id: "h18417887.1", kind: "reasoning", payload: "internal thought" }), reply];
     rerender(<TimelineView turnActive items={updated} />);
     rerender(<TimelineView items={updated} />);
@@ -509,9 +509,9 @@ describe("work block expansion", () => {
         turnActive
         items={[
           makeItem({ item_id: "1.0", kind: "reasoning", payload: "finished-thought" }),
-          makeItem({ item_id: "1.1", kind: "assistant_message", payload: "finished-internal-note", user_facing: false }),
+          makeItem({ item_id: "1.1", kind: "assistant_message", payload: "finished-internal-note", reply_mode: "prefix" }),
           makeItem({ item_id: "2.0", kind: "user_message", source: "user", payload: "go" }),
-          makeItem({ item_id: "2.1", kind: "assistant_message", payload: "opening-reply", user_facing: true }),
+          makeItem({ item_id: "2.1", kind: "assistant_message", payload: "opening-reply", reply_mode: "naive" }),
           makeItem({ item_id: "3.0", kind: "reasoning", payload: "live-thought" }),
           makeItem({ item_id: "3.1", kind: "tool_call", payload: "live_code = 1" }),
           makeItem({ item_id: "3.2", kind: "tool_call_output", payload: "live-output" }),

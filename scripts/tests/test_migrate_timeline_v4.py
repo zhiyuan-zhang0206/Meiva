@@ -357,7 +357,7 @@ def test_migrate_apply_schema_and_audit(tmp_path: Path) -> None:
         "quote_remapped",
     }.issubset(audit_events)
     conn = sqlite3.connect(str(db_path))
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
     tables = {
         str(cast(tuple[object, ...], r)[0])
         for r in object_sequence(

@@ -920,7 +920,9 @@ export interface components {
             tool_use_id?: string | null;
             tool_is_error?: boolean | null;
             compact_id?: string | null;
-            reply_mode?: ("naive" | "prefix") | null;
+            reply_mode?: ("naive" | "prefix" | "bridge") | null;
+            non_human_wake?: boolean | null;
+            explicit_visibility?: boolean | null;
             harness?: components["schemas"]["Harness"] | null;
             session_id?: string | null;
             provider_turn_id?: string | null;
@@ -943,7 +945,6 @@ export interface components {
             note_type?: components["schemas"]["NoteTypeKey"] | null;
             note_harness?: components["schemas"]["Harness"] | null;
             source?: string | null;
-            user_facing: boolean;
             show_timestamp: boolean;
             payload: string;
             body_state: components["schemas"]["TimelineBodyState"];

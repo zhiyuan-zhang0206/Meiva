@@ -38,7 +38,7 @@ function makeRectList(rects: DOMRect[]): DOMRectList {
 const item: BackendTimelineItem = {
   item_id: "4.0", kind: "assistant_message", payload: "hello exact\nselection", source: null,
   created_at: "2026-11-17T10:00:00Z", inbound_id: null, source_message_id: "durable-message",
-  source_block_idx: 0, show_timestamp: true, user_facing: true,
+  source_block_idx: 0, show_timestamp: true, reply_mode: "naive",
 };
 function fixture() {
   const root = document.createElement("div");
@@ -233,7 +233,7 @@ describe("live conversation UUID quotes", () => {
           ...item,
           item_id: `host-live:${agentUuid}:0:5:work:pub-1`,
           kind: "assistant_message",
-          user_facing: true,
+          reply_mode: "naive",
           runtimeQuoteEligible: true,
         },
         role: "assistant",

@@ -619,7 +619,7 @@ class ExternalRecordReader(ProjectedTurnEvidence):
                 return "naive"
             case ("prefix",):
                 return "prefix"
-            case (None,) | None:
+            case ("bridge",) | (None,) | None:
                 return None
             case _:
                 raise ValueError("Invalid reply mode on a projected turn")

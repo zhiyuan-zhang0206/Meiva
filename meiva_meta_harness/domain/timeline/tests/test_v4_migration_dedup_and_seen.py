@@ -14,6 +14,7 @@ from base.api_contracts.conversation.timeline_v4 import (
 )
 from meiva_meta_harness.domain.timeline.v4_migration import migrate_agent_db
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
+from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_visibility
 
 _AGENT = "0190a000-0000-799d-8aa8-15807171a074"
 
@@ -206,7 +207,7 @@ def test_projected_turn_reply_deduplicates_null_pub_with_final_agent_chat(tmp_pa
     assert pub_item.body_state is TimelineBodyState.AVAILABLE
     assert pub_item.status is TimelineItemStatus.COMPLETED
     assert pub_item.payload == "Final Codex reply"
-    assert pub_item.user_facing is True
+    assert evaluate_assistant_visibility(pub_item).user_facing is True
     assert (pub_item.meta.session_id, pub_item.meta.provider_turn_id) == ("sess-1", "turn-1")
     assert [it.payload for it in items if it.payload == "Final Codex reply"] == [
         "Final Codex reply"

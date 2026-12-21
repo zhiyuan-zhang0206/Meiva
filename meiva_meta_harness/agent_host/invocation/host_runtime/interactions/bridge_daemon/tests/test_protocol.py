@@ -243,7 +243,7 @@ def _projection(
     text: str,
     *,
     kind: Literal["user_message", "assistant_message"] = "assistant_message",
-    user_facing: bool = False,
+    reply_mode: Literal["naive", "prefix", "bridge"] | None = None,
 ) -> BridgeProjection:
     return BridgeProjection(
         provider_turn_id="native-turn",
@@ -253,7 +253,7 @@ def _projection(
             item_id="native-item",
             kind=kind,
             payload=text,
-            user_facing=user_facing,
+            reply_mode=reply_mode,
         ),
     )
 
@@ -278,7 +278,7 @@ async def test_event_replay_gap_conflict_and_projection_recovery(tmp_path: Path)
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
             page = TimelineStoreV4().read_page(conn, limit=10)
             assert [item.payload for item in page.items] == ["reply"]
-            assert page.items[0].user_facing is True
+            assert page.items[0].meta.reply_mode == "bridge"
             assert read_projected_status(conn, _SCOPE.binding_id, 1) == "idle"
         reset = _event(3, BridgeProjectionReset())
         updated = _event(4, _projection("new record"))
@@ -291,15 +291,15 @@ async def test_event_replay_gap_conflict_and_projection_recovery(tmp_path: Path)
                 "projection_reset"
             ]
             assert [
-                (item.payload, item.user_facing)
+                (item.payload, item.meta.reply_mode)
                 for item in page.items
                 if item.kind.value == "assistant_message"
-            ] == [("new record", True)]
+            ] == [("new record", "bridge")]
             assert [
-                (item.payload, item.user_facing)
+                (item.payload, item.meta.reply_mode)
                 for item in page.items
                 if item.kind.value == "user_message"
-            ] == [("hello from native", True)]
+            ] == [("hello from native", None)]
 
 
 async def test_arp_replay_retains_completed_events_and_rejects_unknown_fields(

@@ -20,6 +20,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     result_turn_key,
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
+from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
@@ -69,9 +70,9 @@ def _seed_prior_item(database: Path, item_id: str, payload: str) -> None:
     with AGENT_DB.write(database, darwin=False, timeout_s=5.0) as conn:
         _ = conn.execute(
             "INSERT INTO timeline_items "
-            "(seq, rev, item_id, kind, status, user_facing, show_timestamp, payload, "
+            "(seq, rev, item_id, kind, status, show_timestamp, payload, "
             "body_state, created_at, meta_json) "
-            "VALUES (1, 1, ?, 'assistant_message', 'completed', 1, 1, ?, 'available', ?, '{}')",
+            "VALUES (1, 1, ?, 'assistant_message', 'completed', 1, ?, 'available', ?, '{\"reply_mode\":\"naive\"}')",
             (item_id, payload, "2026-12-13T00:00:00+00:00"),
         )
         _ = conn.execute(
@@ -455,7 +456,8 @@ async def _assert_quote_after_interrupt(
     page = await get_when(client, _TIMELINE, lambda reply: reply.is_success)
     public_row = next(row for row in timeline_items(page) if row["item_id"] == published_id)
     assert public_row["body_state"] == "available"
-    assert public_row["payload"] == "public fixture reply"
+    assert public_row["payload"] == "MEIVA_DISPLAY_TO_USER\npublic fixture reply"
+    assert _vis(public_row) == ("public fixture reply", True)
     if interrupt == "harness_switch":
         roster = await client.get("/api/chat/live/agents")
         [current] = _ROWS.validate_python(_OBJECT.validate_json(roster.content)["agents"])
@@ -480,14 +482,32 @@ async def _assert_quote_after_interrupt(
     assert _OBJECT.validate_python(quoted["meta"])["quote"] == reference
 
 
+def _vis(item: dict[str, JsonValue]) -> tuple[str, bool]:
+    meta = item.get("meta")
+    reply_mode = meta.get("reply_mode") if isinstance(meta, dict) else None
+    non_human = meta.get("non_human_wake") if isinstance(meta, dict) else False
+    explicit = meta.get("explicit_visibility") if isinstance(meta, dict) else False
+    source = item.get("source")
+    payload = item.get("payload")
+    if not isinstance(payload, str):
+        return "", False
+    vis = evaluate_assistant_payload_visibility(
+        payload,
+        reply_mode=reply_mode if reply_mode in ("naive", "prefix", "bridge") else None,
+        non_human_wake=bool(non_human),
+        explicit_visibility=bool(explicit),
+        source=source if isinstance(source, str) else None,
+    )
+    return vis.display_text, vis.user_facing
+
+
 def _find_item(
     items: list[dict[str, JsonValue]], *, payload: str, user_facing: bool | None = None
 ) -> dict[str, JsonValue]:
     return next(
         item
         for item in items
-        if item["payload"] == payload
-        and (user_facing is None or item["user_facing"] is user_facing)
+        if _vis(item)[0] == payload and (user_facing is None or _vis(item)[1] is user_facing)
     )
 
 
@@ -502,20 +522,18 @@ def _find_reply(
         item
         for item in items
         if item["kind"] == "assistant_message"
-        and (user_facing is None or item["user_facing"] is user_facing)
-        and (contains is None or contains in str(item["payload"]))
-        and (equals is None or item["payload"] == equals)
+        and (user_facing is None or _vis(item)[1] is user_facing)
+        and (contains is None or contains in _vis(item)[0])
+        and (equals is None or _vis(item)[0] == equals)
     )
 
 
 def _has_public_reply(items: list[dict[str, JsonValue]], text: str) -> bool:
     return any(
-        item["kind"] == "assistant_message"
-        and item["user_facing"] is True
-        and item["payload"] == text
+        item["kind"] == "assistant_message" and _vis(item)[1] is True and _vis(item)[0] == text
         for item in items
     )
 
 
 def _has_item(items: list[dict[str, JsonValue]], payload: str, *, user_facing: bool) -> bool:
-    return any(item["payload"] == payload and item["user_facing"] is user_facing for item in items)
+    return any(_vis(item)[0] == payload and _vis(item)[1] is user_facing for item in items)

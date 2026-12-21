@@ -59,8 +59,9 @@ describe("classifyItem", () => {
 
   it("agent_chat and human inbound are primary; non-user-facing agent_chat is secondary", () => {
     expect(classifyItem(item("assistant_message"))).toBe("primary");
-    expect(classifyItem(item("assistant_message", null, undefined, { user_facing: true }))).toBe("primary");
-    expect(classifyItem(item("assistant_message", null, undefined, { user_facing: false }))).toBe("secondary");
+    expect(classifyItem(item("assistant_message", null, undefined, { reply_mode: "naive", payload: "hello" }))).toBe("primary");
+    expect(classifyItem(item("assistant_message", null, undefined, { reply_mode: "bridge", payload: "MEIVA_HIDE_FROM_USER\nverbatim" }))).toBe("primary");
+    expect(classifyItem(item("assistant_message", null, undefined, { reply_mode: "prefix", payload: "internal" }))).toBe("secondary");
     expect(classifyItem(item("user_message", "user"))).toBe("primary");
   });
 
@@ -175,7 +176,7 @@ describe("summarizeTurn — server-timestamp definition A", () => {
     const run = [
       item("tool_call", "Bash", "h10.0", { started_at: iso(0), ended_at: iso(1 * MIN) }),
       item("tool_call_output", null, "h20.0", { started_at: iso(1 * MIN), ended_at: iso(10 * MIN) }),
-      item("assistant_message", null, "h25.0", { user_facing: false, started_at: iso(10 * MIN), ended_at: iso(10 * MIN) }),
+      item("assistant_message", null, "h25.0", { reply_mode: "prefix", started_at: iso(10 * MIN), ended_at: iso(10 * MIN) }),
       item("user_message", "agent:228", "h30.0", { started_at: iso(70 * MIN), ended_at: iso(70 * MIN) }),
       item("tool_call", "Bash", "h40.0", { started_at: iso(70 * MIN), ended_at: iso(71 * MIN) }),
       item("tool_call_output", null, "h50.0", { started_at: iso(71 * MIN), ended_at: iso(80 * MIN) }),

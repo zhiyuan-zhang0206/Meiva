@@ -29,6 +29,11 @@ if __name__ == "__main__":
     enter_scratch_home()
 
 
+from base.agents.messages.reply_intent import (
+    DISPLAY_TO_USER,
+    HIDE_FROM_USER,
+    USER_REPLY_HEADER,
+)
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.live_cursor import LIVE_CURSOR_PATTERN
 from base.api_contracts.conversation.timeline_note_registry import export_note_registry
@@ -89,6 +94,11 @@ export const LIVE_CURSOR_PATTERN = {live_cursor_pattern};
 
 // meiva:link base/api_contracts/conversation/timeline_note_registry.py
 export const TIMELINE_NOTE_REGISTRY = {timeline_note_registry} as const;
+
+// meiva:link base/agents/messages/reply_intent.py
+export const USER_REPLY_HEADER = {user_reply_header};
+export const DISPLAY_TO_USER = {display_to_user};
+export const HIDE_FROM_USER = {hide_from_user};
 """
 
 
@@ -120,6 +130,9 @@ def main(out_dir: str | None = None) -> None:
             browser_send_pattern=json.dumps(BROWSER_SEND_PATTERN),
             live_cursor_pattern=json.dumps(LIVE_CURSOR_PATTERN),
             timeline_note_registry=json.dumps(export_note_registry(), indent=2),
+            user_reply_header=json.dumps(USER_REPLY_HEADER),
+            display_to_user=json.dumps(DISPLAY_TO_USER),
+            hide_from_user=json.dumps(HIDE_FROM_USER),
         )
     )
     if not out_dir:

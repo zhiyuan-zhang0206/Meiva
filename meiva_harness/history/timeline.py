@@ -19,7 +19,6 @@ from base.agents.messages.image_dimensions import (
     parse_image_dimensions_list,
 )
 from base.agents.messages.inbound_images import kwargs_upload_files
-from base.agents.messages.reply_intent import resolve_agent_reply
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.conversation.quote import Quote
 from base.api_contracts.harness.values import NoteTag
@@ -467,21 +466,27 @@ class _AiBlockContext:
     delivery_mode: str | None
 
 
+def _delivery_mode(value: str | None) -> Literal["naive", "prefix"] | None:
+    if value is None:
+        return None
+    if value == "naive":
+        return "naive"
+    if value == "prefix":
+        return "prefix"
+    raise ValueError(f"Unsupported delivery_mode: {value!r}")
+
+
 def _chat_item(ctx: _AiBlockContext, block_idx: int, raw_text: str) -> TimelineItem:
-    payload, user_facing = resolve_agent_reply(
-        raw_text,
-        non_human_wake=ctx.non_human_wake,
-        explicit_visibility=ctx.explicit_visibility,
-        delivery_mode=ctx.delivery_mode,
-    )
     return TimelineItem(
         item_id=f"{ctx.msg_idx}.{block_idx}",
         kind="assistant_message",
         source=None,
-        payload=payload,
+        payload=raw_text,
         created_at=ctx.created_at,
         inbound_id=None,
-        user_facing=user_facing,
+        reply_mode=_delivery_mode(ctx.delivery_mode),
+        non_human_wake=ctx.non_human_wake,
+        explicit_visibility=ctx.explicit_visibility,
     )
 
 

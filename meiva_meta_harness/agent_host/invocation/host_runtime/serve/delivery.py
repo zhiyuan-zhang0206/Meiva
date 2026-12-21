@@ -379,9 +379,9 @@ class DeliveryService:
                 if rev is None and self._publish_item is not None:
                     store = TimelineStoreV4()
                     meta = (
-                        TimelineItemMeta(harness=harness_enum)
+                        TimelineItemMeta(harness=harness_enum, reply_mode="naive")
                         if harness_enum is not None
-                        else TimelineItemMeta()
+                        else TimelineItemMeta(reply_mode="naive")
                     )
                     with self._writes.local_turn_transaction(agent, write=True) as (
                         conn,
@@ -396,7 +396,6 @@ class DeliveryService:
                                 turn_id=active.selection,
                                 kind=TimelineItemKind.ASSISTANT_MESSAGE,
                                 status=TimelineItemStatus.STREAMING,
-                                user_facing=True,
                                 show_timestamp=True,
                                 payload="",
                                 created_at=self.now().astimezone(UTC).isoformat(),

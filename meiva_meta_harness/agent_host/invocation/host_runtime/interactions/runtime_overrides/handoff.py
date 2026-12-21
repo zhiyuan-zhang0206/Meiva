@@ -13,7 +13,11 @@ from pydantic import TypeAdapter
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.handoff import RECENT_EXCHANGES, HandoffFacts, HumanExchange, handoff_notes
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.timeline_v4 import TimelineBodyState, TimelineItemKind
+from base.api_contracts.conversation.timeline_v4 import (
+    TimelineBodyState,
+    TimelineItemKind,
+    TimelineItemMeta,
+)
 from base.api_contracts.harness.arp.jsonl import OpeningNote
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.system_note import wrap_system_note
@@ -31,6 +35,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_receipt
+from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
 from meiva_meta_harness.domain.to_user.steps.host_store import read_agent_steps
 
 from ...capabilities.user.contracts import (
@@ -97,49 +102,85 @@ def _handoff_facts(
 
 
 def _recent_exchanges_sync(reader: ProjectionReader, agent: UUID) -> tuple[HumanExchange, ...]:
-    with reader.writes.local_turn_transaction(agent, write=False, authorize=None) as (conn, _):
-        rows = object_sequence(
-            conn.execute(
-                """
-                SELECT seq, kind, payload, body_state, inbox_id
-                FROM timeline_items
-                WHERE ((kind = 'user_message' AND status != 'pending') OR (kind = 'assistant_message' AND user_facing = 1))
-                  AND NOT EXISTS (
-                      SELECT 1 FROM host_projected_turns t
-                      WHERE t.turn_key = timeline_items.turn_id AND t.origin = 'harness'
-                  )
-                ORDER BY seq DESC
-                LIMIT ?
-                """,
-                (_SCAN_ROWS,),
-            ).fetchall()
-        )
     exchanges: list[HumanExchange] = []
     pending_reply: str | None = None
-    for row in rows:
-        match row:
-            case (
-                int() as seq,
-                str() as kind,
-                str() as payload,
-                str() as body_state,
-                (int() | None) as inbox_id,
-            ):
-                pass
-            case _:
-                raise ValueError("Malformed timeline row during handoff scan")
-        if (
-            kind == TimelineItemKind.ASSISTANT_MESSAGE.value
-            and body_state != TimelineBodyState.UNAVAILABLE.value
-            and pending_reply is None
-        ):
-            pending_reply = payload
-            continue
-        if kind == TimelineItemKind.USER_MESSAGE.value:
-            exchange_id = inbox_id if inbox_id is not None else seq
-            exchanges.append(HumanExchange(exchange_id, payload, pending_reply))
-            pending_reply = None
-            if len(exchanges) == RECENT_EXCHANGES:
+    before_seq: int | None = None
+    with reader.writes.local_turn_transaction(agent, write=False, authorize=None) as (conn, _):
+        while len(exchanges) < RECENT_EXCHANGES:
+            if before_seq is None:
+                rows = object_sequence(
+                    conn.execute(
+                        """
+                        SELECT seq, kind, source, payload, body_state, inbox_id, meta_json
+                        FROM timeline_items
+                        WHERE ((kind = 'user_message' AND status != 'pending') OR kind = 'assistant_message')
+                          AND NOT EXISTS (
+                              SELECT 1 FROM host_projected_turns t
+                              WHERE t.turn_key = timeline_items.turn_id AND t.origin = 'harness'
+                          )
+                        ORDER BY seq DESC
+                        LIMIT ?
+                        """,
+                        (_SCAN_ROWS,),
+                    ).fetchall()
+                )
+            else:
+                rows = object_sequence(
+                    conn.execute(
+                        """
+                        SELECT seq, kind, source, payload, body_state, inbox_id, meta_json
+                        FROM timeline_items
+                        WHERE seq < ?
+                          AND ((kind = 'user_message' AND status != 'pending') OR kind = 'assistant_message')
+                          AND NOT EXISTS (
+                              SELECT 1 FROM host_projected_turns t
+                              WHERE t.turn_key = timeline_items.turn_id AND t.origin = 'harness'
+                          )
+                        ORDER BY seq DESC
+                        LIMIT ?
+                        """,
+                        (before_seq, _SCAN_ROWS),
+                    ).fetchall()
+                )
+            if not rows:
+                break
+            for row in rows:
+                match row:
+                    case (
+                        int() as seq,
+                        str() as kind,
+                        (str() | None) as source,
+                        str() as payload,
+                        str() as body_state,
+                        (int() | None) as inbox_id,
+                        str() as meta_json,
+                    ):
+                        before_seq = seq
+                    case _:
+                        raise ValueError("Malformed timeline row during handoff scan")
+                if (
+                    kind == TimelineItemKind.ASSISTANT_MESSAGE.value
+                    and body_state != TimelineBodyState.UNAVAILABLE.value
+                    and pending_reply is None
+                ):
+                    meta = TimelineItemMeta.model_validate_json(meta_json)
+                    vis = evaluate_assistant_payload_visibility(
+                        payload,
+                        reply_mode=meta.reply_mode,
+                        non_human_wake=bool(meta.non_human_wake),
+                        explicit_visibility=bool(meta.explicit_visibility),
+                        source=source,
+                    )
+                    if vis.user_facing:
+                        pending_reply = vis.display_text
+                    continue
+                if kind == TimelineItemKind.USER_MESSAGE.value:
+                    exchange_id = inbox_id if inbox_id is not None else seq
+                    exchanges.append(HumanExchange(exchange_id, payload, pending_reply))
+                    pending_reply = None
+                    if len(exchanges) == RECENT_EXCHANGES:
+                        break
+            if len(rows) < _SCAN_ROWS:
                 break
     return tuple(reversed(exchanges))
 

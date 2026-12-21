@@ -27,6 +27,7 @@ from base.api_contracts.conversation.timeline_v4 import (
 )
 from base.api_contracts.harness.values import AttachedRunStatus
 from base.host.boundary.untyped import object_of, object_sequence
+from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_visibility
 
 
 class InvalidStatusTransitionError(ValueError):
@@ -44,7 +45,6 @@ class TimelineItemWrite:
     item_id: str
     kind: TimelineItemKind
     status: TimelineItemStatus
-    user_facing: bool
     payload: str
     turn_id: str | None = None
     parent_item_id: str | None = None
@@ -161,7 +161,7 @@ def _optional_harness(value: object) -> Harness | None:
 
 
 def _row_to_item(row: object) -> tuple[TimelineItemV4, str | None]:
-    if not _is_row_tuple(row) or len(row) != 20:
+    if not _is_row_tuple(row) or len(row) != 19:
         raise TypeError("Malformed timeline_items row")
     (
         seq,
@@ -174,7 +174,6 @@ def _row_to_item(row: object) -> tuple[TimelineItemV4, str | None]:
         note_type,
         note_harness,
         source,
-        user_facing,
         show_timestamp,
         payload,
         body_state,
@@ -196,7 +195,6 @@ def _row_to_item(row: object) -> tuple[TimelineItemV4, str | None]:
         note_type=_optional_str(note_type, "note_type"),
         note_harness=_optional_harness(note_harness),
         source=_optional_str(source, "source"),
-        user_facing=_require_flag(user_facing, "user_facing"),
         show_timestamp=_require_flag(show_timestamp, "show_timestamp"),
         payload=_require_str(payload, "payload"),
         body_state=TimelineBodyState(_require_str(body_state, "body_state")),
@@ -222,7 +220,6 @@ def _validate_write(item: TimelineItemWrite) -> str:
         note_type=item.note_type,
         note_harness=item.note_harness,
         source=item.source,
-        user_facing=item.user_facing,
         show_timestamp=item.show_timestamp,
         payload=item.payload,
         body_state=item.body_state,
@@ -248,7 +245,6 @@ def _item_matches_write(
         existing.note_type,
         existing.note_harness,
         existing.source,
-        existing.user_facing,
         existing.show_timestamp,
         existing.payload,
         existing.body_state,
@@ -266,7 +262,6 @@ def _item_matches_write(
         item.note_type,
         item.note_harness,
         item.source,
-        item.user_facing,
         item.show_timestamp,
         item.payload,
         item.body_state,
@@ -308,6 +303,14 @@ def _validate_page_args(
         raise ValueError("max_bytes must be positive")
 
 
+_SELECT_COLUMNS = (
+    "seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
+    "note_harness, source, show_timestamp, payload, body_state, "
+    "created_at, started_at, ended_at, inbox_id, meta_json, source_key"
+)
+_ASSISTANT_SCAN_BATCH = 64
+
+
 def _read_after_page(
     conn: sqlite3.Connection,
     head_seq: int,
@@ -318,10 +321,7 @@ def _read_after_page(
 ) -> TimelinePageResult:
     raw_rows = object_sequence(
         conn.execute(
-            "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
-            "note_harness, source, user_facing, show_timestamp, payload, body_state, "
-            "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
-            "FROM timeline_items WHERE seq > ? ORDER BY seq ASC LIMIT ?",
+            f"SELECT {_SELECT_COLUMNS} FROM timeline_items WHERE seq > ? ORDER BY seq ASC LIMIT ?",  # noqa: S608
             (after_seq, limit + 1),
         ).fetchall()
     )
@@ -342,20 +342,15 @@ def _read_before_page(
     if before_seq is not None:
         raw_rows = object_sequence(
             conn.execute(
-                "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
-                "note_harness, source, user_facing, show_timestamp, payload, body_state, "
-                "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
-                "FROM timeline_items WHERE seq < ? ORDER BY seq DESC LIMIT ?",
+                f"SELECT {_SELECT_COLUMNS} FROM timeline_items "  # noqa: S608
+                "WHERE seq < ? ORDER BY seq DESC LIMIT ?",
                 (before_seq, limit + 1),
             ).fetchall()
         )
     else:
         raw_rows = object_sequence(
             conn.execute(
-                "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
-                "note_harness, source, user_facing, show_timestamp, payload, body_state, "
-                "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
-                "FROM timeline_items ORDER BY seq DESC LIMIT ?",
+                f"SELECT {_SELECT_COLUMNS} FROM timeline_items ORDER BY seq DESC LIMIT ?",  # noqa: S608
                 (limit + 1,),
             ).fetchall()
         )
@@ -393,10 +388,7 @@ class TimelineStoreV4:
     def get_item(self, conn: sqlite3.Connection, item_id: str) -> TimelineItemV4 | None:
         raw = object_of(
             conn.execute(
-                "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
-                "note_harness, source, user_facing, show_timestamp, payload, body_state, "
-                "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
-                "FROM timeline_items WHERE item_id = ?",
+                f"SELECT {_SELECT_COLUMNS} FROM timeline_items WHERE item_id = ?",  # noqa: S608
                 (item_id,),
             ).fetchone
         )
@@ -414,10 +406,10 @@ class TimelineStoreV4:
                 """
                 INSERT INTO timeline_items (
                     rev, item_id, turn_id, parent_item_id, kind, status,
-                    note_type, note_harness, source, user_facing, show_timestamp,
+                    note_type, note_harness, source, show_timestamp,
                     payload, body_state, created_at, started_at, ended_at,
                     inbox_id, source_key, meta_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING seq
                 """,
                 (
@@ -430,7 +422,6 @@ class TimelineStoreV4:
                     item.note_type,
                     None if item.note_harness is None else item.note_harness.value,
                     item.source,
-                    int(item.user_facing),
                     int(item.show_timestamp),
                     item.payload,
                     item.body_state.value,
@@ -456,7 +447,6 @@ class TimelineStoreV4:
                     note_type=item.note_type,
                     note_harness=item.note_harness,
                     source=item.source,
-                    user_facing=item.user_facing,
                     show_timestamp=item.show_timestamp,
                     payload=item.payload,
                     body_state=item.body_state,
@@ -474,10 +464,7 @@ class TimelineStoreV4:
         meta_json = _validate_write(item)
         raw = object_of(
             conn.execute(
-                "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
-                "note_harness, source, user_facing, show_timestamp, payload, body_state, "
-                "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
-                "FROM timeline_items WHERE item_id = ?",
+                f"SELECT {_SELECT_COLUMNS} FROM timeline_items WHERE item_id = ?",  # noqa: S608
                 (item.item_id,),
             ).fetchone
         )
@@ -507,7 +494,7 @@ class TimelineStoreV4:
             """
             UPDATE timeline_items
             SET rev = ?, turn_id = ?, parent_item_id = ?, status = ?,
-                note_type = ?, note_harness = ?, source = ?, user_facing = ?,
+                note_type = ?, note_harness = ?, source = ?,
                 show_timestamp = ?, payload = ?, body_state = ?, created_at = ?,
                 started_at = ?, ended_at = ?, meta_json = ?,
                 source_key = COALESCE(source_key, ?)
@@ -521,7 +508,6 @@ class TimelineStoreV4:
                 item.note_type,
                 None if item.note_harness is None else item.note_harness.value,
                 item.source,
-                int(item.user_facing),
                 int(item.show_timestamp),
                 item.payload,
                 item.body_state.value,
@@ -542,7 +528,6 @@ class TimelineStoreV4:
                 "note_type": item.note_type,
                 "note_harness": item.note_harness,
                 "source": item.source,
-                "user_facing": item.user_facing,
                 "show_timestamp": item.show_timestamp,
                 "payload": item.payload,
                 "body_state": item.body_state,
@@ -586,10 +571,8 @@ class TimelineStoreV4:
             return TimelineChangesResult(head_seq, head_rev, (), "cursor_ahead")
         raw_rows = object_sequence(
             conn.execute(
-                "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
-                "note_harness, source, user_facing, show_timestamp, payload, body_state, "
-                "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
-                "FROM timeline_items WHERE rev > ? ORDER BY rev ASC LIMIT ?",
+                f"SELECT {_SELECT_COLUMNS} FROM timeline_items "  # noqa: S608
+                "WHERE rev > ? ORDER BY rev ASC LIMIT ?",
                 (after_rev, max_rows + 1),
             ).fetchall()
         )
@@ -604,40 +587,51 @@ class TimelineStoreV4:
         *,
         user_facing_only: bool = True,
     ) -> TimelineItemV4 | None:
-        if user_facing_only:
+        if not user_facing_only:
             raw = object_of(
                 conn.execute(
-                    "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
-                    "note_harness, source, user_facing, show_timestamp, payload, body_state, "
-                    "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
-                    "FROM timeline_items WHERE kind = 'assistant_message' AND user_facing = 1 "
-                    "ORDER BY seq DESC LIMIT 1"
+                    f"SELECT {_SELECT_COLUMNS} FROM timeline_items "  # noqa: S608
+                    "WHERE kind = 'assistant_message' ORDER BY seq DESC LIMIT 1"
                 ).fetchone
             )
-        else:
-            raw = object_of(
-                conn.execute(
-                    "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
-                    "note_harness, source, user_facing, show_timestamp, payload, body_state, "
-                    "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
-                    "FROM timeline_items WHERE kind = 'assistant_message' "
-                    "ORDER BY seq DESC LIMIT 1"
-                ).fetchone
-            )
-        if raw is None:
-            return None
-        item, _ = _row_to_item(raw)
-        return item
+            return None if raw is None else _row_to_item(raw)[0]
+        before_seq: int | None = None
+        while True:
+            if before_seq is None:
+                raw_rows = object_sequence(
+                    conn.execute(
+                        f"SELECT {_SELECT_COLUMNS} FROM timeline_items "  # noqa: S608
+                        "WHERE kind = 'assistant_message' ORDER BY seq DESC LIMIT ?",
+                        (_ASSISTANT_SCAN_BATCH,),
+                    ).fetchall()
+                )
+            else:
+                raw_rows = object_sequence(
+                    conn.execute(
+                        f"SELECT {_SELECT_COLUMNS} FROM timeline_items "  # noqa: S608
+                        "WHERE kind = 'assistant_message' AND seq < ? ORDER BY seq DESC LIMIT ?",
+                        (before_seq, _ASSISTANT_SCAN_BATCH),
+                    ).fetchall()
+                )
+            if not raw_rows:
+                return None
+            for raw in raw_rows:
+                item, _ = _row_to_item(raw)
+                if (
+                    evaluate_assistant_visibility(item).user_facing
+                    or item.body_state is TimelineBodyState.UNAVAILABLE
+                ):
+                    return item
+                before_seq = int(item.seq)
+            if len(raw_rows) < _ASSISTANT_SCAN_BATCH:
+                return None
 
     def get_item_by_inbox_id(
         self, conn: sqlite3.Connection, inbox_id: int
     ) -> TimelineItemV4 | None:
         raw = object_of(
             conn.execute(
-                "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
-                "note_harness, source, user_facing, show_timestamp, payload, body_state, "
-                "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
-                "FROM timeline_items WHERE inbox_id = ?",
+                f"SELECT {_SELECT_COLUMNS} FROM timeline_items WHERE inbox_id = ?",  # noqa: S608
                 (inbox_id,),
             ).fetchone
         )
@@ -649,10 +643,7 @@ class TimelineStoreV4:
     def get_item_by_seq(self, conn: sqlite3.Connection, seq: int) -> TimelineItemV4 | None:
         raw = object_of(
             conn.execute(
-                "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
-                "note_harness, source, user_facing, show_timestamp, payload, body_state, "
-                "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
-                "FROM timeline_items WHERE seq = ?",
+                f"SELECT {_SELECT_COLUMNS} FROM timeline_items WHERE seq = ?",  # noqa: S608
                 (seq,),
             ).fetchone
         )
@@ -666,10 +657,7 @@ class TimelineStoreV4:
     ) -> TimelineItemV4 | None:
         raw = object_of(
             conn.execute(
-                "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
-                "note_harness, source, user_facing, show_timestamp, payload, body_state, "
-                "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
-                "FROM timeline_items WHERE source_key = ?",
+                f"SELECT {_SELECT_COLUMNS} FROM timeline_items WHERE source_key = ?",  # noqa: S608
                 (source_key,),
             ).fetchone
         )
@@ -699,13 +687,14 @@ class TimelineStoreV4:
     def latest_assistant_message_seq(
         self, conn: sqlite3.Connection, *, user_facing_only: bool = True
     ) -> int:
-        sql = (
-            "SELECT COALESCE(MAX(seq), 0) FROM timeline_items "
-            "WHERE kind = 'assistant_message' AND user_facing = 1"
-            if user_facing_only
-            else "SELECT COALESCE(MAX(seq), 0) FROM timeline_items WHERE kind = 'assistant_message'"
+        if user_facing_only:
+            item = self.latest_assistant_message(conn, user_facing_only=True)
+            return 0 if item is None else int(item.seq)
+        row = object_of(
+            conn.execute(
+                "SELECT COALESCE(MAX(seq), 0) FROM timeline_items WHERE kind = 'assistant_message'"
+            ).fetchone
         )
-        row = object_of(conn.execute(sql).fetchone)
         match row:
             case (int() as seq,) if seq >= 0:
                 return seq
@@ -731,10 +720,7 @@ class TimelineStoreV4:
         _require_write_transaction(conn)
         raw = object_of(
             conn.execute(
-                "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
-                "note_harness, source, user_facing, show_timestamp, payload, body_state, "
-                "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
-                "FROM timeline_items WHERE inbox_id = ?",
+                f"SELECT {_SELECT_COLUMNS} FROM timeline_items WHERE inbox_id = ?",  # noqa: S608
                 (inbox_id,),
             ).fetchone
         )

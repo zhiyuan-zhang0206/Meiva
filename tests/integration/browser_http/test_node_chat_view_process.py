@@ -6,6 +6,7 @@ import httpx
 from pydantic import JsonValue, TypeAdapter
 
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
+from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
 from meiva_meta_harness.storage.schemas.turn_activity import USER_SENDS_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
@@ -154,20 +155,34 @@ async def test_chat_view_preferences_use_the_current_host_and_survive_restart(
         assert conn.execute("SELECT agent_id FROM user_sends").fetchall() == []
 
 
+def _is_visible_assistant(row: dict[str, JsonValue]) -> bool:
+    if row["kind"] != "assistant_message":
+        return False
+    meta = row.get("meta")
+    reply_mode = meta.get("reply_mode") if isinstance(meta, dict) else None
+    non_human = meta.get("non_human_wake") if isinstance(meta, dict) else False
+    explicit = meta.get("explicit_visibility") if isinstance(meta, dict) else False
+    source = row.get("source")
+    payload = row["payload"]
+    return (
+        isinstance(payload, str)
+        and evaluate_assistant_payload_visibility(
+            payload,
+            reply_mode=reply_mode if reply_mode in ("naive", "prefix", "bridge") else None,
+            non_human_wake=bool(non_human),
+            explicit_visibility=bool(explicit),
+            source=source if isinstance(source, str) else None,
+        ).user_facing
+    )
+
+
 async def _wait_for_latest_reply_seq(local: httpx.AsyncClient) -> str:
     timeline = await get_when(
         local,
         f"{_AGENT_ROUTE}/timeline",
-        lambda response: any(
-            row["kind"] == "assistant_message" and row["user_facing"] is True
-            for row in _timeline(response)
-        ),
+        lambda response: any(_is_visible_assistant(row) for row in _timeline(response)),
     )
-    latest = next(
-        row
-        for row in reversed(_timeline(timeline))
-        if row["kind"] == "assistant_message" and row["user_facing"] is True
-    )
+    latest = next(row for row in reversed(_timeline(timeline)) if _is_visible_assistant(row))
     position = latest["seq"]
     assert isinstance(position, str)
     return position

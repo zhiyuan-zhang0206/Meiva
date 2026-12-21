@@ -22,7 +22,6 @@ const row: LiveChatAgent = {
 function v4Item(overrides: Partial<TimelineItemV4> & Pick<TimelineItemV4, "item_id" | "seq" | "rev" | "kind" | "payload">): TimelineItemV4 {
   return {
     status: "completed",
-    user_facing: overrides.kind === "user_message" || overrides.kind === "assistant_message",
     show_timestamp: true,
     body_state: "available",
     created_at: "2026-12-21T00:00:00Z",

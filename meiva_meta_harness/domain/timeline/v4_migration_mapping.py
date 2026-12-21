@@ -122,27 +122,27 @@ def map_legacy_kind(
 
 def classify_inbox(
     row: InboxRow,
-) -> tuple[TimelineItemKind, str | None, Harness | None, str, bool]:
-    """Return `(kind, note_type, note_harness, source, user_facing)` for a `host_inbox` row."""
+) -> tuple[TimelineItemKind, str | None, Harness | None, str]:
+    """Return `(kind, note_type, note_harness, source)` for a `host_inbox` row."""
     if row.kind == "quota_warning":
-        return TimelineItemKind.SYSTEM_NOTE, "platform_notice", None, "quota_warning", False
+        return TimelineItemKind.SYSTEM_NOTE, "platform_notice", None, "quota_warning"
     if row.kind == "harness_handoff":
-        return TimelineItemKind.SYSTEM_NOTE, "platform_notice", None, "system:harness_switch", False
+        return TimelineItemKind.SYSTEM_NOTE, "platform_notice", None, "system:harness_switch"
     if row.kind in ("attach", "compact_summary", "compact_request"):
-        return TimelineItemKind.SYSTEM_NOTE, row.kind, Harness.MEIVA, row.kind, False
+        return TimelineItemKind.SYSTEM_NOTE, row.kind, Harness.MEIVA, row.kind
 
     principal = row.principal
     if principal == "user" or principal.startswith("user:"):
         payload = parse_json_dict(row.payload_json, f"host_inbox[{row.inbox_id}].payload_json")
         if payload is not None and payload.get("source") == "reply":
-            return TimelineItemKind.SYSTEM_NOTE, "question_answer", None, "reply", False
-        return TimelineItemKind.USER_MESSAGE, None, None, "user", True
+            return TimelineItemKind.SYSTEM_NOTE, "question_answer", None, "reply"
+        return TimelineItemKind.USER_MESSAGE, None, None, "user"
     if principal.startswith(("agent:", "external:")):
-        return TimelineItemKind.SYSTEM_NOTE, "peer_message", None, principal, False
+        return TimelineItemKind.SYSTEM_NOTE, "peer_message", None, principal
     if principal in ("system", "host", "schedule") or principal.startswith(
         ("system:", "schedule:", HOST_SCHEDULE_PREFIX, "node:")
     ):
-        return TimelineItemKind.SYSTEM_NOTE, "platform_notice", None, principal, False
+        return TimelineItemKind.SYSTEM_NOTE, "platform_notice", None, principal
     raise MigrationError(f"Unrecognized host_inbox principal={principal!r} kind={row.kind!r}")
 
 
@@ -260,6 +260,15 @@ def convert_projected_item(
     parent_id, next_pairing, events, is_orphan = _pair_tool_item(
         kind, orig_id if isinstance(orig_id, str) else context.legacy_ref, context, pairing
     )
+    extra = _projected_meta_extras(kind, source, context)
+    if kind is TimelineItemKind.ASSISTANT_MESSAGE:
+        if context.item_id.startswith("br:"):
+            extra["reply_mode"] = "bridge"
+        elif user_facing:
+            # Historical v3 visible rows already had visibility prefixes stripped on write.
+            extra["reply_mode"] = "naive"
+        else:
+            extra["reply_mode"] = "prefix"
     staged = StagedItem(
         item_id=context.item_id,
         turn_id=context.turn_id,
@@ -269,14 +278,13 @@ def convert_projected_item(
         note_type=note_type,
         note_harness=note_harness,
         source=source,
-        user_facing=user_facing,
         show_timestamp=raw_st if isinstance(raw_st, bool) else True,
         payload=payload,
         body_state=TimelineBodyState.AVAILABLE,
         created_at=_opt_ts(raw_item, "created_at"),
         started_at=_opt_ts(raw_item, "started_at"),
         ended_at=_opt_ts(raw_item, "ended_at"),
-        meta=build_item_meta(raw_item, extra=_projected_meta_extras(kind, source, context)),
+        meta=build_item_meta(raw_item, extra=extra),
     )
     return staged, next_pairing, events, is_orphan
 

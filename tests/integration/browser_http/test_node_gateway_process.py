@@ -25,6 +25,7 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
     CLUSTER,
     OTHER_AGENT,
 )
+from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
 from meiva_meta_harness.host.host_bootstrap import MEIVA_TOKEN_FILE_NAME
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
@@ -58,7 +59,6 @@ class _Item(TypedDict):
     note_type: str | None
     note_harness: str | None
     source: str | None
-    user_facing: bool
     show_timestamp: bool
     payload: str
     body_state: str
@@ -106,9 +106,9 @@ def _seed_existing_user_receipt(home: Path) -> None:
         )
         _ = conn.execute(
             "INSERT INTO timeline_items "
-            "(seq, rev, item_id, kind, status, user_facing, show_timestamp, payload, "
+            "(seq, rev, item_id, kind, status, show_timestamp, payload, "
             "body_state, created_at, inbox_id, source, meta_json) "
-            "VALUES (1, 1, 'inbox:1', 'user_message', 'pending', 1, 1, ?, "
+            "VALUES (1, 1, 'inbox:1', 'user_message', 'pending', 1, ?, "
             "'available', '2026-12-12T00:00:00+00:00', 1, 'user', ?)",
             (request.content, json.dumps({"delivery": "steer"})),
         )
@@ -183,6 +183,25 @@ async def _submit(client: httpx.AsyncClient, key: str, content: str) -> dict[str
     return _RECEIPT.validate_json(reply.content)
 
 
+def _item_visibility(item: dict[str, JsonValue] | _Item) -> tuple[str, bool]:
+    meta = item.get("meta")
+    reply_mode = meta.get("reply_mode") if isinstance(meta, dict) else None
+    non_human = meta.get("non_human_wake") if isinstance(meta, dict) else False
+    explicit = meta.get("explicit_visibility") if isinstance(meta, dict) else False
+    source = item.get("source")
+    payload = item.get("payload")
+    if not isinstance(payload, str):
+        return "", False
+    vis = evaluate_assistant_payload_visibility(
+        payload,
+        reply_mode=reply_mode if reply_mode in ("naive", "prefix", "bridge") else None,
+        non_human_wake=bool(non_human),
+        explicit_visibility=bool(explicit),
+        source=source if isinstance(source, str) else None,
+    )
+    return vis.display_text, vis.user_facing
+
+
 def _turn_reply(items: list[_Item], inbox_id: object, expected_reply: str | None) -> _Item | None:
     idx = next((i for i, item in enumerate(items) if item["inbox_id"] == inbox_id), None)
     if idx is None:
@@ -191,14 +210,15 @@ def _turn_reply(items: list[_Item], inbox_id: object, expected_reply: str | None
         (i for i in range(idx + 1, len(items)) if items[i]["inbox_id"] is not None),
         len(items),
     )
-    replies = [
-        item
-        for item in items[idx + 1 : next_user]
-        if item["kind"] == "assistant_message" and item["user_facing"]
-    ]
     if expected_reply is None:
         return None
-    return next((r for r in replies if r["payload"] == expected_reply), None)
+    for item in items[idx + 1 : next_user]:
+        if item["kind"] != "assistant_message":
+            continue
+        display_text, user_facing = _item_visibility(item)
+        if user_facing and display_text == expected_reply:
+            return item
+    return None
 
 
 async def _completed(
@@ -252,6 +272,26 @@ async def _assert_one_visibility_correction(client: httpx.AsyncClient) -> None:
     assert len(_visibility_corrections(response)) == 1
 
 
+def _assert_cold_prefix_items(items: list[dict[str, JsonValue]], raw_text: str) -> None:
+    public_replies = [
+        (n, _item_visibility(n)[0])
+        for n in items
+        if n.get("kind") == "assistant_message" and _item_visibility(n)[1] is True
+    ]
+    assert [text for _n, text in public_replies if text == "public fixture reply"] == [
+        "public fixture reply"
+    ]
+    notes = [
+        n
+        for n in items
+        if n.get("kind") == "assistant_message" and _item_visibility(n)[0] == _HIDDEN
+    ]
+    assert notes
+    assert all(_item_visibility(n)[1] is False for n in notes)
+    assert all(text != _HIDDEN for _n, text in public_replies)
+    assert "unmarked fixture reply" not in raw_text
+
+
 async def test_prefix_replies_keep_only_explicit_public_text_across_host_restart(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
@@ -286,21 +326,7 @@ async def test_prefix_replies_keep_only_explicit_public_text_across_host_restart
             timeline = await web.get(f"{_AGENT_ROUTE}/timeline")
             assert len(_visibility_corrections(timeline)) == 1
             items = _ITEMS.validate_python(_RECEIPT.validate_json(timeline.content)["items"])
-            public_replies = [
-                n
-                for n in items
-                if n.get("kind") == "assistant_message" and n.get("user_facing") is True
-            ]
-            assert [
-                n.get("payload")
-                for n in public_replies
-                if n.get("payload") == "public fixture reply"
-            ] == ["public fixture reply"]
-            notes = [n for n in items if n.get("payload") == _HIDDEN]
-            assert notes
-            assert all(n.get("user_facing") is False for n in notes)
-            assert all(n.get("payload") != _HIDDEN for n in public_replies)
-            assert "unmarked fixture reply" not in timeline.text
+            _assert_cold_prefix_items(items, timeline.text)
 
 
 async def _replay_and_continue(

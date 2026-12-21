@@ -47,6 +47,7 @@ import { ErrorMarkerBody, harnessSwitchBody, MarkerBody, UnknownMarkerChip } fro
 import { peerSenderBadge, resolveSystemNoteVisual } from "./model/note-registry";
 import { classifyMarker, isSilentMarker, stripStatusPrefix } from "./model/marker-classify";
 import { isLiveReasoning } from "./model/reasoning-clock";
+import { displayPayloadFor } from "./model/visibility";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 
 // Cap how often a streaming item re-parses its content (markdown / Prism).
@@ -76,9 +77,10 @@ export function streamingParseIntervalMs(payloadLength: number): number {
 }
 
 // meiva:note
-// Timeline payloads are display-ready; Copy must preserve literal headers and paragraphs.
+// Raw `assistant_message` payloads preserve visibility markers in storage; Copy emits the
+// stateless read-time display text (leaving External Bridge messages untouched verbatim).
 export function copyPayloadFor(item: BackendTimelineItem): string {
-  return item.payload;
+  return displayPayloadFor(item);
 }
 
 const THUMBNAIL_MAX_WIDTH = 256;
@@ -536,10 +538,11 @@ export const ItemView = memo(function ItemView({
   const live =
     (item.kind === "assistant_message" && Boolean(item.partial) && !item.interrupted) ||
     isLiveReasoning(item);
+  const renderPayload = displayPayloadFor(item);
   const { text: streamingPayload, revealing, caughtUp } = useStreamReveal(
-    item.payload,
+    renderPayload,
     live,
-    streamingParseIntervalMs(item.payload.length),
+    streamingParseIntervalMs(renderPayload.length),
   );
   const markdownPayload = useMemo(
     () => (revealing ? repairStreamingMarkdown(streamingPayload) : streamingPayload),

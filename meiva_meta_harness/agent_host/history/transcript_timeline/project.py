@@ -162,6 +162,16 @@ class RecordProjector:
                 self._open[item.call_id] = item
         return settled
 
+    def _native_session_update(self, draft: TimelineDraft, update: dict[str, object]) -> None:
+        if not self._native_session or not draft.kind.is_top_level:
+            return
+        is_private_assistant = draft.kind is DraftKind.ASSISTANT_MESSAGE and draft.part_ref is None
+        if draft.source == UNMATCHED or is_private_assistant:
+            update["source"] = "native"
+        if is_private_assistant:
+            update["reply_mode"] = None
+            update["explicit_visibility"] = None
+
     def _project(
         self, draft: TimelineDraft, index: int, unanswered: frozenset[str]
     ) -> ProjectedItem:
@@ -174,11 +184,7 @@ class RecordProjector:
         )
         is_call = draft.kind is DraftKind.TOOL_CALL
         update: dict[str, object] = {"item_id": f"h{draft.order.seq}.{index}"}
-        if self._native_session and draft.kind.is_top_level:
-            if draft.source == UNMATCHED:
-                update["source"] = "native"
-            if draft.part_ref is None:
-                update["user_facing"] = False
+        self._native_session_update(draft, update)
         if item.created_at:
             update["created_at"] = _normalized(item.created_at)
         if is_call and draft.tool_use_id in unanswered:

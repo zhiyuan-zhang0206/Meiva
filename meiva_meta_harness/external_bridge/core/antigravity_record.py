@@ -96,7 +96,7 @@ def _item(draft: TimelineDraft, *, subagent_sender: str | None = None) -> Bridge
             payload=_payload(draft),
             created_at=draft.at,
             source=source,
-            user_facing=draft.kind.is_top_level,
+            reply_mode="bridge" if draft.kind is DraftKind.ASSISTANT_MESSAGE else None,
         ),
     )
 

@@ -23,17 +23,17 @@ describe("Timeline v4 pages", () => {
     const newest = page([
       {
         seq: "10", rev: "11", item_id: "m10", kind: "assistant_message", status: "completed",
-        user_facing: true, show_timestamp: true, payload: "answer", body_state: "available", meta: {},
+        show_timestamp: true, payload: "answer", body_state: "available", meta: {},
       },
     ], { head_seq: "10", head_rev: "11", next_before_seq: "10" });
     const older = page([
       {
         seq: "2", rev: "2", item_id: "m2", kind: "user_message", status: "completed",
-        user_facing: true, show_timestamp: true, payload: "question", body_state: "available", meta: {},
+        show_timestamp: true, payload: "question", body_state: "available", meta: {},
       },
       {
         seq: "9", rev: "9", item_id: "m9", kind: "system_note", status: "completed",
-        note_type: "peer_message", source: "agent:peer", user_facing: false, show_timestamp: true,
+        note_type: "peer_message", source: "agent:peer", show_timestamp: true,
         payload: "peer update", body_state: "available", meta: { input_sender_label: "Peer" },
       },
     ], { head_seq: "10", head_rev: "11", next_before_seq: null });
@@ -46,13 +46,13 @@ describe("Timeline v4 pages", () => {
     const initial = createTimelineState([
       {
         seq: "1", rev: "5", item_id: "m1", kind: "user_message", status: "completed",
-        user_facing: true, show_timestamp: true, payload: "settled", body_state: "available", meta: {},
+        show_timestamp: true, payload: "settled", body_state: "available", meta: {},
       },
     ]);
     const stale = page([
       {
         seq: "1", rev: "1", item_id: "m1", kind: "user_message", status: "pending",
-        user_facing: true, show_timestamp: true, payload: "stale", body_state: "available", meta: {},
+        show_timestamp: true, payload: "stale", body_state: "available", meta: {},
       },
     ]);
     const merged = mergeTimelinePage(initial, stale);
@@ -63,7 +63,7 @@ describe("Timeline v4 pages", () => {
   it("rejects duplicate item_id or invalid kind in a Timeline v4 page", () => {
     const dup = {
       seq: "1", rev: "1", item_id: "dup", kind: "user_message", status: "completed",
-      user_facing: true, show_timestamp: true, payload: "a", body_state: "available", meta: {},
+      show_timestamp: true, payload: "a", body_state: "available", meta: {},
     };
     expect(() => readTimelinePageV4({
       head_seq: "2", head_rev: "2", items: [dup, { ...dup, seq: "2", rev: "2" }],

@@ -3,12 +3,14 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
+from typing import Literal
 
 import httpx
 from pydantic import BaseModel
 
 from base.agents.to_user.models import WorkspaceFileResponse
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
+from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
 from meiva_meta_harness.domain.to_user.host_workspace import WorkspaceFileChunk
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
@@ -31,13 +33,30 @@ class _InboxReceipt(BaseModel):
     inbox_id: int
 
 
+class _ItemMeta(BaseModel):
+    reply_mode: Literal["naive", "prefix", "bridge"] | None = None
+    non_human_wake: bool | None = None
+    explicit_visibility: bool | None = None
+
+
 class _Item(BaseModel):
     item_id: str
     kind: str
     status: str
-    user_facing: bool
+    source: str | None = None
     payload: str
     inbox_id: int | None = None
+    meta: _ItemMeta = _ItemMeta()
+
+    @property
+    def user_facing(self) -> bool:
+        return evaluate_assistant_payload_visibility(
+            self.payload,
+            reply_mode=self.meta.reply_mode,
+            non_human_wake=bool(self.meta.non_human_wake),
+            explicit_visibility=bool(self.meta.explicit_visibility),
+            source=self.source,
+        ).user_facing
 
 
 class _Timeline(BaseModel):
@@ -90,11 +109,18 @@ def _seed_sources(host: Path, report: Path, download: Path) -> None:
         ):
             _ = conn.execute(
                 "INSERT INTO timeline_items "
-                "(seq, rev, item_id, kind, status, user_facing, show_timestamp, payload, "
+                "(seq, rev, item_id, kind, status, show_timestamp, payload, "
                 "body_state, created_at, meta_json) "
-                "VALUES (?, ?, ?, ?, 'completed', 1, 1, ?, "
-                "'available', '2026-12-13T00:00:00+00:00', '{}')",
-                (seq, seq, f"prior:{source}", kind, markdown),
+                "VALUES (?, ?, ?, ?, 'completed', 1, ?, "
+                "'available', '2026-12-13T00:00:00+00:00', ?)",
+                (
+                    seq,
+                    seq,
+                    f"prior:{source}",
+                    kind,
+                    markdown,
+                    '{"reply_mode":"naive"}' if kind == "assistant_message" else "{}",
+                ),
             )
         _ = conn.execute(
             "INSERT INTO timeline_meta (singleton, rev) VALUES (1, 2) "

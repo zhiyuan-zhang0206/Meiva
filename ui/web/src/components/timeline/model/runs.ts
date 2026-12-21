@@ -14,6 +14,7 @@ import { repairStreamingMarkdown } from "@/lib/markdown/streaming-repair";
 
 import { classifyMarker, HARNESS_SWITCH_SOURCE, isSilentMarker } from "./marker-classify";
 import { parseServerTimestampMs } from "./reasoning-clock";
+import { classifyAssistantReply, displayPayloadFor } from "./visibility";
 
 // meiva:note
 // Mirrors base/agents/messages/envelope.py sender classes: agent:*, external_agent:*,
@@ -64,11 +65,12 @@ export type MarkdownMetadataClassifier = (content: string) => boolean;
 export function hasDrawableReplyText(
   item: BackendTimelineItem, isMetadataOnly?: MarkdownMetadataClassifier,
 ): boolean {
-  if (isMetadataOnly?.(item.payload)) return false;
+  const text = displayPayloadFor(item);
+  if (isMetadataOnly?.(text)) return false;
   const streaming = Boolean(item.partial) || item.rawChatPayload !== undefined;
-  if (!streaming) return item.payload.trim().length > 0;
-  if (MARKDOWN_SYNTAX_OR_SPACE.test(item.payload) || FENCE_OPEN_ONLY.test(item.payload)) return false;
-  const repaired = repairStreamingMarkdown(item.payload);
+  if (!streaming) return text.trim().length > 0;
+  if (MARKDOWN_SYNTAX_OR_SPACE.test(text) || FENCE_OPEN_ONLY.test(text)) return false;
+  const repaired = repairStreamingMarkdown(text);
   return !MARKDOWN_SYNTAX_OR_SPACE.test(repaired) && !FENCE_OPEN_ONLY.test(repaired);
 }
 
@@ -101,7 +103,7 @@ export function isSilentTimelineItem(
 export function classifyItem(item: BackendTimelineItem): ItemClass {
   switch (item.kind) {
     case "assistant_message":
-      return item.user_facing === false ? "secondary" : "primary";
+      return classifyAssistantReply(item).userFacing ? "primary" : "secondary";
     case "user_message":
       return "primary";
     case "reasoning":

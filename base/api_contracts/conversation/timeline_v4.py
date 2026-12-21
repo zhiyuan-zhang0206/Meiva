@@ -216,7 +216,11 @@ class TimelineItemMeta(_Wire):
     tool_use_id: str | None = Field(default=None, exclude_if=_omitted)
     tool_is_error: bool | None = Field(default=None, exclude_if=_omitted)
     compact_id: str | None = Field(default=None, exclude_if=_omitted)
-    reply_mode: Literal["naive", "prefix"] | None = Field(default=None, exclude_if=_omitted)
+    reply_mode: Literal["naive", "prefix", "bridge"] | None = Field(
+        default=None, exclude_if=_omitted
+    )
+    non_human_wake: bool | None = Field(default=None, exclude_if=_omitted)
+    explicit_visibility: bool | None = Field(default=None, exclude_if=_omitted)
     harness: StrictHarness | None = Field(default=None, exclude_if=_omitted)
     session_id: str | None = Field(default=None, exclude_if=_omitted)
     provider_turn_id: str | None = Field(default=None, exclude_if=_omitted)
@@ -241,7 +245,6 @@ class TimelineItemV4(_Wire):
     note_type: NoteTypeKey | None = None
     note_harness: StrictHarness | None = None
     source: str | None = None
-    user_facing: bool
     show_timestamp: bool = True
     payload: str
     body_state: StrictTimelineBodyState = TimelineBodyState.AVAILABLE

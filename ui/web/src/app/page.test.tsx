@@ -349,7 +349,7 @@ it("shows external agent label without header badges and passes display_to_user 
     label: "an agent · Architect",
     available: true,
     loading: false,
-    items: [makeItem({ item_id: "1", kind: "assistant_message", payload: "Ready for review", user_facing: true })],
+    items: [makeItem({ item_id: "1", kind: "assistant_message", payload: "Ready for review", reply_mode: "naive" })],
     status: null,
     hasActiveWork: false,
     canSend: true,

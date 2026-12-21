@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+from typing import Literal
+
 from base.api_contracts.conversation.user_delivery import UserDeliveryMode
 
 # meiva:note
@@ -126,3 +129,48 @@ def normalize_last_message_text(text: str) -> str:
     if not matched:
         return text
     return body if body.strip() else ""
+
+
+@dataclass(frozen=True, slots=True)
+class AssistantVisibility:
+    """Stateless read-time classification of a raw assistant message payload."""
+
+    display_text: str
+    user_facing: bool
+
+
+def evaluate_assistant_payload_visibility(
+    payload: str,
+    *,
+    reply_mode: Literal["naive", "prefix", "bridge"] | None = None,
+    non_human_wake: bool = False,
+    explicit_visibility: bool = False,
+    source: str | None = None,
+) -> AssistantVisibility:
+    """Classify a raw `assistant_message` payload without mutating stored text.
+
+    External Bridge rows (`reply_mode == "bridge"`) bypass prefix filtering completely.
+    Managed native-session unmatched rows (`source == "native"` without explicit mode or
+    visibility policy) remain private. All other modes reuse `resolve_agent_reply`.
+    """
+    if reply_mode == "bridge":
+        return AssistantVisibility(display_text=payload, user_facing=True)
+    if source == "native" and reply_mode is None and not explicit_visibility:
+        return AssistantVisibility(display_text=payload, user_facing=False)
+    if reply_mode == "naive":
+        return AssistantVisibility(display_text=payload, user_facing=bool(payload.strip()))
+    if reply_mode == "prefix":
+        display_text, visible = resolve_agent_reply(
+            payload,
+            non_human_wake=non_human_wake,
+            explicit_visibility=explicit_visibility,
+            delivery_mode="prefix",
+        )
+        return AssistantVisibility(display_text=display_text, user_facing=visible)
+    display_text, visible = resolve_agent_reply(
+        payload,
+        non_human_wake=non_human_wake,
+        explicit_visibility=explicit_visibility,
+        delivery_mode=None,
+    )
+    return AssistantVisibility(display_text=display_text, user_facing=visible)

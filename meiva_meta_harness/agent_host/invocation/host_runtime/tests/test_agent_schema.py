@@ -68,7 +68,6 @@ _INDEXES = frozenset(
         "idx_timeline_items_parent",
         "idx_timeline_items_rev",
         "idx_timeline_items_turn_seq",
-        "idx_timeline_items_user_facing_seq",
         "idx_host_inbox_delivery_id",
         "idx_host_llm_usage_ledger_occurred_at",
     ]
@@ -134,11 +133,11 @@ def test_activation_and_local_opens_reject_an_unstamped_database(tmp_path: Path)
     database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
     with closing(sqlite3.connect(database)) as conn:
         _ = conn.execute("PRAGMA user_version = 0")
-    with pytest.raises(SchemaVersionError, match="version 0, expected 4"):
+    with pytest.raises(SchemaVersionError, match="version 0, expected 5"):
         writes.activate(AGENT)
     for write in (False, True):
         with (
-            pytest.raises(SchemaVersionError, match="version 0, expected 4"),
+            pytest.raises(SchemaVersionError, match="version 0, expected 5"),
             writes.local_turn_transaction(AGENT, write=write),
         ):
             pytest.fail("An unstamped database reached the caller")

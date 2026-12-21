@@ -8,9 +8,10 @@ from sqlite3 import Error as SQLiteError
 from typing import TypedDict
 from uuid import UUID
 
-from base.api_contracts.conversation.timeline_v4 import TimelineBodyState
+from base.api_contracts.conversation.timeline_v4 import TimelineBodyState, TimelineItemMeta
 from base.host.boundary.untyped import object_sequence
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
 from meiva_meta_harness.domain.to_user.delivery.read_state import read_state
 
 
@@ -41,32 +42,59 @@ def read_history(
 
 def _read_rows(conn: Connection, *, after_id: int, limit: int) -> list[HistoryEntry]:
     seen = read_state(conn).seen_seq
-    rows = object_sequence(
-        conn.execute(
-            """
-            SELECT seq, created_at, payload, body_state
-            FROM timeline_items
-            WHERE kind = 'assistant_message' AND user_facing = 1 AND seq > ?
-            ORDER BY seq ASC LIMIT ?
-            """,
-            (after_id, limit),
-        ).fetchall()
-    )
     entries: list[HistoryEntry] = []
-    for row in rows:
-        match row:
-            case (int() as seq, str() as created_at, str() as payload, str() as body_state):
-                _ = datetime.fromisoformat(created_at)
-                unavailable = body_state == TimelineBodyState.UNAVAILABLE.value
-                entries.append(
-                    {
-                        "publication_id": str(seq),
-                        "created_at": created_at,
-                        "content": None if unavailable else payload,
-                        "reply_unavailable": unavailable,
-                        "seen": seq <= seen,
-                    }
-                )
-            case _:
-                raise ValueError("Malformed timeline assistant_message row")
+    cursor = after_id
+    batch_size = max(limit, 64)
+    while len(entries) < limit:
+        rows = object_sequence(
+            conn.execute(
+                """
+                SELECT seq, created_at, source, payload, body_state, meta_json
+                FROM timeline_items
+                WHERE kind = 'assistant_message' AND seq > ?
+                ORDER BY seq ASC LIMIT ?
+                """,
+                (cursor, batch_size),
+            ).fetchall()
+        )
+        if not rows:
+            break
+        for row in rows:
+            match row:
+                case (
+                    int() as seq,
+                    str() as created_at,
+                    (str() | None) as source,
+                    str() as payload,
+                    str() as body_state,
+                    str() as meta_json,
+                ):
+                    cursor = seq
+                    _ = datetime.fromisoformat(created_at)
+                    meta = TimelineItemMeta.model_validate_json(meta_json)
+                    unavailable = body_state == TimelineBodyState.UNAVAILABLE.value
+                    vis = evaluate_assistant_payload_visibility(
+                        payload,
+                        reply_mode=meta.reply_mode,
+                        non_human_wake=bool(meta.non_human_wake),
+                        explicit_visibility=bool(meta.explicit_visibility),
+                        source=source,
+                    )
+                    if not (vis.user_facing or unavailable):
+                        continue
+                    entries.append(
+                        {
+                            "publication_id": str(seq),
+                            "created_at": created_at,
+                            "content": None if unavailable else vis.display_text,
+                            "reply_unavailable": unavailable,
+                            "seen": seq <= seen,
+                        }
+                    )
+                    if len(entries) >= limit:
+                        break
+                case _:
+                    raise ValueError("Malformed timeline assistant_message row")
+        if len(rows) < batch_size:
+            break
     return entries

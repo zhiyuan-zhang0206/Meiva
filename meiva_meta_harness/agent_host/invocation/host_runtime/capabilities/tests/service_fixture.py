@@ -82,6 +82,7 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import (
 from meiva_meta_harness.agent_host.invocation.inbound_result import HostDeliverReply
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest, OperationKey
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
+from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_visibility
 from meiva_meta_harness.host.net.read_snapshot import PeerRead
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
@@ -535,8 +536,11 @@ def capability_host(
                 latest_item = TimelineStoreV4().latest_assistant_message(
                     conn, user_facing_only=True
                 )
-                rows = [] if latest_item is None else [latest_item]
-                return rows[0].payload if rows else None
+                return (
+                    None
+                    if latest_item is None
+                    else evaluate_assistant_visibility(latest_item).display_text
+                )
 
         found = await asyncio.to_thread(inline)
         if found is not None:

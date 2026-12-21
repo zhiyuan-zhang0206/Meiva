@@ -18,7 +18,7 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemMeta,
     TimelineItemStatus,
 )
-from base.db.sqlite.schema import read_user_version
+from base.db.sqlite.schema import read_user_version, set_user_version
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.domain.timeline.v4_migration_db import (
@@ -60,7 +60,11 @@ from meiva_meta_harness.domain.timeline.v4_migration_types import (
     parse_harness,
     parse_suggestions,
 )
-from meiva_meta_harness.storage.schemas.timeline_v4 import TIMELINE_V4_VERSION
+from meiva_meta_harness.storage.schemas.timeline_v4 import (
+    TIMELINE_V4_VERSION,
+    TIMELINE_V5_VERSION,
+    upgrade_timeline_v4_to_v5,
+)
 
 _REPLY_MODES: Final[frozenset[str]] = frozenset({"naive", "prefix"})
 _PROJECTED_REPLY_PREFIX: Final[str] = "meiva.projected-turn-reply.v1:"
@@ -214,7 +218,7 @@ def _emit_inbox(
         return
     ctx.seen_inboxes.add(row.inbox_id)
     snap = ctx.snapshot
-    kind, note_type, note_harness, source, user_facing = classify_inbox(row)
+    kind, note_type, note_harness, source = classify_inbox(row)
     turn_key = snap.turn_by_inbox.get(row.inbox_id)
     turn = snap.turns.get(turn_key) if turn_key is not None else None
     if turn is not None:
@@ -253,7 +257,6 @@ def _emit_inbox(
             note_type=note_type,
             note_harness=note_harness,
             source=source,
-            user_facing=user_facing,
             show_timestamp=created_at is not None,
             payload=row.content,
             created_at=created_at,
@@ -320,7 +323,9 @@ def _emit_publication(
     if resolved_step is not None and turn_key is None:
         turn_key = resolved_step.turn_key
     suggestions = parse_suggestions(row.suggestions_json, row.pub_id)
-    meta_fields: dict[str, object] = {"reply_mode": row.mode, "legacy_ref": f"pub:{row.pub_id}"}
+    # Historical v3 publications already had visibility prefixes stripped on write;
+    # store `reply_mode = "naive"` so read-time evaluation keeps them visible verbatim.
+    meta_fields: dict[str, object] = {"reply_mode": "naive", "legacy_ref": f"pub:{row.pub_id}"}
     if suggestions is not None:
         meta_fields["suggestions"] = suggestions
     if resolved_step is not None:
@@ -345,7 +350,6 @@ def _emit_publication(
             turn_id=None if turn_key is None else bounded_id("turn", turn_key, MAX_TURN_ID_LEN),
             kind=TimelineItemKind.ASSISTANT_MESSAGE,
             status=status,
-            user_facing=True,
             payload=payload,
             body_state=body_state,
             created_at=norm_utc(row.created_at),
@@ -436,15 +440,19 @@ def _emit_priors(ctx: _BuildContext, target: list[StagedItem]) -> None:
         kind = (
             TimelineItemKind.USER_MESSAGE if role == "user" else TimelineItemKind.ASSISTANT_MESSAGE
         )
+        meta = (
+            TimelineItemMeta(legacy_ref=legacy_ref, reply_mode="naive")
+            if kind is TimelineItemKind.ASSISTANT_MESSAGE
+            else TimelineItemMeta(legacy_ref=legacy_ref)
+        )
         target.append(
             StagedItem(
                 item_id=item_id,
                 kind=kind,
                 status=TimelineItemStatus.COMPLETED,
-                user_facing=True,
                 payload=content,
                 created_at=norm_utc(created_at),
-                meta=TimelineItemMeta(legacy_ref=legacy_ref),
+                meta=meta,
             )
         )
         ctx.counts = replace(ctx.counts, prior_out=ctx.counts.prior_out + 1)
@@ -505,7 +513,6 @@ def _emit_gap_items(ctx: _BuildContext) -> list[StagedItem]:
                 status=TimelineItemStatus.FAILED,
                 note_type="platform_notice",
                 source="projection_gap",
-                user_facing=False,
                 payload=detail,
                 created_at=norm_utc(observed_at),
                 meta=TimelineItemMeta(
@@ -607,14 +614,29 @@ def migrate_agent_db(
         try:
             raw_version = read_user_version(conn)
             version = -1 if raw_version is None else raw_version
-            if version == TIMELINE_V4_VERSION and skip_already_v4:
+            if version == TIMELINE_V5_VERSION and skip_already_v4:
                 verify_v4_db(conn)
                 return MigrationResult(
                     str(db_path), "already_v4", MigrationCounts(), audit_events=tuple(events)
                 )
-            if version != 3:
-                raise MigrationError(f"Expected user_version=3 for {db_path}, got {version}")
-            counts = _stage_migration(conn, db_path, record_resolver=record_resolver, audit=audit)
+            if version == TIMELINE_V4_VERSION:
+                conn.execute("BEGIN")
+                try:
+                    upgrade_timeline_v4_to_v5(conn)
+                    set_user_version(conn, TIMELINE_V5_VERSION)
+                    conn.commit()
+                except Exception:
+                    if conn.in_transaction:
+                        conn.rollback()
+                    raise
+                verify_v4_db(conn)
+                counts = MigrationCounts()
+            elif version != 3:
+                raise MigrationError(f"Expected user_version=3 or 4 for {db_path}, got {version}")
+            else:
+                counts = _stage_migration(
+                    conn, db_path, record_resolver=record_resolver, audit=audit
+                )
         finally:
             conn.close()
         if not apply:

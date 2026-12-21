@@ -3,18 +3,26 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TypeGuard
+from typing import Literal, TypeGuard
 
-from base.agents.messages.reply_intent import resolve_agent_reply
+from base.api_contracts.conversation.user_delivery import UserDeliveryMode
 from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness.session.transcript.drafts import DraftKind, TimelineDraft
 from meiva.support.sdk.tally import SdkCall
 
 # meiva:note
-# What one timeline draft of a harness record becomes as a `TimelineItem`: reply visibility
-# (`resolve_agent_reply`, which lives above `base/lm`) and the rendering of a tool call are applied here, once,
-# so the projection stays free of both. No item id is decided here: the caller numbers the items.
+# What one timeline draft of a harness record becomes as a `TimelineItem`: raw `assistant_message`
+# payloads are preserved verbatim alongside objective wake/delivery provenance so read-time
+# classifiers evaluate display visibility without mutating stored text. No item id is decided here:
+# the caller numbers the items.
 # meiva:link base/lm/harness/docs/transcript-projection.md
+
+
+def _delivery_mode(value: str | None) -> Literal["naive", "prefix"] | None:
+    if value is None:
+        return None
+    mode = UserDeliveryMode(value)
+    return "naive" if mode is UserDeliveryMode.NAIVE else "prefix"
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,13 +43,14 @@ def item_of(
         case DraftKind.USER_MESSAGE:
             return _inbound(draft, sent_items)
         case DraftKind.ASSISTANT_MESSAGE:
-            payload, user_facing = resolve_agent_reply(
+            return _base(
+                draft,
+                "assistant_message",
                 draft.payload,
+                reply_mode=_delivery_mode(policy.delivery_mode),
                 non_human_wake=non_human,
                 explicit_visibility=policy.explicit_visibility,
-                delivery_mode=policy.delivery_mode,
             )
-            return _base(draft, "assistant_message", payload, user_facing=user_facing)
         case DraftKind.REASONING:
             return _base(draft, "reasoning", draft.payload, measured_duration_ms=draft.reasoning_ms)
         case DraftKind.TOOL_CALL:

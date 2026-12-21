@@ -4,6 +4,7 @@ from base.lm.harness import HarnessCause
 from base.lm.harness.session.transcript.entries import AgentText, Notice, Order
 from meiva_meta_harness.agent_host.history.transcript_timeline.items import ReplyPolicy
 from meiva_meta_harness.agent_host.history.transcript_timeline.project import RecordProjector
+from meiva_meta_harness.domain.timeline.visibility import evaluate_item_visibility
 
 
 def test_record_projector_propagates_non_human_wake() -> None:
@@ -34,7 +35,14 @@ def test_record_projector_propagates_non_human_wake() -> None:
     )
 
     assert [
-        (p.item.payload, p.item.user_facing)
+        (
+            p.item.payload,
+            evaluate_item_visibility(p.item).display_text,
+            evaluate_item_visibility(p.item).user_facing,
+        )
         for p in projected.items
         if p.item.kind == "assistant_message"
-    ] == [("Checking worker...", False), ("All green.", True)]
+    ] == [
+        ("Checking worker...", "Checking worker...", False),
+        ("Meiva agent to user: All green.", "All green.", True),
+    ]

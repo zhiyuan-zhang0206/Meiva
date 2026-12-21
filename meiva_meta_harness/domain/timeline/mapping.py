@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from typing import Literal
 
 from base.agents.messages.envelope import REPLY_SOURCE
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.quote import HostChatQuote
 from base.api_contracts.conversation.timeline_v4 import (
-    TOP_LEVEL_TIMELINE_KINDS,
     TimelineBodyState,
     TimelineItemKind,
     TimelineItemMeta,
@@ -57,18 +57,18 @@ def _inbox_classification(
     principal: str,
     kind: str,
     payload: Mapping[str, object],
-) -> tuple[TimelineItemKind, str | None, str, bool]:
+) -> tuple[TimelineItemKind, str | None, str]:
     if kind == "quota_warning":
-        return TimelineItemKind.SYSTEM_NOTE, "platform_notice", "quota_warning", False
+        return TimelineItemKind.SYSTEM_NOTE, "platform_notice", "quota_warning"
     if kind == "harness_handoff":
-        return TimelineItemKind.SYSTEM_NOTE, "platform_notice", "harness_handoff", False
+        return TimelineItemKind.SYSTEM_NOTE, "platform_notice", "harness_handoff"
     if principal == "user" or principal.startswith("user:"):
         if payload.get("source") == REPLY_SOURCE:
-            return TimelineItemKind.SYSTEM_NOTE, "question_answer", REPLY_SOURCE, False
-        return TimelineItemKind.USER_MESSAGE, None, "user", True
+            return TimelineItemKind.SYSTEM_NOTE, "question_answer", REPLY_SOURCE
+        return TimelineItemKind.USER_MESSAGE, None, "user"
     if principal.startswith(("agent:", "external:")):
-        return TimelineItemKind.SYSTEM_NOTE, "peer_message", principal, False
-    return TimelineItemKind.SYSTEM_NOTE, "platform_notice", principal, False
+        return TimelineItemKind.SYSTEM_NOTE, "peer_message", principal
+    return TimelineItemKind.SYSTEM_NOTE, "platform_notice", principal
 
 
 def _inbox_meta(
@@ -119,7 +119,7 @@ def inbox_item_write(
 ) -> TimelineItemWrite:
     """Convert a newly inserted `host_inbox` row into a `TimelineItemWrite`."""
     payload = _parse_payload(payload_json)
-    item_kind, note_type, source, user_facing = _inbox_classification(
+    item_kind, note_type, source = _inbox_classification(
         principal=principal, kind=kind, payload=payload
     )
     normalized_at = normalize_utc_iso(received_at)
@@ -130,7 +130,6 @@ def inbox_item_write(
         note_type=note_type,
         note_harness=None,
         source=source,
-        user_facing=user_facing,
         show_timestamp=normalized_at is not None,
         payload=content,
         created_at=normalized_at,
@@ -184,13 +183,18 @@ def _provenance_meta_fields(
     provider_turn_id: str | None,
     tool_use_id: str | None,
     tool_is_error: bool | None,
+    reply_mode: Literal["naive", "prefix", "bridge"] | None = None,
 ) -> dict[str, object]:
+    effective_reply_mode = reply_mode if reply_mode is not None else item.reply_mode
     optional: list[tuple[str, object]] = [
         ("reasoning_tokens", item.reasoning_tokens if (item.reasoning_tokens or -1) >= 0 else None),
         ("browser_send_id", item.browser_send_id or None),
         ("tool_name", item.source if item.kind == "tool_call" and item.source else None),
         ("tool_use_id", tool_use_id or None),
         ("tool_is_error", tool_is_error),
+        ("reply_mode", effective_reply_mode),
+        ("non_human_wake", item.non_human_wake),
+        ("explicit_visibility", item.explicit_visibility),
         ("harness", harness),
         ("session_id", session_id or None),
         ("provider_turn_id", provider_turn_id or None),
@@ -206,6 +210,7 @@ def _item_meta_from_timeline_item(
     provider_turn_id: str | None,
     tool_use_id: str | None = None,
     tool_is_error: bool | None = None,
+    reply_mode: Literal["naive", "prefix", "bridge"] | None = None,
 ) -> TimelineItemMeta:
     fields = {
         **_media_meta_fields(item),
@@ -216,6 +221,7 @@ def _item_meta_from_timeline_item(
             provider_turn_id=provider_turn_id,
             tool_use_id=tool_use_id,
             tool_is_error=tool_is_error,
+            reply_mode=reply_mode,
         ),
     }
     return TimelineItemMeta.model_validate(fields)
@@ -234,7 +240,7 @@ def timeline_item_write_from_item(
     tool_use_id: str | None = None,
     tool_is_error: bool | None = None,
     body_state: TimelineBodyState = TimelineBodyState.AVAILABLE,
-    user_facing: bool | None = None,
+    reply_mode: Literal["naive", "prefix", "bridge"] | None = None,
 ) -> TimelineItemWrite:
     """Convert a locked-6-kind `TimelineItem` into a `TimelineItemWrite`."""
     kind = TimelineItemKind(item.kind)
@@ -247,11 +253,6 @@ def timeline_item_write_from_item(
         note_harness = None
     if note_type is None:
         note_harness = None
-    effective_user_facing = (
-        user_facing
-        if user_facing is not None
-        else (bool(item.user_facing) if kind in TOP_LEVEL_TIMELINE_KINDS else False)
-    )
     created_at = normalize_utc_iso(item.created_at)
     started_at = normalize_utc_iso(item.started_at)
     ended_at = normalize_utc_iso(item.ended_at)
@@ -264,7 +265,6 @@ def timeline_item_write_from_item(
         note_type=note_type,
         note_harness=note_harness,
         source=item.source,
-        user_facing=effective_user_facing,
         show_timestamp=item.show_timestamp,
         payload=item.payload,
         body_state=body_state,
@@ -278,6 +278,7 @@ def timeline_item_write_from_item(
             provider_turn_id=provider_turn_id,
             tool_use_id=tool_use_id,
             tool_is_error=tool_is_error,
+            reply_mode=reply_mode,
         ),
     )
 
@@ -288,7 +289,7 @@ def publication_item_write(
     source_key: str,
     content: str,
     created_at: datetime,
-    reply_mode: str = "naive",
+    reply_mode: Literal["naive", "prefix", "bridge"] = "naive",
     suggestions: tuple[str, ...] = (),
     turn_id: str | None = None,
     harness: Harness | None = None,
@@ -319,7 +320,6 @@ def publication_item_write(
         kind=TimelineItemKind.ASSISTANT_MESSAGE,
         status=status,
         source=None,
-        user_facing=True,
         show_timestamp=True,
         payload=content,
         body_state=body_state,
@@ -352,7 +352,6 @@ def projection_gap_item_write(
         note_type="platform_notice",
         note_harness=None,
         source="projection_gap",
-        user_facing=False,
         show_timestamp=True,
         payload=detail,
         created_at=normalize_utc_iso(observed_at),

@@ -57,6 +57,7 @@ from meiva_meta_harness.agent_host.history.transcript_timeline.record.read impor
     read_sealed_record_bodies,
 )
 from meiva_meta_harness.agent_host.history.transcript_timeline.tests.support import window, write
+from meiva_meta_harness.domain.timeline.visibility import evaluate_item_visibility
 
 STAMP = "2026-11-13T08:00:00Z"
 
@@ -185,7 +186,7 @@ def test_a_long_background_turn_keeps_reply_visibility_across_pages(tmp_path: Pa
     full = window(file, harness="antigravity").timeline_items
     page = window(file, harness="antigravity", limit=1).timeline_items
     assert page[-1] == full[-1]
-    assert page[-1].user_facing is False
+    assert evaluate_item_visibility(page[-1]).user_facing is False
 
 
 def test_invalid_input_and_notice_report_shape_without_logging_body() -> None:

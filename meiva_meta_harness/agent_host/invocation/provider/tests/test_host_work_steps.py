@@ -14,6 +14,7 @@ from base.lm.harness import (
     TurnStarted,
 )
 from meiva_meta_harness.agent_host.invocation.provider.work_steps import ProviderWorkSteps
+from meiva_meta_harness.domain.timeline.visibility import evaluate_item_visibility
 
 
 async def test_work_items_wait_for_input_and_keep_only_parent_activity() -> None:
@@ -47,11 +48,12 @@ async def test_work_items_wait_for_input_and_keep_only_parent_activity() -> None
     items = tuple(recorded.values())
     assert [(item.kind, item.payload) for item in items] == [
         ("reasoning", "A **thought**"),
-        ("assistant_message", "A private note"),
+        ("assistant_message", "MEIVA_HIDE_FROM_USER\nA private note"),
         ("tool_call", "ls -l"),
         ("tool_call_output", "Error\nexit status 1"),
     ]
-    assert not items[1].user_facing
+    vis = evaluate_item_visibility(items[1])
+    assert (vis.display_text, vis.user_facing) == ("A private note", False)
     assert items[2].source == "Bash" and not items[2].activity_pending
 
 

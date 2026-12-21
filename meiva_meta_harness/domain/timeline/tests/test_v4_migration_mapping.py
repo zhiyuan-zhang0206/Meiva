@@ -27,7 +27,6 @@ def test_classify_inbox_accepts_machine_schedule_principal() -> None:
         "platform_notice",
         None,
         "machine-schedule:office-mini",
-        False,
     )
 
 

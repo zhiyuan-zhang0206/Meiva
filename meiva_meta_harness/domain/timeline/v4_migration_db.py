@@ -23,13 +23,14 @@ from meiva_meta_harness.domain.timeline.v4_migration_types import (
     StagedItem,
     parse_harness,
 )
+from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
 from meiva_meta_harness.storage.schemas.timeline_v4 import (
     DROP_HOST_PROJECTED_TURNS_SQL,
     DROP_V3_TIMELINE_TABLES_SQL,
     DROPPED_V3_TIMELINE_TABLES,
     HOST_PROJECTED_TURNS_V4_DDL,
     TIMELINE_V4_TABLES_DDL,
-    TIMELINE_V4_VERSION,
+    TIMELINE_V5_VERSION,
 )
 
 REQUIRED_V3_TABLES: Final[frozenset[str]] = frozenset(
@@ -198,8 +199,8 @@ def commit_staged_file(
 def _verify_v4_tables_and_version(conn: sqlite3.Connection) -> None:
     raw_version = read_user_version(conn)
     version = -1 if raw_version is None else raw_version
-    if version != TIMELINE_V4_VERSION:
-        raise MigrationError(f"Expected user_version={TIMELINE_V4_VERSION}, got {version}")
+    if version != TIMELINE_V5_VERSION:
+        raise MigrationError(f"Expected user_version={TIMELINE_V5_VERSION}, got {version}")
     tables = table_names(conn)
     missing = {"timeline_meta", "timeline_items", "host_projected_turns"} - tables
     if missing:
@@ -521,7 +522,6 @@ def _build_insert_row(idx: int, item: StagedItem) -> tuple[object, ...]:
         note_type=item.note_type,
         note_harness=item.note_harness,
         source=item.source,
-        user_facing=item.user_facing,
         show_timestamp=item.show_timestamp,
         payload=item.payload,
         body_state=item.body_state,
@@ -542,7 +542,6 @@ def _build_insert_row(idx: int, item: StagedItem) -> tuple[object, ...]:
         validated.note_type,
         None if validated.note_harness is None else validated.note_harness.value,
         validated.source,
-        int(validated.user_facing),
         int(validated.show_timestamp),
         validated.payload,
         validated.body_state.value,
@@ -574,7 +573,14 @@ def _remap_seen_seq(
             (
                 idx
                 for idx, item in enumerate(staged, start=1)
-                if item.kind is TimelineItemKind.ASSISTANT_MESSAGE and item.user_facing
+                if item.kind is TimelineItemKind.ASSISTANT_MESSAGE
+                and evaluate_assistant_payload_visibility(
+                    item.payload,
+                    reply_mode=item.meta.reply_mode,
+                    non_human_wake=bool(item.meta.non_human_wake),
+                    explicit_visibility=bool(item.meta.explicit_visibility),
+                    source=item.source,
+                ).user_facing
             ),
             default=0,
         )
@@ -655,10 +661,10 @@ def commit_v4_tables(
             """
             INSERT INTO timeline_items (
                 seq, rev, item_id, turn_id, parent_item_id, kind, status,
-                note_type, note_harness, source, user_facing, show_timestamp,
+                note_type, note_harness, source, show_timestamp,
                 payload, body_state, created_at, started_at, ended_at,
                 inbox_id, source_key, meta_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             insert_rows,
         )
@@ -675,7 +681,7 @@ def commit_v4_tables(
         _rebuild_turns(conn, turns, pub_item_id_by_pub_id)
         for drop_sql in DROP_V3_TIMELINE_TABLES_SQL:
             _ = conn.execute(drop_sql)
-        set_user_version(conn, TIMELINE_V4_VERSION)
+        set_user_version(conn, TIMELINE_V5_VERSION)
         conn.commit()
     except Exception:
         if conn.in_transaction:

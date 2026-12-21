@@ -34,7 +34,6 @@ def _item(
         item_id=item_id,
         kind=kind,
         status=status,
-        user_facing=kind is TimelineItemKind.ASSISTANT_MESSAGE,
         payload=payload,
     )
 

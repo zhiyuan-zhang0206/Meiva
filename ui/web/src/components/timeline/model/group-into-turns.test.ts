@@ -207,10 +207,10 @@ describe("groupIntoTurns", () => {
       item("user_message", "user"),
       item("system_note", "agent:10", undefined, { note_type: "peer_message" }),
       item("reasoning"),
-      item("assistant_message", null, undefined, { user_facing: false, payload: "internal ack" }),
+      item("assistant_message", null, undefined, { reply_mode: "prefix", payload: "internal ack" }),
       item("system_note", "agent:11", undefined, { note_type: "peer_message" }),
-      item("assistant_message", null, undefined, { user_facing: false, payload: "still internal" }),
-      item("assistant_message", null, undefined, { user_facing: true, payload: "All workers done." }),
+      item("assistant_message", null, undefined, { reply_mode: "prefix", payload: "still internal" }),
+      item("assistant_message", null, undefined, { reply_mode: "naive", payload: "All workers done." }),
     ];
     const groups = groupIntoTurns(items, { collapseTurns: true, liveIndex: null });
     expect(kinds(groups)).toEqual([
@@ -269,9 +269,9 @@ describe("groupIntoTurns", () => {
     const trailingInternal = [
       item("user_message", "user", "1.0", { payload: "deploy" }),
       item("system_note", "agent:10", "2.0", { note_type: "peer_message", payload: "done" }),
-      item("assistant_message", null, "3.0", { user_facing: false, payload: "internal ack" }),
+      item("assistant_message", null, "3.0", { reply_mode: "prefix", payload: "internal ack" }),
       item("system_note", "agent:11", "4.0", { note_type: "peer_message", payload: "all green" }),
-      item("assistant_message", null, "5.0", { user_facing: false, payload: "Release shipped." }),
+      item("assistant_message", null, "5.0", { reply_mode: "prefix", payload: "Release shipped." }),
       item("reasoning", null, "6.0", { payload: "post-check" }),
     ];
     expect(kinds(groupIntoTurns(trailingInternal, { collapseTurns: true, liveIndex: null }))).toEqual([
@@ -281,7 +281,7 @@ describe("groupIntoTurns", () => {
 
     const superseded = [
       ...trailingInternal,
-      item("assistant_message", null, "7.0", { user_facing: false, payload: "Cleanup finished." }),
+      item("assistant_message", null, "7.0", { reply_mode: "prefix", payload: "Cleanup finished." }),
     ];
     expect(kinds(groupIntoTurns(superseded, { collapseTurns: true, liveIndex: null }))).toEqual([
       "single(user_message@0)",
@@ -289,18 +289,18 @@ describe("groupIntoTurns", () => {
     ]);
   });
 
-  it("keeps a partially streamed display header in the work block", () => {
+  it("withholds a partially streamed display header fragment instead of rendering a primary reply", () => {
     const partialHeader = [
-      item("assistant_message", null, "1.0", { user_facing: false, payload: "Earlier note" }),
+      item("assistant_message", null, "1.0", { reply_mode: "prefix", payload: "Earlier note" }),
       item("reasoning", null, "2.0", { payload: "thinking" }),
       item("assistant_message", null, "2.1", {
-        user_facing: false,
+        reply_mode: "prefix",
         payload: "MEIVA_DISPLAY",
         rawChatPayload: "MEIVA_DISPLAY",
       }),
     ];
     expect(kinds(groupIntoTurns(partialHeader, { collapseTurns: true, liveIndex: 2 }))).toEqual([
-      "turn(3@0)",
+      "turn(2@0)",
     ]);
   });
 });

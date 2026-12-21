@@ -38,7 +38,6 @@ it("opens stream with after_rev, advances lastRevRef on item_upsert, and trigger
             item_id: "item-1",
             kind: "assistant_message",
             status: "completed",
-            user_facing: true,
             show_timestamp: true,
             payload: "done",
             body_state: "available",

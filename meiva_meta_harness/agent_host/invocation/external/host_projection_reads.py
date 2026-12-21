@@ -21,6 +21,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
+from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_visibility
 
 _STORE = TimelineStoreV4()
 
@@ -48,7 +49,7 @@ class ProjectionReader:
                 item = _STORE.latest_assistant_message(conn, user_facing_only=True)
                 if item is None or item.body_state is TimelineBodyState.UNAVAILABLE:
                     return None
-                return item.payload
+                return evaluate_assistant_visibility(item).display_text
 
         return await asyncio.to_thread(snapshot)
 
@@ -74,7 +75,7 @@ class ProjectionReader:
                         item = _STORE.get_item(conn, item_id)
                         if item is None or item.body_state is TimelineBodyState.UNAVAILABLE:
                             return None
-                        return item.payload
+                        return evaluate_assistant_visibility(item).display_text
                     case _:
                         return None
 

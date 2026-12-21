@@ -42,6 +42,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import OTHER_AGENT
+from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_visibility
 from meiva_meta_harness.host.host_bootstrap import meiva_token_file
 from meiva_meta_harness.storage.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
 
@@ -368,7 +369,9 @@ async def test_sdk_restart_delivers_handoff_without_another_user_input(
         found_queued = False
         for _ in range(160):
             if any(
-                i.kind is TimelineItemKind.ASSISTANT_MESSAGE and i.payload == queued
+                i.kind is TimelineItemKind.ASSISTANT_MESSAGE
+                and (vis := evaluate_assistant_visibility(i)).user_facing
+                and vis.display_text == queued
                 for i in (await _read_timeline(client, agent)).items
             ):
                 found_queued = True
@@ -417,9 +420,10 @@ async def test_subscription_balance_does_not_change_delivery(
         replies: list[str] = []
         for _ in range(160):
             replies = [
-                i.payload
+                vis.display_text
                 for i in (await _read_timeline(client, agent)).items
                 if i.kind is TimelineItemKind.ASSISTANT_MESSAGE
+                and (vis := evaluate_assistant_visibility(i)).user_facing
             ]
             if len(replies) >= 2:
                 break

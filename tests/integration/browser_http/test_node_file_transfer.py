@@ -3,6 +3,7 @@ from collections.abc import Callable
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 import httpx
@@ -12,6 +13,7 @@ from pydantic import BaseModel
 from base.agents.to_user.models import WorkspaceDirListing, WorkspaceFileResponse
 from base.api_contracts.conversation.quote import HostChatQuote
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
+from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
 from meiva_meta_harness.domain.to_user.host_workspace import WorkspaceFileChunk
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
@@ -51,15 +53,28 @@ class _AttachmentRef(BaseModel):
 class _ItemMeta(BaseModel):
     attachments: list[_AttachmentRef] = []
     quote: HostChatQuote | None = None
+    reply_mode: Literal["naive", "prefix", "bridge"] | None = None
+    non_human_wake: bool | None = None
+    explicit_visibility: bool | None = None
 
 
 class _Item(BaseModel):
     kind: str
     status: str
-    user_facing: bool
+    source: str | None = None
     payload: str
     inbox_id: int | None = None
     meta: _ItemMeta = _ItemMeta()
+
+    @property
+    def user_facing(self) -> bool:
+        return evaluate_assistant_payload_visibility(
+            self.payload,
+            reply_mode=self.meta.reply_mode,
+            non_human_wake=bool(self.meta.non_human_wake),
+            explicit_visibility=bool(self.meta.explicit_visibility),
+            source=self.source,
+        ).user_facing
 
 
 class _Timeline(BaseModel):
@@ -216,9 +231,18 @@ async def _check_agent_reply(
     user_item, reply = pair
     assert user_item.meta.attachments[0].id == _FILE
     assert user_item.meta.quote == quote
-    assert reply.payload == (
+    expected_reply = (
         "[Agent generated file](./sent-report.md)\n\n![Agent generated image](./sent-image.png)"
     )
+    assert reply.payload == f"MEIVA_DISPLAY_TO_USER\n{expected_reply}"
+    vis = evaluate_assistant_payload_visibility(
+        reply.payload,
+        reply_mode=reply.meta.reply_mode,
+        non_human_wake=bool(reply.meta.non_human_wake),
+        explicit_visibility=bool(reply.meta.explicit_visibility),
+        source=reply.source,
+    )
+    assert (vis.display_text, vis.user_facing) == (expected_reply, True)
     response = await client.get(
         f"{_AGENT}/files/content",
         params={
@@ -330,10 +354,10 @@ def _seed_prior_item(database: Path, item_id: str, content: str) -> None:
     with AGENT_DB.write(database, darwin=False, timeout_s=5.0) as conn:
         _ = conn.execute(
             "INSERT INTO timeline_items "
-            "(seq, rev, item_id, kind, status, user_facing, show_timestamp, payload, "
+            "(seq, rev, item_id, kind, status, show_timestamp, payload, "
             "body_state, created_at, meta_json) "
-            "VALUES (1, 1, ?, 'assistant_message', 'completed', 1, 1, ?, "
-            "'available', '2026-12-13T00:00:00+00:00', '{}')",
+            "VALUES (1, 1, ?, 'assistant_message', 'completed', 1, ?, "
+            "'available', '2026-12-13T00:00:00+00:00', '{\"reply_mode\":\"naive\"}')",
             (item_id, content),
         )
         _ = conn.execute(

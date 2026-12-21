@@ -10,6 +10,7 @@ from base.api_contracts.conversation.timeline_v4 import TimelineBodyState, Timel
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
+from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_visibility
 
 _STORE = TimelineStoreV4()
 
@@ -33,7 +34,7 @@ async def valid_host_quote(
                     item.kind is TimelineItemKind.SYSTEM_NOTE and item.note_type == "peer_message"
                 )
             if item.kind is TimelineItemKind.ASSISTANT_MESSAGE:
-                return item.user_facing
+                return evaluate_assistant_visibility(item).user_facing
             if item.kind is TimelineItemKind.SYSTEM_NOTE:
                 return item.note_type != "peer_message"
             return item.kind in (

@@ -403,7 +403,7 @@ describe("detail-block duration display", () => {
         items={[
           makeItem({ item_id: "1.0", kind: "assistant_message", payload: "hi" }),
           makeItem({ item_id: "2.0", kind: "reasoning", payload: "thought", started_at: start, ended_at: end }),
-          makeItem({ item_id: "2.1", kind: "assistant_message", user_facing: false, payload: "internal", started_at: end, ended_at: end }),
+          makeItem({ item_id: "2.1", kind: "assistant_message", reply_mode: "prefix", payload: "internal", started_at: end, ended_at: end }),
           makeItem({ item_id: "3.0", kind: "assistant_message", payload: "done" }),
         ]}
       />,
@@ -615,7 +615,7 @@ describe("detail-block duration display", () => {
     render(<TimelineView items={[
       makeItem({ item_id: "1.0", kind: "system_note", payload: "", show_timestamp: false, runtimeTurnBoundary: "turn_opened", started_at: start, ended_at: start }),
       makeItem({ item_id: "2.0", kind: "reasoning", payload: "thinking", started_at: start, ended_at: reasonEnd }),
-      makeItem({ item_id: "3.0", kind: "assistant_message", payload: "answer", user_facing: true, started_at: reasonEnd, ended_at: end }),
+      makeItem({ item_id: "3.0", kind: "assistant_message", payload: "answer", reply_mode: "naive", started_at: reasonEnd, ended_at: end }),
       makeItem({ item_id: "4.0", kind: "system_note", payload: "", show_timestamp: false, runtimeTurnBoundary: "turn_ended", started_at: end, ended_at: end }),
     ]} />);
     expect(screen.getAllByTestId("turn-toggle").map((heading) => heading.textContent)).toEqual(["Worked for 4s"]);
@@ -683,7 +683,7 @@ describe("TimelineView expanded work block height", () => {
   it("keeps historical turns collapsed until opened, then renders them at their natural height", () => {
     const { container } = render(<TimelineView items={[
       makeItem({ item_id: "1.0", kind: "reasoning", payload: "Earlier thought" }),
-      makeItem({ item_id: "1.1", kind: "assistant_message", user_facing: false, payload: "Earlier progress" }),
+      makeItem({ item_id: "1.1", kind: "assistant_message", reply_mode: "prefix", payload: "Earlier progress" }),
       makeItem({ item_id: "2.0", kind: "assistant_message", payload: "Reply" }),
       makeItem({ item_id: "3.0", kind: "tool_call", payload: "latest()" }),
     ]} />);

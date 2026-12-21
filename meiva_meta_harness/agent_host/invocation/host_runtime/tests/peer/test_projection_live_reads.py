@@ -60,6 +60,7 @@ def _record_turn(
             profile=RecordProfile("claude_code"),
             now=fixed_now(),
             has_reply=not failed,
+            reply_mode="naive",
             reply_text=None if failed else reply_text,
         )
 

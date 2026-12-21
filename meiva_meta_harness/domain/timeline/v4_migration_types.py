@@ -85,7 +85,6 @@ class StagedItem:
     item_id: str
     kind: TimelineItemKind
     status: TimelineItemStatus
-    user_facing: bool
     payload: str
     turn_id: str | None = None
     parent_item_id: str | None = None

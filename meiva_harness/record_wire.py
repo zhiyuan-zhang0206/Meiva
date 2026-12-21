@@ -11,6 +11,7 @@ from uuid import UUID
 
 from langchain_core.messages import BaseMessage
 
+from base.agents.messages.reply_intent import evaluate_assistant_payload_visibility
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.harness.arp.jsonl import (
     CommittedInput,
@@ -134,21 +135,21 @@ def _timeline_evidence(
             included = item.inbound_id in inbox_ids
         if included:
             selected.append(item)
-    reply = (
-        None
-        if interrupted
-        else next(
-            (
-                item.payload
-                for item in reversed(selected)
-                if item.kind == "assistant_message"
-                and item.user_facing
-                and not item.activity_pending
-                and item.payload.strip()
-            ),
-            None,
-        )
-    )
+    reply: str | None = None
+    if not interrupted:
+        for item in reversed(selected):
+            if item.kind != "assistant_message" or item.activity_pending:
+                continue
+            vis = evaluate_assistant_payload_visibility(
+                item.payload,
+                reply_mode=item.reply_mode,
+                non_human_wake=bool(item.non_human_wake),
+                explicit_visibility=bool(item.explicit_visibility),
+                source=item.source,
+            )
+            if vis.user_facing and vis.display_text.strip():
+                reply = vis.display_text
+                break
     return tuple(selected), reply
 
 

@@ -12,6 +12,7 @@ from base.api_contracts.conversation.timeline_v4 import TimelineBodyState, Timel
 from meiva.support.to_user.document import read_workspace_document
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
+from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_visibility
 
 _DOC_PREFIX = "host-doc"
 _SCOPE = "0"
@@ -53,4 +54,5 @@ class LinkedReply:
                 or item.body_state is TimelineBodyState.UNAVAILABLE
             ):
                 return None
-            return item.payload
+            vis = evaluate_assistant_visibility(item)
+            return vis.display_text if vis.user_facing else None

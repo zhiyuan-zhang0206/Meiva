@@ -27,12 +27,16 @@ class SchemaVersionError(BaseException):
     """
 
 
+type SchemaMigration = tuple[int, int, Callable[[Connection], None]]
+
+
 @dataclass(frozen=True, slots=True)
 class SqliteSchema:
     """The target ``PRAGMA user_version`` and complete DDL for one database file."""
 
     version: int
     ddl: str
+    migrations: tuple[SchemaMigration, ...] = ()
 
     def __post_init__(self) -> None:
         if self.version < 1:
@@ -69,29 +73,60 @@ def ensure_database(
     """Verify or install the schema and initialize required rows in the same transaction."""
     if database.exists():
         with _read_transaction(database, timeout_s=timeout_s) as conn:
-            _ = _needs_install(conn, database, schema)
+            _ = _install_action(conn, database, schema)
         _repair_private_mode(database)
     else:
         _repair_private_mode(database)
     with _write_transaction(database, darwin=darwin, timeout_s=timeout_s) as conn:
-        if _needs_install(conn, database, schema):
+        action, steps = _install_action(conn, database, schema)
+        if action == "install":
             for statement in _ddl_statements(schema.ddl):
                 _ = conn.execute(statement)
+            _ = conn.execute(f"PRAGMA user_version = {schema.version}")
+        elif action == "migrate":
+            for step in steps:
+                step(conn)
             _ = conn.execute(f"PRAGMA user_version = {schema.version}")
         if initialize is not None:
             initialize(conn)
         _repair_private_mode(database)
 
 
-def _needs_install(conn: Connection, database: Path, schema: SqliteSchema) -> bool:
+def _migration_plan(
+    current: int, target: int, migrations: tuple[SchemaMigration, ...]
+) -> tuple[Callable[[Connection], None], ...] | None:
+    by_source: dict[int, tuple[int, Callable[[Connection], None]]] = {}
+    for source, dest, step in migrations:
+        if source in by_source:
+            raise ValueError(f"Duplicate SQLite schema migration from version {source}")
+        by_source[source] = (dest, step)
+    plan: list[Callable[[Connection], None]] = []
+    seen: set[int] = set()
+    cursor = current
+    while cursor != target:
+        if cursor in seen or cursor not in by_source:
+            return None
+        seen.add(cursor)
+        dest, step = by_source[cursor]
+        plan.append(step)
+        cursor = dest
+    return tuple(plan)
+
+
+def _install_action(
+    conn: Connection, database: Path, schema: SqliteSchema
+) -> tuple[str, tuple[Callable[[Connection], None], ...]]:
     version = _user_version(conn, database)
     if version == schema.version:
-        return False
+        return "none", ()
     has_objects = (
         object_of(conn.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone) is not None
     )
     if version == 0 and not has_objects:
-        return True
+        return "install", ()
+    plan = _migration_plan(version, schema.version, schema.migrations)
+    if plan is not None:
+        return "migrate", plan
     raise SchemaVersionError(
         f"{database}: SQLite schema version {version}, expected {schema.version}; "
         "run the one final migration"

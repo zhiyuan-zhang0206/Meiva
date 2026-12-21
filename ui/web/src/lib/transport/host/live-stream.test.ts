@@ -8,7 +8,6 @@ const sampleItem = {
   item_id: "item-1",
   kind: "assistant_message",
   status: "streaming",
-  user_facing: true,
   show_timestamp: true,
   payload: "reply: é",
   body_state: "available",

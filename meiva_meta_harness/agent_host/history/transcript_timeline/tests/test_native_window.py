@@ -18,6 +18,7 @@ from meiva_meta_harness.agent_host.history.transcript_timeline.tests.support imp
     with_wire_ids,
     write,
 )
+from meiva_meta_harness.domain.timeline.visibility import evaluate_item_visibility
 
 
 def test_native_inputs_are_private_and_a_proved_input_keeps_its_envelope(tmp_path: Path) -> None:
@@ -35,8 +36,12 @@ def test_native_inputs_are_private_and_a_proved_input_keeps_its_envelope(tmp_pat
     items = window(file, native_session=True, sent={"sent": [inbound(5)]}).timeline_items
     inputs = [item for item in items if item.kind == "user_message"]
     assert [(item.inbound_id, item.source) for item in inputs] == [(5, "user"), (None, "native")]
-    assert inputs[1].user_facing is False
-    assert all(not item.user_facing for item in items if item.kind == "assistant_message")
+    assert inputs[1].source == "native"
+    assert all(
+        not evaluate_item_visibility(item).user_facing
+        for item in items
+        if item.kind == "assistant_message"
+    )
     assert any(item.kind == "system_note" and item.source == "background_task" for item in items)
 
 

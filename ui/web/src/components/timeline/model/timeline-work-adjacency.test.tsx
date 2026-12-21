@@ -26,7 +26,7 @@ it.each([
     await preloadChatMarkdown();
     render(<TimelineView items={[
       makeItem({ item_id: "before", kind: "reasoning", payload: "Prior work" }),
-      makeItem({ item_id: "reply", kind: "assistant_message", payload, user_facing: true, partial }),
+      makeItem({ item_id: "reply", kind: "assistant_message", payload, reply_mode: "naive", partial }),
       makeItem({ item_id: "after", kind: "reasoning", payload: "Following work" }),
     ]} />);
     expect(screen.queryByTestId("agent-message-prose")).toBeNull();
@@ -45,7 +45,7 @@ it.each([
   await preloadChatMarkdown();
   render(<TimelineView items={[
     makeItem({ item_id: "before", kind: "reasoning", payload: "Prior work" }),
-    makeItem({ item_id: "reply", kind: "assistant_message", payload, user_facing: true }),
+    makeItem({ item_id: "reply", kind: "assistant_message", payload, reply_mode: "naive" }),
     makeItem({ item_id: "after", kind: "reasoning", payload: "Following work" }),
   ]} />);
   expect(screen.getByTestId("agent-message-prose")).toBeTruthy();

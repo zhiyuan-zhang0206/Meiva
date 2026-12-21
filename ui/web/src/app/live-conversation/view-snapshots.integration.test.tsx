@@ -55,13 +55,13 @@ const replyPage: TimelinePageV4 = {
   items: [
     {
       seq: "1", rev: "1", item_id: "inbox:1", kind: "user_message", status: "completed",
-      source: "user", inbox_id: 1, user_facing: true, show_timestamp: true,
+      source: "user", inbox_id: 1, show_timestamp: true,
       payload: "Status check", body_state: "available", created_at: "2026-12-15T07:59:50Z", meta: {},
     },
     {
       seq: "11", rev: "11", item_id: "pub:11", kind: "assistant_message", status: "completed",
-      user_facing: true, show_timestamp: true,
-      payload: "Latest reply", body_state: "available", created_at: "2026-12-15T08:00:00Z", meta: {},
+      show_timestamp: true,
+      payload: "Latest reply", body_state: "available", created_at: "2026-12-15T08:00:00Z", meta: { reply_mode: "naive" },
     },
   ],
 };

@@ -209,7 +209,6 @@ def acknowledge(conn: Connection, body: BridgeAck) -> BridgeAckResult:
                 note_type=existing.note_type,
                 note_harness=existing.note_harness,
                 source=existing.source,
-                user_facing=existing.user_facing,
                 show_timestamp=existing.show_timestamp,
                 payload=existing.payload,
                 body_state=existing.body_state,

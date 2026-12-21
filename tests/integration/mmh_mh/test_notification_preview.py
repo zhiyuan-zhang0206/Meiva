@@ -321,7 +321,7 @@ async def test_preview_resolves_claude_codex_and_antigravity_projected_replies(
                 stored,
                 mode="prefix",
                 created_at=_NOW,
-                reply_text=f"{label} preview",
+                reply_text=f"MEIVA_DISPLAY_TO_USER\n{label} preview",
             )
         _ = sources
         projection = ProjectionReader(

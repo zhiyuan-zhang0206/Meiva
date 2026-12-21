@@ -168,7 +168,6 @@ def test_timeline_item_note_constraints_and_page_cursors() -> None:
             kind=TimelineItemKind.TOOL_CALL,
             status=TimelineItemStatus.COMPLETED,
             note_type="platform_notice",
-            user_facing=False,
             payload="ls",
         )
     with pytest.raises(ValidationError):
@@ -179,7 +178,6 @@ def test_timeline_item_note_constraints_and_page_cursors() -> None:
             kind=TimelineItemKind.SYSTEM_NOTE,
             status=TimelineItemStatus.COMPLETED,
             note_harness=Harness.MEIVA,
-            user_facing=False,
             payload="note",
         )
     note = TimelineItemV4(
@@ -190,7 +188,6 @@ def test_timeline_item_note_constraints_and_page_cursors() -> None:
         status=TimelineItemStatus.COMPLETED,
         note_type="custom_future_note",
         note_harness=Harness.CODEX,
-        user_facing=False,
         payload="hello",
         body_state=TimelineBodyState.AVAILABLE,
         created_at="2026-12-20T18:00:01.123Z",
@@ -215,7 +212,6 @@ def test_sse_stream_frame_union_and_utf8_delta_budget() -> None:
         item_id="m:1",
         kind=TimelineItemKind.ASSISTANT_MESSAGE,
         status=TimelineItemStatus.STREAMING,
-        user_facing=True,
         payload="",
     )
     upsert = ItemUpsertFrame(rev="12", item=streaming, delta_seq=0)

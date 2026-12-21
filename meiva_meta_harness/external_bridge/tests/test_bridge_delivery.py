@@ -198,7 +198,7 @@ def test_native_projection_waits_for_complete_rows_and_resets_on_replacement(
     assert isinstance(item, BridgeProjection)
     assert item.item.kind == "assistant_message"
     assert item.item.payload == "Selected native reply"
-    assert item.item.user_facing is True
+    assert item.item.reply_mode == "bridge"
     state.stage(point, payloads)
     detached = tmp_path / "detached.jsonl"
     _ = detached.write_text(row.replace("Selected native reply", "A different reply") + "\n")
@@ -314,7 +314,7 @@ def test_native_projection_includes_subagent_calls_and_outputs(tmp_path: Path) -
     items = [p.item for p in payloads if isinstance(p, BridgeProjection)]
 
     calls = [item for item in items if item.kind == "tool_call"]
-    assert all(item.user_facing is False for item in calls)
+    assert all(item.reply_mode is None for item in calls)
     assert [c.source for c in calls] == ["invoke_subagent", "send_message", "manage_subagents"]
     assert json.loads(calls[0].payload) == {
         "Role": "Rollout Worker",
@@ -338,7 +338,7 @@ def test_native_projection_tags_typed_system_notes(tmp_path: Path) -> None:
     notes = [
         p.item for p in payloads if isinstance(p, BridgeProjection) and p.item.kind == "system_note"
     ]
-    assert all(item.user_facing is False for item in notes)
+    assert all(item.reply_mode is None for item in notes)
     assert [(n.note_type, n.note_harness, n.source) for n in notes] == [
         ("subagent_message", "antigravity", f"subagent:{child_id}"),
         ("background_task", "antigravity", "background_task"),

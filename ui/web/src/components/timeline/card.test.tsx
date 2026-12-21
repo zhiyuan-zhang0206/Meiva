@@ -119,7 +119,7 @@ describe("messageCardConfig", () => {
     expect(cfg!.fixedDefault).toBe(true);
     expect(cfg!.copy).toBe(true);
 
-    const internalCfg = messageCardConfig(item("assistant_message", { user_facing: false }));
+    const internalCfg = messageCardConfig(item("assistant_message", { reply_mode: "prefix" }));
     expect(internalCfg!.fixedDefault).toBe(true);
     expect(internalCfg!.copy).toBe(true);
   });
@@ -631,7 +631,7 @@ describe("CardHeader", () => {
     ["tool_call", { source: "run_command", payload: "{\"command\":\"pnpm test\"}" }],
     ["tool_call_output", { payload: "line 1\nline 2" }],
     ["reasoning", { payload: "thinking" }],
-    ["assistant_message", { user_facing: false, payload: "internal note" }],
+    ["assistant_message", { reply_mode: "prefix", payload: "internal note" }],
   ] as const)("makes expanded %s CardHeader sticky below TurnBlock header and non-sticky when collapsed", (kind, overrides) => {
     const workItem = item(kind, overrides);
     const cfg = messageCardConfig(workItem)!;

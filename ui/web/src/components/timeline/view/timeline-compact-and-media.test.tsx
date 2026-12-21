@@ -70,8 +70,8 @@ describe("continuous compact history", () => {
       makeItem({ item_id: "1.0", kind: "system_note", note_type: "compact_summary", note_harness: "meiva", payload: "summary 2", created_at: "2026-05-15T12:00:07Z" }),
       makeItem({ item_id: "2.0", kind: "system_note", source: "memory", payload: "mem 2", created_at: "2026-05-15T12:00:07Z" }),
       makeItem({ item_id: "3.0", kind: "reasoning", payload: "t2", created_at: "2026-05-15T12:00:10Z", started_at: "2026-05-15T12:00:07Z", ended_at: "2026-05-15T12:00:10Z" }),
-      makeItem({ item_id: "3.1", kind: "assistant_message", payload: "internal note", user_facing: false, created_at: "2026-05-15T12:00:10Z", started_at: "2026-05-15T12:00:10Z", ended_at: "2026-05-15T12:00:10Z" }),
-      makeItem({ item_id: "4.0", kind: "assistant_message", payload: "final user reply", user_facing: true, created_at: "2026-05-15T12:00:10Z" }),
+      makeItem({ item_id: "3.1", kind: "assistant_message", payload: "internal note", reply_mode: "prefix", created_at: "2026-05-15T12:00:10Z", started_at: "2026-05-15T12:00:10Z", ended_at: "2026-05-15T12:00:10Z" }),
+      makeItem({ item_id: "4.0", kind: "assistant_message", payload: "final user reply", reply_mode: "naive", created_at: "2026-05-15T12:00:10Z" }),
     ];
     const { container } = render(<TimelineView items={items} />);
     const turns = container.querySelectorAll("[data-turn-id]");

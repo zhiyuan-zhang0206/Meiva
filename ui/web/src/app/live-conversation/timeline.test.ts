@@ -24,7 +24,6 @@ function item(overrides: Partial<TimelineItemV4Wire> & Pick<TimelineItemV4Wire, 
   return {
     kind: "assistant_message",
     status: "completed",
-    user_facing: true,
     show_timestamp: true,
     payload: "",
     body_state: "available",
@@ -145,12 +144,12 @@ describe("Timeline v4 view model helpers", () => {
       item({
         item_id: "note:1", seq: "2", rev: "2", kind: "system_note", status: "completed",
         note_type: "peer_message", note_harness: "claude_code", source: "agent:peer",
-        user_facing: false, payload: "ping",
+        payload: "ping",
         meta: { input_sender_label: "Worker", input_sender_alias: "7" },
       }),
       item({
         item_id: "reply:1", seq: "3", rev: "3", kind: "assistant_message", status: "completed",
-        user_facing: true, payload: "done", meta: { suggestions: ["Ship it"] },
+        payload: "done", meta: { reply_mode: "naive", suggestions: ["Ship it"] },
       }),
     ]);
     const ordered = orderedTimelineItems(state);

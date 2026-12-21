@@ -184,7 +184,7 @@ class HostFixture:
                     note_type=item.note_type,
                     note_harness=None if item.note_harness is None else item.note_harness.value,
                     source=item.source,
-                    user_facing=item.user_facing,
+                    reply_mode=item.meta.reply_mode,
                     show_timestamp=item.show_timestamp,
                 ),
             )

@@ -16,6 +16,7 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
     OTHER_AGENT,
 )
 from meiva_meta_harness.domain.peer_contract.trust import canonical_json
+from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
 from meiva_meta_harness.host.host_bootstrap import MEIVA_TOKEN_FILE_NAME
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
@@ -395,22 +396,49 @@ async def _wait_for_upsert_item(
                 return item
 
 
+def _item_visibility(item: dict[str, JsonValue]) -> tuple[str, bool]:
+    meta = item.get("meta")
+    reply_mode = meta.get("reply_mode") if isinstance(meta, dict) else None
+    non_human = meta.get("non_human_wake") if isinstance(meta, dict) else False
+    explicit = meta.get("explicit_visibility") if isinstance(meta, dict) else False
+    source = item.get("source")
+    payload = item.get("payload")
+    if not isinstance(payload, str):
+        return "", False
+    vis = evaluate_assistant_payload_visibility(
+        payload,
+        reply_mode=reply_mode if reply_mode in ("naive", "prefix", "bridge") else None,
+        non_human_wake=bool(non_human),
+        explicit_visibility=bool(explicit),
+        source=source if isinstance(source, str) else None,
+    )
+    return vis.display_text, vis.user_facing
+
+
 async def _wait_for_streamed_text(lines: AsyncIterator[str], expected: str) -> None:
+    items: dict[str, dict[str, JsonValue]] = {}
     buffers: dict[str, str] = {}
     while True:
         name, data = await _next_event(lines)
         if name == "item_upsert":
             item = _VALUES.validate_python(data["item"])
-            if item["kind"] == "assistant_message" and item["user_facing"] is True:
-                item_id = str(item["item_id"])
+            if item["kind"] != "assistant_message":
+                continue
+            item_id = str(item["item_id"])
+            if item["status"] == "streaming":
+                items[item_id] = item
                 buffers[item_id] = str(item["payload"])
-                if expected in buffers[item_id]:
-                    return
+            display_text, user_facing = _item_visibility(item)
+            if user_facing and expected in display_text:
+                return
         elif name == "item_delta":
             item_id = str(data["item_id"])
             if item_id in buffers:
                 buffers[item_id] += str(data["delta"])
-                if expected in buffers[item_id]:
+                display_text, user_facing = _item_visibility(
+                    {**items[item_id], "payload": buffers[item_id]}
+                )
+                if user_facing and expected in display_text:
                     return
 
 
@@ -480,8 +508,8 @@ async def _exercise_live_chat(
             response.is_success
             and any(
                 item["kind"] == "assistant_message"
-                and item["user_facing"] is True
-                and item["payload"] == "first second"
+                and _item_visibility(item)[1] is True
+                and _item_visibility(item)[0] == "first second"
                 for item in timeline_rows(response)
             )
         ),

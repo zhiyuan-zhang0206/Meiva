@@ -148,8 +148,10 @@ def _assert_root_steps(steps: tuple[TimelineItem, ...]) -> None:
     }
     assert all("private output" in step.payload for step in outputs)
     assert [
-        (step.payload, step.user_facing) for step in steps if step.kind == "assistant_message"
-    ] == [("Hidden note", False)]
+        (step.payload, step.explicit_visibility)
+        for step in steps
+        if step.kind == "assistant_message"
+    ] == [("MEIVA_HIDE_FROM_USER\nHidden note", True)]
 
 
 def test_a_background_report_absorbed_mid_turn_does_not_unseal_the_turn(tmp_path: Path) -> None:
@@ -235,5 +237,7 @@ def test_parsed_claude_context_replays_work_at_absolute_record_offsets(tmp_path:
     assert text == "MEIVA_HIDE_FROM_USER\nworked"
     assert [step.source for step in steps if step.kind == "tool_call"] == ["Read"]
     assert [
-        (step.payload, step.user_facing) for step in steps if step.kind == "assistant_message"
-    ] == [("worked", False)]
+        (step.payload, step.explicit_visibility)
+        for step in steps
+        if step.kind == "assistant_message"
+    ] == [("MEIVA_HIDE_FROM_USER\nworked", True)]

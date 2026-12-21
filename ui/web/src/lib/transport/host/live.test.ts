@@ -19,7 +19,7 @@ const samplePage: TimelinePageV4 = {
   active_turn_id: null, run_status: "idle", server_now: "2026-12-21T00:00:00Z",
   items: [{
     seq: "37", rev: "37", item_id: "inbox:37", kind: "user_message", status: "completed",
-    source: "user", inbox_id: 37, user_facing: true, show_timestamp: true,
+    source: "user", inbox_id: 37, show_timestamp: true,
     payload: "Fixture", body_state: "available", created_at: "2026-12-21T00:00:00Z", meta: {},
   }],
 };
@@ -224,7 +224,7 @@ describe("live Chat transport", () => {
     const items = Array.from({ length: 70 }, (_, idx) => ({
       seq: String(idx + 1), rev: String(idx + 1), item_id: `call-${idx}`,
       kind: "tool_call" as const, status: "completed" as const, source: "Read",
-      user_facing: false, show_timestamp: true, payload: "/path", body_state: "available" as const, meta: {},
+      show_timestamp: true, payload: "/path", body_state: "available" as const, meta: {},
     }));
     const page = { ...samplePage, head_seq: "70", head_rev: "70", items };
     expect(readTimelinePageV4(page)).toEqual(page);

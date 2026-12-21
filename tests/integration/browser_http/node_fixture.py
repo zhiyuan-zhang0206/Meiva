@@ -340,9 +340,9 @@ def seed_publications(home: Path) -> Path:
         for publication_id, source_key, mode, content, _ref in publications:
             _ = conn.execute(
                 "INSERT INTO timeline_items "
-                "(seq, rev, item_id, kind, status, user_facing, show_timestamp, payload, "
+                "(seq, rev, item_id, kind, status, show_timestamp, payload, "
                 "body_state, created_at, source_key, meta_json) "
-                "VALUES (?, ?, ?, 'assistant_message', 'completed', 1, 1, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, 'assistant_message', 'completed', 1, ?, ?, ?, ?, ?)",
                 (
                     publication_id,
                     publication_id,

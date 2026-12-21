@@ -90,7 +90,6 @@ def _chat_examples(attachment: AttachmentInfo) -> dict[str, Example]:
         kind=TimelineItemKind.USER_MESSAGE,
         status=TimelineItemStatus.COMPLETED,
         source="user",
-        user_facing=True,
         payload="Hello",
         created_at="2026-12-21T00:00:00Z",
         inbox_id=1,
