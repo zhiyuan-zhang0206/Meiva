@@ -33,7 +33,10 @@ class AgentStatus(StrEnum):
 
 
 class LivenessState(StrEnum):
-    """Observed reachability, separate from agent lifecycle intent."""
+    """Observed host/machine reachability, separate from agent lifecycle and liveness.
+
+    Per-agent execution liveness lives in ``base.api_contracts.agent_liveness.AgentLivenessState``.
+    """
 
     ONLINE = "online"
     OFFLINE = "offline"

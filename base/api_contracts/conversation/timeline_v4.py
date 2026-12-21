@@ -17,6 +17,7 @@ from typing import Annotated, Final, Literal, Self
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
+from base.api_contracts.agent_liveness import AgentLivenessState
 from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery
 from base.api_contracts.conversation.quote import HostChatQuote
 from base.api_contracts.conversation.timeline_note_registry import (
@@ -275,6 +276,8 @@ class TimelinePageV4(_Wire):
     next_after_seq: Seq | None = None
     active_turn_id: TurnIdText | None = None
     run_status: AttachedRunStatus
+    working: bool | None = Field(default=None, exclude_if=_omitted)
+    liveness: AgentLivenessState | None = Field(default=None, exclude_if=_omitted)
     server_now: UtcInstant
 
     @model_validator(mode="after")

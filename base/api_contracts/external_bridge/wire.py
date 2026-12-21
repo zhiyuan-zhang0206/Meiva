@@ -28,6 +28,10 @@ type PositiveSeq = Annotated[int, Field(ge=1, le=MAX_SEQ)]
 type Watermark = Annotated[int, Field(ge=0, le=MAX_SEQ)]
 
 
+def _unset(value: object) -> bool:
+    return value is None
+
+
 class BridgeWire(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True, hide_input_in_errors=True)
 
@@ -103,11 +107,16 @@ class BridgeBackgroundItem(BridgeWire):
     started_at: Annotated[float, Field(allow_inf_nan=False)] | None = None
     active_workers_count: Annotated[int, Field(ge=0)] = 0
     scheduled_at: Annotated[float, Field(allow_inf_nan=False)] | None = None
+    working: bool = False
+    has_live_schedule: bool = False
+    has_live_background: bool = False
+    active_descendants_count: Annotated[int, Field(ge=0)] = 0
 
 
 class BridgeStatus(BridgeWire):
     kind: Literal["status"] = "status"
     status: AttachedRunStatus
+    working: bool | None = Field(default=None, exclude_if=_unset)
     background_items: (
         Annotated[list[BridgeBackgroundItem], Field(max_length=MAX_BRIDGE_BACKGROUND_ITEMS)] | None
     ) = None

@@ -11,6 +11,7 @@ from base.agents.to_user.models import (
     WorkspaceFileResponse,
 )
 from base.api_contracts.agent_contract import AgentStatus, Harness
+from base.api_contracts.agent_liveness import AgentLivenessState
 from base.api_contracts.conversation.ask import AnswerQuestions, QuestionResult
 from base.api_contracts.conversation.context_breakdown import (
     ContextBreakdownResponse,
@@ -131,6 +132,7 @@ _RESPONSE_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     ActiveSchedule,
     AgentCost,
     AgentInspectStatistics,
+    AgentLivenessState,
     AgentMachineRow,
     AgentRoster,
     AgentStatus,

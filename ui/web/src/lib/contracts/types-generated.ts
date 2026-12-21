@@ -62,6 +62,7 @@ export interface components {
             applied_window_hours?: number | null;
             cost: components["schemas"]["AgentCost"];
         };
+        AgentLivenessState: "working" | "active" | "idle" | "unavailable";
         AgentMachineRow: {
             name: string;
             description?: string | null;
@@ -416,6 +417,11 @@ export interface components {
             shells?: components["schemas"]["LiveShell"][] | null;
             active_shells_count: number;
             active_workers_count?: number | null;
+            working?: boolean | null;
+            active?: boolean | null;
+            liveness?: components["schemas"]["AgentLivenessState"] | null;
+            active_descendants_count?: number | null;
+            active_hidden_descendants_count?: number | null;
             parent?: components["schemas"]["LiveAgentParent"] | null;
             kind?: ("cluster" | "external") | null;
             last_seen_at?: string | null;
@@ -452,6 +458,13 @@ export interface components {
             active_shells_count: number;
             active_schedules_count: number;
             active_workers_count: number;
+            working?: boolean | null;
+            active?: boolean | null;
+            liveness?: components["schemas"]["AgentLivenessState"] | null;
+            has_live_schedule?: boolean | null;
+            has_live_background?: boolean | null;
+            active_descendants_count?: number | null;
+            active_hidden_descendants_count?: number | null;
         };
         LiveSubscriptionBalances: {
             observed_at: string;
@@ -475,12 +488,19 @@ export interface components {
             shells?: components["schemas"]["LiveShell"][] | null;
             active_shells_count: number;
             active_workers_count?: number | null;
+            working?: boolean | null;
+            active?: boolean | null;
+            liveness?: components["schemas"]["AgentLivenessState"] | null;
+            active_descendants_count?: number | null;
+            active_hidden_descendants_count?: number | null;
             parent?: components["schemas"]["LiveAgentParent"] | null;
             kind?: ("cluster" | "external") | null;
             last_seen_at?: string | null;
             llm_model?: components["schemas"]["_DisplayText"] | null;
             reasoning_effort?: components["schemas"]["_DisplayText"] | null;
             spawned_at?: string | null;
+            has_live_schedule?: boolean | null;
+            has_live_background?: boolean | null;
             worker?: components["schemas"]["LiveSubagent"] | null;
             worker_observations?: components["schemas"]["WorkerObservation"][] | null;
         };
@@ -981,6 +1001,8 @@ export interface components {
             next_after_seq?: string | null;
             active_turn_id?: string | null;
             run_status: "running" | "idle" | "unavailable";
+            working?: boolean | null;
+            liveness?: components["schemas"]["AgentLivenessState"] | null;
             server_now: string;
         };
         TimelineStreamFrame: components["schemas"]["ItemUpsertFrame"] | components["schemas"]["ItemDeltaFrame"] | components["schemas"]["ResyncFrame"];

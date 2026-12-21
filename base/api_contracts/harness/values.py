@@ -3,6 +3,9 @@
 from base.api_contracts.harness.agent_run_status import AgentRunStatus as AgentRunStatus
 from base.api_contracts.harness.agent_run_status import AttachedRunStatus as AttachedRunStatus
 from base.api_contracts.harness.agent_run_status import (
+    agent_liveness_from_attached as agent_liveness_from_attached,
+)
+from base.api_contracts.harness.agent_run_status import (
     agent_run_status_from_attached as agent_run_status_from_attached,
 )
 from base.api_contracts.harness.attachment_info import MAX_UPLOAD_BYTES as MAX_UPLOAD_BYTES
