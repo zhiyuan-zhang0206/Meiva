@@ -28,7 +28,7 @@ export function SidebarBody(props: InnerProps) {
             <p>{showHidden ? "No agents yet." : "No visible agents."}</p>
           </div>
         ) : (
-          <ul className="py-1 px-1.5">
+          <ul className="py-1">
             <LiveAgentTree
               rows={roots}
               active={props.activeId}

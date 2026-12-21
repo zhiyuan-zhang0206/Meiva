@@ -1,14 +1,22 @@
 "use client";
 
+import * as Popover from "@radix-ui/react-popover";
 import { SquareTerminal } from "lucide-react";
 import { useMemo } from "react";
 
-import { AgentHoverGroup, AgentRowPill, AgentRowWorkingSlot } from "@/components/agents/agent-row";
+import {
+  AgentHoverContent,
+  AgentHoverGroup,
+  AgentModelDetails,
+  AgentRowPill,
+  AgentRowWorkingSlot,
+  LIVE_LIVENESS_LABELS,
+  useAgentRowHover,
+} from "@/components/agents/agent-row";
 import { LiveAgentTree, visibleAgentTree, type LiveNode } from "@/components/agent-sidebar/live-tree";
 import { activeLiveSubagents, AGENT_ACTIVITIES, RowActivity } from "@/components/agents/row-activity";
 import { Section } from "@/components/inspector/inspector-section";
-import { WorkingRing } from "@/components/ui/working-ring";
-import { agentLivenessState, isAgentActive, isAgentUuid, isAgentWorking, liveConversationAddress, type AgentUuid, type LiveConversationLink, type LiveShell, type LiveSubagent } from "@/lib/contracts/types";
+import { agentLivenessState, isAgentActive, isAgentUuid, isAgentWorking, liveConversationAddress, type AgentLivenessState, type AgentUuid, type LiveConversationLink, type LiveShell, type LiveSubagent } from "@/lib/contracts/types";
 import { useNow } from "@/lib/format/now/use-now";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { formatRelative, formatUptime } from "@/lib/format/time";
@@ -133,38 +141,99 @@ function SubagentHoverDetails({ startedAt, schedules }: {
   );
 }
 
+function ObservedSessionHoverCard({
+  name,
+  scope,
+  node,
+  liveness,
+  model,
+  timestamp,
+}: {
+  name: string;
+  scope: string;
+  node?: string | null;
+  liveness?: AgentLivenessState;
+  model?: string | null;
+  timestamp?: string | null;
+}) {
+  const now = useWallDate();
+  const activeTime = timestamp ? formatRelative(timestamp, now) : null;
+  return (
+    <AgentHoverContent>
+      <p className="font-mono text-xs font-semibold leading-snug break-words">
+        {name}
+      </p>
+      <div className="mt-1.5 space-y-1 text-[11px]">
+        <p className={cn("items-center gap-1.5 text-muted-foreground", MIN_W_0, FLEX)}>
+          {liveness && (
+            <>
+              <span className="shrink-0 text-popover-foreground">{LIVE_LIVENESS_LABELS[liveness]}</span>
+              <span aria-hidden>·</span>
+            </>
+          )}
+          <span className="shrink-0">{scope}</span>
+          {node && (
+            <>
+              <span aria-hidden>·</span>
+              <span className="truncate font-mono">{node}</span>
+            </>
+          )}
+        </p>
+        {activeTime && (
+          <p className="tabular-nums text-muted-foreground">{`Active ${activeTime}`}</p>
+        )}
+        <AgentModelDetails model={model} />
+      </div>
+    </AgentHoverContent>
+  );
+}
+
 function ObservedSession({ worker }: { worker: LiveSubagent }) {
-  const now = useNow(1_000, useWallNow());
   const name = worker.label ?? "(unnamed)";
   const scope = harnessSessionScope(harnessDisplayName(worker.harness));
   const timestamp = worker.last_active_at ?? worker.started_at;
   const working = isAgentWorking(worker);
   const liveness = agentLivenessState(worker);
-  const showActiveCue = !working && liveness === "active";
+  const { hoverOpen, onMouseEnter, onMouseLeave } = useAgentRowHover(
+    worker.external_id ?? name,
+    false,
+  );
   return (
     <li className="agent-row-item">
-      <AgentRowPill depth={0} active={false}>
-        <span className={cn(MIN_W_0, FLEX_1)} title={`${name} · ${scope}`}>
-          <span className="block truncate">{name}</span>
-          <span className="block truncate text-[10.5px] text-muted-foreground">
-            {showActiveCue ? `${scope} · Active` : scope}
-          </span>
-          {working && <span className="sr-only">{STATUS_WORKING}</span>}
-        </span>
-        <RowActivity agent={{
-          active_shells_count: worker.active_shells_count,
-          active_schedules_count: worker.active_schedules_count,
-          active_workers_count: worker.active_descendants_count ?? worker.active_workers_count,
-          has_live_background: worker.has_live_background,
-          has_live_schedule: worker.has_live_schedule,
-        }} />
-        {timestamp && (
-          <time dateTime={timestamp} title={timestamp} className="ml-1 shrink-0 text-[10.5px] text-muted-foreground">
-            {formatRelative(timestamp, now)}
-          </time>
+      <Popover.Root open={hoverOpen}>
+        <Popover.Anchor asChild>
+          <div className="relative">
+            <AgentRowPill depth={0} active={false}>
+              <span
+                className={cn(MIN_W_0, FLEX_1, "cursor-default truncate")}
+                onMouseEnter={onMouseEnter}
+                onMouseLeave={onMouseLeave}
+              >
+                {name}
+                {working && <span className="sr-only">{STATUS_WORKING}</span>}
+              </span>
+              <RowActivity agent={{
+                active_shells_count: worker.active_shells_count,
+                active_schedules_count: worker.active_schedules_count,
+                active_workers_count: worker.active_descendants_count ?? worker.active_workers_count,
+                has_live_background: worker.has_live_background,
+                has_live_schedule: worker.has_live_schedule,
+              }} />
+              <AgentRowWorkingSlot working={working} />
+            </AgentRowPill>
+          </div>
+        </Popover.Anchor>
+        {hoverOpen && (
+          <ObservedSessionHoverCard
+            name={name}
+            scope={scope}
+            node={worker.node}
+            liveness={liveness}
+            model={worker.model}
+            timestamp={timestamp}
+          />
         )}
-        <AgentRowWorkingSlot working={working} />
-      </AgentRowPill>
+      </Popover.Root>
     </li>
   );
 }
@@ -174,9 +243,11 @@ export function ShellsSection({ shells }: { shells?: readonly LiveShell[] }) {
   const { Icon, section, title } = AGENT_ACTIVITIES.shells;
   return (
     <Section icon={<Icon className="size-3" aria-hidden />} title={title} focusTarget={section} badge={String(shells.length)}>
-      <ul className="space-y-1">
-        {shells.map((task) => <BackgroundTaskRow key={task.task_id} task={task} />)}
-      </ul>
+      <AgentHoverGroup>
+        <ul className="space-y-1">
+          {shells.map((task) => <BackgroundTaskRow key={task.task_id} task={task} />)}
+        </ul>
+      </AgentHoverGroup>
     </Section>
   );
 }
@@ -194,31 +265,50 @@ function BackgroundTaskRow({ task }: { task: LiveShell }) {
   const subtitle = isHarness
     ? `${kind} · ${harnessName}`
     : `${kind}${shellSessionId != null ? ` · #${shellSessionId}` : ""}`;
-  const tooltip = isHarness
-    ? `${task.label ?? "(unnamed)"} · ${harnessSessionScope(harnessName)}`
-    : undefined;
+  const label = task.label ?? "(unnamed)";
+  const { hoverOpen, onMouseEnter, onMouseLeave } = useAgentRowHover(task.task_id, false);
   return (
     <li className="rounded-md border border-border bg-sidebar-accent/40">
-      <div className={cn(FLEX, "items-center")}>
-        <div className={cn(FLEX, MIN_W_0, "w-full items-center gap-2 rounded px-2.5 py-2 text-left")} title={tooltip}>
-          <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          <span className={cn(MIN_W_0, FLEX_1)}>
-            <span className="block break-words text-xs font-medium">
-              {task.label ?? "(unnamed)"}
+      <Popover.Root open={hoverOpen}>
+        <Popover.Anchor asChild>
+          <div
+            className={cn(FLEX, MIN_W_0, "w-full cursor-default items-center gap-2 rounded px-2.5 py-1.5 text-left")}
+            onMouseEnter={onMouseEnter}
+            onMouseLeave={onMouseLeave}
+          >
+            <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <span className={cn(MIN_W_0, FLEX_1)}>
+              <span className="block truncate text-xs font-medium">
+                {label}
+              </span>
+              <span className="block truncate text-[10.5px] text-muted-foreground">
+                {subtitle}
+              </span>
             </span>
-            <span className="block text-[10.5px] text-muted-foreground">
-              {subtitle}
-            </span>
-          </span>
-          <span className="shrink-0 text-right text-[10.5px] text-muted-foreground">
-            <span className={cn(FLEX, "items-center justify-end gap-1")}>
-              <WorkingRing className="size-3" />
-              Running
-            </span>
-            {duration != null && <span className="font-mono tabular-nums">{formatUptime(duration)}</span>}
-          </span>
-        </div>
-      </div>
+            {duration != null && (
+              <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-muted-foreground">
+                {formatUptime(duration)}
+              </span>
+            )}
+          </div>
+        </Popover.Anchor>
+        {hoverOpen && (
+          <AgentHoverContent testId="shell-hover-card" className="w-72 max-w-[calc(100vw-1rem)]">
+            <p className="font-mono text-xs font-medium leading-snug break-words">
+              {label}
+            </p>
+            <p className="mt-1.5 text-[10.5px] text-muted-foreground">
+              {isHarness ? harnessSessionScope(harnessName) : subtitle}
+              {duration != null && (
+                <>
+                  {" · "}
+                  <span className="font-mono tabular-nums">{formatUptime(duration)}</span>
+                </>
+              )}
+            </p>
+          </AgentHoverContent>
+        )}
+      </Popover.Root>
     </li>
   );
 }

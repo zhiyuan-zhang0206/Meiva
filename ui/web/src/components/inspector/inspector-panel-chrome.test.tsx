@@ -74,7 +74,9 @@ it("focuses current Subagents and renders background activity on idling hidden a
   expect(screen.queryByText("Created")).toBeNull();
 });
 
-it("renders harness-internal subagents and active shells in CurrentInspector", () => {
+it("renders harness-internal subagents and active shells in CurrentInspector", async () => {
+  vi.useFakeTimers();
+  const longCommand = "pnpm exec vitest run src/components/inspector/inspector-panel-chrome.test.tsx --reporter=verbose";
   render(
     <WallClockProvider wallNow={() => Date.parse("2026-12-16T00:05:00Z")}>
       <CurrentInspector
@@ -89,7 +91,7 @@ it("renders harness-internal subagents and active shells in CurrentInspector", (
             },
             {
               task_id: "harness:task-1", kind: "shell", source: "harness", harness: "claude_code",
-              status: "running", label: "pnpm test --watch", started_at: "2026-12-16T00:03:00Z",
+              status: "running", label: longCommand, started_at: "2026-12-16T00:03:00Z",
               inspectable: false, uptime_seconds: null, shell_session_id: null, expires_at: null,
             },
           ],
@@ -116,17 +118,40 @@ it("renders harness-internal subagents and active shells in CurrentInspector", (
   expect(within(shellsRegion).getByText("2")).toBeTruthy();
   expect(within(shellsRegion).getByText("dev-box")).toBeTruthy();
   expect(within(shellsRegion).getByText("Shell · #0")).toBeTruthy();
-  expect(within(shellsRegion).getByText("pnpm test --watch")).toBeTruthy();
+  const longShellLabel = within(shellsRegion).getByText(longCommand);
+  expect(longShellLabel.className).toContain("truncate");
   expect(within(shellsRegion).getByText("Shell · Claude Code")).toBeTruthy();
+  expect(within(shellsRegion).queryByText("Running")).toBeNull();
+  expect(within(shellsRegion).queryAllByTestId("working-ring")).toHaveLength(0);
   expect(within(shellsRegion).queryAllByRole("button")).toHaveLength(0);
+
+  fireEvent.mouseEnter(longShellLabel);
+  await act(() => vi.advanceTimersByTimeAsync(400));
+  const shellTooltip = within(screen.getByTestId("shell-hover-card"));
+  expect(shellTooltip.getByText(longCommand)).toBeTruthy();
+  expect(shellTooltip.getByText(/Claude Code session/)).toBeTruthy();
+  fireEvent.mouseLeave(longShellLabel);
+  expect(screen.queryByTestId("shell-hover-card")).toBeNull();
 
   const subagentsRegion = screen.getByRole("region", { name: "Descendants" });
   expect(within(subagentsRegion).getByText("2")).toBeTruthy();
-  expect(within(subagentsRegion).getByText("Codebase Researcher").closest("a, button")).toBeNull();
-  expect(within(subagentsRegion).getByText("Antigravity session")).toBeTruthy();
+  const antigravityRow = within(subagentsRegion).getByText("Codebase Researcher");
+  expect(antigravityRow.closest("a, button")).toBeNull();
+  expect(within(subagentsRegion).queryByText("Antigravity session")).toBeNull();
+  expect(within(subagentsRegion).queryByText("Claude Code session")).toBeNull();
+  expect(subagentsRegion.querySelectorAll("time")).toHaveLength(0);
   expect(within(subagentsRegion).getByText("Explore repo").closest("a, button")).toBeNull();
-  expect(within(subagentsRegion).getByText("Claude Code session")).toBeTruthy();
   expect(within(subagentsRegion).getByTitle("1 active descendant")).toBeTruthy();
+
+  fireEvent.mouseEnter(antigravityRow);
+  await act(() => vi.advanceTimersByTimeAsync(400));
+  const descendantTooltip = within(screen.getByRole("tooltip"));
+  expect(descendantTooltip.getByText("Codebase Researcher")).toBeTruthy();
+  expect(descendantTooltip.getByText("Antigravity session")).toBeTruthy();
+  expect(descendantTooltip.getByText("Working")).toBeTruthy();
+  expect(descendantTooltip.getByText("Active 1m ago")).toBeTruthy();
+  fireEvent.mouseLeave(antigravityRow);
+  expect(screen.queryByRole("tooltip")).toBeNull();
 });
 
 it("navigates to live platform subagent UUID when alias is absent", () => {
@@ -195,6 +220,8 @@ it("opens the shared Inspector hover card with the sidebar delay and warm transi
     "Active 1m ago", "2 active schedules", "Unread update from the agent"]) {
     expect(card.getByText(text)).toBeTruthy();
   }
+  expect(card.queryByText("Model")).toBeNull();
+  expect(card.queryByText("Effort")).toBeNull();
 
   fireEvent.mouseLeave(first);
   expect(screen.queryByRole("tooltip")).toBeNull();
@@ -246,7 +273,8 @@ it("shows the same visible descendants and nesting as the sidebar", () => {
   expect(useStore.getState().activeId).toBe(grandchild);
 });
 
-it("shows Active without WorkingRing on active-only ObservedSession and hides Descendants when all children are idle", () => {
+it("shows Active in hover card without inline subtitle or WorkingRing on active-only ObservedSession and hides Descendants when all children are idle", async () => {
+  vi.useFakeTimers();
   const root = "0190a000-0000-7000-8000-000000000201";
   const idleChild = "0190a000-0000-7000-8000-000000000202";
   useStore.getState().setActiveId(201);
@@ -308,10 +336,19 @@ it("shows Active without WorkingRing on active-only ObservedSession and hides De
   const descendants = within(screen.getByRole("region", { name: "Descendants" }));
   expect(descendants.getByText("1")).toBeTruthy();
   expect(descendants.queryByRole("button", { name: "#202" })).toBeNull();
-  expect(descendants.getByText("Waiting Coordinator")).toBeTruthy();
-  expect(descendants.getByText("Antigravity session · Active")).toBeTruthy();
+  const coordinator = descendants.getByText("Waiting Coordinator");
+  expect(descendants.queryByText(/Antigravity session/)).toBeNull();
+  expect(descendants.queryByText("1m ago")).toBeNull();
   expect(descendants.getByTitle("Active background work")).toBeTruthy();
   expect(descendants.getByTitle("Active schedule")).toBeTruthy();
   expect(descendants.getByTitle("2 active descendants")).toBeTruthy();
   expect(container.querySelectorAll("[data-testid=working-ring]")).toHaveLength(0);
+
+  fireEvent.mouseEnter(coordinator);
+  await act(() => vi.advanceTimersByTimeAsync(400));
+  const tooltip = within(screen.getByRole("tooltip"));
+  expect(tooltip.getByText("Waiting Coordinator")).toBeTruthy();
+  expect(tooltip.getByText("Active")).toBeTruthy();
+  expect(tooltip.getByText("Antigravity session")).toBeTruthy();
+  expect(tooltip.getByText("Active 1m ago")).toBeTruthy();
 });

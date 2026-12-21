@@ -1,6 +1,9 @@
 import { readLiveRosterResult } from "@/lib/transport/host/live-wire";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { AgentRowPill, ATTENTION_BAR_CLASS } from "@/components/agents/agent-row";
 
 import { BAR_DIVIDER_CLASS } from "@/lib/layout/layout";
 import { LiveChatViewProvider } from "@/lib/transport/transport-context";
@@ -525,5 +528,79 @@ describe("SidebarBody empty / loading", () => {
     expect(screen.getByRole("status", { name: "Loading agents…" })).toBeTruthy();
     expect(screen.queryByText("Loading agents…")).toBeNull();
     expect(container.querySelectorAll(".animate-pulse")).toHaveLength(0);
+  });
+});
+
+describe("Sidebar compactness and hover model/effort formatting", () => {
+  it("uses tight horizontal inset on the agent list and row pill", () => {
+    const { container } = wrap(
+      <AgentSidebar
+        {...handlers}
+        liveAgents={[{ agent: "0190a000-0000-7000-8000-000000000071", alias: "71", label: "Compact" }]}
+      />,
+    );
+    const list = container.querySelector("ul")!;
+    expect(list.className).not.toContain("px-1.5");
+    const pill = container.querySelector<HTMLElement>(".agent-row-pill")!;
+    expect(pill.className).toContain("pr-1.5");
+    expect(container.querySelector<HTMLElement>('[data-testid="working-slot"]')?.className).toContain("ml-2");
+    const markup = renderToStaticMarkup(<AgentRowPill depth={0} active={false}><span>x</span></AgentRowPill>);
+    expect(markup).toContain("padding-left:min(6px, 30%)");
+    expect(ATTENTION_BAR_CLASS).toContain("right-[25px]");
+  });
+
+  it("renders model and effort values without redundant labels and handles absent fields", async () => {
+    vi.useFakeTimers();
+    try {
+      const bothUuid = "0190a000-0000-7000-8000-000000000081";
+      const modelOnlyUuid = "0190a000-0000-7000-8000-000000000082";
+      const effortOnlyUuid = "0190a000-0000-7000-8000-000000000083";
+      const noneUuid = "0190a000-0000-7000-8000-000000000084";
+      wrap(
+        <AgentSidebar
+          {...handlers}
+          liveAgents={[
+            { agent: bothUuid, alias: "81", label: "Both", llm_model: "gemini-4-neon", reasoning_effort: "high" },
+            { agent: modelOnlyUuid, alias: "82", label: "Model only", llm_model: "gemini-4-neon" },
+            { agent: effortOnlyUuid, alias: "83", label: "Effort only", reasoning_effort: "xhigh" },
+            { agent: noneUuid, alias: "84", label: "Neither" },
+          ]}
+        />,
+      );
+
+      const bothBtn = screen.getByRole("button", { name: "#81 · Both" });
+      fireEvent.mouseEnter(bothBtn);
+      await act(() => vi.advanceTimersByTimeAsync(400));
+      let card = within(screen.getByRole("tooltip"));
+      expect(card.getByTestId("agent-hover-model").textContent).toBe("Gemini 4 Neon");
+      expect(card.getByTestId("agent-hover-effort").textContent).toBe("High");
+      expect(card.queryByText("Model")).toBeNull();
+      expect(card.queryByText("Effort")).toBeNull();
+      fireEvent.mouseLeave(bothBtn);
+
+      const modelOnlyBtn = screen.getByRole("button", { name: "#82 · Model only" });
+      fireEvent.mouseEnter(modelOnlyBtn);
+      card = within(screen.getByRole("tooltip"));
+      expect(card.getByTestId("agent-hover-model").textContent).toBe("Gemini 4 Neon");
+      expect(card.queryByTestId("agent-hover-effort")).toBeNull();
+      expect(card.queryByText("·")).toBeNull();
+      fireEvent.mouseLeave(modelOnlyBtn);
+
+      const effortOnlyBtn = screen.getByRole("button", { name: "#83 · Effort only" });
+      fireEvent.mouseEnter(effortOnlyBtn);
+      card = within(screen.getByRole("tooltip"));
+      expect(card.queryByTestId("agent-hover-model")).toBeNull();
+      expect(card.getByTestId("agent-hover-effort").textContent).toBe("Extra High");
+      expect(card.queryByText("·")).toBeNull();
+      fireEvent.mouseLeave(effortOnlyBtn);
+
+      const noneBtn = screen.getByRole("button", { name: "#84 · Neither" });
+      fireEvent.mouseEnter(noneBtn);
+      card = within(screen.getByRole("tooltip"));
+      expect(card.queryByTestId("agent-hover-model")).toBeNull();
+      expect(card.queryByTestId("agent-hover-effort")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

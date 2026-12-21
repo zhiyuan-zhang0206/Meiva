@@ -188,19 +188,30 @@ function UnreadMark() {
   return <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-meiva-sunset-orange" />;
 }
 
-function AgentHoverContent({ children }: { children: ReactNode }) {
+export function AgentHoverContent({
+  children,
+  className,
+  testId = "agent-hover-card",
+}: {
+  children: ReactNode;
+  className?: string;
+  testId?: string;
+}) {
   return (
     <Popover.Portal>
       <Popover.Content
         role="tooltip"
-        data-testid="agent-hover-card"
+        data-testid={testId}
         side="right"
         align="start"
         sideOffset={8}
         collisionPadding={8}
         onOpenAutoFocus={(e) => e.preventDefault()}
         onCloseAutoFocus={(e) => e.preventDefault()}
-        className="pointer-events-none z-50 w-60 rounded-lg border border-border bg-popover/95 p-2.5 text-popover-foreground shadow-xl backdrop-blur outline-none"
+        className={cn(
+          "pointer-events-none z-50 w-60 rounded-lg border border-border bg-popover/95 p-2.5 text-popover-foreground shadow-xl backdrop-blur outline-none",
+          className,
+        )}
       >
         {children}
       </Popover.Content>
@@ -208,7 +219,7 @@ function AgentHoverContent({ children }: { children: ReactNode }) {
   );
 }
 
-const LIVE_LIVENESS_LABELS: Record<AgentLivenessState, string> = {
+export const LIVE_LIVENESS_LABELS: Record<AgentLivenessState, string> = {
   working: "Working",
   active: "Active",
   idle: "Idle",
@@ -260,21 +271,23 @@ export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConv
 }
 
 
-function AgentModelDetails({ model, effort }: { model?: string | null; effort?: string | null }) {
+export function AgentModelDetails({ model, effort }: { model?: string | null; effort?: string | null }) {
+  const hasModel = model != null && model.length > 0;
+  const hasEffort = effort != null && effort.length > 0;
+  if (!hasModel && !hasEffort) return null;
   return (
-    <>
-      {model != null && (
-        <p className={cn("items-center gap-1.5 text-[10.5px] text-muted-foreground", FLEX)} data-testid="agent-hover-model">
-          <span className="shrink-0">Model</span>
-          <span className="truncate text-popover-foreground">{modelLabel(model)}</span>
-        </p>
+    <p className={cn("items-center gap-1.5 text-[10.5px] text-muted-foreground", MIN_W_0, FLEX)}>
+      {hasModel && (
+        <span className="truncate text-popover-foreground" data-testid="agent-hover-model">
+          {modelLabel(model)}
+        </span>
       )}
-      {effort != null && (
-        <p className={cn("items-center gap-1.5 text-[10.5px] text-muted-foreground", FLEX)} data-testid="agent-hover-effort">
-          <span className="shrink-0">Effort</span>
-          <span className="truncate text-popover-foreground">{reasoningEffortLabel(effort)}</span>
-        </p>
+      {hasModel && hasEffort && <span aria-hidden>·</span>}
+      {hasEffort && (
+        <span className="shrink-0 text-popover-foreground" data-testid="agent-hover-effort">
+          {reasoningEffortLabel(effort)}
+        </span>
       )}
-    </>
+    </p>
   );
 }

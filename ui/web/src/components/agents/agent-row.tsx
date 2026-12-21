@@ -11,15 +11,23 @@ import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
 import { WorkingRing } from "@/components/ui/working-ring";
 
-export { AgentHoverDetails, AgentHoverGroup, CurrentAgentHoverCard, useAgentRowHover } from "./agent-hover-card";
+export {
+  AgentHoverContent,
+  AgentHoverDetails,
+  AgentHoverGroup,
+  AgentModelDetails,
+  CurrentAgentHoverCard,
+  LIVE_LIVENESS_LABELS,
+  useAgentRowHover,
+} from "./agent-hover-card";
 
 /** Per-level indent (px). 14 = 1px guide line + surrounding spacing. */
 const INDENT = 14;
 const MAX_VISIBLE_DEPTH = 4;
 // meiva:note
 // The guide aligns with the center of its ancestor's left marker when visible
-// (16px row padding plus 3px marker radius).
-const BAR_X_BASE = 19;
+// (4px row item padding + 6px pill padding + 3px marker radius).
+const BAR_X_BASE = 13;
 
 /** 1px vertical line per depth level spanning the full row height.
  *  Drawn for every ancestor depth — every child at every level gets a
@@ -52,23 +60,23 @@ export const AGENT_ROW_SELECTION_CLASS = cn(
 
 // meiva:note
 // Every sidebar row ends in a reserved 12px slot whether or not the agent is working, and the
-// working ring lights inside it. Its 12px leading margin is the lane of the attention bar
+// working ring lights inside it. Its 8px leading margin is the lane of the attention bar
 // (`ATTENTION_BAR_CLASS`), so the row's right edge reads: activity icons, attention bar, ring.
 // Starting or stopping work moves nothing: titles, activity icons and the bar keep their place,
 // and the rings of all working rows share one column.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
 export function AgentRowWorkingSlot({ working }: { working: boolean }) {
   return (
-    <span aria-hidden data-testid="working-slot" className="ml-3 grid size-3 shrink-0 place-items-center text-muted-foreground">
+    <span aria-hidden data-testid="working-slot" className="ml-2 grid size-3 shrink-0 place-items-center text-muted-foreground">
       {working ? <WorkingRing className="size-3" /> : null}
     </span>
   );
 }
 
-/** The attention bar, centered in the 12px lane between the activity icons and the working slot
- *  (offsets count from the row item, whose 6px padding sits outside the pill). */
+/** The attention bar, centered in the 8px lane between the activity icons and the working slot
+ *  (offsets count from the row item, whose 4px padding sits outside the pill). */
 export const ATTENTION_BAR_CLASS =
-  "pointer-events-none absolute right-[29px] top-1/2 -translate-y-1/2 h-3.5 w-[2.5px] rounded-full";
+  "pointer-events-none absolute right-[25px] top-1/2 -translate-y-1/2 h-3.5 w-[2.5px] rounded-full";
 
 export function AgentRowPill({ depth, active, children }: { depth: number; active: boolean; children: React.ReactNode }) {
   const visibleDepth = Math.min(depth, MAX_VISIBLE_DEPTH);
@@ -80,7 +88,7 @@ export function AgentRowPill({ depth, active, children }: { depth: number; activ
           FLEX, "agent-row-pill w-full items-center pr-1.5 font-mono text-xs leading-4",
           active && "agent-row-pill-active bg-sidebar-accent text-sidebar-accent-foreground",
         )}
-        style={{ paddingLeft: `min(${10 + visibleDepth * INDENT}px, 30%)` }}
+        style={{ paddingLeft: `min(${6 + visibleDepth * INDENT}px, 30%)` }}
       >
         {children}
       </div>
