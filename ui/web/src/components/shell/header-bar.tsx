@@ -5,7 +5,7 @@
 // Control) moved to the sidebar footer; the right-
 // side children slot homes the Inspector toggle.
 
-import { EyeOff, Menu } from "lucide-react";
+import { EyeOff, Menu, PanelLeft } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { attachNativeTitlebar } from "@/components/app/bridge";
@@ -24,6 +24,8 @@ interface Props {
   label: string;
   onUnhide?: () => void;
   onOpenSidebar: () => void;
+  sidebarCollapsed?: boolean;
+  onToggleSidebar?: () => void;
   // meiva:note
   // A control that belongs to the viewport's right edge rather than to the
   // centred conversation column: the home page passes the reopen control of a
@@ -37,11 +39,12 @@ interface Props {
   maxWidthCss?: string;
 }
 
-export function HeaderBar({ label, onUnhide, onOpenSidebar, pinnedRight, children, maxWidthCss }: Props) {
+export function HeaderBar({ label, onUnhide, onOpenSidebar, sidebarCollapsed, onToggleSidebar, pinnedRight, children, maxWidthCss }: Props) {
 
   return (
     <header
       ref={attachNativeTitlebar}
+      data-window-leading-header={sidebarCollapsed ? "" : undefined}
       className={cn(
         // Floating bar: absolute over the
         // full-bleed timeline surface, translucent + backdrop blur so the
@@ -54,6 +57,25 @@ export function HeaderBar({ label, onUnhide, onOpenSidebar, pinnedRight, childre
         BAR_HEIGHT_CLASS,
       )}
     >
+      {sidebarCollapsed && onToggleSidebar ? (
+        // meiva:note
+        // While the left sidebar is collapsed its restore button belongs to the viewport's
+        // left edge, not to the centred conversation column: the column is capped and
+        // centred, so an in-flow button rode toward the middle of a wide viewport and read
+        // as part of the timeline. The label keeps a matching inset so
+        // the two never collide at narrow desktop widths.
+        // meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/home-shell-chrome.md
+        <SidebarIconButton
+          data-window-sidebar-restore=""
+          onClick={onToggleSidebar}
+          className="hidden md:inline-flex absolute left-2 top-1/2 -translate-y-1/2"
+          label="Show sidebar"
+          aria-pressed={false}
+          testid="sidebar-toggle"
+        >
+          <PanelLeft aria-hidden className={ICON_SIZE_CLASS} />
+        </SidebarIconButton>
+      ) : null}
       {pinnedRight ? (
         // meiva:note
         // Pinned to the bar, not to the conversation column: the column is capped
@@ -69,7 +91,7 @@ export function HeaderBar({ label, onUnhide, onOpenSidebar, pinnedRight, childre
         style={maxWidthCss ? { maxWidth: maxWidthCss } : undefined}
         className={cn("mx-auto h-full w-full items-center justify-between gap-2", FLEX)}
       >
-        <div className={cn("items-center gap-2", FLEX, MIN_W_0, FLEX_1)}>
+        <div className={cn("items-center gap-2", FLEX, MIN_W_0, FLEX_1, sidebarCollapsed && "md:pl-8")}>
           <SidebarIconButton
             onClick={onOpenSidebar}
             className="md:hidden relative -ml-1"

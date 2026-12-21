@@ -640,3 +640,6 @@
 [data-mac-titlebar] [data-window-leading-header] {
   padding-inline-start: 78px;
 }
+[data-mac-titlebar] [data-window-sidebar-restore] {
+  left: 76px;
+}

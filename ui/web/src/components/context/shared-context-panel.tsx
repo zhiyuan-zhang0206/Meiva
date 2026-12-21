@@ -27,11 +27,12 @@ import { FILES_SHARED_CONTEXT } from "@/lib/shared-copy";
 // panel, a tree on the left once the viewer fills the page — then the file on show, or the
 // inspector while that mode is on.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, inspecting, onDocument, onInspect, focusSection, onSectionFocused, onInspectSubagentActivity }: {
+export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, onOpenSidebar, inspecting, onDocument, onInspect, focusSection, onSectionFocused, onInspectSubagentActivity }: {
   metadata: LiveInspectorMetadata;
   conversation: Pick<LiveContinuationView, "agent" | "readDocument" | "workspace" | "workspaceFile" | "workspaceTabs" | "closeWorkspaceTab" | "openWorkspaceFile">;
   mobile: boolean;
   onClose: () => void;
+  onOpenSidebar?: () => void;
   inspecting: boolean;
   onDocument: () => void;
   onInspect: () => void;
@@ -84,6 +85,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
         inspecting={effectiveInspecting}
         onInspect={sharedContextAvailable && !mobile ? onInspect : undefined}
         onCollapse={onClose}
+        onOpenSidebar={maximized ? onOpenSidebar : undefined}
         maximized={maximized}
         onMaximize={() => useWorkspaceFileStore.getState().setMaximized(!maximized)}
         tabs={(

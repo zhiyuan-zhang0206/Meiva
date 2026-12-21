@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { LiveConversationLink } from "@/lib/contracts/types";
 import { useStore } from "@/lib/state/store";
@@ -7,6 +7,7 @@ import { useStore } from "@/lib/state/store";
 import {
   handlers,
   installMenuPolyfills,
+  NARROW_MEDIA,
   resetSidebarTestState,
   state,
   wrap,
@@ -28,13 +29,31 @@ function overlay() {
 }
 
 describe("Header layout + search overlay", () => {
-  it("expanded header: search only", () => {
+  it("expanded header: search only when onCollapse is omitted", () => {
     wrap(<AgentSidebar {...handlers} liveAgents={ROSTER} />);
     const header = screen.getByText("Meiva").closest("header")!;
     const labels = Array.from(header.querySelectorAll("button")).map((b) =>
       b.getAttribute("aria-label"),
     );
     expect(labels.filter(Boolean)).toEqual(["Search agents"]);
+  });
+  it("desktop header renders collapse button when onCollapse is passed and calls it", () => {
+    const onCollapse = vi.fn();
+    wrap(<AgentSidebar {...handlers} liveAgents={ROSTER} onCollapse={onCollapse} />);
+    const header = screen.getByText("Meiva").closest("header")!;
+    const labels = Array.from(header.querySelectorAll("button")).map((b) =>
+      b.getAttribute("aria-label"),
+    );
+    expect(labels.filter(Boolean)).toEqual(["Search agents", "Hide sidebar"]);
+    fireEvent.click(screen.getByTestId("sidebar-collapse"));
+    expect(onCollapse).toHaveBeenCalledTimes(1);
+  });
+  it("mobile drawer does not render the desktop collapse button", () => {
+    state.media = NARROW_MEDIA;
+    state.mobileSidebarOpen = true;
+    wrap(<AgentSidebar {...handlers} liveAgents={ROSTER} onCollapse={vi.fn()} />);
+    expect(screen.queryByTestId("sidebar-collapse")).toBeNull();
+    expect(screen.getByLabelText("Close sidebar")).toBeTruthy();
   });
   it("clicking the search button opens the floating overlay", () => {
     wrap(<AgentSidebar {...handlers} liveAgents={ROSTER} />);

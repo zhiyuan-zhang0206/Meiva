@@ -1,6 +1,6 @@
 "use client";
 
-import { Maximize2, Minimize2, PanelRight, ScanSearch, X } from "lucide-react";
+import { Maximize2, Minimize2, PanelLeft, PanelRight, ScanSearch, X } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { attachNativeTitlebar } from "@/components/app/bridge";
@@ -69,12 +69,13 @@ export function ContextTab({ selected, onSelect, children }: {
 // and each opened file, closable; or the inspector's title while it is on. Right: fill the page,
 // the inspector, and collapsing the panel.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function PanelBarChrome({ mobile, inspecting, tabs, onInspect, onCollapse, maximized, onMaximize }: {
+export function PanelBarChrome({ mobile, inspecting, tabs, onInspect, onCollapse, onOpenSidebar, maximized, onMaximize }: {
   mobile: boolean;
   inspecting: boolean;
   tabs: ReactNode;
   onInspect?: () => void;
   onCollapse: () => void;
+  onOpenSidebar?: () => void;
   maximized: boolean;
   onMaximize: () => void;
 }) {
@@ -82,8 +83,14 @@ export function PanelBarChrome({ mobile, inspecting, tabs, onInspect, onCollapse
     <div
       ref={mobile ? undefined : attachNativeTitlebar}
       data-testid="panel-bar"
+      data-window-leading-header={onOpenSidebar ? "" : undefined}
       className={cn("shrink-0 items-center gap-1 px-2", COLUMN_TITLE_BAR_CLASS, FLEX)}
     >
+      {onOpenSidebar ? (
+        <SidebarIconButton label="Show sidebar" onClick={onOpenSidebar} testid="sidebar-toggle">
+          <PanelLeft aria-hidden className={ICON_SIZE_CLASS} />
+        </SidebarIconButton>
+      ) : null}
       {inspecting ? (
         <span className="px-1 text-[11px] text-muted-foreground">Inspector</span>
       ) : tabs}

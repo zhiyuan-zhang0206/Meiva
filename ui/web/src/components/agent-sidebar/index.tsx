@@ -1,6 +1,6 @@
 "use client";
 
-import { Search, X } from "lucide-react";
+import { PanelLeft, Search, X } from "lucide-react";
 import { useCallback, useState } from "react";
 
 import { useBreakpoint } from "@/lib/layout/breakpoint";
@@ -63,7 +63,7 @@ export function AgentSidebar(props: Props) {
   return (
     <>
       {!isNarrow ? (
-        <DesktopSidebar {...inner} />
+        <DesktopSidebar {...inner} onCollapse={props.onCollapse} />
       ) : (
         <MobileSidebar
           {...inner}
@@ -85,7 +85,7 @@ export function AgentSidebar(props: Props) {
 
 
 function DesktopSidebar(props: DesktopProps) {
-  const { onSearchOpen } = props;
+  const { onSearchOpen, onCollapse } = props;
 
   return (
     <aside
@@ -107,6 +107,15 @@ function DesktopSidebar(props: DesktopProps) {
             <SidebarIconButton label={SEARCH_AGENTS} onClick={onSearchOpen}>
               <Search className={ICON_SIZE_CLASS} />
             </SidebarIconButton>
+            {onCollapse ? (
+              <SidebarIconButton
+                label="Hide sidebar"
+                onClick={onCollapse}
+                testid="sidebar-collapse"
+              >
+                <PanelLeft aria-hidden className={ICON_SIZE_CLASS} />
+              </SidebarIconButton>
+            ) : null}
           </>
         }
       />

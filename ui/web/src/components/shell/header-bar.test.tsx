@@ -124,4 +124,40 @@ describe("native macOS title bar hooks", () => {
     expect(screen.queryByTestId("header-external-status")).toBeNull();
     expect(screen.queryByTestId("header-unread-count")).toBeNull();
   });
+
+  it("renders the left-sidebar restore control with leading-edge hooks when collapsed", () => {
+    const onToggleSidebar = vi.fn();
+    const { container } = render(
+      <HeaderBar
+        label="Agent #1"
+        onOpenSidebar={vi.fn()}
+        sidebarCollapsed
+        onToggleSidebar={onToggleSidebar}
+      />,
+    );
+    const header = container.querySelector("header")!;
+    expect(header.hasAttribute("data-window-leading-header")).toBe(true);
+    const restore = screen.getByTestId("sidebar-toggle");
+    expect(restore.getAttribute("aria-label")).toBe("Show sidebar");
+    expect(restore.getAttribute("aria-pressed")).toBe("false");
+    expect(restore.hasAttribute("data-window-sidebar-restore")).toBe(true);
+    expect(restore.className).toContain("hidden");
+    expect(restore.className).toContain("md:inline-flex");
+    expect(restore.querySelector("svg")?.getAttribute("class")).toContain(ICON_SIZE_CLASS);
+    expect(screen.getByText("Agent #1").parentElement?.className).toContain("md:pl-8");
+    fireEvent.click(restore);
+    expect(onToggleSidebar).toHaveBeenCalledTimes(1);
+  });
+
+  it("omits the desktop restore button when the sidebar is expanded", () => {
+    render(
+      <HeaderBar
+        label="Agent #1"
+        onOpenSidebar={vi.fn()}
+        sidebarCollapsed={false}
+        onToggleSidebar={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId("sidebar-toggle")).toBeNull();
+  });
 });

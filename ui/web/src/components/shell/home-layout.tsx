@@ -70,6 +70,7 @@ const PANEL_INSPECTOR = "panel-inspector";
 interface Props {
   isNarrow: boolean;
   isLarge: boolean;
+  sidebarCollapsed?: boolean;
   sidebar: ReactNode;
   main: ReactNode;
   inspector: ReactNode;
@@ -139,6 +140,7 @@ function DesktopMain({ main, inspector, parts }: Pick<Props, "main" | "inspector
 export function HomeLayout({
   isNarrow,
   isLarge,
+  sidebarCollapsed = false,
   sidebar,
   main,
   inspector,
@@ -191,6 +193,17 @@ export function HomeLayout({
     );
   }
 
+  // meiva:note
+  // One tree, whether the sidebar is open or collapsed: the group stays mounted
+  // and the sidebar panel and its divider are the only children that come and
+  // go, keyed so the conversation's panel is matched by key and keeps its
+  // component. Swapping the group for a bare div unmounted the whole main
+  // subtree on every toggle — the conversation rebuilt, its height flashed, and
+  // the reader's place came back from the per-entry bookmark instead of staying
+  // put. The library reads a stored layout only when
+  // its key count matches the panels present, so the collapsed single-panel
+  // group lands on 100% rather than the stored two-panel split.
+  // meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/home-shell-chrome.md
   return (
     <>
       {/* Desktop and compact frames have different layout ids, so breakpoint
@@ -202,20 +215,24 @@ export function HomeLayout({
         onLayoutChanged={onLayoutChanged}
         className={cn(FLEX_1, MIN_H_0, MIN_W_0)}
       >
+        {sidebarCollapsed ? null : (
+          <Panel
+            key={PANEL_SIDEBAR}
+            id={PANEL_SIDEBAR}
+            defaultSize={frame.expanded[0]}
+            minSize={frame.expandedMinimums[0]}
+            maxSize="50%"
+            className={cn(FLEX, MIN_H_0, MIN_W_0)}
+          >
+            {sidebar}
+          </Panel>
+        )}
+        {sidebarCollapsed ? null : <HomeDividerHandle key="home-divider" parts={parts} />}
         <Panel
-          id={PANEL_SIDEBAR}
-          defaultSize={frame.expanded[0]}
-          minSize={frame.expandedMinimums[0]}
-          maxSize="50%"
-          className={cn(FLEX, MIN_H_0, MIN_W_0)}
-        >
-          {sidebar}
-        </Panel>
-        <HomeDividerHandle parts={parts} />
-        <Panel
+          key={PANEL_MAIN}
           id={PANEL_MAIN}
-          defaultSize={frame.expanded[1]}
-          minSize={frame.expandedMinimums[1]}
+          defaultSize={sidebarCollapsed ? "100%" : frame.expanded[1]}
+          minSize={sidebarCollapsed ? "100%" : frame.expandedMinimums[1]}
           className={cn(FLEX, MIN_H_0, MIN_W_0)}
         >
           {isLarge ? <DesktopMain main={main} inspector={inspector} parts={parts} /> : main}

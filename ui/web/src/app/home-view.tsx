@@ -68,6 +68,7 @@ export interface HomePageProps {
   liveRoster?: LiveRosterState;
   liveAgents?: readonly LiveConversationLink[];
   bfcacheId: string;
+  sidebar: { open: boolean; setOpen: (open: boolean) => void };
   contextPanel: { open: boolean; setOpen: (open: boolean) => void };
   AgentSidebar: AgentSidebarSlot;
   HeaderBar: HeaderBarSlot;
@@ -91,11 +92,13 @@ export function HomePageView(props: HomePageProps) {
     Composer,
     contextPanel,
     HeaderBar,
+    sidebar,
     store,
     TimelineView,
     UploadButton,
   } = props;
-  const { isLarge } = breakpoint;
+  const { isLarge, isNarrow } = breakpoint;
+  const sidebarCollapsed = !isNarrow && !sidebar.open;
   const diagnostics = usePage().diagnostics;
   const [mobileContextOpen, setMobileContextOpen] = useState(false);
   const session = useBrowser().session;
@@ -155,6 +158,7 @@ export function HomePageView(props: HomePageProps) {
         liveAgents={liveAgents}
         isLoading={liveRoster?.loading === true}
         onInspectLiveActivity={inspectLiveActivity}
+        onCollapse={() => sidebar.setOpen(false)}
       />
     </ErrorBoundary>
   );
@@ -163,6 +167,8 @@ export function HomePageView(props: HomePageProps) {
         contextAvailable={contextAvailable}
         contextPanelOpen={showContext}
         openContextPanel={openContext}
+        sidebarCollapsed={sidebarCollapsed}
+        openSidebar={() => sidebar.setOpen(true)}
         breakpoint={breakpoint}
         store={store}
         continuation={continuation}
@@ -182,6 +188,7 @@ export function HomePageView(props: HomePageProps) {
         conversation={current}
         mobile={!isLarge}
         onClose={dismissContext}
+        onOpenSidebar={maximizeContext && sidebarCollapsed ? () => sidebar.setOpen(true) : undefined}
         inspecting={currentInspecting}
         focusSection={activityFocus?.agent === current.agent ? activityFocus.section : undefined}
         onSectionFocused={() => setActivityFocus(null)}
@@ -203,6 +210,7 @@ export function HomePageView(props: HomePageProps) {
           <HomeLayout
             isNarrow={breakpoint.isNarrow}
             isLarge={isLarge}
+            sidebarCollapsed={sidebarCollapsed}
             sidebar={sidebarColumn}
             main={maximizeContext ? inspectorColumn : mainColumn}
             inspector={maximizeContext ? null : inspectorColumn}
@@ -217,6 +225,8 @@ interface HomeContentProps {
   contextAvailable: boolean;
   contextPanelOpen: boolean;
   openContextPanel: () => void;
+  sidebarCollapsed: boolean;
+  openSidebar: () => void;
   breakpoint: BreakpointView;
   store: StoreView;
   continuation?: LiveContinuationView;
@@ -234,6 +244,8 @@ function HomeContent({
   contextAvailable,
   contextPanelOpen,
   openContextPanel,
+  sidebarCollapsed,
+  openSidebar,
   breakpoint,
   store,
   continuation,
@@ -361,6 +373,8 @@ function HomeContent({
             label={activeLabel}
             onUnhide={resumed?.unhide}
             onOpenSidebar={() => store.setMobileSidebarOpen(true)}
+            sidebarCollapsed={sidebarCollapsed}
+            onToggleSidebar={openSidebar}
             maxWidthCss={contentColumnMaxWidth}
             pinnedRight={
               isLarge && contextAvailable && !contextPanelOpen ? (

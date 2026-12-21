@@ -13,6 +13,7 @@ import { TimelineView } from "@/components/timeline";
 import { useConversationSelection } from "@/lib/agents/use-conversation-selection";
 import { useContextPanelOpen } from "@/lib/context/context-panel-open";
 import { useBreakpoint } from "@/lib/layout/breakpoint";
+import { useSidebarOpen } from "@/lib/layout/sidebar-open";
 import { useStore } from "@/lib/state/store";
 import { HomePageView } from "./home-view";
 
@@ -57,10 +58,15 @@ function HomePageWiring({ bfcacheId, selectedAddress }: {
   const breakpoint = useBreakpoint();
   const live = useLiveChatView();
   useConversationSelection(live?.agents);
+  const [sidebarOpen, setSidebarOpen] = useSidebarOpen();
   const [contextPanelOpen, setContextPanelOpen] = useContextPanelOpen();
   const store = useMemo(
     () => ({ focusComposer, composerFocusToken, setMobileSidebarOpen }),
     [focusComposer, composerFocusToken, setMobileSidebarOpen],
+  );
+  const sidebar = useMemo(
+    () => ({ open: sidebarOpen, setOpen: setSidebarOpen }),
+    [sidebarOpen, setSidebarOpen],
   );
   const contextPanel = useMemo(
     () => ({ open: contextPanelOpen, setOpen: setContextPanelOpen }),
@@ -75,6 +81,7 @@ function HomePageWiring({ bfcacheId, selectedAddress }: {
       liveAgents={live?.agents}
       liveRoster={live ?? undefined}
       bfcacheId={bfcacheId}
+      sidebar={sidebar}
       contextPanel={contextPanel}
       AgentSidebar={AgentSidebar}
       HeaderBar={HeaderBar}

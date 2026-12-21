@@ -12,7 +12,10 @@ import type { HttpTransport } from "@/lib/transport/transport";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
 import { LAYOUT_INVARIANTS, LAYOUT_VIEWPORT_TIERS } from "@/lib/layout/layout";
+import { AgentSidebar } from "@/components/agent-sidebar";
 import { Composer } from "@/components/conversation/composer";
+import { HeaderBar } from "@/components/shell/header-bar";
+import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { useStore } from "@/lib/state/store";
 import { cleanupHomePageTest, HomePageBound as HomePage, homePageProps, HomePageView, hooksState, makeContinuation, makeItem, resetHomePageTestState, wrap } from "./page-test-mock";
 import { LiveChat } from "./live-conversation";
@@ -336,6 +339,53 @@ describe("HomePage top-level render", () => {
     const pinned = screen.getByTestId("header-pinned-right");
     fireEvent.click(pinned.querySelector("button")!);
     expect(setOpen).toHaveBeenCalledWith(true);
+  });
+
+  it("collapses and re-expands the left sidebar on desktop via the matching header buttons", () => {
+    function Fixture() {
+      const [sidebarOpen, setSidebarOpen] = useState(true);
+      return (
+        <HomePageView
+          {...homePageProps()}
+          AgentSidebar={AgentSidebar}
+          HeaderBar={HeaderBar}
+          sidebar={{ open: sidebarOpen, setOpen: setSidebarOpen }}
+        />
+      );
+    }
+    wrap(<Fixture />);
+    expect(screen.getByTestId("sidebar-collapse")).toBeTruthy();
+    expect(screen.queryByTestId("sidebar-toggle")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("sidebar-collapse"));
+    expect(screen.queryByTestId("sidebar-collapse")).toBeNull();
+    expect(screen.getByTestId("sidebar-toggle")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("sidebar-toggle"));
+    expect(screen.getByTestId("sidebar-collapse")).toBeTruthy();
+    expect(screen.queryByTestId("sidebar-toggle")).toBeNull();
+  });
+
+  it("keeps a restore button on the maximized right panel when the left sidebar is collapsed", () => {
+    useWorkspaceFileStore.getState().setMaximized(true);
+    try {
+      const setSidebarOpen = vi.fn();
+      const continuation = makeContinuation({ inspector: { node: "fixture-node", harness: "claude_code" } });
+      wrap(
+        <HomePage
+          selectedAddress={405}
+          continuation={continuation}
+          sidebar={{ open: false, setOpen: setSidebarOpen }}
+          contextPanel={{ open: true, setOpen: vi.fn() }}
+        />,
+      );
+      const bar = screen.getByTestId("panel-bar");
+      expect(bar.hasAttribute("data-window-leading-header")).toBe(true);
+      fireEvent.click(screen.getByTestId("sidebar-toggle"));
+      expect(setSidebarOpen).toHaveBeenCalledWith(true);
+    } finally {
+      useWorkspaceFileStore.getState().setMaximized(false);
+    }
   });
 });
 

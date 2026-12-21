@@ -6,6 +6,8 @@ export interface Props {
   /** True while the initial live roster fetch is in flight (cold load — no cached data yet). */
   isLoading: boolean;
   onInspectLiveActivity?: (agent: AgentUuid, section: InspectorActivitySection) => void;
+  /** Collapses the desktop sidebar rail. */
+  onCollapse?: () => void;
 }
 
 
@@ -24,6 +26,8 @@ export interface InnerProps {
 export interface DesktopProps extends InnerProps {
   /** Opens the floating search overlay (search button in the header). */
   onSearchOpen: () => void;
+  /** Collapses the desktop sidebar rail. */
+  onCollapse?: () => void;
 }
 
 export interface MobileProps extends InnerProps {

@@ -25,6 +25,8 @@ export const hooksState = {
   showToast: vi.fn(),
   focusComposer: vi.fn(),
   setMobileSidebarOpen: vi.fn(),
+  sidebarOpen: true,
+  sidebarSetOpen: vi.fn(),
   contextPanelOpen: false,
   contextPanelSetOpen: vi.fn(),
   bfcacheId: "_b_test_",
@@ -107,9 +109,17 @@ export function AgentSidebarMock() {
   return <nav data-testid="agent-sidebar" />;
 }
 
-export function HeaderBarMock({ label, children, maxWidthCss, pinnedRight }: ComponentProps<typeof HeaderBarComponent>) {
+export function HeaderBarMock({ label, children, maxWidthCss, pinnedRight, sidebarCollapsed, onToggleSidebar }: ComponentProps<typeof HeaderBarComponent>) {
   return (
-    <header data-testid="header-bar" data-label={label} style={maxWidthCss ? { maxWidth: maxWidthCss } : undefined}>
+    <header
+      data-testid="header-bar"
+      data-label={label}
+      data-sidebar-collapsed={sidebarCollapsed ? "1" : "0"}
+      style={maxWidthCss ? { maxWidth: maxWidthCss } : undefined}
+    >
+      {sidebarCollapsed && onToggleSidebar ? (
+        <button type="button" data-testid="sidebar-toggle" aria-label="Show sidebar" onClick={onToggleSidebar} />
+      ) : null}
       {pinnedRight ? <div data-testid="header-pinned-right">{pinnedRight}</div> : null}
       {children}
     </header>
@@ -153,6 +163,7 @@ export function homePageProps(): HomePageProps {
     breakpoint: { isNarrow: !state.isDesktop, isLarge: state.isLarge },
     selectedAddress: null,
     bfcacheId: state.bfcacheId,
+    sidebar: { open: state.sidebarOpen, setOpen: state.sidebarSetOpen },
     contextPanel: { open: state.contextPanelOpen, setOpen: state.contextPanelSetOpen },
     AgentSidebar: AgentSidebarMock,
     HeaderBar: HeaderBarMock,
@@ -198,5 +209,6 @@ export function resetHomePageTestState(): void {
   window.sessionStorage.clear();
   hooksState.isLarge = true;
   hooksState.isDesktop = true;
+  hooksState.sidebarOpen = true;
   hooksState.contextPanelOpen = false;
 }

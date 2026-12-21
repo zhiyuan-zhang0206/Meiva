@@ -323,4 +323,57 @@ describe("HomeLayout frame contract", () => {
     expect(localStorage.getItem("react-resizable-panels:meiva.home.columns.context")).not.toBeNull();
     expect(localStorage.getItem("react-resizable-panels:meiva.home.context.desktop")).not.toBeNull();
   });
+
+  it("keeps the PanelGroup mounted while collapsing and expanding the left sidebar", () => {
+    const { rerender } = renderWithBrowser(
+      <HomeLayout
+        {...panes()}
+        isNarrow={false}
+        isLarge
+        sidebarCollapsed={false}
+      />,
+    );
+    const groupBefore = screen.getAllByTestId("resizable-panel-group")[0];
+    expect(directPanelIds(groupBefore)).toEqual(["panel-sidebar", "panel-main"]);
+
+    rerender(
+      <HomeLayout
+        {...panes()}
+        isNarrow={false}
+        isLarge
+        sidebarCollapsed
+      />,
+    );
+    const groupCollapsed = screen.getAllByTestId("resizable-panel-group")[0];
+    expect(groupCollapsed).toBe(groupBefore);
+    expect(directPanelIds(groupCollapsed)).toEqual(["panel-main"]);
+    expect(directPanelDefaults(groupCollapsed)).toEqual([100]);
+    expect(screen.queryByTestId("agent-tree")).toBeNull();
+
+    rerender(
+      <HomeLayout
+        {...panes()}
+        isNarrow={false}
+        isLarge
+        sidebarCollapsed={false}
+      />,
+    );
+    const groupAfter = screen.getAllByTestId("resizable-panel-group")[0];
+    expect(groupAfter).toBe(groupBefore);
+    expect(directPanelIds(groupAfter)).toEqual(["panel-sidebar", "panel-main"]);
+    expect(screen.getByTestId("agent-tree")).toBeTruthy();
+  });
+
+  it("keeps the mobile drawer slot mounted even when desktop sidebarCollapsed is true", () => {
+    renderWithBrowser(
+      <HomeLayout
+        {...panes()}
+        isNarrow
+        isLarge={false}
+        sidebarCollapsed
+      />,
+    );
+    expect(screen.getByTestId("agent-tree")).toBeTruthy();
+    expect(screen.getByTestId("main-timeline")).toBeTruthy();
+  });
 });
