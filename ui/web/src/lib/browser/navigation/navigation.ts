@@ -34,8 +34,30 @@ export function readConversationAddress(search: string): ConversationAddress | n
   return values.length === 1 ? parseConversationAddress(values[0] ?? null) : null;
 }
 
-export function conversationLoginParameter(search: string): string | null {
-  if (!new URLSearchParams(search).has("agent_id")) return null;
-  const address = readConversationAddress(search);
-  return address === null ? "" : String(address);
+// meiva:note
+// The home page shows one of two things, and its address says which: `?agent_id=<address>` is a
+// conversation, `?new=1` is the New Agent view. An address that names a conversation is a
+// conversation even if it also carries `new`, so the two never compete for the same entry.
+// meiva:link ui/web/src/docs/frontend-state/navigation-history.md
+export const NEW_AGENT_PARAM = "new";
+export const NEW_AGENT_VALUE = "1";
+
+export function readsNewAgent(search: string): boolean {
+  const params = new URLSearchParams(search);
+  const values = params.getAll(NEW_AGENT_PARAM);
+  return !params.has("agent_id") && values.length === 1 && values[0] === NEW_AGENT_VALUE;
+}
+
+// meiva:note
+// The home address a login detour carries and restores: the conversation (an invalid one stays an
+// empty `agent_id`, so it still opens nothing instead of a remembered agent), the New Agent view,
+// or nothing.
+export type HomeSearch = "" | `?${typeof NEW_AGENT_PARAM}=${typeof NEW_AGENT_VALUE}` | `?agent_id=${string}`;
+
+export function homeLoginSearch(search: string): HomeSearch {
+  if (new URLSearchParams(search).has("agent_id")) {
+    const address = readConversationAddress(search);
+    return `?agent_id=${address === null ? "" : String(address)}`;
+  }
+  return readsNewAgent(search) ? `?${NEW_AGENT_PARAM}=${NEW_AGENT_VALUE}` : "";
 }

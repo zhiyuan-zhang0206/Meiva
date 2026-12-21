@@ -9,7 +9,7 @@ import { LoginForm } from "@/components/auth/login-form";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useAuth } from "@/lib/auth/auth-context";
 import { useBrowser } from "@/lib/browser/browser-provider";
-import { conversationLoginParameter } from "@/lib/browser/navigation/navigation";
+import { homeLoginSearch } from "@/lib/browser/navigation/navigation";
 import { FLEX, FLEX_1, MIN_H_0 } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
@@ -33,8 +33,7 @@ export default function LoginPage() {
   const browser = useBrowser();
   const redirectHome = useCallback(() => {
     const search = browser.navigation.location()?.search ?? "";
-    const address = conversationLoginParameter(search);
-    router.replace(address === null ? "/" : `/?agent_id=${address}`);
+    router.replace(`/${homeLoginSearch(search)}`);
   }, [router, browser]);
   return <LoginPageView status={status} redirectHome={redirectHome} />;
 }

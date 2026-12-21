@@ -24,10 +24,10 @@ const navigation = fakeNavigation();
 // meiva:note
 // The guard reads its address from the navigation value, not from the router module: this wrapper is
 // the only thing between the test and the component.
-function renderGuard(ui: React.ReactElement) {
+function renderGuard(ui: React.ReactElement, href?: string) {
   return render(
     <ApiTestProvider>
-      <BrowserProvider browser={fakeBrowser()}>
+      <BrowserProvider browser={fakeBrowser({ href })}>
         <AuthProvider>
           <NavigationProvider navigation={navigation}>{ui}</NavigationProvider>
         </AuthProvider>
@@ -81,6 +81,17 @@ describe("AuthGuard", () => {
     );
     expect(screen.queryByTestId("child")).toBeNull();
     expect(container.firstChild).toBeNull();
+  });
+
+  it.each([
+    ["/?agent_id=9680", "/login?agent_id=9680"],
+    ["/?agent_id=x", "/login?agent_id="],
+    ["/?new=1", "/login?new=1"],
+    ["/?new=1&agent_id=7", "/login?agent_id=7"],
+  ])("carries the home address %s through the login redirect", async (href, login) => {
+    transport.checkAuth.mockResolvedValue({ authenticated: false });
+    renderGuard(guard("app"), href);
+    await waitFor(() => expect(navigation.moves).toEqual([{ kind: "replace", href: login }]));
   });
 
   it("renders children on the login page without redirecting (unauthenticated)", async () => {

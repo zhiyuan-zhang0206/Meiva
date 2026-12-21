@@ -27,8 +27,7 @@ export function AgentSidebar(props: Props) {
 
   const activeId = useStore((s) => s.activeId);
   const setActiveId = useStore((s) => s.setActiveId);
-  const creatingAgent = useStore((s) => s.creatingAgent);
-  const setCreatingAgent = useStore((s) => s.setCreatingAgent);
+  const openNewAgent = useStore((s) => s.openNewAgent);
   const mobileSidebarOpen = useStore((s) => s.mobileSidebarOpen);
   const setMobileSidebarOpen = useStore((s) => s.setMobileSidebarOpen);
   const searchQuery = useStore((s) => s.searchQuery);
@@ -38,9 +37,9 @@ export function AgentSidebar(props: Props) {
   const closeSearch = useCallback(() => setSearchOpen(false), []);
 
   const openCreate = useCallback(() => {
-    setCreatingAgent(true);
+    openNewAgent();
     setMobileSidebarOpen(false);
-  }, [setCreatingAgent, setMobileSidebarOpen]);
+  }, [openNewAgent, setMobileSidebarOpen]);
 
   // Mobile: auto-close the drawer after selecting an agent.
   const selectAgent = useCallback(
@@ -59,7 +58,7 @@ export function AgentSidebar(props: Props) {
 
   const inner = {
     liveAgents: props.liveAgents,
-    activeId: creatingAgent ? null : activeId,
+    activeId,
     onSelectLive: selectAgent,
     onInspectLiveActivity,
     isLoading: props.isLoading,

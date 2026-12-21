@@ -5,7 +5,7 @@
 // bubble to toast, composerMode tri-state). No module is replaced.
 // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
 import { act, fireEvent, screen } from "@testing-library/react";
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { ApiProvider, useLiveChatView, type LiveContinuationView } from "@/lib/transport/transport-context";
 import { createHostApi } from "@/lib/transport/host/api";
 import type { HttpTransport } from "@/lib/transport/transport";
@@ -13,6 +13,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
 import { LAYOUT_INVARIANTS, LAYOUT_VIEWPORT_TIERS } from "@/lib/layout/layout";
 import { AgentSidebar } from "@/components/agent-sidebar";
+import type { NewAgentView } from "@/components/new-agent";
+import { useConversationSelection } from "@/lib/agents/use-conversation-selection";
+import { BrowserProvider } from "@/lib/browser/browser-provider";
+import type { LiveConversationLink } from "@/lib/contracts/types";
+import { BREAKPOINT_LG_PX, BREAKPOINT_MD_PX, BREAKPOINT_WIDE_PX } from "@/lib/layout/breakpoint";
+import { fakeBrowser } from "@/test-support/browser";
 import { Composer } from "@/components/conversation/composer";
 import { HeaderBar } from "@/components/shell/header-bar";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
@@ -579,4 +585,123 @@ it("unmounts the previous agent dock cleanly when switching agents and keeps sta
   expect(screen.queryByTestId("dock-tab-running")).toBeNull();
   expect(screen.getByTestId("dock-tab-steps")).toBeTruthy();
   expect(follows(screen.getByRole("alert"), docks[0])).toBe(true);
+});
+
+// meiva:note
+// The home address and the New Agent view, end to end: the real sidebar, the real selection hook
+// and the real store, on a fake page whose address and history the test reads. The New Agent form
+// is a stand-in that creates one agent on click; its own behavior is covered beside it.
+// meiva:link ui/web/src/docs/frontend-state/navigation-history.md
+describe("New Agent address", () => {
+  const PREVIOUS_AGENT = "0190a000-0000-7000-8000-00000045a180";
+  const CREATED_AGENT = "0190a000-0000-7000-8000-00000045a143";
+  const ROSTER = [
+    { agent: PREVIOUS_AGENT, alias: "9680", label: "Previous", node: "local", harness: "claude_code" },
+    { agent: "0190a000-0000-7000-8000-00000045a142", alias: "42", label: "Other", node: "local", harness: "claude_code" },
+  ] as const satisfies readonly LiveConversationLink[];
+  const DESKTOP_MEDIA = {
+    [`(min-width: ${BREAKPOINT_MD_PX}px)`]: true,
+    [`(min-width: ${BREAKPOINT_LG_PX}px)`]: true,
+    [`(min-width: ${BREAKPOINT_WIDE_PX}px)`]: true,
+  };
+
+  function NewAgentStandIn({ onCreated }: ComponentProps<typeof NewAgentView>) {
+    return (
+      <section aria-label="New Agent">
+        <button type="button" onClick={() => void onCreated({
+          agent: CREATED_AGENT, alias: 43, node: "local", harness: "claude_code", model: "model",
+        })}>{"Create"}</button>
+      </section>
+    );
+  }
+
+  function AddressedHome() {
+    useConversationSelection(ROSTER);
+    const activeId = useStore((state) => state.activeId);
+    const creatingAgent = useStore((state) => state.creatingAgent);
+    const setActiveId = useStore((state) => state.setActiveId);
+    const props = homePageProps();
+    return (
+      <HomePageView {...props} store={{ ...props.store, creatingAgent, setActiveId }}
+        AgentSidebar={AgentSidebar} NewAgentView={NewAgentStandIn}
+        liveAgents={ROSTER} selectedAddress={activeId} />
+    );
+  }
+
+  function renderHome(href: string, local: Record<string, string> = {}) {
+    const browser = fakeBrowser({ href, local, media: DESKTOP_MEDIA });
+    wrap(<BrowserProvider browser={browser}><AddressedHome /></BrowserProvider>);
+    return browser;
+  }
+
+  function search(href: string): string {
+    return new URL(href).search;
+  }
+
+  beforeEach(() => {
+    useStore.setState({ activeId: null, creatingAgent: false, mobileSidebarOpen: false, searchQuery: "" });
+  });
+
+  it("drops the previous agent_id and pushes ?new=1 when the sidebar + opens New Agent", () => {
+    const browser = renderHome("/?agent_id=9680");
+    expect(useStore.getState().activeId).toBe(9680);
+
+    fireEvent.click(screen.getByTestId("sidebar-create"));
+
+    expect(screen.getByRole("region", { name: "New Agent" })).toBeTruthy();
+    expect(useStore.getState()).toMatchObject({ activeId: null, creatingAgent: true });
+    expect(search(browser.href())).toBe("?new=1");
+    expect(browser.actions.pushed.map(({ url }) => search(url))).toEqual(["?new=1"]);
+    expect(browser.local.read("meiva.active.agent_id")).toEqual({ state: "absent" });
+  });
+
+  it("opens New Agent on a reload of ?new=1 instead of the remembered or first agent", () => {
+    const browser = renderHome("/?new=1", { "meiva.active.agent_id": "9680" });
+
+    expect(screen.getByRole("region", { name: "New Agent" })).toBeTruthy();
+    expect(useStore.getState()).toMatchObject({ activeId: null, creatingAgent: true });
+    expect(search(browser.href())).toBe("?new=1");
+    expect(browser.actions.pushed).toEqual([]);
+    expect(browser.actions.replaced).toEqual([]);
+  });
+
+  it("pushes the agent's address when New Agent is left by selecting or creating an agent", async () => {
+    const browser = renderHome("/?new=1");
+
+    fireEvent.click(screen.getByRole("button", { name: "#42 · Other" }));
+    expect(screen.queryByRole("region", { name: "New Agent" })).toBeNull();
+    expect(useStore.getState()).toMatchObject({ activeId: 42, creatingAgent: false });
+    expect(search(browser.href())).toBe("?agent_id=42");
+
+    fireEvent.click(screen.getByTestId("sidebar-create"));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Create" }));
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("region", { name: "New Agent" })).toBeNull();
+    expect(useStore.getState()).toMatchObject({ activeId: CREATED_AGENT, creatingAgent: false });
+    expect(browser.actions.pushed.map(({ url }) => search(url))).toEqual([
+      "?agent_id=42", "?new=1", `?agent_id=${CREATED_AGENT}`,
+    ]);
+    expect(browser.actions.replaced).toEqual([]);
+  });
+
+  it("moves between an agent and New Agent on Back and Forward without adding entries", () => {
+    const browser = renderHome("/?agent_id=9680");
+    fireEvent.click(screen.getByTestId("sidebar-create"));
+    expect(browser.actions.pushed).toHaveLength(1);
+
+    act(() => browser.traverse("/?agent_id=9680"));
+    expect(screen.queryByRole("region", { name: "New Agent" })).toBeNull();
+    expect(useStore.getState()).toMatchObject({ activeId: 9680, creatingAgent: false });
+    expect(search(browser.href())).toBe("?agent_id=9680");
+
+    act(() => browser.traverse("/?new=1"));
+    expect(screen.getByRole("region", { name: "New Agent" })).toBeTruthy();
+    expect(useStore.getState()).toMatchObject({ activeId: null, creatingAgent: true });
+    expect(search(browser.href())).toBe("?new=1");
+
+    expect(browser.actions.pushed).toHaveLength(1);
+    expect(browser.actions.replaced).toEqual([]);
+  });
 });

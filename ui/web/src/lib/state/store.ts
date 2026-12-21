@@ -19,13 +19,18 @@ const toastState: { timer: ReturnType<typeof setTimeout> | null } = { timer: nul
 // =============================================================
 
 interface UISlice {
+  // meiva:note
+  // The center pane shows either the selected conversation or the New Agent view, never both:
+  // `openNewAgent` drops the selection and `setActiveId` (any value, null included) leaves New
+  // Agent, so `creatingAgent` implies `activeId === null`.
+  // meiva:link ui/web/src/docs/frontend-state/navigation-history.md
   /** Currently selected agent/thread ID */
   activeId: ConversationAddress | null;
   setActiveId: (id: ConversationAddress | null) => void;
 
   /** Whether the center pane shows the New Agent creation view. */
   creatingAgent: boolean;
-  setCreatingAgent: (creating: boolean) => void;
+  openNewAgent: () => void;
 
   /** Monotonic token — value change steals focus to the composer textarea */
   composerFocusToken: number;
@@ -86,13 +91,11 @@ export const useStore = create<Store>()((set) => ({
   // -- UI defaults --
   activeId: null,
   setActiveId: (id) => set((s) => (
-    s.activeId === id && (id === null || !s.creatingAgent)
-      ? s
-      : { activeId: id, ...(id !== null ? { creatingAgent: false } : {}) }
+    s.activeId === id && !s.creatingAgent ? s : { activeId: id, creatingAgent: false }
   )),
 
   creatingAgent: false,
-  setCreatingAgent: (creating) => set((s) => s.creatingAgent === creating ? s : { creatingAgent: creating }),
+  openNewAgent: () => set((s) => (s.creatingAgent ? s : { activeId: null, creatingAgent: true })),
 
   composerFocusToken: 0,
   focusComposer: () => set((s) => ({ composerFocusToken: s.composerFocusToken + 1 })),

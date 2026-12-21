@@ -12,7 +12,7 @@ import { FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 import { Spinner } from "@/components/ui/spinner";
 import { useBrowser } from "@/lib/browser/browser-provider";
-import { conversationLoginParameter } from "@/lib/browser/navigation/navigation";
+import { homeLoginSearch } from "@/lib/browser/navigation/navigation";
 import { useNavigation } from "@/lib/browser/navigation/navigation-provider";
 
 export function AuthGuard({ children }: { children: ReactNode }) {
@@ -28,9 +28,7 @@ export function AuthGuard({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (status === "unauthenticated" && !isLoginPage) {
       const search = browser.navigation.location()?.search ?? "";
-      const address = navigation.pathname() === "/"
-        ? conversationLoginParameter(search) : null;
-      navigation.replace(address === null ? "/login" : `/login?agent_id=${address}`);
+      navigation.replace(`/login${navigation.pathname() === "/" ? homeLoginSearch(search) : ""}`);
     }
   }, [status, isLoginPage, navigation, browser]);
 

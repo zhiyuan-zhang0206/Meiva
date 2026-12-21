@@ -127,6 +127,20 @@ describe("setActiveId", () => {
   });
 });
 
+describe("openNewAgent", () => {
+  it("shows New Agent in place of the selected conversation", () => {
+    act(() => useStore.getState().setActiveId(9680));
+    act(() => useStore.getState().openNewAgent());
+    expect(useStore.getState()).toMatchObject({ activeId: null, creatingAgent: true });
+  });
+
+  it.each([42, null])("is left by selecting %s", (id) => {
+    act(() => useStore.getState().openNewAgent());
+    act(() => useStore.getState().setActiveId(id));
+    expect(useStore.getState()).toMatchObject({ activeId: id, creatingAgent: false });
+  });
+});
+
 describe("setSearchQuery", () => {
   it("writes searchQuery", () => {
     act(() => useStore.getState().setSearchQuery("agent 5"));
