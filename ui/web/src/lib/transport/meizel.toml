@@ -2,6 +2,7 @@ exports = ["api.ts", "deploy-state.ts", "host", "gateway-origin.ts", "operation-
 
 [uses]
 "api.ts" = ["api-error.ts", "host"]
+"deploy-state.test.ts" = ["deploy-state.ts"]
 "deploy-state.ts" = ["transport.ts"]
 "host" = ["api-error.ts", "deploy-state.ts", "transport.ts"]
 "operation-key.test.ts" = ["operation-key.ts", "transport.ts"]
