@@ -1,0 +1,152 @@
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+from base.native_process.loaded_commit import RELEASE_RECORD
+from meiva_meta_harness.host_root.archive import build_release_archive
+from meiva_meta_harness.host_root.staging import extract_release_archive
+
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_HOOK_SOURCE = _REPO_ROOT / "packaging" / "package_files.py"
+_PACKAGE_DIRS = ("mh", "sdk", "mmh")
+
+
+def _failing_git_env(tmp_path: Path) -> dict[str, str]:
+    bin_dir = tmp_path / "no-git-bin"
+    bin_dir.mkdir(exist_ok=True)
+    shim = bin_dir / "git"
+    _ = shim.write_text("#!/bin/sh\necho 'git must not be called' >&2\nexit 99\n", encoding="utf-8")
+    shim.chmod(0o755)
+    env = dict(os.environ)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    return env
+
+
+def _build_wheel(
+    source_root: Path, pkg: str, out_dir: Path, *, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "hatchling", "build", "-t", "wheel", "-d", str(out_dir)],
+        cwd=source_root / "packaging" / pkg,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _wheel_payload_entries(out_dir: Path) -> tuple[Path, set[str]]:
+    wheels = list(out_dir.glob("*.whl"))
+    assert len(wheels) == 1, f"expected 1 wheel in {out_dir}, got {wheels}"
+    with zipfile.ZipFile(wheels[0]) as zf:
+        entries = {name for name in zf.namelist() if ".dist-info/" not in name}
+    return wheels[0], entries
+
+
+def _write_minimal_mh_source(root: Path) -> None:
+    (root / "meiva_harness").mkdir(parents=True)
+    _ = (root / "meiva_harness" / "tracked.py").write_text("x = 1\n", encoding="utf-8")
+    _ = (root / "LICENSE").write_text("Apache-2.0\n", encoding="utf-8")
+    pkg_dir = root / "packaging" / "mh"
+    pkg_dir.mkdir(parents=True)
+    _ = shutil.copy2(_HOOK_SOURCE, root / "packaging" / "package_files.py")
+    _ = (pkg_dir / "pyproject.toml").write_text(
+        "[project]\n"
+        'name = "meiva-harness"\n'
+        'version = "1.0.0"\n'
+        'requires-python = ">=3.12"\n'
+        "[build-system]\n"
+        'requires = ["hatchling"]\n'
+        'build-backend = "hatchling.build"\n'
+        "[tool.hatch.build.targets.wheel]\n"
+        "bypass-selection = true\n"
+        "[tool.hatch.build.hooks.custom]\n"
+        'path = "../package_files.py"\n'
+        'roots = ["meiva_harness"]\n',
+        encoding="utf-8",
+    )
+
+
+def test_release_archive_builds_identical_wheels_without_git(tmp_path: Path) -> None:
+    archive_path = tmp_path / "release.tar.gz"
+    _ = build_release_archive(_REPO_ROOT, "HEAD", archive_path)
+    source_root = extract_release_archive(archive_path, tmp_path / "extracted")
+    assert not (source_root / ".git").exists()
+    assert (source_root / RELEASE_RECORD).is_file()
+
+    # Copy the working-tree build hook so pre-merge runs exercise the fix on HEAD's archive.
+    _ = shutil.copy2(_HOOK_SOURCE, source_root / "packaging" / "package_files.py")
+
+    # Generated Python bytecode and macOS metadata must not leak when walking the archive.
+    cache_dir = source_root / "meiva_harness" / "__pycache__"
+    cache_dir.mkdir(parents=True)
+    _ = (cache_dir / "junk.pyc").write_bytes(b"pyc")
+    _ = (source_root / "meiva_harness" / "junk.pyc").write_bytes(b"pyc")
+    _ = (source_root / "meiva_harness" / "junk.pyo").write_bytes(b"pyo")
+    _ = (source_root / "meiva_harness" / ".DS_Store").write_bytes(b"ds")
+
+    no_git_env = _failing_git_env(tmp_path)
+    for pkg in _PACKAGE_DIRS:
+        git_out = tmp_path / f"git-{pkg}"
+        git_res = _build_wheel(_REPO_ROOT, pkg, git_out)
+        assert git_res.returncode == 0, git_res.stderr
+        _, git_entries = _wheel_payload_entries(git_out)
+
+        arch_out = tmp_path / f"archive-{pkg}"
+        arch_res = _build_wheel(source_root, pkg, arch_out, env=no_git_env)
+        assert arch_res.returncode == 0, arch_res.stderr
+        arch_wheel, arch_entries = _wheel_payload_entries(arch_out)
+
+        assert arch_entries == git_entries, f"wheel payload mismatch for packaging/{pkg}"
+        if pkg == "sdk":
+            assert RELEASE_RECORD in arch_entries
+            with zipfile.ZipFile(arch_wheel) as zf:
+                assert zf.read(RELEASE_RECORD) == (source_root / RELEASE_RECORD).read_bytes()
+
+
+def test_without_git_and_without_release_record_fails_closed(tmp_path: Path) -> None:
+    source = tmp_path / "uninitialized"
+    _write_minimal_mh_source(source)
+
+    res = _build_wheel(source, "mh", tmp_path / "out", env=_failing_git_env(tmp_path))
+    assert res.returncode != 0
+    assert ".git" in res.stderr
+    assert RELEASE_RECORD in res.stderr
+
+
+def test_git_checkout_still_excludes_untracked_files(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    _write_minimal_mh_source(repo)
+    for cmd in (
+        ["git", "init", "-b", "main"],
+        ["git", "config", "user.name", "Meiva Test"],
+        ["git", "config", "user.email", "test@meiva.invalid"],
+        ["git", "add", "."],
+        ["git", "commit", "-m", "initial"],
+    ):
+        _ = subprocess.run(cmd, cwd=repo, check=True, capture_output=True)  # noqa: S603
+
+    _ = (repo / "meiva_harness" / "untracked.py").write_text("y = 2\n", encoding="utf-8")
+    _ = (repo / RELEASE_RECORD).write_text(
+        json.dumps(
+            {
+                "schema": "meiva-source-release/v1",
+                "commit": "a" * 40,
+                "code_version": 1,
+                "committed_at": "2026-12-21T00:00:00+00:00",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    out_dir = tmp_path / "out"
+    res = _build_wheel(repo, "mh", out_dir)
+    assert res.returncode == 0, res.stderr
+    _, entries = _wheel_payload_entries(out_dir)
+    assert entries == {"meiva_harness/tracked.py", "meiva_harness/LICENSE"}
