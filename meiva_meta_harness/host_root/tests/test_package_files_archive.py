@@ -150,3 +150,28 @@ def test_git_checkout_still_excludes_untracked_files(tmp_path: Path) -> None:
     assert res.returncode == 0, res.stderr
     _, entries = _wheel_payload_entries(out_dir)
     assert entries == {"meiva_harness/tracked.py", "meiva_harness/LICENSE"}
+
+
+def test_packaging_pycache_does_not_break_uv_workspace(tmp_path: Path) -> None:
+    archive_path = tmp_path / "release.tar.gz"
+    _ = build_release_archive(_REPO_ROOT, "HEAD", archive_path)
+    source_root = extract_release_archive(archive_path, tmp_path / "extracted")
+    # Copy the working-tree manifest so pre-merge runs exercise the fix on HEAD's archive.
+    _ = shutil.copy2(_REPO_ROOT / "pyproject.toml", source_root / "pyproject.toml")
+
+    cache_dir = source_root / "packaging" / "__pycache__"
+    cache_dir.mkdir(parents=True)
+    _ = (cache_dir / "package_files.cpython-312.pyc").write_bytes(b"pyc")
+
+    env = _failing_git_env(tmp_path)
+    env["UV_DEFAULT_INDEX"] = "https://pypi.org/simple"
+    uv_bin = shutil.which("uv", path=env["PATH"])
+    assert uv_bin is not None, "uv executable is required"
+    res = subprocess.run(  # noqa: S603
+        [uv_bin, "lock", "--check", "--offline", "--project", str(source_root)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr

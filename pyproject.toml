@@ -8,7 +8,7 @@ dependencies = ["meiva-meta-harness", "meiva-harness"]
 package = false
 
 [tool.uv.workspace]
-members = ["packaging/*"]
+members = ["packaging/mh", "packaging/mmh", "packaging/sdk"]
 
 [tool.uv.sources]
 meiva-meta-harness = { workspace = true }
