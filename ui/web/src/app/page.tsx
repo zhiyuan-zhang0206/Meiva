@@ -6,6 +6,7 @@ import { useCallback, useMemo } from "react";
 import { AgentSidebar } from "@/components/agent-sidebar";
 import { Composer } from "@/components/conversation/composer";
 import { UploadButton } from "@/components/conversation/upload-button";
+import { NewAgentView } from "@/components/new-agent";
 import { HeaderBar } from "@/components/shell/header-bar";
 import { FocusReporter } from "@/lib/focus/focus-reporter";
 import type { AgentUuid } from "@/lib/contracts/types";
@@ -57,6 +58,7 @@ function HomePageWiring({ bfcacheId, selectedAddress }: {
   const composerFocusToken = useStore((state) => state.composerFocusToken);
   const setMobileSidebarOpen = useStore((state) => state.setMobileSidebarOpen);
   const showHiddenLiveAgents = useStore((state) => state.showHiddenLiveAgents);
+  const creatingAgent = useStore((state) => state.creatingAgent);
   const setActiveId = useStore((state) => state.setActiveId);
   const selectAgent = useCallback((agent: AgentUuid) => {
     setActiveId(agent);
@@ -68,8 +70,8 @@ function HomePageWiring({ bfcacheId, selectedAddress }: {
   const [sidebarOpen, setSidebarOpen] = useSidebarOpen();
   const [contextPanelOpen, setContextPanelOpen] = useContextPanelOpen();
   const store = useMemo(
-    () => ({ focusComposer, composerFocusToken, setMobileSidebarOpen, showHiddenLiveAgents, selectAgent }),
-    [focusComposer, composerFocusToken, setMobileSidebarOpen, showHiddenLiveAgents, selectAgent],
+    () => ({ focusComposer, composerFocusToken, setMobileSidebarOpen, showHiddenLiveAgents, selectAgent, creatingAgent, setActiveId }),
+    [focusComposer, composerFocusToken, setMobileSidebarOpen, showHiddenLiveAgents, selectAgent, creatingAgent, setActiveId],
   );
   const sidebar = useMemo(
     () => ({ open: sidebarOpen, setOpen: setSidebarOpen }),
@@ -87,11 +89,13 @@ function HomePageWiring({ bfcacheId, selectedAddress }: {
       selectedAddress={selectedAddress}
       liveAgents={live?.agents}
       liveRoster={live ?? undefined}
+      refreshRoster={live?.refreshRoster}
       bfcacheId={bfcacheId}
       sidebar={sidebar}
       contextPanel={contextPanel}
       AgentSidebar={AgentSidebar}
       HeaderBar={HeaderBar}
+      NewAgentView={NewAgentView}
       TimelineView={TimelineView}
       Composer={Composer}
       UploadButton={UploadButton}

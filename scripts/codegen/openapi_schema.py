@@ -48,6 +48,14 @@ from base.api_contracts.conversation.timeline_v4 import (
 )
 from base.api_contracts.conversation.user_delivery import AgentStepsSnapshot
 from base.api_contracts.harness.values import AttachmentInfo, QuestionAnswer
+from base.api_contracts.host.create_agent import (
+    CreateAgentHarnessOption,
+    CreateAgentMachineRow,
+    CreateAgentModelOption,
+    CreateAgentOptionsSnapshot,
+    CreateAgentResult,
+    CreateAgentSubmission,
+)
 from base.api_contracts.host.status import (
     AgentMachineRow,
     HostTurnActivity,
@@ -161,6 +169,11 @@ _RESPONSE_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     ContextBreakdownResponse,
     ContextCategory,
     ContextSection,
+    CreateAgentHarnessOption,
+    CreateAgentMachineRow,
+    CreateAgentModelOption,
+    CreateAgentOptionsSnapshot,
+    CreateAgentResult,
     DeliveryStatus,
     Harness,
     HostScheduleEntry,
@@ -232,6 +245,7 @@ _RESPONSE_MODELS: tuple[type[object] | TypeAliasType, ...] = (
 _REQUEST_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     AttentionFocusIn,
     ChatViewWrite,
+    CreateAgentSubmission,
     HostScheduleTarget,
     InboxSubmission,
     LabelSubmission,

@@ -35,6 +35,8 @@ type UserAction = (
 type HostLocalAction = Literal[
     "user-scoped",
     "roster",
+    "create-agent-options",
+    "create-agent",
     "history",
     "commands",
     "notifications",

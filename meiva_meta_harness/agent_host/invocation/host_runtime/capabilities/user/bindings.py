@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Literal
 
+from base.api_contracts.host.create_agent import CreateAgentSubmission
 from base.api_contracts.host.status import HostUsageRequest
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     ChatViewSubmission,
@@ -77,6 +78,28 @@ USER_ROSTER = OperationBinding(
         call=UserOperations.user_roster,
         placement="local",
         local_path="/roster",
+    ),
+)
+USER_CREATE_AGENT_OPTIONS = OperationBinding(
+    key="user_create_agent_options",
+    family="user",
+    description="List enrolled hosts with launchable harnesses, models, and effort options.",
+    user=user_binding(
+        UserEmpty,
+        call=UserOperations.user_create_agent_options,
+        placement="local",
+        local_path="/create-agent-options",
+    ),
+)
+USER_CREATE_AGENT = OperationBinding(
+    key="user_create_agent",
+    family="user",
+    description="Create a new top-level user Agent on the chosen host.",
+    user=user_binding(
+        CreateAgentSubmission,
+        call=UserOperations.user_create_agent,
+        placement="local",
+        local_path="/create-agent",
     ),
 )
 USER_TIMELINE = OperationBinding(
@@ -442,6 +465,8 @@ USER_USAGE = OperationBinding(
 
 USER_BINDINGS: tuple[OperationBinding, ...] = (
     USER_ROSTER,
+    USER_CREATE_AGENT_OPTIONS,
+    USER_CREATE_AGENT,
     USER_TIMELINE,
     USER_SEND_MESSAGE,
     USER_ACTIVITY,

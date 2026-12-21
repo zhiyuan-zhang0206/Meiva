@@ -1,0 +1,4 @@
+exports = ["index.tsx"]
+
+[purity]
+"selection.ts" = "strict"

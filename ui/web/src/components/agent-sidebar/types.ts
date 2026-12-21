@@ -26,6 +26,8 @@ export interface InnerProps {
 export interface DesktopProps extends InnerProps {
   /** Opens the floating search overlay (search button in the header). */
   onSearchOpen: () => void;
+  /** Opens the New Agent creation view. */
+  onCreateOpen: () => void;
   /** Collapses the desktop sidebar rail. */
   onCollapse?: () => void;
 }
@@ -34,4 +36,5 @@ export interface MobileProps extends InnerProps {
   mobileOpen: boolean;
   onMobileClose: () => void;
   onSearchOpen: () => void;
+  onCreateOpen: () => void;
 }

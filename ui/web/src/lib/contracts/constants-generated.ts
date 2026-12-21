@@ -61,6 +61,7 @@ export const AUTH_LOGIN = "/api/auth/login";
 export const AUTH_CHECK = "/api/auth/check";
 export const AUTH_LOGOUT = "/api/auth/logout";
 export const AGENTS = "/api/agents";
+export const AGENT_CREATE_OPTIONS = "/api/agents/create-options";
 export const AGENT_HISTORY = "/api/agents/{agent}/history";
 export const AGENT_TIMELINE = "/api/agents/{agent}/timeline";
 export const AGENT_ACTIVITY = "/api/agents/{agent}/activity";

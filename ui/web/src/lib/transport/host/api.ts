@@ -1,4 +1,6 @@
 import {
+  AGENT_CREATE_OPTIONS,
+  AGENTS,
   ATTENTION_FOCUS,
   AUTH_CHECK,
   AUTH_LOGIN,
@@ -9,7 +11,16 @@ import {
   STATUS_LIVE,
   STATUS_USAGE,
 } from "@/lib/contracts/constants-generated";
-import type { AttentionFocusIn, LiveHostUsage, LiveSubscriptionBalances, NodeSystemStatus, NotificationSnapshotWire } from "../../contracts/types";
+import type {
+  AttentionFocusIn,
+  CreateAgentOptionsSnapshot,
+  CreateAgentResult,
+  CreateAgentSubmission,
+  LiveHostUsage,
+  LiveSubscriptionBalances,
+  NodeSystemStatus,
+  NotificationSnapshotWire,
+} from "../../contracts/types";
 import { ApiError } from "../api-error";
 import type { DeployState } from "../deploy-state";
 import type { HttpTransport } from "../transport";
@@ -20,7 +31,16 @@ import { createLiveChatClient, INBOX_REJECTED_BEFORE_ADMISSION, LIVE_ROSTER, typ
 import { readLiveChatStream, type LiveChatFrame } from "./live-stream";
 import type { LiveRosterSnapshot } from "./live-wire";
 
-import { validateAuthAck, validateAuthCheck, validateBrowserError, validateNotificationSnapshot, validateQuestionsChanged } from "./wire-validators-generated.cjs";
+import {
+  validateAuthAck,
+  validateAuthCheck,
+  validateBrowserError,
+  validateCreateAgentOptionsSnapshot,
+  validateCreateAgentResult,
+  validateCreateAgentSubmission,
+  validateNotificationSnapshot,
+  validateQuestionsChanged,
+} from "./wire-validators-generated.cjs";
 
 const BROWSER_ORIGIN = "X-Meiva-Browser-Origin";
 const LIVE_ROSTER_TIMEOUT_MS = 12_000;
@@ -79,11 +99,13 @@ async function readSigned(
     const code = details?.code ?? undefined;
     const files = /\/files\/(?:list|content|raw)\?/.test(path);
     const schedules = path.startsWith(SCHEDULES_API);
+    const createAgent = path === AGENTS && body !== undefined;
     const message = code === "file_is_directory" ? "Directories cannot be opened as a file." :
       code === "file_unreadable" ? "This file is not readable." :
       code === "file_invalid_request" ? "This file path or request is invalid." :
       code === "file_changed" ? "The file changed while it was being read. Try again." :
       code === "request_verification_failed" ? "The node could not verify the Chat request." :
+      createAgent && details?.error ? details.error :
       response.status === 401 ? "Sign in to view these conversations." :
       response.status === 403 ? (files ? "This file is not readable." : "This Chat request is not permitted.") :
       response.status === 404 ? (files ? "File not found." : schedules ? "Schedule not found." : "The requested Chat resource is unavailable.") :
@@ -101,6 +123,11 @@ async function readSigned(
   return response.json();
 }
 
+export interface AgentCreationClient {
+  options(signal?: AbortSignal): Promise<CreateAgentOptionsSnapshot>;
+  create(submission: CreateAgentSubmission): Promise<CreateAgentResult>;
+}
+
 export interface NodeStatusClient {
   read(signal?: AbortSignal): Promise<NodeSystemStatus>;
   usage(hours: LiveHostUsage["window_hours"], signal?: AbortSignal): Promise<LiveHostUsage>;
@@ -112,6 +139,7 @@ export interface NodeStatusClient {
 // session, the live conversations, Status and Schedules. The type holds only what the host serves.
 // meiva:link ui/web/src/docs/frontend-state/api-requests.md
 export interface Api {
+  readonly agentCreation: AgentCreationClient;
   readonly liveChat: LiveChatClient;
   readonly nodeSchedules: NodeSchedulesClient;
   readonly nodeStatus: NodeStatusClient;
@@ -187,6 +215,25 @@ export function createHostApi(
   }
 
   return {
+    agentCreation: {
+      async options(signal) {
+        const payload = await requestLive(AGENT_CREATE_OPTIONS, signal);
+        if (!validateCreateAgentOptionsSnapshot(payload)) {
+          throw new ApiError(502, "The node returned invalid agent creation options.");
+        }
+        return payload;
+      },
+      async create(submission) {
+        if (!validateCreateAgentSubmission(submission)) {
+          throw new ApiError(422, "The new agent request contains invalid data.");
+        }
+        const reply = await requestLive(AGENTS, undefined, submission);
+        if (!validateCreateAgentResult(reply)) {
+          throw new ApiError(502, "The node returned an invalid created agent response.");
+        }
+        return reply;
+      },
+    },
     liveChat,
     async notificationSnapshot(signal) {
       const snapshot = await requestLive(NOTIFICATIONS, signal);

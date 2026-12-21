@@ -176,6 +176,9 @@ export function LiveChat({ children, client, attachmentDigest }: {
   const invalidateRoster = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: rosterKeyRef.current, exact: true }, { cancelRefetch: false });
   }, [queryClient]);
+  const refreshRoster = useCallback(async () => {
+    await queryClient.invalidateQueries({ queryKey: rosterPrefixKey }, { cancelRefetch: false });
+  }, [queryClient, rosterPrefixKey]);
   const continuation = useLiveConversation(grant, client, invalidateRoster);
   const beginReading = useCallback((target: AgentUuid | null) => {
     setOptimistic((prev) => setReadingAgent(prev, target));
@@ -255,7 +258,7 @@ export function LiveChat({ children, client, attachmentDigest }: {
     isManualClearAttempted,
   );
   const value = useMemo(() => ({
-    agents, updateView, setLabel, beginReading, loading, unavailableHosts,
+    agents, updateView, setLabel, beginReading, refreshRoster, loading, unavailableHosts,
     failure: failed ? { retry: () => { void refetch({ cancelRefetch: false }); }, retrying: isFetching } : undefined,
     continuation: selected === null || continuing === undefined ? undefined : {
       ...continuation, address: selected, agent: continuing.agent,
@@ -277,7 +280,7 @@ export function LiveChat({ children, client, attachmentDigest }: {
     },
   }), [
     attachmentUploads, beginReading, closeWorkspaceTab, hostCommands, continuation, files.active, files.tabs, agents, continuing, onReadingTail,
-    openWorkspaceFile, readActivity, readAttachment, readDocument, failed, isFetching, loading, refetch, selected, setLabel, unavailableHosts, updateView, workspace,
+    openWorkspaceFile, readActivity, readAttachment, readDocument, failed, isFetching, loading, refetch, refreshRoster, selected, setLabel, unavailableHosts, updateView, workspace,
   ]);
   return (
     <LiveChatViewProvider value={value}>

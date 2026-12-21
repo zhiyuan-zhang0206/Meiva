@@ -23,6 +23,10 @@ interface UISlice {
   activeId: ConversationAddress | null;
   setActiveId: (id: ConversationAddress | null) => void;
 
+  /** Whether the center pane shows the New Agent creation view. */
+  creatingAgent: boolean;
+  setCreatingAgent: (creating: boolean) => void;
+
   /** Monotonic token — value change steals focus to the composer textarea */
   composerFocusToken: number;
   focusComposer: () => void;
@@ -81,7 +85,14 @@ export type Store = UISlice;
 export const useStore = create<Store>()((set) => ({
   // -- UI defaults --
   activeId: null,
-  setActiveId: (id) => set((s) => s.activeId === id ? s : { activeId: id }),
+  setActiveId: (id) => set((s) => (
+    s.activeId === id && (id === null || !s.creatingAgent)
+      ? s
+      : { activeId: id, ...(id !== null ? { creatingAgent: false } : {}) }
+  )),
+
+  creatingAgent: false,
+  setCreatingAgent: (creating) => set((s) => s.creatingAgent === creating ? s : { creatingAgent: creating }),
 
   composerFocusToken: 0,
   focusComposer: () => set((s) => ({ composerFocusToken: s.composerFocusToken + 1 })),

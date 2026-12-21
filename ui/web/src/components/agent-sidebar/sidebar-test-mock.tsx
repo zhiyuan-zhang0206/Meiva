@@ -100,7 +100,7 @@ export function resetSidebarTestState(): void {
   state.mobileSidebarOpen = false;
   state.searchQuery = "";
   state.media = WIDE_MEDIA;
-  useStore.setState({ activeId: null, mobileSidebarOpen: false, searchQuery: "", showHiddenLiveAgents: false });
+  useStore.setState({ activeId: null, creatingAgent: false, mobileSidebarOpen: false, searchQuery: "", showHiddenLiveAgents: false });
 }
 
 // meiva:note

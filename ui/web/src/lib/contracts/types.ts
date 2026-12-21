@@ -158,6 +158,18 @@ type LiveSubscriptionBalancesSchema = Schemas["LiveSubscriptionBalances"];
 export type LiveSubscriptionBalancesWire = LiveSubscriptionBalancesSchema;
 export type StatsWindowHours = Schemas["StatsWindowHours"];
 
+// --- Agent creation ---
+
+export type CreateAgentModelOption = Schemas["CreateAgentModelOption"];
+export type CreateAgentHarnessOption = Schemas["CreateAgentHarnessOption"];
+export type CreateAgentMachineRow = Schemas["CreateAgentMachineRow"];
+export type CreateAgentOptionsSnapshot = Schemas["CreateAgentOptionsSnapshot"];
+export type CreateAgentOptionsSnapshotWire = Schemas["CreateAgentOptionsSnapshot"];
+export type CreateAgentSubmission = Schemas["CreateAgentSubmission"];
+export type CreateAgentSubmissionWire = Schemas["CreateAgentSubmission"];
+export type CreateAgentResult = Schemas["CreateAgentResult"];
+export type CreateAgentResultWire = Schemas["CreateAgentResult"];
+
 // --- Composer commands (registered prompt templates) ---
 
 export type CommandItem = Schemas["CommandItem"];
@@ -165,5 +177,6 @@ export type CommandItemWire = Schemas["CommandItem"];
 
 export { type ChatQuote, type HostQuote, type HostQuoteInput, type Quote, type QuoteWire, isHostQuote } from "./types-quote";
 
+export { MAX_LABEL_LENGTH, validateLabelDraft } from "./label";
 export { agentLivenessState, isAgentActive, isAgentWorking, type AgentLivenessState } from "./liveness";
 export { isAgentUuid, isExternalAgent, liveConversationAddress, liveConversationLabel, type AgentUuid, type ConversationAddress, type LiveAgentStatus, type LiveChatCapabilities, type LiveChatViewChange, type LiveChatViewState, type LiveContextUsage, type LiveConversationLink, type LiveInspectorMetadata, type LiveSchedule, type LiveShell, type LiveSubagent, type LiveWorkspaceDocument, type LiveWorkspaceDocumentKind } from "./chat-address";

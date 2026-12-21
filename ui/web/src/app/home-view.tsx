@@ -12,6 +12,7 @@ import type { Composer as ComposerComponent, StageQueueBatch } from "@/component
 import { UnifiedComposerDock } from "@/components/conversation/dock/unified-composer-dock";
 import type { UploadButton as UploadButtonComponent } from "@/components/conversation/upload-button";
 import { CurrentSharedContextPanel } from "@/components/context/shared-context-panel";
+import type { NewAgentView as NewAgentViewComponent } from "@/components/new-agent";
 import { ContextPanelToggle } from "@/components/shell/context-panel-toggle";
 import type { HeaderBar as HeaderBarComponent } from "@/components/shell/header-bar";
 import { HomeLayout } from "@/components/shell/home-layout";
@@ -21,7 +22,7 @@ import { useBrowser } from "@/lib/browser/browser-provider";
 import { collectActiveDescendants } from "@/lib/agents/live-tree";
 import { withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
-import type { AgentUuid, ConversationAddress, InspectorScheduleInfo, LiveConversationLink, QuestionDisplay } from "@/lib/contracts/types";
+import { isAgentUuid, type AgentUuid, type ConversationAddress, type InspectorScheduleInfo, type LiveConversationLink, type QuestionDisplay } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { HARNESSES } from "@/lib/harness/harness";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
@@ -44,6 +45,7 @@ const COMPOSER_REST_HEIGHT_CSS =
 
 type AgentSidebarSlot = ComponentType<ComponentProps<typeof AgentSidebarComponent>>;
 type HeaderBarSlot = ComponentType<ComponentProps<typeof HeaderBarComponent>>;
+type NewAgentViewSlot = ComponentType<ComponentProps<typeof NewAgentViewComponent>>;
 type TimelineViewSlot = ComponentType<ComponentProps<typeof TimelineViewComponent>>;
 type ComposerSlot = ComponentType<ComponentProps<typeof ComposerComponent>>;
 type UploadButtonSlot = ComponentType<ComponentProps<typeof UploadButtonComponent>>;
@@ -51,6 +53,8 @@ type UploadButtonSlot = ComponentType<ComponentProps<typeof UploadButtonComponen
 type StoreView = Pick<Store, "focusComposer" | "composerFocusToken" | "setMobileSidebarOpen"> & {
   readonly showHiddenLiveAgents?: boolean;
   readonly selectAgent?: (agent: AgentUuid) => void;
+  readonly creatingAgent?: boolean;
+  readonly setActiveId?: Store["setActiveId"];
 };
 type BreakpointView = Pick<ReturnType<typeof useBreakpoint>, "isNarrow" | "isLarge">;
 
@@ -70,11 +74,13 @@ export interface HomePageProps {
   selectedAddress: ConversationAddress | null;
   liveAgents?: readonly LiveConversationLink[];
   liveRoster?: LiveRosterState;
+  refreshRoster?: () => Promise<void>;
   bfcacheId: string;
   sidebar: { open: boolean; setOpen: (open: boolean) => void };
   contextPanel: { open: boolean; setOpen: (open: boolean) => void };
   AgentSidebar: AgentSidebarSlot;
   HeaderBar: HeaderBarSlot;
+  NewAgentView?: NewAgentViewSlot;
   TimelineView: TimelineViewSlot;
   Composer: ComposerSlot;
   UploadButton: UploadButtonSlot;
@@ -92,17 +98,20 @@ export function HomePageView(props: HomePageProps) {
     selectedAddress,
     liveAgents,
     liveRoster,
+    refreshRoster,
     AgentSidebar,
     bfcacheId,
     breakpoint,
     Composer,
     contextPanel,
     HeaderBar,
+    NewAgentView,
     sidebar,
     store,
     TimelineView,
     UploadButton,
   } = props;
+  const creatingAgent = store.creatingAgent === true;
   const { isLarge, isNarrow } = breakpoint;
   const sidebarCollapsed = !isNarrow && !sidebar.open;
   const diagnostics = usePage().diagnostics;
@@ -125,7 +134,7 @@ export function HomePageView(props: HomePageProps) {
     if (choiceKey) saveContextChoice(choiceKey, inspecting);
   }, [choiceKey, saveContextChoice]);
 
-  const contextAvailable = current !== undefined;
+  const contextAvailable = !creatingAgent && current !== undefined;
   const showContext = contextAvailable && (isLarge ? contextPanel.open : mobileContextOpen);
   const openContext = useCallback(() => {
     if (isLarge) contextPanel.setOpen(true);
@@ -168,7 +177,20 @@ export function HomePageView(props: HomePageProps) {
       />
     </ErrorBoundary>
   );
-  const mainColumn = (
+  const mainColumn = creatingAgent && NewAgentView ? (
+    <ErrorBoundary diagnostics={diagnostics}>
+      <NewAgentView
+        HeaderBar={HeaderBar}
+        onOpenSidebar={() => store.setMobileSidebarOpen(true)}
+        sidebarCollapsed={sidebarCollapsed}
+        onToggleSidebar={() => sidebar.setOpen(true)}
+        onCreated={async (created) => {
+          await refreshRoster?.();
+          store.setActiveId?.(isAgentUuid(created.agent) ? created.agent : created.alias);
+        }}
+      />
+    </ErrorBoundary>
+  ) : (
     <HomeContent
         contextAvailable={contextAvailable}
         contextPanelOpen={showContext}

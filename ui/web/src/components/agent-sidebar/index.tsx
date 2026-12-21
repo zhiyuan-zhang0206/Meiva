@@ -1,6 +1,6 @@
 "use client";
 
-import { PanelLeft, Search, X } from "lucide-react";
+import { PanelLeft, Plus, Search, X } from "lucide-react";
 import { useCallback, useState } from "react";
 
 import { useBreakpoint } from "@/lib/layout/breakpoint";
@@ -27,6 +27,8 @@ export function AgentSidebar(props: Props) {
 
   const activeId = useStore((s) => s.activeId);
   const setActiveId = useStore((s) => s.setActiveId);
+  const creatingAgent = useStore((s) => s.creatingAgent);
+  const setCreatingAgent = useStore((s) => s.setCreatingAgent);
   const mobileSidebarOpen = useStore((s) => s.mobileSidebarOpen);
   const setMobileSidebarOpen = useStore((s) => s.setMobileSidebarOpen);
   const searchQuery = useStore((s) => s.searchQuery);
@@ -34,6 +36,11 @@ export function AgentSidebar(props: Props) {
   const [searchOpen, setSearchOpen] = useState(false);
   const openSearch = useCallback(() => setSearchOpen(true), []);
   const closeSearch = useCallback(() => setSearchOpen(false), []);
+
+  const openCreate = useCallback(() => {
+    setCreatingAgent(true);
+    setMobileSidebarOpen(false);
+  }, [setCreatingAgent, setMobileSidebarOpen]);
 
   // Mobile: auto-close the drawer after selecting an agent.
   const selectAgent = useCallback(
@@ -52,12 +59,13 @@ export function AgentSidebar(props: Props) {
 
   const inner = {
     liveAgents: props.liveAgents,
-    activeId,
+    activeId: creatingAgent ? null : activeId,
     onSelectLive: selectAgent,
     onInspectLiveActivity,
     isLoading: props.isLoading,
     showHidden,
     onSearchOpen: openSearch,
+    onCreateOpen: openCreate,
   };
 
   return (
@@ -85,7 +93,7 @@ export function AgentSidebar(props: Props) {
 
 
 function DesktopSidebar(props: DesktopProps) {
-  const { onSearchOpen, onCollapse } = props;
+  const { onSearchOpen, onCreateOpen, onCollapse } = props;
 
   return (
     <aside
@@ -107,6 +115,9 @@ function DesktopSidebar(props: DesktopProps) {
             <SidebarIconButton label={SEARCH_AGENTS} onClick={onSearchOpen}>
               <Search className={ICON_SIZE_CLASS} />
             </SidebarIconButton>
+            <SidebarIconButton label="New agent" onClick={onCreateOpen} testid="sidebar-create">
+              <Plus aria-hidden className={ICON_SIZE_CLASS} />
+            </SidebarIconButton>
             {onCollapse ? (
               <SidebarIconButton
                 label="Hide sidebar"
@@ -127,7 +138,7 @@ function DesktopSidebar(props: DesktopProps) {
 
 
 function MobileSidebar(props: MobileProps) {
-  const { mobileOpen, onMobileClose, onSearchOpen } = props;
+  const { mobileOpen, onMobileClose, onSearchOpen, onCreateOpen } = props;
   if (!mobileOpen) return null;
   return (
     <div
@@ -147,6 +158,9 @@ function MobileSidebar(props: MobileProps) {
             <>
               <SidebarIconButton label={SEARCH_AGENTS} onClick={onSearchOpen}>
                 <Search className={ICON_SIZE_CLASS} />
+              </SidebarIconButton>
+              <SidebarIconButton label="New agent" onClick={onCreateOpen} testid="sidebar-create">
+                <Plus aria-hidden className={ICON_SIZE_CLASS} />
               </SidebarIconButton>
               <SidebarIconButton label={"Close sidebar"} onClick={onMobileClose}>
                 <X className={ICON_SIZE_CLASS} />

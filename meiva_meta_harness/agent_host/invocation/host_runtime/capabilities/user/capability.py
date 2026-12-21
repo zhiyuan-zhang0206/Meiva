@@ -18,6 +18,7 @@ from loguru import logger
 from pydantic import BaseModel
 
 from base.api_contracts.host.agent_roster import RosterAgent
+from base.api_contracts.host.create_agent import CreateAgentSubmission
 from base.api_contracts.host.status import HostUsageRequest
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
@@ -140,6 +141,8 @@ class UserAccess:
     status: Callable[[], Awaitable[JSONAnswer]] | None = None
     balances: Callable[[], Awaitable[JSONAnswer]] | None = None
     usage: Callable[[HostUsageRequest], Awaitable[JSONAnswer]] | None = None
+    create_agent_options: Callable[[], Awaitable[JSONAnswer]] | None = None
+    create_agent: Callable[[CreateAgentSubmission], Awaitable[JSONAnswer]] | None = None
 
 
 def _merge_roster(
@@ -178,6 +181,27 @@ class UserCapability:
         if writes is None:
             raise _missing("writes")
         return writes
+
+    async def create_agent_options(
+        self, caller: UserCaller, _request: UserEmpty, authorize: UserAuthorize | None
+    ) -> JSONAnswer:
+        del caller, authorize
+        read = self._access.create_agent_options
+        if read is None:
+            raise _missing("create-agent-options")
+        return await read()
+
+    async def create_agent(
+        self,
+        caller: UserCaller,
+        request: CreateAgentSubmission,
+        authorize: UserAuthorize | None,
+    ) -> JSONAnswer:
+        del caller, authorize
+        create = self._access.create_agent
+        if create is None:
+            raise _missing("create-agent")
+        return await create(request)
 
     async def roster(
         self, caller: UserCaller, _request: UserEmpty, authorize: UserAuthorize | None
@@ -491,6 +515,19 @@ class UserCapability:
 
 class UserOperations:
     _user: UserCapability
+
+    async def user_create_agent_options(
+        self, caller: UserCaller, request: UserEmpty, authorize: UserAuthorize | None
+    ) -> JSONAnswer:
+        return await self._user.create_agent_options(caller, request, authorize)
+
+    async def user_create_agent(
+        self,
+        caller: UserCaller,
+        request: CreateAgentSubmission,
+        authorize: UserAuthorize | None,
+    ) -> JSONAnswer:
+        return await self._user.create_agent(caller, request, authorize)
 
     async def user_roster(
         self, caller: UserCaller, request: UserEmpty, authorize: UserAuthorize | None

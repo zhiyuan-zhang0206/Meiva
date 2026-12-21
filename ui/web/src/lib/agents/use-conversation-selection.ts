@@ -113,7 +113,7 @@ export function useConversationSelection(liveAgents: readonly LiveConversationLi
   }, [navigation, setActiveId]);
 
   useEffect(() => {
-    if (invalidAddress.current || useStore.getState().activeId != null) return;
+    if (invalidAddress.current || useStore.getState().activeId != null || useStore.getState().creatingAgent) return;
     const firstLive = liveAgents?.find((agent) => !agent.chat_view?.hidden);
     if (firstLive !== undefined) setActiveId(liveConversationAddress(firstLive));
   }, [liveAgents, setActiveId]);

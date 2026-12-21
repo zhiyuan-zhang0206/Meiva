@@ -104,9 +104,11 @@ def bind_harness_restarts(
     roster: dict[UUID, Harness],
     workers: dict[UUID, WorkerIdentity],
     lifecycle: LifecycleAccess,
-) -> None:
+    *,
+    catalogue: HarnessRestartCatalogue | None = None,
+) -> HarnessRestartCatalogue:
     config = process.config
-    catalogue = HarnessRestartCatalogue(
+    catalogue = catalogue or HarnessRestartCatalogue(
         config,
         process.user_home,
         host_home=process.homes.host_home,
@@ -150,3 +152,4 @@ def bind_harness_restarts(
     harnesses.admit_restart = restarts.admit
     if config.enable_sdk:
         lifecycle.restart = restarts.request_restart
+    return catalogue

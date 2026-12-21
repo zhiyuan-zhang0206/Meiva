@@ -222,6 +222,45 @@ export interface components {
             estimated: boolean;
             children?: components["schemas"]["ContextSection"][];
         };
+        CreateAgentHarness: components["schemas"]["Harness"];
+        CreateAgentHarnessOption: {
+            harness: components["schemas"]["CreateAgentHarness"];
+            launchable: boolean;
+            reason?: string | null;
+            models: components["schemas"]["CreateAgentModelOption"][];
+        };
+        CreateAgentMachineRow: {
+            node: string;
+            local: boolean;
+            state: "responding" | "unavailable";
+            harnesses: components["schemas"]["CreateAgentHarnessOption"][];
+            error?: string | null;
+        };
+        CreateAgentModelOption: {
+            id: string;
+            reasoning_effort_options: string[];
+            reasoning_effort_default?: string | null;
+        };
+        CreateAgentOptionsSnapshot: {
+            machines: components["schemas"]["CreateAgentMachineRow"][];
+            unavailable_hosts: components["schemas"]["UnavailableHosts"];
+        };
+        CreateAgentResult: {
+            agent: string;
+            alias: components["schemas"]["LegacyAgentAlias"];
+            node: string;
+            harness: components["schemas"]["CreateAgentHarness"];
+            model: string;
+            reasoning_effort?: string | null;
+            label?: string | null;
+        };
+        CreateAgentSubmission: {
+            machine: string;
+            harness: components["schemas"]["CreateAgentHarness"];
+            model: string;
+            reasoning_effort?: string | null;
+            label: components["schemas"]["LabelText"];
+        };
         DeliveryStatus: {
             batch_id: string;
             state: "pending" | "accepted" | "hold";

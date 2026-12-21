@@ -1,8 +1,9 @@
-exports = ["activity.py", "agents", "aliases.py", "config.py", "endpoint.py", "host_status.py", "listener.py", "ops", "pull.py", "runtime.py", "schedules.py", "user"]
+exports = ["activity.py", "agents", "aliases.py", "config.py", "create_agent.py", "endpoint.py", "host_status.py", "listener.py", "ops", "pull.py", "runtime.py", "schedules.py", "user"]
 
 [uses]
 "activity.py" = ["agents", "listener.py", "pull.py"]
 "agents" = ["listener.py"]
+"create_agent.py" = ["agents", "listener.py", "pull.py"]
 "endpoint.py" = ["config.py"]
 "host_status.py" = ["agents", "listener.py", "pull.py"]
 "listener.py" = ["config.py"]

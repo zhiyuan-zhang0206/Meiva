@@ -56,6 +56,7 @@ from .provider_settings import (
     build_local_birth_profiles,
     resolve_target_machine,
     select_birth_profile,
+    select_user_birth_profile,
 )
 from .registry.host_registry import HostRegistry
 from .registry_store import read_stored_registry
@@ -434,15 +435,17 @@ class ManagedBirthService:
         with HOST_DB.read(node.host_db, timeout_s=node.timeout_s) as conn:
             return numbers.next_alias(conn)
 
-    def _prepare_child(
+    def _prepare_entry(
         self,
-        parent: UUID | None,
-        request: SpawnAgent,
         *,
-        remote: bool = False,
-        spawner: UUID | None = None,
+        profile: ChatBirthConfig,
+        parent: UUID | None,
+        spawner: UUID | None,
+        model: str,
+        reasoning_effort: str | None,
+        label: str | None,
+        display_to_user: bool,
     ) -> PreparedBirth:
-        profile = self._select_profile(parent, request, remote=remote)
         _ = require_executable(profile.executable)
         numbers = self._numbers
         if numbers is None:
@@ -456,15 +459,15 @@ class ManagedBirthService:
                 parent=parent,
                 spawner=spawner,
                 alias=alias,
-                label=request.label,
-                display_to_user=request.display_to_user,
+                label=label,
+                display_to_user=display_to_user,
             )
             entry = _managed_entry(
                 agent=agent,
                 workspace=workspace,
                 profile=profile,
-                model=request.model,
-                reasoning_effort=request.reasoning_effort,
+                model=model,
+                reasoning_effort=reasoning_effort,
                 node=self._state.config.node,
                 facts=facts,
             )
@@ -472,6 +475,50 @@ class ManagedBirthService:
             _discard_birth_workspace(workspace)
             raise
         return PreparedBirth(agent, alias, workspace, entry, "managed")
+
+    def _prepare_child(
+        self,
+        parent: UUID | None,
+        request: SpawnAgent,
+        *,
+        remote: bool = False,
+        spawner: UUID | None = None,
+    ) -> PreparedBirth:
+        profile = self._select_profile(parent, request, remote=remote)
+        return self._prepare_entry(
+            profile=profile,
+            parent=parent,
+            spawner=spawner,
+            model=request.model,
+            reasoning_effort=request.reasoning_effort,
+            label=request.label,
+            display_to_user=request.display_to_user,
+        )
+
+    def _prepare_user_agent(
+        self,
+        *,
+        harness: Harness,
+        model: str,
+        reasoning_effort: str | None,
+        label: str | None,
+    ) -> PreparedBirth:
+        choices = self._require_active_profiles()
+        profile = select_user_birth_profile(
+            choices,
+            harness=harness,
+            model=model,
+            reasoning_effort=reasoning_effort,
+        )
+        return self._prepare_entry(
+            profile=profile,
+            parent=None,
+            spawner=None,
+            model=model,
+            reasoning_effort=reasoning_effort,
+            label=label,
+            display_to_user=True,
+        )
 
     def _commit_prepared(self, prepared: PreparedBirth) -> tuple[AgentConfig, int]:
         numbers = self._numbers
@@ -485,44 +532,9 @@ class ManagedBirthService:
             self._state.registry.register_in(conn, prepared.entry, prepared.kind)
         return prepared.entry, alias
 
-    async def _commit_child(
-        self,
-        parent: UUID | None,
-        request: SpawnAgent,
-        scope: BirthCallerScope,
-        *,
-        remote: bool,
-        spawner: UUID | None = None,
+    async def _run_serialized_birth(
+        self, commit: Callable[[], Awaitable[tuple[AgentConfig, int]]]
     ) -> tuple[AgentConfig, int]:
-        async def commit() -> tuple[AgentConfig, int]:
-            with scope():
-                prepared = await asyncio.to_thread(
-                    self._prepare_child, parent, request, remote=remote, spawner=spawner
-                )
-                try:
-                    entry, alias = await asyncio.to_thread(self._commit_prepared, prepared)
-                except BaseException:
-                    _ = await asyncio.to_thread(_discard_birth_workspace, prepared.workspace)
-                    raise
-            if entry.agent not in self._entries:
-                await self._register(entry)
-                self._entries[entry.agent] = entry
-            if request.prompt is not None:
-                origin = (
-                    EXTERNAL_MCP_PRINCIPAL if parent is None else OriginPrincipal(f"agent:{parent}")
-                )
-                _ = await asyncio.to_thread(
-                    self._writes.accept,
-                    InboundRequest(
-                        entry.agent,
-                        origin,
-                        OperationKey(f"birth-prompt:{entry.agent}"),
-                        "chat",
-                        request.prompt,
-                    ),
-                )
-            return entry, alias
-
         async def outcome() -> tuple[AgentConfig, int] | Exception:
             try:
                 return await commit()
@@ -542,6 +554,79 @@ class ManagedBirthService:
             if isinstance(result, Exception):
                 raise result
             return result
+
+    async def _commit_prepared_birth(
+        self,
+        prepare: Callable[[], PreparedBirth],
+        scope: BirthCallerScope,
+    ) -> tuple[AgentConfig, int]:
+        with scope():
+            prepared = await asyncio.to_thread(prepare)
+            try:
+                entry, alias = await asyncio.to_thread(self._commit_prepared, prepared)
+            except BaseException:
+                _ = await asyncio.to_thread(_discard_birth_workspace, prepared.workspace)
+                raise
+        if entry.agent not in self._entries:
+            await self._register(entry)
+            self._entries[entry.agent] = entry
+        return entry, alias
+
+    async def _commit_child(
+        self,
+        parent: UUID | None,
+        request: SpawnAgent,
+        scope: BirthCallerScope,
+        *,
+        remote: bool,
+        spawner: UUID | None = None,
+    ) -> tuple[AgentConfig, int]:
+        async def commit() -> tuple[AgentConfig, int]:
+            entry, alias = await self._commit_prepared_birth(
+                lambda: self._prepare_child(parent, request, remote=remote, spawner=spawner),
+                scope,
+            )
+            if request.prompt is not None:
+                origin = (
+                    EXTERNAL_MCP_PRINCIPAL if parent is None else OriginPrincipal(f"agent:{parent}")
+                )
+                _ = await asyncio.to_thread(
+                    self._writes.accept,
+                    InboundRequest(
+                        entry.agent,
+                        origin,
+                        OperationKey(f"birth-prompt:{entry.agent}"),
+                        "chat",
+                        request.prompt,
+                    ),
+                )
+            return entry, alias
+
+        return await self._run_serialized_birth(commit)
+
+    async def create_user_agent(
+        self,
+        *,
+        harness: Harness,
+        model: str,
+        reasoning_effort: str | None,
+        label: str | None,
+    ) -> tuple[AgentConfig, int]:
+        cleaned_label = label.strip() if label is not None else ""
+        resolved_label = cleaned_label or None
+
+        async def commit() -> tuple[AgentConfig, int]:
+            return await self._commit_prepared_birth(
+                lambda: self._prepare_user_agent(
+                    harness=harness,
+                    model=model,
+                    reasoning_effort=reasoning_effort,
+                    label=resolved_label,
+                ),
+                nullcontext,
+            )
+
+        return await self._run_serialized_birth(commit)
 
     async def create_child(self, parent: UUID, request: SpawnAgent, scope: BirthCallerScope) -> int:
         _, alias = await self._commit_child(parent, request, scope, remote=False)

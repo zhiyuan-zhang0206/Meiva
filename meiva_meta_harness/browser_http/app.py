@@ -18,6 +18,7 @@ from base.agents.to_user.models import WorkspaceDocumentKind
 from base.api_contracts.conversation.live_chat import LiveTurnID
 from base.api_contracts.conversation.timeline_v4 import MAX_TIMELINE_PAGE_LIMIT
 from base.api_contracts.harness.values import AttachmentId
+from base.api_contracts.host.create_agent import CreateAgentSubmission
 from base.api_contracts.web.statistics import StatsWindowHours
 from base.api_contracts.web.submissions import (
     LabelSubmission,
@@ -31,6 +32,7 @@ from meiva_meta_harness.browser_http.contracts.routes import (
     AGENT_ATTACHMENT_PARTS,
     AGENT_CANCEL,
     AGENT_COMMANDS,
+    AGENT_CREATE_OPTIONS,
     AGENT_FILES,
     AGENT_HISTORY,
     AGENT_INBOX,
@@ -122,6 +124,18 @@ def _agent_routes(
     @router.get(AGENTS)
     async def roster() -> Response:
         reply = await call_host("roster", {})
+        reply.headers["Cache-Control"] = "no-store"
+        return reply
+
+    @router.get(AGENT_CREATE_OPTIONS)
+    async def create_agent_options() -> Response:
+        reply = await call_host("create-agent-options", {})
+        reply.headers["Cache-Control"] = "no-store"
+        return reply
+
+    @router.post(AGENTS)
+    async def create_agent(submission: CreateAgentSubmission) -> Response:
+        reply = await call_host("create-agent", submission.model_dump(mode="json"))
         reply.headers["Cache-Control"] = "no-store"
         return reply
 

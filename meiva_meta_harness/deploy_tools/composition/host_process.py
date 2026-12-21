@@ -112,11 +112,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.birth_workers i
     BirthWorkers,
     start_birth_service,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.create_agent import (
+    HostCreateAgentService,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_build import host_delivery
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.harness_restart import (
-    bind_harness_restarts,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_process import HostProcess
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.local_boot import (
     PreparedClients,
@@ -170,6 +170,8 @@ from meiva_meta_harness.fleet.schedules import bind_schedule_peers
 from meiva_meta_harness.fleet.user.conversation import ConversationEndpoint
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
 from meiva_meta_harness.host.net.peer_exchange import HOST_QUIESCE_PATH
+
+from .create_agent import compose_create_agent_service
 
 _log = logging.getLogger(__name__)
 _PEER_TIMEOUT_S = 5.0
@@ -304,10 +306,13 @@ def _wire_user_access(
     usage: HostUsageServices,
     delivery_service: DeliveryService,
     peer: PeerWorker | None,
+    create_agent_service: HostCreateAgentService,
 ) -> None:
     user_access.host_schedules = sched_service
     user_access.status = live_status.read
     user_access.balances = live_status.read_balances
+    user_access.create_agent_options = create_agent_service.list_options
+    user_access.create_agent = create_agent_service.create
     user_access.usage = lambda request: usage.activity.read(
         request,
         lambda: delivery_service.running_count,
@@ -558,7 +563,7 @@ async def _run_live_services(
         live_status = _host_status(
             config, None if peer is None else peer.status, balances, writes.node.known_hosts
         )
-        bind_harness_restarts(
+        create_agent_service, create_agent_peers = compose_create_agent_service(
             process,
             harness,
             delivery_service,
@@ -566,6 +571,9 @@ async def _run_live_services(
             provider_roster,
             worker_identities,
             lifecycle,
+            writes.node.known_hosts,
+            birth_service,
+            peer,
         )
         if peer is not None:
             peer = replace(peer, status=live_status.peer)
@@ -716,7 +724,13 @@ async def _run_live_services(
         )
         sched_service, sched_peer = _schedule_routes(sched_service, peer)
         _wire_user_access(
-            mcp_bridge.user, sched_service, live_status, usage, delivery_service, peer
+            mcp_bridge.user,
+            sched_service,
+            live_status,
+            usage,
+            delivery_service,
+            peer,
+            create_agent_service,
         )
         extra_routes = _live_extra_routes(
             local_routes, delivery, op_relay, local_api, quiesce, delivery_service
@@ -770,7 +784,7 @@ async def _run_live_services(
                 process,
                 stop,
                 op_relay,
-                (*sched_peer, usage_peer, conversation.route()),
+                (*sched_peer, usage_peer, *create_agent_peers, conversation.route()),
             )
         _ = await stop.wait()
         quiesce.shutdown(delivery_service.cancel_for_shutdown)

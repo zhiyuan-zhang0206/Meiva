@@ -8,7 +8,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
+from base.agents.model.model_id import normalize_model_id
 from base.api_contracts.agent_contract import Harness, ProbedHarnessModel
+from base.api_contracts.host.create_agent import CreateAgentHarnessOption, CreateAgentModelOption
 from base.host.env.agent_slices import AgentSlices, agent_default_reader
 from base.host.env.processes import ProcessHomes, probe_environment
 from base.paths import workspaces_path
@@ -217,6 +219,31 @@ def initial_known_principals(config: HostConfig, user: OriginPrincipal) -> set[O
     return {user, OriginPrincipal("system"), machine_schedule_principal(config.node)}
 
 
+def select_user_birth_profile(
+    profiles: tuple[ChatBirthConfig, ...],
+    *,
+    harness: Harness,
+    model: str,
+    reasoning_effort: str | None,
+) -> ChatBirthConfig:
+    if not model.strip():
+        raise ValueError("Agent creation requires an explicit model")
+    candidates = tuple(p for p in profiles if p.harness is harness)
+    if not candidates:
+        raise ValueError("The requested harness is not configured on this host")
+    profile = candidates[0]
+    _ = ChatBirthConfig.model_validate(
+        {
+            **profile.model_dump(),
+            "model": model,
+            "reasoning_effort": reasoning_effort
+            if reasoning_effort is not None
+            else profile.reasoning_effort,
+        }
+    )
+    return profile
+
+
 def resolve_target_machine(raw: str | None, *, local_node: str, peer_nodes: Set[str]) -> str:
     if raw is None:
         return local_node
@@ -264,6 +291,15 @@ def _model_family_profiles(
 
 
 _RESTART_CATALOGUE_TTL = timedelta(minutes=1)
+_UNSUPPORTED_CREATION_REASON = "Direct creation is not supported for the built-in Meiva runtime yet"
+
+
+def _to_model_option(entry: ProbedHarnessModel) -> CreateAgentModelOption:
+    return CreateAgentModelOption(
+        id=entry.id,
+        reasoning_effort_options=entry.reasoning_effort_options,
+        reasoning_effort_default=entry.reasoning_effort_default,
+    )
 
 
 class HarnessRestartCatalogue:
@@ -283,25 +319,43 @@ class HarnessRestartCatalogue:
         self.meiva_home = meiva_home
         self.environ = environ
         self.clock = clock
-        self._cache: dict[Harness, tuple[datetime, tuple[ProbedHarnessModel, ...]]] = {}
-        self._lock = asyncio.Lock()
+        self._cache: dict[Harness, tuple[datetime, CreateAgentHarnessOption]] = {}
+        self._locks: dict[Harness, asyncio.Lock] = {harness: asyncio.Lock() for harness in Harness}
 
-    def _read(self, harness: Harness) -> tuple[ProbedHarnessModel, ...]:
+    def _read_option(self, harness: Harness) -> CreateAgentHarnessOption:
+        if harness is Harness.MEIVA:
+            return CreateAgentHarnessOption(
+                harness=harness, launchable=False, reason=_UNSUPPORTED_CREATION_REASON
+            )
         binary = self.config.executable_for(harness)
         if binary is None:
-            return ()
+            return CreateAgentHarnessOption(
+                harness=harness, launchable=False, reason="Not configured on this host"
+            )
         try:
             binary = require_executable(binary)
         except (OSError, ValueError):
-            return ()
+            return CreateAgentHarnessOption(
+                harness=harness, launchable=False, reason="Executable is unavailable"
+            )
         env = probe_environment(
             harness.value,
             environ=self.environ,
             homes=ProcessHomes(self.user_home, self.host_home, self.meiva_home),
         )
         login = cli_login(harness, str(binary), environment=env, now=self.clock())
+        if login.signed_in is False:
+            return CreateAgentHarnessOption(
+                harness=harness,
+                launchable=False,
+                reason=login.detail or "Not signed in",
+            )
         if login.signed_in is not True:
-            return ()
+            return CreateAgentHarnessOption(
+                harness=harness,
+                launchable=False,
+                reason=login.detail or "Login status could not be verified",
+            )
         found = probe_cli_models(
             harness,
             str(binary),
@@ -309,18 +363,77 @@ class HarnessRestartCatalogue:
             environment=env,
             agy_stdout=login.cli_stdout,
         )
-        return () if found.signed_in is False else found.models
+        if found.signed_in is False:
+            return CreateAgentHarnessOption(
+                harness=harness,
+                launchable=False,
+                reason=found.error or "Not signed in",
+            )
+        if not found.models:
+            return CreateAgentHarnessOption(
+                harness=harness,
+                launchable=False,
+                reason=found.error or "No models returned by CLI",
+            )
+        return CreateAgentHarnessOption(
+            harness=harness,
+            launchable=True,
+            models=tuple(_to_model_option(entry) for entry in found.models),
+        )
 
-    async def supports(self, harness: Harness, model: str, effort: str | None) -> bool:
-        async with self._lock:
+    async def inspect(self, harness: Harness) -> CreateAgentHarnessOption:
+        if harness is Harness.MEIVA:
+            return CreateAgentHarnessOption(
+                harness=harness, launchable=False, reason=_UNSUPPORTED_CREATION_REASON
+            )
+        async with self._locks[harness]:
             now = self.clock()
             cached = self._cache.get(harness)
             if cached is None or now - cached[0] >= _RESTART_CATALOGUE_TTL:
-                models = await asyncio.to_thread(self._read, harness)
-                self._cache[harness] = (now, models)
+                option = await asyncio.to_thread(self._read_option, harness)
+                self._cache[harness] = (now, option)
             else:
-                _, models = cached
+                _, option = cached
+        return option
+
+    async def inspect_all(self, *, birth_enabled: bool) -> tuple[CreateAgentHarnessOption, ...]:
+        if not birth_enabled:
+            return tuple(
+                CreateAgentHarnessOption(
+                    harness=harness,
+                    launchable=False,
+                    reason=_UNSUPPORTED_CREATION_REASON
+                    if harness is Harness.MEIVA
+                    else "Agent creation is not enabled on this host",
+                )
+                for harness in Harness
+            )
+        return tuple(await asyncio.gather(*(self.inspect(harness) for harness in Harness)))
+
+    async def validate_creation(
+        self, harness: Harness, model: str, effort: str | None
+    ) -> tuple[str, str | None]:
+        canonical = normalize_model_id(model)
+        if not canonical:
+            raise ValueError("Selected model must not be blank")
+        option = await self.inspect(harness)
+        if not option.launchable:
+            raise ValueError(option.reason or "Harness is not available on this host")
+        matched = next((entry for entry in option.models if entry.id == canonical), None)
+        if matched is None:
+            raise ValueError("Selected model is not available for this harness on this host")
+        if matched.reasoning_effort_options:
+            if effort is None:
+                raise ValueError("Selected model requires a reasoning effort")
+            if effort not in matched.reasoning_effort_options:
+                raise ValueError("Selected reasoning effort is not supported for this model")
+        elif effort is not None:
+            raise ValueError("Selected model does not accept a reasoning effort")
+        return canonical, effort
+
+    async def supports(self, harness: Harness, model: str, effort: str | None) -> bool:
+        option = await self.inspect(harness)
         return any(
             entry.id == model and (effort is None or effort in entry.reasoning_effort_options)
-            for entry in models
+            for entry in option.models
         )

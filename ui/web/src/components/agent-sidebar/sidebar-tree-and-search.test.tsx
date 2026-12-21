@@ -29,13 +29,16 @@ function overlay() {
 }
 
 describe("Header layout + search overlay", () => {
-  it("expanded header: search only when onCollapse is omitted", () => {
+  it("expanded header: search and new agent when onCollapse is omitted", () => {
     wrap(<AgentSidebar {...handlers} liveAgents={ROSTER} />);
     const header = screen.getByText("Meiva").closest("header")!;
     const labels = Array.from(header.querySelectorAll("button")).map((b) =>
       b.getAttribute("aria-label"),
     );
-    expect(labels.filter(Boolean)).toEqual(["Search agents"]);
+    expect(labels.filter(Boolean)).toEqual(["Search agents", "New agent"]);
+    const createBtn = screen.getByTestId("sidebar-create");
+    expect(createBtn.textContent).toBe("");
+    expect(createBtn.getAttribute("aria-pressed")).toBeNull();
   });
   it("desktop header renders collapse button when onCollapse is passed and calls it", () => {
     const onCollapse = vi.fn();
@@ -44,15 +47,27 @@ describe("Header layout + search overlay", () => {
     const labels = Array.from(header.querySelectorAll("button")).map((b) =>
       b.getAttribute("aria-label"),
     );
-    expect(labels.filter(Boolean)).toEqual(["Search agents", "Hide sidebar"]);
+    expect(labels.filter(Boolean)).toEqual(["Search agents", "New agent", "Hide sidebar"]);
     fireEvent.click(screen.getByTestId("sidebar-collapse"));
     expect(onCollapse).toHaveBeenCalledTimes(1);
+  });
+  it("clicking the + button opens New Agent view without highlighting the button", () => {
+    useStore.setState({ activeId: 1 });
+    wrap(<AgentSidebar {...handlers} liveAgents={ROSTER} onCollapse={vi.fn()} />);
+    const createBtn = screen.getByTestId("sidebar-create");
+    const idleClass = createBtn.className;
+    fireEvent.click(createBtn);
+    expect(useStore.getState().creatingAgent).toBe(true);
+    expect(createBtn.className).toBe(idleClass);
+    expect(createBtn.getAttribute("aria-pressed")).toBeNull();
+    expect(screen.getByRole("button", { name: "#1 · alpha" }).getAttribute("aria-current")).toBeNull();
   });
   it("mobile drawer does not render the desktop collapse button", () => {
     state.media = NARROW_MEDIA;
     state.mobileSidebarOpen = true;
     wrap(<AgentSidebar {...handlers} liveAgents={ROSTER} onCollapse={vi.fn()} />);
     expect(screen.queryByTestId("sidebar-collapse")).toBeNull();
+    expect(screen.getByTestId("sidebar-create")).toBeTruthy();
     expect(screen.getByLabelText("Close sidebar")).toBeTruthy();
   });
   it("clicking the search button opens the floating overlay", () => {

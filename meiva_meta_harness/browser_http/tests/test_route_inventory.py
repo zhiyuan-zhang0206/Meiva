@@ -41,18 +41,26 @@ def _path(template: str) -> str:
     return template.format(**_PARAMS)
 
 
+_ALLOWED_METHODS_BY_TEMPLATE: dict[str, frozenset[str]] = {
+    template: frozenset(m for m, t in BROWSER_API_ROUTES if t == template)
+    for _, template in BROWSER_API_ROUTES
+}
+
+
 @pytest.mark.parametrize(("method", "template"), BROWSER_API_ROUTES)
 async def test_a_method_outside_the_inventory_never_reaches_the_host(
     method: str, template: str
 ) -> None:
+    del method
     calls: list[str] = []
     app = _app(calls)
     path = _path(template)
+    allowed = _ALLOWED_METHODS_BY_TEMPLATE[template]
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
     ) as client:
         for candidate in _METHODS:
-            if candidate == method:
+            if candidate in allowed:
                 continue
             response = await client.request(
                 candidate,
