@@ -314,7 +314,7 @@ async def test_linked_workspace_reply_runs_through_local_routes(tmp_path: Path) 
             {AGENT: Harness.CLAUDE_CODE},
             OriginPrincipal("user:fixture"),
             workspaces={AGENT: host.config.workspace},
-            linked_files=LinkedFilePolicy(host.root, (), False),
+            linked_files=LinkedFilePolicy(host.root, darwin=False),
             projection=host.reader,
         )
         body = (

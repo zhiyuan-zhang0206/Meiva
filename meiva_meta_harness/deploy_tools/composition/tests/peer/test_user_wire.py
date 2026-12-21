@@ -840,7 +840,7 @@ async def test_bridge_home_workspace_routes_serve_document_list_and_content(tmp_
         OriginPrincipal(f"user:{writes.node.cluster_id}"),
         projection=ProjectionReader(writes, now=lambda: _NOW),
         workspaces={_RELAY_AGENT: workspace},
-        linked_files=LinkedFilePolicy(tmp_path.resolve(), (), False),
+        linked_files=LinkedFilePolicy(tmp_path.resolve(), darwin=False),
     )
     scope = local_host_scope("mini")
     doc_status, doc_body, _ = await routes.apply_user(

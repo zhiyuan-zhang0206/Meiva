@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
-from base.agents.to_user.models import WorkspaceDocumentResponse, WorkspaceFileResponse
+from base.agents.to_user.models import WorkspaceDocumentResponse
 from meiva.support.to_user.document import read_workspace_document
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_attachments import (
@@ -17,13 +17,12 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_attac
 )
 from meiva_meta_harness.browser_http.contracts.receipts import AttachedSendReceipt
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
-from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError, OriginPrincipal
-from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy, verify_link_target
+from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
+from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 from meiva_meta_harness.domain.to_user.host_workspace import (
     HostWorkspaceRead,
     WorkspaceDirectoryError,
     WorkspaceFileChangedError,
-    read_host_linked_file,
     read_host_workspace,
 )
 
@@ -33,7 +32,6 @@ from ..capabilities.user.contracts import (
     user_json,
     user_receipt,
 )
-from .linked_reply import LinkedReply, ReplyReader
 from .quote_admission import valid_host_quote
 
 
@@ -44,10 +42,10 @@ def _file_failure(error: Exception) -> JSONAnswer:
         return user_json(400, BrowserError(code="file_is_directory").wire())
     if isinstance(error, (FileNotFoundError, NotADirectoryError, LookupError)):
         return user_json(404, BrowserError(code="file_not_found").wire())
-    if isinstance(error, (ValueError, PermissionError)) or (
-        isinstance(error, OSError) and error.errno == errno.ELOOP
-    ):
-        return user_json(400, BrowserError(code="file_outside_scope").wire())
+    if isinstance(error, PermissionError):
+        return user_json(403, BrowserError(code="file_unreadable").wire())
+    if isinstance(error, ValueError) or (isinstance(error, OSError) and error.errno == errno.ELOOP):
+        return user_json(400, BrowserError(code="file_invalid_request").wire())
     return user_json(503, BrowserError(code="file_host_unreachable").wire())
 
 
@@ -59,7 +57,6 @@ class UserFiles:
     workspace: Path | None
     authorize: HostScopeCheck
     policy: LinkedFilePolicy | None = None
-    read_reply: ReplyReader | None = None
     alias: int | None = None
     on_attachment_committed: Callable[[], None] | None = None
 
@@ -100,59 +97,7 @@ class UserFiles:
         workspace = self.workspace
         if workspace is None:
             return user_json(503, BrowserError(code="file_host_unreachable").wire())
-        if query.source_item_id is None:
-            return await asyncio.to_thread(self._read_workspace, workspace, query)
-        return await self._linked_workspace(workspace, query, query.source_item_id)
-
-    async def _linked_workspace(
-        self,
-        workspace: Path,
-        query: HostWorkspaceRead,
-        source: str,
-    ) -> JSONAnswer:
-        if query.mode == "list" or self.policy is None:
-            return user_json(400, BrowserError(code="file_outside_scope").wire())
-        reply = LinkedReply(self.writes, self.agent, self.authorize, self.read_reply)
-        try:
-            markdown = await reply.text(source, workspace)
-            if markdown is None:
-                return user_json(404, BrowserError(code="file_source_unavailable").wire())
-            return await asyncio.to_thread(
-                self._read_linked, workspace, query, markdown, self.policy
-            )
-        except NotCurrentHostError:
-            raise
-        except (LookupError, OSError, RuntimeError, ValueError) as error:
-            return _file_failure(error)
-
-    def _read_linked(
-        self,
-        workspace: Path,
-        query: HostWorkspaceRead,
-        markdown: str,
-        policy: LinkedFilePolicy,
-    ) -> JSONAnswer:
-        with self.writes.local_turn_transaction(self.agent, write=False, authorize=self.authorize):
-            document = None
-            for href in query.via:
-                document = verify_link_target(policy, workspace, href, markdown, document=document)
-                source = read_host_linked_file(
-                    workspace,
-                    policy,
-                    document,
-                    query.model_copy(update={"mode": "content"}),
-                    alias=self.alias,
-                )
-                if (
-                    not isinstance(source, WorkspaceFileResponse)
-                    or source.binary
-                    or source.extension not in (".md", ".markdown")
-                ):
-                    raise ValueError("A nested link requires a readable Markdown source")
-                markdown = source.content
-            target = verify_link_target(policy, workspace, query.path, markdown, document=document)
-            result = read_host_linked_file(workspace, policy, target, query, alias=self.alias)
-        return 200, result.model_dump_json().encode(), "application/json"
+        return await asyncio.to_thread(self._read_workspace, workspace, query)
 
     def _read_workspace(self, workspace: Path, query: HostWorkspaceRead) -> JSONAnswer:
         with self.writes.local_turn_transaction(self.agent, write=False, authorize=self.authorize):

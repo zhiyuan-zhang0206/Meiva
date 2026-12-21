@@ -197,16 +197,10 @@ class UserRouteActions:
             self.workspaces.get(agent),
             authorize,
             self.linked_files,
-            self._read_linked_reply,
             alias,
             partial(self._timeline_changed, agent),
         )
         return await files.respond(action, user_payload(query))
-
-    async def _read_linked_reply(
-        self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
-    ) -> str | None:
-        return await self.projection_reader.read_linked_reply(agent, inbox_id, authorize=authorize)
 
     async def _user_write_view(
         self, _action: str, request: ChatViewSubmission, agent: UUID, authorize: HostScopeCheck

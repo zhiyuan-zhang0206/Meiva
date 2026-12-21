@@ -74,25 +74,22 @@ export async function stageHostAttachment(
   return { file_id: id, name: file.name, size: file.size, content_type: file.type || "application/octet-stream" };
 }
 
-function workspaceRoot(value: WorkspaceFileResponse["root"], referenced: boolean): boolean {
+function workspaceRoot(value: WorkspaceFileResponse["root"]): boolean {
   if (value.kind === "workspace") {
-    return referenced
-      ? value.agent_id === null || (typeof value.agent_id === "number" && Number.isSafeInteger(value.agent_id) && value.agent_id > 0)
-      : value.path === "" && value.agent_id === null;
+    return value.agent_id === null || (typeof value.agent_id === "number" && Number.isSafeInteger(value.agent_id) && value.agent_id > 0);
   }
-  return referenced && value.agent_id === null;
+  return value.agent_id === null;
 }
 
 export function readWorkspaceList(value: unknown): WorkspaceDirListing {
-  if (!validateWorkspaceDirListing(value) ||
-      value.root.kind !== "workspace" || value.root.path !== "" || value.root.agent_id !== null) {
+  if (!validateWorkspaceDirListing(value) || !workspaceRoot(value.root)) {
     throw new Error("Invalid workspace directory.");
   }
   return value;
 }
 
-export function readWorkspaceFile(value: unknown, referenced = false): WorkspaceFileResponse {
-  if (!validateWorkspaceFileResponse(value) || !workspaceRoot(value.root, referenced)) {
+export function readWorkspaceFile(value: unknown): WorkspaceFileResponse {
+  if (!validateWorkspaceFileResponse(value) || !workspaceRoot(value.root)) {
     throw new Error("Invalid workspace file.");
   }
   return value;

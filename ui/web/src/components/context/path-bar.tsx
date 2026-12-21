@@ -174,36 +174,35 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
   const parts = rawPath.split("/").filter(Boolean);
   const dirs = parts.slice(0, -1);
   const leaf = parts.at(-1);
-  const fullPath = parts.join("/");
+  const absoluteOutside = inside === undefined && canonical?.startsWith("/") === true;
+  const rootFolder = absoluteOutside ? "/" : "";
+  const rootLabel = absoluteOutside ? "/" : "Workspace";
+  const prefix = absoluteOutside ? "/" : "";
+  const dirPath = (count: number) => `${prefix}${dirs.slice(0, count).join("/")}`;
+  const fullPath = `${prefix}${parts.join("/")}`;
   const hiddenDirs = dirs.length > 2 ? dirs.slice(1, -1) : [];
-  const canBrowse = !file || inside !== undefined || !file.sourceItemId;
   const updated = file ? data?.modified_at : browsingRoot ? undefined : documentModifiedAt;
   const toggleFolder = (path: string) => setMenu((current) => (
     current?.kind === "folder" && current.path === path ? null : { kind: "folder", path }
   ));
 
-  function renderDirSegment(name: string, path: string) {
+  function renderDirSegment(name: string, path: string, showSlash = true) {
     return (
       <Fragment key={path}>
-        <span aria-hidden className="shrink-0">/</span>
-        {canBrowse ? (
-          <button
-            type="button"
-            aria-haspopup="menu"
-            aria-expanded={menu?.kind === "folder" && menu.path === path}
-            title={name}
-            className={cn(MIN_W_0, "truncate rounded px-0.5 hover:bg-accent")}
-            onClick={() => toggleFolder(path)}
-          >
-            {name}
-          </button>
-        ) : (
-          <span className={cn(MIN_W_0, "truncate")} title={name}>{name}</span>
-        )}
+        {showSlash && <span aria-hidden className="shrink-0">/</span>}
+        <button
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={menu?.kind === "folder" && menu.path === path}
+          title={name}
+          className={cn(MIN_W_0, "truncate rounded px-0.5 hover:bg-accent")}
+          onClick={() => toggleFolder(path)}
+        >
+          {name}
+        </button>
       </Fragment>
     );
   }
-
   async function go(value: string) {
     setEditing(null);
     setMenu(null);
@@ -244,42 +243,38 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
       ) : (
         <>
           <div className={cn("items-center", OVERFLOW_HIDDEN, FLEX, FLEX_1, MIN_W_0)}>
-            <div data-testid="path-prefix" title={fullPath || "Workspace"} className={cn("shrink items-center", OVERFLOW_HIDDEN, FLEX, MIN_W_0)}>
+            <div data-testid="path-prefix" title={fullPath || rootLabel} className={cn("shrink items-center", OVERFLOW_HIDDEN, FLEX, MIN_W_0)}>
               <button
                 type="button"
                 aria-haspopup="menu"
-                aria-expanded={menu?.kind === "folder" && menu.path === ""}
-                onClick={() => toggleFolder("")}
+                aria-expanded={menu?.kind === "folder" && menu.path === rootFolder}
+                onClick={() => toggleFolder(rootFolder)}
                 className="shrink-0 rounded px-0.5 hover:bg-accent"
               >
-                Workspace
+                {rootLabel}
               </button>
               {dirs.length <= 2 ? (
-                dirs.map((name, index) => renderDirSegment(name, dirs.slice(0, index + 1).join("/")))
+                dirs.map((name, index) => renderDirSegment(name, dirPath(index + 1), !absoluteOutside || index > 0))
               ) : (
                 <>
-                  {renderDirSegment(dirs[0], dirs[0])}
+                  {renderDirSegment(dirs[0], dirPath(1), !absoluteOutside)}
                   <span aria-hidden className="shrink-0">/</span>
-                  {canBrowse ? (
-                    <button
-                      type="button"
-                      data-testid="path-ellipsis"
-                      aria-haspopup="menu"
-                      aria-expanded={menu?.kind === "hidden"}
-                      aria-label="Show hidden folders"
-                      title={hiddenDirs.join("/")}
-                      onClick={() => setMenu((current) => (current?.kind === "hidden" ? null : { kind: "hidden" }))}
-                      className="shrink-0 rounded px-1 hover:bg-accent"
-                    >
-                      …
-                    </button>
-                  ) : (
-                    <span data-testid="path-ellipsis" className="shrink-0 px-1" title={hiddenDirs.join("/")}>…</span>
-                  )}
-                  {renderDirSegment(dirs[dirs.length - 1], dirs.join("/"))}
+                  <button
+                    type="button"
+                    data-testid="path-ellipsis"
+                    aria-haspopup="menu"
+                    aria-expanded={menu?.kind === "hidden"}
+                    aria-label="Show hidden folders"
+                    title={hiddenDirs.join("/")}
+                    onClick={() => setMenu((current) => (current?.kind === "hidden" ? null : { kind: "hidden" }))}
+                    className="shrink-0 rounded px-1 hover:bg-accent"
+                  >
+                    …
+                  </button>
+                  {renderDirSegment(dirs[dirs.length - 1], dirPath(dirs.length))}
                 </>
               )}
-              <span aria-hidden className="shrink-0">/</span>
+              {(!absoluteOutside || dirs.length > 0) && <span aria-hidden className="shrink-0">/</span>}
             </div>
             {leaf && (
               <span
@@ -345,7 +340,7 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
       {menu?.kind === "hidden" && (
         <div data-testid="path-hidden-menu" role="menu" className="absolute left-0 top-full z-40 mt-1 w-64 rounded-lg border border-border bg-background py-1 font-sans shadow-lg">
           {hiddenDirs.map((name, index) => {
-            const path = dirs.slice(0, index + 2).join("/");
+            const path = dirPath(index + 2);
             return (
               <button
                 key={path}

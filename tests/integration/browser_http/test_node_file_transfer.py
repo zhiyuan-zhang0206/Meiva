@@ -115,16 +115,20 @@ async def _exercise_workspace(client: httpx.AsyncClient, directory: Path) -> Non
     _ = (directory.parent / "outside.md").write_text("outside workspace")
     route = f"{_AGENT}/files"
     docs = await get_when(client, f"{route}/list", lambda r: r.status_code == 200)
-    assert [
+    assert sorted(
         entry.name for entry in WorkspaceDirListing.model_validate_json(docs.content).entries
-    ] == ["artifact.md"]
+    ) == [".internal", "artifact.md", "external.md"]
     report = await client.get(f"{route}/content", params={"path": str(directory / "artifact.md")})
     inspected = WorkspaceFileResponse.model_validate_json(report.content)
     assert inspected.content == "# Agent report" and inspected.path == "artifact.md"
-    for forbidden in ("../outside.md", ".internal", "external.md"):
-        refused = await client.get(f"{route}/content", params={"path": forbidden})
-        assert refused.status_code == 403
-        assert refused.json()["code"] == "file_outside_scope"
+    for target, expected in (
+        ("../outside.md", "outside workspace"),
+        (".internal", "not a listed resource"),
+        ("external.md", "outside workspace"),
+    ):
+        allowed = await client.get(f"{route}/content", params={"path": target})
+        assert allowed.status_code == 200, allowed.text
+        assert WorkspaceFileResponse.model_validate_json(allowed.content).content == expected
     data = b"report content\0" * 230_000
     _ = (directory / "download.bin").write_bytes(data)
     path = f"{route}/raw"

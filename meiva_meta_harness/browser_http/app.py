@@ -77,16 +77,11 @@ type _InvokeFn = Callable[[UserAction, AgentRef, dict[str, object]], Awaitable[R
 
 async def _workspace_read(read: Awaitable[Response]) -> Response:
     try:
-        response = await read
+        return await read
     except HTTPException as error:
         if error.status_code != 503:
             raise
         return JSONResponse(BrowserError(code="file_host_unreachable").wire(), status_code=503)
-    if response.status_code == 400:
-        values = BrowserError.model_validate_json(bytes(response.body))
-        if values.code == "file_outside_scope":
-            response.status_code = 403
-    return response
 
 
 def _register_question_and_display_routes(router: APIRouter, invoke: _InvokeFn) -> None:
@@ -187,8 +182,6 @@ def _agent_routes(
             list[Annotated[str, Field(min_length=1, max_length=2048)]] | None, Query(max_length=8)
         ] = None,
     ) -> Response:
-        if mode == "list" and source_item_id is not None:
-            return JSONResponse(BrowserError(code="file_outside_scope").wire(), status_code=403)
         return await _workspace_read(
             invoke(
                 "workspace_files",

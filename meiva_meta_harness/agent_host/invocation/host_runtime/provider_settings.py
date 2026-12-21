@@ -26,7 +26,6 @@ from meiva_meta_harness.domain.birth.harness_cli_login import cli_login
 from meiva_meta_harness.domain.birth.harness_model_probe import probe_cli_models
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal, machine_schedule_principal
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
-from meiva_meta_harness.host.host_bootstrap import meiva_token_file
 
 from .config import (
     AgentConfig,
@@ -134,28 +133,8 @@ def _claude_observer(
 def linked_file_policy(
     config: HostConfig, home: Path, user_home: Path, config_file: Path, *, darwin: bool
 ) -> LinkedFilePolicy:
-    protected: list[Path | None] = [
-        home / "run",
-        home / "state",
-        home / "db-authority",
-        home / "secrets",
-        config_file,
-        meiva_token_file(home),
-        None if config.credentials_file is None else home / config.credentials_file,
-    ]
-    provider_roots: list[Path | None] = []
-    for entry in config.agents:
-        if entry.external_handoff is not None:
-            provider_roots.append(entry.external_handoff.from_provider_home)
-    account_home = user_home.resolve()
-    shared_homes = (account_home, home.resolve(), account_home / ".codex", account_home / ".claude")
-    private_provider_roots = tuple(
-        resolved
-        for root in provider_roots
-        if root is not None and (resolved := root.resolve()) not in shared_homes
-    )
-    private_paths = tuple(path.resolve() for path in protected if path is not None)
-    return LinkedFilePolicy(account_home, (*private_paths, *private_provider_roots), darwin)
+    del config, home, config_file
+    return LinkedFilePolicy(user_home.resolve(), darwin=darwin)
 
 
 def build_local_birth_profiles(

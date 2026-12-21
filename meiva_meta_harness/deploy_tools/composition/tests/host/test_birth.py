@@ -111,15 +111,14 @@ def test_linked_file_policy_accepts_workspace_under_the_antigravity_account_home
 
     policy = linked_file_policy(config, request.home, account, request.config, darwin=False)
     assert policy.target(workspace, "./reports/summary.md") == report
-    for private in (
+    for readable in (
         meiva_token_file(request.home),
         request.config,
         request.home / ".claude" / "settings.txt",
         account / ".gemini" / "antigravity-cli" / "account.txt",
         request.home / "state" / "runtime.txt",
     ):
-        with pytest.raises(ValueError, match="unavailable"):
-            _ = policy.target(workspace, private.as_uri())
+        assert policy.target(workspace, readable.as_uri()) == readable
 
 
 @pytest.mark.parametrize("node_opt_in", [False, True])

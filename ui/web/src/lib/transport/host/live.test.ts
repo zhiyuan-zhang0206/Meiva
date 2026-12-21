@@ -334,7 +334,7 @@ describe("live Chat transport", () => {
     expect(await workspace.content(href, signalled, source)).toMatchObject({ root: { kind: "machine" }, content: "ab" });
     expect(await (await workspace.file(href, signalled, source)).text()).toBe("ab");
     await expect(workspace.content(forbidden, signalled, source)).rejects.toMatchObject({ status: 404 });
-    expect(await workspace.content(href, signalled).catch((error: unknown) => String(error))).toMatch("Invalid workspace file");
+    expect(await workspace.content(href, signalled)).toMatchObject({ root: { kind: "machine" }, content: "ab" });
     expect(fetch.mock.calls.slice(1).map(([path]) => {
       const url = new URL(path, "http://gateway");
       expect(url.pathname).toContain(`/api/agents/${live.agent}/files/`);
@@ -347,7 +347,8 @@ describe("live Chat transport", () => {
 
   it.each([
     [404, "file_not_found", "File not found."],
-    [403, "file_outside_scope", "This file is outside the permitted access scope."],
+    [403, "file_unreadable", "This file is not readable."],
+    [400, "file_invalid_request", "This file path or request is invalid."],
     [409, "file_generation_changed", "The agent's placement changed. Refresh the conversation and try again."],
     [503, "file_host_unreachable", "The agent's host is temporarily unreachable."],
     [403, "request_verification_failed", "The node could not verify the Chat request."],

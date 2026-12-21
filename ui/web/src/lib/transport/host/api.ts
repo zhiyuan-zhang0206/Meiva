@@ -80,12 +80,12 @@ async function readSigned(
     const files = /\/files\/(?:list|content|raw)\?/.test(path);
     const schedules = path.startsWith(SCHEDULES_API);
     const message = code === "file_is_directory" ? "Directories cannot be opened as a file." :
-      code === "file_outside_scope" ? "This file is outside the permitted access scope." :
-      code === "file_source_unavailable" ? "The source of this file link is unavailable." :
+      code === "file_unreadable" ? "This file is not readable." :
+      code === "file_invalid_request" ? "This file path or request is invalid." :
       code === "file_changed" ? "The file changed while it was being read. Try again." :
       code === "request_verification_failed" ? "The node could not verify the Chat request." :
       response.status === 401 ? "Sign in to view these conversations." :
-      response.status === 403 ? (files ? "This file is outside the permitted access scope." : "This Chat request is not permitted.") :
+      response.status === 403 ? (files ? "This file is not readable." : "This Chat request is not permitted.") :
       response.status === 404 ? (files ? "File not found." : schedules ? "Schedule not found." : "The requested Chat resource is unavailable.") :
       response.status === 409 ? (schedules ? "This schedule cannot be modified in its current state." : "The agent's placement changed. Refresh the conversation and try again.") :
       response.status === 503 ? (schedules ? "The schedule's host is temporarily unreachable." : "The agent's host is temporarily unreachable.") :

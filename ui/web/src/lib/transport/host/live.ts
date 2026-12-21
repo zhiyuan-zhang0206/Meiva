@@ -119,7 +119,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         )),
         content: async (path, signal, sourceItemId, via) => readWorkspaceFile(await scopedFileRequest(row, "workspace_files")(
           AGENT_FILES, signal, undefined, fileQuery(path, sourceItemId, via), { mode: "content" },
-        ), sourceItemId !== undefined),
+        )),
         file: (path, signal, sourceItemId, via) => {
           const scoped = scopedFileRequest(row, "workspace_files");
           return workspaceFileBlob((offset, version) => {

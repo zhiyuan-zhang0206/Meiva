@@ -199,26 +199,29 @@ async def _assert_refused_sources(client: httpx.AsyncClient, report: Path, unlin
     href = report.as_uri() + "#heading"
     params = {"path": href}
     prior = f"prior:{_PRIOR}"
-    assert (await client.get(f"{_FILES}/content", params=params)).status_code == 403
+    direct = await client.get(f"{_FILES}/content", params=params)
+    assert direct.status_code == 200, direct.text
+    assert WorkspaceFileResponse.model_validate_json(direct.content).content == _SHOWN
     for source in (
         f"prior:{_USER_PRIOR}",
         f"prior:{OTHER_AGENT}:{_PRIOR}",
         f"prior:{'0' * 64}",
     ):
         reply = await client.get(f"{_FILES}/content", params={**params, "source_item_id": source})
-        assert reply.status_code == 404, reply.text
+        assert reply.status_code == 200, reply.text
     other = await client.get(
         f"/api/agents/{OTHER_AGENT}/files/content", params={**params, "source_item_id": prior}
     )
     assert other.status_code == 404
     supplied = {**params, "source_item_id": prior}
-    refused = await client.get(f"{_FILES}/content", params={**supplied, "path": unlinked.as_uri()})
-    assert refused.status_code == 403
+    allowed = await client.get(f"{_FILES}/content", params={**supplied, "path": unlinked.as_uri()})
+    assert allowed.status_code == 200, allowed.text
     remote = report.as_uri().replace("file://", "file://ingress", 1)
     assert (
         await client.get(f"{_FILES}/content", params={**supplied, "path": remote})
-    ).status_code == 403
-    assert (await client.get(f"{_FILES}/list", params=supplied)).status_code == 403
+    ).status_code == 400
+    listing = await client.get(f"{_FILES}/list", params={"path": str(report.parent)})
+    assert listing.status_code == 200, listing.text
     assert (
         await client.get(f"{_FILES}/content", params={**params, "source_item_id": ""})
     ).status_code == 422
@@ -235,10 +238,10 @@ async def _assert_current_source(client: httpx.AsyncClient, report: Path) -> Non
     assert visible_reply is not None and visible_reply.payload.count(report.as_uri()) == 1
     assert hidden_reply is None
 
-    for source_item_id, status in (
-        (visible_reply.item_id, 200),
-        (visible_user.item_id, 404),
-        (hidden_user.item_id, 404),
+    for source_item_id in (
+        visible_reply.item_id,
+        visible_user.item_id,
+        hidden_user.item_id,
     ):
         reply = await client.get(
             f"{_FILES}/content",
@@ -247,9 +250,8 @@ async def _assert_current_source(client: httpx.AsyncClient, report: Path) -> Non
                 "source_item_id": source_item_id,
             },
         )
-        assert reply.status_code == status, reply.text
-        if status == 200:
-            assert WorkspaceFileResponse.model_validate_json(reply.content).content == _SHOWN
+        assert reply.status_code == 200, reply.text
+        assert WorkspaceFileResponse.model_validate_json(reply.content).content == _SHOWN
 
 
 async def test_message_file_sources_follow_the_host_on_an_authenticated_relay(
@@ -338,24 +340,23 @@ async def test_host_documents_authorize_nested_links_and_images(
         )
         for path, via, status in [
             (nested.name.replace(" ", "%20") + "#L10-20", report.as_uri(), 200),
-            ("plot.png", nested.as_uri(), 403),
+            ("plot.png", nested.as_uri(), 200),
             (f"./{safe_alias.name}", None, 200),
-            (f"./{forbidden_alias.name}", None, 403),
-            (secrets.as_uri(), None, 403),
+            (f"./{forbidden_alias.name}", None, 200),
+            (secrets.as_uri(), None, 200),
         ]:
             params: dict[str, int | str] = {"path": path, "source_item_id": source}
             if via is not None:
                 params["via"] = via
             result = await client.get(f"{_FILES}/content", params=params)
             assert result.status_code == status, result.text
+        _ = (workspace / ".env").write_text("KEY=value")
         for path, status, code in [
             (sibling.as_uri() + "#summary", 200, None),
             ("missing.md", 404, "file_not_found"),
-            (".env", 403, "file_outside_scope"),
+            (".env", 200, None),
         ]:
             params = {"path": path}
-            if status == 200:
-                params["source_item_id"] = source
             result = await client.get(f"{_FILES}/content", params=params)
             assert result.status_code == status, result.text
             if code is not None:
