@@ -13,6 +13,7 @@ import httpx
 from fastapi import FastAPI
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
 from base.api_contracts.external_bridge.wire import (
     BRIDGE_ACK,
     BRIDGE_EVENTS,
@@ -128,10 +129,21 @@ def _fixture(
     )
 
 
-def _accept(writes: HostLocalWrites, key: str, mode: InboxDelivery = InboxDelivery.STEER) -> int:
+def _accept(
+    writes: HostLocalWrites,
+    key: str,
+    mode: InboxDelivery = InboxDelivery.STEER,
+    *,
+    content: str | None = None,
+) -> int:
     return writes.accept(
         InboundRequest(
-            AGENT, OriginPrincipal("user"), OperationKey(key), "chat", key, delivery=mode
+            AGENT,
+            OriginPrincipal("user"),
+            OperationKey(key),
+            "chat",
+            key if content is None else content,
+            delivery=mode,
         )
     ).receipt.inbox_id
 
@@ -444,3 +456,264 @@ async def test_bridge_status_clears_background_on_unavailable_and_new_binding(
         assert len(store.pending_for(AGENT, now=100.0)) == 3
         store.clear(AGENT, keep=("b" * 32, 1))
         assert store.pending_for(AGENT, now=100.0) == ()
+
+
+def _user_projection(
+    text: str,
+    *,
+    turn_id: str,
+    item_id: str,
+    position: int,
+    source: str | None = "unmatched",
+    images: list[str] | None = None,
+) -> BridgeProjection:
+    return BridgeProjection(
+        provider_turn_id=turn_id,
+        provider_item_id=item_id,
+        position=position,
+        item=TimelineItem(
+            item_id=item_id,
+            kind="user_message",
+            source=source,
+            payload=text,
+            images=images,
+        ),
+    )
+
+
+def _work_projection(turn_id: str, item_id: str, position: int, text: str) -> BridgeProjection:
+    return BridgeProjection(
+        provider_turn_id=turn_id,
+        provider_item_id=item_id,
+        position=position,
+        item=TimelineItem(item_id=item_id, kind="reasoning", payload=text),
+    )
+
+
+async def _ack_all(client: httpx.AsyncClient, *, prefix: str = "native") -> list[int]:
+    page = await _page(client)
+    acked: list[int] = []
+    for item in page.items:
+        ack = item.model_dump(exclude={"delivery_mode"}, mode="json")
+        ack["receipt"] = {"provider": "antigravity", "native_key": f"{prefix}-{item.inbox_id}"}
+        reply = await _post(client, BRIDGE_ACK, ack)
+        _ = reply.raise_for_status()
+        acked.append(item.inbox_id)
+    return acked
+
+
+def _user_items(writes: HostLocalWrites) -> list[tuple[str, str, str | None, str | None]]:
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        page = TimelineStoreV4().read_page(conn, limit=50)
+    return [
+        (item.item_id, item.payload, item.source, item.meta.provider_turn_id)
+        for item in page.items
+        if item.kind is TimelineItemKind.USER_MESSAGE
+    ]
+
+
+async def test_idle_ui_message_reconciles_without_duplicate(tmp_path: Path) -> None:
+    client, writes, _hub, _grant = _fixture(tmp_path)
+    async with client:
+        inbox_id = _accept(writes, "op-idle", content="clean up legacy files")
+        assert await _ack_all(client) == [inbox_id]
+        proj = _user_projection(
+            "clean up legacy files",
+            turn_id="main:agy:100",
+            item_id="h100.0.0",
+            position=100,
+        )
+        assert (await _events(client, _event(1, proj))).json() == {"watermark": 1}
+        assert _user_items(writes) == [
+            (f"inbox:{inbox_id}", "clean up legacy files", "user", "main:agy:100")
+        ]
+
+
+async def _post_events_ok(client: httpx.AsyncClient, *events: BridgeEvent) -> None:
+    reply = await _events(client, *events)
+    _ = reply.raise_for_status()
+
+
+def _timeline_order(writes: HostLocalWrites) -> list[tuple[str, str]]:
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        page = TimelineStoreV4().read_page(conn, limit=50)
+    return [(item.item_id, item.kind.value) for item in page.items]
+
+
+async def test_mid_turn_ui_message_does_not_duplicate_after_worked_steps(tmp_path: Path) -> None:
+    client, writes, _hub, _grant = _fixture(tmp_path)
+    async with client:
+        await _post_events_ok(
+            client,
+            _event(1, BridgeStatus(status="running")),
+            _event(2, _work_projection("main:agy:10", "h11.0.0", 11, "step1")),
+        )
+        inbox_id = _accept(writes, "op-mid", content="dispatch a worker")
+        assert await _ack_all(client) == [inbox_id]
+        # More Worked steps arrive before Antigravity emits USER_INPUT.
+        user_proj = _user_projection(
+            "dispatch a worker",
+            turn_id="main:agy:20",
+            item_id="h20.0.0",
+            position=20,
+        )
+        await _post_events_ok(
+            client,
+            _event(3, _work_projection("main:agy:10", "h12.0.0", 12, "step2")),
+            _event(4, user_proj),
+            _event(5, _work_projection("main:agy:20", "h21.0.0", 21, "step3")),
+            # Re-project after BridgeProjectionReset must stay idempotent (no dup).
+            _event(6, BridgeProjectionReset()),
+            _event(7, user_proj),
+        )
+        assert _user_items(writes) == [
+            (f"inbox:{inbox_id}", "dispatch a worker", "user", "main:agy:20")
+        ]
+        br_prefix = "br:" + "a" * 32
+        assert _timeline_order(writes)[:4] == [
+            (f"{br_prefix}:main:agy:10:h11.0.0", "reasoning"),
+            (f"inbox:{inbox_id}", "user_message"),
+            (f"{br_prefix}:main:agy:10:h12.0.0", "reasoning"),
+            (f"{br_prefix}:main:agy:20:h21.0.0", "reasoning"),
+        ]
+
+
+async def test_consecutive_mid_turn_messages_and_identical_text_preserve_all_inputs(
+    tmp_path: Path,
+) -> None:
+    client, writes, _hub, _grant = _fixture(tmp_path)
+    async with client:
+        assert (await _events(client, _event(1, BridgeStatus(status="running")))).status_code == 200
+        first = _accept(writes, "op-1", content="steer one")
+        second = _accept(writes, "op-2", content="steer two")
+        dup_a = _accept(writes, "op-dup-a", content="ok")
+        dup_b = _accept(writes, "op-dup-b", content="ok")
+        assert await _ack_all(client) == [first, second, dup_a, dup_b]
+
+        events = [
+            _event(2, _work_projection("main:agy:1", "h2.0.0", 2, "still working")),
+            _event(
+                3,
+                _user_projection(
+                    "steer one", turn_id="main:agy:10", item_id="h10.0.0", position=10
+                ),
+            ),
+            _event(
+                4,
+                _user_projection(
+                    "steer two", turn_id="main:agy:20", item_id="h20.0.0", position=20
+                ),
+            ),
+            _event(
+                5, _user_projection("ok", turn_id="main:agy:30", item_id="h30.0.0", position=30)
+            ),
+            _event(
+                6, _user_projection("ok", turn_id="main:agy:40", item_id="h40.0.0", position=40)
+            ),
+        ]
+        assert (await _events(client, *events)).json() == {"watermark": 6}
+        assert _user_items(writes) == [
+            (f"inbox:{first}", "steer one", "user", "main:agy:10"),
+            (f"inbox:{second}", "steer two", "user", "main:agy:20"),
+            (f"inbox:{dup_a}", "ok", "user", "main:agy:30"),
+            (f"inbox:{dup_b}", "ok", "user", "main:agy:40"),
+        ]
+
+
+async def test_native_message_and_matching_desktop_echo_are_not_suppressed(tmp_path: Path) -> None:
+    client, writes, _hub, _grant = _fixture(tmp_path)
+    async with client:
+        # 1. Pure native Antigravity message (never in Meiva inbox) projects normally.
+        native_only = _user_projection(
+            "typed in antigravity",
+            turn_id="main:agy:1",
+            item_id="h1.0.0",
+            position=1,
+        )
+        # 2. Meiva UI sends "ok", then user ALSO types "ok" in Antigravity desktop.
+        inbox_id = _accept(writes, "op-ok", content="ok")
+        assert await _ack_all(client) == [inbox_id]
+        # 3. Proven-native message (source="native") matching a pending Meiva inbox item is kept.
+        pending_id = _accept(writes, "op-same", content="same text")
+        _ = await _page(client)  # creates offer without ack
+        proven_native = _user_projection(
+            "same text",
+            turn_id="main:agy:4",
+            item_id="h4.0.0",
+            position=4,
+            source="native",
+        )
+        # 4. Image-bearing projection matching text-only Meiva inbox item is kept.
+        image_input = _user_projection(
+            "same text",
+            turn_id="main:agy:5",
+            item_id="h5.0.0",
+            position=5,
+            images=["data:image/png;base64,aGVsbG8="],
+        )
+        events = [
+            _event(1, native_only),
+            _event(2, _user_projection("ok", turn_id="main:agy:2", item_id="h2.0.0", position=2)),
+            _event(3, _user_projection("ok", turn_id="main:agy:3", item_id="h3.0.0", position=3)),
+            _event(4, proven_native),
+            _event(5, image_input),
+        ]
+        assert (await _events(client, *events)).json() == {"watermark": 5}
+        assert _user_items(writes) == [
+            (f"inbox:{inbox_id}", "ok", "user", "main:agy:2"),
+            (f"inbox:{pending_id}", "same text", "user", None),
+            (
+                "br:" + "a" * 32 + ":main:agy:1:h1.0.0",
+                "typed in antigravity",
+                "unmatched",
+                "main:agy:1",
+            ),
+            ("br:" + "a" * 32 + ":main:agy:3:h3.0.0", "ok", "unmatched", "main:agy:3"),
+            ("br:" + "a" * 32 + ":main:agy:4:h4.0.0", "same text", "native", "main:agy:4"),
+            ("br:" + "a" * 32 + ":main:agy:5:h5.0.0", "same text", "unmatched", "main:agy:5"),
+        ]
+
+
+async def test_projection_before_ack_completes_cleanly_and_strips_whitespace(
+    tmp_path: Path,
+) -> None:
+    client, writes, _hub, _grant = _fixture(tmp_path)
+    async with client:
+        inbox_id = _accept(writes, "op-race", content="hello race\n")
+        (offered,) = (await _page(client)).items
+        # Antigravity emits stripped USER_INPUT before POST /bridge/v1/inbox/ack arrives.
+        proj = _user_projection(
+            "hello race",
+            turn_id="main:agy:9",
+            item_id="h9.0.0",
+            position=9,
+        )
+        assert (await _events(client, _event(1, proj))).json() == {"watermark": 1}
+        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            item = TimelineStoreV4().get_item_by_inbox_id(conn, inbox_id)
+            assert item is not None
+            assert item.status is TimelineItemStatus.COMPLETED
+        ack = offered.model_dump(exclude={"delivery_mode"}, mode="json")
+        ack["receipt"] = {"provider": "antigravity", "native_key": "race-key"}
+        assert (await _post(client, BRIDGE_ACK, ack)).json() == {"already_acked": False}
+        assert _user_items(writes) == [(f"inbox:{inbox_id}", "hello race\n", "user", "main:agy:9")]
+
+
+async def test_updating_existing_projected_user_item_does_not_steal_later_inbox_row(
+    tmp_path: Path,
+) -> None:
+    client, writes, _hub, _grant = _fixture(tmp_path)
+    async with client:
+        # First a native message "ping" is inserted at br:...:t1:i1.
+        initial = _user_projection("ping", turn_id="t1", item_id="i1", position=1)
+        assert (await _events(client, _event(1, initial))).json() == {"watermark": 1}
+        # Later the user sends "ping" via Meiva UI.
+        inbox_id = _accept(writes, "op-ping", content="ping")
+        assert await _ack_all(client) == [inbox_id]
+        # Re-emitting an update for the existing native item_id must update t1:i1, not inbox:<id>.
+        updated = _user_projection("ping", turn_id="t1", item_id="i1", position=1, source="bridge")
+        assert (await _events(client, _event(2, updated))).json() == {"watermark": 2}
+        assert _user_items(writes) == [
+            ("br:" + "a" * 32 + ":t1:i1", "ping", "bridge", "t1"),
+            (f"inbox:{inbox_id}", "ping", "user", None),
+        ]

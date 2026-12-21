@@ -25,7 +25,7 @@ from base.api_contracts.external_bridge.wire import (
 )
 from base.api_contracts.harness.arp.events import is_droppable
 from base.api_contracts.harness.values import AttachedRunStatus
-from base.host.boundary.untyped import object_of
+from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
 from meiva_meta_harness.domain.timeline.mapping import timeline_item_write_from_item
@@ -136,6 +136,120 @@ def read_projected_status(conn: Connection, binding_id: str, generation: int) ->
             raise ValueError("Malformed Bridge status row")
 
 
+def _existing_item_id(conn: Connection, item_id: str) -> bool:
+    return (
+        object_of(
+            conn.execute("SELECT 1 FROM timeline_items WHERE item_id = ?", (item_id,)).fetchone
+        )
+        is not None
+    )
+
+
+def _match_unclaimed_inbox_id(
+    conn: Connection, binding: BridgeBinding, projected_payload: str
+) -> int | None:
+    rows = object_sequence(
+        conn.execute(
+            """
+            SELECT o.inbox_id, o.content
+            FROM host_bridge_inbox_offer AS o
+            JOIN timeline_items AS t ON t.inbox_id = o.inbox_id
+            WHERE o.binding_id = ?
+              AND o.generation = ?
+              AND t.kind = ?
+              AND t.source_key IS NULL
+              AND (
+                  t.status = ?
+                  OR EXISTS (
+                      SELECT 1 FROM host_client_inbox_ack AS a
+                      WHERE a.inbox_id = o.inbox_id
+                        AND a.binding_id = ?
+                        AND a.generation = ?
+                  )
+              )
+            ORDER BY o.inbox_id ASC
+            """,
+            (
+                binding.binding_id,
+                binding.generation,
+                TimelineItemKind.USER_MESSAGE.value,
+                TimelineItemStatus.PENDING.value,
+                binding.binding_id,
+                binding.generation,
+            ),
+        ).fetchall()
+    )
+    stripped_target = projected_payload.strip()
+    stripped_match: int | None = None
+    for row in rows:
+        match row:
+            case (int() as inbox_id, str() as offered_content):
+                if offered_content == projected_payload:
+                    return inbox_id
+                if stripped_match is None and offered_content.strip() == stripped_target:
+                    stripped_match = inbox_id
+            case _:
+                raise ValueError("Malformed Bridge inbox offer reconciliation row")
+    return stripped_match
+
+
+def _reconcile_projected_user_message(
+    conn: Connection,
+    binding: BridgeBinding,
+    item: BridgeProjection,
+    item_id: str,
+) -> tuple[bool, TimelineItemV4 | None]:
+    """Reconcile a newly projected `user_message` against an offered Meiva `inbox:<id>` row.
+
+    Returns `(handled, updated_item)`. When `handled` is True, the caller must not insert a
+    duplicate `br:...` row into `timeline_items`.
+    """
+    if item.item.kind != TimelineItemKind.USER_MESSAGE.value:
+        return False, None
+    # Proven-native items (e.g. Codex echoed no Meiva input key) and image-bearing inputs
+    # must never be swallowed into a text-only Meiva inbox row.
+    if item.item.source == "native" or item.item.images:
+        return False, None
+    if _existing_item_id(conn, item_id):
+        return False, None
+    if _STORE.get_item_by_source_key(conn, item_id) is not None:
+        return True, None
+    matched_inbox_id = _match_unclaimed_inbox_id(conn, binding, item.item.payload)
+    if matched_inbox_id is None:
+        return False, None
+    existing = _STORE.get_item_by_inbox_id(conn, matched_inbox_id)
+    if existing is None:
+        return False, None
+    meta = (
+        existing.meta.model_copy(update={"provider_turn_id": item.provider_turn_id})
+        if existing.meta.provider_turn_id is None
+        else existing.meta
+    )
+    updated = _STORE.upsert_item(
+        conn,
+        TimelineItemWrite(
+            item_id=existing.item_id,
+            turn_id=existing.turn_id,
+            parent_item_id=existing.parent_item_id,
+            kind=existing.kind,
+            status=TimelineItemStatus.COMPLETED,
+            note_type=existing.note_type,
+            note_harness=existing.note_harness,
+            source=existing.source,
+            show_timestamp=existing.show_timestamp,
+            payload=existing.payload,
+            body_state=existing.body_state,
+            created_at=existing.created_at,
+            started_at=existing.started_at,
+            ended_at=existing.ended_at,
+            inbox_id=existing.inbox_id,
+            source_key=item_id,
+            meta=meta,
+        ),
+    )
+    return True, updated
+
+
 def _apply_bridge_event(
     conn: Connection, binding: BridgeBinding, event: BridgeEvent
 ) -> TimelineItemV4 | None:
@@ -147,6 +261,9 @@ def _apply_bridge_event(
             if item.item.kind not in {k.value for k in TimelineItemKind}:
                 return None
             item_id = f"br:{binding.binding_id}:{item.provider_turn_id}:{item.provider_item_id}"
+            handled, reconciled = _reconcile_projected_user_message(conn, binding, item, item_id)
+            if handled:
+                return reconciled
             status = (
                 TimelineItemStatus.STREAMING
                 if item.item.activity_pending
