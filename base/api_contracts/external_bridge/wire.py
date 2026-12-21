@@ -1,12 +1,19 @@
 """Shared contracts for the independently authenticated Bridge transport."""
 
+from collections.abc import Sequence
 from typing import Annotated, Literal
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field, StringConstraints
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.harness.arp.events import TaggedArpEvent
-from base.api_contracts.harness.values import AttachedRunStatus, TimelineItem
+from base.api_contracts.harness.values import (
+    MAX_UPLOAD_BYTES,
+    AttachedRunStatus,
+    AttachmentId,
+    AttachmentInfo,
+    TimelineItem,
+)
 from base.api_contracts.runtime_event import MAX_SEQ
 
 PAIRING_HEADER = "X-Meiva-Client-Pairing"
@@ -15,6 +22,8 @@ BRIDGE_PULL = "/bridge/v1/inbox/pull"
 BRIDGE_ACK = "/bridge/v1/inbox/ack"
 BRIDGE_EVENTS = "/bridge/v1/events"
 BRIDGE_HINTS = "/bridge/v1/hints"
+BRIDGE_ATTACHMENT_READ = "/bridge/v1/attachments/read"
+BRIDGE_ATTACHMENT_NOTICE_HEADER = "Files attached to the user's message:"
 MAX_BRIDGE_BODY_BYTES = 16 * 1024 * 1024
 MAX_BRIDGE_BATCH = 100
 MAX_BRIDGE_BACKGROUND_ITEMS = 256
@@ -24,12 +33,38 @@ type NativeKey = Annotated[
     str, StringConstraints(min_length=1, max_length=256, pattern=r"^[ -~]+$")
 ]
 type BindingId = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{32}$")]
+type AttachmentDigest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 type PositiveSeq = Annotated[int, Field(ge=1, le=MAX_SEQ)]
 type Watermark = Annotated[int, Field(ge=0, le=MAX_SEQ)]
 
 
+def format_staged_attachment_notice(entries: Sequence[tuple[str, str, str]]) -> str:
+    """Render staged local attachment paths as a prompt notice."""
+    lines = [f"- {path} ({name}, {content_type})" for path, name, content_type in entries]
+    return f"{BRIDGE_ATTACHMENT_NOTICE_HEADER}\n" + "\n".join(lines)
+
+
+def strip_staged_attachment_notice(text: str) -> tuple[str, bool]:
+    """Strip a trailing Bridge-appended attachment notice and report whether one was found."""
+    stripped = text.strip()
+    if stripped == BRIDGE_ATTACHMENT_NOTICE_HEADER or stripped.startswith(
+        f"{BRIDGE_ATTACHMENT_NOTICE_HEADER}\n"
+    ):
+        return "", True
+    for separator in ("\n\n", "\n"):
+        marker = f"{separator}{BRIDGE_ATTACHMENT_NOTICE_HEADER}\n"
+        idx = text.rfind(marker)
+        if idx != -1:
+            return text[:idx].strip(), True
+    return stripped, False
+
+
 def _unset(value: object) -> bool:
     return value is None
+
+
+def _empty(value: object) -> bool:
+    return not value
 
 
 class BridgeWire(BaseModel):
@@ -61,6 +96,21 @@ class BridgeInboxItem(BridgeWire):
     operation_id: NativeKey
     content: str
     delivery_mode: InboxDelivery
+    attachments: tuple[AttachmentInfo, ...] = Field(default=(), exclude_if=_empty)
+
+
+class BridgeAttachmentRead(BridgeBinding):
+    inbox_id: PositiveSeq
+    attachment_id: AttachmentId
+    offset: Annotated[int, Field(ge=0, le=MAX_UPLOAD_BYTES)] = 0
+
+
+class BridgeAttachmentWindow(AttachmentInfo):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True, hide_input_in_errors=True)
+
+    sha256: AttachmentDigest
+    data: str
+    next_offset: int | None
 
 
 class BridgePage(BridgeWire):

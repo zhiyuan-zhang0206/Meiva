@@ -52,6 +52,7 @@ export const ATTENTION_HEARTBEAT_MS = 300000;
 
 // meiva:link meiva_meta_harness/browser_http/contracts/routes.py
 export const BRIDGE_ACK = "/bridge/v1/inbox/ack";
+export const BRIDGE_ATTACHMENT_READ = "/bridge/v1/attachments/read";
 export const BRIDGE_EVENTS = "/bridge/v1/events";
 export const BRIDGE_HINTS = "/bridge/v1/hints";
 export const BRIDGE_PULL = "/bridge/v1/inbox/pull";

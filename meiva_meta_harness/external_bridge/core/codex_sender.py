@@ -17,8 +17,9 @@ from base.lm.harness.codex.desktop import (
     DesktopSteerRejectedError,
 )
 from base.lm.harness.codex.frames import JsonRpcError, TransportClosedError
-from base.lm.harness.delivery import HarnessInput, TextBlock
+from base.lm.harness.delivery import HarnessInput, InputBlock, TextBlock
 
+from .bridge_attachments import combine_prompt_and_notice, stage_bridge_attachments
 from .bridge_client import BridgeClient
 from .codex_driver import CodexDriver
 from .codex_state import CodexState, NativeInput
@@ -42,6 +43,29 @@ class CodexSender:
 
     async def _ack(self, item: BridgeInboxItem, native: NativeInput) -> None:
         await self.bridge.ack(item, AdmissionReceipt(provider="codex", native_key=native.key))
+
+    async def _build_input(self, item: BridgeInboxItem, key: str) -> HarnessInput | None:
+        if not item.attachments:
+            return HarnessInput(key=key, blocks=(TextBlock(text=item.content),))
+        try:
+            prepared = await stage_bridge_attachments(
+                self.bridge,
+                item,
+                uploads_dir=self.state.database.parent / "uploads",
+            )
+        except (OSError, RuntimeError, TimeoutError, ValueError, httpx.TransportError) as error:
+            _log.warning(
+                "Failed to stage attachments for inbox %d (%s)",
+                item.inbox_id,
+                type(error).__name__,
+            )
+            return None
+        prompt_text = combine_prompt_and_notice(item.content, prepared.notice_text)
+        blocks: list[InputBlock] = []
+        if prompt_text.strip():
+            blocks.append(TextBlock(text=prompt_text))
+        blocks.extend(prepared.image_blocks())
+        return HarnessInput(key=key, blocks=tuple(blocks))
 
     async def _submit(self, driver: CodexDriver, item: BridgeInboxItem) -> bool:
         operation = item.operation_id
@@ -68,7 +92,9 @@ class CodexSender:
         key = sha256(f"{scope.binding_id}\0{scope.generation}\0{operation}".encode()).hexdigest()[
             :32
         ]
-        message = HarnessInput(key=key, blocks=(TextBlock(text=item.content),))
+        message = await self._build_input(item, key)
+        if message is None:
+            return False
         native = self.state.record(operation, key, expected)
         try:
             turn = await driver.session.send(message, expected)

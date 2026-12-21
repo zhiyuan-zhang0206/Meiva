@@ -157,15 +157,17 @@ def _ready(conn: Connection, file_id: UUID) -> _FileRow:
     return row
 
 
-def read_attachment(conn: Connection, request: AttachmentRequest) -> AttachmentWindow:
-    rowid, name, _, size, _, _ = _ready(conn, request.id)
+def read_attachment_with_digest(
+    conn: Connection, request: AttachmentRequest
+) -> tuple[AttachmentWindow, str]:
+    rowid, name, digest, size, _, _ = _ready(conn, request.id)
     if request.offset > size:
         raise ValueError("Attachment window exceeds the file size")
     with conn.blobopen("host_chat_attachments", "data", rowid, readonly=True) as blob:
         blob.seek(request.offset)
         data = blob.read(READ_BYTES)
     end = request.offset + len(data)
-    return AttachmentWindow(
+    window = AttachmentWindow(
         id=request.id,
         name=name,
         size=size,
@@ -173,6 +175,12 @@ def read_attachment(conn: Connection, request: AttachmentRequest) -> AttachmentW
         data=base64.b64encode(data).decode(),
         next_offset=end if end < size else None,
     )
+    return window, digest
+
+
+def read_attachment(conn: Connection, request: AttachmentRequest) -> AttachmentWindow:
+    window, _ = read_attachment_with_digest(conn, request)
+    return window
 
 
 def discard_attachment(conn: Connection, file_id: UUID) -> None:
@@ -260,6 +268,15 @@ def read_claimed_attachment(conn: Connection, info: AttachmentInfo) -> bytes:
 
 def attachment_path(file: AttachmentInfo) -> str:
     return f"uploads/{file.id}/{file.name}"
+
+
+def claim_chat_attachments(conn: Connection, ids: AttachmentIds) -> tuple[AttachmentInfo, ...]:
+    files = [(file_id, _ready(conn, file_id)) for file_id in ids]
+    infos: list[AttachmentInfo] = []
+    for file_id, row in files:
+        _ = conn.execute("UPDATE host_chat_attachments SET claimed = 1 WHERE rowid = ?", (row[0],))
+        infos.append(_info(file_id, row))
+    return tuple(infos)
 
 
 def commit_chat_attachments(conn: Connection, workspace: Path, ids: AttachmentIds) -> None:

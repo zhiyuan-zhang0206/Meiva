@@ -3,7 +3,7 @@
 import asyncio
 import fcntl
 import logging
-from collections.abc import Awaitable, Callable, Generator
+from collections.abc import Awaitable, Callable, Generator, Sequence
 from contextlib import aclosing, contextmanager
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
@@ -18,9 +18,10 @@ from base.api_contracts.external_bridge.wire import (
     BridgeStatus,
 )
 from base.api_contracts.harness.values import AttachedRunStatus
-from base.lm.harness.antigravity.rpc import AgySubagentInfo
+from base.lm.harness.antigravity.rpc import AgySubagentInfo, AntigravityMedia
 
 from .antigravity_record import AntigravityRecord
+from .bridge_attachments import combine_prompt_and_notice, stage_bridge_attachments
 from .bridge_client import BridgeClient, EventConflictError
 from .state import BridgeState
 
@@ -45,6 +46,7 @@ class AttachedSender:
     observe: Callable[[], Awaitable[tuple[AttachedRunStatus, frozenset[str]]]]
     active_subagents: Callable[[], tuple[AgySubagentInfo, ...]] | None = None
     clock: Callable[[], float] | None = None
+    send_media: Callable[[str, str, Sequence[AntigravityMedia]], Awaitable[None]] | None = None
     _hint_watermark: int | None = field(default=None, init=False)
     _last_background: tuple[BridgeBackgroundItem, ...] | None = field(default=None, init=False)
     _resync_status: bool = field(default=False, init=False)
@@ -61,10 +63,45 @@ class AttachedSender:
         operation = item.operation_id
         prior = self.state.attempt(operation)
         if prior is None:
+            prompt_text = item.content
+            media: tuple[AntigravityMedia, ...] = ()
+            if item.attachments:
+                try:
+                    prepared = await stage_bridge_attachments(
+                        self.bridge,
+                        item,
+                        uploads_dir=self.state.database.parent / "uploads",
+                        allow_inline_images=self.send_media is not None,
+                    )
+                except (
+                    OSError,
+                    RuntimeError,
+                    TimeoutError,
+                    ValueError,
+                    httpx.TransportError,
+                ) as error:
+                    _log.warning(
+                        "Failed to stage attachments for inbox %d (%s)",
+                        item.inbox_id,
+                        type(error).__name__,
+                    )
+                    return False
+                prompt_text = combine_prompt_and_notice(item.content, prepared.notice_text)
+                media = tuple(
+                    AntigravityMedia(
+                        mime_type=image.mime_type,
+                        inline_data_base64=image.data_base64,
+                        display_name=image.display_name,
+                    )
+                    for image in prepared.inline_images
+                )
             key = self._native_key(item)
             self.state.start_attempt(operation, key)
             try:
-                await self.send(item.content, key)
+                if media and self.send_media is not None:
+                    await self.send_media(prompt_text, key, media)
+                else:
+                    await self.send(prompt_text, key)
             except (OSError, RuntimeError, TimeoutError, httpx.TransportError) as error:
                 _log.warning(
                     "Awaiting native admission evidence for inbox %d (%s)",

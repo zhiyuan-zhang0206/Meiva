@@ -781,10 +781,22 @@ async def test_user_compact_command_is_queued_for_an_external_agent(tmp_path: Pa
         assert conn.execute("SELECT count(*) FROM host_inbox").fetchone() == (0,)
 
 
-async def test_attached_activity_omits_stop_and_attachment_controls(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("table", "expected_attachments"),
+    [("host_bridge_home", True), ("host_record_free_client", None)],
+    ids=["bridge-home", "record-free-home"],
+)
+async def test_client_owned_activity_capabilities(
+    tmp_path: Path, table: str, expected_attachments: bool | None
+) -> None:
     routes, relay = _build_remote_host_relay(tmp_path, harness=Harness.ANTIGRAVITY)
     with routes.writes.local_turn_transaction(_RELAY_AGENT, write=True) as (conn, _):
-        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+        sql = (
+            "INSERT INTO host_bridge_home VALUES (1)"
+            if table == "host_bridge_home"
+            else "INSERT INTO host_record_free_client VALUES (1)"
+        )
+        _ = conn.execute(sql)
     status, body, _ = await relay.live_roster(b"{}")
     assert status == 200
     (row,) = TypeAdapter(list[LiveUserAgent]).validate_python(
@@ -792,4 +804,4 @@ async def test_attached_activity_omits_stop_and_attachment_controls(tmp_path: Pa
     )
     assert (row.agent, row.harness) == (_RELAY_AGENT, Harness.ANTIGRAVITY)
     assert row.capabilities.submit and not row.capabilities.stop
-    assert row.capabilities.attachments is None
+    assert row.capabilities.attachments is expected_attachments

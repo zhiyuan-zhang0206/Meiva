@@ -11,12 +11,14 @@ from pydantic import ValidationError
 
 from base.api_contracts.external_bridge.wire import (
     BRIDGE_ACK,
+    BRIDGE_ATTACHMENT_READ,
     BRIDGE_EVENTS,
     BRIDGE_HINTS,
     BRIDGE_PULL,
     MAX_BRIDGE_BODY_BYTES,
     PAIRING_HEADER,
     BridgeAck,
+    BridgeAttachmentRead,
     BridgeBinding,
     BridgeEvents,
     BridgeHint,
@@ -144,6 +146,16 @@ def create_bridge_router(service: BridgeService, hub: EventHub) -> APIRouter:
             credentials = _credentials(request)
             body = await _json_body(request, BridgeEvents)
             result = await service.events(body, credentials)
+        except BridgeRequestError as error:
+            return _error(error)
+        return JSONResponse(result.model_dump(mode="json"))
+
+    @router.post(BRIDGE_ATTACHMENT_READ)
+    async def read_attachment(request: Request) -> Response:
+        try:
+            credentials = _credentials(request)
+            body = await _json_body(request, BridgeAttachmentRead)
+            result = await service.read_attachment(body, credentials)
         except BridgeRequestError as error:
             return _error(error)
         return JSONResponse(result.model_dump(mode="json"))

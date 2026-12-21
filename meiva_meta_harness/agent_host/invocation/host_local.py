@@ -60,6 +60,7 @@ from meiva_meta_harness.domain.peer_contract.authority import (
     AuthorityStatus,
 )
 from meiva_meta_harness.domain.peer_contract.trust import PeerContractError
+from meiva_meta_harness.domain.upload_delivery.host_attachments import inbound_attachments
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
@@ -284,11 +285,13 @@ def validate_client_input(request: InboundRequest) -> None:
     )
     if (
         request.kind not in {"chat", "message"}
-        or not request.content.strip()
         or not is_object_dict(payload)
-        or payload.keys() - {"quote", "source"}
+        or payload.keys() - {"quote", "source", "attachments"}
         or ("source" in payload and payload["source"] != REPLY_SOURCE)
     ):
+        raise ValueError("An attached Antigravity session accepts text chat only")
+    attachments = inbound_attachments(request.payload_json)
+    if not request.content.strip() and not attachments:
         raise ValueError("An attached Antigravity session accepts text chat only")
     _ = host_chat_quote(request.payload_json)
 

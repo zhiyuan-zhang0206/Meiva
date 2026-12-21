@@ -8,6 +8,8 @@ from uuid import UUID
 from base.api_contracts.external_bridge.wire import (
     BridgeAck,
     BridgeAckResult,
+    BridgeAttachmentRead,
+    BridgeAttachmentWindow,
     BridgeBinding,
     BridgeEvents,
     BridgeHint,
@@ -44,6 +46,9 @@ class BridgeService(Protocol):
     def hint(
         self, binding: BridgeBinding, credentials: BridgeCredentials
     ) -> Awaitable[BridgeHint]: ...
+    def read_attachment(
+        self, body: BridgeAttachmentRead, credentials: BridgeCredentials
+    ) -> Awaitable[BridgeAttachmentWindow]: ...
 
 
 def bridge_hint_key(agent_uuid: UUID) -> str:

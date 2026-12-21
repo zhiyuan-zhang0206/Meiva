@@ -1,10 +1,26 @@
 from __future__ import annotations
 
-from collections.abc import Awaitable, Mapping
+from collections.abc import Awaitable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
 from base.host.boundary.json_values import is_object_dict
+
+
+@dataclass(frozen=True, slots=True)
+class AntigravityMedia:
+    mime_type: str
+    inline_data_base64: str
+    display_name: str | None = None
+
+    def to_wire(self) -> dict[str, str]:
+        entry: dict[str, str] = {
+            "mimeType": self.mime_type,
+            "inlineData": self.inline_data_base64,
+        }
+        if self.display_name:
+            entry["displayName"] = self.display_name
+        return entry
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,7 +52,12 @@ class AgyConversationPort(Protocol):
     def list_subagents(self, session_id: str) -> Awaitable[tuple[AgySubagentInfo, ...]]: ...
 
     def send_user_message(
-        self, session_id: str, text: str, *, client_message_id: str
+        self,
+        session_id: str,
+        text: str,
+        *,
+        client_message_id: str,
+        media: Sequence[AntigravityMedia] = (),
     ) -> Awaitable[dict[str, object]]: ...
 
     def interrupt_conversation(self, session_id: str) -> Awaitable[bool | None]: ...

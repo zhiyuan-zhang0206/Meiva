@@ -10,6 +10,8 @@ from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus
 from base.api_contracts.external_bridge.wire import (
     BridgeAck,
     BridgeAckResult,
+    BridgeAttachmentRead,
+    BridgeAttachmentWindow,
     BridgeInboxItem,
     BridgePage,
     BridgePull,
@@ -25,6 +27,11 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact, read_inbound_fact
 from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
+from meiva_meta_harness.domain.upload_delivery.host_attachments import (
+    AttachmentRequest,
+    inbound_attachments,
+    read_attachment_with_digest,
+)
 
 from .events import read_projected_status
 
@@ -123,6 +130,43 @@ def _offer(
         operation_id=fact.receipt.inbox_operation_id,
         content=content,
         delivery_mode=fact.delivery,
+        attachments=tuple(inbound_attachments(fact.payload_json)),
+    )
+
+
+def read_inbox_attachment(conn: Connection, body: BridgeAttachmentRead) -> BridgeAttachmentWindow:
+    fact = read_inbound_fact(conn, body.agent_uuid, body.inbox_id)
+    if fact is None:
+        raise BridgeRequestError(404, "attachment_not_found", "Bridge attachment is unavailable")
+    allowed = {info.id for info in inbound_attachments(fact.payload_json)}
+    if body.attachment_id not in allowed:
+        raise BridgeRequestError(
+            403, "attachment_forbidden", "Attachment does not belong to this inbox item"
+        )
+    try:
+        window, digest = read_attachment_with_digest(
+            conn,
+            AttachmentRequest(
+                agent=body.agent_uuid,
+                id=body.attachment_id,
+                mode="read",
+                offset=body.offset,
+            ),
+        )
+    except LookupError as error:
+        raise BridgeRequestError(
+            404, "attachment_not_found", "Bridge attachment is unavailable"
+        ) from error
+    except ValueError as error:
+        raise BridgeRequestError(400, "bad_request", str(error)) from error
+    return BridgeAttachmentWindow(
+        id=window.id,
+        name=window.name,
+        size=window.size,
+        content_type=window.content_type,
+        data=window.data,
+        next_offset=window.next_offset,
+        sha256=digest,
     )
 
 

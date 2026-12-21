@@ -38,7 +38,8 @@ from meiva_meta_harness.agent_host.invocation.directory_activity import read_dir
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     HostScopeCheck,
-    client_owned_home,
+    bridge_home,
+    record_free_home,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
@@ -536,8 +537,10 @@ class UserActivity:
     ) -> LiveUserAgent:
         alias = None if self.aliases is None else self.aliases.by_agent.get(agent)
         node = self.writes.node.local_node
-        if client_owned_home(conn):
+        if record_free_home(conn):
             capabilities = capabilities.model_copy(update={"stop": False, "attachments": None})
+        elif bridge_home(conn):
+            capabilities = capabilities.model_copy(update={"stop": False, "attachments": True})
         attached = (
             None if self.read_attached_in_conn is None else self.read_attached_in_conn(agent, conn)
         )

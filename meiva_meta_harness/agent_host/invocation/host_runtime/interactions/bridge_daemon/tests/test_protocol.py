@@ -223,7 +223,7 @@ async def test_pull_rescans_pending_and_ack_commits_receipt_atomically(tmp_path:
         assert first_page.next_cursor == ids[1]
         assert [item.inbox_id for item in (await _page(client, cursor=ids[1])).items] == ids[2:]
         first, second = first_page.items
-        ack = first.model_dump(exclude={"delivery_mode"}, mode="json")
+        ack = first.model_dump(exclude={"delivery_mode", "attachments"}, mode="json")
         receipt = {"provider": "antigravity", "native_key": "native-first"}
         ack["receipt"] = receipt
         assert (await _post(client, BRIDGE_ACK, {**ack, "content": "changed"})).status_code == 409
@@ -237,7 +237,10 @@ async def test_pull_rescans_pending_and_ack_commits_receipt_atomically(tmp_path:
                 client, BRIDGE_ACK, {**ack, "receipt": {**receipt, "native_key": "changed"}}
             )
         ).status_code == 409
-        other = {**second.model_dump(exclude={"delivery_mode"}, mode="json"), "receipt": receipt}
+        other = {
+            **second.model_dump(exclude={"delivery_mode", "attachments"}, mode="json"),
+            "receipt": receipt,
+        }
         assert (await _post(client, BRIDGE_ACK, other)).status_code == 409
         assert [item.inbox_id for item in (await _page(client)).items] == ids[1:]
 
@@ -573,7 +576,7 @@ async def _ack_all(client: httpx.AsyncClient, *, prefix: str = "native") -> list
     page = await _page(client)
     acked: list[int] = []
     for item in page.items:
-        ack = item.model_dump(exclude={"delivery_mode"}, mode="json")
+        ack = item.model_dump(exclude={"delivery_mode", "attachments"}, mode="json")
         ack["receipt"] = {"provider": "antigravity", "native_key": f"{prefix}-{item.inbox_id}"}
         reply = await _post(client, BRIDGE_ACK, ack)
         _ = reply.raise_for_status()
@@ -772,7 +775,7 @@ async def test_projection_before_ack_completes_cleanly_and_strips_whitespace(
             item = TimelineStoreV4().get_item_by_inbox_id(conn, inbox_id)
             assert item is not None
             assert item.status is TimelineItemStatus.COMPLETED
-        ack = offered.model_dump(exclude={"delivery_mode"}, mode="json")
+        ack = offered.model_dump(exclude={"delivery_mode", "attachments"}, mode="json")
         ack["receipt"] = {"provider": "antigravity", "native_key": "race-key"}
         assert (await _post(client, BRIDGE_ACK, ack)).json() == {"already_acked": False}
         assert _user_items(writes) == [(f"inbox:{inbox_id}", "hello race\n", "user", "main:agy:9")]

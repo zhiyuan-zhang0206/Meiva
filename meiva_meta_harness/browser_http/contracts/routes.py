@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from base.api_contracts.external_bridge.wire import (
     BRIDGE_ACK,
+    BRIDGE_ATTACHMENT_READ,
     BRIDGE_EVENTS,
     BRIDGE_HINTS,
     BRIDGE_PULL,
@@ -128,6 +129,7 @@ BROWSER_ROUTES = (
     ("POST", BRIDGE_PULL),
     ("POST", BRIDGE_ACK),
     ("POST", BRIDGE_EVENTS),
+    ("POST", BRIDGE_ATTACHMENT_READ),
     ("GET", BRIDGE_HINTS),
     ("GET", OAUTH_RESOURCE),
     ("GET", OAUTH_SCOPED_RESOURCE),

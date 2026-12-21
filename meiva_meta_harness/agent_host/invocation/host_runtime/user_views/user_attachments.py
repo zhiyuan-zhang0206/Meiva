@@ -10,7 +10,11 @@ from pydantic import UUID7, BaseModel, ConfigDict, JsonValue, TypeAdapter
 
 from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery, delivery_argument
 from base.api_contracts.conversation.quote import HostChatQuote, host_chat_payload
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
+from meiva_meta_harness.agent_host.invocation.host_local import (
+    HostLocalWrites,
+    HostScopeCheck,
+    bridge_home,
+)
 from meiva_meta_harness.domain.inbox.host_write import (
     DeliveryResult,
     InboundRequest,
@@ -26,6 +30,7 @@ from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     AttachmentStaged,
     AttachmentWindow,
     chat_attachment_info,
+    claim_chat_attachments,
     commit_chat_attachments,
     discard_attachment,
     read_attachment,
@@ -100,8 +105,6 @@ class UserAttachments:
         if len(message.attachment_ids) != len(set(message.attachment_ids)):
             raise ValueError("user attachment send requires distinct files")
         workspace = self.workspace
-        if workspace is None:
-            raise OSError("workspace is unavailable")
         payload = await asyncio.to_thread(self._payload, message)
         request = InboundRequest(
             self.agent,
@@ -122,7 +125,12 @@ class UserAttachments:
                 raise QuoteUnavailableError("The quoted message is unavailable")
 
         def assign(conn: Connection) -> None:
-            commit_chat_attachments(conn, workspace, message.attachment_ids)
+            if workspace is not None:
+                commit_chat_attachments(conn, workspace, message.attachment_ids)
+            elif bridge_home(conn):
+                _ = claim_chat_attachments(conn, message.attachment_ids)
+            else:
+                raise OSError("workspace is unavailable")
 
         result = await asyncio.to_thread(
             self.writes.peer_inbound_receipt,
@@ -139,6 +147,8 @@ class UserAttachments:
         with self.writes.local_turn_transaction(
             self.agent, write=False, authorize=self.authorize
         ) as (conn, _):
+            if self.workspace is None and not bridge_home(conn):
+                raise OSError("workspace is unavailable")
             files = chat_attachment_info(conn, message.attachment_ids)
         payload = host_chat_payload(message.quote, [file.model_dump(mode="json") for file in files])
         if payload is None:

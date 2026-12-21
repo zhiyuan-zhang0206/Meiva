@@ -11,6 +11,8 @@ from base.api_contracts.conversation.timeline_v4 import TimelineItemV4
 from base.api_contracts.external_bridge.wire import (
     BridgeAck,
     BridgeAckResult,
+    BridgeAttachmentRead,
+    BridgeAttachmentWindow,
     BridgeBinding,
     BridgeEvents,
     BridgeHint,
@@ -29,7 +31,7 @@ from .events import (
     latest_applied_status,
     projected_status_from_bridge,
 )
-from .inbox import acknowledge, inbox_watermark, read_inbox_page
+from .inbox import acknowledge, inbox_watermark, read_inbox_attachment, read_inbox_page
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,5 +123,14 @@ class HostBridgeProtocol:
                     inbox_watermark=inbox_watermark(conn),
                     event_watermark=event_watermark(conn, binding),
                 )
+
+        return await asyncio.to_thread(read)
+
+    async def read_attachment(
+        self, body: BridgeAttachmentRead, credentials: BridgeCredentials
+    ) -> BridgeAttachmentWindow:
+        def read() -> BridgeAttachmentWindow:
+            with self._transaction(body, credentials, write=False) as conn:
+                return read_inbox_attachment(conn, body)
 
         return await asyncio.to_thread(read)

@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -12,6 +12,7 @@ from base.api_contracts.harness.values import AttachedRunStatus
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.antigravity.rpc import (
     AgySubagentInfo,
+    AntigravityMedia,
     AntigravityServer,
     HttpAgyConversationPort,
     extract_subagents_from_summaries,
@@ -302,12 +303,12 @@ class AntigravitySession:
         status: AttachedRunStatus = "running" if parent_busy else "idle"
         return status, client_ids
 
-    async def send(self, text: str, key: str) -> None:
+    async def send(self, text: str, key: str, media: Sequence[AntigravityMedia] = ()) -> None:
         if self.server is None:
             raise RuntimeError("Antigravity app endpoint is unavailable")
         port = HttpAgyConversationPort(server=self.server, http_client=self.http, timeout_s=8)
         try:
-            _ = await port.send_user_message(self.cascade, text, client_message_id=key)
+            _ = await port.send_user_message(self.cascade, text, client_message_id=key, media=media)
         except (RuntimeError, httpx.TransportError):
             self.server = None
             raise

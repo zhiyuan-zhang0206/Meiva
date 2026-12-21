@@ -6,7 +6,7 @@ import json
 import logging
 import urllib.error
 import urllib.request
-from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from functools import partial
@@ -24,6 +24,7 @@ from base.lm.harness.antigravity.app_state import (
     AgyConversationPort,
     AgyConversationState,
     AgySubagentInfo,
+    AntigravityMedia,
     non_empty_str,
     subagent_role,
 )
@@ -42,6 +43,7 @@ from base.lm.harness.antigravity.trajectory import (
 __all__ = [
     "LIVE_SUBMIT_TIMEOUT_SECONDS",
     "AgySubagentInfo",
+    "AntigravityMedia",
     "AntigravityServer",
     "HttpAgyConversationPort",
     "antigravity_rpc",
@@ -711,13 +713,21 @@ class HttpAgyConversationPort(AgyConversationPort):
         )
 
     async def send_user_message(
-        self, session_id: str, text: str, *, client_message_id: str
+        self,
+        session_id: str,
+        text: str,
+        *,
+        client_message_id: str,
+        media: Sequence[AntigravityMedia] = (),
     ) -> dict[str, object]:
-        payload = {
+        payload: dict[str, object] = {
             "cascadeId": session_id,
-            "items": [{"text": text}],
             "clientMessageId": client_message_id,
         }
+        if text or not media:
+            payload["items"] = [{"text": text}]
+        if media:
+            payload["media"] = [entry.to_wire() for entry in media]
         # Keep the desktop bridge's in-process retry on the same client message ID.
         return await self._call(
             lambda target: antigravity_rpc_async(

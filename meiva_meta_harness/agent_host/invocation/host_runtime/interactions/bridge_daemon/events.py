@@ -22,9 +22,11 @@ from base.api_contracts.external_bridge.wire import (
     BridgeProjection,
     BridgeProjectionReset,
     BridgeStatus,
+    strip_staged_attachment_notice,
 )
+from base.api_contracts.harness.arp.commands import IMAGE_MIME_TYPES
 from base.api_contracts.harness.arp.events import is_droppable
-from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.harness.values import AttachedRunStatus, AttachmentInfo
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
@@ -163,13 +165,45 @@ def _existing_item_id(conn: Connection, item_id: str) -> bool:
     )
 
 
+def _has_image_attachment(attachments: tuple[AttachmentInfo, ...]) -> bool:
+    return any(attachment.content_type in IMAGE_MIME_TYPES for attachment in attachments)
+
+
+def _offer_match_kind(
+    offered_content: str,
+    meta_json: str,
+    *,
+    projected_payload: str,
+    stripped_target: str,
+    notice_stripped: str,
+    has_notice: bool,
+    has_projected_images: bool,
+) -> str | None:
+    attachments = TimelineItemMeta.model_validate_json(meta_json).attachments or ()
+    has_attachments = bool(attachments)
+    if has_projected_images and not _has_image_attachment(attachments):
+        return None
+    offered_stripped = offered_content.strip()
+    if offered_content == projected_payload and (offered_stripped or has_attachments):
+        return "exact"
+    if (offered_stripped == stripped_target and (offered_stripped or has_attachments)) or (
+        has_attachments and has_notice and offered_stripped == notice_stripped
+    ):
+        return "stripped"
+    return None
+
+
 def _match_unclaimed_inbox_id(
-    conn: Connection, binding: BridgeBinding, projected_payload: str
+    conn: Connection,
+    binding: BridgeBinding,
+    projected_payload: str,
+    *,
+    has_projected_images: bool,
 ) -> int | None:
     rows = object_sequence(
         conn.execute(
             """
-            SELECT o.inbox_id, o.content
+            SELECT o.inbox_id, o.content, t.meta_json
             FROM host_bridge_inbox_offer AS o
             JOIN timeline_items AS t ON t.inbox_id = o.inbox_id
             WHERE o.binding_id = ?
@@ -198,13 +232,23 @@ def _match_unclaimed_inbox_id(
         ).fetchall()
     )
     stripped_target = projected_payload.strip()
+    notice_stripped, has_notice = strip_staged_attachment_notice(projected_payload)
     stripped_match: int | None = None
     for row in rows:
         match row:
-            case (int() as inbox_id, str() as offered_content):
-                if offered_content == projected_payload:
+            case (int() as inbox_id, str() as offered_content, str() as meta_json):
+                kind = _offer_match_kind(
+                    offered_content,
+                    meta_json,
+                    projected_payload=projected_payload,
+                    stripped_target=stripped_target,
+                    notice_stripped=notice_stripped,
+                    has_notice=has_notice,
+                    has_projected_images=has_projected_images,
+                )
+                if kind == "exact":
                     return inbox_id
-                if stripped_match is None and offered_content.strip() == stripped_target:
+                if kind == "stripped" and stripped_match is None:
                     stripped_match = inbox_id
             case _:
                 raise ValueError("Malformed Bridge inbox offer reconciliation row")
@@ -224,15 +268,21 @@ def _reconcile_projected_user_message(
     """
     if item.item.kind != TimelineItemKind.USER_MESSAGE.value:
         return False, None
-    # Proven-native items (e.g. Codex echoed no Meiva input key) and image-bearing inputs
-    # must never be swallowed into a text-only Meiva inbox row.
-    if item.item.source == "native" or item.item.images:
+    # Proven-native items (e.g. Codex echoed no Meiva input key) must never be swallowed
+    # into a Meiva inbox row. Image-bearing items only reconcile against inbox rows that
+    # actually carry an image attachment.
+    if item.item.source == "native":
         return False, None
     if _existing_item_id(conn, item_id):
         return False, None
     if _STORE.get_item_by_source_key(conn, item_id) is not None:
         return True, None
-    matched_inbox_id = _match_unclaimed_inbox_id(conn, binding, item.item.payload)
+    matched_inbox_id = _match_unclaimed_inbox_id(
+        conn,
+        binding,
+        item.item.payload,
+        has_projected_images=bool(item.item.images),
+    )
     if matched_inbox_id is None:
         return False, None
     existing = _STORE.get_item_by_inbox_id(conn, matched_inbox_id)
