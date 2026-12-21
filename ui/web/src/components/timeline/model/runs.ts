@@ -159,10 +159,10 @@ function itemTiming(items: readonly BackendTimelineItem[], hostTurn?: NonNullabl
   const deriveEnd = endedAtMs === null;
   for (const it of items) {
     if (!isBlockTimedItem(it)) continue;
-    const start = parseServerTimestampMs(it.started_at ?? (hostTurn ? it.created_at : null));
+    const start = parseServerTimestampMs(it.started_at);
     startedAtMs ??= it.runtimeDisplayOpenedAt ?? start;
     if (!deriveEnd) continue;
-    const latest = parseServerTimestampMs(it.ended_at ?? (hostTurn ? it.created_at ?? it.started_at : it.started_at));
+    const latest = parseServerTimestampMs(it.ended_at) ?? start;
     if (latest !== null && (endedAtMs === null || latest > endedAtMs)) endedAtMs = latest;
   }
   if (startedAtMs !== null && endedAtMs !== null && endedAtMs < startedAtMs) endedAtMs = null;

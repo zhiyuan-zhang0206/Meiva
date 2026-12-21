@@ -435,17 +435,6 @@ def read_agy_turn_reply_blocks(
     return _planner_blocks(planners)
 
 
-def read_agy_turn_input_timestamp(
-    analysis: AgyRecordAnalysis, provider_turn_id: str, input_key: str
-) -> str | None:
-    turn = agy_turn_for_identity(analysis, provider_turn_id)
-    if input_key not in turn.turn.inputs:
-        return None
-    rows, _, _ = _agy_turn_view(analysis, turn)
-    raw = rows[0].fields.get("created_at")
-    return raw if isinstance(raw, str) else None
-
-
 def read_agy_turn_reply_with_work(
     analysis: AgyRecordAnalysis,
     provider_turn_id: str,

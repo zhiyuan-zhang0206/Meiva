@@ -266,17 +266,6 @@ def read_claude_turn_reply(context: ClaudeRecordContext, provider_turn_id: str) 
     return _claude_reply_text(context, turn, _claude_turn_view(context, turn))
 
 
-def read_claude_turn_input_timestamp(
-    context: ClaudeRecordContext, provider_turn_id: str, input_key: str
-) -> str | None:
-    turn = claude_turn_for_identity(context, provider_turn_id)
-    if input_key not in turn.inputs:
-        return None
-    opening = context.openings.get(turn.turn)
-    raw = None if opening is None else opening.row.get("timestamp")
-    return raw if isinstance(raw, str) else None
-
-
 def read_claude_turn_call_rows(
     context: ClaudeRecordContext, provider_turn_id: str
 ) -> tuple[RecordRow, ...]:

@@ -93,17 +93,19 @@ describe("work block expansion", () => {
   });
 
   it.each([
-    [false, null, null, "Worked for 3s"],
-    [false, "2026-12-14T12:00:00Z", null, "Worked for 4s"],
-    [false, "2026-12-14T12:00:01.800Z", "2026-12-14T12:00:02Z", "Worked for 1s"],
-    [false, "2026-12-14T12:00:05Z", null, "Worked"],
-  ] as const)("uses step timing when Host turn timing predates the timing table (%s, %s, %s)", (active, startedAt, endedAt, label) => {
+    [false, null, null, null, null, "Worked"],
+    [false, "2026-12-14T12:00:00Z", null, null, null, "Worked"],
+    [false, "2026-12-14T12:00:01.800Z", "2026-12-14T12:00:02Z", null, null, "Worked for 1s"],
+    [false, "2026-12-14T12:00:05Z", null, null, null, "Worked"],
+    [false, null, null, "2026-12-14T12:00:01Z", "2026-12-14T12:00:04Z", "Worked for 3s"],
+  ] as const)("never falls back to created_at when authoritative Host or item timing is absent (%s, %s, %s, %s, %s)", (active, startedAt, endedAt, stepStartedAt, resultEndedAt, label) => {
     const hostWorkTurn = { id: "host-live:test:1:2", active, startedAt, endedAt };
     const input = { ...makeItem({ item_id: "input", kind: "user_message", source: "user", payload: "Inspect the fixture" }), hostWorkTurn };
     const step = {
       ...makeItem({
         item_id: "step", kind: "tool_call", payload: "Inspect fixture",
         created_at: "2026-12-14T12:00:01Z",
+        started_at: stepStartedAt,
       }),
       hostWorkTurn,
     };
@@ -113,6 +115,7 @@ describe("work block expansion", () => {
       ...makeItem({
         item_id: "result", kind: "tool_call_output", payload: "Done",
         created_at: "2026-12-14T12:00:04Z",
+        ended_at: resultEndedAt,
       }),
       hostWorkTurn,
     };

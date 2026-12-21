@@ -9,7 +9,6 @@ import pytest
 
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
 from meiva_meta_harness.agent_host.invocation.provider.codex_record import (
-    read_codex_turn_input_timestamp,
     read_codex_turn_reply,
     scan_codex_record,
 )
@@ -122,7 +121,6 @@ def test_captured_codex_rollout_projects_native_record_reply(tmp_path: Path) -> 
     assert turn.status is ProjectedTurnStatus.COMPLETED
     assert turn.input_keys == ("cid-s1-a",)
     assert read_codex_turn_reply(analysis, turn.result.provider_turn_id)
-    assert read_codex_turn_input_timestamp(analysis, turn.result.provider_turn_id, "cid-s1-a")
 
 
 def test_codex_autonomous_turn_uses_the_same_parent_span(tmp_path: Path) -> None:

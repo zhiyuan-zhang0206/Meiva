@@ -481,17 +481,6 @@ def read_codex_turn_reply(analysis: CodexRecordAnalysis, provider_turn_id: str) 
     return _codex_reply_text(stop, provider_turn_id)
 
 
-def read_codex_turn_input_timestamp(
-    analysis: CodexRecordAnalysis, provider_turn_id: str, input_key: str
-) -> str | None:
-    turn = analysis.turns_by_id.get(provider_turn_id)
-    if turn is None or input_key not in turn.inputs:
-        return None
-    row = _input_row(analysis.input_rows.get(input_key, ()), input_key, provider_turn_id)
-    raw = None if row is None else row.fields.get("timestamp")
-    return raw if isinstance(raw, str) else None
-
-
 def read_codex_turn_reply_with_work(
     analysis: CodexRecordAnalysis,
     provider_turn_id: str,

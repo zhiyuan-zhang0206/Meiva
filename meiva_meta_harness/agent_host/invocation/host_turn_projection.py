@@ -2,7 +2,7 @@
 
 The cache and its writer/reader API live in `settlement.projection_store`; callers import the
 store directly. This module resolves an inbox id to a projected turn and asks a record reader for
-the reply, work and input timestamp behind that turn's identity.
+the reply and work behind that turn's identity.
 """
 
 from __future__ import annotations
@@ -25,7 +25,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
 __all__ = [
     "ProjectedTurnEvidence",
     "ProjectedTurnQuery",
-    "read_projected_input_timestamp",
     "read_projected_query",
     "read_projected_reply",
     "read_projected_work",
@@ -41,15 +40,13 @@ class ProjectedTurnQuery:
 
 
 class ProjectedTurnEvidence(Protocol):
-    """Reads the reply, work and input timestamp behind a projected turn's identity."""
+    """Reads the reply and work behind a projected turn's identity."""
 
     def read_reply(self, query: ProjectedTurnQuery) -> str | None: ...
 
     def read_work(
         self, query: ProjectedTurnQuery
     ) -> tuple[str | None, tuple[TimelineItem, ...]] | None: ...
-
-    def read_input_timestamp(self, query: ProjectedTurnQuery) -> str | None: ...
 
 
 def read_projected_query(conn: Connection, inbox_id: int) -> ProjectedTurnQuery | None:
@@ -107,17 +104,5 @@ def read_projected_work(
         return None
     try:
         return evidence.read_work(query)
-    except (OSError, RuntimeError, ValueError):
-        return None
-
-
-def read_projected_input_timestamp(
-    conn: Connection, inbox_id: int, evidence: ProjectedTurnEvidence
-) -> str | None:
-    query = read_projected_query(conn, inbox_id)
-    if query is None:
-        return None
-    try:
-        return evidence.read_input_timestamp(query)
     except (OSError, RuntimeError, ValueError):
         return None

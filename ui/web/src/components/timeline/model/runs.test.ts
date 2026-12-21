@@ -257,6 +257,15 @@ describe("summarizeTurn — server-timestamp definition A", () => {
     const s = summarizeTurn(legacy);
     expect(s.startedAtMs).toBeNull();
     expect(s.endedAtMs).toBeNull();
+
+    const hostTurn = { id: "host-legacy", active: false, startedAt: null, endedAt: null };
+    const legacyHost = [
+      item("tool_call", null, "3.0", { created_at: iso(5_000), hostWorkTurn: hostTurn }),
+      item("tool_call_output", null, "4.0", { created_at: iso(10_000), hostWorkTurn: hostTurn }),
+    ];
+    const sHost = summarizeTurn(legacyHost);
+    expect(sHost.startedAtMs).toBeNull();
+    expect(sHost.endedAtMs).toBeNull();
   });
 
   it("detects timing changes in turnSummaryEqual", () => {

@@ -29,7 +29,6 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     startup_external_scan,
 )
 from meiva_meta_harness.agent_host.invocation.host_turn_projection import (
-    read_projected_input_timestamp,
     read_projected_reply,
     read_projected_work,
 )
@@ -214,7 +213,6 @@ def test_claude_record_follow_and_read_api(tmp_path: Path) -> None:
     assert read_projected_reply(conn, inbox_id, reader) == "hi there"
     replay = read_projected_work(conn, inbox_id, reader)
     assert replay is not None and replay[0] == "hi there" and replay[1]
-    assert read_projected_input_timestamp(conn, inbox_id, reader) == "2026-12-17T00:00:00Z"
 
 
 def test_follow_external_record_projects_a_combined_delivery_batch(tmp_path: Path) -> None:
@@ -357,8 +355,6 @@ def test_claude_merged_inputs_share_the_answering_turn(tmp_path: Path) -> None:
     first_work = read_projected_work(conn, first, reader)
     assert first_work is not None and first_work[0] == "merged answer"
     assert read_projected_work(conn, second, reader) == first_work
-    assert read_projected_input_timestamp(conn, first, reader) == "2026-12-17T00:00:00Z"
-    assert read_projected_input_timestamp(conn, second, reader) == "2026-12-17T00:00:00Z"
 
 
 def test_claude_harness_origin_turn_is_projected_without_inputs(tmp_path: Path) -> None:
@@ -565,7 +561,6 @@ def test_codex_record_follow_read_api_and_failure(tmp_path: Path) -> None:
     reader = ExternalRecordReader(conn, {"codex": source})
     assert read_projected_reply(conn, inbox_id, reader) == "answer"
     assert read_projected_work(conn, inbox_id, reader) == ("answer", ())
-    assert read_projected_input_timestamp(conn, inbox_id, reader) == "2026-12-12T00:00:00Z"
 
     failed_conn = _database()
     failed_id, failed_key = _fact(failed_conn, "codex-failed", "question")
@@ -663,7 +658,6 @@ def test_agy_record_follow_read_api_and_cli_origin_turn(tmp_path: Path) -> None:
     assert read_projected_reply(conn, inbox_id, reader) == "reply"
     replay = read_projected_work(conn, inbox_id, reader)
     assert replay is not None and replay[0] == "reply"
-    assert read_projected_input_timestamp(conn, inbox_id, reader) == "2026-12-12T12:00:00Z"
 
     background = [
         {

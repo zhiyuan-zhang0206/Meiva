@@ -2,8 +2,8 @@
 
 The CLI record is the truth for an external turn. `follow_external_record` scans a session record
 once and writes its input-bearing turns into the projected-turn cache. `ExternalRecordReader`
-answers reply, work and input-timestamp reads for a projected turn identity from the same parsed
-record context, resolving work and timestamps per turn from its primary input.
+answers reply and work reads for a projected turn identity from the same parsed
+record context, resolving work per turn from its primary input.
 """
 
 from __future__ import annotations
@@ -45,7 +45,6 @@ from meiva_meta_harness.agent_host.invocation.provider.agy_record import (
     AgyTerminalReason,
     agy_record_signature,
     analyze_agy_record,
-    read_agy_turn_input_timestamp,
     read_agy_turn_reply_blocks,
     read_agy_turn_reply_with_work,
     scan_agy_context,
@@ -56,7 +55,6 @@ from meiva_meta_harness.agent_host.invocation.provider.claude_record import (
     ClaudeRecordContext,
     claude_record_signature,
     load_claude_context,
-    read_claude_turn_input_timestamp,
     read_claude_turn_reply,
     read_claude_turn_reply_with_work,
     scan_claude_context,
@@ -66,7 +64,6 @@ from meiva_meta_harness.agent_host.invocation.provider.codex_record import (
     CodexRecordAnalysis,
     analyze_codex_record,
     codex_record_signature,
-    read_codex_turn_input_timestamp,
     read_codex_turn_reply,
     read_codex_turn_reply_with_work,
     scan_codex_context,
@@ -580,30 +577,6 @@ class ExternalRecordReader(ProjectedTurnEvidence):
             if replay is not None:
                 return replay
         return None
-
-    def read_input_timestamp(self, query: ProjectedTurnQuery) -> str | None:
-        turn = query.turn
-        result = turn.result
-        source = self._sources.get(result.harness)
-        if source is None:
-            return None
-        context = self._context(source, result.session_id)
-        for primary in self._input_keys(query):
-            found = self._input_timestamp(context, result.provider_turn_id, primary)
-            if found is not None:
-                return found
-        return None
-
-    def _input_timestamp(
-        self, context: _Context, provider_turn_id: str, primary: str
-    ) -> str | None:
-        match context:
-            case ClaudeRecordContext():
-                return read_claude_turn_input_timestamp(context, provider_turn_id, primary)
-            case CodexRecordAnalysis():
-                return read_codex_turn_input_timestamp(context, provider_turn_id, primary)
-            case AgyRecordAnalysis():
-                return read_agy_turn_input_timestamp(context, provider_turn_id, primary)
 
     def _reply_mode(self, turn: ProjectedTurn) -> ReplyMode | None:
         if turn.reply_item_id is None:

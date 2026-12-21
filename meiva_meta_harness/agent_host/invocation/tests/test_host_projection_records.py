@@ -25,7 +25,6 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     scan_external_record,
 )
 from meiva_meta_harness.agent_host.invocation.host_turn_projection import (
-    read_projected_input_timestamp,
     read_projected_reply,
     read_projected_work,
 )
@@ -229,8 +228,6 @@ def test_claude_merged_send_uuids_attribute_every_wire_id(tmp_path: Path) -> Non
     work = read_projected_work(conn, first, reader)
     assert work is not None and work[0] == "merged answer"
     assert read_projected_work(conn, second, reader) == work
-    assert read_projected_input_timestamp(conn, first, reader) == "2026-12-17T00:00:00Z"
-    assert read_projected_input_timestamp(conn, second, reader) == "2026-12-17T00:00:00Z"
     assert has_projected_reply(conn, first) and has_projected_reply(conn, second)
 
 
@@ -324,7 +321,6 @@ def test_corrupted_record_reads_return_none(tmp_path: Path) -> None:
     reader = ExternalRecordReader(conn, {"claude_code": source})
     assert read_projected_reply(conn, inbox_id, reader) is None
     assert read_projected_work(conn, inbox_id, reader) is None
-    assert read_projected_input_timestamp(conn, inbox_id, reader) is None
 
 
 def test_claude_cli_origin_turn_that_absorbs_an_input_is_projected_with_cli_identity(
@@ -491,8 +487,6 @@ def _verify_codex_steered_reads(
     second_work = read_projected_work(conn, second, reader)
     assert second_work is not None and second_work[0] == f"answer {_CODEX_TURN_B}"
     assert read_projected_work(conn, steer, reader) == second_work
-    assert read_projected_input_timestamp(conn, second, reader) == "2026-12-12T00:00:00Z"
-    assert read_projected_input_timestamp(conn, steer, reader) == "2026-12-12T00:00:00Z"
 
 
 def test_codex_multi_turn_steered_inputs_and_idempotent_follow(tmp_path: Path) -> None:
