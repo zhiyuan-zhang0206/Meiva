@@ -1,6 +1,6 @@
 "use client";
 
-import { Bot, CheckCircle2, Circle, CircleDot, Clock, FileText, MinusCircle, SquareTerminal } from "lucide-react";
+import { Bot, CheckCircle2, Circle, CircleDot, FileText, MinusCircle } from "lucide-react";
 import { useEffect, useRef } from "react";
 
 import { QuotePreview } from "../quote-preview";
@@ -171,7 +171,6 @@ export function RunningDockPanel({
                     title={command}
                     className={cn("min-h-7 items-center gap-2 py-1 text-[13px] leading-[18px]", FLEX)}
                   >
-                    <SquareTerminal aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                     <span className={cn("truncate font-mono text-xs text-foreground", FLEX_1, MIN_W_0)}>
                       {command}
                     </span>
@@ -271,7 +270,6 @@ export function SchedulesDockPanel({
               title={tooltip}
               className={cn("min-h-7 items-center gap-2 py-1 text-[13px] leading-[18px]", FLEX)}
             >
-              <Clock aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
               <span className={cn("truncate text-foreground", FLEX_1, MIN_W_0)}>
                 {schedule.name}
               </span>

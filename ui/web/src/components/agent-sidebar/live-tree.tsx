@@ -256,14 +256,18 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                     </button>
                   )}
                   {onInspectActivity && (
-                    <RowActivity agent={{
-                      active_shells_count: link.active_shells_count ?? link.shells?.length,
-                      active_schedules_count: link.active_schedules?.length,
-                      active_workers_count: link.active_hidden_descendants_count ?? link.active_workers_count ?? (link.subagents ? activeLiveSubagents(link.subagents).length : undefined),
-                    }} onInspect={(section) => {
-                      dismissHover();
-                      onInspectActivity(address, link.agent, section);
-                    }} />
+                    <RowActivity
+                      agent={{
+                        active_shells_count: link.active_shells_count ?? link.shells?.length,
+                        active_schedules_count: link.active_schedules?.length,
+                        active_workers_count: link.active_hidden_descendants_count ?? link.active_workers_count ?? (link.subagents ? activeLiveSubagents(link.subagents).length : undefined),
+                      }}
+                      schedules={link.active_schedules}
+                      onInspect={(section) => {
+                        dismissHover();
+                        onInspectActivity(address, link.agent, section);
+                      }}
+                    />
                   )}
                   <AgentRowWorkingSlot working={working} />
                   {hasUnread && (

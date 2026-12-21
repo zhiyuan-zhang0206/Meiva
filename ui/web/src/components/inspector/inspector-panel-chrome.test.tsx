@@ -125,6 +125,7 @@ it("renders harness-internal subagents and active shells in CurrentInspector", a
   expect(within(shellsRegion).queryByText("Running")).toBeNull();
   expect(within(shellsRegion).queryAllByTestId("working-ring")).toHaveLength(0);
   expect(within(shellsRegion).queryAllByRole("button")).toHaveLength(0);
+  expect(shellsRegion.querySelectorAll("li svg")).toHaveLength(0);
 
   fireEvent.mouseEnter(longShellLabel);
   await act(() => vi.advanceTimersByTimeAsync(400));

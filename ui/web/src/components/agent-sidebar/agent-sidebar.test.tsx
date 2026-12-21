@@ -73,6 +73,56 @@ it("routes the Shell, Bot count and Clock to their Inspector sections", () => {
   expect(inspect).toHaveBeenLastCalledWith(agent, "schedules");
 });
 
+it("shows active schedules in a clean Descendants-style hover card without leading row icons", async () => {
+  vi.useFakeTimers();
+  try {
+    const agent = "0190a000-0000-7000-8000-000000000011";
+    wrap(
+      <AgentSidebar
+        {...handlers}
+        onInspectLiveActivity={vi.fn()}
+        liveAgents={[{
+          agent,
+          alias: "406",
+          active_schedules: [
+            {
+              id: 17, external_id: null, source: "platform", name: "Daily digest", status: "scheduled",
+              trigger_kind: "cron", cron_expr: "0 9 * * *", interval_seconds: null, run_at: null,
+              timezone: "UTC", next_launch_at: null,
+            },
+            {
+              id: 18, external_id: null, source: "platform", name: "Health check", status: "error",
+              trigger_kind: "every", cron_expr: null, interval_seconds: 300, run_at: null,
+              timezone: null, next_launch_at: null,
+            },
+          ],
+        }]}
+      />,
+    );
+
+    const scheduleButton = screen.getByRole("button", { name: "2 active schedules" });
+    expect(scheduleButton.getAttribute("title")).toBeNull();
+    fireEvent.mouseEnter(scheduleButton);
+    await act(() => vi.advanceTimersByTimeAsync(400));
+
+    const card = screen.getByTestId("schedule-hover-card");
+    expect(within(card).getByText("Schedules")).toBeTruthy();
+    expect(within(card).getByText("2")).toBeTruthy();
+    const list = within(card).getByRole("list");
+    expect(list.className).toContain("divide-y");
+    expect(list.querySelectorAll("svg")).toHaveLength(0);
+    expect(within(list).getByText("Daily digest")).toBeTruthy();
+    expect(within(list).getByText("daily")).toBeTruthy();
+    expect(within(list).getByText("Health check")).toBeTruthy();
+    expect(within(list).getByText("error")).toBeTruthy();
+
+    fireEvent.mouseLeave(scheduleButton);
+    expect(screen.queryByTestId("schedule-hover-card")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("shows the working ring on running live sidebar rows and removes it when idle", () => {
   const runningAgent = "0190a000-0000-7000-8000-000000000305";
   const idleAgent = "0190a000-0000-7000-8000-000000000306";

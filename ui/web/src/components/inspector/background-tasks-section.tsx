@@ -1,7 +1,6 @@
 "use client";
 
 import * as Popover from "@radix-ui/react-popover";
-import { SquareTerminal } from "lucide-react";
 import { useMemo } from "react";
 
 import {
@@ -277,7 +276,6 @@ function BackgroundTaskRow({ task }: { task: LiveShell }) {
             onMouseEnter={onMouseEnter}
             onMouseLeave={onMouseLeave}
           >
-            <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <span className={cn(MIN_W_0, FLEX_1)}>
               <span className="block truncate text-xs font-medium">
                 {label}

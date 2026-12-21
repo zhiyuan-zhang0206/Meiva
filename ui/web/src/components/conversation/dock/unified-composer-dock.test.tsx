@@ -312,6 +312,8 @@ describe("UnifiedComposerDock", () => {
     const panel = screen.getByTestId("dock-panel-running");
     expect(within(panel).getByText("Background shells")).toBeTruthy();
     expect(within(panel).getByText("Descendants")).toBeTruthy();
+    const shellsSection = within(panel).getByRole("region", { name: "Background shells" });
+    expect(shellsSection.querySelectorAll("svg")).toHaveLength(0);
     expect(within(panel).getByText("pytest tests/unit -q")).toBeTruthy();
     expect(within(panel).getByText("2m")).toBeTruthy();
     expect(panel.textContent).not.toContain("Running");
@@ -330,6 +332,7 @@ describe("UnifiedComposerDock", () => {
     expect(within(panel).getByText("Nightly audit")).toBeTruthy();
     expect(within(panel).getByText(/daily/)).toBeTruthy();
     expect(within(panel).getByText(/in 1h/)).toBeTruthy();
+    expect(panel.querySelectorAll("svg")).toHaveLength(0);
     expect(within(panel).queryByRole("button")).toBeNull();
     expect(panel.textContent).not.toMatch(/new schedule|create/i);
   });
