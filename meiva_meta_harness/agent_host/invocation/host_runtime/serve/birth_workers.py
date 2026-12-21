@@ -48,6 +48,7 @@ class BirthWorkers:
     roster: dict[UUID, Harness]
     births: dict[UUID, ManagedBirthFacts]
     workers: dict[UUID, WorkerIdentity]
+    workspaces: dict[UUID, Path]
 
     def start_active(self, attached: frozenset[UUID]) -> None:
         for agent in self.active:
@@ -98,6 +99,7 @@ class BirthWorkers:
         worker = managed_worker(facts, settings.model)
         if worker is not None:
             self.workers[entry.agent] = worker
+        self.workspaces[entry.agent] = entry.workspace
         self.active.add(entry.agent)
         self.start_managed(entry.agent)
         self.start_sender(entry.agent)

@@ -1,8 +1,11 @@
 import asyncio
+import json
 from collections.abc import Callable
 from contextlib import nullcontext
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 from uuid import UUID
 
 import pytest
@@ -30,6 +33,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import (
     AgentNumberStore,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.runtime_overrides import (
+    RuntimeHarnesses,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings import (
     build_local_birth_profiles,
     harness_config,
@@ -44,14 +50,27 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import
     RegistryConflictError,
     upsert_rows,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.routes import LocalRoutes
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.birth_workers import BirthWorkers
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_process import HostProcess
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers import QueueWake
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
+    WorkerIdentity,
+)
 from meiva_meta_harness.agent_host.lifecycle.instance import AlreadyRunningError, HeldInstanceLock
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     birth_fixture,
     birth_writer,
     fixture_registry,
 )
-from meiva_meta_harness.domain.inbox.host_write import PrincipalNotAuthorizedError
+from meiva_meta_harness.domain.inbox.host_write import (
+    OriginPrincipal,
+    PrincipalNotAuthorizedError,
+)
 from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering, PeerContractError
+from meiva_meta_harness.domain.to_user.host_workspace import HostWorkspaceRead
+from meiva_meta_harness.fleet.agents.agent_message_http import unconfigured_exchange
 from meiva_meta_harness.host.host_bootstrap import meiva_token_file
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
@@ -510,3 +529,137 @@ async def test_managed_birth_service_distinguishes_unauthorized_from_unavailable
         _ = empty_birth.authorize_remote_spawn(empty_parent.agent, spawn)
     with pytest.raises(RuntimeError, match="no local child birth harnesses are configured"):
         _ = await empty_birth.create_external_child(spawn, spawner=empty_parent.agent)
+
+
+@dataclass(frozen=True, slots=True)
+class _FakeProcess:
+    config: HostConfig
+
+
+@dataclass(frozen=True, slots=True)
+class _FakeSettings:
+    model: str | None
+
+
+class _RecordingHarness:
+    def __init__(self) -> None:
+        self.registered: list[UUID] = []
+
+    def make_settings(self, entry: AgentConfig) -> _FakeSettings:
+        return _FakeSettings(model=entry.model)
+
+    def register_birth(self, entry: AgentConfig, _settings: _FakeSettings) -> None:
+        self.registered.append(entry.agent)
+
+
+class _IdleDelivery:
+    async def run_inbox(self, _agent: UUID, _wake: asyncio.Event, stop: asyncio.Event) -> None:
+        _ = await stop.wait()
+
+
+async def _assert_child_workspace_reads(routes: LocalRoutes, agent: UUID, workspace: Path) -> None:
+    doc_body = json.dumps({"agent": str(agent), "kind": "to-user"}).encode()
+    status_code, raw, _ = await routes.apply_user(
+        "workspace_document", agent, doc_body, lambda _state: None
+    )
+    assert status_code == 200
+    assert json.loads(raw) == {"content": None, "modified_at": None}
+
+    _ = (workspace / "to_user.md").write_text("# Fresh child", encoding="utf-8")
+    _ = (workspace / "STATUS.md").write_text("ready", encoding="utf-8")
+
+    status_code, raw, _ = await routes.apply_user(
+        "workspace_document", agent, doc_body, lambda _state: None
+    )
+    assert status_code == 200
+    doc_payload = cast(dict[str, object], json.loads(raw))
+    assert doc_payload["content"] == "# Fresh child"
+    assert doc_payload["modified_at"] is not None
+
+    list_body = HostWorkspaceRead(agent=agent, mode="list").model_dump_json().encode()
+    status_code, raw, _ = await routes.apply_user(
+        "workspace_files", agent, list_body, lambda _state: None
+    )
+    assert status_code == 200
+    listing = cast(dict[str, list[dict[str, object]]], json.loads(raw))
+    assert [item["name"] for item in listing["entries"]] == ["STATUS.md", "to_user.md"]
+
+    content_body = (
+        HostWorkspaceRead(agent=agent, mode="content", path="STATUS.md").model_dump_json().encode()
+    )
+    status_code, raw, _ = await routes.apply_user(
+        "workspace_files", agent, content_body, lambda _state: None
+    )
+    assert status_code == 200
+    assert cast(dict[str, object], json.loads(raw))["content"] == "ready"
+
+
+async def test_birth_workers_register_workspace_for_live_document_and_file_reads(
+    tmp_path: Path,
+) -> None:
+    numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
+    request, state, parent = _managed_birth_state(tmp_path, numbering=numbering)
+    writes = birth_writer(request, state.config)
+    provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
+    roster: dict[UUID, Harness] = {parent.agent: parent.harness}
+    births: dict[UUID, ManagedBirthFacts] = {}
+    worker_identities: dict[UUID, WorkerIdentity] = {}
+    workspaces: dict[UUID, Path] = {parent.agent: parent.workspace}
+    active: set[UUID] = set(provisioned.local_agents)
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    harness = _RecordingHarness()
+    delivery = _IdleDelivery()
+    routes = LocalRoutes(
+        writes,
+        cast(DeliveryService, delivery),
+        roster,
+        OriginPrincipal("user:fixture"),
+        aliases=provisioned.aliases,
+        managed_births=births,
+        workspaces=workspaces,
+        linked_files=linked_file_policy(
+            state.config, request.home, request.home, request.config, darwin=False
+        ),
+    )
+
+    async with asyncio.TaskGroup() as tasks:
+        workers = BirthWorkers(
+            tasks=tasks,
+            process=cast(HostProcess, _FakeProcess(config=state.config)),
+            home=request.home,
+            writes=writes,
+            stop=stop,
+            active=active,
+            inbox=QueueWake(loop),
+            outbox=QueueWake(loop),
+            delivery=None,
+            exchange=unconfigured_exchange,
+            harness=cast(RuntimeHarnesses, harness),
+            delivery_service=cast(DeliveryService, delivery),
+            roster=roster,
+            births=births,
+            workers=worker_identities,
+            workspaces=workspaces,
+        )
+        service = ManagedBirthService(
+            state,
+            writes,
+            provisioned.aliases,
+            lambda: datetime(2026, 12, 21, tzinfo=UTC),
+            lambda: _BIRTH_AGENT,
+            workers.register,
+            stop,
+            active=active,
+        )
+        _ = await service.create_child(
+            parent.agent,
+            SpawnAgent(model="child-model", label="fresh-child"),
+            nullcontext,
+        )
+        assert _BIRTH_AGENT in active
+        assert _BIRTH_AGENT in roster
+        assert _BIRTH_AGENT in births
+        assert harness.registered == [_BIRTH_AGENT]
+        await _assert_child_workspace_reads(routes, _BIRTH_AGENT, workspaces[_BIRTH_AGENT])
+        stop.set()

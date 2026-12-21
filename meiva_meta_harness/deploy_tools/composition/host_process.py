@@ -448,6 +448,7 @@ async def _run_live_services(
             provider_roster,
             usage.births,
             worker_identities,
+            {entry.agent: entry.workspace for entry in config.agents},
         )
         remote_aliases = RemoteAliases()
         birth_service = await start_birth_service(
@@ -576,7 +577,7 @@ async def _run_live_services(
             lookup_number=mcp_bridge.resolve_alias,
             sender_lookup=sender_lookup,
             watch=watch,
-            workspaces={entry.agent: entry.workspace for entry in config.agents},
+            workspaces=workers.workspaces,
             linked_files=process.linked_files,
             questions=HostQuestions(writes, process.clock.now),
             steps=HostSteps(writes, process.clock.now, _steps_publisher(watch)),
