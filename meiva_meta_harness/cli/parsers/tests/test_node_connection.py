@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 from uuid import UUID
 
 import pytest
 
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.launch_args import (
+    build_arg_parser,
+)
 from meiva_meta_harness.cli.parsers import node_connection, parse_args
 from meiva_meta_harness.host.host_bootstrap import LocalHostConnection
 
@@ -47,7 +51,7 @@ def test_environment_connection_is_used(tmp_path: Path) -> None:
     ],
 )
 def test_a_configured_node_home_uses_local_node(tmp_path: Path, argv: list[str]) -> None:
-    token = _token(tmp_path / "host-local.token")
+    token = _token(tmp_path / "meiva.token")
     env = {"MEIVA_NODE_HOME": str(tmp_path)}
 
     command = ["agents", *argv]
@@ -81,7 +85,7 @@ def _token(path: Path) -> Path:
 
 
 def test_the_agent_host_home_token_is_found(tmp_path: Path) -> None:
-    host = _token(tmp_path / ".meiva/host/host-local.token")
+    host = _token(tmp_path / ".meiva/host/meiva.token")
     argv = ["agents", "ls"]
     assert node_connection(argv, {}, user_home=tmp_path) == (
         argv,
@@ -89,19 +93,19 @@ def test_the_agent_host_home_token_is_found(tmp_path: Path) -> None:
     )
 
 
-def test_retired_node_gateway_token_is_not_a_host_token(tmp_path: Path) -> None:
-    _ = _token(tmp_path / ".meiva/host/node-gateway.token")
+def test_retired_legacy_token_files_are_not_host_tokens(tmp_path: Path) -> None:
+    for name in ("node-gateway.token", "host-local.token", "cluster-peer.token"):
+        _ = _token(tmp_path / ".meiva/host" / name)
     argv = ["agents", "ls"]
     assert node_connection(argv, {}, user_home=tmp_path) is None
 
 
-def test_host_json_token_and_deploy_browser_port_are_used(tmp_path: Path) -> None:
+def test_host_json_deploy_browser_port_uses_unified_meiva_token(tmp_path: Path) -> None:
     host_home = tmp_path / "host"
-    token = _token(host_home / "custom.token")
+    token = _token(host_home / "meiva.token")
     _ = (host_home / "host.json").write_text(
         json.dumps(
             {
-                "local_token_file": str(token),
                 "deploy": {
                     "python_bin": "/usr/bin/python3",
                     "uv_bin": "/usr/local/bin/uv",
@@ -122,13 +126,13 @@ def test_host_json_token_and_deploy_browser_port_are_used(tmp_path: Path) -> Non
 
 def test_meiva_home_is_not_a_host_home(tmp_path: Path) -> None:
     meiva_home = tmp_path / "custom-meiva"
-    _ = _token(meiva_home / "host/host-local.token")
+    _ = _token(meiva_home / "host/meiva.token")
     argv = ["agents", "ls"]
     assert node_connection(argv, {"MEIVA_HOME": str(meiva_home)}, user_home=tmp_path) is None
 
 
 def test_a_tilde_node_home_expands_against_the_given_user_home(tmp_path: Path) -> None:
-    token = _token(tmp_path / "hosts/alpha/host-local.token")
+    token = _token(tmp_path / "hosts/alpha/meiva.token")
     argv = ["agents", "ls"]
     assert node_connection(argv, {"MEIVA_NODE_HOME": "~/hosts/alpha"}, user_home=tmp_path) == (
         argv,
@@ -154,7 +158,7 @@ def test_env_does_not_intercept_the_local_host_verbs(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("argv", [["ls"], ["get", "mac:machine::3"], ["runs", "mac:machine::3"]])
 def test_schedules_use_the_same_node_connection(tmp_path: Path, argv: list[str]) -> None:
-    token = _token(tmp_path / "host-local.token")
+    token = _token(tmp_path / "meiva.token")
     command = ["schedules", *argv]
     assert node_connection(command, {"MEIVA_NODE_HOME": str(tmp_path)}, user_home=tmp_path) == (
         command,
@@ -186,3 +190,20 @@ def test_the_retired_schedule_verbs_no_longer_parse(verb: str) -> None:
 def test_agents_label_parses_an_empty_text_as_a_clear() -> None:
     args = parse_args(["agents", "--node-config", "connection.json", "label", "9759", ""])
     assert (args.agents_cmd, args.agent_id, args.text) == ("label", 9759, "")
+
+
+def test_host_launch_args_reject_removed_browser_token_file_flag(tmp_path: Path) -> None:
+    parser = build_arg_parser(exit_on_error=False)
+    with pytest.raises(
+        argparse.ArgumentError, match="unrecognized arguments: --browser-token-file"
+    ):
+        _ = parser.parse_args(
+            [
+                "--home",
+                str(tmp_path),
+                "--config",
+                str(tmp_path / "host.json"),
+                "--browser-token-file",
+                "x",
+            ]
+        )

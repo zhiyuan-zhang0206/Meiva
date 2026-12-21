@@ -24,21 +24,14 @@ def test_configure_sends_authenticated_host_request(tmp_path: Path) -> None:
             self.end_headers()
             _ = self.wfile.write(b"{}")
 
-    token_file = tmp_path / "host-token"
+    token_file = tmp_path / "meiva.token"
     _ = token_file.write_text("a" * 40)
     token_file.chmod(0o600)
     with ThreadingHTTPServer(("127.0.0.1", 0), _Handler) as server:
         runner = Thread(target=server.serve_forever)
         runner.start()
         try:
-            _ = (tmp_path / "host.json").write_text(
-                json.dumps(
-                    {
-                        "port": server.server_port,
-                        "local_token_file": str(token_file),
-                    }
-                )
-            )
+            _ = (tmp_path / "host.json").write_text(json.dumps({"port": server.server_port}))
             _run(
                 tmp_path,
                 "--model",

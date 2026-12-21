@@ -170,7 +170,6 @@ async def test_harness_switch_keeps_older_projected_turn_evidence_readable(
         codex=Path(sys.executable),
         antigravity=Path(sys.executable),
         port=1,
-        local_token_file=home / "token",
     )
     store = RuntimeStore(writes, config)
     store.save(

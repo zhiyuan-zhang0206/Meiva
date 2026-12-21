@@ -35,18 +35,18 @@ def _is_running(config: MemorySearchConfig) -> bool:
     )
 
 
-def _read_cluster_token_file(path: Path) -> str:
+def _read_token_file(path: Path) -> str:
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as handle:
         info = os.fstat(handle.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
-            raise ValueError(f"cluster token file must be private to its owner: {path}")
+            raise ValueError(f"meiva.token file must be private to its owner: {path}")
         raw = handle.read(1025)
         if len(raw) > 1024:
-            raise ValueError(f"cluster token file is too large: {path}")
+            raise ValueError(f"meiva.token file is too large: {path}")
     token = raw.decode("ascii").strip()
     if _TOKEN_RE.fullmatch(token) is None:
-        raise ValueError("cluster token must be 32 to 256 URL-safe characters")
+        raise ValueError("meiva.token must be 32 to 256 URL-safe characters")
     return token
 
 
@@ -81,10 +81,10 @@ def _build_query_embedder(config: MemorySearchConfig, *, uid: int) -> QueryEmbed
 async def build_server(config: MemorySearchConfig) -> uvicorn.Server:
     descriptor = get_descriptor(config.embedding_name, revision=config.embedding_revision)
     cluster_token: str | None = None
-    if config.require_cluster_token:
-        if config.cluster_token_file is None:
-            raise ValueError("require_cluster_token requires cluster_token_file")
-        cluster_token = _read_cluster_token_file(config.cluster_token_file)
+    if config.require_auth:
+        if config.token_file is None:
+            raise ValueError("require_auth requires token_file")
+        cluster_token = _read_token_file(config.token_file)
     query_embedder = _build_query_embedder(config, uid=os.geteuid())
     store = MemoryStore(
         config.memory_search_data_dir / "vectors.npz",

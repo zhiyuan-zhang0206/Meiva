@@ -76,7 +76,6 @@ def test_host_launch_environment_locator_and_host_json_uri_enable_semantic_recal
         cluster="cluster",
         agents=[],
         port=18281,
-        local_token_file=tmp_path / "token",
         memory_search_uri="http://127.0.0.1:19531/",
     )
     memory = semantic_memory(

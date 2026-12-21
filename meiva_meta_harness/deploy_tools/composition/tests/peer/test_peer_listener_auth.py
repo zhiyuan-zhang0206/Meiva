@@ -79,9 +79,9 @@ _OBJECT: TypeAdapter[dict[str, object]] = TypeAdapter(dict[str, object])
 
 
 def _peer_config(port: int, home: Path) -> PeerConfig:
+    del home
     return PeerConfig(
         port=port,
-        cluster_token_file=home / "cluster-token",
         endpoints={},
     )
 
@@ -107,10 +107,10 @@ async def test_peer_listener_requires_the_cluster_bearer_token(
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
     port = unused_tcp_port_factory()
-    token_file = tmp_path / "cluster-token"
+    token_file = tmp_path / "meiva.token"
     _ = token_file.write_text(_TOKEN)
     token_file.chmod(0o600)
-    peer = PeerConfig(port=port, cluster_token_file=token_file, endpoints={})
+    peer = PeerConfig(port=port, endpoints={})
     stop = asyncio.Event()
     digest = hashlib.sha256(_TOKEN.encode("ascii")).hexdigest()
     task = asyncio.create_task(
@@ -152,7 +152,6 @@ def test_node_config_rejects_legacy_cluster_read(tmp_path: Path) -> None:
         "node": "mini",
         "cluster": CLUSTER,
         "port": 18281,
-        "local_token_file": str(tmp_path / "node-token"),
     }
     assert FleetBootstrap.model_validate_json(json.dumps(profile)).node == "mini"
     retired: dict[str, object] = {
@@ -489,7 +488,6 @@ async def test_node_config_deploy_and_peer_listener_routes(
         "node": "mini",
         "cluster": CLUSTER,
         "port": 18281,
-        "local_token_file": str(tmp_path / "node-token"),
     }
     assert NodeConfig.model_validate_json(json.dumps(base_doc)).deploy is None
     with_deploy = NodeConfig.model_validate_json(

@@ -20,6 +20,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
 from meiva_meta_harness.fleet.config import read_fleet_bootstrap
 from meiva_meta_harness.fleet.ops.peer_client import PeerControllerConfig
 from meiva_meta_harness.host.git.gitenv import git_env
+from meiva_meta_harness.host.host_bootstrap import meiva_token_file
 from meiva_meta_harness.host_deploy.contracts import resolve_host_config_path, validate_node_name
 
 _ALLOWED_HOST_KEYS: Final[frozenset[str]] = frozenset(
@@ -174,7 +175,7 @@ def load_peer_controller(controller_home: Path) -> PeerControllerConfig:
     cfg = read_fleet_bootstrap(resolve_host_config_path(resolved_home), home=resolved_home)
     if cfg.peer is None:
         raise ValueError(f"Controller node config at {resolved_home} has no 'peer' section")
-    bearer_token = read_local_token(cfg.peer.cluster_token_file, home=resolved_home)
+    bearer_token = read_local_token(meiva_token_file(resolved_home), home=resolved_home)
     # A host's own peer endpoints never list itself; the controller reaches its own host through
     # the peer listener it serves, like every other host.
     own_endpoint = str(httpx.URL(scheme="http", host=cfg.peer.host, port=cfg.peer.port))

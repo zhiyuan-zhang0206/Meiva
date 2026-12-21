@@ -14,7 +14,7 @@ from base.api_contracts.conversation.quote import HostChatQuote
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from meiva_meta_harness.domain.to_user.host_workspace import WorkspaceFileChunk
 from tests.integration.browser_http.node_fixture import (
-    GATEWAY_TOKEN,
+    HOST_TOKEN,
     get_when,
     serve_fixture,
     start_host,
@@ -276,7 +276,7 @@ async def test_files_and_chat_attachments_follow_the_host_over_real_http(
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway}",
             trust_env=False,
-            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
         ) as client,
     ):
         await _exercise_workspace(client, mini / "workspace")

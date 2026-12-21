@@ -75,7 +75,6 @@ def _write_config(
         "node": "mini",
         "cluster": "c",
         "port": 8280,
-        "local_token_file": str(home / "local-token"),
         "deploy": deploy.model_dump(mode="json"),
     }
     if memory_search_uri is not None:
@@ -131,7 +130,6 @@ def test_host_preflight_renders_the_host_plist_from_the_typed_deploy_owner(tmp_p
                 "node": "mini",
                 "cluster": "c",
                 "port": 8280,
-                "local_token_file": str(home / "local-token"),
                 "deploy": _deploy(tmp_path).model_dump(mode="json"),
                 "agents": [],
             }
@@ -190,7 +188,6 @@ def test_host_preflight_rejects_missing_sidecar_values_and_interpreter(tmp_path:
                 "node": "mini",
                 "cluster": "c",
                 "port": 8280,
-                "local_token_file": str(home / "local-token"),
                 "credentials_file": "credentials",
                 "deploy": document,
             }

@@ -146,7 +146,6 @@ class ActivateSpec:
     plist_path: str | None
     node_name: str = ""
     launch_agents_dir: str | None = None
-    local_token_file: str | None = None
     drain_timeout_s: float = 120.0
     health_timeout_s: float = 30.0
     web_health_timeout_s: float = 30.0

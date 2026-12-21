@@ -38,6 +38,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import OTHER_AGENT
+from meiva_meta_harness.host.host_bootstrap import meiva_token_file
 from meiva_meta_harness.storage.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
 
 _TOKEN = "fixture-only-local-token-aaaaaaaaaaaaaaaa"  # noqa: S105
@@ -111,8 +112,8 @@ async def test_host_runtime_changes_live_and_survives_restart(
 ) -> None:
     request, entry = birth_fixture(tmp_path)
     raw = read_config(request.config, home=request.home)
-    _ = raw.local_token_file.write_text(_TOKEN)
-    raw.local_token_file.chmod(0o600)
+    _ = meiva_token_file(request.home).write_text(_TOKEN)
+    meiva_token_file(request.home).chmod(0o600)
     config = raw.model_copy(
         update={
             "agents": [entry.model_copy(update={"model": "claude-fixture"})],
@@ -202,8 +203,8 @@ async def test_host_conflicts_with_runtime_change_during_an_actual_turn(
 ) -> None:
     request, entry = birth_fixture(tmp_path)
     raw = read_config(request.config, home=request.home)
-    _ = raw.local_token_file.write_text(_TOKEN)
-    raw.local_token_file.chmod(0o600)
+    _ = meiva_token_file(request.home).write_text(_TOKEN)
+    meiva_token_file(request.home).chmod(0o600)
     executable = tmp_path / "claude"
     _ = executable.write_text(
         f"#!{sys.executable}\n"
@@ -327,8 +328,8 @@ async def test_sdk_restart_delivers_handoff_without_another_user_input(
 ) -> None:
     request, entry = birth_fixture(tmp_path)
     raw = read_config(request.config, home=request.home)
-    _ = raw.local_token_file.write_text(_TOKEN)
-    raw.local_token_file.chmod(0o600)
+    _ = meiva_token_file(request.home).write_text(_TOKEN)
+    meiva_token_file(request.home).chmod(0o600)
     config = raw.model_copy(
         update={
             "claude": _fixture_claude(tmp_path),
@@ -374,8 +375,8 @@ async def test_subscription_balance_does_not_change_delivery(
 ) -> None:
     request, entry = birth_fixture(tmp_path)
     raw = read_config(request.config, home=request.home)
-    _ = raw.local_token_file.write_text(_TOKEN)
-    raw.local_token_file.chmod(0o600)
+    _ = meiva_token_file(request.home).write_text(_TOKEN)
+    meiva_token_file(request.home).chmod(0o600)
     account = "subscription-a"
     config = raw.model_copy(
         update={
@@ -454,8 +455,8 @@ async def test_attached_home_boot_and_restart_keep_managed_runtime_disabled(
 ) -> None:
     request, entry = birth_fixture(tmp_path)
     raw = read_config(request.config, home=request.home)
-    _ = raw.local_token_file.write_text(_TOKEN)
-    raw.local_token_file.chmod(0o600)
+    _ = meiva_token_file(request.home).write_text(_TOKEN)
+    meiva_token_file(request.home).chmod(0o600)
     launched = request.home / "agy-launched"
     executable = request.home / "agy-fixture"
     _ = executable.write_text(

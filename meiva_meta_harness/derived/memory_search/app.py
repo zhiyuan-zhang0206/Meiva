@@ -10,7 +10,7 @@ npz save. A lifespan background task samples the same two numbers every 60s
 and emits them as a `memory_search_stats` local log event.
 
 When configured as a fleet-level shared service (`cluster_token` set), all
-`/v1/*` and `/stats` routes require `Authorization: Bearer <cluster-token>`
+`/v1/*` and `/stats` routes require `Authorization: Bearer <meiva.token>`
 (HTTP 401 on missing/invalid). Write endpoints (`/v1/upsert*`, `/v1/delete*`)
 are always restricted to loopback clients (HTTP 403 otherwise).
 """
@@ -240,7 +240,7 @@ def build_app(
         if cluster_token is None:
             return
         if not verify_bearer(authorization, cluster_token):
-            raise HTTPException(status_code=401, detail="missing or invalid cluster bearer token")
+            raise HTTPException(status_code=401, detail="missing or invalid bearer token")
 
     async def require_space(request: Request) -> None:
         try:

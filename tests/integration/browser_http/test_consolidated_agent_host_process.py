@@ -12,12 +12,11 @@ from pydantic import JsonValue, TypeAdapter
 
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from tests.integration.browser_http.node_fixture import (
-    GATEWAY_TOKEN,
+    HOST_TOKEN,
     configure_node,
     get_when,
     save_node_config,
     serve_fixture,
-    write_cluster_token,
 )
 
 _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
@@ -30,7 +29,6 @@ def _configure_consolidated_host(home: Path, control_port: int, peer_port: int) 
     data["peer"] = {
         "host": "127.0.0.1",
         "port": peer_port,
-        "cluster_token_file": str(write_cluster_token(home)),
         "endpoints": {},
     }
     save_node_config(home, config_path, data)
@@ -64,8 +62,6 @@ async def _start_consolidated_agent_host(
         _BROWSER_ORIGIN,
         "--browser-session-db",
         str(session_db),
-        "--browser-token-file",
-        "gateway-token",
         stdout=log,
         stderr=log,
         env=child_env,
@@ -132,7 +128,7 @@ async def test_single_process_agent_host_serves_browser_http_sse_and_persists_se
                 f"http://127.0.0.1:{browser_port}/api/auth/login",
                 headers={
                     "Origin": _BROWSER_ORIGIN,
-                    "Authorization": f"Bearer {GATEWAY_TOKEN}",
+                    "Authorization": f"Bearer {HOST_TOKEN}",
                 },
             )
             assert login.status_code == 200

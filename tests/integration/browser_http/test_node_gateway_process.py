@@ -26,9 +26,9 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
     OTHER_AGENT,
 )
 from meiva_meta_harness.domain.to_user.delivery.timeline_row import record_inbox_timeline_row
+from meiva_meta_harness.host.host_bootstrap import MEIVA_TOKEN_FILE_NAME
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
-    GATEWAY_TOKEN,
     HOST_TOKEN,
     configure_node,
     get_when,
@@ -36,13 +36,13 @@ from tests.integration.browser_http.node_fixture import (
     serve_fixture,
     start_host,
     user_cli,
-    write_cluster_token,
 )
 from tests.integration.browser_http.node_fixture import (
     user_key as _node_key,
 )
 
 _AGENT_ROUTE = f"/api/agents/{AGENT}"
+_WRONG_TOKEN = "wrong-fixture-token-00000000000000000000"  # noqa: S105
 
 
 _RECEIPT = TypeAdapter(dict[str, object])
@@ -121,7 +121,7 @@ async def test_node_user_keyspace_preserves_receipts(
         json.dumps(
             {
                 "url": f"http://127.0.0.1:{gateway_port}",
-                "token_file": str(home / "gateway-token"),
+                "token_file": str(home / MEIVA_TOKEN_FILE_NAME),
             }
         ),
         encoding="utf-8",
@@ -129,7 +129,7 @@ async def test_node_user_keyspace_preserves_receipts(
     async with (
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
-            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
             trust_env=False,
             timeout=10,
         ) as web,
@@ -231,7 +231,7 @@ async def test_prefix_replies_keep_only_explicit_public_text_across_host_restart
     async with (
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
-            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
             trust_env=False,
             timeout=10,
         ) as web,
@@ -343,7 +343,7 @@ async def _assert_empty_usage(web: httpx.AsyncClient) -> None:
     assert (await web.get(_USAGE + "&hours=1")).status_code == 400
     assert (await web.get("/api/status/usage?hours=2")).status_code == 400
     assert (
-        await web.get(_USAGE, headers={"Authorization": f"Bearer {HOST_TOKEN}"})
+        await web.get(_USAGE, headers={"Authorization": f"Bearer {_WRONG_TOKEN}"})
     ).status_code == 401
 
 
@@ -362,7 +362,7 @@ async def test_node_gateway_cold_boot_resume_and_replay(
     async with (
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
-            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
             trust_env=False,
             timeout=10,
         ) as web,
@@ -370,7 +370,7 @@ async def test_node_gateway_cold_boot_resume_and_replay(
         roster_path = "/api/agents"
         async with serve_fixture(home, "host.log", host) as first_host:
             roster = await get_when(web, roster_path, lambda response: response.status_code == 200)
-            denied = await web.get(roster_path, headers={"Authorization": f"Bearer {HOST_TOKEN}"})
+            denied = await web.get(roster_path, headers={"Authorization": f"Bearer {_WRONG_TOKEN}"})
             assert denied.status_code == 401
             assert _RECEIPT.validate_json(roster.content) == {
                 "agents": [
@@ -445,7 +445,7 @@ async def test_user_cli_alias_uuid_replay_and_gateway_failure(
     user_file = home / "user.json"
     user: dict[str, object] = {
         "url": gateway_url,
-        "token_file": str(home / "gateway-token"),
+        "token_file": str(home / MEIVA_TOKEN_FILE_NAME),
     }
     _ = user_file.write_text(json.dumps(user), encoding="utf-8")
     code, out, error = await user_cli(home, "ls")
@@ -453,7 +453,7 @@ async def test_user_cli_alias_uuid_replay_and_gateway_failure(
     host = partial(start_host, home, config, browser_port=gateway_port)
     async with httpx.AsyncClient(
         base_url=gateway_url,
-        headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+        headers={"Authorization": f"Bearer {HOST_TOKEN}"},
         trust_env=False,
     ) as web:
         roster_path = "/api/agents"
@@ -505,7 +505,6 @@ async def test_node_gateway_works_with_peer_interface_absent(
         "host": "192.0.2.23",
         "protected_peer_network": "192.0.2.0/24",
         "port": peer_port,
-        "cluster_token_file": str(write_cluster_token(home)),
         "endpoints": {},
     }
     save_node_config(home, config, node)
@@ -515,7 +514,7 @@ async def test_node_gateway_works_with_peer_interface_absent(
         ),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
-            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
             trust_env=False,
             timeout=10,
         ) as web,
@@ -542,7 +541,7 @@ async def test_host_shutdown_interrupts_active_turn_and_preserves_queued_input(
         ) as host,
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
-            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
             trust_env=False,
             timeout=10,
         ) as web,
@@ -645,7 +644,7 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
     host_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     host = partial(start_host, home, configure_node(home, host_port), browser_port=gateway_port)
     timeline, roster = f"{_AGENT_ROUTE}/timeline", "/api/agents"
-    headers = {"Authorization": f"Bearer {GATEWAY_TOKEN}"}
+    headers = {"Authorization": f"Bearer {HOST_TOKEN}"}
     async with (
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
@@ -675,7 +674,7 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
                 "cancel_requested": False,
             }
             assert (
-                await web.post(stop, headers={"Authorization": f"Bearer {HOST_TOKEN}"})
+                await web.post(stop, headers={"Authorization": f"Bearer {_WRONG_TOKEN}"})
             ).status_code == 401
             requested = await web.post(stop)
             assert requested.status_code == 200
@@ -726,7 +725,7 @@ async def _probe_harness_sdk(home: Path, unused_tcp_port_factory: Callable[[], i
         ),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
-            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
             trust_env=False,
             timeout=10,
         ) as web,
@@ -780,7 +779,7 @@ async def test_browser_session_survives_host_restart_and_logout_is_durable(
         async with serve_fixture(tmp_path, "host.log", start):
             _ = await get_when(browser, f"{auth}/check", lambda r: r.status_code == 200)
             login = await browser.post(
-                f"{auth}/login", headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"}
+                f"{auth}/login", headers={"Authorization": f"Bearer {HOST_TOKEN}"}
             )
             assert login.status_code == 200
             cookie = login.headers["set-cookie"].split(";", 1)[0]

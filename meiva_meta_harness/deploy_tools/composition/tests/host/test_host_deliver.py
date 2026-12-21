@@ -387,8 +387,8 @@ async def test_peer_worker_serves_host_deliver_over_http(
         path.mkdir(parents=True, mode=0o700)
     mini_writes, mini_waker = _setup_host(mini_dir, node_name="mini")
     air_writes, _ = _setup_host(air_dir, node_name="air")
-    mini_tok = mini_home / "cluster.token"
-    air_tok = air_home / "cluster.token"
+    mini_tok = mini_home / "meiva.token"
+    air_tok = air_home / "meiva.token"
     _ = mini_tok.write_text(_TOKEN)
     _ = air_tok.write_text(_TOKEN)
     mini_tok.chmod(0o600)
@@ -398,12 +398,10 @@ async def test_peer_worker_serves_host_deliver_over_http(
     now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
     mini_peer_cfg = PeerConfig(
         port=port,
-        cluster_token_file=mini_tok,
         endpoints={},
     )
     air_peer_cfg = PeerConfig(
         port=unused_tcp_port_factory(),
-        cluster_token_file=air_tok,
         endpoints={"mini": f"http://127.0.0.1:{port}"},
     )
     stop = asyncio.Event()

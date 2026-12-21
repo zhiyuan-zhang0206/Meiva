@@ -41,7 +41,7 @@ from meiva_meta_harness.domain.inbox.sqlite_store import insert_inbound
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
-    GATEWAY_TOKEN,
+    HOST_TOKEN,
     configure_node,
     get_when,
     lease_fixture_ports,
@@ -278,9 +278,7 @@ async def test_standalone_bridge_delivers_and_projects_without_host_provider_io(
     async with (
         serve_fixture(host_home, "host-start.log", start),
         _serve(provider.rpc) as port,
-        httpx.AsyncClient(
-            base_url=url, headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"}
-        ) as host,
+        httpx.AsyncClient(base_url=url, headers={"Authorization": f"Bearer {HOST_TOKEN}"}) as host,
     ):
         _ = await get_when(host, "/healthz", lambda response: response.status_code == 200)
         binding, model_token = await _provision(host, bridge_home)

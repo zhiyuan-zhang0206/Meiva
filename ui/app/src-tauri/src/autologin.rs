@@ -1,8 +1,7 @@
 //! Native login — exchange the host-local access token for a short-lived
 //! session cookie without exposing the token to remote web code.
 //!
-//! Desktop reads its local access token from the host's `host.json`
-//! `local_token_file` (default `<host_home>/host-local.token`); Android passes
+//! Desktop reads its unified access token from `<host_home>/meiva.token`; Android passes
 //! a token held by its Keystore plugin. In both cases Rust presents the token
 //! to the gateway as the bearer of `POST /api/auth/login` together with the
 //! console's `X-Meiva-Browser-Origin` and `Origin` headers, installs only the
@@ -31,9 +30,9 @@ use tauri::WebviewWindow;
 use crate::host_home::host_home;
 use crate::urls::Endpoints;
 
-/// Default name of the host's local token file, owned by `meiva_meta_harness/host/host_bootstrap.py`.
+/// Unified name of the host's bearer token file, owned by `meiva_meta_harness/host/host_bootstrap.py`.
 #[cfg(desktop)]
-const LOCAL_TOKEN_FILE_NAME: &str = "host-local.token";
+const MEIVA_TOKEN_FILE_NAME: &str = "meiva.token";
 
 /// Size limit shared with `host_runtime.config.read_local_token`.
 #[cfg(desktop)]
@@ -185,8 +184,8 @@ fn cookie_for_gateway(header: &str, gateway: &Url) -> Result<Cookie<'static>, Lo
     Ok(builder.build().into_owned())
 }
 
-/// The local token file named by `<host_home>/host.json`, or `None` when this
-/// machine has no local host config.
+/// The unified `<host_home>/meiva.token` path, or `None` when this machine has
+/// no local host config.
 #[cfg(desktop)]
 fn token_file_from_host_json(host_home: &Path) -> Result<Option<PathBuf>, String> {
     let config_path = host_home.join("host.json");
@@ -199,26 +198,10 @@ fn token_file_from_host_json(host_home: &Path) -> Result<Option<PathBuf>, String
     };
     let document: serde_json::Value = serde_json::from_slice(&raw)
         .map_err(|err| format!("{} is not valid JSON: {err}", config_path.display()))?;
-    let object = document
-        .as_object()
-        .ok_or_else(|| format!("{} is not a JSON object", config_path.display()))?;
-    match object.get("local_token_file") {
-        None => Ok(Some(host_home.join(LOCAL_TOKEN_FILE_NAME))),
-        Some(serde_json::Value::String(raw)) => {
-            let path = PathBuf::from(raw);
-            if !path.is_absolute() {
-                return Err(format!(
-                    "{} local_token_file must be an absolute path",
-                    config_path.display()
-                ));
-            }
-            Ok(Some(path))
-        }
-        Some(_) => Err(format!(
-            "{} local_token_file must be an absolute path string",
-            config_path.display()
-        )),
+    if !document.is_object() {
+        return Err(format!("{} is not a JSON object", config_path.display()));
     }
+    Ok(Some(host_home.join(MEIVA_TOKEN_FILE_NAME)))
 }
 
 #[cfg(all(desktop, unix))]
@@ -364,8 +347,8 @@ fn local_token_in(host_home: &Path) -> Result<Option<String>, String> {
     }
 }
 
-/// Read the desktop access token from the local token file named by
-/// `host.json` `local_token_file` in the local host home.
+/// Read the desktop access token from `<host_home>/meiva.token` when this machine
+/// has a local `host.json`.
 ///
 /// `None` means this machine has no local host config. A named token file that
 /// is missing, unreadable or malformed is refused with an error log. The value
@@ -442,23 +425,10 @@ mod tests {
 
     #[cfg(desktop)]
     #[test]
-    fn reads_the_default_local_token_file_when_host_json_names_none() {
+    fn reads_the_unified_meiva_token_file_when_host_json_exists() {
         let host = TempHost::new("default-token");
         host.write_host_json("{}");
-        host.write_file("host-local.token", format!("{TOKEN}\n").as_bytes(), 0o600);
-        assert_eq!(local_token_in(host.path()).unwrap().as_deref(), Some(TOKEN));
-    }
-
-    #[cfg(desktop)]
-    #[test]
-    fn reads_the_local_token_file_named_by_host_json() {
-        let host = TempHost::new("named-token");
-        let token_path = host.path().join("secrets").join("token");
-        host.write_host_json(&format!(
-            r#"{{"local_token_file":{}}}"#,
-            serde_json::json!(token_path.to_string_lossy())
-        ));
-        host.write_file("secrets/token", TOKEN.as_bytes(), 0o600);
+        host.write_file("meiva.token", format!("{TOKEN}\n").as_bytes(), 0o600);
         assert_eq!(local_token_in(host.path()).unwrap().as_deref(), Some(TOKEN));
     }
 
@@ -471,14 +441,8 @@ mod tests {
 
     #[cfg(desktop)]
     #[test]
-    fn malformed_host_json_and_invalid_token_paths_are_refused() {
-        for text in [
-            "not json",
-            "[]",
-            r#"{"local_token_file":7}"#,
-            r#"{"local_token_file":null}"#,
-            r#"{"local_token_file":"relative/token"}"#,
-        ] {
+    fn malformed_host_json_is_refused() {
+        for text in ["not json", "[]"] {
             let host = TempHost::new("bad-host-config");
             host.write_host_json(text);
             let err = local_token_in(host.path()).unwrap_err();
@@ -497,25 +461,11 @@ mod tests {
 
     #[cfg(desktop)]
     #[test]
-    fn a_token_file_outside_the_host_home_is_refused() {
-        let host = TempHost::new("outside-home");
-        let outside = TempHost::new("outside-token");
-        let path = outside.write_file("token", TOKEN.as_bytes(), 0o600);
-        host.write_host_json(&format!(
-            r#"{{"local_token_file":{}}}"#,
-            serde_json::json!(path.to_string_lossy())
-        ));
-        let err = local_token_in(host.path()).unwrap_err();
-        assert!(err.contains("inside the host home"), "{err}");
-    }
-
-    #[cfg(desktop)]
-    #[test]
     fn a_symlinked_token_file_is_refused() {
         let host = TempHost::new("symlink-token");
         host.write_host_json("{}");
         let target = host.write_file("target", TOKEN.as_bytes(), 0o600);
-        std::os::unix::fs::symlink(&target, host.path().join("host-local.token"))
+        std::os::unix::fs::symlink(&target, host.path().join("meiva.token"))
             .expect("create symlink");
         let err = local_token_in(host.path()).unwrap_err();
         assert!(err.contains("symlink"), "{err}");
@@ -526,7 +476,7 @@ mod tests {
     #[test]
     fn a_token_file_must_be_private_and_owned_by_the_host_user() {
         let host = TempHost::new("token-permissions");
-        let path = host.write_file("host-local.token", TOKEN.as_bytes(), 0o644);
+        let path = host.write_file("meiva.token", TOKEN.as_bytes(), 0o644);
         let err = read_local_token_file(host.path(), &path, current_uid()).unwrap_err();
         assert!(err.contains("private to its owner"), "{err}");
         assert!(!err.contains(TOKEN), "{err}");
@@ -547,28 +497,29 @@ mod tests {
             b"fixture-local-token-with-bad-char!-aaaaaaaa".as_slice(),
             &[b'a'; 257][..],
         ] {
-            let path = host.write_file("host-local.token", raw, 0o600);
+            let path = host.write_file("meiva.token", raw, 0o600);
             let err = read_local_token_file(host.path(), &path, current_uid()).unwrap_err();
             assert!(err.contains("32 to 256 URL-safe"), "{err}");
         }
-        let path = host.write_file("host-local.token", b"\xff\xfe", 0o600);
+        let path = host.write_file("meiva.token", b"\xff\xfe", 0o600);
         let err = read_local_token_file(host.path(), &path, current_uid()).unwrap_err();
         assert!(err.contains("not ASCII text"), "{err}");
         let oversized: Vec<u8> = std::iter::repeat_n(b'a', 1025).collect();
-        let path = host.write_file("host-local.token", &oversized, 0o600);
+        let path = host.write_file("meiva.token", &oversized, 0o600);
         let err = read_local_token_file(host.path(), &path, current_uid()).unwrap_err();
         assert!(err.contains("too large"), "{err}");
     }
 
     #[cfg(desktop)]
     #[test]
-    fn host_json_token_path_must_be_absolute() {
-        let host = TempHost::new("absolute-token-path");
-        let path = token_file_from_host_json(host.path());
-        assert_eq!(path.unwrap(), None);
-        host.write_host_json(r#"{"local_token_file":"host-local.token"}"#);
-        let err = token_file_from_host_json(host.path()).unwrap_err();
-        assert!(err.contains("absolute path"), "{err}");
+    fn token_file_from_host_json_always_uses_meiva_token() {
+        let host = TempHost::new("meiva-token-path");
+        assert_eq!(token_file_from_host_json(host.path()).unwrap(), None);
+        host.write_host_json(r#"{"node":"mini"}"#);
+        assert_eq!(
+            token_file_from_host_json(host.path()).unwrap(),
+            Some(host.path().join("meiva.token"))
+        );
     }
 
     fn header_value<'a>(request: &'a str, name: &str) -> Option<&'a str> {

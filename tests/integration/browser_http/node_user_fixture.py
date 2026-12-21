@@ -7,7 +7,6 @@ from tests.integration.browser_http.node_fixture import (
     configure_node,
     read_node_document,
     save_node_config,
-    write_cluster_token,
 )
 
 _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
@@ -37,7 +36,6 @@ def configure_user_relay(
         config["peer"] = {
             "host": "127.0.0.1",
             "port": peer,
-            "cluster_token_file": str(write_cluster_token(home)),
             "endpoints": dict[str, JsonValue](endpoints),
         }
         if node == "air":

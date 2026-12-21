@@ -101,7 +101,6 @@ def test_seed_registry_prepares_a_fresh_node(tmp_path: Path) -> None:
             "cluster": CLUSTER,
             "claude": "/usr/bin/false",
             "port": 6101,
-            "local_token_file": str(home / "local-token"),
         }
     ).encode()
     _ = config.write_bytes(raw)
@@ -129,7 +128,6 @@ def test_seed_registry_accepts_a_fresh_node_seed_document(tmp_path: Path) -> Non
                 "cluster": CLUSTER,
                 "claude": "/usr/bin/false",
                 "port": 6101,
-                "local_token_file": str(home / "local-token"),
             }
         ),
         encoding="utf-8",
@@ -171,7 +169,6 @@ def test_seed_registry_rejects_unknown_seed_keys(tmp_path: Path) -> None:
                 "cluster": CLUSTER,
                 "claude": "/usr/bin/false",
                 "port": 6101,
-                "local_token_file": str(home / "local-token"),
             }
         ),
         encoding="utf-8",
@@ -195,7 +192,6 @@ def test_fresh_node_birth_seeds_the_registry_and_writes_only_host_db(tmp_path: P
             "cluster": CLUSTER,
             "claude": "/usr/bin/false",
             "port": 6101,
-            "local_token_file": str(home / "local-token"),
         }
     ).encode()
     _ = config.write_bytes(raw)

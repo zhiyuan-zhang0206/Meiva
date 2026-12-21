@@ -149,7 +149,6 @@ def _node_config(home: Path) -> HostConfig:
             )
         ],
         port=1,
-        local_token_file=home / "not-used",
         credentials_file=Path("credentials"),
     )
 

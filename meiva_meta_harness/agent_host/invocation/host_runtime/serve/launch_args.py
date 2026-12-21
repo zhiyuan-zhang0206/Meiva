@@ -10,7 +10,6 @@ class HostArguments(argparse.Namespace):
     web_upstream_port: int | None
     browser_origin: list[str]
     browser_session_db: Path | None
-    browser_token_file: Path | None
     browser_tls_cert_file: Path | None
     browser_tls_key_file: Path | None
     external_mcp_issuer_url: str | None
@@ -39,7 +38,6 @@ def build_arg_parser(*, exit_on_error: bool = True) -> argparse.ArgumentParser:
     )
     _ = parser.add_argument("--browser-origin", action="append", default=[])
     _ = parser.add_argument("--browser-session-db", type=Path, default=None)
-    _ = parser.add_argument("--browser-token-file", type=Path, default=None)
     _ = parser.add_argument("--browser-tls-cert-file", type=Path, default=None)
     _ = parser.add_argument("--browser-tls-key-file", type=Path, default=None)
     _ = parser.add_argument("--external-mcp-issuer-url", default=None)

@@ -22,7 +22,7 @@ from meiva_meta_harness.agent_host.invocation.host_schedules.store import (
 from meiva_meta_harness.browser_http.contracts.schedules import ScheduleLogsView, ScheduleRunView
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 from tests.integration.browser_http.node_fixture import (
-    GATEWAY_TOKEN,
+    HOST_TOKEN,
     configure_node,
     get_when,
     read_node_document,
@@ -79,13 +79,9 @@ def _host_profile(
     data["node"] = node
     if not with_agent:
         data["agents"] = []
-    token_file = home / "cluster-token"
-    _ = token_file.write_text("cluster-peer-token-fixture-0123456789abcdef")
-    token_file.chmod(0o600)
     data["peer"] = {
         "host": "127.0.0.1",
         "port": peer_port,
-        "cluster_token_file": str(token_file),
         "endpoints": dict[str, JsonValue](endpoints),
     }
     _seed_machine_schedule(
@@ -226,7 +222,7 @@ async def _run_node_schedules_scenario(
             (air_proc, air / "host.log"),
         )
         _ = await _wait_processes_and_get(client, route, lambda r: r.status_code == 401, watched)
-        client.headers["Authorization"] = f"Bearer {GATEWAY_TOKEN}"
+        client.headers["Authorization"] = f"Bearer {HOST_TOKEN}"
         res = await _wait_processes_and_get(
             client,
             route,
@@ -316,7 +312,7 @@ async def test_host_restart_purges_the_schedule_process_group(
     runs_adapter = TypeAdapter(list[ScheduleRunView])
     async with httpx.AsyncClient(
         base_url=f"http://127.0.0.1:{browser_port}",
-        headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+        headers={"Authorization": f"Bearer {HOST_TOKEN}"},
         trust_env=False,
     ) as client:
         tree: tuple[OwnedProcess, ...] = ()

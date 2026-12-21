@@ -1,6 +1,4 @@
 import asyncio
-import re
-import stat
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
@@ -75,20 +73,6 @@ type LiveRosterFocus = Annotated[
     ),
 ]
 type _InvokeFn = Callable[[UserAction, AgentRef, dict[str, object]], Awaitable[Response]]
-
-
-def read_gateway_token(home: Path, file: Path) -> str:
-    path = home / file
-    if not path.resolve(strict=True).is_relative_to(home):
-        raise ValueError("Node gateway token files must be under the configured home")
-    mode = path.lstat().st_mode
-    if not stat.S_ISREG(mode) or stat.S_IMODE(mode) != 0o600:
-        raise ValueError("Node gateway token files must be regular files with mode 0600")
-    with path.open(encoding="ascii") as stream:
-        token = stream.read(257).strip()
-        if stream.read(1) or re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token) is None:
-            raise ValueError("Node gateway tokens must contain 32 to 256 URL-safe characters")
-    return token
 
 
 async def _workspace_read(read: Awaitable[Response]) -> Response:

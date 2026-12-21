@@ -17,7 +17,7 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 from .node_fixture import (
-    GATEWAY_TOKEN,
+    HOST_TOKEN,
     get_when,
     legacy_alias_entries,
     read_node_document,
@@ -115,7 +115,7 @@ async def test_live_roster_shows_current_agent_schedule_metadata(
         serve_fixture(target, "host.log", partial(start_host, target, host)),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
-            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
             trust_env=False,
         ) as client,
     ):

@@ -134,7 +134,6 @@ def _build_config(base: Path) -> tuple[Path, Path, HostConfig]:
         workspace_root=ws_root,
         enable_sdk=True,
         port=18281,
-        local_token_file=home / "token",
     )
     return home, user_home, cfg
 

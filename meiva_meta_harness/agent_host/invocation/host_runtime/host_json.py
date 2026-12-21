@@ -13,7 +13,7 @@ from typing import Final
 
 from pydantic import TypeAdapter
 
-from meiva_meta_harness.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
+from meiva_meta_harness.host.host_bootstrap import DEFAULT_HOST_PORT
 
 _JSON_OBJECT = TypeAdapter(dict[str, object])
 # The node bootstrap: what must be known before host.db opens, what deploy tooling reads while the
@@ -26,7 +26,6 @@ HOST_BOOTSTRAP_FIELDS: Final[tuple[str, ...]] = (
     "codex",
     "antigravity",
     "port",
-    "local_token_file",
     "credentials_file",
     "workspace_root",
     "peer",
@@ -63,9 +62,9 @@ def host_json_document(raw: bytes, *, home: Path) -> dict[str, object]:
 
 def derived_bootstrap(home: Path) -> dict[str, object]:
     """Bootstrap fields with a convention: `host.json` names them only to differ from it."""
+    del home
     return {
         "port": DEFAULT_HOST_PORT,
-        "local_token_file": str(default_local_token_file(home)),
     }
 
 

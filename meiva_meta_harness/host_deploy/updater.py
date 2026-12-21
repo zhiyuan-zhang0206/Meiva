@@ -266,7 +266,7 @@ class _Activation:
     def quiesce(self) -> None:
         """Ask the local host to stop admitting turns before activation."""
         spec = self.spec
-        token = read_local_token(Path(spec.config_path), spec.local_token_file)
+        token = read_local_token(Path(spec.config_path))
         url = f"http://127.0.0.1:{spec.port}{HOST_QUIESCE_PATH}"
         started = self.clock().timestamp()
         request = HostQuiesceRequest(timeout_s=spec.drain_timeout_s)
@@ -292,7 +292,7 @@ class _Activation:
 
     def _ready_at(self) -> float | None:
         spec = self.spec
-        token = read_local_token(Path(spec.config_path), spec.local_token_file)
+        token = read_local_token(Path(spec.config_path))
         request = HostQuiesceRequest(status_only=True)
         try:
             status, body = self.http_post(

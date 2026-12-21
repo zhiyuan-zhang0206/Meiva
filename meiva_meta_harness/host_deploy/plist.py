@@ -17,6 +17,7 @@ from base.host.env.processes import ProcessHomes, process_environment
 from base.host.system.launchd import render_unit_plist
 from base.paths.home import home_from_env
 from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
+from meiva_meta_harness.host.host_bootstrap import meiva_token_file
 from meiva_meta_harness.host.system.process_supervisor import ServiceRef, UnitSpec
 
 from .config import (
@@ -344,15 +345,9 @@ def _memory_search_args(context: UnitSpecContext, config: MemorySearchSidecarCon
         "--embedding-backend",
         config.embedding_backend,
     ]
-    if config.require_cluster_token:
-        args.append("--require-cluster-token")
-    if config.cluster_token_file is not None:
-        token_path = (
-            config.cluster_token_file
-            if config.cluster_token_file.is_absolute()
-            else context.host_home / config.cluster_token_file
-        )
-        args += ["--cluster-token-file", str(token_path.resolve())]
+    if config.require_auth:
+        token_path = meiva_token_file(context.host_home).resolve()
+        args += ["--require-auth", "--token-file", str(token_path)]
     if config.protected_peer_network is not None:
         args += ["--protected-peer-network", config.protected_peer_network]
     if config.embedding_backend == "embeddinggemma":

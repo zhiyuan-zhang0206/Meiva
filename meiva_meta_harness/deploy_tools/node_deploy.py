@@ -130,7 +130,6 @@ def activate_prepared_release(
         config_path=str(deployer.config_path),
         user_home=str(deployer.user_home),
         node_name=host.node,
-        local_token_file=str(host.local_token_file),
         uid=deployer.uid,
         port=host.port if port is None else port,
         browser_port=cfg.browser_port,

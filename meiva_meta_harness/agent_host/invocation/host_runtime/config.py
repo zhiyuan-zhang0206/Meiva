@@ -208,7 +208,6 @@ class NodeConfig(StrictJSON):
     node: str
     cluster: str
     port: Port
-    local_token_file: Path
     credentials_file: Path | None = None
     workspace_root: Path | None = None
     meiva_harness_executable: Path | None = None
@@ -406,7 +405,7 @@ def digest_local_token(token: str) -> str:
 def read_local_token(path: Path, *, home: Path) -> str:
     token = _read_private_file(path, home=home).decode("ascii").strip()
     if _TOKEN.fullmatch(token) is None:
-        raise ValueError("local token must be 32 to 256 URL-safe characters")
+        raise ValueError("meiva.token must be 32 to 256 URL-safe characters")
     return token
 
 

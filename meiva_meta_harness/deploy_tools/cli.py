@@ -26,11 +26,6 @@ from meiva_meta_harness.deploy_tools.node_deploy import (
 )
 from meiva_meta_harness.deploy_tools.plist import run_host_preflight
 from meiva_meta_harness.host_deploy import DEFAULT_BROWSER_PORT
-from meiva_meta_harness.host_deploy.contracts import resolve_host_config_path
-from meiva_meta_harness.host_deploy.node_deploy import (
-    finalize_local_token_file,
-    migrate_local_token_file,
-)
 
 
 def _emit_deploy_result(res: DeployResult) -> None:
@@ -71,16 +66,6 @@ def _register_host_commands(
     _ = activate.add_argument("--health-timeout-s", type=float, default=30.0)
     _ = activate.add_argument("--force", action="store_true")
     _ = activate.add_argument("--detached", action="store_true")
-
-    token_file = host_sub.add_parser(
-        "token-file",
-        help="Migrate the host-local token file to its current name, or finalize the rename.",
-    )
-    _ = token_file.add_argument("action", choices=("migrate", "finalize"))
-    _ = token_file.add_argument(
-        "--home", "--host-home", dest="home", type=Path, default=default_home
-    )
-    _ = token_file.add_argument("--config", type=Path, default=None)
 
     preflight = host_sub.add_parser(
         "preflight",
@@ -152,19 +137,7 @@ class _CliArgs(argparse.Namespace):
     out: Path
 
 
-def _run_token_file_command(args: _CliArgs) -> int:
-    home = args.home.resolve()
-    config = resolve_host_config_path(home) if args.config is None else args.config.resolve()
-    step = (migrate_local_token_file if args.action == "migrate" else finalize_local_token_file)(
-        home, config
-    )
-    _ = sys.stdout.write(json.dumps(asdict(step), indent=2) + "\n")
-    return 0
-
-
 def _run_host_command(args: _CliArgs, user_home: Path, argv: Sequence[str]) -> int:
-    if args.subcommand == "token-file":
-        return _run_token_file_command(args)
     if args.subcommand == "preflight":
         try:
             report = run_host_preflight(args.home, args.out, user_home=user_home, uid=os.geteuid())

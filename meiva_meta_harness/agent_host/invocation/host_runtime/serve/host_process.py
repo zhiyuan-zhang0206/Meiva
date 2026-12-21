@@ -55,6 +55,7 @@ class HostProcess:
     embedding_locator: EmbeddingLocator | None = None
     meiva_harness_fallbacks: MeivaHarnessFallbacks | None = None
     supervisor: ProcessSupervisor = field(kw_only=True)
+    local_token: str | None = field(default=None, repr=False)
 
     @property
     def user_home(self) -> Path:

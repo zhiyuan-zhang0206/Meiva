@@ -186,7 +186,6 @@ def birth_fixture(path: Path) -> tuple[BirthRequest, AgentConfig]:
         agents=[old_agent],
         claude=Path("/usr/bin/false"),
         port=45678,
-        local_token_file=home / "local-token",
     )
     config_path = home / "node.json"
     bootstrap = config.model_dump_json(include=set(NodeConfig.model_fields))
@@ -291,7 +290,6 @@ def _make_peer_config(
         codex=executable,
         workspace_root=child_workspaces,
         port=45678 if name == "mini" else 45679,
-        local_token_file=home / "local-token",
         enable_sdk=True,
     )
     return home, config

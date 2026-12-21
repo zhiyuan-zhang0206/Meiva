@@ -12,7 +12,6 @@ def _peer(**overrides: str) -> PeerConfig:
         json.dumps(
             {
                 "port": 6102,
-                "cluster_token_file": "/node/cluster-token",
                 "endpoints": {},
                 **overrides,
             }
@@ -50,14 +49,17 @@ def test_peer_config_rejects_node_key_fields() -> None:
     raw: dict[str, object] = {
         "port": 6102,
         "node_key_file": "/node/peer-key",
-        "cluster_token_file": "/node/cluster-token",
         "endpoints": {},
     }
     with pytest.raises(ValidationError, match="extra_forbidden"):
         _ = PeerConfig.model_validate_json(json.dumps(raw))
 
 
-def test_peer_config_requires_the_cluster_token_file() -> None:
-    raw: dict[str, object] = {"port": 6102, "endpoints": {}}
-    with pytest.raises(ValidationError, match=r"peer\.cluster_token_file is required"):
+def test_peer_config_rejects_cluster_token_file() -> None:
+    raw: dict[str, object] = {
+        "port": 6102,
+        "cluster_token_file": "/node/cluster-token",
+        "endpoints": {},
+    }
+    with pytest.raises(ValidationError, match="extra_forbidden"):
         _ = PeerConfig.model_validate_json(json.dumps(raw))

@@ -71,7 +71,6 @@ def _config(home: Path, entry: AgentConfig) -> HostConfig:
         node="mini",
         cluster=CLUSTER,
         port=1,
-        local_token_file=home / "not-used",
         claude=_executable(home / "claude"),
         codex=_executable(home / "codex"),
         antigravity=_executable(home / "antigravity"),

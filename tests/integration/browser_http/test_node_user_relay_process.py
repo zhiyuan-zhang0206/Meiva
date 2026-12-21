@@ -16,10 +16,10 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
     OTHER_AGENT,
 )
 from meiva_meta_harness.domain.peer_contract.trust import canonical_json
+from meiva_meta_harness.host.host_bootstrap import MEIVA_TOKEN_FILE_NAME
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
-    CLUSTER_TOKEN,
-    GATEWAY_TOKEN,
+    HOST_TOKEN,
     configure_node,
     get_when,
     serve_fixture,
@@ -112,7 +112,7 @@ class _FaultProxy:
 
 
 async def _verify_peer_denials(peer: httpx.AsyncClient) -> None:
-    member = {"Authorization": f"Bearer {CLUSTER_TOKEN}"}
+    member = {"Authorization": f"Bearer {HOST_TOKEN}"}
 
     def call(ingress: str, agent: str, action: str) -> bytes:
         return canonical_json(
@@ -242,7 +242,7 @@ async def test_user_relay_real_nodes_drop_ack_cold_retry_and_cancel(
         proxy.downstream,
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
-            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
             trust_env=False,
             timeout=10,
         ) as client,
@@ -300,11 +300,11 @@ async def test_ls_on_one_host_lists_every_peer_agent_with_or_without_a_number(
         numberless=_NUMBERLESS,
     )
     gateway = f"http://127.0.0.1:{gateway_port}"
-    user = {"url": gateway, "token_file": str(source / "gateway-token")}
+    user = {"url": gateway, "token_file": str(source / MEIVA_TOKEN_FILE_NAME)}
     _ = (source / "user.json").write_text(json.dumps(user), encoding="utf-8")
     async with (
         httpx.AsyncClient(
-            base_url=gateway, headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"}, trust_env=False
+            base_url=gateway, headers={"Authorization": f"Bearer {HOST_TOKEN}"}, trust_env=False
         ) as client,
         serve_fixture(target, "host.log", partial(start_host, target, host)),
         serve_fixture(
@@ -341,7 +341,7 @@ async def test_user_live_agents_reports_the_full_capabilities_without_grants(
         ) as client,
     ):
         _ = await get_when(client, _LIVE_AGENTS, lambda response: response.status_code == 401)
-        client.headers["Authorization"] = f"Bearer {GATEWAY_TOKEN}"
+        client.headers["Authorization"] = f"Bearer {HOST_TOKEN}"
         _assert_live(
             await get_when(client, _LIVE_AGENTS, lambda response: response.status_code == 200),
             alias="42" if legacy_aliases else None,
@@ -503,7 +503,7 @@ async def _authorize_live_chat(client: httpx.AsyncClient, ingress: str, watch: s
     roster = f"{ingress}{_LIVE_AGENTS}"
     _ = await get_when(client, roster, lambda response: response.status_code == 401)
     assert (await client.get(f"{ingress}{watch}")).status_code == 401
-    client.headers["Authorization"] = f"Bearer {GATEWAY_TOKEN}"
+    client.headers["Authorization"] = f"Bearer {HOST_TOKEN}"
     _ = await get_when(
         client,
         roster,
@@ -568,7 +568,7 @@ async def test_workspace_documents_follow_the_host_without_grants(
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
             trust_env=False,
-            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
         ) as client,
     ):
         async with serve_fixture(source, "ingress.log", ingress):
@@ -597,7 +597,7 @@ async def test_workspace_documents_allow_local_reads_without_a_peer(
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
             trust_env=False,
-            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
         ) as client,
     ):
         reply = await get_when(client, document, lambda r: r.status_code == 200)
@@ -772,7 +772,7 @@ async def test_user_prior_chat_attaches_only_at_start_of_the_scoped_timeline(
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
             trust_env=False,
-            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
         ) as client,
     ):
         newest = f"{_AGENT_ROUTE}/timeline?order=desc&limit=1"

@@ -33,7 +33,6 @@ def _host_json(home: Path, *, label: str = "io.meiva.host.mini") -> str:
             "node": "mini",
             "cluster": "c",
             "port": 18281,
-            "local_token_file": str(home / "host-local.token"),
             "deploy": {
                 "python_bin": "/usr/local/bin/python",
                 "uv_bin": "/usr/local/bin/uv",

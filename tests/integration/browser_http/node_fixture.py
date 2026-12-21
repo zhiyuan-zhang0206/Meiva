@@ -50,10 +50,10 @@ from meiva_meta_harness.domain.to_user.delivery.timeline_row import (
     record_publication_timeline_row,
 )
 from meiva_meta_harness.fleet.config import read_fleet_bootstrap
+from meiva_meta_harness.host.host_bootstrap import meiva_token_file
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 HOST_TOKEN = "fixture-host-token-host-fixture-token"  # noqa: S105
-GATEWAY_TOKEN = "fixture-gateway-token-gateway-fixture-token"  # noqa: S105
 _RECEIPT = TypeAdapter(dict[str, object])
 
 
@@ -94,10 +94,9 @@ def configure_node(
     provider_home = home / ".claude"
     for directory in (workspace, provider_home):
         directory.mkdir()
-    for name, token in (("host-token", HOST_TOKEN), ("gateway-token", GATEWAY_TOKEN)):
-        file = home / name
-        _ = file.write_text(token, encoding="ascii")
-        file.chmod(0o600)
+    token_file = meiva_token_file(home)
+    _ = token_file.write_text(HOST_TOKEN, encoding="ascii")
+    token_file.chmod(0o600)
     del birth
     config = home / "host-config.json"
     sdk_scope, sdk_agents = _sdk_config(home, sdk_peer_port)
@@ -114,7 +113,6 @@ def configure_node(
         "node": "mini",
         "cluster": CLUSTER,
         "claude": str(_claude_executable(home)),
-        "local_token_file": str(home / "host-token"),
         "port": port,
         "poll_s": 0.05,
         **sdk_scope,
@@ -212,12 +210,9 @@ def _object_list(value: object) -> list[object]:
     return cast(list[object], value)
 
 
-CLUSTER_TOKEN = "fixture-relay-cluster-token-0123456789abcdef"  # noqa: S105
-
-
 def write_cluster_token(home: Path) -> Path:
-    path = home / "cluster-token"
-    _ = path.write_text(CLUSTER_TOKEN, encoding="ascii")
+    path = meiva_token_file(home)
+    _ = path.write_text(HOST_TOKEN, encoding="ascii")
     path.chmod(0o600)
     return path
 
@@ -238,7 +233,6 @@ def _sdk_config(home: Path, port: int | None) -> tuple[dict[str, object], list[d
     peer: dict[str, object] = {
         "host": "127.0.0.1",
         "port": port,
-        "cluster_token_file": str(write_cluster_token(home)),
         "endpoints": {},
     }
     target: dict[str, object] = {
@@ -265,8 +259,6 @@ async def start_host(
         else (
             "--browser-port",
             str(browser_port),
-            "--browser-token-file",
-            "gateway-token",
             *(("--browser-origin", browser_origin) if browser_origin else ()),
         )
     )

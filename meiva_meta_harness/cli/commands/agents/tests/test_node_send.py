@@ -21,7 +21,7 @@ def _parse(argv: list[str]) -> argparse.Namespace:
 
 
 def _serve(tmp_path: Path, received: list[object]) -> tuple[ThreadingHTTPServer, Thread, Path]:
-    token_file = tmp_path / "host-local.token"
+    token_file = tmp_path / "meiva.token"
     _ = token_file.write_text("a" * 40)
     token_file.chmod(0o600)
 
@@ -91,13 +91,12 @@ def test_host_discovery_uses_host_json_token_and_browser_port(tmp_path: Path) ->
     server, runner, _config = _serve(tmp_path, received)
     host_home = tmp_path / "host"
     host_home.mkdir()
-    token_file = host_home / "custom.token"
+    token_file = host_home / "meiva.token"
     _ = token_file.write_text("a" * 40)
     token_file.chmod(0o600)
     _ = (host_home / "host.json").write_text(
         json.dumps(
             {
-                "local_token_file": str(token_file),
                 "deploy": {
                     "python_bin": "/usr/bin/python3",
                     "uv_bin": "/usr/local/bin/uv",

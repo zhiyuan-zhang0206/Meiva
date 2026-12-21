@@ -67,10 +67,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.meiva_harness i
 from meiva_meta_harness.agent_host.lifecycle.boot import STDERR_ROTATE_BYTES, HostBoot, release_of
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock, take_instance_lock
 from meiva_meta_harness.agent_host.lifecycle.stdio import rotate_stderr_file
-from meiva_meta_harness.browser_http.app import read_gateway_token
 from meiva_meta_harness.browser_http.server import BrowserListenerConfig, build_browser_listener
 from meiva_meta_harness.deploy_tools.composition.host_process import serve_host
 from meiva_meta_harness.fleet.config import PeerConfig, read_fleet_bootstrap
+from meiva_meta_harness.host.host_bootstrap import meiva_token_file
 from meiva_meta_harness.host.system.process_supervisor import ProcessSupervisor
 from meiva_meta_harness.host_deploy import (
     default_run_subprocess,
@@ -141,17 +141,12 @@ def _browser_listener(
     args: HostArguments,
     *,
     home: Path,
-    fallback_token_digest: str,
+    token_digest: str,
     commit_sha: str | None = None,
     web_upstream_port: int | None = None,
 ) -> BrowserListenerConfig | None:
     if args.browser_port is None:
         return None
-    token_digest = (
-        fallback_token_digest
-        if args.browser_token_file is None
-        else digest_local_token(read_gateway_token(home, args.browser_token_file))
-    )
     session_db = (
         args.browser_session_db
         if args.browser_session_db is not None
@@ -295,11 +290,12 @@ def main() -> None:
             uid=os.geteuid(),
             supervisor=supervisor,
         )
-        token_digest = digest_local_token(read_local_token(config.local_token_file, home=home))
+        local_token = read_local_token(meiva_token_file(home), home=home)
+        token_digest = digest_local_token(local_token)
         browser = _browser_listener(
             args,
             home=home,
-            fallback_token_digest=token_digest,
+            token_digest=token_digest,
             commit_sha=image.sha,
             web_upstream_port=(
                 args.web_upstream_port
@@ -361,6 +357,7 @@ def main() -> None:
                 )
             ),
             supervisor=supervisor,
+            local_token=local_token,
         )
         code = run_to_exit_code(_run(instance, process, bootstrap.peer))
     finally:

@@ -40,6 +40,7 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
     birth_writer,
     fixture_registry,
 )
+from meiva_meta_harness.host.host_bootstrap import meiva_token_file
 
 _BIRTH_AGENT = UUID("0190a000-0000-7000-8000-000000000003")
 _RETRY_AGENT = UUID("0190a000-0000-7000-8000-000000000004")
@@ -79,7 +80,7 @@ def test_linked_file_policy_accepts_workspace_under_the_antigravity_account_home
     policy = linked_file_policy(config, request.home, account, request.config, darwin=False)
     assert policy.target(workspace, "./reports/summary.md") == report
     for private in (
-        config.local_token_file,
+        meiva_token_file(request.home),
         request.config,
         request.home / ".claude" / "settings.txt",
         account / ".gemini" / "antigravity-cli" / "account.txt",

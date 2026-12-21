@@ -214,7 +214,6 @@ def external_driver(
         codex=profile.executable,
         antigravity=profile.executable,
         port=1,
-        local_token_file=profile.workspace / "token",
     )
     runtime = RuntimeHarnesses(
         RuntimeStore(writes, config),

@@ -113,7 +113,7 @@ def test_bootstrap_without_a_seeded_registry_fails_fast(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     config = home / "host.json"
     _ = config.write_text(
-        '{"node": "mini", "cluster": "c", "port": 6101, "local_token_file": "/x/token"}',
+        '{"node": "mini", "cluster": "c", "port": 6101}',
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="no Agent registry"):

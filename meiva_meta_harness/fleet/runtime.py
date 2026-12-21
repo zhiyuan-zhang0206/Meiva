@@ -40,18 +40,20 @@ from meiva_meta_harness.fleet.listener import PeerRoute, StreamPeerRoute, serve_
 from meiva_meta_harness.fleet.ops.peer_routes import PeerDeployService, build_deploy_route_table
 from meiva_meta_harness.fleet.user.directory import PeerDirectory
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
+from meiva_meta_harness.host.host_bootstrap import meiva_token_file
 from meiva_meta_harness.host.system.process_supervisor import ProcessSupervisor
 from meiva_meta_harness.host_deploy.contracts import resolve_host_config_path
 
 
-def read_cluster_token(peer: PeerConfig, home: Path) -> str:
-    """The cluster-wide peer bearer token; a missing or unreadable file stops the host at boot."""
+def read_cluster_token(home: Path) -> str:
+    """The unified Fleet bearer token (`meiva.token`); a missing or unreadable file stops boot."""
+    token_path = meiva_token_file(home)
     try:
-        return read_local_token(peer.cluster_token_file, home=home)
+        return read_local_token(token_path, home=home)
     except (OSError, ValueError) as error:
         raise ValueError(
-            f"cluster token file {peer.cluster_token_file} is unusable ({error}); every peer Node "
-            "needs the same private cluster token, provisioned by the host_deploy cutover"
+            f"meiva.token at {token_path} is unusable ({error}); every Fleet Host "
+            "uses the same private meiva.token for browser, CLI, and peer authentication"
         ) from error
 
 
@@ -85,7 +87,7 @@ async def start_peer_worker(
     client = await serving.enter_async_context(
         httpx.AsyncClient(timeout=timeout_s, trust_env=False)
     )
-    bearer_token = read_cluster_token(peer, home)
+    bearer_token = read_cluster_token(home)
     exchange = AgentMessagePeerExchange(
         client,
         endpoints.__getitem__,

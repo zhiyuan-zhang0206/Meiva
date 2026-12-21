@@ -33,7 +33,6 @@ def test_cold_provision_applies_legacy_alias_table_edits(tmp_path: Path) -> None
         cluster=CLUSTER,
         agents=[],
         port=1,
-        local_token_file=home / "not-used",
     )
     with HOST_DB.write(writes.node.host_db, darwin=False, timeout_s=0) as conn:
         _ = conn.execute(
@@ -79,7 +78,6 @@ def test_meiva_harness_original_identity_requires_its_alias(tmp_path: Path, stat
             )
         ],
         port=1,
-        local_token_file=home / "not-used",
         legacy_aliases=[LegacyAliasEntry(alias=alias, agent=agent)],
     )
     result = provision(writes, config, home=home, user_home=home)
@@ -97,7 +95,6 @@ def test_second_provision_writes_nothing(tmp_path: Path) -> None:
         cluster=CLUSTER,
         agents=[],
         port=1,
-        local_token_file=home / "not-used",
         legacy_aliases=[LegacyAliasEntry(alias=42, agent=AGENT)],
     )
     first = provision(writes, config, home=home, user_home=home)

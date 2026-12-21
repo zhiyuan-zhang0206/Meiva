@@ -464,7 +464,7 @@ async def _run_live_services(
             state_dir=home / "state",
             local_node=config.node,
             darwin=process.darwin,
-            gateway_token_digest=_gateway_token_digest(process),
+            gateway_token_digest=process.local_token_digest,
             clock=process.clock.now,
             allocate_uuid=partial(fresh_agent, process.clock),
             mint_secret=clients.identity.mint_secret,
@@ -495,9 +495,17 @@ async def _run_live_services(
                 config.memory_search_uri,
                 locator=process.embedding_locator,
                 api_key=process.credentials.get(API_KEY_ENV),
-                cluster_token=None if peer is None else peer.bearer_token,
+                cluster_token=(
+                    process.local_token
+                    if process.local_token is not None
+                    else (None if peer is None else peer.bearer_token)
+                ),
             ),
-            memory_cluster_token=None if peer is None else peer.bearer_token,
+            memory_cluster_token=(
+                process.local_token
+                if process.local_token is not None
+                else (None if peer is None else peer.bearer_token)
+            ),
             attached_status=clients.status,
             send_schedule_message=HostScheduleSink(writes, delivery).from_node,
             steps_notify=_steps_publisher(watch),
@@ -792,10 +800,6 @@ def _relay_conversation(
     op_relay: UserRelay | None, local_conversation: LocalConversation
 ) -> ConversationEndpoint | None:
     return None if op_relay is None else ConversationEndpoint(op_relay, local_conversation)
-
-
-def _gateway_token_digest(process: HostProcess) -> str:
-    return process.browser.token_digest if process.browser else process.local_token_digest
 
 
 def _timezone_name(process: HostProcess) -> str | None:

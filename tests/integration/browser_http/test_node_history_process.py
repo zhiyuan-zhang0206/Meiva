@@ -18,7 +18,6 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 from tests.integration.browser_http.node_fixture import (
-    GATEWAY_TOKEN,
     HOST_TOKEN,
     configure_node,
     get_when,
@@ -28,6 +27,7 @@ from tests.integration.browser_http.node_fixture import (
 )
 
 _AGENT_ROUTE = f"/api/agents/{AGENT}"
+_WRONG_TOKEN = "wrong-fixture-token-00000000000000000000"  # noqa: S105
 _RECEIPT = TypeAdapter(dict[str, object])
 
 
@@ -92,7 +92,7 @@ async def test_active_agent_history_pages_current_publications(
         ),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
-            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
             trust_env=False,
             timeout=10,
         ) as web,
@@ -118,7 +118,7 @@ async def test_archived_agent_history_pages_current_publications(
         ),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
-            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
             trust_env=False,
             timeout=10,
         ) as web,
@@ -131,7 +131,7 @@ async def test_archived_agent_history_pages_current_publications(
         }
         await _assert_current_publication_pages(web, history)
         assert (
-            await web.get(history, headers={"Authorization": f"Bearer {HOST_TOKEN}"})
+            await web.get(history, headers={"Authorization": f"Bearer {_WRONG_TOKEN}"})
         ).status_code == 401
         assert (await web.get(f"/api/agents/{OTHER_AGENT}/history")).status_code == 404
         assert (await web.get(f"{_AGENT_ROUTE}/timeline")).status_code == 404
@@ -174,7 +174,7 @@ async def test_archived_agent_history_is_unavailable_without_publications(
         ),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
-            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
             trust_env=False,
             timeout=10,
         ) as web,
@@ -205,7 +205,7 @@ async def test_archived_agent_history_is_unavailable_with_a_malformed_row(
         ),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
-            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
             trust_env=False,
             timeout=10,
         ) as web,

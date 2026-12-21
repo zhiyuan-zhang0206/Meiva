@@ -15,7 +15,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity
     prepare_host_balances,
 )
 from tests.integration.browser_http.node_fixture import (
-    GATEWAY_TOKEN,
+    HOST_TOKEN,
     configure_node,
     get_when,
     lease_fixture_ports,
@@ -36,13 +36,9 @@ def _host_profile(
     data = read_node_document(home, config)
     data["node"] = node
     data["agents"] = []
-    token_file = home / "cluster-token"
-    _ = token_file.write_text("cluster-peer-token-fixture-0123456789abcdef")
-    token_file.chmod(0o600)
     data["peer"] = {
         "host": "127.0.0.1",
         "port": peer_port,
-        "cluster_token_file": str(token_file),
         "endpoints": dict[str, JsonValue](endpoints),
     }
     save_node_config(home, config, data)
@@ -80,7 +76,7 @@ async def test_node_status_reads_the_live_fleet_without_archive_or_agents(tmp_pa
         httpx.AsyncClient(base_url=f"http://127.0.0.1:{gateway_port}", trust_env=False) as client,
     ):
         _ = await get_when(client, route, lambda r: r.status_code == 401)
-        client.headers["Authorization"] = f"Bearer {GATEWAY_TOKEN}"
+        client.headers["Authorization"] = f"Bearer {HOST_TOKEN}"
         async with serve_fixture(remote, "host.log", partial(start_host, remote, remote_config)):
             response = await get_when(
                 client,
@@ -91,10 +87,17 @@ async def test_node_status_reads_the_live_fleet_without_archive_or_agents(tmp_pa
                 "mini": "responding",
                 "air": "responding",
             }
+            wrong_auth = {"Authorization": "Bearer wrong-fixture-token-00000000000000000000"}
             refused = await client.post(
-                f"http://127.0.0.1:{remote_peer}/host-local/status-peer", json={}
+                f"http://127.0.0.1:{remote_peer}/host-local/status-peer",
+                json={},
+                headers=wrong_auth,
             )
             assert refused.status_code == 401
+            peer_ok = await client.post(
+                f"http://127.0.0.1:{remote_peer}/host-local/status-peer", json={}
+            )
+            assert peer_ok.status_code == 200
         assert _states(await client.get(route)) == {
             "mini": "responding",
             "air": "unavailable",
@@ -187,15 +190,22 @@ async def test_subscription_balances_follow_known_hosts_without_agent_history(
         urls = tuple(f"http://127.0.0.1:{port}{route}" for port in (mini_gateway, air_gateway))
         for url in urls:
             _ = await get_when(client, url, lambda r: r.status_code == 401)
-        client.headers["Authorization"] = f"Bearer {GATEWAY_TOKEN}"
+        client.headers["Authorization"] = f"Bearer {HOST_TOKEN}"
         for url in urls:
             result = await get_when(client, url, _balances_ready)
             _assert_balances_payload(result, fixture, shared_claude)
             assert (await client.get(url + "?node=air")).status_code == 400
+        wrong_auth = {"Authorization": "Bearer wrong-fixture-token-00000000000000000000"}
         refused = await client.post(
-            f"http://127.0.0.1:{air_peer}/host-local/balances-peer", json={}
+            f"http://127.0.0.1:{air_peer}/host-local/balances-peer",
+            json={},
+            headers=wrong_auth,
         )
         assert refused.status_code == 401
+        peer_ok = await client.post(
+            f"http://127.0.0.1:{air_peer}/host-local/balances-peer", json={}
+        )
+        assert peer_ok.status_code == 200
 
 
 async def test_cluster_usage_and_balances_follow_current_hosts(tmp_path: Path) -> None:
@@ -212,7 +222,7 @@ async def test_cluster_usage_and_balances_follow_current_hosts(tmp_path: Path) -
         serve_fixture(air, "host.log", partial(start_host, air, ac, browser_port=air_gateway)),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{air_gateway}",
-            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
             trust_env=False,
         ) as client,
     ):
@@ -284,7 +294,7 @@ async def test_attention_focus_is_pulled_into_peer_live_usage(tmp_path: Path) ->
             await client.post(mini_focus, json={"client_id": "tab-1", "agent_id": 10})
         ).status_code == 401
 
-        client.headers["Authorization"] = f"Bearer {GATEWAY_TOKEN}"
+        client.headers["Authorization"] = f"Bearer {HOST_TOKEN}"
         _ = await get_when(
             client,
             f"http://127.0.0.1:{mini_gateway}/api/status/usage?hours=1",

@@ -12,7 +12,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from tests.integration.browser_http.node_fixture import (
-    GATEWAY_TOKEN,
+    HOST_TOKEN,
     get_when,
     lease_fixture_ports,
     read_node_document,
@@ -260,7 +260,7 @@ async def test_work_steps_use_scoped_sse_and_survive_host_restart(
         _ = await get_when(
             client, f"{ingress}{_TIMELINE}", lambda response: response.status_code == 401
         )
-        client.headers["Authorization"] = f"Bearer {GATEWAY_TOKEN}"
+        client.headers["Authorization"] = f"Bearer {HOST_TOKEN}"
         async with serve_fixture(target, "host.log", receiver):
             _ = await get_when(
                 client, f"{ingress}{_TIMELINE}", lambda response: response.status_code == 200

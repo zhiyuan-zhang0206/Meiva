@@ -19,7 +19,7 @@ from base.host.env.process_lifecycle import DeployOperation, ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
 from base.native_process.loaded_commit import read_release_record
 from meiva.support.credentials import relative_credentials_path
-from meiva_meta_harness.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
+from meiva_meta_harness.host.host_bootstrap import DEFAULT_HOST_PORT, meiva_token_file
 from meiva_meta_harness.host.net.peer_exchange import (
     HOST_QUIESCE_PATH,
     HostQuiesceReply,
@@ -53,7 +53,6 @@ from .fs_ops import (
     default_spawn_detached,
     prune_releases,
     read_symlink_target,
-    write_bytes_atomic,
     write_deploy_status,
 )
 from .meiva_entry import write_release_entry
@@ -358,7 +357,7 @@ class CoreHostDeployer:
             return
         url = f"http://127.0.0.1:{self.port}{HOST_QUIESCE_PATH}"
         request = HostQuiesceRequest(status_only=True).model_dump(exclude_defaults=True)
-        token = read_local_token(self.config_path, None)
+        token = read_local_token(self.config_path)
         deadline = self.monotonic() + max(0.0, timeout_s)
         while True:
             status, body = self.http_post(url, request, token, 5.0)
@@ -563,19 +562,6 @@ def _configured_document(config_path: Path) -> dict[str, object] | None:
     return parsed
 
 
-def read_configured_token_file(config_path: Path) -> str | None:
-    """The host config's `local_token_file`, or the home's conventional token file."""
-    doc = _configured_document(config_path)
-    if doc is None:
-        return None
-    configured = doc.get("local_token_file")
-    if isinstance(configured, str) and configured:
-        return configured
-    if configured is not None:
-        raise ValueError(f"{config_path} local_token_file must be a non-empty path string")
-    return str(default_local_token_file(config_path.parent))
-
-
 def read_configured_credentials_file(config_path: Path, *, home: Path) -> str | None:
     """The absolute credentials file named by `host.json` `credentials_file`, or None."""
     doc = _configured_document(config_path)
@@ -653,27 +639,10 @@ def read_deploy_host_inputs(config_path: Path, *, home: Path) -> DeployHostInput
     )
 
 
-# domain-owner-ok: the pre-rename token file name, read only by the cutover that renames it
-LEGACY_LOCAL_TOKEN_FILE_NAME: Final[str] = "owner-local.token"  # noqa: S105 - a file name
-
-
-@dataclass(frozen=True, slots=True)
-class TokenFileStep:
-    """What a token-file cutover step did; it names paths only, never the token."""
-
-    action: str
-    token_file: str
-    copied: bool = False
-    config_updated: bool = False
-    legacy_removed: bool = False
-
-
 def running_host_local_endpoint(config_path: Path) -> tuple[int, Path]:
-    """The running host's local listener port and bearer token file from its `host.json` bootstrap.
+    """The running host's local listener port and unified `meiva.token` path.
 
-    The bootstrap names `port` and `local_token_file` only to differ from their conventions in
-    `meiva_meta_harness.host.host_bootstrap`. Before `migrate_local_token_file` has run, a home may still hold
-    only the pre-rename token file, which a running older release reads. A malformed `port`
+    The bootstrap names `port` only to differ from `DEFAULT_HOST_PORT`. A malformed `port`
     raises instead of guessing.
     """
     doc = object_of(json.loads, config_path.read_text(encoding="utf-8"))
@@ -682,66 +651,12 @@ def running_host_local_endpoint(config_path: Path) -> tuple[int, Path]:
     port = doc.get("port", DEFAULT_HOST_PORT)
     if type(port) is not int or not 0 < port < 65536:
         raise ValueError(f"{config_path} has an invalid local listener port")
-    home = config_path.parent
-    token_file = Path(read_configured_token_file(config_path) or default_local_token_file(home))
-    legacy = home / LEGACY_LOCAL_TOKEN_FILE_NAME
-    if "local_token_file" not in doc and not token_file.exists() and legacy.is_file():
-        token_file = legacy
-    return port, token_file
+    return port, meiva_token_file(config_path.parent)
 
 
-def migrate_local_token_file(home: Path, config_path: Path) -> TokenFileStep:
-    """Copy the pre-rename token file to the conventional name and point `host.json` at it.
-
-    Runs before activation and is idempotent. The old file stays until
-    `finalize_local_token_file` removes it after the health check.
-    """
-    legacy, target = home / LEGACY_LOCAL_TOKEN_FILE_NAME, default_local_token_file(home)
-    copied = False
-    if legacy.is_file() and not target.exists():
-        write_bytes_atomic(target, legacy.read_bytes(), mode=0o600)
-        copied = True
-    elif legacy.is_file() and target.read_bytes() != legacy.read_bytes():
-        raise ValueError(f"{target} differs from {legacy}; reconcile the two token files by hand")
-    if not target.is_file():
-        raise FileNotFoundError(f"no host-local token file at {target} or {legacy}")
-    doc = object_of(json.loads, config_path.read_text(encoding="utf-8"))
-    if not is_object_dict(doc):
-        raise ValueError(f"{config_path} is not a JSON object")
-    configured = doc.get("local_token_file")
-    updated = isinstance(configured, str) and Path(configured) == legacy
-    if updated:
-        doc["local_token_file"] = str(target)
-        text = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
-        write_bytes_atomic(config_path, text.encode(), mode=config_path.stat().st_mode & 0o777)
-    return TokenFileStep("migrate", str(target), copied=copied, config_updated=updated)
-
-
-def finalize_local_token_file(home: Path, config_path: Path) -> TokenFileStep:
-    """Delete the pre-rename token file once the release that reads the new one is healthy."""
-    legacy, target = home / LEGACY_LOCAL_TOKEN_FILE_NAME, default_local_token_file(home)
-    configured = read_configured_token_file(config_path)
-    if configured is not None and Path(configured) == legacy:
-        raise ValueError(f"{config_path} still names {legacy}; run `host token-file migrate`")
-    if not target.is_file():
-        raise FileNotFoundError(f"no host-local token file at {target}")
-    removed = legacy.is_file()
-    if removed:
-        if legacy.read_bytes() != target.read_bytes():
-            raise ValueError(
-                f"{target} differs from {legacy}; reconcile the two token files by hand"
-            )
-        legacy.unlink()
-    return TokenFileStep("finalize", str(target), legacy_removed=removed)
-
-
-def read_local_token(config_path: Path, token_file: str | None) -> str | None:
-    """The host-local bearer token, from an explicit file or the config's `local_token_file`."""
-    configured = token_file or read_configured_token_file(config_path)
-    path = Path(configured) if configured else None
-    if path is None:
-        return None
+def read_local_token(config_path: Path) -> str | None:
+    """Read `<host_home>/meiva.token` for the host configured at `config_path`."""
     try:
-        return path.read_text(encoding="utf-8").strip() or None
+        return meiva_token_file(config_path.parent).read_text(encoding="utf-8").strip() or None
     except OSError:
         return None

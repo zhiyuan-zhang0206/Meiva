@@ -175,8 +175,7 @@ class MemorySearchSidecarConfig(SidecarDeployConfig):
     embedding_backend: Literal["gemini", "embeddinggemma"] = "embeddinggemma"
     data_dir: Path
     bind_host: str = "127.0.0.1"
-    require_cluster_token: bool = False
-    cluster_token_file: Path | None = None
+    require_auth: bool = False
     protected_peer_network: str | None = None
 
     @field_validator("data_dir")
@@ -217,12 +216,8 @@ class MemorySearchSidecarConfig(SidecarDeployConfig):
             if address.version == 6 and address.ipv4_mapped is not None
             else address
         )
-        if not effective.is_loopback and not self.require_cluster_token:
-            raise ValueError(
-                "non-loopback memory-search sidecar must set require_cluster_token=True"
-            )
-        if self.require_cluster_token and self.cluster_token_file is None:
-            raise ValueError("memory-search require_cluster_token requires cluster_token_file")
+        if not effective.is_loopback and not self.require_auth:
+            raise ValueError("non-loopback memory-search sidecar must set require_auth=True")
         return self
 
 

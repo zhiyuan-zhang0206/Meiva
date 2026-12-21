@@ -26,6 +26,7 @@ from meiva_meta_harness.domain.birth.harness_cli_login import cli_login
 from meiva_meta_harness.domain.birth.harness_model_probe import probe_cli_models
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal, machine_schedule_principal
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
+from meiva_meta_harness.host.host_bootstrap import meiva_token_file
 
 from .config import (
     AgentConfig,
@@ -139,7 +140,7 @@ def linked_file_policy(
         home / "db-authority",
         home / "secrets",
         config_file,
-        config.local_token_file,
+        meiva_token_file(home),
         None if config.credentials_file is None else home / config.credentials_file,
     ]
     provider_roots: list[Path | None] = []

@@ -19,7 +19,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_json import host
 class PeerConfig(StrictJSON):
     host: str = "127.0.0.1"
     port: Port
-    cluster_token_file: Path
     endpoints: dict[str, str]
     protected_peer_network: IPv4Network | IPv6Network | None = None
     preferred_probe_hosts: tuple[str, ...] = ()
@@ -31,17 +30,6 @@ class PeerConfig(StrictJSON):
             and address in network
             and not (address.is_global or address.is_multicast or address.is_unspecified)
         )
-
-    @model_validator(mode="before")
-    @classmethod
-    def require_cluster_token(cls, data: object) -> object:
-        fields = data
-        if isinstance(fields, dict) and "cluster_token_file" not in fields:
-            raise ValueError(
-                "peer.cluster_token_file is required: every peer Node authenticates with the "
-                "cluster token, the same file on every fleet host"
-            )
-        return data
 
     @model_validator(mode="after")
     def validate_bind(self) -> Self:

@@ -47,6 +47,7 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
     fixture_registry,
 )
 from meiva_meta_harness.deploy_tools.composition.tests.host.registry_fixture import seeded_home
+from meiva_meta_harness.host.host_bootstrap import meiva_token_file
 
 _TOKEN = "fixture-only-local-token-bbbbbbbbbbbbbbbb"  # noqa: S105
 _HOST = "meiva_meta_harness.deploy_tools.composition.host_runtime"
@@ -147,8 +148,8 @@ async def test_seeded_home_boots_with_the_roster_and_aliases_from_host_db(
     tmp_path: Path, unused_tcp_port: int
 ) -> None:
     request, legacy = seeded_home(tmp_path, agents=200, routes=200, active=20)
-    _ = legacy.local_token_file.write_text(_TOKEN)
-    legacy.local_token_file.chmod(0o600)
+    _ = meiva_token_file(request.home).write_text(_TOKEN)
+    meiva_token_file(request.home).chmod(0o600)
     config = legacy.model_copy(update={"port": unused_tcp_port})
     _write_bootstrap(request.config, config)
     home = request.home.resolve()
@@ -200,8 +201,8 @@ async def test_bad_external_agent_stays_offline_while_host_serves(
             "workspace_root": request.workspace_root,
         }
     )
-    _ = config.local_token_file.write_text(_TOKEN)
-    config.local_token_file.chmod(0o600)
+    _ = meiva_token_file(request.home).write_text(_TOKEN)
+    meiva_token_file(request.home).chmod(0o600)
     _write_bootstrap(request.config, config)
     _upsert_agents(home, [healthy, broken])
 
@@ -330,8 +331,8 @@ async def test_attached_home_serves_bridge_status_projection(
     )
     _write_bootstrap(request.config, config)
     _upsert_agents(home, [attached])
-    _ = config.local_token_file.write_text(_TOKEN)
-    config.local_token_file.chmod(0o600)
+    _ = meiva_token_file(request.home).write_text(_TOKEN)
+    meiva_token_file(request.home).chmod(0o600)
 
     writes = birth_writer(request, config)
     (writes.node.agent_state_dir / str(attached.agent)).mkdir()

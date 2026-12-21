@@ -8,7 +8,7 @@ from pydantic import JsonValue, TypeAdapter
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.storage.schemas.turn_activity import USER_SENDS_DB
 from tests.integration.browser_http.node_fixture import (
-    GATEWAY_TOKEN,
+    HOST_TOKEN,
     get_when,
     serve_fixture,
     start_host,
@@ -57,7 +57,7 @@ async def _user_chat_view(client: httpx.AsyncClient) -> dict[str, JsonValue]:
 def _chat_gateway_client(port: int) -> httpx.AsyncClient:
     return httpx.AsyncClient(
         base_url=f"http://127.0.0.1:{port}",
-        headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+        headers={"Authorization": f"Bearer {HOST_TOKEN}"},
         trust_env=False,
     )
 

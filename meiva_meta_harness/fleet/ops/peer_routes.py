@@ -35,7 +35,6 @@ from meiva_meta_harness.host_deploy.fs_ops import (
 )
 from meiva_meta_harness.host_deploy.node_deploy import (
     read_configured_credentials_file,
-    read_configured_token_file,
 )
 from meiva_meta_harness.host_deploy.plist import deploy_plist_label, render_deploy_plist
 from meiva_meta_harness.host_deploy.staging import (
@@ -303,7 +302,6 @@ class PeerDeployService:
             user_home=str(self.user_home.resolve()),
             node_name=self.local_node,
             launch_agents_dir=str(self._agents_dir()),
-            local_token_file=read_configured_token_file(self.config_path),
             uid=self.uid,
             port=self.port,
             browser_port=cfg.browser_port,

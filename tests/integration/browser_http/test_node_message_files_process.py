@@ -11,7 +11,7 @@ from base.agents.to_user.models import WorkspaceFileResponse
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from meiva_meta_harness.domain.to_user.host_workspace import WorkspaceFileChunk
 from tests.integration.browser_http.node_fixture import (
-    GATEWAY_TOKEN,
+    HOST_TOKEN,
     get_when,
     serve_fixture,
     start_host,
@@ -66,7 +66,7 @@ async def _relay(
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
             trust_env=False,
-            headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
         ) as client,
     ):
         _ = await get_when(client, f"{_AGENT}/timeline", lambda res: res.is_success)

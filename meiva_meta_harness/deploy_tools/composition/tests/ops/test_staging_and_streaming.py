@@ -116,7 +116,7 @@ async def test_stream_bundle_via_filebody_and_verify_sha(
     port = unused_tcp_port_factory()
     ctrl_home = tmp_path / "ctrl"
     ctrl_home.mkdir()
-    token_file = ctrl_home / "cluster-token"
+    token_file = ctrl_home / "meiva.token"
     token = "cluster-token-for-bundle-streaming-0123456789"  # noqa: S105
     _ = token_file.write_text(token)
     token_file.chmod(0o600)

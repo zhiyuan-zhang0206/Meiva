@@ -23,12 +23,12 @@ def _validate_listener(config: MemorySearchConfig) -> None:
     effective = (
         address.ipv4_mapped if address.version == 6 and address.ipv4_mapped is not None else address
     )
-    if not effective.is_loopback and not config.require_cluster_token:
-        raise ValueError("Non-loopback memory-search listener must set require_cluster_token=True")
-    if config.require_cluster_token and config.cluster_token_file is None:
-        raise ValueError("memory-search require_cluster_token requires cluster_token_file")
-    if config.cluster_token_file is not None and not config.cluster_token_file.is_absolute():
-        raise ValueError("memory-search cluster_token_file must be an absolute path")
+    if not effective.is_loopback and not config.require_auth:
+        raise ValueError("Non-loopback memory-search listener must set require_auth=True")
+    if config.require_auth and config.token_file is None:
+        raise ValueError("memory-search require_auth requires token_file")
+    if config.token_file is not None and not config.token_file.is_absolute():
+        raise ValueError("memory-search token_file must be an absolute path")
 
 
 def _validate_embedding(config: MemorySearchConfig) -> None:
@@ -77,8 +77,8 @@ class MemorySearchConfig:
     embedding_name: str
     embedding_revision: str | None = None
     bind_host: str = "127.0.0.1"
-    require_cluster_token: bool = False
-    cluster_token_file: Path | None = None
+    require_auth: bool = False
+    token_file: Path | None = None
     protected_peer_network: IPv4Network | IPv6Network | None = None
     embedding_endpoint: str | None = None
     embedding_model: str | None = None

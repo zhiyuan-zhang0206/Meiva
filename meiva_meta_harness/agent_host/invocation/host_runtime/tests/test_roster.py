@@ -203,7 +203,6 @@ def test_host_json_credentials_file_is_a_relative_path(tmp_path: Path) -> None:
             cluster=CLUSTER,
             agents=[],
             port=1,
-            local_token_file=tmp_path / "token",
             credentials_file=credentials_file,
         )
 

@@ -142,7 +142,7 @@ class _Host:
         self.token = token
         self.deadline = deadline
         self.home.mkdir(parents=True, exist_ok=True)
-        self.token_file = self.home / "cluster-token"
+        self.token_file = self.home / "meiva.token"
         _ = self.token_file.write_text(token)
         self.token_file.chmod(0o600)
         self.agent_dir = self.home / "agents"
@@ -210,7 +210,6 @@ class _Host:
         peer_config = PeerConfig(
             host="127.0.0.1",
             port=self.port,
-            cluster_token_file=self.token_file,
             endpoints=self.endpoints,
         )
         worker = await start_peer_worker(

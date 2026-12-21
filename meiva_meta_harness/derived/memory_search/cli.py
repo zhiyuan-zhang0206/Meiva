@@ -34,8 +34,8 @@ class _Args(argparse.Namespace):
     embedding_timeout: float
     credentials_file: Path | None
     require_api_key: bool
-    require_cluster_token: bool
-    cluster_token_file: Path | None
+    require_auth: bool
+    token_file: Path | None
     protected_peer_network: str | None
 
 
@@ -54,8 +54,8 @@ def parse_explicit_config(argv: Sequence[str], *, default_home: Path) -> MemoryS
     _ = parser.add_argument("--embedding-timeout", type=float, default=DEFAULT_EMBEDDING_TIMEOUT_S)
     _ = parser.add_argument("--credentials-file", type=Path, default=None)
     _ = parser.add_argument("--require-api-key", action="store_true")
-    _ = parser.add_argument("--require-cluster-token", action="store_true")
-    _ = parser.add_argument("--cluster-token-file", type=Path, default=None)
+    _ = parser.add_argument("--require-auth", action="store_true")
+    _ = parser.add_argument("--token-file", type=Path, default=None)
     _ = parser.add_argument("--protected-peer-network", default=None)
     ns = parser.parse_args(argv, namespace=_Args())
     home = ns.home.resolve()
@@ -70,7 +70,7 @@ def parse_explicit_config(argv: Sequence[str], *, default_home: Path) -> MemoryS
             protected_net = ip_network(ns.protected_peer_network, strict=False)
         except ValueError as exc:
             parser.error(f"--protected-peer-network invalid: {exc}")
-    cluster_token_file = None if ns.cluster_token_file is None else ns.cluster_token_file.resolve()
+    token_file = None if ns.token_file is None else ns.token_file.resolve()
     credentials_file = None if ns.credentials_file is None else ns.credentials_file.resolve()
     try:
         return MemorySearchConfig(
@@ -82,8 +82,8 @@ def parse_explicit_config(argv: Sequence[str], *, default_home: Path) -> MemoryS
             embedding_name=ns.embedding_backend,
             embedding_revision=ns.embedding_revision,
             bind_host=ns.bind_host,
-            require_cluster_token=ns.require_cluster_token,
-            cluster_token_file=cluster_token_file,
+            require_auth=ns.require_auth,
+            token_file=token_file,
             protected_peer_network=protected_net,
             embedding_endpoint=ns.embedding_endpoint,
             embedding_model=ns.embedding_model,

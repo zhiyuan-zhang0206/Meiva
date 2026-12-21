@@ -34,8 +34,8 @@ from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.host.host_bootstrap import (
     DEFAULT_HOST_PORT,
     LocalHostConnection,
-    default_local_token_file,
     host_config_path,
+    meiva_token_file,
 )
 from meiva_meta_harness.host_deploy import DEFAULT_BROWSER_PORT, LocalDeployConfig
 
@@ -137,19 +137,17 @@ def _read_token(path: Path) -> str:
 
 def _host_discovery(home: Path) -> tuple[Path, int]:
     config_path = host_config_path(home)
+    token_file = meiva_token_file(home)
     if not config_path.exists():
-        return default_local_token_file(home), DEFAULT_BROWSER_PORT
+        return token_file, DEFAULT_BROWSER_PORT
     document = host_json_document(config_path.read_bytes(), home=home)
-    token = document.get("local_token_file")
-    if not isinstance(token, str) or not token:
-        raise ValueError(f"{config_path} local_token_file must be a path string")
     deploy = document.get("deploy")
     browser_port = (
         DEFAULT_BROWSER_PORT
         if deploy is None
         else LocalDeployConfig.model_validate_json(json.dumps(deploy)).browser_port
     )
-    return Path(token), browser_port
+    return token_file, browser_port
 
 
 def discover_node_connection(
@@ -265,7 +263,6 @@ def runtime_arguments(argv: list[str], env: Mapping[str, str], *, user_home: Pat
 
 class _HostConfig(BaseModel):
     port: int = Field(default=DEFAULT_HOST_PORT, gt=0, le=65535)
-    local_token_file: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -289,7 +286,7 @@ def _post_host_local(
     try:
         config_path = host_config.expanduser()
         host = _HostConfig.model_validate_json(config_path.read_bytes())
-        token_file = host.local_token_file or default_local_token_file(config_path.parent)
+        token_file = meiva_token_file(config_path.parent)
         config = _Config(url=f"http://127.0.0.1:{host.port}", token_file=token_file)
         with _open_client(config) as client:
             response = client.post(path, json=payload)

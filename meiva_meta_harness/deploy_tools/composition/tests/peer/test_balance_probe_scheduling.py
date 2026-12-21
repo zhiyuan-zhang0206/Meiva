@@ -241,10 +241,9 @@ def test_initial_probe_delay_and_deterministic_jitter() -> None:
     assert deterministic_probe_jitter_s("office-air", max_s=0.0) == 0.0
 
 
-def test_peer_config_validates_preferred_probe_hosts(tmp_path: Path) -> None:
+def test_peer_config_validates_preferred_probe_hosts() -> None:
     cfg = PeerConfig(
         port=19001,
-        cluster_token_file=tmp_path / "cluster-token",
         endpoints={"main-mini": "http://127.0.0.1:19002"},
         preferred_probe_hosts=("main-mini", "office-mini"),
     )
@@ -252,14 +251,12 @@ def test_peer_config_validates_preferred_probe_hosts(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="duplicate"):
         _ = PeerConfig(
             port=19001,
-            cluster_token_file=tmp_path / "cluster-token",
             endpoints={},
             preferred_probe_hosts=("main-mini", "main-mini"),
         )
     with pytest.raises(ValueError, match="non-empty"):
         _ = PeerConfig(
             port=19001,
-            cluster_token_file=tmp_path / "cluster-token",
             endpoints={},
             preferred_probe_hosts=("",),
         )
