@@ -15,7 +15,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { WindowSelect } from "@/components/agents/window-select";
 import { formatTokensCompact } from "@/lib/format/format-number";
 import { formatDuration } from "@/lib/format/item-summary";
-import { formatAbsolute, formatRelative, formatResetCountdown } from "@/lib/format/time";
+import { formatRelative, formatResetCountdown } from "@/lib/format/time";
 import {
   STATS_WINDOW_LABELS,
   STATS_WINDOWS,
@@ -86,6 +86,11 @@ export function StatusCards({
   const liveHasMetrics =
     liveUsage !== undefined &&
     (liveUsage.tokens !== null || liveUsage.cost_usd !== null || liveUsage.subscription_cost_usd !== null);
+  const usageNotice = liveUsage
+    ? liveHasMetrics
+      ? null
+      : `Observed on ${liveUsage.node}. Provider tokens and costs are unavailable.`
+    : errMsg;
   const coreCards: { label: string; value: string }[] = [
     {
       label: "Tokens",
@@ -236,13 +241,9 @@ export function StatusCards({
             className="bg-transparent text-[10px] text-muted-foreground hover:text-foreground rounded px-1 py-0.5 cursor-pointer focus:outline-none"
           />
         </div>
-        {(
+        {usageNotice !== null && (
           <div className="px-3 pb-1.5 text-[11px] leading-4 text-muted-foreground">
-            {liveUsage
-              ? liveHasMetrics
-                ? `Cluster usage since ${formatAbsolute(liveUsage.recording_since)}.`
-                : `Observed on ${liveUsage.node} since ${formatAbsolute(liveUsage.recording_since)}. Provider tokens and costs are unavailable.`
-              : errMsg}
+            {usageNotice}
           </div>
         )}
         {liveUsage && liveUsage.unavailable_hosts.length > 0 && (

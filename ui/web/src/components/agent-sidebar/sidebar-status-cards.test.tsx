@@ -71,7 +71,8 @@ describe("current Host Usage popover", () => {
     expect(screen.getByText("Current Agent Host usage is unavailable.")).toBeTruthy();
     expect(screen.queryByText("$0.00")).toBeNull();
     fireEvent.click(retry);
-    expect(await screen.findByText(/Observed on mini since/)).toBeTruthy();
+    expect(await screen.findByText("Observed on mini. Provider tokens and costs are unavailable.")).toBeTruthy();
+    expect(screen.queryByText(/since/i)).toBeNull();
     const agentsUsedCard = screen.getByText("Agents Used").closest("div");
     expect(agentsUsedCard?.textContent).toBe("Agents Used2");
     expect(agentsUsedCard?.parentElement?.className).toContain("grid-cols-2");
@@ -301,7 +302,8 @@ describe("current Host Usage popover", () => {
     expect(screen.getByText("$1.00")).toBeTruthy();
     expect(screen.getByText("$0.25")).toBeTruthy();
     expect(screen.getByText("$0.00")).toBeTruthy();
-    expect(screen.getByText(/Cluster usage since/)).toBeTruthy();
+    expect(screen.queryByText(/Cluster usage since/)).toBeNull();
+    expect(screen.queryByText(/since/i)).toBeNull();
     expect(screen.queryByText(/Provider tokens and costs are unavailable/)).toBeNull();
   });
 
