@@ -112,3 +112,78 @@ it("closes a host work segment before an intermediate public agent_chat output w
     "Working for 19s",
   ]);
 });
+
+it("merges attachedRunning into a trailing work block instead of rendering Worked followed by Working", () => {
+  const startedAt = "2026-12-21T08:00:00Z";
+  const endedAt = "2026-12-21T08:00:05Z";
+  const items = [
+    makeItem({ item_id: "u1", kind: "user_message", source: "user", payload: "Run check" }),
+    makeItem({ item_id: "r1", kind: "reasoning", payload: "Checking", started_at: startedAt, ended_at: endedAt }),
+    makeItem({ item_id: "t1", kind: "tool_call", payload: "pytest", started_at: endedAt, ended_at: endedAt }),
+    makeItem({ item_id: "n1", kind: "system_note", payload: "step note", started_at: endedAt, ended_at: endedAt }),
+  ];
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-21T08:00:12Z"));
+
+  const { rerender } = render(<TimelineView items={items} attachedRunning turnActive={false} />);
+  expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
+  expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 12s");
+  expect(screen.queryByText(/Worked/)).toBeNull();
+  expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+
+  // Production live-conversation passes both turnActive and attachedRunning.
+  rerender(<TimelineView items={items} attachedRunning turnActive />);
+  expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
+  expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 12s");
+  expect(screen.queryByText(/Worked/)).toBeNull();
+  expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+
+  // Once idle, the trailing work block settles cleanly to Worked.
+  rerender(<TimelineView items={items} attachedRunning={false} turnActive={false} />);
+  expect(screen.getByTestId("turn-toggle").textContent).toBe("Worked for 5s");
+  expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+});
+
+it("keeps untimed trailing work block as plain Working when attachedRunning without fabricating elapsed time", () => {
+  const olderAt = "2026-12-21T07:00:00Z";
+  const items = [
+    makeItem({ item_id: "u1", kind: "user_message", source: "user", payload: "Check", started_at: olderAt }),
+    makeItem({ item_id: "r1", kind: "reasoning", payload: "No timestamps yet", started_at: null, ended_at: null }),
+  ];
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-21T08:00:00Z"));
+
+  render(<TimelineView items={items} attachedRunning turnActive activeTurnStartedAt={olderAt} />);
+  expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
+  expect(screen.getByTestId("turn-toggle").textContent).toBe("Working");
+  expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+});
+
+it("does not mount PendingLiveActivityWindow beneath a closed host work block when attachedRunning", () => {
+  const startedAt = "2026-12-21T08:00:00Z";
+  const endedAt = "2026-12-21T08:00:04Z";
+  const closedHostTurn = { id: "host-closed:1", active: false, startedAt, endedAt };
+  const items = [
+    {
+      ...makeItem({ item_id: "u1", kind: "user_message", source: "user", payload: "Task", created_at: startedAt }),
+      hostWorkTurn: closedHostTurn,
+    },
+    {
+      ...makeItem({ item_id: "t1", kind: "tool_call", payload: "done", started_at: startedAt, ended_at: endedAt }),
+      hostWorkTurn: closedHostTurn,
+    },
+  ];
+
+  render(<TimelineView items={items} attachedRunning turnActive={false} />);
+  expect(screen.getByTestId("turn-toggle").textContent).toBe("Worked for 4s");
+  expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+});
+
+it.each([
+  ["empty timeline", []],
+  ["trailing user_message", [makeItem({ item_id: "u1", kind: "user_message", source: "user", payload: "Hello", started_at: "2026-12-21T07:00:00Z" })]],
+  ["trailing assistant_message", [makeItem({ item_id: "a1", kind: "assistant_message", payload: "Update", user_facing: true, started_at: "2026-12-21T07:00:00Z" })]],
+])("renders PendingLiveActivityWindow without timer for %s when attachedRunning", (_label, items) => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-21T08:00:00Z"));
+  render(<TimelineView items={items} attachedRunning turnActive={false} />);
+  expect(screen.queryByTestId("turn-toggle")).toBeNull();
+  expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working");
+});

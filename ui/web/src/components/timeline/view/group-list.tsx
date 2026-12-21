@@ -157,6 +157,7 @@ export function useTimelineGroupWindow({
   threadKey,
   turnOverrides,
   turnActive,
+  attachedRunning = false,
   viewportRef,
   contentRef,
   isFollowing,
@@ -167,6 +168,7 @@ export function useTimelineGroupWindow({
   threadKey: string | undefined;
   turnOverrides: ReadonlyMap<string, boolean>;
   turnActive: boolean;
+  attachedRunning?: boolean;
   viewportRef: RefObject<HTMLElement | null>;
   contentRef: RefObject<HTMLDivElement | null>;
   isFollowing: () => boolean;
@@ -176,8 +178,8 @@ export function useTimelineGroupWindow({
   const { activationRows, turnRows, measureRows } = useTimelineWindowLimits();
 
   const groups = useMemo(
-    () => groupTimelineSegments(items, turnActive, isMetadataOnly),
-    [items, turnActive, isMetadataOnly],
+    () => groupTimelineSegments(items, turnActive && !attachedRunning, isMetadataOnly),
+    [items, turnActive, attachedRunning, isMetadataOnly],
   );
 
   const [turnKeySnapshot, setTurnKeySnapshot] = useState<TurnKeySnapshot>(() =>
@@ -189,6 +191,7 @@ export function useTimelineGroupWindow({
     setTurnKeySnapshot(activeTurnKeys);
   }
 
+  const running = turnActive || attachedRunning;
   const activeGroup = groups.length - 1;
   const hasActiveHostWork = groups.some((group) => group.kind === "turn" &&
     group.hostActive === true);
@@ -199,10 +202,10 @@ export function useTimelineGroupWindow({
     // A turn's details open only by a manual toggle, which holds when the turn settles.
     // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
     const isLiveTurn = group.kind === "turn" &&
-      (group.hostActive ?? (turnActive && !hasActiveHostWork && index === activeGroup));
+      (group.hostActive ?? (running && !hasActiveHostWork && index === activeGroup));
     const runExpanded = group.kind === "turn" && group.hasDetails && turnOverrides.get(groupKey) === true;
     return { group, groupKey, virtualKey, isLiveTurn, runExpanded };
-  }), [groups, activeTurnKeys, turnOverrides, turnActive, activeGroup, hasActiveHostWork]);
+  }), [groups, activeTurnKeys, turnOverrides, running, activeGroup, hasActiveHostWork]);
 
   const renderedRows = groupEntries.reduce(
     (total, { group, runExpanded }) =>
@@ -318,8 +321,11 @@ export function TimelineGroupList({
   const lastGroup = groups.length > 0 ? groups[groups.length - 1] : null;
   const hasLiveTurn = groupEntries.some(({ isLiveTurn }) => isLiveTurn);
   const showPendingActivityWindow =
-    !loading && (attachedRunning ||
-      (turnActive && !hasLiveTurn && (lastGroup === null || isHumanMessageGroup(lastGroup))));
+    !loading && !hasLiveTurn && (
+      attachedRunning
+        ? lastGroup?.kind !== "turn"
+        : (turnActive && (lastGroup === null || isHumanMessageGroup(lastGroup)))
+    );
   const activeTurnStartedAtMs = parseServerTimestampMs(activeTurnStartedAt);
   const lastItemTimeMs = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i -= 1) {
@@ -367,7 +373,7 @@ export function TimelineGroupList({
                 turnActive={isLiveTurn}
                 hostTurn={group.hostActive !== null}
                 queued={group.members.some(({ item }) => item.queued)}
-                activeTurnStartedAtMs={isLiveTurn && group.hostActive === null ? emptyBlockStartMs : null}
+                activeTurnStartedAtMs={isLiveTurn && group.hostActive === null && !attachedRunning ? emptyBlockStartMs : null}
                 liveWindow={isLiveTurn}
                 displayRank={anchor.rank}
               >
