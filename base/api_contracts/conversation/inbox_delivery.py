@@ -21,6 +21,10 @@ class InboxDelivery(StrEnum):
 
 DEFAULT_INBOX_DELIVERY: InboxDelivery = InboxDelivery.STEER
 
+# Single source of truth for the current host-schedule inbox principal prefix (Station 4 renames
+# the wire principal to `host-schedule:<host>`; see docs/conventions/architecture/vocabulary.md).
+HOST_SCHEDULE_PREFIX: str = "machine-schedule:"
+
 
 def parse_inbox_delivery(value: object) -> InboxDelivery:
     if isinstance(value, InboxDelivery):

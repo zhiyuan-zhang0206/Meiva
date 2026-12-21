@@ -10,7 +10,11 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from base.agents.messages.inbound_images import inbound_image_uploads
-from base.api_contracts.conversation.inbox_delivery import DEFAULT_INBOX_DELIVERY, InboxDelivery
+from base.api_contracts.conversation.inbox_delivery import (
+    DEFAULT_INBOX_DELIVERY,
+    HOST_SCHEDULE_PREFIX,
+    InboxDelivery,
+)
 from base.api_contracts.identity import parse_agent_uuid
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -59,7 +63,7 @@ class OriginPrincipal:
         _ = _token("origin principal", self.value)
 
     def is_host_schedule(self) -> bool:
-        return self.value.startswith(_HOST_SCHEDULE_PREFIX)
+        return self.value.startswith(HOST_SCHEDULE_PREFIX)
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,11 +78,8 @@ class OperationKey:
 EXTERNAL_MCP_PRINCIPAL = OriginPrincipal("external:mcp")
 
 
-_HOST_SCHEDULE_PREFIX = "machine-schedule:"
-
-
 def machine_schedule_principal(node: str) -> OriginPrincipal:
-    return OriginPrincipal(f"{_HOST_SCHEDULE_PREFIX}{node}")
+    return OriginPrincipal(f"{HOST_SCHEDULE_PREFIX}{node}")
 
 
 @dataclass(frozen=True, slots=True)

@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from typing import Final
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.inbox_delivery import HOST_SCHEDULE_PREFIX
 from base.api_contracts.conversation.quote import HostChatQuote
 from base.api_contracts.conversation.timeline_v4 import (
     TOP_LEVEL_TIMELINE_KINDS,
@@ -139,7 +140,7 @@ def classify_inbox(
     if principal.startswith(("agent:", "external:")):
         return TimelineItemKind.SYSTEM_NOTE, "peer_message", None, principal, False
     if principal in ("system", "host", "schedule") or principal.startswith(
-        ("system:", "schedule:", "node:")
+        ("system:", "schedule:", HOST_SCHEDULE_PREFIX, "node:")
     ):
         return TimelineItemKind.SYSTEM_NOTE, "platform_notice", None, principal, False
     raise MigrationError(f"Unrecognized host_inbox principal={principal!r} kind={row.kind!r}")
