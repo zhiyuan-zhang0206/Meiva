@@ -43,7 +43,6 @@ def test_the_rebuild_writes_one_pointer_line_per_note_and_directory(tmp_path: Pa
     )
     _note(pool, "AGENTS.md", "rules\n")
     _note(pool, "index.md", "index\n")
-    _note(pool, "log.md", "log\n")
     _note(pool, "alpha.md", "---\ntitle: Alpha\ndescription: first note\n---\nbody\n")
     _note(pool, "beta.md", "not a frontmatter block\n")
     _note(pool, "people/bob.md", "---\ntitle: Bob\ndescription: person\n---\n")

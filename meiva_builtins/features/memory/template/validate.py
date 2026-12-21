@@ -18,7 +18,7 @@ from typing import ParamSpec, TypedDict, TypeGuard
 
 import yaml
 
-_RESERVED = {"MEMORY.md", "INHERIT.md", "index.md", "log.md", "AGENTS.md"}
+_RESERVED = {"MEMORY.md", "index.md", "AGENTS.md"}
 _BUNDLE = Path(__file__).resolve().parent
 
 
@@ -319,7 +319,7 @@ def validate_structure(bundle: Path) -> list[str]:
         dp = Path(dirpath)
         if any(part.startswith(".") for part in dp.relative_to(bundle).parts):
             continue
-        md_files = [f for f in filenames if f.endswith(".md") and f not in ("index.md", "log.md")]
+        md_files = [f for f in filenames if f.endswith(".md") and f != "index.md"]
         n_files = len(md_files)
         n_dirs = len(dirnames)
         rel = dp.relative_to(bundle)
@@ -582,7 +582,7 @@ def budget_snapshot(bundle: Path, changed: list[str]) -> _BudgetSnapshot:
         row(
             "memory-markdown-files",
             directory,
-            sum(name.endswith(".md") and name not in ("index.md", "log.md") for name in filenames),
+            sum(name.endswith(".md") and name != "index.md" for name in filenames),
             MAX_FILES_PER_DIR,
         )
         row("memory-subdirectories", directory, len(dirnames), MAX_SUBDIRS_PER_DIR)

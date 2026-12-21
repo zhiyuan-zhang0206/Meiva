@@ -27,7 +27,7 @@ from base.host.boundary.untyped import object_of
 from base.paths import memory_dir
 from base.paths.host_home import host_home
 
-RESERVED = {"MEMORY.md", "INHERIT.md", "AGENTS.md", "index.md", "log.md"}
+RESERVED = {"MEMORY.md", "AGENTS.md", "index.md"}
 
 
 # meiva:note

@@ -375,9 +375,10 @@ def test_validate_note_leaves_reserved_and_unreadable_files_to_validate_file(
 def test_note_helpers(tmp_path: Path) -> None:
     validator = _validator()
     assert validator.is_note_name("topic.md")
+    assert validator.is_note_name("log.md")
+    assert validator.is_note_name("INHERIT.md")
     assert not any(
-        validator.is_note_name(name)
-        for name in ("MEMORY.md", "INHERIT.md", "index.md", "log.md", "AGENTS.md", "x.txt")
+        validator.is_note_name(name) for name in ("MEMORY.md", "index.md", "AGENTS.md", "x.txt")
     )
     parts = validator.note_parts(_GOOD)
     assert parts is not None

@@ -194,7 +194,7 @@ def _missing_okf_entry(note: NoteRecord) -> dict[str, object] | None:
         missing.append("description")
     if note.verified is None:
         missing.append("verified")
-    if not note.sources and Path(note.path).name not in {"MEMORY.md", "INHERIT.md", "index.md"}:
+    if not note.sources and Path(note.path).name not in {"MEMORY.md", "index.md"}:
         missing.append("sources")
     if not missing and not note.legacy_fields:
         return None
