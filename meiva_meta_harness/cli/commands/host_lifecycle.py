@@ -1,86 +1,99 @@
-"""Start or stop the local Agent Host without switching releases."""
+"""Local `meiva start|stop|update` commands talking strictly to `meiva-root` over HTTP."""
 
 from __future__ import annotations
 
-import argparse
-from collections.abc import Sequence
 from pathlib import Path
-from subprocess import TimeoutExpired
 
-from base.host.env.process_lifecycle import DeployOperation, deploy_timeout_s
-from meiva_meta_harness.cli.database.runtime import CommandRuntime
-from meiva_meta_harness.host.host_bootstrap import DEFAULT_HOST_PORT
-from meiva_meta_harness.host_deploy import (
-    DEFAULT_BROWSER_PORT,
-    CoreHostDeployer,
-    host_plist_label,
-    resolve_host_config_path,
-    running_host_local_endpoint,
-    select_deployment,
+from meiva_meta_harness.cli.commands.fleet import (
+    build_lifecycle_request,
+    client_context,
+    emit_error,
+    format_operation_result,
+    run_update_for_targets,
 )
-from meiva_meta_harness.host_deploy.node_deploy import read_configured_deploy
+from meiva_meta_harness.cli.database.runtime import CommandRuntime
+from meiva_meta_harness.host_root.archive import ArchiveGitRunner, default_archive_git
+from meiva_meta_harness.host_root.client import RootControlClient
+from meiva_meta_harness.host_root.orchestrate import fleet_start, fleet_stop
+from meiva_meta_harness.host_root.targets import resolve_local_root_target
 
 
-def cmd_host_lifecycle(runtime: CommandRuntime, *, start: bool) -> int:
-    action = "start" if start else "stop"
-    if runtime.host.platform.system != "darwin":
-        print(
-            f"meiva {action}: the local Agent Host needs macOS launchd",
-            file=runtime.terminal.stderr,
-        )
-        return 1
-
-    def run(
-        args: Sequence[str],
-        env: dict[str, str] | None,
-        *,
-        cwd: Path | None = None,
-        operation: DeployOperation = DeployOperation.PREFLIGHT,
-    ) -> tuple[int, str]:
-        result = runtime.host.run(
-            args,
-            timeout=deploy_timeout_s(operation),
-            capture_output=True,
-            text=True,
-            env=env,
-            cwd=cwd,
-        )
-        return result.returncode, result.stdout + result.stderr
-
+def cmd_host_start(
+    runtime: CommandRuntime,
+    *,
+    timeout_s: float | None = None,
+    skip_bridges: bool = False,
+    as_json: bool = False,
+    root_client: RootControlClient | None = None,
+) -> int:
     try:
-        user_home = runtime.session.user_home
-        home = runtime.host_home
-        config_path = resolve_host_config_path(home)
-        label = host_plist_label(runtime.machine.name())
-        deploy = read_configured_deploy(config_path)
-        browser_port = (
-            (deploy.browser_port if deploy is not None else DEFAULT_BROWSER_PORT) if start else None
+        target = resolve_local_root_target(runtime.host_home, user_home=runtime.session.user_home)
+        req = build_lifecycle_request(timeout_s=timeout_s, skip_bridges=skip_bridges)
+        with client_context(root_client) as client:
+            result = fleet_start((target,), client, req)
+    except (OSError, RuntimeError, ValueError) as exc:
+        return emit_error(runtime, label="meiva start", exc=exc, as_json=as_json)
+    print(format_operation_result(result, as_json=as_json), file=runtime.terminal.stdout)
+    return 0 if result.ok else 1
+
+
+def cmd_host_stop(
+    runtime: CommandRuntime,
+    *,
+    timeout_s: float | None = None,
+    force: bool = False,
+    skip_bridges: bool = False,
+    as_json: bool = False,
+    root_client: RootControlClient | None = None,
+) -> int:
+    try:
+        target = resolve_local_root_target(runtime.host_home, user_home=runtime.session.user_home)
+        req = build_lifecycle_request(
+            timeout_s=timeout_s, force=force, skip_bridges=skip_bridges, is_stop=True
         )
-        deployer = CoreHostDeployer(
-            home=home,
-            config_path=config_path,
-            user_home=user_home,
-            port=running_host_local_endpoint(config_path)[0] if start else DEFAULT_HOST_PORT,
-            browser_port=browser_port,
-            clock=runtime.clock.now,
-            monotonic=runtime.timers.monotonic,
-            sleep=runtime.timers.sleep,
-            uid=runtime.host.uid,
-            supervisor=select_deployment(
-                platform=runtime.host.platform.system,
-                run_subprocess=run,
-                sleep=runtime.timers.sleep,
-                monotonic=runtime.timers.monotonic,
-            ),
-            label=label,
-            run_subprocess=run,
-        )
-        if start:
-            deployer.start()
-        else:
-            deployer.stop()
-    except (RuntimeError, ValueError, OSError, TimeoutExpired, argparse.ArgumentError) as exc:
-        print(f"meiva {action}: {exc}", file=runtime.terminal.stderr)
-        return 1
-    print(f"{label} is {'healthy' if start else 'stopped'}", file=runtime.terminal.stdout)
-    return 0
+        with client_context(root_client) as client:
+            result = fleet_stop((target,), client, req)
+    except (OSError, RuntimeError, ValueError) as exc:
+        return emit_error(runtime, label="meiva stop", exc=exc, as_json=as_json)
+    print(format_operation_result(result, as_json=as_json), file=runtime.terminal.stdout)
+    return 0 if result.ok else 1
+
+
+def cmd_host_update(
+    runtime: CommandRuntime,
+    *,
+    repo: Path | None = None,
+    ref: str = "HEAD",
+    stage_only: bool = False,
+    stop_first: bool = False,
+    force: bool = False,
+    skip_bridges: bool = False,
+    no_prune: bool = False,
+    timeout_s: float | None = None,
+    as_json: bool = False,
+    root_client: RootControlClient | None = None,
+    run_git: ArchiveGitRunner = default_archive_git,
+) -> int:
+    try:
+        target = resolve_local_root_target(runtime.host_home, user_home=runtime.session.user_home)
+    except (OSError, RuntimeError, ValueError) as exc:
+        return emit_error(runtime, label="meiva update", exc=exc, as_json=as_json)
+    return run_update_for_targets(
+        runtime,
+        (target,),
+        label="meiva update",
+        repo=repo,
+        ref=ref,
+        stage_only=stage_only,
+        stop_first=stop_first,
+        force=force,
+        skip_bridges=skip_bridges,
+        no_prune=no_prune,
+        timeout_s=timeout_s,
+        as_json=as_json,
+        root_client=root_client,
+        run_git=run_git,
+    )
+
+
+__all__ = ["cmd_host_start", "cmd_host_stop", "cmd_host_update"]

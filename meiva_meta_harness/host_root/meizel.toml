@@ -1,14 +1,17 @@
-exports = ["__init__.py", "__main__.py", "app.py", "bridges.py", "config.py", "install.py", "lifecycle.py", "server.py", "staging.py", "tests"]
+exports = ["__init__.py", "__main__.py", "app.py", "archive.py", "bridges.py", "client.py", "config.py", "install.py", "lifecycle.py", "orchestrate.py", "server.py", "staging.py", "targets.py", "tests"]
 
 [uses]
 "__main__.py" = ["server.py"]
 "app.py" = ["config.py", "lifecycle.py"]
 "bridges.py" = ["config.py"]
+"client.py" = ["targets.py"]
 "install.py" = ["config.py"]
 "lifecycle.py" = ["bridges.py", "config.py", "staging.py"]
+"orchestrate.py" = ["archive.py", "client.py", "targets.py"]
 "server.py" = ["app.py", "config.py", "lifecycle.py"]
 "staging.py" = ["bridges.py", "config.py"]
-"tests" = ["__init__.py", "__main__.py", "app.py", "bridges.py", "config.py", "install.py", "lifecycle.py", "staging.py"]
+"targets.py" = ["config.py"]
+"tests" = ["__init__.py", "__main__.py", "app.py", "archive.py", "bridges.py", "client.py", "config.py", "install.py", "lifecycle.py", "orchestrate.py", "staging.py", "targets.py"]
 
 [purity]
 "__init__.py" = "strict"

@@ -35,6 +35,7 @@ from meiva_meta_harness.cli.commands.extensions.parsers.mcp import (
 from meiva_meta_harness.cli.commands.extensions.parsers.skill import add_skill_parser
 from meiva_meta_harness.cli.parsers.computer import add_computer_parser
 from meiva_meta_harness.cli.parsers.firewall import add_firewall_parser
+from meiva_meta_harness.cli.parsers.fleet import add_fleet_parser
 from meiva_meta_harness.cli.parsers.harness import add_harness_parser
 from meiva_meta_harness.cli.parsers.host import add_host_lifecycle_parsers
 from meiva_meta_harness.cli.parsers.logs import add_logs_parser
@@ -58,6 +59,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     add_host_lifecycle_parsers(sub)
     add_root_parser(sub)
+    add_fleet_parser(sub)
     add_harness_parser(sub)
     add_firewall_parser(sub)
     add_permissions_parser(sub)

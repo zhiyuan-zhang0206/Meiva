@@ -42,6 +42,11 @@ class RootConfig:
     meiva_harness_executable: Path | None
 
 
+def validate_host_name(raw: str) -> str:
+    """Validate a configured cluster host name using the shared deployment rule."""
+    return validate_node_name(raw)
+
+
 def root_plist_label(node: str) -> str:
     """LaunchAgent label for a node's resident `meiva-root` supervisor."""
     return f"io.meiva.root.{validate_node_name(node)}"
@@ -196,4 +201,5 @@ __all__ = [
     "read_bearer_token",
     "root_plist_label",
     "root_systemd_unit_name",
+    "validate_host_name",
 ]

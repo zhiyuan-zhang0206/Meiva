@@ -182,3 +182,21 @@ def test_render_root_systemd_unit(tmp_path: Path) -> None:
     assert "ExecStart=/opt/root/bin/python3.12 -I -B -m meiva_meta_harness.host_root" in unit
     assert "Restart=always" in unit
     assert "WantedBy=default.target" in unit
+
+
+def test_render_root_plist_preserves_symlinked_parent_and_rejects_relative(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    rel_dir = cfg.host_home / "releases" / "rel-1" / ".venv" / "bin"
+    rel_dir.mkdir(parents=True)
+    real_py = rel_dir / "python"
+    _ = real_py.write_text("", encoding="utf-8")
+    current = cfg.host_home / "current"
+    current.symlink_to(cfg.host_home / "releases" / "rel-1")
+
+    raw = render_root_plist(cfg, python_bin=current / ".venv" / "bin" / "python")
+    parsed = _PLIST_DICT.validate_python(plistlib.loads(raw))
+    prog_args = TypeAdapter(list[str]).validate_python(parsed["ProgramArguments"])
+    assert prog_args[0] == str(current / ".venv" / "bin" / "python")
+
+    with pytest.raises(ValueError, match="absolute path"):
+        _ = render_root_plist(cfg, python_bin=Path("relative/python"))

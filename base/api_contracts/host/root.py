@@ -94,6 +94,7 @@ class RootActivateRequest(_RootWire):
     release_id: RootReleaseId
     include_bridges: bool = True
     force: bool = False
+    prune: bool = True
     drain_timeout_s: RootNonNegativeSeconds = 120.0
     health_timeout_s: RootPositiveSeconds = 180.0
     web_health_timeout_s: RootPositiveSeconds = 30.0

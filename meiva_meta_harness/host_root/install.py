@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shlex
 from collections.abc import Mapping
 from pathlib import Path
@@ -29,7 +30,9 @@ ROOT_UNIT_LIFECYCLE: Mapping[str, object] = {
 
 
 def _normalize_python_path(python_bin: Path) -> Path:
-    return python_bin.parent.resolve() / python_bin.name
+    if not python_bin.is_absolute():
+        raise ValueError(f"python_bin must be an absolute path: {python_bin}")
+    return Path(os.path.normpath(str(python_bin)))
 
 
 def root_unit_path(config: RootConfig, *, platform: str) -> Path:

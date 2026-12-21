@@ -653,3 +653,73 @@ def test_bridge_helpers_retarget_validate_and_prune(tmp_path: Path) -> None:
     assert set(removed) == {"rel-2", "rel-3"}
     assert (releases / "rel-1").is_dir()
     assert (releases / "rel-4").is_dir()
+
+
+@pytest.mark.asyncio
+async def test_activate_no_prune_skips_host_and_bridge_pruning(tmp_path: Path) -> None:
+    harness = _Harness(tmp_path, with_bridge=True)
+    rel_dir = harness.layout.releases_dir / "rel-new"
+    rel_dir.mkdir(parents=True)
+    _ = (rel_dir / RELEASE_RECORD).write_text(
+        ReleaseRecord(
+            commit=_NEW_SHA, code_version=1, committed_at="2026-12-21T09:00:00+00:00"
+        ).to_json(),
+        encoding="utf-8",
+    )
+    py = bridge_release_python(harness.meiva_home, "rel-new")
+    py.parent.mkdir(parents=True, exist_ok=True)
+    _ = py.write_text("#!/bin/sh\n", encoding="utf-8")
+    releases = bridge_releases_dir(harness.meiva_home)
+    for idx, name in enumerate(("rel-a", "rel-b", "rel-c")):
+        entry = releases / name
+        entry.mkdir(parents=True, exist_ok=True)
+        os.utime(entry, (idx + 1, idx + 1))
+
+    prune_calls: list[int] = []
+    seen_host_prune: list[dict[str, list[str]]] = []
+
+    def _recording_prune(keep: int, _layout: HostLayout) -> dict[str, list[str]]:
+        prune_calls.append(keep)
+        return {"releases": ["rel-old"], "shared_pools": []}
+
+    def _activate_with_prune(
+        spec: ActivateSpec, effects: RootEffects
+    ) -> tuple[DeployResult, tuple[str, ...]]:
+        seen_host_prune.append(effects.prune(spec.keep_releases, HostLayout(Path(spec.host_home))))
+        return (
+            DeployResult(
+                release_id=spec.release_id,
+                status="active",
+                current_target=str(HostLayout(Path(spec.host_home)).releases_dir / spec.release_id),
+                previous_target=None,
+                message="activated",
+            ),
+            ("host",),
+        )
+
+    effects = RootEffects(
+        supervisor=harness.supervisor,
+        uid=_UID,
+        run_subprocess=harness.effects.run_subprocess,
+        probe_health=harness.effects.probe_health,
+        probe_url=harness.effects.probe_url,
+        http_post=harness.effects.http_post,
+        clock=lambda: _NOW,
+        monotonic=harness.effects.monotonic,
+        sleep=harness.effects.sleep,
+        prune=_recording_prune,
+        activate_host=_activate_with_prune,
+    )
+    app = build_app(harness.config, effects=effects, root_pid=99, root_sha=_OLD_SHA)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://root.test"
+    ) as client:
+        res = await client.post(
+            ROOT_ACTIVATE_PATH,
+            headers=_auth_headers(),
+            content='{"release_id":"rel-new","include_bridges":true,"prune":false}',
+        )
+    assert res.status_code == 200
+    assert prune_calls == []
+    assert seen_host_prune == [{"releases": [], "shared_pools": []}]
+    assert (releases / "rel-a").is_dir()
