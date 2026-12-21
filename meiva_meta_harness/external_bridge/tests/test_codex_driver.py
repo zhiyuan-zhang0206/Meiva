@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 from uuid import UUID
 
-from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeStatus
+import pytest
+
+from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeStatus, BridgeUsage
 from base.lm.harness.codex.daemon_transport import DaemonAppServer
 from base.lm.harness.codex.desktop import DesktopSession
 from base.lm.harness.codex.frames import JsonObject
@@ -205,3 +209,292 @@ def test_codex_driver_drops_interrupted_commands_and_clears_on_unavailable(tmp_p
     assert unavail.status == "unavailable"
     assert unavail.working is None
     assert unavail.background_items == []
+
+
+def _usages(state: CodexState) -> list[BridgeUsage]:
+    return [
+        event.payload
+        for event in state.pending(limit=100)
+        if isinstance(event.payload, BridgeUsage)
+    ]
+
+
+def _seed_v1_codex_db(db_path: Path, thread_id: str, *, seq: int) -> None:
+    conn = sqlite3.connect(db_path)
+    try:
+        _ = conn.execute(
+            "CREATE TABLE checkpoint (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), "
+            "offset INTEGER NOT NULL, file_id TEXT NOT NULL, anchor TEXT NOT NULL, "
+            "seq INTEGER NOT NULL, status TEXT NOT NULL) STRICT"
+        )
+        _ = conn.execute(
+            "CREATE TABLE event_outbox (seq INTEGER PRIMARY KEY, event_json TEXT NOT NULL) STRICT"
+        )
+        _ = conn.execute(
+            "CREATE TABLE attempts (operation_id TEXT PRIMARY KEY, native_key TEXT NOT NULL UNIQUE, "
+            "admitted INTEGER NOT NULL CHECK (admitted IN (0, 1)), "
+            "acked INTEGER NOT NULL DEFAULT 0 CHECK (acked IN (0, 1)), "
+            "in_context INTEGER NOT NULL DEFAULT 0 CHECK (in_context IN (0, 1))) STRICT"
+        )
+        _ = conn.execute(
+            "CREATE TABLE codex_inputs (operation_id TEXT PRIMARY KEY, "
+            "native_key TEXT NOT NULL UNIQUE, expected_turn TEXT, admitted_turn TEXT, "
+            "context_item TEXT, rejected INTEGER NOT NULL DEFAULT 0 CHECK (rejected IN (0, 1))) STRICT"
+        )
+        _ = conn.execute(
+            "CREATE TABLE codex_turns (turn_id TEXT PRIMARY KEY, projection TEXT NOT NULL) STRICT"
+        )
+        _ = conn.execute("INSERT INTO checkpoint VALUES (1, 0, ?, '', ?, 'idle')", (thread_id, seq))
+        _ = conn.execute("PRAGMA user_version = 1")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_codex_driver_tracks_model_effort_reroute_and_live_usage_fallback(tmp_path: Path) -> None:
+    driver, transport, state = _make_driver(tmp_path)
+    driver.clock = lambda: 1_700_000_000.0
+    driver.status = "running"
+
+    transport.emit(
+        "thread/settings/updated",
+        {
+            "threadId": "thread-1",
+            "threadSettings": {"model": "gpt-5.6-luna", "effort": "high"},
+        },
+    )
+    transport.emit(
+        "thread/tokenUsage/updated",
+        {
+            "threadId": "thread-1",
+            "turnId": "turn-live",
+            "tokenUsage": {
+                "last": {
+                    "inputTokens": 500,
+                    "cachedInputTokens": 200,
+                    "outputTokens": 40,
+                    "reasoningOutputTokens": 10,
+                },
+                "total": {
+                    "inputTokens": 500,
+                    "cachedInputTokens": 200,
+                    "outputTokens": 40,
+                    "reasoningOutputTokens": 10,
+                },
+            },
+        },
+    )
+    driver.drain()
+    driver.publish_status()
+    assert (_statuses(state)[-1].model, _statuses(state)[-1].reasoning_effort) == (
+        "gpt-5.6-luna",
+        "high",
+    )
+    usages = _usages(state)
+    assert [
+        (u.call_id, u.model, u.input_tokens, u.cache_read_tokens, u.output_tokens) for u in usages
+    ] == [("codex:thread-1:turn-live:step:1", "gpt-5.6-luna", 500, 200, 40)]
+
+    transport.emit(
+        "model/rerouted",
+        {
+            "threadId": "thread-1",
+            "turnId": "turn-live",
+            "fromModel": "gpt-5.6-luna",
+            "toModel": "gpt-5.6-nova",
+            "reason": "capacity",
+        },
+    )
+    driver.drain()
+    driver.publish_status()
+    assert (_statuses(state)[-1].model, _statuses(state)[-1].reasoning_effort) == (
+        "gpt-5.6-nova",
+        "high",
+    )
+
+    transport.emit(
+        "thread/settings/updated",
+        {
+            "threadId": "thread-1",
+            "threadSettings": {"model": "gpt-5.6-nova", "effort": None},
+        },
+    )
+    driver.drain()
+    driver.publish_status()
+    assert (_statuses(state)[-1].model, _statuses(state)[-1].reasoning_effort) == (
+        "gpt-5.6-nova",
+        None,
+    )
+
+    transport.emit(
+        "thread/settings/updated",
+        {
+            "threadId": "thread-1",
+            "threadSettings": {"model": "gpt-5.6-nova", "effort": "bogus-effort"},
+        },
+    )
+    with pytest.raises(ValueError, match="Unknown Codex reasoning effort"):
+        driver.drain()
+
+
+def test_codex_driver_backfills_rollout_usage_v1_to_v2_without_double_counting(
+    tmp_path: Path,
+) -> None:
+    rollout = tmp_path / "rollout-thread-1.jsonl"
+    rows = [
+        {
+            "timestamp": "2026-12-21T10:00:00Z",
+            "ordinal": 1,
+            "type": "event_msg",
+            "payload": {
+                "type": "thread_settings_applied",
+                "thread_settings": {"model": "gpt-5.6-luna", "reasoning_effort": "low"},
+            },
+        },
+        {
+            "timestamp": "2026-12-21T10:00:05Z",
+            "ordinal": 2,
+            "type": "token_usage_record",
+            "payload": {
+                "thread_id": "thread-1",
+                "turn_id": "turn-hist",
+                "response_id": "resp-hist-1",
+                "usage": {
+                    "input_tokens": 1000,
+                    "cached_input_tokens": 600,
+                    "cache_write_input_tokens": 0,
+                    "output_tokens": 90,
+                    "reasoning_output_tokens": 15,
+                },
+            },
+        },
+        {
+            "timestamp": "2026-12-21T10:00:06Z",
+            "ordinal": 3,
+            "type": "token_usage_record",
+            "payload": {
+                "thread_id": "thread-1",
+                "turn_id": "turn-live-already",
+                "response_id": "resp-live-dup",
+                "usage": {
+                    "input_tokens": 200,
+                    "cached_input_tokens": 0,
+                    "output_tokens": 20,
+                    "reasoning_output_tokens": 0,
+                },
+            },
+        },
+    ]
+    _ = rollout.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
+
+    db_path = tmp_path / "legacy-codex.db"
+    _seed_v1_codex_db(db_path, "thread-1", seq=5)
+    state = open_codex_state(db_path, _BINDING, darwin=False)
+    assert state.checkpoint().usage_offset == 0
+
+    transport = _FakeTransport()
+    session = DesktopSession("thread-1", cast(DaemonAppServer, transport), asyncio.Event())
+    session.rollout_path = str(rollout)
+    driver = CodexDriver(session, state, clock=lambda: 1_700_000_010.0)
+    driver.status = "idle"
+
+    # Simulate a turn that already emitted live fallback usage before rollout appeared.
+    with state.edit() as edit:
+        view = edit.turn("turn-live-already")
+        view.usage_steps = 1
+        edit.put_turn("turn-live-already", view)
+
+    # Live notification arriving while rollout is readable must be skipped.
+    transport.emit(
+        "thread/tokenUsage/updated",
+        {
+            "threadId": "thread-1",
+            "turnId": "turn-hist",
+            "tokenUsage": {
+                "last": {"inputTokens": 999, "outputTokens": 99},
+                "total": {"inputTokens": 999, "outputTokens": 99},
+            },
+        },
+    )
+    driver.drain()
+    driver.publish_status()
+
+    usages = _usages(state)
+    assert [u.call_id for u in usages] == ["codex:thread-1:resp-hist-1"]
+    assert (usages[0].model, usages[0].input_tokens, usages[0].cache_read_tokens) == (
+        "gpt-5.6-luna",
+        1000,
+        600,
+    )
+    assert state.checkpoint().usage_offset == rollout.stat().st_size
+    assert (_statuses(state)[-1].model, _statuses(state)[-1].reasoning_effort) == (
+        "gpt-5.6-luna",
+        "low",
+    )
+
+
+def test_codex_driver_tracks_subagent_threads_and_clears_on_activity_or_unavailable(
+    tmp_path: Path,
+) -> None:
+    driver, transport, state = _make_driver(tmp_path)
+    driver.clock = lambda: 1_700_000_100.0
+    driver.status = "idle"
+
+    # Unrelated foreign thread never enters background_items.
+    transport.emit(
+        "thread/status/changed",
+        {"threadId": "stranger-thread", "status": {"type": "active"}},
+    )
+    transport.emit(
+        "item/completed",
+        {
+            "threadId": "thread-1",
+            "turnId": "t1",
+            "item": {
+                "type": "collabAgentToolCall",
+                "id": "call-spawn",
+                "tool": "spawnAgent",
+                "status": "completed",
+                "senderThreadId": "thread-1",
+                "receiverThreadIds": ["child-1"],
+                "prompt": "Audit module",
+                "agentsStates": {"child-1": {"status": "running"}},
+            },
+        },
+    )
+    driver.drain()
+    driver.publish_status()
+    bg = _statuses(state)[-1].background_items or []
+    assert [(item.kind, item.item_id, item.working) for item in bg] == [("agent", "child-1", True)]
+
+    # Child completion via subAgentActivity clears it immediately.
+    transport.emit(
+        "item/completed",
+        {
+            "threadId": "thread-1",
+            "turnId": "t1",
+            "item": {
+                "type": "subAgentActivity",
+                "id": "act-1",
+                "agentPath": "/child-1",
+                "agentThreadId": "child-1",
+                "kind": "completed",
+            },
+        },
+    )
+    driver.drain()
+    driver.publish_status()
+    assert _statuses(state)[-1].background_items == []
+
+    # Child lifecycle turn/started reopens it; unavailable clears it.
+    transport.emit(
+        "turn/started",
+        {"threadId": "child-1", "turn": {"id": "ct-2", "status": "inProgress", "items": []}},
+    )
+    driver.drain()
+    driver.publish_status()
+    assert len(_statuses(state)[-1].background_items or []) == 1
+
+    driver.status = "unavailable"
+    driver.publish_status()
+    assert _statuses(state)[-1].background_items == []

@@ -1,17 +1,26 @@
 """Attach one opted-in thread and expose its scoped live frames and history."""
 
 import asyncio
+from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from base.api_contracts.harness.model.reasoning_effort import EFFORT_VOCAB
 from base.host.boundary.json_values import is_object_list
 from base.lm.harness.delivery import HarnessInput
 
 from .admission import rejection_reason
-from .frames import INVALID_REQUEST, JsonObject, JsonRpcError, TransportClosedError, as_object
+from .frames import (
+    INVALID_REQUEST,
+    JsonObject,
+    JsonRpcError,
+    TransportClosedError,
+    as_object,
+    as_text,
+)
 from .requests import (
     INITIALIZED,
     initialize_request,
@@ -26,12 +35,34 @@ type Frame = tuple[str, JsonObject]
 
 _NOTIFICATIONS = {
     "thread/status/changed",
+    "thread/settings/updated",
+    "model/rerouted",
+    "thread/tokenUsage/updated",
     "turn/started",
     "turn/completed",
     "item/started",
     "item/completed",
     "item/agentMessage/delta",
+    "item/reasoning/summaryTextDelta",
+    "item/reasoning/textDelta",
 }
+_CHILD_NOTIFICATIONS = frozenset(
+    {"thread/status/changed", "turn/started", "turn/completed", "error"}
+)
+_MAX_CHILD_FRAMES = 2048
+
+
+def validated_reasoning_effort(raw: object) -> str | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise TypeError(f"Invalid Codex reasoning effort: {raw!r}")
+    effort = raw.strip()
+    if not effort:
+        return None
+    if effort not in EFFORT_VOCAB:
+        raise ValueError(f"Unknown Codex reasoning effort: {effort!r}")
+    return effort
 
 
 class DesktopTurn(BaseModel):
@@ -41,6 +72,8 @@ class DesktopTurn(BaseModel):
     items: list[JsonObject]
     error: JsonObject | None = None
     duration_ms: int | None = Field(default=None, alias="durationMs")
+    started_at: int | None = Field(default=None, alias="startedAt")
+    completed_at: int | None = Field(default=None, alias="completedAt")
 
 
 class DesktopPage(BaseModel):
@@ -98,6 +131,24 @@ def input_text(item: JsonObject) -> str:
     )
 
 
+def input_images(item: JsonObject) -> tuple[tuple[Literal["url", "local_path"], str], ...]:
+    content = item.get("content")
+    if not is_object_list(content):
+        return ()
+    images: list[tuple[Literal["url", "local_path"], str]] = []
+    for block in map(as_object, content):
+        kind = block.get("type")
+        if kind == "image":
+            uri = as_text(block.get("url")) or as_text(block.get("image_url"))
+            if uri:
+                images.append(("url", uri))
+        elif kind == "localImage":
+            path = as_text(block.get("path"))
+            if path:
+                images.append(("local_path", path))
+    return tuple(images)
+
+
 def _steer_rejected(error: JsonRpcError, expected: str) -> bool:
     return rejection_reason(error.code, error.message) is not None or (
         error.code == INVALID_REQUEST
@@ -112,8 +163,14 @@ class DesktopSession:
     transport: AppServerTransport
     wake: asyncio.Event
     frames: list[Frame] = field(default_factory=list, init=False)
+    child_frames: deque[Frame] = field(
+        default_factory=lambda: deque(maxlen=_MAX_CHILD_FRAMES), init=False
+    )
     failure: str | None = field(default=None, init=False)
     subscribed: bool = field(default=False, init=False)
+    model: str | None = field(default=None, init=False)
+    reasoning_effort: str | None = field(default=None, init=False)
+    rollout_path: str | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         _ = required_id(self.thread_id)
@@ -121,7 +178,13 @@ class DesktopSession:
         self.transport.on_closed(self._closed)
 
     def _notification(self, method: str, params: JsonObject) -> None:
-        if params.get("threadId") != self.thread_id or method not in _NOTIFICATIONS:
+        target = params.get("threadId")
+        if target != self.thread_id:
+            if isinstance(target, str) and target and method in _CHILD_NOTIFICATIONS:
+                self.child_frames.append((method, params))
+                self.wake.set()
+            return
+        if method not in _NOTIFICATIONS:
             return
         if len(self.frames) >= 8192:
             raise ValueError("Too many buffered Codex notifications")
@@ -132,10 +195,23 @@ class DesktopSession:
         self.failure = reason
         self.wake.set()
 
+    def _capture_metadata(self, response: JsonObject, thread: JsonObject) -> None:
+        raw_model = as_text(response.get("model")) or as_text(thread.get("model"))
+        if raw_model and raw_model.strip():
+            self.model = raw_model.strip()
+        if "reasoningEffort" in response:
+            self.reasoning_effort = validated_reasoning_effort(response.get("reasoningEffort"))
+        elif "reasoningEffort" in thread:
+            self.reasoning_effort = validated_reasoning_effort(thread.get("reasoningEffort"))
+        raw_path = as_text(thread.get("path"))
+        if raw_path and raw_path.strip():
+            self.rollout_path = raw_path.strip()
+
     def _status(self, response: JsonObject) -> ThreadStatus:
         thread = as_object(response.get("thread"))
         if thread.get("id") != self.thread_id:
             raise DesktopAttachError("Daemon did not prove ownership of the selected thread")
+        self._capture_metadata(response, thread)
         return thread_status(thread.get("status"))
 
     async def read_status(self) -> ThreadStatus:
@@ -170,6 +246,11 @@ class DesktopSession:
 
     def drain(self) -> list[Frame]:
         frames, self.frames = self.frames, []
+        return frames
+
+    def drain_child_frames(self) -> list[Frame]:
+        frames = list(self.child_frames)
+        self.child_frames.clear()
         return frames
 
     async def history(

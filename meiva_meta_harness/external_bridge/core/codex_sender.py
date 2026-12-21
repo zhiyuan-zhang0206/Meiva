@@ -33,6 +33,7 @@ class CodexSender:
     bridge: BridgeClient
     state: CodexState
     session: Callable[[asyncio.Event], DesktopSession]
+    clock: Callable[[], float] | None = None
 
     async def _flush(self) -> None:
         while events := self.state.pending(25):
@@ -159,7 +160,7 @@ class CodexSender:
     async def _serve(self, wake: asyncio.Event) -> None:
         # The Host proves the claim before opening any provider connection.
         _ = await self.bridge.pull(0)
-        driver = CodexDriver(self.session(wake), self.state)
+        driver = CodexDriver(self.session(wake), self.state, clock=self.clock)
         try:
             await driver.attach()
             _log.info(

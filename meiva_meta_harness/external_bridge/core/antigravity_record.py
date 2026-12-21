@@ -1,17 +1,13 @@
 """Project the selected Cascade's complete transcript rows at the Bridge boundary."""
 
-import base64
 import json
 import logging
 import math
-import os
-import stat as stat_mod
 from collections import defaultdict
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-from io import BytesIO
 from os import stat_result
 from pathlib import Path
 
@@ -28,7 +24,6 @@ from base.api_contracts.harness.arp.events import HarnessCause, ToolUse
 from base.api_contracts.harness.arp.events import ToolResult as ArpToolResult
 from base.api_contracts.harness.values import TimelineItem
 from base.api_contracts.runtime_event import ImageDimensions
-from base.host.boundary.image_probe import verified_image_dimensions
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.antigravity import BackgroundState
 from base.lm.harness.antigravity.config import split_antigravity_model_effort
@@ -58,6 +53,12 @@ from base.lm.harness.session.transcript.record_file import (
 )
 
 from .antigravity_input_hold import InputHoldBuffer, ReadyDraft
+from .inline_media import (
+    ALLOWED_IMAGE_MIMES,
+    inline_image_budgets,
+    inline_image_entry,
+    read_media_file,
+)
 from .state import Checkpoint, NativeOpening
 
 _log = logging.getLogger(__name__)
@@ -65,14 +66,6 @@ _ANCHOR_BYTES = 4096
 _MAX_PAYLOAD_BYTES = 128 * 1024
 _ITEMS_PER_ROW = 1_000_000
 _FLAGGED = ("status:", "error:")
-_ALLOWED_IMAGE_MIMES = frozenset({"image/jpeg", "image/png", "image/webp", "image/gif"})
-_MAX_SOURCE_IMAGE_BYTES = 16 * 1024 * 1024
-# Keep inline user-image data URIs well below the browser SSE MAX_FRAME_BYTES (256 KiB).
-_MAX_SSE_IMAGE_B64_BYTES = 220 * 1024
-_MAX_INLINE_MESSAGE_BYTES = 160 * 1024
-_MIN_INLINE_IMAGE_BYTES = 16 * 1024
-_WEBP_QUALITIES = (82, 72, 60, 48)
-_MAX_EDGES = (None, 1600, 1280, 960, 640)
 _BACKGROUND_LABEL_LIMIT = 120
 _FAILED_TOOL_STATUSES = frozenset({ToolStatus.ERROR, ToolStatus.DENIED, ToolStatus.ABORTED})
 
@@ -122,90 +115,6 @@ def _payload(draft: TimelineDraft) -> str:
     return text
 
 
-def _read_media_file(path: Path, *, media_root: Path | None) -> bytes | None:
-    if not path.is_absolute():
-        return None
-    if media_root is not None:
-        resolved = path.resolve(strict=True)
-        root = media_root.resolve(strict=True)
-        if not resolved.is_relative_to(root):
-            _log.debug("Ignoring Antigravity media outside Cascade directory: %s", path.name)
-            return None
-        target = resolved
-    else:
-        target = path
-    fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW)
-    try:
-        info = os.fstat(fd)
-        if not stat_mod.S_ISREG(info.st_mode) or info.st_size <= 0:
-            return None
-        if info.st_size > _MAX_SOURCE_IMAGE_BYTES:
-            _log.debug(
-                "Skipping oversized Antigravity media file: %s (%d B)", path.name, info.st_size
-            )
-            return None
-        with os.fdopen(fd, "rb") as stream:
-            fd = -1
-            data = stream.read(_MAX_SOURCE_IMAGE_BYTES + 1)
-    finally:
-        if fd >= 0:
-            os.close(fd)
-    if not data or len(data) > _MAX_SOURCE_IMAGE_BYTES:
-        return None
-    return data
-
-
-def _fit_inline_webp(raw: bytes, *, max_bytes: int) -> tuple[bytes, tuple[int, int]] | None:
-    from PIL import Image, ImageOps, UnidentifiedImageError
-
-    try:
-        with Image.open(BytesIO(raw)) as opened:
-            image = ImageOps.exif_transpose(opened)
-            has_alpha = image.mode in ("RGBA", "LA") or (
-                image.mode == "P" and "transparency" in image.info
-            )
-            converted = image.convert("RGBA" if has_alpha else "RGB")
-    except (Image.DecompressionBombError, OSError, UnidentifiedImageError, ValueError):
-        return None
-    for edge in _MAX_EDGES:
-        if edge is not None and max(converted.size) > edge:
-            candidate = converted.copy()
-            candidate.thumbnail((edge, edge), Image.Resampling.LANCZOS)
-        else:
-            candidate = converted
-        for quality in _WEBP_QUALITIES:
-            buf = BytesIO()
-            candidate.save(buf, format="WEBP", quality=quality, method=4)
-            encoded = buf.getvalue()
-            if len(encoded) <= max_bytes:
-                return encoded, candidate.size
-    return None
-
-
-def _inline_image_entry(
-    raw: bytes,
-    mime_type: str,
-    *,
-    per_image_budget: int,
-    remaining_budget: int,
-) -> tuple[str, ImageDimensions, int] | None:
-    dims = verified_image_dimensions(raw, expected_mime=mime_type)
-    if dims is None:
-        return None
-    limit = min(per_image_budget, remaining_budget)
-    if limit <= 0:
-        return None
-    if len(raw) <= limit:
-        data_uri = f"data:{mime_type};base64,{base64.b64encode(raw).decode('ascii')}"
-        return data_uri, ImageDimensions(width=dims[0], height=dims[1]), len(raw)
-    fitted = _fit_inline_webp(raw, max_bytes=limit)
-    if fitted is None:
-        return None
-    encoded, out_dims = fitted
-    data_uri = f"data:image/webp;base64,{base64.b64encode(encoded).decode('ascii')}"
-    return data_uri, ImageDimensions(width=out_dims[0], height=out_dims[1]), len(encoded)
-
-
 def _media_entries(row: FileRow | None) -> list[tuple[str, Path]]:
     if row is None or row.row.get("type") != "USER_INPUT" or row.row.get("status") != "DONE":
         return []
@@ -218,7 +127,7 @@ def _media_entries(row: FileRow | None) -> list[tuple[str, Path]]:
             continue
         mime = entry.get("mime_type")
         uri = entry.get("uri")
-        if isinstance(mime, str) and mime in _ALLOWED_IMAGE_MIMES and isinstance(uri, str) and uri:
+        if isinstance(mime, str) and mime in ALLOWED_IMAGE_MIMES and isinstance(uri, str) and uri:
             entries.append((mime, Path(uri)))
     return entries
 
@@ -232,10 +141,10 @@ def _load_inline_image(
     remaining_budget: int,
 ) -> tuple[str, ImageDimensions, int] | None:
     try:
-        raw = _read_media_file(path, media_root=media_root)
+        raw = read_media_file(path, media_root=media_root)
         if raw is None:
             return None
-        packed = _inline_image_entry(
+        packed = inline_image_entry(
             raw, mime, per_image_budget=per_image_budget, remaining_budget=remaining_budget
         )
     except (OSError, ValueError, RuntimeError) as error:
@@ -255,10 +164,7 @@ def _user_input_media(
     entries = _media_entries(row)
     if not entries:
         return None, None
-    max_raw = min(
-        _MAX_INLINE_MESSAGE_BYTES, max(0, (_MAX_SSE_IMAGE_B64_BYTES - text_bytes) * 3 // 4)
-    )
-    per_image = max(_MIN_INLINE_IMAGE_BYTES, max_raw // len(entries))
+    max_raw, per_image = inline_image_budgets(len(entries), text_bytes=text_bytes)
     images: list[str] = []
     dimensions: list[ImageDimensions | None] = []
     used = 0

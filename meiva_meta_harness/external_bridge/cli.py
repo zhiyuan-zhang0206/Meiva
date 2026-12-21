@@ -6,6 +6,7 @@ import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from uuid import UUID
 
@@ -30,10 +31,15 @@ from meiva_meta_harness.external_bridge.core.antigravity_record import Antigravi
 from meiva_meta_harness.external_bridge.core.antigravity_session import AntigravitySession
 from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender, sender_lock
 from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient
+from meiva_meta_harness.external_bridge.core.codex_socket import discover_codex_daemon_socket
 from meiva_meta_harness.external_bridge.core.state import open_state
 
 _log = logging.getLogger(__name__)
 _LABEL_SUFFIX = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+_BRIDGE_LAUNCHD_LIFECYCLE: Mapping[str, object] = {
+    "LimitLoadToSessionType": "Aqua",
+    **SERVICE_UNIT_LIFECYCLE,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,7 +74,8 @@ class _ParsedBridgeArgs(_BridgeArgs):
 
 class _DesktopArgs(_BridgeArgs):
     thread_id: str
-    daemon_socket: Path
+    daemon_socket: Path | None = None
+    install_launchd: str | None = None
 
 
 def build_parser(*, desktop: bool = False) -> argparse.ArgumentParser:
@@ -92,7 +99,16 @@ def build_parser(*, desktop: bool = False) -> argparse.ArgumentParser:
         _ = parser.add_argument(
             "--thread-id", required=True, help="Explicitly claimed Codex thread."
         )
-        _ = parser.add_argument("--daemon-socket", type=Path, required=True)
+        _ = parser.add_argument(
+            "--daemon-socket",
+            type=Path,
+            help="Override automatic Codex daemon control socket discovery (absolute path).",
+        )
+        _ = parser.add_argument(
+            "--install-launchd",
+            metavar="SUFFIX",
+            help="Write the local Codex LaunchAgent with this label suffix, without starting it.",
+        )
         return parser
     _ = parser.add_argument("--session-id", required=True, help="Local Cascade identifier.")
     _ = parser.add_argument("--transcript-path", type=Path, help="Override transcript file path.")
@@ -174,7 +190,14 @@ def _pairing(path: Path) -> str:
 
 async def _run_desktop(args: _DesktopArgs, ctx: BridgeCliContext) -> None:
     binding = _binding(args, Harness.CODEX, args.thread_id)
-    endpoint = CodexEndpoint(args.daemon_socket, ctx.uid, ctx.darwin)
+    discover = partial(discover_codex_daemon_socket, home_dir=ctx.home_dir, environ=ctx.environ)
+    endpoint = CodexEndpoint(
+        args.daemon_socket,
+        ctx.uid,
+        ctx.darwin,
+        discover=discover if args.daemon_socket is None else None,
+        clock=ctx.clock,
+    )
     async with httpx.AsyncClient(trust_env=False) as http:
         bridge = BridgeClient(
             args.bridge_url,
@@ -229,14 +252,37 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
             ).run()
 
 
-def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext, suffix: str) -> Path:
-    binding = _binding(args, Harness.ANTIGRAVITY, args.session_id)
-    if args.ls_address is not None or args.csrf_token is not None:
-        raise ValueError("The installed LaunchAgent uses automatic endpoint discovery")
-    if _LABEL_SUFFIX.fullmatch(suffix) is None or ".." in suffix:
-        raise ValueError(f"Invalid bridge label suffix: {suffix!r}")
-    label = f"meiva.bridge.antigravity.{suffix}"
-    state = args.state_dir.resolve()
+def _write_bridge_launchd(
+    *,
+    label: str,
+    program: list[str],
+    state: Path,
+    ctx: BridgeCliContext,
+    extra_env: Mapping[str, str] | None = None,
+) -> Path:
+    logs = state / "logs"
+    plist = ctx.home_dir / "Library" / "LaunchAgents" / f"{label}.plist"
+    environment = {key: value for key, value in ctx.environ.items() if key in BASE_OS_KEYS}
+    environment["HOME"] = str(ctx.home_dir.resolve())
+    for key, value in (extra_env or {}).items():
+        environment[key] = value
+    rendered = render_unit_plist(
+        label=label,
+        program_arguments=program,
+        working_directory=state,
+        stdout_path=logs / f"{label}.stdout.log",
+        stderr_path=logs / f"{label}.stderr.log",
+        environment=environment,
+        lifecycle=_BRIDGE_LAUNCHD_LIFECYCLE,
+    )
+    logs.mkdir(parents=True, exist_ok=True)
+    write_launchd_plist(plist, rendered)
+    return plist
+
+
+def _base_program(
+    args: _BridgeArgs, binding: BridgeBinding, ctx: BridgeCliContext, *, subcommand: str | None
+) -> list[str]:
     program = [
         str(ctx.python_executable.parent.resolve() / ctx.python_executable.name),
         "-I",
@@ -246,47 +292,86 @@ def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext, suffix: str
         "utf8",
         "-m",
         "meiva_meta_harness.external_bridge",
-        "--bridge-url",
-        args.bridge_url,
-        "--token-file",
-        str(args.token_file.resolve()),
-        "--agent-uuid",
-        str(binding.agent_uuid),
-        "--binding-id",
-        binding.binding_id,
-        "--generation",
-        str(binding.generation),
-        "--pairing-file",
-        str(args.pairing_file.resolve()),
-        "--session-id",
-        args.session_id,
-        "--state-dir",
-        str(state),
     ]
+    if subcommand is not None:
+        program.append(subcommand)
+    program.extend(
+        (
+            "--bridge-url",
+            args.bridge_url,
+            "--token-file",
+            str(args.token_file.resolve()),
+            "--agent-uuid",
+            str(binding.agent_uuid),
+            "--binding-id",
+            binding.binding_id,
+            "--generation",
+            str(binding.generation),
+            "--pairing-file",
+            str(args.pairing_file.resolve()),
+        )
+    )
+    return program
+
+
+def _validate_launchd_suffix(suffix: str) -> None:
+    if _LABEL_SUFFIX.fullmatch(suffix) is None or ".." in suffix:
+        raise ValueError(f"Invalid bridge label suffix: {suffix!r}")
+
+
+def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext, suffix: str) -> Path:
+    binding = _binding(args, Harness.ANTIGRAVITY, args.session_id)
+    if args.ls_address is not None or args.csrf_token is not None:
+        raise ValueError("The installed LaunchAgent uses automatic endpoint discovery")
+    _validate_launchd_suffix(suffix)
+    state = args.state_dir.resolve()
+    program = _base_program(args, binding, ctx, subcommand=None)
+    program.extend(("--session-id", args.session_id, "--state-dir", str(state)))
     if args.transcript_path is not None:
         program.extend(("--transcript-path", str(args.transcript_path.resolve())))
-    logs = state / "logs"
-    plist = ctx.home_dir / "Library" / "LaunchAgents" / f"{label}.plist"
-    environment = {key: value for key, value in ctx.environ.items() if key in BASE_OS_KEYS}
-    environment["HOME"] = str(ctx.home_dir.resolve())
-    rendered = render_unit_plist(
-        label=label,
-        program_arguments=program,
-        working_directory=state,
-        stdout_path=logs / f"{label}.stdout.log",
-        stderr_path=logs / f"{label}.stderr.log",
-        environment=environment,
-        lifecycle=SERVICE_UNIT_LIFECYCLE,
+    return _write_bridge_launchd(
+        label=f"meiva.bridge.antigravity.{suffix}",
+        program=program,
+        state=state,
+        ctx=ctx,
+        extra_env={},
     )
-    logs.mkdir(parents=True, exist_ok=True)
-    write_launchd_plist(plist, rendered)
-    return plist
+
+
+def _install_codex_launchd(args: _DesktopArgs, ctx: BridgeCliContext, suffix: str) -> Path:
+    binding = _binding(args, Harness.CODEX, args.thread_id)
+    if args.daemon_socket is not None and not args.daemon_socket.is_absolute():
+        raise ValueError("The Codex daemon socket path must be absolute")
+    _validate_launchd_suffix(suffix)
+    state = args.state_dir.resolve()
+    program = _base_program(args, binding, ctx, subcommand="codex-desktop")
+    program.extend(("--thread-id", args.thread_id, "--state-dir", str(state)))
+    if args.daemon_socket is not None:
+        program.extend(("--daemon-socket", str(args.daemon_socket.resolve())))
+    extra_env: dict[str, str] = {}
+    raw_codex_home = ctx.environ.get("CODEX_HOME", "").strip()
+    if raw_codex_home:
+        extra_env["CODEX_HOME"] = raw_codex_home
+    return _write_bridge_launchd(
+        label=f"meiva.bridge.codex.{suffix}",
+        program=program,
+        state=state,
+        ctx=ctx,
+        extra_env=extra_env,
+    )
 
 
 def run_cli(argv: Sequence[str], *, ctx: BridgeCliContext) -> int:
     if argv and argv[0] == "codex-desktop":
         desktop = build_parser(desktop=True).parse_args(list(argv[1:]))
-        asyncio.run(_run_desktop(_DesktopArgs.model_validate(vars(desktop)), ctx))
+        desktop_args = _DesktopArgs.model_validate(vars(desktop))
+        if desktop_args.install_launchd is not None:
+            _log.info(
+                "Installed bridge LaunchAgent %s",
+                _install_codex_launchd(desktop_args, ctx, desktop_args.install_launchd),
+            )
+        else:
+            asyncio.run(_run_desktop(desktop_args, ctx))
         return 0
     ns = build_parser().parse_args(list(argv))
     args = _ParsedBridgeArgs.model_validate(vars(ns))

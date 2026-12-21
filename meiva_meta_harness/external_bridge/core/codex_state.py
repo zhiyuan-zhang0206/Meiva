@@ -17,7 +17,7 @@ from base.api_contracts.external_bridge.wire import (
 )
 from base.api_contracts.harness.arp.events import AckSignal, InputInContext, InputReceived
 from base.db.sqlite.schema import SqliteSchema
-from base.host.boundary.untyped import object_of
+from base.host.boundary.untyped import object_of, object_sequence
 from meiva_meta_harness.storage.schemas.bridge import CODEX_BRIDGE_DB
 
 from .state import BridgeState, Checkpoint
@@ -30,6 +30,8 @@ class TurnView(BaseModel):
     origin: Origin | None = None
     completed: bool = False
     items: dict[str, BridgeProjection] = Field(default_factory=dict)
+    usage_steps: int = 0
+    last_usage_total: tuple[int, int, int, int, int] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +138,21 @@ class CodexState(BridgeState):
     def native_input(self, operation: str) -> NativeInput | None:
         with self._read() as conn:
             return _input(object_of(conn.execute(_BY_OPERATION, (operation,)).fetchone))
+
+    def live_usage_turns(self) -> frozenset[str]:
+        with self._read() as conn:
+            rows = object_sequence(
+                conn.execute("SELECT turn_id, projection FROM codex_turns").fetchall()
+            )
+        found: set[str] = set()
+        for row in rows:
+            match row:
+                case (str() as turn_id, str() as data):
+                    if TurnView.model_validate_json(data).usage_steps > 0:
+                        found.add(turn_id)
+                case _:
+                    raise ValueError("Malformed Codex Bridge turn state")
+        return frozenset(found)
 
     def record(self, operation: str, key: str, expected: str | None) -> NativeInput:
         with self._write() as conn:
