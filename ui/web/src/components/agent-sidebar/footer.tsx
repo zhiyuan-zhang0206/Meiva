@@ -8,14 +8,13 @@ import {
   Settings,
 } from "lucide-react";
 import * as Popover from "@radix-ui/react-popover";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { WindowSelect } from "@/components/agents/window-select";
 import { formatTokensCompact } from "@/lib/format/format-number";
 import { formatDuration } from "@/lib/format/item-summary";
-import { formatRelative, formatResetCountdown } from "@/lib/format/time";
 import {
   STATS_WINDOW_LABELS,
   STATS_WINDOWS,
@@ -23,7 +22,6 @@ import {
   useStatsWindow,
   type StatsWindowHours,
 } from "@/lib/agents/sidebar-stats";
-import type { StatusCard as StatusCardModel } from "@/lib/agents/status-card";
 import type { LiveHostUsage } from "@/lib/contracts/types";
 import {
   FLEX,
@@ -36,11 +34,10 @@ import { cn } from "@/lib/format/utils";
 import { useNow } from "@/lib/format/now/use-now";
 import { useStore } from "@/lib/state/store";
 import { useWallNow } from "@/lib/transport/transport-context";
-import { useTimeFormat } from "@/lib/format/use-time-format";
 
 import { SidebarIconButton } from "./icon-button";
 import { SubscriptionBalances } from "./subscription-balances";
-import { SETTINGS_TITLE, STATUS_PANEL_UPDATING } from "@/lib/shared-copy";
+import { SETTINGS_TITLE } from "@/lib/shared-copy";
 
 const AGENTS_USED_LABEL = "Agents Used";
 
@@ -73,7 +70,6 @@ export function StatusCards({
   const liveUsage = error ? undefined : stats;
   const errMsg = error ? "Current Agent Host usage is unavailable." : null;
   const failedWithoutData = errMsg !== null && liveUsage === undefined;
-  const firstLoad = liveUsage === undefined && error === null && fetching;
   const placeholder = "—";
   const windowMismatch = liveUsage !== undefined && liveUsage.window_hours !== windowHours;
   const windowedPlaceholder = windowMismatch ? "…" : placeholder;
@@ -182,7 +178,7 @@ export function StatusCards({
       <span className="truncate text-[10px] tracking-wide text-muted-foreground">
         {card.label}
       </span>
-      {firstLoad ? (
+      {fetching ? (
         <Spinner className="size-3" />
       ) : (
         <span className={cn(valueClass, "truncate")}>{card.value}</span>
@@ -196,9 +192,6 @@ export function StatusCards({
           <span className="text-[10px] tracking-wide text-muted-foreground">
             {"Status"}
           </span>
-          {fetching ? (
-            <Spinner className="size-3" label={STATUS_PANEL_UPDATING} />
-          ) : null}
           {failedWithoutData ? (
             <button
               type="button"
@@ -216,7 +209,7 @@ export function StatusCards({
           ) : null}
         </div>
       </div>
-      <SubscriptionBalances now={now} card={StatusCard} />
+      <SubscriptionBalances now={now} />
       <div className="border-t border-border">
         <div className={cn("items-center justify-between px-3 pt-1.5 pb-1", FLEX)}>
           <div className={cn("items-center gap-1.5 text-[10px] font-medium tracking-wide text-muted-foreground", FLEX)}>
@@ -238,7 +231,7 @@ export function StatusCards({
               if (picked !== undefined) onWindowChange(picked);
             }}
             ariaLabel={"Status time window"}
-            className="bg-transparent text-[10px] text-muted-foreground hover:text-foreground rounded px-1 py-0.5 cursor-pointer focus:outline-none"
+            className="bg-transparent text-[10px] text-muted-foreground hover:text-foreground rounded px-1 py-0.5 cursor-pointer"
           />
         </div>
         {usageNotice !== null && (
@@ -276,76 +269,6 @@ export function StatusCards({
 }
 
 // meiva:note
-// One status row: label + the primary value + optional
-// supporting text. Values and details wrap, preserving provider line breaks
-// so reset schedules remain readable without a hover. The empty state ("—")
-// means the card is declared but no value
-// row exists yet (no credential, or no refresh has run); `stale` dims a value
-// whose last write is old, so a stopped refresh cannot pass for a fresh one —
-// the age itself rides the tooltip.
-// meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
-function StatusCard({ card, now }: { card: StatusCardModel; now: Date }) {
-  const { formatAbsolute } = useTimeFormat();
-  const age = card.updatedAt !== null ? formatRelative(card.updatedAt, now) : null;
-  const title =
-    card.value === null
-      ? "No data yet"
-      : age !== null
-        ? `Updated ${age}`
-        : undefined;
-  return (
-    <div
-      title={title}
-      className={cn(
-        "gap-0.5 py-1.5",
-        MIN_W_0,
-        FLEX,
-        FLEX_COL,
-        card.stale && "opacity-60",
-      )}
-    >
-      <span className="break-words text-[11px] font-medium leading-4 text-muted-foreground">
-        {card.label}
-      </span>
-      <span
-        className={cn(
-          "whitespace-pre-line break-words text-[13px] font-medium leading-4 tabular-nums",
-          (card.status === "error" || card.status === "warn") ? "text-destructive" : "text-foreground",
-        )}
-      >
-        {card.value ?? "—"}
-      </span>
-      {card.detail ? (
-        <span className="whitespace-pre-line break-words text-[11px] leading-4 text-muted-foreground">
-          {card.detail}
-        </span>
-      ) : null}
-      {card.resets.length > 0 ? (
-        <div className={cn("flex-wrap items-center gap-x-2 gap-y-0.5", FLEX)}>
-          {card.resets.map((reset) => {
-            const remainingMs = Date.parse(reset.resets_at) - now.getTime();
-            const text = remainingMs <= 0
-              ? "awaiting refresh"
-              : remainingMs < 60_000
-                ? "resets soon"
-                : `resets in ${formatResetCountdown(reset.resets_at, now)}`;
-            return (
-              <span
-                key={reset.label}
-                title={formatAbsolute(reset.resets_at)}
-                className="text-[11px] leading-4 text-muted-foreground"
-              >
-                {reset.label} · {text}
-              </span>
-            );
-          })}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-// meiva:note
 // The spot an app's avatar row would occupy: Status (a chart icon that
 // opens a small popover panel) on the left, and the Settings modal trigger
 // on the right.
@@ -354,6 +277,12 @@ export function SidebarFooter() {
   const openSettingsModal = useStore((s) => s.openSettingsModal);
   const { windowHours, setWindowHours } = useStatsWindow();
   const [statusOpen, setStatusOpen] = useState(false);
+  // meiva:note
+  // Opening focuses the panel itself, not its first control: Radix would otherwise land on the
+  // Usage window picker and ring it before the reader touched it. Tab
+  // still reaches the picker, which then shows its keyboard ring.
+  // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
+  const statusPanel = useRef<HTMLDivElement>(null);
   const { stats, error: statsError, isFetching, refetch } = useStatsDashboard(windowHours, statusOpen);
 
   return (
@@ -382,9 +311,14 @@ export function SidebarFooter() {
           </Popover.Trigger>
           <Popover.Portal>
             <Popover.Content
+              ref={statusPanel}
               sideOffset={6}
               align="start"
               className={STATUS_POPOVER_CLASS}
+              onOpenAutoFocus={(event) => {
+                event.preventDefault();
+                statusPanel.current?.focus();
+              }}
             >
               <ScrollArea viewportClassName="max-h-[calc(var(--radix-popover-content-available-height)-2px)] overscroll-y-contain">
                 <StatusCards

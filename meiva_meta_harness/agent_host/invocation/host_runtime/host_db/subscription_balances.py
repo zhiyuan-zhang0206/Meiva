@@ -1,11 +1,13 @@
 # meiva:link meiva_meta_harness/agent_host/invocation/docs/subscription-balances.md
 
 import asyncio
+import binascii
 import json
 import os
 import re
 import subprocess
 import threading
+from base64 import urlsafe_b64decode
 from collections.abc import Awaitable, Callable, Generator, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
@@ -34,6 +36,7 @@ from base.lm.harness.antigravity import antigravity_usage_command
 from base.lm.harness.codex import JsonRpcError, TransportClosedError
 from base.lm.harness.codex.probe import probe_rate_limits
 from base.log import logger
+from meiva_meta_harness.domain.birth.harness_cli_login import cli_login
 
 _FRESHNESS = timedelta(minutes=30)
 _RETRY_DELAY = timedelta(minutes=1)
@@ -54,6 +57,7 @@ _AGY_WINDOWS: dict[str, tuple[Literal["session", "weekly"], int]] = {
     "weekly": ("weekly", 10080),
 }
 _AGY_AUTH_EMAIL_RE = re.compile(r"\bapplyAuthResult:\s+email=[ \t]*([^\s,]+)")
+_OPENAI_AUTH_CLAIM = "https://api.openai.com/auth"
 
 type _ProbeShouldSkip = Callable[[SubscriptionProvider, str], Awaitable[bool]]
 
@@ -80,7 +84,7 @@ class LocalSubscriptionBalances:
     discard_prior: Callable[[SubscriptionProvider, str | None], None]
     antigravity: tuple[Path, Path] | None = None
     codex: tuple[Path, Path] | None = None
-    claude: Path | None = None
+    claude: tuple[Path, Path] | None = None
     probe_log_dir: Path | None = None
     environ: Mapping[str, str] = field(default_factory=dict[str, str])
     _claude_lock: threading.Lock = field(
@@ -90,6 +94,9 @@ class LocalSubscriptionBalances:
         default_factory=_ProbeState, init=False, repr=False, compare=False
     )
     _codex_probe: _ProbeState = field(
+        default_factory=_ProbeState, init=False, repr=False, compare=False
+    )
+    _claude_probe: _ProbeState = field(
         default_factory=_ProbeState, init=False, repr=False, compare=False
     )
 
@@ -170,6 +177,14 @@ class LocalSubscriptionBalances:
             self._codex_probe, partial(self._refresh_codex, executable, user_home, should_skip)
         )
 
+    async def refresh_claude_login_once(self) -> bool:
+        if self.claude is None:
+            return False
+        executable, user_home = self.claude
+        return await self._refresh_once(
+            self._claude_probe, partial(self._refresh_claude_login, executable, user_home)
+        )
+
     async def _refresh_once(
         self, state: _ProbeState, refresh: Callable[[], Awaitable[bool]]
     ) -> bool:
@@ -217,6 +232,15 @@ class LocalSubscriptionBalances:
                         stop,
                         self._codex_probe,
                         partial(self.refresh_codex_once, should_skip),
+                        initial_delay_s=initial_delay_s,
+                    )
+                )
+            if self.claude is not None:
+                _ = tasks.create_task(
+                    self._refresh_until_stopped(
+                        stop,
+                        self._claude_probe,
+                        self.refresh_claude_login_once,
                         initial_delay_s=initial_delay_s,
                     )
                 )
@@ -273,7 +297,8 @@ class LocalSubscriptionBalances:
         self, executable: Path, user_home: Path, should_skip: _ProbeShouldSkip | None
     ) -> bool:
         async def select_account(payload: dict[str, object]) -> str | None:
-            account = _codex_account(payload, self._fallback_account("codex"))
+            auth = await asyncio.to_thread(read_codex_auth_identity, user_home / ".codex")
+            account = _codex_account(payload, self._fallback_account("codex"), auth)
             reading = await asyncio.to_thread(self._select_account, "codex", account)
             if reading is None or await self._can_defer(reading, self._codex_probe, should_skip):
                 return None
@@ -291,6 +316,31 @@ class LocalSubscriptionBalances:
         account, payload = result
         windows = parse_codex_rate_limits_json(payload)
         return await self._store_probe("codex", account, windows, self._codex_probe)
+
+    async def _refresh_claude_login(self, executable: Path, user_home: Path) -> bool:
+        # Claude Code has no usage endpoint; its windows arrive with ordinary turns. This check
+        # keeps the stored sample tied to the login the CLI reports now, so a signed-out or
+        # switched Host stops serving an old account's reading.
+        login = await asyncio.to_thread(
+            cli_login,
+            Harness.CLAUDE_CODE,
+            str(executable),
+            environment=self._probe_environment(Harness.CLAUDE_CODE, user_home),
+            now=self.clock(),
+        )
+        if login.signed_in is None or (login.signed_in and login.account_email is None):
+            return False
+        account = (
+            None
+            if login.account_email is None
+            else subscription_account_key(login.account_email, kind="email")
+        )
+        await asyncio.to_thread(self._confirm_claude_account, account)
+        return True
+
+    def _confirm_claude_account(self, account: str | None) -> None:
+        with self._claude_lock:
+            _ = self._select_account("claude", account)
 
     async def _can_defer(
         self,
@@ -425,7 +475,45 @@ class LocalSubscriptionBalances:
         )
 
 
-def _codex_account(payload: Mapping[str, object], fallback: str) -> str | None:
+@dataclass(frozen=True, slots=True)
+class CodexAuthIdentity:
+    """The ChatGPT user and email claims of the login stored in Codex's `auth.json`."""
+
+    user_id: str
+    email: str
+
+
+def read_codex_auth_identity(codex_home: Path) -> CodexAuthIdentity | None:
+    """Read the identity claims of Codex's stored ChatGPT login, or `None` when unreadable.
+
+    Only the `id_token` payload's user ID and email are read; tokens are never kept.
+    """
+    try:
+        stored = object_of(json.loads, (codex_home / "auth.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    tokens = stored.get("tokens") if is_object_dict(stored) else None
+    id_token = tokens.get("id_token") if is_object_dict(tokens) else None
+    parts = id_token.split(".") if isinstance(id_token, str) else []
+    if len(parts) != 3:
+        return None
+    try:
+        claims = object_of(json.loads, urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return None
+    auth = claims.get(_OPENAI_AUTH_CLAIM) if is_object_dict(claims) else None
+    user_id = auth.get("chatgpt_user_id") if is_object_dict(auth) else None
+    email = claims.get("email") if is_object_dict(claims) else None
+    if not isinstance(user_id, str) or not user_id.strip():
+        return None
+    if not isinstance(email, str) or not email.strip():
+        return None
+    return CodexAuthIdentity(user_id=user_id, email=email)
+
+
+def _codex_account(
+    payload: Mapping[str, object], fallback: str, auth: CodexAuthIdentity | None
+) -> str | None:
     # The app-server response may omit account when there is no associated login.
     if not isinstance(payload.get("requiresOpenaiAuth"), bool):
         raise TypeError("Codex returned no account status")
@@ -436,9 +524,12 @@ def _codex_account(payload: Mapping[str, object], fallback: str) -> str | None:
     if isinstance(user_id, str) and user_id.strip():
         return subscription_account_key(user_id, kind="user")
     email = account.get("email")
-    if isinstance(email, str) and email.strip():
-        return subscription_account_key(email, kind="email")
-    return fallback
+    if not isinstance(email, str) or not email.strip():
+        return fallback
+    # Older CLIs omit `userId`; the stored login supplies it only when it is the same account.
+    if auth is not None and auth.email.strip().lower() == email.strip().lower():
+        return subscription_account_key(auth.user_id, kind="user")
+    return subscription_account_key(email, kind="email")
 
 
 def parse_codex_rate_limits_json(payload: Mapping[str, object]) -> tuple[SubscriptionWindow, ...]:

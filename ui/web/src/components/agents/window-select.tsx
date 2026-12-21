@@ -30,10 +30,12 @@ export function WindowSelect({
 }) {
   // meiva:note
   // Keep the native picker at 16px to prevent iOS focus zoom. Its visible
-  // label inherits the compact surface typography independently.
+  // label inherits the compact surface typography independently. The ring
+  // follows keyboard focus only (`:focus-visible`): a picker chosen by pointer
+  // keeps focus afterwards and must not stay ringed.
   // meiva:link ui/web/src/docs/frontend-components/inspector/queries-and-refresh.md
   return (
-    <span className={cn("relative inline-flex items-center gap-1 focus-within:ring-1 focus-within:ring-ring", className)}>
+    <span className={cn("relative inline-flex items-center gap-1 has-[:focus-visible]:ring-1 has-[:focus-visible]:ring-ring", className)}>
       <span aria-hidden="true">{options.find((option) => option.value === value)?.label}</span>
       <ChevronDown aria-hidden="true" className="size-3 shrink-0" />
       <select

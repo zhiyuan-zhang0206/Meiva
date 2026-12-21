@@ -175,7 +175,7 @@ async def prepare_host(
         balance_db.discard_prior_accounts,
         antigravity=None if config.antigravity is None else (config.antigravity, process.user_home),
         codex=None if config.codex is None else (config.codex, process.user_home),
-        claude=config.claude,
+        claude=None if config.claude is None else (config.claude, process.user_home),
         probe_log_dir=run_dir(home),
         environ=process.environ,
     )

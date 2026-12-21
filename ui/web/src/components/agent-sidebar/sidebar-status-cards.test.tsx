@@ -137,7 +137,7 @@ describe("current Host Usage popover", () => {
     openStatus();
     const panel = await screen.findByRole("region", { name: "Balances" });
     expect(await screen.findByText(/0% remaining/)).toBeTruthy();
-    expect(screen.getByText(/resets in/).getAttribute("title")).toBeTruthy();
+    expect(screen.getByText(/Resets in/).getAttribute("title")).toBeTruthy();
     expect(screen.getByText("Claude Code")).toBeTruthy();
     expect(screen.getByText("Antigravity · Claude and GPT models")).toBeTruthy();
     expect(screen.getByText(/45% remaining/)).toBeTruthy();
@@ -181,7 +181,11 @@ describe("current Host Usage popover", () => {
     openStatus();
     await screen.findByRole("region", { name: "Balances" });
     expect(await screen.findByText(/81\.2% remaining/)).toBeTruthy();
-    expect(screen.getByText(/7d · 100% remaining[\s\S]*5h · 100% remaining/)).toBeTruthy();
+    const claudeGpt = screen.getByText("Antigravity · Claude and GPT models").closest("div")!.parentElement!;
+    expect(within(claudeGpt).getAllByRole("meter").map((meter) => meter.getAttribute("aria-label")))
+      .toEqual(["7d quota used", "5h quota used"]);
+    expect(claudeGpt.textContent).toContain("7d0% used · 100% remaining");
+    expect(claudeGpt.textContent).toContain("5h0% used · 100% remaining");
     expect(screen.queryByText(/Reset time unavailable/)).toBeNull();
     expect(screen.queryByText(/Stale reading/)).toBeNull();
   });
@@ -215,7 +219,8 @@ describe("current Host Usage popover", () => {
     expect(panel.getByText("Codex · work-plan")).toBeTruthy();
     for (const { node, remaining } of accounts) {
       expect(panel.getByText(node)).toBeTruthy();
-      expect(panel.getByText(`5h · ${remaining}% remaining`)).toBeTruthy();
+      expect(panel.getByText(`${100 - remaining}% used`).parentElement?.textContent)
+        .toBe(`${100 - remaining}% used · ${remaining}% remaining`);
     }
     expect(panel.queryByText(/(?:id-|host-)0123456789abcdef/)).toBeNull();
   });
@@ -349,5 +354,126 @@ describe("current Host Usage popover", () => {
     );
     expect(block.querySelectorAll("[title]")).toHaveLength(0);
     expect(screen.queryByText("Attention history is unavailable.")).toBeNull();
+  });
+});
+
+describe("subscription pacing meters", () => {
+  const now = new Date(SCENARIO_NOW);
+  const inMinutes = (minutes: number) => new Date(now.getTime() + minutes * 60_000).toISOString();
+  const HOUR = 60;
+  const DAY = 24 * HOUR;
+
+  function renderBalances(windows: LiveSubscriptionBalances["entries"][number]["windows"]) {
+    const balances = vi.fn<() => Promise<LiveSubscriptionBalances>>().mockResolvedValue({
+      observed_at: now.toISOString(), unavailable_hosts: [],
+      entries: [{ node: "main-mini", account: "id-0123456789abcdef0123456789abcdef", provider: "codex",
+        observed_at: inMinutes(-1), expires_at: inMinutes(29), windows }],
+    });
+    wrap(
+      <ApiProvider api={{ ...transport, nodeStatus: { ...transport.nodeStatus, balances } }}>
+        <WallClockProvider wallNow={() => now.getTime()}>
+          <AgentSidebar {...handlers} />
+        </WallClockProvider>
+      </ApiProvider>,
+    );
+    openStatus();
+  }
+
+  function meter(label: string): HTMLElement {
+    return screen.getByRole("meter", { name: `${label} quota used` });
+  }
+
+  function tickLeft(label: string): number | null {
+    const tick = within(meter(label)).queryByTestId("quota-time-tick");
+    return tick === null ? null : Number.parseFloat(tick.style.left);
+  }
+
+  it("fills the used share, writes used and remaining, and marks elapsed window time", async () => {
+    renderBalances([
+      { group: "default", name: "primary", duration_minutes: 5 * HOUR, remaining_percent: 85,
+        resets_at: inMinutes(3 * HOUR) },
+      { group: "default", name: "secondary", duration_minutes: 7 * DAY, remaining_percent: 60,
+        resets_at: inMinutes(5 * DAY) },
+    ]);
+    await screen.findByRole("meter", { name: "7d quota used" });
+    const weekly = meter("7d");
+    expect(weekly.getAttribute("aria-valuenow")).toBe("40");
+    expect(within(weekly).getByTestId("quota-used-fill").style.width).toBe("40%");
+    expect(screen.getByText("40% used").parentElement?.textContent).toBe("40% used · 60% remaining");
+    expect(screen.getByText("15% used").parentElement?.textContent).toBe("15% used · 85% remaining");
+    expect(within(meter("5h")).getByTestId("quota-used-fill").style.width).toBe("15%");
+    expect(tickLeft("5h")).toBeCloseTo(40);
+    expect(tickLeft("7d")).toBeCloseTo((2 / 7) * 100);
+    expect(weekly.getAttribute("aria-valuetext")).toBe("40% used, 28.6% of the window elapsed");
+    expect(screen.getByText("Resets in 5d")).toBeTruthy();
+  });
+
+  it("omits the time marker whenever the window's time progress is unknown", async () => {
+    renderBalances([
+      { group: "default", name: "primary", duration_minutes: null, remaining_percent: 70,
+        resets_at: inMinutes(HOUR) },
+      { group: "default", name: "secondary", duration_minutes: 7 * DAY, remaining_percent: 50,
+        resets_at: null },
+    ]);
+    await screen.findByRole("meter", { name: "Primary window quota used" });
+    expect(tickLeft("Primary window")).toBeNull();
+    expect(tickLeft("7d")).toBeNull();
+    expect(meter("7d").getAttribute("aria-valuetext")).toBe("50% used");
+    expect(screen.getByText("Reset time unavailable")).toBeTruthy();
+  });
+
+  it("omits the time marker for a passed reset or one beyond a single window", async () => {
+    renderBalances([
+      { group: "default", name: "primary", duration_minutes: 5 * HOUR, remaining_percent: 11,
+        resets_at: inMinutes(-10) },
+      { group: "default", name: "secondary", duration_minutes: 7 * DAY, remaining_percent: 100,
+        resets_at: inMinutes(8 * DAY) },
+    ]);
+    await screen.findByRole("meter", { name: "5h quota used" });
+    expect(tickLeft("5h")).toBeNull();
+    expect(tickLeft("7d")).toBeNull();
+    expect(screen.getByText("89% used").parentElement?.textContent).toBe("89% used · 11% remaining");
+    expect(screen.getByText(/Stale reading/)).toBeTruthy();
+    expect(screen.getByText("Awaiting refresh")).toBeTruthy();
+  });
+});
+
+describe("Status popover focus and loading indicators", () => {
+  it("opens without focusing or ringing the Usage window picker", async () => {
+    wrap(<AgentSidebar {...handlers} />);
+    openStatus();
+    const select = await screen.findByLabelText<HTMLSelectElement>("Status time window");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("dialog")));
+    expect(document.activeElement).not.toBe(select);
+    const ringed = select.parentElement!.className.split(" ");
+    expect(ringed).toContain("has-[:focus-visible]:ring-1");
+    expect(ringed.some((name) => name.startsWith("focus-within:") || name.startsWith("focus:"))).toBe(false);
+  });
+
+  it("spins only the Usage values, not the Status heading, while a new window loads", async () => {
+    let resolve6h: (value: LiveHostUsage) => void = () => undefined;
+    const usage = vi.fn((hours: LiveHostUsage["window_hours"]): Promise<LiveHostUsage> => {
+      const snapshot: LiveHostUsage = {
+        scope: "live_host_usage", unavailable_hosts: [], node: "mini", window_hours: hours,
+        as_of: "2026-12-13T08:25:14Z", recording_since: "2026-12-13T07:10:12Z",
+        activity: null, running: 0, tokens: null, cost_usd: null, subscription_cost_usd: null,
+      };
+      return hours === 6 ? new Promise((done) => { resolve6h = () => done(snapshot); }) : Promise.resolve(snapshot);
+    });
+    wrap(
+      <ApiProvider api={{ ...transport, nodeStatus: { ...transport.nodeStatus, usage } }}>
+        <AgentSidebar {...handlers} />
+      </ApiProvider>,
+    );
+    openStatus();
+    await screen.findByText("Observed on mini. Provider tokens and costs are unavailable.");
+    const heading = screen.getByText("Status").parentElement!;
+    fireEvent.change(screen.getByLabelText("Status time window"), { target: { value: "6" } });
+    await waitFor(() => expect(usage).toHaveBeenCalledWith(6, expect.any(AbortSignal)));
+    const tokens = screen.getByText("Tokens").parentElement!;
+    expect(tokens.querySelector(".animate-spin")).not.toBeNull();
+    expect(heading.querySelector(".animate-spin")).toBeNull();
+    resolve6h({} as LiveHostUsage);
+    await waitFor(() => expect(tokens.querySelector(".animate-spin")).toBeNull());
   });
 });

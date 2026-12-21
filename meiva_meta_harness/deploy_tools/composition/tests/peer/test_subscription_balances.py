@@ -58,7 +58,7 @@ def _local_balances(
     *,
     antigravity: tuple[Path, Path] | None = None,
     codex: tuple[Path, Path] | None = None,
-    claude: Path | None = None,
+    claude: tuple[Path, Path] | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> LocalSubscriptionBalances:
     database = prepare_host_balances(home, node, darwin=False)

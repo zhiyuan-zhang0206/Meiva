@@ -21,6 +21,7 @@ class LoginEvidence:
     signed_in: bool | None
     detail: str
     cli_stdout: str | None = None
+    account_email: str | None = None
 
 
 CliRunner = Callable[..., "subprocess.CompletedProcess[str]"]
@@ -72,9 +73,11 @@ def _answered_claude(done: subprocess.CompletedProcess[str], *, now: datetime) -
                 signed_in=False,
                 detail=f"claude auth status reports a login that expired at {expires.isoformat()}",
             )
+        email = record.get("email")
         return LoginEvidence(
             signed_in=True,
             detail=f"claude auth status reports a login ({record.get('authMethod') or 'unknown'})",
+            account_email=email.strip() if isinstance(email, str) and email.strip() else None,
         )
     if logged_in is False:
         return LoginEvidence(signed_in=False, detail="claude auth status reports no login")
