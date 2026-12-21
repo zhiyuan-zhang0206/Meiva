@@ -10,7 +10,7 @@ from collections.abc import Coroutine, Mapping
 from datetime import UTC, timedelta
 from functools import partial
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.system_zone import system_timezone as system_timezone_of
@@ -52,7 +52,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings imp
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_process import (
     HostProcess,
-    MeivaHarnessFallbacks,
+    MeivaHarnessConfigs,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.launch_args import (
     HostArguments,
@@ -180,27 +180,7 @@ def _reap_stale_deploys(
         _log.warning("Failed to reap stale deploy launchd plists", exc_info=True)
 
 
-def _meiva_harness_configs(
-    config: HostConfig,
-    homes: ProcessHomes,
-    environment: Mapping[str, str],
-) -> Mapping[UUID, MeivaHarnessConfig]:
-    if not any(entry.activate and entry.meiva_harness is not None for entry in config.agents):
-        return {}
-    from meiva_meta_harness.agent_host.invocation.host_runtime.serve.meiva_harness import (
-        meiva_harness_configs,
-    )
-
-    return meiva_harness_configs(
-        config,
-        homes=homes,
-        environment=environment,
-        credentials_uid=os.geteuid(),
-        darwin=sys.platform == "darwin",
-    )
-
-
-def _build_meiva_fallback(
+def _build_meiva_harness_config(
     entry: AgentConfig,
     *,
     config: HostConfig,
@@ -312,11 +292,6 @@ def main() -> None:
             homes=homes,
             launch_facts={HOST_NAME_ENV: config.node, "TZ": timezone_name},
         )
-        meiva_harness = _meiva_harness_configs(
-            config,
-            homes,
-            meiva_harness_environment,
-        )
         process = HostProcess(
             config,
             image,
@@ -329,7 +304,6 @@ def main() -> None:
             ),
             os.geteuid(),
             os.getpid(),
-            meiva_harness,
             lambda: secrets.token_hex(32),
             linked_files=linked_file_policy(
                 config, home, user_home, args.config, darwin=sys.platform == "darwin"
@@ -340,9 +314,9 @@ def main() -> None:
             config_path=args.config.resolve(),
             system_timezone=system_timezone,
             credentials=credentials,
-            meiva_harness_fallbacks=MeivaHarnessFallbacks(
+            meiva_harness=MeivaHarnessConfigs(
                 partial(
-                    _build_meiva_fallback,
+                    _build_meiva_harness_config,
                     config=config,
                     homes=homes,
                     environment=meiva_harness_environment,

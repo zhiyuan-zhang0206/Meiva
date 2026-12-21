@@ -104,7 +104,7 @@ class ManagedBirthFacts(StrictJSON):
 
 class ChatBirthConfig(StrictJSON):
     label: Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")] | None = None
-    harness: Literal[Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY]
+    harness: Harness
     executable: Path
     workspace_root: Path
     model: Annotated[str, Field(min_length=1)] | None = None

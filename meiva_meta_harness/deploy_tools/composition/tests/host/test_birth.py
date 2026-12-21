@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -12,9 +13,17 @@ import pytest
 from pydantic import ValidationError
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.live_chat import LiveHostModel
+from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.atomic_io import write_text_atomic
+from base.host.env.processes import ProcessHomes
 from meiva.support.context import AgentIdentity, MeivaContext
 from meiva.support.host_sdk import SpawnAgent
+from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from meiva_meta_harness.agent_host.invocation.external.meiva_harness import MeivaHarnessSessions
+from meiva_meta_harness.agent_host.invocation.external.meiva_harness_config import (
+    MeivaHarnessConfig,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
     ManagedBirthService,
@@ -35,11 +44,13 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.runtime_overrides import (
     RuntimeHarnesses,
+    RuntimeStore,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings import (
     build_local_birth_profiles,
     harness_config,
     linked_file_policy,
+    select_birth_profile,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.provision import provision
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
@@ -53,11 +64,18 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import
 from meiva_meta_harness.agent_host.invocation.host_runtime.routes import LocalRoutes
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.birth_workers import BirthWorkers
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_process import HostProcess
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_process import (
+    HostProcess,
+    MeivaHarnessConfigs,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.meiva_harness import (
+    meiva_harness_configs,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers import QueueWake
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     WorkerIdentity,
 )
+from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.lifecycle.instance import AlreadyRunningError, HeldInstanceLock
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     birth_fixture,
@@ -187,6 +205,7 @@ def test_local_birth_profiles_build_from_executables_and_workspace_root(
             "claude": executable,
             "codex": executable,
             "antigravity": executable,
+            "meiva_harness_executable": executable,
             "workspace_root": workspace,
             "enable_sdk": True,
         }
@@ -212,6 +231,7 @@ def test_local_birth_profiles_build_from_executables_and_workspace_root(
         Harness.CLAUDE_CODE,
         Harness.CODEX,
         Harness.ANTIGRAVITY,
+        Harness.MEIVA,
     )
 
 
@@ -383,6 +403,7 @@ def _managed_birth_state(
     numbering: AgentNumbering | None,
     with_managed_child: bool = False,
     with_profiles: bool = True,
+    meiva_harness_executable: Path | None = None,
 ) -> tuple[BirthRequest, ManagedBirthState, AgentConfig]:
     root.mkdir(parents=True, exist_ok=True)
     request, parent = birth_fixture(root)
@@ -392,6 +413,7 @@ def _managed_birth_state(
         update={
             "agent_numbering": numbering,
             "codex": Path("/usr/bin/false").resolve(),
+            "meiva_harness_executable": meiva_harness_executable,
             "workspace_root": workspace,
             "enable_sdk": True,
         }
@@ -544,7 +566,7 @@ class _RecordingHarness:
     def __init__(self) -> None:
         self.registered: list[UUID] = []
 
-    def make_settings(self, entry: AgentConfig) -> _FakeSettings:
+    def prepare_birth(self, entry: AgentConfig) -> _FakeSettings:
         return _FakeSettings(model=entry.model)
 
     def register_birth(self, entry: AgentConfig, _settings: _FakeSettings) -> None:
@@ -662,3 +684,194 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
         assert harness.registered == [_BIRTH_AGENT]
         await _assert_child_workspace_reads(routes, _BIRTH_AGENT, workspaces[_BIRTH_AGENT])
         stop.set()
+
+
+_MEIVA_MODEL = "claude-opus-5-5"
+
+
+def _meiva_launches(request: BirthRequest, state: ManagedBirthState) -> MeivaHarnessConfigs:
+    homes = ProcessHomes(request.home, request.home, request.home)
+
+    def build(entry: AgentConfig) -> MeivaHarnessConfig | None:
+        return meiva_harness_configs(
+            state.config.model_copy(update={"agents": [entry]}),
+            homes=homes,
+            environment={},
+            credentials_uid=os.geteuid(),
+            darwin=False,
+        ).get(entry.agent)
+
+    return MeivaHarnessConfigs(build)
+
+
+def _no_external_settings(entry: AgentConfig) -> HostHarnessConfig:
+    raise AssertionError(f"Meiva Agent {entry.agent} must not build an external CLI profile")
+
+
+async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
+    tmp_path: Path,
+) -> None:
+    numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
+    request, state, parent = _managed_birth_state(
+        tmp_path, numbering=numbering, meiva_harness_executable=Path("/usr/bin/false").resolve()
+    )
+    writes = birth_writer(request, state.config)
+    provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
+    clock = Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS)
+    harness = RuntimeHarnesses(
+        RuntimeStore(writes, state.config),
+        HostHarnessAdapter({}, writes, clock=clock),
+        {},
+        _no_external_settings,
+        lambda settings: HostHarnessAdapter(settings, writes, clock=clock),
+        clock,
+    )
+    launches = _meiva_launches(request, state)
+    harness.prepare_meiva_harness = launches.prepare
+    roster: dict[UUID, Harness] = {parent.agent: parent.harness}
+    births: dict[UUID, ManagedBirthFacts] = {}
+    active: set[UUID] = set(provisioned.local_agents)
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    delivery = _IdleDelivery()
+
+    async with asyncio.TaskGroup() as tasks:
+        workers = BirthWorkers(
+            tasks=tasks,
+            process=cast(HostProcess, _FakeProcess(config=state.config)),
+            home=request.home,
+            writes=writes,
+            stop=stop,
+            active=active,
+            inbox=QueueWake(loop),
+            outbox=QueueWake(loop),
+            delivery=None,
+            exchange=unconfigured_exchange,
+            harness=harness,
+            delivery_service=cast(DeliveryService, delivery),
+            roster=roster,
+            births=births,
+            workers={},
+            workspaces={parent.agent: parent.workspace},
+        )
+        service = ManagedBirthService(
+            state,
+            writes,
+            provisioned.aliases,
+            lambda: datetime(2026, 12, 22, tzinfo=UTC),
+            lambda: _BIRTH_AGENT,
+            workers.register,
+            stop,
+            active=active,
+        )
+        entry, alias = await service.create_user_agent(
+            harness=Harness.MEIVA,
+            model=_MEIVA_MODEL,
+            reasoning_effort="high",
+            label="  Web Meiva  ",
+        )
+        assert entry.harness is Harness.MEIVA
+        assert entry.meiva_harness == MeivaHarnessProfile(thread_id=alias, delivery="prefix")
+        assert entry.birth_label() == "Web Meiva"
+        assert _BIRTH_AGENT in active
+        assert roster[_BIRTH_AGENT] is Harness.MEIVA
+        assert harness.active_harness(_BIRTH_AGENT) is Harness.MEIVA
+        assert harness.models[_BIRTH_AGENT] == LiveHostModel(
+            model=_MEIVA_MODEL, reasoning_effort="high"
+        )
+        assert _BIRTH_AGENT not in harness.settings
+        launch = launches.configs[_BIRTH_AGENT]
+        assert (launch.thread_id, launch.workspace, launch.model) == (
+            alias,
+            entry.workspace,
+            _MEIVA_MODEL,
+        )
+        assert launch.birth_label == "Web Meiva"
+        assert MeivaHarnessSessions(launches.configs.get, writes, clock=clock).configured(
+            _BIRTH_AGENT
+        )
+        stop.set()
+
+    restarted = prepare_managed_birth(
+        state.config, registry=state.registry, meiva_home=request.home
+    )
+    assert restarted is not None
+    assert [agent for agent in restarted.config.agents if agent.agent == _BIRTH_AGENT] == [entry]
+
+
+async def test_sdk_child_birth_on_the_meiva_harness_uses_its_agent_number(
+    tmp_path: Path,
+) -> None:
+    numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
+    request, state, parent = _managed_birth_state(
+        tmp_path, numbering=numbering, meiva_harness_executable=Path("/usr/bin/false").resolve()
+    )
+    birth = _make_birth_service(request, state)
+
+    alias, agent = await birth.create_external_child(
+        SpawnAgent(harness=Harness.MEIVA, model=_MEIVA_MODEL, label="sdk-child"),
+        spawner=parent.agent,
+    )
+
+    (child,) = state.registry.managed_children()
+    assert child.agent == agent
+    assert child.harness is Harness.MEIVA
+    assert child.meiva_harness == MeivaHarnessProfile(thread_id=alias, delivery="prefix")
+    assert child.birth_label() == "sdk-child"
+
+
+async def test_meiva_birth_refuses_an_agent_number_already_used_as_a_thread(
+    tmp_path: Path,
+) -> None:
+    numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
+    request, state, _ = _managed_birth_state(
+        tmp_path, numbering=numbering, meiva_harness_executable=Path("/usr/bin/false").resolve()
+    )
+    workspace = tmp_path / "configured-meiva"
+    workspace.mkdir(mode=0o700)
+    configured = AgentConfig(
+        agent=_RETRY_AGENT,
+        workspace=workspace,
+        activate=True,
+        harness=Harness.MEIVA,
+        model=_MEIVA_MODEL,
+        meiva_harness=MeivaHarnessProfile(thread_id=101, delivery="prefix"),
+        host_node=state.config.node,
+    )
+    config = HostConfig.model_validate(
+        {
+            **state.config.model_dump(exclude_unset=True),
+            "agents": [*state.config.agents, configured],
+        }
+    )
+    birth = _make_birth_service(request, ManagedBirthState(config, state.profiles, state.registry))
+
+    with pytest.raises(PeerContractError, match="already a Meiva Harness thread"):
+        _ = await birth.create_user_agent(
+            harness=Harness.MEIVA, model=_MEIVA_MODEL, reasoning_effort="high", label=None
+        )
+    assert state.registry.managed_children() == ()
+    assert not (state.profiles[0].workspace_root / str(_BIRTH_AGENT)).exists()
+
+
+def test_sdk_spawn_runs_on_the_meiva_harness_only_when_it_names_it(tmp_path: Path) -> None:
+    request, state, _ = _managed_birth_state(
+        tmp_path,
+        numbering=None,
+        meiva_harness_executable=Path("/usr/bin/false").resolve(),
+    )
+    del request
+    assert Harness.MEIVA in {profile.harness for profile in state.profiles}
+    for model in ("sonnet", "kimi-k3.1-pro"):
+        chosen = select_birth_profile(
+            state.profiles,
+            SpawnAgent(model=model, label="child"),
+            default_harness=Harness.MEIVA,
+        )
+        assert chosen.harness is not Harness.MEIVA
+    named = select_birth_profile(
+        state.profiles,
+        SpawnAgent(harness=Harness.MEIVA, model="kimi-k3.1-pro", label="child"),
+        default_harness=Harness.CODEX,
+    )
+    assert named.harness is Harness.MEIVA

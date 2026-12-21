@@ -18,7 +18,10 @@ from ..config import AgentConfig, HostConfig
 
 
 @dataclass(slots=True)
-class MeivaHarnessFallbacks:
+class MeivaHarnessConfigs:
+    """The launch configuration of each Agent while it runs on the built-in Meiva Harness,
+    prepared when the host provisions it, when it is born, or when it switches to Meiva."""
+
     build: Callable[[AgentConfig], MeivaHarnessConfig | None]
     configs: dict[UUID, MeivaHarnessConfig] = field(default_factory=dict[UUID, MeivaHarnessConfig])
 
@@ -41,7 +44,6 @@ class HostProcess:
     schedules: ScheduleLaunch
     euid: int
     pid: int
-    meiva_harness: Mapping[UUID, MeivaHarnessConfig]
     read_nonce: Callable[[], str] | None = None
     linked_files: LinkedFilePolicy | None = None
     browser: BrowserListenerConfig | None = None
@@ -51,7 +53,7 @@ class HostProcess:
     config_path: Path | None = None
     system_timezone: str | tzinfo | None = None
     credentials: HostCredentials = NO_CREDENTIALS
-    meiva_harness_fallbacks: MeivaHarnessFallbacks | None = None
+    meiva_harness: MeivaHarnessConfigs = field(kw_only=True)
     supervisor: ProcessSupervisor = field(kw_only=True)
     local_token: str | None = field(default=None, repr=False)
 

@@ -280,12 +280,22 @@ class RuntimeHarnesses:
                     model=pin.model, reasoning_effort=pin.reasoning_effort
                 )
 
-    def register_birth(self, entry: AgentConfig, settings: HostHarnessConfig) -> None:
+    def prepare_birth(self, entry: AgentConfig) -> HostHarnessConfig | None:
+        """Build a born Agent's launch settings before it activates: an external CLI profile,
+        or None once the built-in Meiva Harness launch configuration is prepared."""
+        if not is_built_in(entry.harness):
+            return self.make_settings(entry)
+        if self.prepare_meiva_harness is None or not self.prepare_meiva_harness(entry):
+            raise ValueError("Meiva Harness is not configured on this host")
+        return None
+
+    def register_birth(self, entry: AgentConfig, settings: HostHarnessConfig | None) -> None:
         agent = entry.agent
-        self.initial.register_birth(agent, settings)
         self.store.entries[agent] = entry
-        self.settings[agent] = settings
-        if (model := _model(settings)) is not None:
+        if settings is not None:
+            self.initial.register_birth(agent, settings)
+            self.settings[agent] = settings
+        if (model := _model(entry)) is not None:
             self.models[agent] = model
 
     def active_harness(self, agent: UUID) -> Harness | None:
@@ -552,7 +562,7 @@ class RuntimeHarnesses:
             return json_response(400, {"error": str(exc)})
 
 
-def _model(profile: HostHarnessConfig) -> LiveHostModel | None:
+def _model(profile: HostHarnessConfig | AgentConfig) -> LiveHostModel | None:
     if profile.model is None or not profile.model.strip() or len(profile.model) > 256:
         return None
     return LiveHostModel(model=profile.model, reasoning_effort=profile.reasoning_effort)

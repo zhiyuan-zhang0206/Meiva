@@ -22,7 +22,7 @@ const OPTIONS: CreateAgentOptionsSnapshot = {
       local: true,
       state: "responding",
       harnesses: [
-        { harness: "meiva", launchable: false, reason: "Direct creation is not supported for the built-in Meiva runtime yet", models: [] },
+        { harness: "meiva", launchable: false, reason: "Model catalog could not be read", models: [] },
         {
           harness: "claude_code",
           launchable: true,
@@ -202,5 +202,53 @@ describe("NewAgentView", () => {
     expect(alert.textContent).toContain("Not signed in");
     expect(within(screen.getByRole("group", { name: "Harness" })).getByRole("button", { name: "Codex" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByLabelText<HTMLInputElement>("Label").value).toBe("Keep me");
+  });
+
+  it("creates an Agent on the built-in Meiva harness from its model catalog", async () => {
+    const meivaOptions: CreateAgentOptionsSnapshot = {
+      unavailable_hosts: [],
+      machines: [
+        {
+          node: "office-mini",
+          local: true,
+          state: "responding",
+          harnesses: [
+            {
+              harness: "meiva",
+              launchable: true,
+              models: [
+                { id: "claude-opus-5-5", reasoning_effort_options: ["low", "medium", "high", "xhigh", "max"], reasoning_effort_default: "medium" },
+                { id: "gpt-6.2-sol", reasoning_effort_options: ["low", "medium", "high", "xhigh", "max"], reasoning_effort_default: "medium" },
+              ],
+            },
+            { harness: "claude_code", launchable: false, reason: "Not signed in", models: [] },
+          ],
+        },
+      ],
+    };
+    transport.agentCreation.options.mockResolvedValue(meivaOptions);
+    const createMock = vi.fn(() => Promise.resolve({ ...CREATED, node: "office-mini", harness: "meiva" as const }));
+    transport.agentCreation.create.mockImplementation(createMock);
+    renderView();
+
+    const harnesses = await screen.findByRole("group", { name: "Harness" });
+    expect(within(harnesses).getByRole("button", { name: "Meiva" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(screen.getByRole("group", { name: "Effort" })).getByRole("button", { name: "Medium" }).getAttribute("aria-pressed")).toBe("true");
+
+    const models = screen.getByRole("group", { name: "Model" });
+    const sol = within(models).getAllByRole("button")[1];
+    fireEvent.click(sol);
+    fireEvent.click(within(screen.getByRole("group", { name: "Effort" })).getByRole("button", { name: "High" }));
+    fireEvent.click(screen.getByTestId("new-agent-submit"));
+
+    await waitFor(() => {
+      expect(createMock).toHaveBeenCalledWith({
+        machine: "office-mini",
+        harness: "meiva",
+        model: "gpt-6.2-sol",
+        reasoning_effort: "high",
+        label: "",
+      });
+    });
   });
 });

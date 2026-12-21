@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import cast
 from uuid import UUID
 
+import pytest
+
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.harness.arp.jsonl import ModelCatalogView, dump_frame
+from base.api_contracts.harness.model.model_catalog import ModelSpec, ModelTuning
 from base.api_contracts.host.create_agent import (
     CreateAgentHarnessOption,
     CreateAgentMachineOptions,
@@ -25,6 +31,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.cap
     UserAccess,
     invoke_user,
     user_endpoint,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig
+from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings import (
+    HarnessRestartCatalogue,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.create_agent import (
     HostCreateAgentService,
@@ -168,3 +178,96 @@ async def test_create_agent_service_routes_remote_and_rejects_unknown_or_disable
     )
     assert local_status == 503
     assert "not enabled" in json.loads(local_raw)["error"]
+
+
+def _meiva_catalog() -> ModelCatalogView:
+    efforts = ("low", "medium", "high")
+    return ModelCatalogView(
+        version=2,
+        type="model_catalog",
+        models={
+            "claude-current": ModelSpec(
+                "anthropic",
+                spawnable=True,
+                effort_levels=efforts,
+                tuning=ModelTuning(reasoning_effort="medium"),
+            ),
+            "claude-old": ModelSpec(
+                "anthropic",
+                spawnable=True,
+                superseded_by="claude-current",
+                effort_levels=efforts,
+                tuning=ModelTuning(reasoning_effort="high"),
+            ),
+            "embedding-only": ModelSpec("openai"),
+        },
+        vision_prefixes={},
+    )
+
+
+def _meiva_catalogue(tmp_path: Path, *, script: str | None) -> HarnessRestartCatalogue:
+    executable = None
+    if script is not None:
+        executable = tmp_path / "meiva-harness"
+        _ = executable.write_text(f"#!/bin/sh\ncat >/dev/null\n{script}\n", encoding="utf-8")
+        executable.chmod(0o755)
+    return HarnessRestartCatalogue(
+        HostConfig(node="mini", cluster="fixture", port=1, meiva_harness_executable=executable),
+        tmp_path,
+        host_home=tmp_path,
+        meiva_home=tmp_path,
+        environ={},
+        meiva_harness_environ={"PATH": "/usr/bin:/bin"},
+        clock=lambda: datetime(2026, 12, 22, tzinfo=UTC),
+    )
+
+
+async def test_meiva_create_options_offer_the_harness_model_catalog(tmp_path: Path) -> None:
+    frame = tmp_path / "catalog.jsonl"
+    _ = frame.write_bytes(dump_frame(_meiva_catalog()))
+    catalogue = _meiva_catalogue(tmp_path, script=f"cat '{frame}'")
+
+    option = await catalogue.inspect(Harness.MEIVA)
+
+    assert option == CreateAgentHarnessOption(
+        harness=Harness.MEIVA,
+        launchable=True,
+        models=(
+            CreateAgentModelOption(
+                id="claude-current",
+                reasoning_effort_options=("low", "medium", "high"),
+                reasoning_effort_default="medium",
+            ),
+        ),
+    )
+    assert await catalogue.validate_creation(Harness.MEIVA, "claude-current", "high") == (
+        "claude-current",
+        "high",
+    )
+    with pytest.raises(ValueError, match="not available"):
+        _ = await catalogue.validate_creation(Harness.MEIVA, "claude-old", "high")
+    with pytest.raises(ValueError, match="requires a reasoning effort"):
+        _ = await catalogue.validate_creation(Harness.MEIVA, "claude-current", None)
+
+
+async def test_meiva_create_options_fail_closed_without_a_readable_catalog(
+    tmp_path: Path,
+) -> None:
+    missing = await _meiva_catalogue(tmp_path / "missing", script=None).inspect(Harness.MEIVA)
+    assert missing == CreateAgentHarnessOption(
+        harness=Harness.MEIVA, launchable=False, reason="Not configured on this host"
+    )
+
+    broken_home = tmp_path / "broken"
+    broken_home.mkdir()
+    broken = await _meiva_catalogue(broken_home, script="exit 3").inspect(Harness.MEIVA)
+    assert broken == CreateAgentHarnessOption(
+        harness=Harness.MEIVA, launchable=False, reason="Model catalog could not be read"
+    )
+    with pytest.raises(ValueError, match="Model catalog could not be read"):
+        _ = await _meiva_catalogue(broken_home, script="exit 3").validate_creation(
+            Harness.MEIVA, "claude-current", "high"
+        )
+
+    disabled = await _meiva_catalogue(broken_home, script="exit 3").inspect_all(birth_enabled=False)
+    assert {row.reason for row in disabled} == {"Agent creation is not enabled on this host"}

@@ -89,18 +89,12 @@ def host_delivery(
     usage: HostUsageServices,
 ) -> tuple[DeliveryService, dict[UUID, Harness], QuiesceGate, Callable[[UUID], Awaitable[None]]]:
     del home
-    configured = {
-        agent: config for agent, config in process.meiva_harness.items() if agent in active
-    }
     configured_meiva = {agent for agent in active if is_built_in(harness.active_harness(agent))}
     if not active <= harness.settings.keys() | configured_meiva:
         raise RuntimeError("An active agent is missing its configured runtime")
 
     def meiva_config(agent: UUID) -> MeivaHarnessConfig | None:
-        fallback = process.meiva_harness_fallbacks
-        if fallback is not None and agent in fallback.configs:
-            return fallback.configs[agent]
-        return configured.get(agent)
+        return process.meiva_harness.configs.get(agent)
 
     def meiva_label(agent: UUID, config: MeivaHarnessConfig) -> str | None:
         return shown_labels(writes, (agent,), lambda _agent: config.birth_label)[agent]

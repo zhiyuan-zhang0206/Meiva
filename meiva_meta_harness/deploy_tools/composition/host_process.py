@@ -371,8 +371,7 @@ async def serve_host(
             process.clock,
             sdk.tools if config.enable_sdk else None,
         )
-        if process.meiva_harness_fallbacks is not None:
-            harness.prepare_meiva_harness = process.meiva_harness_fallbacks.prepare
+        harness.prepare_meiva_harness = process.meiva_harness.prepare
         usage = await asyncio.to_thread(
             prepare_usage_services,
             local.balance_db.host_db,

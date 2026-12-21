@@ -224,20 +224,6 @@ async def prepare_host(
     )
 
 
-def _prepare_meiva_harness_fallback(
-    process: HostProcess, runtime: RuntimeStore, agent: UUID
-) -> None:
-    fallback = process.meiva_harness_fallbacks
-    try:
-        ready = fallback is not None and fallback.prepare(
-            runtime.effective(agent, runtime.pin(agent))
-        )
-    except (OSError, ValueError):
-        ready = False
-    if not ready:
-        _log.warning("Configured Meiva fallback is unavailable for agent %s", agent)
-
-
 async def _provision_harnesses(
     process: HostProcess,
     writes: HostLocalWrites,
@@ -281,8 +267,8 @@ async def _provision_harnesses(
         effective = runtime.effective(entry.agent, pin)
         if effective.meiva_harness is None:
             harness_configs[entry.agent] = make_settings(effective)
-        elif pin is not None:
-            _prepare_meiva_harness_fallback(process, runtime, entry.agent)
+        elif not process.meiva_harness.prepare(effective):
+            raise ValueError("Meiva Harness has no launch configuration for this Agent")
 
     provisioned = await asyncio.to_thread(
         provision,

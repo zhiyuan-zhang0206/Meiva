@@ -114,24 +114,22 @@ def bind_harness_restarts(
         host_home=process.homes.host_home,
         meiva_home=process.homes.meiva_home,
         environ=process.environ,
+        meiva_harness_environ=process.schedules.environ,
         clock=process.clock.now,
     )
 
     async def available(agent: UUID, entry: HarnessRestartTarget) -> bool:
         if harness_adapter_facts(entry.harness).kind is HarnessAdapterKind.EXTERNAL_CLI:
             return await catalogue.supports(entry.harness, entry.model, entry.reasoning_effort)
-        fallback = process.meiva_harness_fallbacks
         configured = harnesses.store.entries[agent]
-        if fallback is None or (
-            configured.meiva_harness_fallback is None and configured.meiva_harness is None
-        ):
+        if configured.meiva_harness_fallback is None and configured.meiva_harness is None:
             return False
         pin = StoredRuntimePin(
             harness=entry.harness, model=entry.model, reasoning_effort=entry.reasoning_effort
         )
         try:
             profile = harnesses.store.effective(agent, pin)
-            return await asyncio.to_thread(fallback.prepare, profile)
+            return await asyncio.to_thread(process.meiva_harness.prepare, profile)
         except (OSError, ValueError):
             return False
 

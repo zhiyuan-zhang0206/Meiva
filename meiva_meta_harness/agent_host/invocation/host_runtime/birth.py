@@ -43,6 +43,7 @@ from .config import (
     ChatBirthConfig,
     HostConfig,
     ManagedBirthFacts,
+    MeivaHarnessProfile,
     RouteConfig,
     StrictJSON,
     read_bootstrap_config,
@@ -161,6 +162,7 @@ def _managed_entry(
         workspace=workspace,
         activate=True,
         harness=profile.harness,
+        meiva_harness=_meiva_harness_profile(profile.harness, facts.alias),
         model=model,
         reasoning_effort=(
             profile.reasoning_effort if reasoning_effort is None else reasoning_effort
@@ -168,6 +170,16 @@ def _managed_entry(
         host_node=node,
         managed_birth=facts,
     )
+
+
+def _meiva_harness_profile(harness: Harness, alias: int | None) -> MeivaHarnessProfile | None:
+    """A born Meiva Harness Agent keeps its thread under its own Agent number; its label
+    stays in the managed birth facts."""
+    if harness is not Harness.MEIVA:
+        return None
+    if alias is None:
+        raise PeerContractError("A Meiva Harness birth requires an Agent number")
+    return MeivaHarnessProfile(thread_id=alias, delivery="prefix")
 
 
 def _create_workspace(root: Path, agent: UUID, *, managed: bool) -> Path:
@@ -435,6 +447,14 @@ class ManagedBirthService:
         with HOST_DB.read(node.host_db, timeout_s=node.timeout_s) as conn:
             return numbers.next_alias(conn)
 
+    def _meiva_harness_threads(self) -> set[int]:
+        return {
+            profile.thread_id
+            for entry in self._entries.values()
+            for profile in (entry.meiva_harness, entry.meiva_harness_fallback)
+            if profile is not None
+        }
+
     def _prepare_entry(
         self,
         *,
@@ -453,6 +473,8 @@ class ManagedBirthService:
         agent = parse_agent_uuid(self._allocate())
         workspace_root = require_external_directory(profile.workspace_root, home=self._state.home)
         alias = self._next_alias(numbers)
+        if profile.harness is Harness.MEIVA and alias in self._meiva_harness_threads():
+            raise PeerContractError("The next Agent number is already a Meiva Harness thread")
         workspace = _create_workspace(workspace_root, agent, managed=True)
         try:
             facts = ManagedBirthFacts(

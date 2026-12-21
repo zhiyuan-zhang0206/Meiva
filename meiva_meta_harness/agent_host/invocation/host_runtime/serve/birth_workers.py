@@ -90,13 +90,13 @@ class BirthWorkers:
         facts = entry.managed_birth
         if facts is None:
             raise ValueError("New Agent has no permitted managed birth")
-        settings = self.harness.make_settings(entry)
+        settings = await asyncio.to_thread(self.harness.prepare_birth, entry)
         _ = await asyncio.to_thread(ensure_placement_directory, self.writes, entry.agent)
         await asyncio.to_thread(self.writes.activate, entry.agent)
         self.harness.register_birth(entry, settings)
         self.roster[entry.agent] = entry.harness
         self.births[entry.agent] = facts
-        worker = managed_worker(facts, settings.model)
+        worker = managed_worker(facts, entry.model)
         if worker is not None:
             self.workers[entry.agent] = worker
         self.workspaces[entry.agent] = entry.workspace

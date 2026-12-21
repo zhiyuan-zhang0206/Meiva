@@ -6,14 +6,16 @@ from collections.abc import Callable, Mapping, Set
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Literal
+from subprocess import SubprocessError
 
 from base.agents.model.model_id import normalize_model_id
 from base.api_contracts.agent_contract import Harness, ProbedHarnessModel
+from base.api_contracts.harness.arp.jsonl import ModelCatalogView, ModelsRequest
 from base.api_contracts.host.create_agent import CreateAgentHarnessOption, CreateAgentModelOption
 from base.host.env.agent_slices import AgentSlices, agent_default_reader
 from base.host.env.processes import ProcessHomes, probe_environment
 from base.paths import workspaces_path
+from meiva.sdk_surface.harness_cli import request_harness
 from meiva.support.host_sdk import SpawnAgent
 from meiva_meta_harness.agent_host.invocation.host_local import ExternalHarnessHandoff
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.subscription_balances import (
@@ -149,12 +151,11 @@ def build_local_birth_profiles(
         if verified_root.is_relative_to(entry.workspace.resolve()):
             raise ValueError("workspace_root overlaps an existing Agent workspace")
     profiles: list[ChatBirthConfig] = []
-    candidates: tuple[
-        tuple[Literal[Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY], Path | None], ...
-    ] = (
+    candidates: tuple[tuple[Harness, Path | None], ...] = (
         (Harness.CLAUDE_CODE, config.claude),
         (Harness.CODEX, config.codex),
         (Harness.ANTIGRAVITY, config.antigravity),
+        (Harness.MEIVA, config.meiva_harness_executable),
     )
     for harness, executable in candidates:
         if executable is None:
@@ -176,7 +177,13 @@ def _narrow_birth_profiles(
     request: SpawnAgent,
     default_harness: Harness | None,
 ) -> tuple[ChatBirthConfig, ...]:
-    candidates = tuple(p for p in profiles if request.harness in (None, p.harness))
+    # The built-in Meiva harness serves a child only when the spawn names it.
+    candidates = tuple(
+        p
+        for p in profiles
+        if request.harness is p.harness
+        or (request.harness is None and p.harness is not Harness.MEIVA)
+    )
     exact = tuple(p for p in candidates if p.model == request.model)
     if exact:
         return exact
@@ -291,7 +298,7 @@ def _model_family_profiles(
 
 
 _RESTART_CATALOGUE_TTL = timedelta(minutes=1)
-_UNSUPPORTED_CREATION_REASON = "Direct creation is not supported for the built-in Meiva runtime yet"
+_MEIVA_CATALOG_TIMEOUT_S = 15
 
 
 def _to_model_option(entry: ProbedHarnessModel) -> CreateAgentModelOption:
@@ -299,6 +306,19 @@ def _to_model_option(entry: ProbedHarnessModel) -> CreateAgentModelOption:
         id=entry.id,
         reasoning_effort_options=entry.reasoning_effort_options,
         reasoning_effort_default=entry.reasoning_effort_default,
+    )
+
+
+def meiva_model_options(catalog: ModelCatalogView) -> tuple[CreateAgentModelOption, ...]:
+    """The Meiva Harness models a new Agent can start on: spawnable and not superseded."""
+    return tuple(
+        CreateAgentModelOption(
+            id=model_id,
+            reasoning_effort_options=spec.effort_levels or (),
+            reasoning_effort_default=spec.tuning.reasoning_effort if spec.effort_levels else None,
+        )
+        for model_id, spec in catalog.models.items()
+        if spec.spawnable and spec.superseded_by is None
     )
 
 
@@ -311,6 +331,7 @@ class HarnessRestartCatalogue:
         host_home: Path,
         meiva_home: Path,
         environ: Mapping[str, str],
+        meiva_harness_environ: Mapping[str, str],
         clock: Callable[[], datetime],
     ) -> None:
         self.config = config
@@ -318,15 +339,35 @@ class HarnessRestartCatalogue:
         self.host_home = host_home
         self.meiva_home = meiva_home
         self.environ = environ
+        self.meiva_harness_environ = meiva_harness_environ
         self.clock = clock
         self._cache: dict[Harness, tuple[datetime, CreateAgentHarnessOption]] = {}
         self._locks: dict[Harness, asyncio.Lock] = {harness: asyncio.Lock() for harness in Harness}
 
-    def _read_option(self, harness: Harness) -> CreateAgentHarnessOption:
-        if harness is Harness.MEIVA:
-            return CreateAgentHarnessOption(
-                harness=harness, launchable=False, reason=_UNSUPPORTED_CREATION_REASON
+    def _read_meiva_option(self, binary: Path) -> CreateAgentHarnessOption:
+        try:
+            catalog = request_harness(
+                binary,
+                self.meiva_harness_environ,
+                ModelsRequest(version=2, type="models", meiva_home=self.meiva_home),
+                ModelCatalogView,
+                command="--models",
+                timeout=_MEIVA_CATALOG_TIMEOUT_S,
             )
+        except (OSError, SubprocessError, ValueError):
+            return CreateAgentHarnessOption(
+                harness=Harness.MEIVA,
+                launchable=False,
+                reason="Model catalog could not be read",
+            )
+        models = meiva_model_options(catalog)
+        if not models:
+            return CreateAgentHarnessOption(
+                harness=Harness.MEIVA, launchable=False, reason="No models in the model catalog"
+            )
+        return CreateAgentHarnessOption(harness=Harness.MEIVA, launchable=True, models=models)
+
+    def _read_option(self, harness: Harness) -> CreateAgentHarnessOption:
         binary = self.config.executable_for(harness)
         if binary is None:
             return CreateAgentHarnessOption(
@@ -338,6 +379,8 @@ class HarnessRestartCatalogue:
             return CreateAgentHarnessOption(
                 harness=harness, launchable=False, reason="Executable is unavailable"
             )
+        if harness is Harness.MEIVA:
+            return self._read_meiva_option(binary)
         env = probe_environment(
             harness.value,
             environ=self.environ,
@@ -382,10 +425,6 @@ class HarnessRestartCatalogue:
         )
 
     async def inspect(self, harness: Harness) -> CreateAgentHarnessOption:
-        if harness is Harness.MEIVA:
-            return CreateAgentHarnessOption(
-                harness=harness, launchable=False, reason=_UNSUPPORTED_CREATION_REASON
-            )
         async with self._locks[harness]:
             now = self.clock()
             cached = self._cache.get(harness)
@@ -402,9 +441,7 @@ class HarnessRestartCatalogue:
                 CreateAgentHarnessOption(
                     harness=harness,
                     launchable=False,
-                    reason=_UNSUPPORTED_CREATION_REASON
-                    if harness is Harness.MEIVA
-                    else "Agent creation is not enabled on this host",
+                    reason="Agent creation is not enabled on this host",
                 )
                 for harness in Harness
             )
