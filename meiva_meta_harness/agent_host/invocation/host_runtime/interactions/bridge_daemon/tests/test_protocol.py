@@ -10,6 +10,7 @@ from typing import Literal
 from uuid import UUID
 
 import httpx
+import pytest
 from fastapi import FastAPI
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
@@ -53,7 +54,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
-from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 
 _SCOPE = BridgeBinding(
@@ -135,11 +136,12 @@ def _accept(
     mode: InboxDelivery = InboxDelivery.STEER,
     *,
     content: str | None = None,
+    origin: str = "user",
 ) -> int:
     return writes.accept(
         InboundRequest(
             AGENT,
-            OriginPrincipal("user"),
+            OriginPrincipal(origin),
             OperationKey(key),
             "chat",
             key if content is None else content,
@@ -910,4 +912,76 @@ async def test_bridge_input_in_context_completes_and_promotes_unmatched_ack(
             (f"{br_prefix}:main:agy:1:h1.0.0", "user_message"),
             (f"{br_prefix}:main:agy:1:h2.0.0", "assistant_message"),
             (f"inbox:{inbox_id}", "user_message"),
+        ]
+
+
+# Antigravity projects every USER_INPUT as `unmatched`; Codex and Claude Code project an input
+# they delivered as `bridge`. Either way a peer note must land on its own inbox row.
+@pytest.mark.parametrize("projected_source", ["unmatched", "bridge"])
+async def test_projected_peer_note_reconciles_into_its_inbox_system_note(
+    tmp_path: Path, projected_source: str
+) -> None:
+    client, writes, _hub, _grant = _fixture(tmp_path)
+    async with client:
+        peer = _accept(writes, "op-peer", content="PR merged", origin=f"agent:{OTHER_AGENT}")
+        human = _accept(writes, "op-human", content="please review")
+        page = await _page(client)
+        offered = {item.inbox_id: item.content for item in page.items}
+        assert offered[peer].startswith("<system_note>\n") and offered[peer] != "PR merged"
+        assert await _ack_all(client) == [peer, human]
+        await _post_events_ok(
+            client,
+            _event(
+                1,
+                _user_projection(
+                    offered[peer],
+                    turn_id="main:agy:1",
+                    item_id="h1.0.0",
+                    position=1,
+                    source=projected_source,
+                ),
+            ),
+            _event(
+                2,
+                _user_projection(
+                    offered[human],
+                    turn_id="main:agy:2",
+                    item_id="h2.0.0",
+                    position=2,
+                    source=projected_source,
+                ),
+            ),
+        )
+        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            items = TimelineStoreV4().read_page(conn, limit=50).items
+        assert [
+            (
+                item.item_id,
+                item.kind,
+                item.note_type,
+                item.source,
+                item.status,
+                item.meta.provider_turn_id,
+                item.payload,
+            )
+            for item in items
+        ] == [
+            (
+                f"inbox:{peer}",
+                TimelineItemKind.SYSTEM_NOTE,
+                "peer_message",
+                f"agent:{OTHER_AGENT}",
+                TimelineItemStatus.COMPLETED,
+                "main:agy:1",
+                "PR merged",
+            ),
+            (
+                f"inbox:{human}",
+                TimelineItemKind.USER_MESSAGE,
+                None,
+                "user",
+                TimelineItemStatus.COMPLETED,
+                "main:agy:2",
+                "please review",
+            ),
         ]

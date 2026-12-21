@@ -235,7 +235,6 @@ def _match_unclaimed_inbox_id(
             JOIN timeline_items AS t ON t.inbox_id = o.inbox_id
             WHERE o.binding_id = ?
               AND o.generation = ?
-              AND t.kind = ?
               AND t.source_key IS NULL
               AND (
                   t.status = ?
@@ -251,7 +250,6 @@ def _match_unclaimed_inbox_id(
             (
                 binding.binding_id,
                 binding.generation,
-                TimelineItemKind.USER_MESSAGE.value,
                 TimelineItemStatus.PENDING.value,
                 binding.binding_id,
                 binding.generation,
@@ -282,13 +280,18 @@ def _match_unclaimed_inbox_id(
     return stripped_match
 
 
-def _reconcile_projected_user_message(
+def _reconcile_projected_input(
     conn: Connection,
     binding: BridgeBinding,
     item: BridgeProjection,
     item_id: str,
 ) -> tuple[bool, TimelineItemV4 | None]:
-    """Reconcile a newly projected `user_message` against an offered Meiva `inbox:<id>` row.
+    """Reconcile a newly projected user-role input against the `inbox:<id>` row it was offered from.
+
+    A provider transcript records every input the Bridge delivered as user-role text, including
+    the `<system_note>` envelope of a peer, schedule or platform note. Who sent it is known only
+    to the inbox row, so the projection completes that row (keeping its kind, note type and
+    source) instead of becoming a second, human-looking `user_message`.
 
     Returns `(handled, updated_item)`. When `handled` is True, the caller must not insert a
     duplicate `br:...` row into `timeline_items`.
@@ -413,7 +416,7 @@ def _apply_bridge_event(
             if item.item.kind not in {k.value for k in TimelineItemKind}:
                 return None
             item_id = f"br:{binding.binding_id}:{item.provider_turn_id}:{item.provider_item_id}"
-            handled, reconciled = _reconcile_projected_user_message(conn, binding, item, item_id)
+            handled, reconciled = _reconcile_projected_input(conn, binding, item, item_id)
             if handled:
                 return reconciled
             status = (
