@@ -57,6 +57,7 @@ class MigrationCounts:
     unavailable_publications: int = 0
     work_steps_in: int = 0
     work_steps_out: int = 0
+    deduped_reply_steps: int = 0
     bridge_in: int = 0
     bridge_out: int = 0
     gaps_in: int = 0

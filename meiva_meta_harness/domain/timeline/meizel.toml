@@ -5,7 +5,7 @@ exports = ["mapping.py", "v4_migration.py", "v4_migration_db.py", "v4_migration_
 "v4_migration_mapping.py" = ["v4_migration_types.py"]
 "v4_migration_db.py" = ["v4_migration_mapping.py", "v4_migration_types.py"]
 "v4_migration.py" = ["v4_migration_db.py", "v4_migration_mapping.py", "v4_migration_types.py"]
-"tests" = ["v4_migration_mapping.py", "v4_migration_types.py", "v4_store.py"]
+"tests" = ["v4_migration.py", "v4_migration_mapping.py", "v4_migration_types.py", "v4_store.py"]
 
 [purity]
 "__init__.py" = "strict"

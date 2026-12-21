@@ -24,6 +24,7 @@ from base.host.boundary.untyped import object_of
 from meiva_meta_harness.domain.timeline.v4_migration_db import (
     SqliteOpener,
     V3Snapshot,
+    WorkStepRow,
     as_int,
     as_str,
     backup_sqlite,
@@ -62,6 +63,16 @@ from meiva_meta_harness.domain.timeline.v4_migration_types import (
 from meiva_meta_harness.storage.schemas.timeline_v4 import TIMELINE_V4_VERSION
 
 _REPLY_MODES: Final[frozenset[str]] = frozenset({"naive", "prefix"})
+_PROJECTED_REPLY_PREFIX: Final[str] = "meiva.projected-turn-reply.v1:"
+_REPLY_STEP_KINDS: Final[frozenset[str]] = frozenset({"agent_chat", "assistant_message"})
+
+
+@dataclass(frozen=True, slots=True)
+class _ResolvedPubStep:
+    turn_key: str
+    step: WorkStepRow
+    raw_item: dict[str, object]
+    payload: str
 
 
 @dataclass(slots=True)
@@ -72,9 +83,50 @@ class _BuildContext:
     counts: MigrationCounts
     legacy_ref_map: dict[str, str] = field(default_factory=dict)
     pub_item_id_by_pub_id: dict[int, str] = field(default_factory=dict)
+    resolved_pub_steps: dict[int, _ResolvedPubStep] = field(default_factory=dict)
+    absorbed_step_keys: dict[tuple[str, str], str] = field(default_factory=dict)
     expanded_turns: set[str] = field(default_factory=set)
     seen_inboxes: set[int] = field(default_factory=set)
     seen_pubs: set[int] = field(default_factory=set)
+
+
+def _index_projected_reply_steps(ctx: _BuildContext) -> None:
+    snap = ctx.snapshot
+    for row in snap.pub_rows.values():
+        if row.content is not None or not row.source_key.startswith(_PROJECTED_REPLY_PREFIX):
+            continue
+        turn_key = snap.turn_by_pub_id.get(row.pub_id) or row.source_key.removeprefix(
+            _PROJECTED_REPLY_PREFIX
+        )
+        if ctx.record_resolver is not None:
+            resolved = ctx.record_resolver(
+                source_key=row.source_key,
+                runtime_source_key=row.runtime_source_key,
+                turn_key=snap.turn_by_pub_id.get(row.pub_id),
+            )
+            if resolved is not None:
+                continue
+        steps = snap.steps_by_turn.get(turn_key, ())
+        matched: _ResolvedPubStep | None = None
+        for step in steps:
+            if (turn_key, step.item_id) in ctx.absorbed_step_keys:
+                continue
+            raw_item = parse_json_dict(step.item_json, f"work_step[{turn_key}:{step.item_id}]")
+            if raw_item is None:
+                continue
+            raw_kind = raw_item.get("kind")
+            raw_payload = raw_item.get("payload")
+            if (
+                isinstance(raw_kind, str)
+                and raw_kind in _REPLY_STEP_KINDS
+                and isinstance(raw_payload, str)
+            ):
+                matched = _ResolvedPubStep(turn_key, step, raw_item, raw_payload)
+        if matched is None:
+            continue
+        item_id = bounded_id("pub", f"pub:{row.source_key}", MAX_ITEM_ID_LEN)
+        ctx.resolved_pub_steps[row.pub_id] = matched
+        ctx.absorbed_step_keys[(turn_key, matched.step.item_id)] = item_id
 
 
 def build_records_resolver(records_json: Path | None) -> RecordResolver | None:
@@ -116,6 +168,14 @@ def _emit_turn_steps(ctx: _BuildContext, turn_key: str, target: list[StagedItem]
     safe_turn_id = bounded_id("turn", turn_key, MAX_TURN_ID_LEN)
     pairing = ToolPairingState()
     for step in snap.steps_by_turn.get(turn_key, ()):
+        absorbed_pub_id = ctx.absorbed_step_keys.get((turn_key, step.item_id))
+        if absorbed_pub_id is not None:
+            for turn_inbox in snap.inboxes_by_turn.get(turn_key, ()):
+                ctx.legacy_ref_map[
+                    f"host-live:{snap.agent_id}:0:{turn_inbox}:work:{step.item_id}"
+                ] = absorbed_pub_id
+            ctx.counts = replace(ctx.counts, deduped_reply_steps=ctx.counts.deduped_reply_steps + 1)
+            continue
         raw_item = parse_json_dict(step.item_json, f"work_step[{turn_key}:{step.item_id}]")
         if raw_item is None:
             raise MigrationError(f"Empty item_json for work step {turn_key}:{step.item_id}")
@@ -256,11 +316,29 @@ def _emit_publication(
     ctx.legacy_ref_map[row.source_key] = item_id
     ctx.legacy_ref_map[str(row.pub_id)] = item_id
     turn_key = snap.turn_by_pub_id.get(row.pub_id)
+    resolved_step = ctx.resolved_pub_steps.get(row.pub_id)
+    if resolved_step is not None and turn_key is None:
+        turn_key = resolved_step.turn_key
     suggestions = parse_suggestions(row.suggestions_json, row.pub_id)
     meta_fields: dict[str, object] = {"reply_mode": row.mode, "legacy_ref": f"pub:{row.pub_id}"}
     if suggestions is not None:
         meta_fields["suggestions"] = suggestions
-    payload, body_state, status = _resolve_pub_body(ctx, row, turn_key, meta_fields)
+    if resolved_step is not None:
+        turn = snap.turns.get(resolved_step.turn_key)
+        if turn is not None:
+            if turn.harness is not None:
+                meta_fields["harness"] = turn.harness
+            if turn.session_id is not None:
+                meta_fields["session_id"] = turn.session_id
+            if turn.provider_turn_id is not None:
+                meta_fields["provider_turn_id"] = turn.provider_turn_id
+        payload = resolved_step.payload
+        body_state = TimelineBodyState.AVAILABLE
+        status = TimelineItemStatus.COMPLETED
+        meta = build_item_meta(resolved_step.raw_item, extra=meta_fields)
+    else:
+        payload, body_state, status = _resolve_pub_body(ctx, row, turn_key, meta_fields)
+        meta = TimelineItemMeta.model_validate(meta_fields)
     target.append(
         StagedItem(
             item_id=item_id,
@@ -272,11 +350,27 @@ def _emit_publication(
             body_state=body_state,
             created_at=norm_utc(row.created_at),
             source_key=row.source_key,
-            meta=TimelineItemMeta.model_validate(meta_fields),
+            meta=meta,
             old_timeline_seq=old_seq,
         )
     )
     ctx.counts = replace(ctx.counts, publications_out=ctx.counts.publications_out + 1)
+
+
+def _merge_chronologically(
+    primary: list[StagedItem],
+    secondary: list[StagedItem],
+) -> list[StagedItem]:
+    if not secondary:
+        return primary
+    merged: list[tuple[str, int, int, StagedItem]] = []
+    for source_rank, items in ((0, primary), (1, secondary)):
+        last_ts = ""
+        for idx, item in enumerate(items):
+            last_ts = item.created_at or item.started_at or item.ended_at or last_ts
+            merged.append((last_ts, source_rank, idx, item))
+    merged.sort(key=lambda entry: (entry[0], entry[1], entry[2]))
+    return [entry[3] for entry in merged]
 
 
 def _merge_bridge_items(
@@ -331,14 +425,7 @@ def _merge_bridge_items(
         else:
             bridge_staged.append(converted)
             ctx.counts = replace(ctx.counts, bridge_out=ctx.counts.bridge_out + 1)
-    merged: list[tuple[str, int, int, StagedItem]] = []
-    for source_rank, items in ((0, timeline_staged), (1, bridge_staged)):
-        last_ts = ""
-        for idx, item in enumerate(items):
-            last_ts = item.created_at or item.started_at or item.ended_at or last_ts
-            merged.append((last_ts, source_rank, idx, item))
-    merged.sort(key=lambda entry: (entry[0], entry[1], entry[2]))
-    return [entry[3] for entry in merged]
+    return _merge_chronologically(timeline_staged, bridge_staged)
 
 
 def _emit_priors(ctx: _BuildContext, target: list[StagedItem]) -> None:
@@ -376,12 +463,19 @@ def _emit_timeline_rows(ctx: _BuildContext) -> list[StagedItem]:
     return target
 
 
-def _emit_orphans_and_gaps(ctx: _BuildContext, target: list[StagedItem]) -> None:
+def _stamp_turn_fallback(items: list[StagedItem], turn_ts: str | None) -> list[StagedItem]:
+    if turn_ts is None:
+        return items
+    return [
+        item
+        if (item.created_at or item.started_at or item.ended_at)
+        else replace(item, created_at=turn_ts)
+        for item in items
+    ]
+
+
+def _emit_unexpanded_turns(ctx: _BuildContext) -> list[StagedItem]:
     snap = ctx.snapshot
-    for row in snap.inbox_rows.values():
-        _emit_inbox(ctx, row, None, target)
-    for pub in snap.pub_rows.values():
-        _emit_publication(ctx, pub, None, target)
     unexpanded = sorted(
         (tkey for tkey in snap.steps_by_turn if tkey not in ctx.expanded_turns),
         key=lambda tkey: (
@@ -391,10 +485,20 @@ def _emit_orphans_and_gaps(ctx: _BuildContext, target: list[StagedItem]) -> None
             tkey,
         ),
     )
+    out: list[StagedItem] = []
     for tkey in unexpanded:
-        _emit_turn_steps(ctx, tkey, target)
-    for gap_key, harness, session_id, source_ref, detail, observed_at in snap.gap_rows:
-        target.append(
+        turn_items: list[StagedItem] = []
+        _emit_turn_steps(ctx, tkey, turn_items)
+        turn = snap.turns.get(tkey)
+        turn_ts = norm_utc(turn.started_at or turn.ended_at) if turn is not None else None
+        out.extend(_stamp_turn_fallback(turn_items, turn_ts))
+    return out
+
+
+def _emit_gap_items(ctx: _BuildContext) -> list[StagedItem]:
+    out: list[StagedItem] = []
+    for gap_key, harness, session_id, source_ref, detail, observed_at in ctx.snapshot.gap_rows:
+        out.append(
             StagedItem(
                 item_id=bounded_id("gap", f"gap:{gap_key}", MAX_ITEM_ID_LEN),
                 kind=TimelineItemKind.SYSTEM_NOTE,
@@ -414,6 +518,17 @@ def _emit_orphans_and_gaps(ctx: _BuildContext, target: list[StagedItem]) -> None
             )
         )
         ctx.counts = replace(ctx.counts, gaps_out=ctx.counts.gaps_out + 1)
+    return out
+
+
+def _emit_orphans_and_gaps(ctx: _BuildContext, target: list[StagedItem]) -> list[StagedItem]:
+    snap = ctx.snapshot
+    for row in snap.inbox_rows.values():
+        _emit_inbox(ctx, row, None, target)
+    for pub in snap.pub_rows.values():
+        _emit_publication(ctx, pub, None, target)
+    chronological_orphans = _emit_unexpanded_turns(ctx) + _emit_gap_items(ctx)
+    return _merge_chronologically(target, chronological_orphans)
 
 
 def _register_reply_quotes(ctx: _BuildContext) -> None:
@@ -434,10 +549,11 @@ def _stage_migration(
 ) -> MigrationCounts:
     snap, counts = load_v3_snapshot(conn, db_path, audit=audit)
     ctx = _BuildContext(snap, record_resolver, audit, counts)
+    _index_projected_reply_steps(ctx)
     staged: list[StagedItem] = []
     _emit_priors(ctx, staged)
     staged.extend(_merge_bridge_items(conn, _emit_timeline_rows(ctx), ctx))
-    _emit_orphans_and_gaps(ctx, staged)
+    staged = _emit_orphans_and_gaps(ctx, staged)
     _register_reply_quotes(ctx)
     rewritten_items, final_counts, quote_events = rewrite_quote_references(
         tuple(staged), ctx.legacy_ref_map, ctx.counts
@@ -452,6 +568,9 @@ def _stage_migration(
         ctx.pub_item_id_by_pub_id,
         snap.old_seen_seq,
         final_counts,
+        old_max_pub_seq=snap.old_max_pub_seq,
+        old_manual_unread=snap.old_manual_unread,
+        has_read_state_table=snap.has_read_state_table,
     )
     _ = conn.execute("VACUUM")
     verify_v4_db(conn, expected_counts=final_counts)

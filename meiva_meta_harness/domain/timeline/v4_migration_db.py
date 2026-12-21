@@ -94,6 +94,9 @@ class V3Snapshot:
     acked_inboxes: frozenset[int]
     delivered_inboxes: frozenset[int]
     old_seen_seq: int
+    old_manual_unread: int
+    old_max_pub_seq: int
+    has_read_state_table: bool
     priors: list[tuple[str, int, str, str, str, str]]
     inbox_rows: dict[int, InboxRow]
     pub_rows: dict[int, PubRow]
@@ -246,7 +249,10 @@ def _verify_counts(conn: sqlite3.Connection, counts: MigrationCounts) -> None:
     if counts.publications_out != counts.publications_in:
         raise MigrationError("agent_publications count not conserved")
     if (
-        counts.work_steps_out + counts.bridge_out + counts.dropped_system_prompt
+        counts.work_steps_out
+        + counts.bridge_out
+        + counts.dropped_system_prompt
+        + counts.deduped_reply_steps
         != counts.work_steps_in + counts.bridge_in
     ):
         raise MigrationError("work_steps / bridge projection count not conserved")
@@ -335,7 +341,7 @@ def _load_delivered_inboxes(conn: sqlite3.Connection, tables: set[str]) -> froze
 
 def _load_authority_flags(
     conn: sqlite3.Connection, db_path: Path, tables: set[str]
-) -> tuple[str, frozenset[int], frozenset[int], int]:
+) -> tuple[str, frozenset[int], frozenset[int], int, int, bool]:
     authority_row = (
         fetch_one(conn, "SELECT agent FROM host_authority WHERE singleton = 1", 1)
         if "host_authority" in tables
@@ -349,9 +355,14 @@ def _load_authority_flags(
         if "host_client_inbox_ack" in tables
         else frozenset()
     )
+    has_read_state = "publication_read_state" in tables
     rs_row = (
-        fetch_one(conn, "SELECT seen_seq FROM publication_read_state WHERE singleton = 1", 1)
-        if "publication_read_state" in tables
+        fetch_one(
+            conn,
+            "SELECT seen_seq, manual_unread FROM publication_read_state WHERE singleton = 1",
+            2,
+        )
+        if has_read_state
         else None
     )
     delivered_inboxes = _load_delivered_inboxes(conn, tables)
@@ -360,6 +371,8 @@ def _load_authority_flags(
         acked_inboxes,
         delivered_inboxes,
         as_int(rs_row[0]) if rs_row is not None else 0,
+        as_int(rs_row[1]) if rs_row is not None else 0,
+        has_read_state,
     )
 
 
@@ -418,8 +431,8 @@ def load_v3_snapshot(
     quick = [as_str(r[0]) for r in fetch_rows(conn, "PRAGMA quick_check", 1)]
     if quick != ["ok"]:
         raise MigrationError(f"Source quick_check failed: {quick[:5]}")
-    agent_id, acked_inboxes, delivered_inboxes, old_seen_seq = _load_authority_flags(
-        conn, db_path, tables
+    agent_id, acked_inboxes, delivered_inboxes, old_seen_seq, old_manual_unread, has_rs = (
+        _load_authority_flags(conn, db_path, tables)
     )
     priors = [
         (as_str(r[0]), as_int(r[1]), as_str(r[2]), as_str(r[3]), as_str(r[4]), as_str(r[5]))
@@ -468,11 +481,20 @@ def load_v3_snapshot(
         null_ordinal_steps=null_ordinal_steps,
         gaps_in=len(gap_rows),
     )
+    old_max_pub_row = fetch_one(
+        conn,
+        "SELECT COALESCE(MAX(seq), 0) FROM agent_timeline_row WHERE publication_id IS NOT NULL",
+        1,
+    )
+    old_max_pub_seq = as_int(old_max_pub_row[0]) if old_max_pub_row is not None else 0
     snap = V3Snapshot(
         agent_id=agent_id,
         acked_inboxes=acked_inboxes,
         delivered_inboxes=delivered_inboxes,
         old_seen_seq=old_seen_seq,
+        old_manual_unread=old_manual_unread,
+        old_max_pub_seq=old_max_pub_seq,
+        has_read_state_table=has_rs,
         priors=priors,
         inbox_rows=inbox_rows,
         pub_rows=pub_rows,
@@ -534,14 +556,42 @@ def _build_insert_row(idx: int, item: StagedItem) -> tuple[object, ...]:
 
 
 def _remap_seen_seq(
-    conn: sqlite3.Connection, old_seen_seq: int, old_to_new_seq: dict[int, int]
+    conn: sqlite3.Connection,
+    *,
+    old_seen_seq: int,
+    old_max_pub_seq: int,
+    old_manual_unread: int,
+    has_read_state_table: bool,
+    old_to_new_seq: dict[int, int],
+    staged: list[StagedItem],
 ) -> None:
-    if old_seen_seq <= 0:
+    if not has_read_state_table or old_manual_unread != 0:
         return
-    earlier = [k for k in old_to_new_seq if k <= old_seen_seq]
-    new_seen_seq = old_to_new_seq.get(old_seen_seq, old_to_new_seq[max(earlier)] if earlier else 0)
+    if old_seen_seq >= old_max_pub_seq:
+        # v3 had no unread publications: advance seen_seq past migrated priors and
+        # unexpanded historical agent_chat items appended after old timeline rows.
+        new_seen_seq = max(
+            (
+                idx
+                for idx, item in enumerate(staged, start=1)
+                if item.kind is TimelineItemKind.ASSISTANT_MESSAGE and item.user_facing
+            ),
+            default=0,
+        )
+    elif old_seen_seq > 0:
+        earlier = [k for k in old_to_new_seq if k <= old_seen_seq]
+        new_seen_seq = old_to_new_seq.get(
+            old_seen_seq, old_to_new_seq[max(earlier)] if earlier else 0
+        )
+    else:
+        return
+    if new_seen_seq <= 0:
+        return
     _ = conn.execute(
-        "UPDATE publication_read_state SET seen_seq = ? WHERE singleton = 1", (new_seen_seq,)
+        "INSERT INTO publication_read_state (singleton, seen_seq) VALUES (1, ?) "
+        "ON CONFLICT(singleton) DO UPDATE SET seen_seq = excluded.seen_seq "
+        "WHERE publication_read_state.seen_seq < excluded.seen_seq",
+        (new_seen_seq,),
     )
 
 
@@ -584,6 +634,10 @@ def commit_v4_tables(
     pub_item_id_by_pub_id: dict[int, str],
     old_seen_seq: int,
     counts: MigrationCounts,
+    *,
+    old_max_pub_seq: int = 0,
+    old_manual_unread: int = 0,
+    has_read_state_table: bool = True,
 ) -> None:
     if len(staged) != counts.total_items:
         raise MigrationError("Staged count mismatch before commit")
@@ -609,7 +663,15 @@ def commit_v4_tables(
             insert_rows,
         )
         _ = conn.execute("INSERT INTO timeline_meta (singleton, rev) VALUES (1, ?)", (len(staged),))
-        _remap_seen_seq(conn, old_seen_seq, old_to_new_seq)
+        _remap_seen_seq(
+            conn,
+            old_seen_seq=old_seen_seq,
+            old_max_pub_seq=old_max_pub_seq,
+            old_manual_unread=old_manual_unread,
+            has_read_state_table=has_read_state_table,
+            old_to_new_seq=old_to_new_seq,
+            staged=staged,
+        )
         _rebuild_turns(conn, turns, pub_item_id_by_pub_id)
         for drop_sql in DROP_V3_TIMELINE_TABLES_SQL:
             _ = conn.execute(drop_sql)
