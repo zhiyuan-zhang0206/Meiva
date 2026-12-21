@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
 from uuid import UUID, uuid5
@@ -33,8 +34,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.runtime_
     RuntimeConflictError,
     RuntimeStore,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.provision import provision
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurn,
+    ProjectedTurnFailure,
     ProjectedTurnResult,
     ProjectedTurnStatus,
     result_turn_key,
@@ -44,6 +47,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     record_delivery_batch,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
+    latest_projected_turn,
     read_projected_turn_for_inbox,
     write_projected_turn,
 )
@@ -260,6 +264,8 @@ async def test_verify_startup_session_checks_the_external_handoff_anchor(
     )
     entry = _entry(home, harness=Harness.ANTIGRAVITY, handoff=handoff)
     config = _config(home, entry)
+    # A provider failure on the new harness leaves the handoff anchor as the resume anchor.
+    _project_provider_failure(writes, "after handoff", "0190a000-0000-48bb-8584-63d011ca4a0a")
     with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
         verify_startup_session(conn, entry, config, home=home, user_home=home)
         bad = entry.model_copy(
@@ -267,3 +273,73 @@ async def test_verify_startup_session_checks_the_external_handoff_anchor(
         )
         with pytest.raises(ResumeEvidenceError, match="does not match"):
             verify_startup_session(conn, bad, config, home=home, user_home=home)
+
+
+def _project_provider_failure(writes: HostLocalWrites, text: str, session_id: str) -> None:
+    """Settle a provider failure whose turn never reached the provider record."""
+    inbox_id = submit_chat(writes, text)
+    result = ProjectedTurnResult(
+        harness="claude_code", session_id=session_id, provider_turn_id=f"{session_id}-failed"
+    )
+    later = (fixed_now() + timedelta(hours=1)).isoformat()
+    turn = ProjectedTurn(
+        result_turn_key(result),
+        ProjectedTurnStatus.FAILED,
+        result,
+        failure_reason=ProjectedTurnFailure.PROVIDER_FAILED,
+        failure_detail="Not logged in · Please run /login",
+        started_at=later,
+        ended_at=later,
+    )
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = write_projected_turn(conn, turn, inbox_ids=(inbox_id,))
+
+
+def test_startup_resume_anchors_on_the_last_completed_turn_past_a_provider_failure(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes = fixture_host(home)
+    inbox_id = submit_chat(writes, "completed turn")
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        key = combined_input_key(AGENT, [inbox_id])
+        record_delivery_batch(
+            conn, key, [inbox_id], agent=AGENT, created_at=fixed_now().isoformat()
+        )
+    provider = home / ".claude"
+    workspace = home / "workspace"
+    workspace.mkdir()
+    path = project_record_path(provider, workspace, _SESSION)
+    _write_claude_turn(path, key, "completed turn")
+    source = ExternalRecordSource("claude_code", provider, workspace)
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = follow_external_record(conn, source, _SESSION, now=fixed_now(), writer_alive=True)
+    _project_provider_failure(writes, "after logout", "00000000-0000-4000-9000-00000000f021")
+    entry = _entry(home)
+    config = _config(home, entry)
+    with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
+        latest = latest_projected_turn(conn)
+        assert latest is not None and latest.status is ProjectedTurnStatus.FAILED
+    # A Host restart keeps the Agent active and resumes from the completed anchor.
+    assert AGENT in provision(writes, config, home=home, user_home=home).local_agents
+    # The completed anchor still fails closed when its provider record is gone.
+    path.unlink()
+    with (
+        AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn,
+        pytest.raises(ResumeEvidenceError, match="missing from its provider record"),
+    ):
+        verify_startup_session(conn, entry, config, home=home, user_home=home)
+    assert AGENT not in provision(writes, config, home=home, user_home=home).local_agents
+
+
+def test_startup_resume_accepts_a_provider_failure_as_the_only_turn(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    writes = fixture_host(home)
+    _project_provider_failure(writes, "first request", "00000000-0000-4000-8000-00000000f018")
+    entry = _entry(home)
+    config = _config(home, entry)
+    with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
+        latest = latest_projected_turn(conn)
+        assert latest is not None and latest.status is ProjectedTurnStatus.FAILED
+        assert latest.failure_reason is ProjectedTurnFailure.PROVIDER_FAILED
+    assert AGENT in provision(writes, config, home=home, user_home=home).local_agents

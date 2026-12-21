@@ -69,11 +69,11 @@ def _verify_existing_session(
             user_home=user_home,
         )
         return
-    previous = latest_projected_turn(connection)
-    if previous is not None:
+    anchor = _resume_anchor(connection)
+    if anchor is not None:
         _verify_completed(
             connection,
-            previous,
+            anchor,
             entry,
             config,
             home=home,
@@ -93,8 +93,10 @@ def _verify_external_handoff(
     if handoff is None or handoff.from_provider_home is None:
         raise ResumeEvidenceError("The external handoff lacks a local source journal")
     anchor = _verified_handoff_anchor(connection, entry.agent, handoff)
-    previous = latest_projected_turn(connection)
-    if previous is not None and previous.turn_key == anchor.turn_key:
+    previous = _resume_anchor(connection)
+    # The handoff anchor is itself completed, so it is the resume anchor until a later
+    # completed turn supersedes it.
+    if previous is None or previous.turn_key == anchor.turn_key:
         workspace = require_external_directory(entry.workspace, home=home)
         source = ExternalRecordSource(handoff.from_harness, handoff.from_provider_home, workspace)
         verify_external_turn(
@@ -105,8 +107,6 @@ def _verify_external_handoff(
             now=utc_now(),
         )
         return
-    if previous is None:
-        raise ResumeEvidenceError("The external handoff is not on the current provider boundary")
     previous_inputs = read_projected_turn_inputs(connection, previous.turn_key)
     if not previous_inputs or max(previous_inputs) <= handoff.inbox_id:
         raise ResumeEvidenceError("The external handoff is not on the current provider boundary")
@@ -118,6 +118,16 @@ def _verify_external_handoff(
         home=home,
         user_home=user_home,
     )
+
+
+def _resume_anchor(connection: Connection) -> ProjectedTurn | None:
+    """The latest completed turn: the only kind a provider record must still hold.
+
+    A failed or interrupted turn may never have reached its provider record (a login
+    error, an expired token, a refused request), so it stays in the timeline as history
+    without anchoring the resume proof.
+    """
+    return latest_projected_turn(connection, status=ProjectedTurnStatus.COMPLETED)
 
 
 def _verified_handoff_anchor(

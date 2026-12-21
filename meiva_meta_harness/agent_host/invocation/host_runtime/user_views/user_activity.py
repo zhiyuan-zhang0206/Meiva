@@ -122,13 +122,16 @@ def managed_worker(facts: ManagedBirthFacts, model: str | None) -> WorkerIdentit
     return WorkerIdentity(parent, facts.alias, facts.label, facts.display_to_user, model)
 
 
-def inactive_parent_links(
+def registry_parent_links(
     entries: Sequence[AgentConfig], aliases: LegacyAgentAliases | None
 ) -> dict[UUID, UUID]:
+    """Every configured Agent's lineage edge, whether or not the Agent is live.
+
+    An Agent that is deactivated or failed to start leaves the roster, yet its children
+    still reach their nearest listed ancestor through its edge.
+    """
     parents: dict[UUID, UUID] = {}
     for entry in entries:
-        if entry.activate:
-            continue
         if entry.managed_birth is not None:
             parent = entry.managed_birth.lineage_parent()
         elif entry.directory_facts is not None and aliases is not None:

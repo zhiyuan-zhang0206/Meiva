@@ -608,7 +608,12 @@ def read_projected_turns_for_inboxes(
     return found
 
 
-def latest_projected_turn(conn: Connection, *, harness: str | None = None) -> ProjectedTurn | None:
+def latest_projected_turn(
+    conn: Connection,
+    *,
+    harness: str | None = None,
+    status: ProjectedTurnStatus | None = None,
+) -> ProjectedTurn | None:
     rows = object_sequence(
         conn.execute(
             """
@@ -621,6 +626,8 @@ def latest_projected_turn(conn: Connection, *, harness: str | None = None) -> Pr
     turns = [_projected_turn(row) for row in rows]
     if harness is not None:
         turns = [turn for turn in turns if turn.result.harness == harness]
+    if status is not None:
+        turns = [turn for turn in turns if turn.status is status]
     if not turns:
         return None
     return max(turns, key=lambda turn: (turn.ended_at or "", turn.started_at or "", turn.turn_key))

@@ -39,7 +39,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.scope impo
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     UserActivity,
     WorkerIdentity,
-    inactive_parent_links,
+    registry_parent_links,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roster import (
     AgentRoute,
@@ -115,7 +115,7 @@ class HostLocalAPI:
     local_children: ReadWorkerObservations
     workers: Mapping[UUID, WorkerIdentity] = field(default_factory=dict[UUID, WorkerIdentity])
     agent_rows: ReadAgentRows | None = None
-    unlisted_parents: Mapping[UUID, UUID] = field(default_factory=dict[UUID, UUID])
+    registry_parents: Mapping[UUID, UUID] = field(default_factory=dict[UUID, UUID])
     local_notifications: LocalNotificationSnapshot | None = None
     placements: RosterCache[HostRoute] = field(default_factory=RosterCache[HostRoute], init=False)
 
@@ -161,7 +161,7 @@ class HostLocalAPI:
             return _error_answer(409, "user placement has changed")
 
     def _local_parent_links(self) -> dict[UUID, UUID]:
-        return dict(self.unlisted_parents) | {
+        return dict(self.registry_parents) | {
             agent: identity.parent for agent, identity in tuple(self.workers.items())
         }
 
@@ -298,6 +298,6 @@ async def build_local_api(
         activity.children,
         workers=activity.workers,
         agent_rows=agent_rows,
-        unlisted_parents=archived | inactive_parent_links(config.agents, activity.aliases),
+        registry_parents=archived | registry_parent_links(config.agents, activity.aliases),
         local_notifications=local_notifications,
     )
