@@ -38,7 +38,13 @@ from meiva_meta_harness.browser_http.contracts.schedules import (
     ScheduleRunView,
 )
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
-from meiva_meta_harness.fleet.schedules import PeerSchedulesSnapshot, bind_schedule_peers
+from meiva_meta_harness.fleet.schedules import (
+    FleetScheduleOwnershipError,
+    PeerSchedulesSnapshot,
+    assert_single_owner_schedules,
+    bind_schedule_peers,
+    detect_single_owner_schedule_conflicts,
+)
 from meiva_meta_harness.host.net.peer_exchange import PeerErrorReply
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
@@ -375,5 +381,144 @@ async def test_peer_forward_preserves_remote_status_and_validates_replies(
     try:
         status, body, _ = await local.peer.forward("air", _peer_request("get"))
         assert status == 503 and PeerErrorReply.model_validate_json(body).error
+    finally:
+        await exchange.client.aclose()
+
+
+def _schedule_entry(
+    *,
+    host: str,
+    name: str,
+    enabled: bool = True,
+    scope_agent: str | None = None,
+    schedule_id: int = 1,
+) -> HostScheduleEntry:
+    row = ScheduleRow(
+        id=schedule_id,
+        name=name,
+        description=None,
+        trigger=_EVERY,
+        action="message",
+        target_agent_uuid=str(_OWNER),
+        message="tick",
+        script_ref=None,
+        script_text=None,
+        created_by=None,
+        timeout_seconds=600,
+        enabled=enabled,
+        next_fire_at=_NOW if enabled else None,
+        last_fired_at=None,
+        last_error=None,
+        created_at=_NOW,
+        updated_at=_NOW,
+    )
+    return entry_of(
+        row,
+        host=host,
+        scope_agent=scope_agent,
+        alias=None,
+        creator_alias=None,
+        running=False,
+    )
+
+
+def test_single_owner_schedule_detection_and_assertion() -> None:
+    owners = {"memory-arbiter": "main-mini"}
+    # OK: per-host schedule enabled on multiple hosts, single-owner enabled only on owner host,
+    # disabled copy on another host, and local_agent schedule with the same name.
+    ok_entries = (
+        _schedule_entry(host="main-mini", name="memory-arbiter", enabled=True),
+        _schedule_entry(host="laptop-air", name="memory-arbiter", enabled=False),
+        _schedule_entry(host="laptop-air", name="memory-arbiter", scope_agent=str(_OWNER)),
+        _schedule_entry(host="main-mini", name="harness-cli-update", enabled=True, schedule_id=2),
+        _schedule_entry(host="laptop-air", name="harness-cli-update", enabled=True, schedule_id=2),
+    )
+    assert detect_single_owner_schedule_conflicts(ok_entries, single_owner_schedules=owners) == ()
+    assert_single_owner_schedules(ok_entries, single_owner_schedules=owners)
+
+    # Duplicate enabled hosts (pinned)
+    dup_entries = (
+        _schedule_entry(host="main-mini", name="memory-arbiter", enabled=True),
+        _schedule_entry(host="laptop-air", name="memory-arbiter", enabled=True),
+    )
+    dup_conflicts = detect_single_owner_schedule_conflicts(
+        dup_entries, single_owner_schedules=owners
+    )
+    assert len(dup_conflicts) == 1
+    assert dup_conflicts[0].enabled_hosts == ("laptop-air", "main-mini")
+    assert dup_conflicts[0].expected_host == "main-mini"
+    with pytest.raises(FleetScheduleOwnershipError, match="multiple hosts"):
+        assert_single_owner_schedules(dup_entries, single_owner_schedules=owners)
+
+    # Duplicate enabled hosts (unpinned fleet single-owner)
+    unpinned_conflicts = detect_single_owner_schedule_conflicts(
+        dup_entries, fleet_single_owner_names=frozenset({"memory-arbiter"})
+    )
+    assert len(unpinned_conflicts) == 1
+    assert unpinned_conflicts[0].expected_host is None
+
+    # Wrong host enabled
+    wrong_entries = (_schedule_entry(host="laptop-air", name="memory-arbiter", enabled=True),)
+    wrong_conflicts = detect_single_owner_schedule_conflicts(
+        wrong_entries, single_owner_schedules=owners
+    )
+    assert len(wrong_conflicts) == 1
+    assert wrong_conflicts[0].enabled_hosts == ("laptop-air",)
+    with pytest.raises(FleetScheduleOwnershipError, match="instead of designated owner"):
+        assert_single_owner_schedules(wrong_entries, single_owner_schedules=owners)
+
+
+async def test_bind_schedule_peers_surfaces_single_owner_conflicts_in_snapshot(
+    service: HostSchedulesService,
+) -> None:
+    _ = service.engine.create(
+        None,
+        NewSchedule(
+            name="memory-arbiter",
+            description=None,
+            trigger=_EVERY,
+            action="message",
+            timeout_seconds=600,
+            target_agent_uuid=str(_OWNER),
+            message="tick",
+            script_ref=None,
+            script_text=None,
+            created_by=None,
+            next_fire_at=_NOW,
+        ),
+    )
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/host-local/host-schedules-peer"
+        reply = PeerSchedulesSnapshot(
+            node="air",
+            observed_at=_NOW,
+            schedules=(_schedule_entry(host="air", name="memory-arbiter", enabled=True),),
+            unavailable_hosts=(),
+        )
+        return httpx.Response(200, content=reply.model_dump_json().encode())
+
+    exchange = _schedule_exchange(respond)
+    local, peer = bind_schedule_peers(
+        service,
+        exchange,
+        frozenset({"mini", "air"}),
+        single_owner_schedules={"memory-arbiter": "mini"},
+    )
+    try:
+        # Local peer reply remains local-only (no cross-host conflict injected).
+        local_status, local_body, _ = await peer.receive(_peer_payload("list"))
+        assert local_status == 200
+        assert PeerSchedulesSnapshot.model_validate_json(local_body).unavailable_scopes == ()
+
+        # Aggregated Fleet read flags both hosts loudly in unavailable_scopes.
+        status, body, _ = await local.list_schedules()
+        assert status == 200
+        snap = HostSchedulesSnapshot.model_validate_json(body)
+        assert [(i.host, i.scope) for i in snap.unavailable_scopes] == [
+            ("air", "machine"),
+            ("mini", "machine"),
+        ]
+        assert all("multiple hosts" in i.reason for i in snap.unavailable_scopes)
     finally:
         await exchange.client.aclose()

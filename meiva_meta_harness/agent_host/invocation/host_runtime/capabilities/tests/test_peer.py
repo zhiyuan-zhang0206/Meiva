@@ -15,6 +15,7 @@ from pydantic import ValidationError
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.host.peer_capability import (
     AgentMessageRow,
     AgentStatusRow,
@@ -35,6 +36,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.service 
     AgentCaller,
     ExternalCaller,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
+    AmbiguousAgentAliasError,
+)
 from meiva_meta_harness.domain.inbox.host_write import (
     EXTERNAL_MCP_PRINCIPAL,
     NotCurrentHostError,
@@ -52,6 +56,7 @@ from .service_fixture import (
     RecordedBirths,
     RecordedCalls,
     RecordedDelivery,
+    RecordedDirectory,
     RecordedHostDeliver,
     RecordedPeer,
     RecordedPeerStatus,
@@ -636,3 +641,53 @@ async def test_external_interrupt_calls_a_remote_peer_without_fabricating_a_reas
         _ = await missing.service.interrupt_agent(
             407, ExternalCaller(None), message=None, operation_key=None
         )
+
+
+async def test_alias_matching_same_uuid_locally_and_on_peer_resolves_to_peer(
+    tmp_path: Path,
+) -> None:
+    calls = RecordedCalls(status="running")
+    peer_row = RosterAgent(
+        agent=ROOT,
+        harness=Harness.ANTIGRAVITY.value,
+        node="air",
+        display_to_user=False,
+        alias=405,
+        label="memory-arbiter",
+    )
+    host = capability_host(
+        tmp_path,
+        peer=RecordedPeer(calls=calls, directory=RecordedDirectory((peer_row,))),
+    )
+    resolved = await host.service.resolve_agent(405)
+    assert resolved == ROOT
+    status = await host.service.read_peer_status(405, ExternalCaller(None))
+    assert status == AgentStatusRow(
+        uuid=str(ROOT), alias=405, label="memory-arbiter", status="running"
+    )
+    assert len(calls.requests) == 1 and calls.requests[0][:2] == (None, ROOT)
+
+
+async def test_alias_matching_distinct_local_and_peer_uuids_stays_ambiguous(
+    tmp_path: Path,
+) -> None:
+    peer_row = RosterAgent(
+        agent=REMOTE,
+        harness=Harness.ANTIGRAVITY.value,
+        node="air",
+        display_to_user=False,
+        alias=405,
+        label="other-worker",
+    )
+    host = capability_host(
+        tmp_path,
+        peer=RecordedPeer(directory=RecordedDirectory((peer_row,))),
+    )
+    with pytest.raises(AmbiguousAgentAliasError) as exc_info:
+        _ = await host.service.resolve_agent(405)
+    assert exc_info.value.candidates == tuple(sorted((str(ROOT), str(REMOTE))))
+
+
+def test_ambiguous_agent_alias_error_deduplicates_candidates() -> None:
+    err = AmbiguousAgentAliasError(405, (str(ROOT), str(ROOT)))
+    assert err.candidates == (str(ROOT),)

@@ -14,7 +14,7 @@ from meiva_meta_harness.host.net.read_snapshot import PeerRead
 class AmbiguousAgentAliasError(ValueError):
     def __init__(self, alias: int, candidates: Sequence[str]) -> None:
         self.alias = alias
-        self.candidates = tuple(sorted(candidates))
+        self.candidates = tuple(sorted(set(candidates)))
         super().__init__(
             f"Alias {alias} is ambiguous across multiple agents: {', '.join(self.candidates)}; address by UUID."
         )

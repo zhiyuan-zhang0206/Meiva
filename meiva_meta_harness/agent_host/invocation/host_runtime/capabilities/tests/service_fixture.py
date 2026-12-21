@@ -471,6 +471,7 @@ class RecordedPeer:
     delivery: RecordedDelivery | None = None
     host_deliver: RecordedHostDeliver | None = None
     peer_status: RecordedPeerStatus | None = None
+    directory: RecordedDirectory | None = None
     available_harnesses: tuple[str, ...] = ("meiva",)
     allocate_uuid: Callable[[], UUID] = _default_uuid
 
@@ -553,7 +554,8 @@ def capability_host(
         read_running=peer.turns.running_turn_id,
         read_attached=peer.read_attached,
         peer_status=peer.peer_status,
-        directory=RecordedDirectory(
+        directory=peer.directory
+        or RecordedDirectory(
             (
                 RosterAgent(
                     agent=GRANDCHILD,

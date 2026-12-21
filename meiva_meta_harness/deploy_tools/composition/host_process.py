@@ -785,7 +785,10 @@ def _schedule_routes(
     sched_peer = ()
     if peer is not None:
         sched_service, peer_schedules = bind_schedule_peers(
-            sched_service, peer.exchange, frozenset(peer.endpoints or {})
+            sched_service,
+            peer.exchange,
+            frozenset(peer.endpoints or {}),
+            single_owner_schedules=peer.config.single_owner_schedules,
         )
         path, handler, limit = peer_schedules.route_spec()
         sched_peer = (PeerRoute(path, handler, limit),)

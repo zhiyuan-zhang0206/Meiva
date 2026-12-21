@@ -328,7 +328,13 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         peer = find_agent(peers, reference, unavailable if local is None else ())
         if local is not None:
             if peer is not None and isinstance(reference, int):
-                raise AmbiguousAgentAliasError(reference, [str(local), str(peer.agent)])
+                if peer.agent != local:
+                    raise AmbiguousAgentAliasError(reference, [str(local), str(peer.agent)])
+                return (
+                    peer.agent,
+                    AgentDirectoryRow(uuid=str(peer.agent), alias=peer.alias, label=peer.label),
+                    peer.node,
+                )
             return local, await asyncio.to_thread(self._local_row, local), self._local_node
         if peer is None:
             raise UnknownAgentError(f"Unknown agent: {target}")

@@ -99,6 +99,9 @@ class HostSchedulesService:
     agent_alias: Callable[[UUID], int | None]
     peer: SchedulePeers | None = None
     undelivered: Undelivered = _nothing_undelivered
+    snapshot_issues: (
+        Callable[[Sequence[HostScheduleEntry]], Sequence[HostScheduleScopeIssue]] | None
+    ) = None
     _agent_cache: dict[UUID, tuple[_AgentCacheKey, tuple[HostScheduleEntry, ...]]] = field(
         default_factory=dict, repr=False, compare=False
     )
@@ -140,20 +143,32 @@ class HostSchedulesService:
         if self.peer is None or not names:
             local = await local_task
             unavailable = tuple(names) if self.peer is None else ()
-            return json_reply(200, self._snapshot(local, unavailable))
+            return json_reply(200, self._snapshot(local, unavailable, include_fleet_issues=True))
         local, remote = await asyncio.gather(local_task, self.peer.list_schedules(frozenset(names)))
         for snapshot in remote.replies.values():
             local.entries.extend(snapshot.schedules)
             local.issues.extend(snapshot.unavailable_scopes)
-        return json_reply(200, self._snapshot(local, remote.unavailable_hosts))
+        return json_reply(
+            200, self._snapshot(local, remote.unavailable_hosts, include_fleet_issues=True)
+        )
 
-    def _snapshot(self, local: _Local, unavailable: tuple[str, ...]) -> HostSchedulesSnapshot:
+    def _snapshot(
+        self,
+        local: _Local,
+        unavailable: tuple[str, ...],
+        *,
+        include_fleet_issues: bool = False,
+    ) -> HostSchedulesSnapshot:
+        entries = self._sorted(local.entries)
+        issues = list(local.issues)
+        if include_fleet_issues and self.snapshot_issues is not None:
+            issues.extend(self.snapshot_issues(entries))
         return HostSchedulesSnapshot(
             observed_at=self.clock(),
-            schedules=self._sorted(local.entries),
+            schedules=entries,
             unavailable_hosts=unavailable,
             unavailable_scopes=tuple(
-                sorted(local.issues, key=lambda i: (i.host, i.scope, i.scope_agent or ""))
+                sorted(issues, key=lambda i: (i.host, i.scope, i.scope_agent or ""))
             ),
         )
 
