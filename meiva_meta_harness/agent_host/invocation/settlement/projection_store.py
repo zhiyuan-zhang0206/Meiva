@@ -261,6 +261,7 @@ def _mark_inputs_settled(conn: Connection, stored: ProjectedTurn, inbox_ids: Seq
                 status=target,
                 ended_at=stored.ended_at or existing.ended_at,
             ),
+            promote_to_tail=existing.status is TimelineItemStatus.PENDING,
         )
 
 

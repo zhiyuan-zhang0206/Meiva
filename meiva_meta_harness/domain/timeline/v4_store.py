@@ -105,6 +105,22 @@ def _require_write_transaction(conn: sqlite3.Connection) -> None:
         raise RuntimeError("TimelineStoreV4 writes require an active transaction")
 
 
+def _next_seq(conn: sqlite3.Connection) -> int:
+    row = object_of(
+        conn.execute(
+            "UPDATE sqlite_sequence "
+            "SET seq = MAX(seq, COALESCE((SELECT MAX(seq) FROM timeline_items), 0)) + 1 "
+            "WHERE name = 'timeline_items' "
+            "RETURNING seq"
+        ).fetchone
+    )
+    match row:
+        case (int() as seq,) if seq > 0:
+            return seq
+        case _:
+            raise RuntimeError("Invalid sqlite_sequence row for timeline_items")
+
+
 def _next_rev(conn: sqlite3.Connection) -> int:
     row = object_of(
         conn.execute(
@@ -459,7 +475,33 @@ class TimelineStoreV4:
             case _:
                 raise RuntimeError("Malformed RETURNING seq from timeline_items insert")
 
-    def upsert_item(self, conn: sqlite3.Connection, item: TimelineItemWrite) -> TimelineItemV4:
+    def _latest_admitted_seq(self, conn: sqlite3.Connection) -> int:
+        row = object_of(
+            conn.execute(
+                "SELECT COALESCE(MAX(seq), 0) FROM timeline_items WHERE status <> ?",
+                (TimelineItemStatus.PENDING.value,),
+            ).fetchone
+        )
+        match row:
+            case (int() as seq,) if seq >= 0:
+                return seq
+            case _:
+                raise RuntimeError("Malformed timeline_items admitted seq")
+
+    def _resolve_target_seq(
+        self, conn: sqlite3.Connection, existing_seq: int, *, promote_to_tail: bool
+    ) -> int:
+        if not promote_to_tail:
+            return existing_seq
+        return _next_seq(conn) if existing_seq < self._latest_admitted_seq(conn) else existing_seq
+
+    def upsert_item(
+        self,
+        conn: sqlite3.Connection,
+        item: TimelineItemWrite,
+        *,
+        promote_to_tail: bool = False,
+    ) -> TimelineItemV4:
         _require_write_transaction(conn)
         meta_json = _validate_write(item)
         raw = object_of(
@@ -486,14 +528,16 @@ class TimelineStoreV4:
                 f"Forbidden transition for {item.item_id!r}: "
                 f"{existing.status.value} -> {item.status.value}"
             )
-        if _item_matches_write(existing, existing_source_key, item):
+        existing_seq = int(existing.seq)
+        target_seq = self._resolve_target_seq(conn, existing_seq, promote_to_tail=promote_to_tail)
+        if target_seq == existing_seq and _item_matches_write(existing, existing_source_key, item):
             return existing
 
         rev = _next_rev(conn)
         _ = conn.execute(
             """
             UPDATE timeline_items
-            SET rev = ?, turn_id = ?, parent_item_id = ?, status = ?,
+            SET seq = ?, rev = ?, turn_id = ?, parent_item_id = ?, status = ?,
                 note_type = ?, note_harness = ?, source = ?,
                 show_timestamp = ?, payload = ?, body_state = ?, created_at = ?,
                 started_at = ?, ended_at = ?, meta_json = ?,
@@ -501,6 +545,7 @@ class TimelineStoreV4:
             WHERE item_id = ?
             """,
             (
+                target_seq,
                 rev,
                 item.turn_id,
                 item.parent_item_id,
@@ -521,6 +566,7 @@ class TimelineStoreV4:
         )
         return existing.model_copy(
             update={
+                "seq": str(target_seq),
                 "rev": str(rev),
                 "turn_id": item.turn_id,
                 "parent_item_id": item.parent_item_id,
@@ -715,6 +761,7 @@ class TimelineStoreV4:
         inbox_id: int,
         *,
         ended_at: str | None = None,
+        promote_to_tail: bool = False,
     ) -> TimelineItemV4 | None:
         """Transition a pending inbox item to completed monotonically inside a write tx."""
         _require_write_transaction(conn)
@@ -729,12 +776,16 @@ class TimelineStoreV4:
         existing, _ = _row_to_item(raw)
         if existing.status is not TimelineItemStatus.PENDING:
             return None
+        target_seq = self._resolve_target_seq(
+            conn, int(existing.seq), promote_to_tail=promote_to_tail
+        )
         rev = _next_rev(conn)
         new_ended = existing.ended_at if existing.ended_at is not None else ended_at
         _ = conn.execute(
-            "UPDATE timeline_items SET rev = ?, status = ?, ended_at = ? "
+            "UPDATE timeline_items SET seq = ?, rev = ?, status = ?, ended_at = ? "
             "WHERE item_id = ? AND status = ?",
             (
+                target_seq,
                 rev,
                 TimelineItemStatus.COMPLETED.value,
                 new_ended,
@@ -744,6 +795,7 @@ class TimelineStoreV4:
         )
         return existing.model_copy(
             update={
+                "seq": str(target_seq),
                 "rev": str(rev),
                 "status": TimelineItemStatus.COMPLETED,
                 "ended_at": new_ended,

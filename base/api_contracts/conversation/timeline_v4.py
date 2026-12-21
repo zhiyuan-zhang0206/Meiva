@@ -2,8 +2,9 @@
 
 All rendered timeline items across Meiva Harness, Managed CLIs, External Bridges, and
 record-free MCP agents share one closed 6-kind vocabulary (`TimelineItemKind`), one 5-state
-lifecycle (`TimelineItemStatus`), and one flat ordered stream keyed by immutable display
-`seq` and monotonic mutation `rev`.
+lifecycle (`TimelineItemStatus`), and one flat ordered stream keyed by monotonic display
+`seq` (pending inbox items are promoted to tail `seq` on admission into the LLM `messages` list)
+and monotonic mutation `rev`.
 
 `system_prompt` never enters the timeline, and `compact_request` is not a top-level kind
 (when surfaced by Meiva Harness, it projects as a Layer 2 `system_note`).

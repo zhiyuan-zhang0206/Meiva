@@ -265,7 +265,9 @@ class DeliveryService:
             if not authority.writable or client_owned_home(conn):
                 return
             for inbox_id in unique_ids:
-                item = store.mark_inbox_completed(conn, inbox_id, ended_at=ended_at)
+                item = store.mark_inbox_completed(
+                    conn, inbox_id, ended_at=ended_at, promote_to_tail=True
+                )
                 if item is not None:
                     updated.append(item)
         if not updated:
@@ -305,6 +307,7 @@ class DeliveryService:
             if target is None:
                 state.opening = batch.key
                 await session.deliver((entry,))
+                self._mark_inboxes_delivered(agent, ids)
             elif not await session.steer(
                 SteerCommand(entry, target.turn.turn_id, target.turn.generation)
             ):
@@ -314,7 +317,6 @@ class DeliveryService:
             if batch.key in error.keys:
                 state.release(batch.key)
             raise
-        self._mark_inboxes_delivered(agent, ids)
 
     def _started(self, agent: UUID, state: AgentLane, event: TurnStarted) -> None:
         active = LiveTurn(event, self._mint_selection(), self.now())

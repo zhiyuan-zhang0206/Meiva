@@ -12,11 +12,16 @@ from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus, TimelineItemV4
+from base.api_contracts.conversation.timeline_v4 import (
+    TimelineItemKind,
+    TimelineItemStatus,
+    TimelineItemV4,
+)
 from base.api_contracts.harness.arp.commands import SteerCommand, TextBlock
 from base.api_contracts.harness.arp.events import (
     ArpEvent,
     ContextUsage,
+    InputInContext,
     TurnFaulted,
     TurnOrigin,
     TurnStarted,
@@ -65,7 +70,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
-from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
+from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 _THREAD = str(UUID(int=7))
@@ -672,4 +677,147 @@ async def test_inbound_marks_completed_on_delivery_despite_projection_gap(tmp_pa
         stop.set()
         wake.set()
         delivery.cancel_for_shutdown()
+        await asyncio.wait_for(worker, 5)
+
+
+class _OrderSession(_GapSession):
+    def __init__(self) -> None:
+        super().__init__()
+        self.turn_count = 0
+        self.steered_keys: list[str] = []
+        self.steer_received = asyncio.Event()
+
+    async def deliver(self, inputs: Sequence[HarnessInput]) -> None:
+        self.turn_count += 1
+        await self._events.put(
+            TurnStarted(
+                turn_id=f"turn-{self.turn_count}",
+                generation=0,
+                origin=TurnOrigin.INPUT,
+                keys=tuple(entry.key for entry in inputs),
+            )
+        )
+
+    async def steer(self, command: SteerCommand) -> bool:
+        self.steered_keys.append(command.input.key)
+        self.steer_received.set()
+        return True
+
+
+class _OrderDriver(_GapDriver):
+    async def project(
+        self,
+        agent: UUID,
+        session: HarnessSession,
+        *,
+        writer_alive: bool,
+        terminal: Terminal | None,
+        submitted: tuple[HarnessTurn, ...],
+    ) -> RecordDrain:
+        del agent, session, writer_alive, terminal, submitted
+        self.projected = True
+        return RecordDrain(frozenset(), ambiguous=False)
+
+
+class _OrderFixture:
+    def __init__(self, root: Path) -> None:
+        self.wake = asyncio.Event()
+        self.writes = _writes(root, self.wake)
+        self.session = _OrderSession()
+        self.driver = _OrderDriver(self.session)
+        self.published: list[TimelineItemV4] = []
+        self.store = TimelineStoreV4()
+        self.db_path = self.writes.node.agent_state_dir / str(AGENT) / "agent.db"
+        self._counter = 0
+        self.delivery = DeliveryService(
+            self.writes,
+            system_clock(),
+            self.driver,
+            mint_selection=self._mint,
+            publish_item=lambda _agent, item: self.published.append(item),
+        )
+
+    def _mint(self) -> str:
+        self._counter += 1
+        return UUID(int=4000 + self._counter).hex
+
+    def append_step(self, item_id: str, kind: TimelineItemKind, payload: str) -> None:
+        with self.writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+            _ = self.store.append_item(
+                conn,
+                TimelineItemWrite(
+                    item_id=item_id,
+                    kind=kind,
+                    status=TimelineItemStatus.COMPLETED,
+                    payload=payload,
+                ),
+            )
+
+    def timeline_ids(self) -> list[str]:
+        with AGENT_DB.read(self.db_path, timeout_s=2) as conn:
+            return [item.item_id for item in self.store.read_page(conn, limit=50).items]
+
+    def item_for(self, inbox_id: int) -> TimelineItemV4:
+        with AGENT_DB.read(self.db_path, timeout_s=2) as conn:
+            item = self.store.get_item_by_inbox_id(conn, inbox_id)
+        assert item is not None
+        return item
+
+    async def wait_completed(self, inbox_id: int, message: str) -> None:
+        await _wait_for(
+            lambda: any(
+                item.inbox_id == inbox_id and item.status is TimelineItemStatus.COMPLETED
+                for item in self.published
+            ),
+            message,
+        )
+
+
+async def test_managed_steer_and_queued_inputs_promote_to_tail_on_llm_entry(
+    tmp_path: Path,
+) -> None:
+    fx = _OrderFixture(tmp_path.resolve())
+    u1 = _accept(fx.writes, "user 1", InboxDelivery.STEER)
+    stop = asyncio.Event()
+    worker = asyncio.create_task(fx.delivery.run_inbox(AGENT, fx.wake, stop))
+    try:
+        await fx.wait_completed(u1, "Turn 1 input did not complete")
+        fx.append_step("w1", TimelineItemKind.REASONING, "worked 1")
+        u2 = _accept(fx.writes, "steer 2", InboxDelivery.STEER)
+        fx.wake.set()
+        _ = await asyncio.wait_for(fx.session.steer_received.wait(), 5)
+        # Steer was handed to session.steer(), NOT yet in LLM context: remains pending.
+        fx.append_step("w1b", TimelineItemKind.REASONING, "worked 1b")
+        assert fx.item_for(u2).status is TimelineItemStatus.PENDING
+
+        # Harness confirms steer entered LLM context: promotes strictly after w1b.
+        await fx.session._events.put(
+            InputInContext(key=fx.session.steered_keys[0], turn_id="turn-1", generation=0)
+        )
+        await fx.wait_completed(u2, "Steered input did not complete on InputInContext")
+        fx.append_step("w2", TimelineItemKind.REASONING, "worked 2")
+
+        # User 3 queues while Turn 1 is still active; Turn 1 finishes with Assistant 1.
+        u3 = _accept(fx.writes, "queued 3", InboxDelivery.QUEUE)
+        fx.append_step("a1", TimelineItemKind.ASSISTANT_MESSAGE, "assistant 1")
+        await fx.session._events.put(TurnFaulted(turn_id="turn-1", error="done"))
+        await fx.wait_completed(u3, "Queued Turn 2 input did not promote after Turn 1")
+        fx.append_step("w3", TimelineItemKind.REASONING, "working 2")
+
+        assert fx.timeline_ids() == [
+            f"inbox:{u1}",
+            "w1",
+            "w1b",
+            f"inbox:{u2}",
+            "w2",
+            "a1",
+            f"inbox:{u3}",
+            "w3",
+        ]
+        assert [i for i in fx.published if i.inbox_id == u2][-1].seq == fx.item_for(u2).seq
+        assert [i for i in fx.published if i.inbox_id == u3][-1].seq == fx.item_for(u3).seq
+    finally:
+        stop.set()
+        fx.wake.set()
+        fx.delivery.cancel_for_shutdown()
         await asyncio.wait_for(worker, 5)

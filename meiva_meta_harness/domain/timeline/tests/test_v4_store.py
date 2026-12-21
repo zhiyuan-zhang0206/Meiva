@@ -269,3 +269,211 @@ def test_changes_latest_assistant_and_seen_seq() -> None:
         conn.execute("BEGIN")
         store.update_seen_seq(conn, 99)
     conn.execute("ROLLBACK")
+
+
+def test_promote_to_tail_updates_seq_rev_and_changes_since() -> None:
+    conn = _open_v4_db()
+    store = TimelineStoreV4()
+    _ = conn.execute("BEGIN")
+    _ = conn.execute("INSERT INTO host_inbox (id) VALUES (10), (11)")
+    user_meta = TimelineItemMeta(provider_turn_id="p1")
+    pending = store.append_item(
+        conn,
+        TimelineItemWrite(
+            item_id="inbox:10",
+            kind=TimelineItemKind.USER_MESSAGE,
+            status=TimelineItemStatus.PENDING,
+            source="user",
+            payload="follow up",
+            created_at="2026-12-21T00:00:01Z",
+            inbox_id=10,
+            meta=user_meta,
+        ),
+    )
+    work1 = store.append_item(
+        conn,
+        TimelineItemWrite(
+            item_id="work:1",
+            kind=TimelineItemKind.REASONING,
+            status=TimelineItemStatus.COMPLETED,
+            payload="thinking",
+        ),
+    )
+    reply1 = store.append_item(
+        conn,
+        TimelineItemWrite(
+            item_id="reply:1",
+            kind=TimelineItemKind.ASSISTANT_MESSAGE,
+            status=TimelineItemStatus.COMPLETED,
+            payload="turn 1 done",
+        ),
+    )
+    assert [int(pending.seq), int(work1.seq), int(reply1.seq)] == [1, 2, 3]
+    rev_before = int(reply1.rev)
+
+    promoted = store.upsert_item(
+        conn,
+        TimelineItemWrite(
+            item_id="inbox:10",
+            kind=TimelineItemKind.USER_MESSAGE,
+            status=TimelineItemStatus.COMPLETED,
+            source="user",
+            payload="follow up",
+            created_at="2026-12-21T00:00:01Z",
+            inbox_id=10,
+            source_key="br:turn2:item0",
+            meta=user_meta,
+        ),
+        promote_to_tail=True,
+    )
+    assert promoted.seq == "4"
+    assert int(promoted.rev) == rev_before + 1
+    assert (
+        promoted.item_id,
+        promoted.payload,
+        promoted.inbox_id,
+        promoted.created_at,
+        promoted.meta,
+    ) == ("inbox:10", "follow up", 10, "2026-12-21T00:00:01Z", user_meta)
+
+    # Already at tail: promote_to_tail must not needlessly allocate a new seq or rev.
+    idempotent = store.upsert_item(
+        conn,
+        TimelineItemWrite(
+            item_id="inbox:10",
+            kind=TimelineItemKind.USER_MESSAGE,
+            status=TimelineItemStatus.COMPLETED,
+            source="user",
+            payload="follow up",
+            created_at="2026-12-21T00:00:01Z",
+            inbox_id=10,
+            source_key="br:turn2:item0",
+            meta=user_meta,
+        ),
+        promote_to_tail=True,
+    )
+    assert (idempotent.seq, idempotent.rev) == (promoted.seq, promoted.rev)
+
+    # Next append must strictly follow the promoted seq (sqlite_sequence advanced).
+    work2 = store.append_item(
+        conn,
+        TimelineItemWrite(
+            item_id="work:2",
+            kind=TimelineItemKind.REASONING,
+            status=TimelineItemStatus.COMPLETED,
+            payload="turn 2 thinking",
+        ),
+    )
+    assert work2.seq == "5"
+
+    # Identical payload still moves to tail when seq < head_seq.
+    re_promoted = store.upsert_item(
+        conn,
+        TimelineItemWrite(
+            item_id="inbox:10",
+            kind=TimelineItemKind.USER_MESSAGE,
+            status=TimelineItemStatus.COMPLETED,
+            source="user",
+            payload="follow up",
+            created_at="2026-12-21T00:00:01Z",
+            inbox_id=10,
+            source_key="br:turn2:item0",
+            meta=user_meta,
+        ),
+        promote_to_tail=True,
+    )
+    assert re_promoted.seq == "6"
+    assert int(re_promoted.rev) > int(work2.rev)
+    assert [i.item_id for i in store.read_page(conn, limit=20).items] == [
+        "work:1",
+        "reply:1",
+        "work:2",
+        "inbox:10",
+    ]
+    changes = store.read_changes_since(conn, rev_before)
+    assert [(i.item_id, i.seq) for i in changes.items] == [
+        ("work:2", "5"),
+        ("inbox:10", "6"),
+    ]
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    _ = conn.execute("COMMIT")
+    conn.close()
+
+
+def test_mark_inbox_completed_promote_to_tail_once() -> None:
+    conn = _open_v4_db()
+    store = TimelineStoreV4()
+    _ = conn.execute("BEGIN")
+    _ = conn.execute("INSERT INTO host_inbox (id) VALUES (11)")
+    pending = store.append_item(
+        conn,
+        TimelineItemWrite(
+            item_id="inbox:11",
+            kind=TimelineItemKind.USER_MESSAGE,
+            status=TimelineItemStatus.PENDING,
+            source="user",
+            payload="second",
+            inbox_id=11,
+        ),
+    )
+    work = store.append_item(
+        conn,
+        TimelineItemWrite(
+            item_id="work:1",
+            kind=TimelineItemKind.REASONING,
+            status=TimelineItemStatus.COMPLETED,
+            payload="turn 1",
+        ),
+    )
+    assert (pending.seq, work.seq) == ("1", "2")
+    rev_before = int(work.rev)
+    completed = store.mark_inbox_completed(
+        conn, 11, ended_at="2026-12-21T00:00:05Z", promote_to_tail=True
+    )
+    assert completed is not None
+    assert (completed.seq, completed.status) == ("3", TimelineItemStatus.COMPLETED)
+    assert store.mark_inbox_completed(conn, 11, promote_to_tail=True) is None
+    assert [i.item_id for i in store.read_page(conn, limit=20).items] == ["work:1", "inbox:11"]
+    changes = store.read_changes_since(conn, rev_before)
+    assert [(i.item_id, i.seq) for i in changes.items] == [("inbox:11", "3")]
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    _ = conn.execute("COMMIT")
+    conn.close()
+
+
+def test_promote_to_tail_ignores_later_pending_items() -> None:
+    conn = _open_v4_db()
+    store = TimelineStoreV4()
+    _ = conn.execute("BEGIN")
+    _ = conn.execute("INSERT INTO host_inbox (id) VALUES (1), (2)")
+    first = store.append_item(
+        conn,
+        TimelineItemWrite(
+            item_id="inbox:1",
+            kind=TimelineItemKind.USER_MESSAGE,
+            status=TimelineItemStatus.PENDING,
+            source="user",
+            payload="first",
+            inbox_id=1,
+        ),
+    )
+    second = store.append_item(
+        conn,
+        TimelineItemWrite(
+            item_id="inbox:2",
+            kind=TimelineItemKind.USER_MESSAGE,
+            status=TimelineItemStatus.PENDING,
+            source="user",
+            payload="second",
+            inbox_id=2,
+        ),
+    )
+    completed = store.mark_inbox_completed(conn, 1, promote_to_tail=True)
+    assert completed is not None
+    assert (completed.seq, second.seq) == (first.seq, "2")
+    assert [(i.inbox_id, i.status.value) for i in store.read_page(conn, limit=10).items] == [
+        (1, "completed"),
+        (2, "pending"),
+    ]
+    _ = conn.execute("COMMIT")
+    conn.close()

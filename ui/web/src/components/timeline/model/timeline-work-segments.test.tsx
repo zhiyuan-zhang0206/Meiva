@@ -187,3 +187,51 @@ it.each([
   expect(screen.queryByTestId("turn-toggle")).toBeNull();
   expect(screen.getByTestId("pending-live-activity-window").textContent).toBe("Working");
 });
+
+it("keeps pending user_message items in the trailing tail without splitting running or finished turns", () => {
+  const user1 = makeItem({ item_id: "inbox:1", kind: "user_message", source: "user", payload: "User 1", status: "completed", inbound_id: 1 });
+  const pending2 = makeItem({ item_id: "inbox:2", kind: "user_message", source: "user", payload: "User 2", status: "pending", inbound_id: 2 });
+  const work1 = makeItem({ item_id: "w1", kind: "reasoning", payload: "step 1", status: "streaming", started_at: "2026-12-21T08:00:00Z" });
+  const work1b = makeItem({ item_id: "w2", kind: "reasoning", payload: "step 2", status: "completed", started_at: "2026-12-21T08:00:01Z", ended_at: "2026-12-21T08:00:02Z" });
+  const reply1 = makeItem({ item_id: "a1", kind: "assistant_message", payload: "Assistant 1", reply_mode: "naive", status: "completed" });
+
+  // While Turn 1 is still streaming, pending User 2 stays below Working 1 with no duplicate spinner.
+  const streamingItems = [user1, pending2, work1];
+  const streamingGroups = groupTimelineSegments(streamingItems);
+  expect(streamingGroups.map((g) => g.kind === "turn" ? "turn" : g.member.item.item_id)).toEqual([
+    "inbox:1",
+    "turn",
+    "inbox:2",
+  ]);
+  const { container, rerender } = render(<TimelineView items={streamingItems} turnActive attachedRunning />);
+  expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
+  expect(screen.getByTestId("turn-toggle").textContent).toContain("Working");
+  expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
+  expect([...container.querySelectorAll<HTMLElement>("[data-item-id]")].map((el) => el.dataset.itemId)).toEqual([
+    "inbox:1",
+    "w1",
+    "inbox:2",
+  ]);
+
+  // Once Turn 1 finishes, pending User 2 renders after Assistant 1 with the waiting ring beneath it.
+  rerender(<TimelineView items={[user1, pending2, { ...work1, status: "completed" }, work1b, reply1]} turnActive attachedRunning={false} />);
+  expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
+  expect(screen.getByTestId("turn-toggle").textContent).toContain("Worked");
+  expect(screen.getByTestId("pending-live-activity-window").textContent).toContain("Working");
+  expect([...container.querySelectorAll<HTMLElement>("[data-item-id]")].map((el) => el.dataset.itemId)).toEqual([
+    "inbox:1",
+    "w1",
+    "a1",
+    "inbox:2",
+  ]);
+
+  // After promotion to authoritative seq after Assistant 1, order stays identical with zero duplicates.
+  const completed2 = { ...pending2, status: "completed" as const };
+  rerender(<TimelineView items={[user1, { ...work1, status: "completed" }, work1b, reply1, completed2]} turnActive={false} attachedRunning={false} />);
+  expect([...container.querySelectorAll<HTMLElement>("[data-item-id]")].map((el) => el.dataset.itemId)).toEqual([
+    "inbox:1",
+    "w1",
+    "a1",
+    "inbox:2",
+  ]);
+});

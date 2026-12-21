@@ -170,6 +170,7 @@ export function makeItem(
   return {
     item_id: overrides.item_id ?? "1.0",
     kind: overrides.kind,
+    status: overrides.status,
     note_type: overrides.note_type,
     note_harness: overrides.note_harness,
     input_sender_label: overrides.input_sender_label,

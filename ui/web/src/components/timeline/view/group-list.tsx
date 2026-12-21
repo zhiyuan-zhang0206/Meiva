@@ -7,7 +7,7 @@ import { useLiveChatView } from "@/lib/transport/transport-context";
 import { messageCardConfig } from "../card";
 import { LiveClockGate, parseServerTimestampMs } from "../model/reasoning-clock";
 import { classifyItem, type MarkdownMetadataClassifier } from "../model/runs";
-import { groupTimelineSegments, isHumanMessageGroup, type RankedTimelineGroup } from "../model/segments";
+import { groupTimelineSegments, isHumanMessageGroup, isPendingUserMessage, type RankedTimelineGroup } from "../model/segments";
 import { useTimelineWindow, useTimelineWindowLimits } from "../model/use-timeline-window";
 import { TimelineRow, cardConfigFor } from "../row";
 import { PendingLiveActivityWindow, TurnBlock } from "../run-block";
@@ -192,7 +192,12 @@ export function useTimelineGroupWindow({
   }
 
   const running = turnActive || attachedRunning;
-  const activeGroup = groups.length - 1;
+  let activeGroup = groups.length - 1;
+  while (activeGroup >= 0) {
+    const candidate = groups[activeGroup];
+    if (candidate.kind !== "single" || !isPendingUserMessage(candidate.member.item)) break;
+    activeGroup -= 1;
+  }
   const hasActiveHostWork = groups.some((group) => group.kind === "turn" &&
     group.hostActive === true);
   const groupEntries = useMemo<GroupEntry[]>(() => groups.map((group, index) => {

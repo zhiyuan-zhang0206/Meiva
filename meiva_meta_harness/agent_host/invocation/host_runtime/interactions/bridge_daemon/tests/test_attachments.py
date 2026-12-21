@@ -401,9 +401,9 @@ async def test_attachment_reconciliation_handles_images_notices_and_preserves_na
             (f"inbox:{text_only_id}", None),
             (f"inbox:{pdf_guard_id}", None),
             (f"inbox:{native_guard_id}", None),
-            (f"inbox:{codex_img_only_id}", "t10"),
             (f"{br_prefix}:t6:i6", "t6"),
             (f"{br_prefix}:t7:i7", "t7"),
             (f"{br_prefix}:t8:i8", "t8"),
             (f"{br_prefix}:t9:i9", "t9"),
+            (f"inbox:{codex_img_only_id}", "t10"),
         ]

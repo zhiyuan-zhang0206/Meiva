@@ -117,6 +117,29 @@ describe("Timeline v4 reducer", () => {
     expect(state.get("s1")?.item.payload).toBe("abcdefgh");
   });
 
+  it("moves an existing inbox item to its promoted seq on item_upsert without duplicating", () => {
+    let state: TimelineStateMap = createTimelineState([
+      item({ item_id: "inbox:1", seq: "10", rev: "10", kind: "user_message", status: "completed", inbox_id: 1, payload: "u1" }),
+      item({ item_id: "inbox:2", seq: "11", rev: "11", kind: "user_message", status: "pending", inbox_id: 2, payload: "u2" }),
+      item({ item_id: "w1", seq: "12", rev: "12", kind: "reasoning", status: "completed", payload: "worked 1" }),
+      item({ item_id: "a1", seq: "13", rev: "13", kind: "assistant_message", status: "completed", payload: "reply 1" }),
+    ]);
+
+    state = applyItemUpsert(state, {
+      type: "item_upsert",
+      rev: "14",
+      item: item({ item_id: "inbox:2", seq: "14", rev: "14", kind: "user_message", status: "completed", inbox_id: 2, payload: "u2" }),
+    });
+
+    const ordered = orderedTimelineItems(state);
+    expect(ordered.map(({ item: entry }) => [entry.item_id, entry.seq, entry.status])).toEqual([
+      ["inbox:1", "10", "completed"],
+      ["w1", "12", "completed"],
+      ["a1", "13", "completed"],
+      ["inbox:2", "14", "completed"],
+    ]);
+  });
+
   it("merges overlapping pages without regressing rev", () => {
     const base = createTimelineState([
       item({ item_id: "i1", seq: "1", rev: "8", status: "completed", payload: "new" }),

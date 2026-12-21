@@ -31,7 +31,7 @@ from base.api_contracts.external_bridge.wire import (
     BridgeProjectionReset,
     BridgeStatus,
 )
-from base.api_contracts.harness.arp.events import AssistantText, TextDelta
+from base.api_contracts.harness.arp.events import AssistantText, InputInContext, TextDelta
 from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness.session import BackgroundKind
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
@@ -622,17 +622,37 @@ def _timeline_order(writes: HostLocalWrites) -> list[tuple[str, str]]:
     return [(item.item_id, item.kind.value) for item in page.items]
 
 
+def _assistant_projection(turn_id: str, item_id: str, position: int, text: str) -> BridgeProjection:
+    return BridgeProjection(
+        provider_turn_id=turn_id,
+        provider_item_id=item_id,
+        position=position,
+        item=TimelineItem(item_id=item_id, kind="assistant_message", payload=text),
+    )
+
+
 async def test_mid_turn_ui_message_does_not_duplicate_after_worked_steps(tmp_path: Path) -> None:
     client, writes, _hub, _grant = _fixture(tmp_path)
     async with client:
         await _post_events_ok(
             client,
             _event(1, BridgeStatus(status="running")),
-            _event(2, _work_projection("main:agy:10", "h11.0.0", 11, "step1")),
+            _event(
+                2,
+                _user_projection(
+                    "first prompt", turn_id="main:agy:10", item_id="h10.0.0", position=10
+                ),
+            ),
+            _event(3, _work_projection("main:agy:10", "h11.0.0", 11, "step1")),
         )
         inbox_id = _accept(writes, "op-mid", content="dispatch a worker")
         assert await _ack_all(client) == [inbox_id]
-        # More Worked steps arrive before Antigravity emits USER_INPUT.
+        # ACK alone does not mark the inbox completed before the provider emits USER_INPUT.
+        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            acked_item = TimelineStoreV4().get_item_by_inbox_id(conn, inbox_id)
+            assert acked_item is not None
+            assert acked_item.status is TimelineItemStatus.PENDING
+        # Turn 1 finishes (Worked + Assistant) before Antigravity emits USER_INPUT for User 2.
         user_proj = _user_projection(
             "dispatch a worker",
             turn_id="main:agy:20",
@@ -641,22 +661,74 @@ async def test_mid_turn_ui_message_does_not_duplicate_after_worked_steps(tmp_pat
         )
         await _post_events_ok(
             client,
-            _event(3, _work_projection("main:agy:10", "h12.0.0", 12, "step2")),
-            _event(4, user_proj),
-            _event(5, _work_projection("main:agy:20", "h21.0.0", 21, "step3")),
-            # Re-project after BridgeProjectionReset must stay idempotent (no dup).
-            _event(6, BridgeProjectionReset()),
-            _event(7, user_proj),
+            _event(4, _work_projection("main:agy:10", "h12.0.0", 12, "step2")),
+            _event(5, _assistant_projection("main:agy:10", "h13.0.0", 13, "turn 1 reply")),
+            _event(6, user_proj),
+            _event(7, _work_projection("main:agy:20", "h21.0.0", 21, "step3")),
         )
+        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            promoted = TimelineStoreV4().get_item_by_inbox_id(conn, inbox_id)
+            assert promoted is not None
+            promoted_seq, promoted_rev = promoted.seq, promoted.rev
+            assert promoted.status is TimelineItemStatus.COMPLETED
+        # Re-project after BridgeProjectionReset must stay idempotent (no dup, no re-promote).
+        await _post_events_ok(
+            client,
+            _event(8, BridgeProjectionReset()),
+            _event(9, user_proj),
+        )
+        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            after_replay = TimelineStoreV4().get_item_by_inbox_id(conn, inbox_id)
+            assert after_replay is not None
+            assert (after_replay.seq, after_replay.rev) == (promoted_seq, promoted_rev)
         assert _user_items(writes) == [
-            (f"inbox:{inbox_id}", "dispatch a worker", "user", "main:agy:20")
+            ("br:" + "a" * 32 + ":main:agy:10:h10.0.0", "first prompt", "unmatched", "main:agy:10"),
+            (f"inbox:{inbox_id}", "dispatch a worker", "user", "main:agy:20"),
         ]
         br_prefix = "br:" + "a" * 32
-        assert _timeline_order(writes)[:4] == [
+        assert _timeline_order(writes)[:6] == [
+            (f"{br_prefix}:main:agy:10:h10.0.0", "user_message"),
             (f"{br_prefix}:main:agy:10:h11.0.0", "reasoning"),
-            (f"inbox:{inbox_id}", "user_message"),
             (f"{br_prefix}:main:agy:10:h12.0.0", "reasoning"),
+            (f"{br_prefix}:main:agy:10:h13.0.0", "assistant_message"),
+            (f"inbox:{inbox_id}", "user_message"),
             (f"{br_prefix}:main:agy:20:h21.0.0", "reasoning"),
+        ]
+
+
+async def test_mid_turn_steer_promotes_between_worked_steps(tmp_path: Path) -> None:
+    client, writes, _hub, _grant = _fixture(tmp_path)
+    async with client:
+        await _post_events_ok(
+            client,
+            _event(1, BridgeStatus(status="running")),
+            _event(
+                2,
+                _user_projection("first", turn_id="main:agy:1", item_id="h1.0.0", position=1),
+            ),
+            _event(3, _work_projection("main:agy:1", "h2.0.0", 2, "worked 1")),
+        )
+        inbox_id = _accept(writes, "op-steer", content="steer now")
+        assert await _ack_all(client) == [inbox_id]
+        # Worked 1b arrives before provider injects the steer; Worked 2 + Assistant 1 follow it.
+        await _post_events_ok(
+            client,
+            _event(4, _work_projection("main:agy:1", "h3.0.0", 3, "worked 1b")),
+            _event(
+                5,
+                _user_projection("steer now", turn_id="main:agy:1", item_id="h4.0.0", position=4),
+            ),
+            _event(6, _work_projection("main:agy:1", "h5.0.0", 5, "worked 2")),
+            _event(7, _assistant_projection("main:agy:1", "h6.0.0", 6, "done")),
+        )
+        br_prefix = "br:" + "a" * 32
+        assert _timeline_order(writes) == [
+            (f"{br_prefix}:main:agy:1:h1.0.0", "user_message"),
+            (f"{br_prefix}:main:agy:1:h2.0.0", "reasoning"),
+            (f"{br_prefix}:main:agy:1:h3.0.0", "reasoning"),
+            (f"inbox:{inbox_id}", "user_message"),
+            (f"{br_prefix}:main:agy:1:h5.0.0", "reasoning"),
+            (f"{br_prefix}:main:agy:1:h6.0.0", "assistant_message"),
         ]
 
 
@@ -742,7 +814,6 @@ async def test_native_message_and_matching_desktop_echo_are_not_suppressed(tmp_p
         ]
         assert (await _events(client, *events)).json() == {"watermark": 5}
         assert _user_items(writes) == [
-            (f"inbox:{inbox_id}", "ok", "user", "main:agy:2"),
             (f"inbox:{pending_id}", "same text", "user", None),
             (
                 "br:" + "a" * 32 + ":main:agy:1:h1.0.0",
@@ -750,6 +821,7 @@ async def test_native_message_and_matching_desktop_echo_are_not_suppressed(tmp_p
                 "unmatched",
                 "main:agy:1",
             ),
+            (f"inbox:{inbox_id}", "ok", "user", "main:agy:2"),
             ("br:" + "a" * 32 + ":main:agy:3:h3.0.0", "ok", "unmatched", "main:agy:3"),
             ("br:" + "a" * 32 + ":main:agy:4:h4.0.0", "same text", "native", "main:agy:4"),
             ("br:" + "a" * 32 + ":main:agy:5:h5.0.0", "same text", "unmatched", "main:agy:5"),
@@ -798,4 +870,44 @@ async def test_updating_existing_projected_user_item_does_not_steal_later_inbox_
         assert _user_items(writes) == [
             ("br:" + "a" * 32 + ":t1:i1", "ping", "bridge", "t1"),
             (f"inbox:{inbox_id}", "ping", "user", None),
+        ]
+
+
+async def test_bridge_input_in_context_completes_and_promotes_unmatched_ack(
+    tmp_path: Path,
+) -> None:
+    client, writes, _hub, _grant = _fixture(tmp_path)
+    async with client:
+        inbox_id = _accept(writes, "op-unmatched", content="original UI text")
+        (offered,) = (await _page(client)).items
+        ack = offered.model_dump(exclude={"delivery_mode", "attachments"}, mode="json")
+        ack["receipt"] = {"provider": "antigravity", "native_key": "unmatched-key"}
+        assert (await _post(client, BRIDGE_ACK, ack)).json() == {"already_acked": False}
+        await _post_events_ok(
+            client,
+            _event(
+                1,
+                _user_projection(
+                    "Native opening", turn_id="main:agy:1", item_id="h1.0.0", position=1
+                ),
+            ),
+            _event(
+                2,
+                _assistant_projection("main:agy:1", "h2.0.0", 2, "Bridge-pushed reply"),
+            ),
+            _event(
+                3,
+                BridgeArp(
+                    event=InputInContext(offered.operation_id, "main:agy:1", _SCOPE.generation)
+                ),
+            ),
+        )
+        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            item = TimelineStoreV4().get_item_by_inbox_id(conn, inbox_id)
+            assert item is not None and item.status is TimelineItemStatus.COMPLETED
+        br_prefix = "br:" + "a" * 32
+        assert _timeline_order(writes) == [
+            (f"{br_prefix}:main:agy:1:h1.0.0", "user_message"),
+            (f"{br_prefix}:main:agy:1:h2.0.0", "assistant_message"),
+            (f"inbox:{inbox_id}", "user_message"),
         ]

@@ -25,7 +25,7 @@ from base.api_contracts.external_bridge.wire import (
     strip_staged_attachment_notice,
 )
 from base.api_contracts.harness.arp.commands import IMAGE_MIME_TYPES
-from base.api_contracts.harness.arp.events import is_droppable
+from base.api_contracts.harness.arp.events import InputInContext, is_droppable
 from base.api_contracts.harness.values import AttachedRunStatus, AttachmentInfo
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.harness.session import BackgroundItem, BackgroundKind
@@ -314,8 +314,28 @@ def _reconcile_projected_user_message(
             source_key=item_id,
             meta=meta,
         ),
+        promote_to_tail=existing.status is TimelineItemStatus.PENDING,
     )
     return True, updated
+
+
+def _complete_inbox_in_context(
+    conn: Connection, binding: BridgeBinding, operation_id: str
+) -> TimelineItemV4 | None:
+    row = object_of(
+        conn.execute(
+            "SELECT inbox_id FROM host_client_inbox_ack "
+            "WHERE binding_id = ? AND generation = ? AND operation_id = ?",
+            (binding.binding_id, binding.generation, operation_id),
+        ).fetchone
+    )
+    match row:
+        case (int() as inbox_id,):
+            return _STORE.mark_inbox_completed(conn, inbox_id, promote_to_tail=True)
+        case None:
+            return None
+        case _:
+            raise ValueError("Malformed Bridge inbox ack row")
 
 
 def _apply_bridge_event(
@@ -323,6 +343,8 @@ def _apply_bridge_event(
 ) -> TimelineItemV4 | None:
     key = (binding.binding_id, binding.generation)
     match event.payload:
+        case BridgeArp(event=InputInContext(key=operation_id)):
+            return _complete_inbox_in_context(conn, binding, operation_id)
         case BridgeArp():
             return None
         case BridgeProjection() as item:

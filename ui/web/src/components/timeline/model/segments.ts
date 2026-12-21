@@ -32,6 +32,10 @@ export type RankedTimelineGroup =
       readonly prompt: RankedTimelineItem | null;
     };
 
+export function isPendingUserMessage(item: BackendTimelineItem): boolean {
+  return item.kind === "user_message" && item.status === "pending";
+}
+
 export function isHumanMessageGroup(
   group: RankedTimelineGroup | undefined,
 ): group is Extract<RankedTimelineGroup, { kind: "single" }> {
@@ -76,6 +80,7 @@ export function groupTimelineSegments(
   }));
 
   const groups: RankedTimelineGroup[] = [];
+  const deferredPending: RankedTimelineItem[] = [];
   let run: RankedTimelineItem[] = [];
   let runStartIndex = 0;
   let prompt: RankedTimelineItem | null = null;
@@ -120,6 +125,12 @@ export function groupTimelineSegments(
   for (const member of ranked) {
     const { item } = member;
     if (!item.runtimeTurnBoundary && isSilentTimelineItem(item, isMetadataOnly)) continue;
+    // Pending inbox user messages have not yet entered the LLM messages list; render them in the
+    // trailing pending section (preserving their seq order) so running turns are never split.
+    if (isPendingUserMessage(item)) {
+      deferredPending.push(member);
+      continue;
+    }
     const activeHostInput = item.kind === "user_message" && inboundKind(item.source) === "human" &&
       item.hostWorkTurn?.active === true;
     if (item.runtimeTurnBoundary || classifyItem(item) === "secondary") {
@@ -159,5 +170,8 @@ export function groupTimelineSegments(
     }
   }
   flush(undefined, showPendingWork && !afterReply);
+  for (const member of deferredPending) {
+    groups.push({ kind: "single", member });
+  }
   return groups;
 }
