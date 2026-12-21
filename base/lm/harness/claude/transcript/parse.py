@@ -75,6 +75,8 @@ _BOOKKEEPING = frozenset(
         "api-request-shape",
         "api-request-blob",
         "api-request-route",
+        "call-started",
+        "denial-counts",
     }
 )
 _CONTEXT_ATTACHMENTS = frozenset(

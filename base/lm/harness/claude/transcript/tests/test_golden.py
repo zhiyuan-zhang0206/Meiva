@@ -437,3 +437,26 @@ def test_a_text_and_a_thinking_row_carry_the_id_the_stream_gave_their_block() ->
         ("Reasoning", "msg_3cfc687851ef03c38e5985b4:0"),
         ("AgentText", "msg_3cfc687851ef03c38e5985b4:1"),
     ]
+
+
+def test_call_started_and_denial_counts_are_ignored_bookkeeping() -> None:
+    state = ParseState()
+    state, started = parse_row(
+        state,
+        {
+            "type": "call-started",
+            "sessionId": BASIC,
+            "timestamp": "2026-01-01T00:00:00.000Z",
+            "toolUseId": "toolu_1",
+            "name": "Bash",
+            "input": {"command": "ls"},
+        },
+        line=1,
+    )
+    _, denials = parse_row(
+        state,
+        {"type": "denial-counts", "sessionId": BASIC, "consecutive": 0, "total": 1},
+        line=2,
+    )
+    assert started == ()
+    assert denials == ()

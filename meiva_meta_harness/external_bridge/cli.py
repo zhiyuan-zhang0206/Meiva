@@ -26,11 +26,14 @@ from base.lm.harness.antigravity.rpc import (
     wait_for_antigravity_server,
 )
 from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
+from meiva_meta_harness.external_bridge.claude_cli import ClaudeEndpoint, run_claude
 from meiva_meta_harness.external_bridge.codex_cli import CodexEndpoint, run_codex
 from meiva_meta_harness.external_bridge.core.antigravity_record import AntigravityRecord
 from meiva_meta_harness.external_bridge.core.antigravity_session import AntigravitySession
 from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender, sender_lock
 from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient
+from meiva_meta_harness.external_bridge.core.claude.runner import validate_claude_effort
+from meiva_meta_harness.external_bridge.core.claude.sessions import validate_session_id
 from meiva_meta_harness.external_bridge.core.codex_socket import discover_codex_daemon_socket
 from meiva_meta_harness.external_bridge.core.state import open_state
 
@@ -78,11 +81,53 @@ class _DesktopArgs(_BridgeArgs):
     install_launchd: str | None = None
 
 
-def build_parser(*, desktop: bool = False) -> argparse.ArgumentParser:
+class _ClaudeArgs(_BridgeArgs):
+    session_id: str
+    transcript_path: Path | None = None
+    cwd: Path | None = None
+    claude_bin: Path | None = None
+    model: str | None = None
+    effort: str | None = None
+    permission_mode: str | None = None
+    install_launchd: str | None = None
+
+
+def _add_claude_args(parser: argparse.ArgumentParser) -> None:
+    _ = parser.add_argument(
+        "--session-id", required=True, help="Explicitly claimed Claude Code session UUID."
+    )
+    _ = parser.add_argument("--transcript-path", type=Path, help="Override transcript JSONL path.")
+    _ = parser.add_argument(
+        "--cwd", type=Path, help="Override working directory passed to claude --resume."
+    )
+    _ = parser.add_argument("--claude-bin", type=Path, help="Override the claude CLI binary path.")
+    _ = parser.add_argument("--model", help="Optional model override for resumed turns.")
+    _ = parser.add_argument(
+        "--effort", help="Optional reasoning effort override for resumed turns."
+    )
+    _ = parser.add_argument(
+        "--permission-mode", help="Optional permission mode override for resumed turns."
+    )
+    _ = parser.add_argument(
+        "--install-launchd",
+        metavar="SUFFIX",
+        help="Write the local Claude Code LaunchAgent with this label suffix, without starting it.",
+    )
+
+
+def build_parser(*, desktop: bool = False, claude: bool = False) -> argparse.ArgumentParser:
+    if desktop and claude:
+        raise ValueError("Cannot select both desktop and claude parser modes")
+    subcommand = " codex-desktop" if desktop else (" claude-code" if claude else "")
+    epilog = (
+        None
+        if (desktop or claude)
+        else "Use codex-desktop --help or claude-code --help for those Bridge modes."
+    )
     parser = argparse.ArgumentParser(
-        prog="python -m meiva_meta_harness.external_bridge" + (" codex-desktop" if desktop else ""),
+        prog="python -m meiva_meta_harness.external_bridge" + subcommand,
         description="Connect one selected external session to its Meiva Host.",
-        epilog=None if desktop else "Use codex-desktop --help for the Codex Desktop mode.",
+        epilog=epilog,
     )
     _ = parser.add_argument(
         "--bridge-url", required=True, help="Meiva Host /bridge/v1 endpoint URL."
@@ -109,6 +154,9 @@ def build_parser(*, desktop: bool = False) -> argparse.ArgumentParser:
             metavar="SUFFIX",
             help="Write the local Codex LaunchAgent with this label suffix, without starting it.",
         )
+        return parser
+    if claude:
+        _add_claude_args(parser)
         return parser
     _ = parser.add_argument("--session-id", required=True, help="Local Cascade identifier.")
     _ = parser.add_argument("--transcript-path", type=Path, help="Override transcript file path.")
@@ -207,6 +255,33 @@ async def _run_desktop(args: _DesktopArgs, ctx: BridgeCliContext) -> None:
             http,
         )
         await run_codex(bridge, endpoint, args.state_dir)
+
+
+async def _run_claude(args: _ClaudeArgs, ctx: BridgeCliContext) -> None:
+    session_id = validate_session_id(args.session_id)
+    effort = validate_claude_effort(args.effort)
+    binding = _binding(args, Harness.CLAUDE_CODE, session_id)
+    endpoint = ClaudeEndpoint(
+        session_id=session_id,
+        home_dir=ctx.home_dir,
+        environ=ctx.environ,
+        darwin=ctx.darwin,
+        transcript_path=args.transcript_path,
+        cwd=args.cwd,
+        claude_bin=args.claude_bin,
+        model=args.model,
+        reasoning_effort=effort,
+        permission_mode=args.permission_mode,
+    )
+    async with httpx.AsyncClient(trust_env=False) as http:
+        bridge = BridgeClient(
+            args.bridge_url,
+            binding,
+            make_token_provider(args.token_file),
+            _pairing(args.pairing_file),
+            http,
+        )
+        await run_claude(bridge, endpoint, args.state_dir, clock=ctx.clock)
 
 
 async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
@@ -361,6 +436,51 @@ def _install_codex_launchd(args: _DesktopArgs, ctx: BridgeCliContext, suffix: st
     )
 
 
+def _claude_launchd_program(
+    args: _ClaudeArgs, binding: BridgeBinding, ctx: BridgeCliContext, state: Path
+) -> list[str]:
+    program = _base_program(args, binding, ctx, subcommand="claude-code")
+    program.extend(("--session-id", binding.native_session_id, "--state-dir", str(state)))
+    path_flags = (
+        ("--transcript-path", args.transcript_path),
+        ("--cwd", args.cwd),
+        ("--claude-bin", args.claude_bin),
+    )
+    for flag, value in path_flags:
+        if value is not None:
+            program.extend((flag, str(value.resolve())))
+    effort = validate_claude_effort(args.effort)
+    str_flags = (
+        ("--model", args.model),
+        ("--effort", effort),
+        ("--permission-mode", args.permission_mode),
+    )
+    for flag, value in str_flags:
+        if value is not None and value.strip():
+            program.extend((flag, value.strip()))
+    return program
+
+
+def _install_claude_launchd(args: _ClaudeArgs, ctx: BridgeCliContext, suffix: str) -> Path:
+    session_id = validate_session_id(args.session_id)
+    binding = _binding(args, Harness.CLAUDE_CODE, session_id)
+    _validate_launchd_suffix(suffix)
+    state = args.state_dir.resolve()
+    program = _claude_launchd_program(args, binding, ctx, state)
+    extra_env: dict[str, str] = {}
+    for key in ("CLAUDE_CONFIG_DIR", "PATH"):
+        raw = ctx.environ.get(key, "").strip()
+        if raw:
+            extra_env[key] = raw
+    return _write_bridge_launchd(
+        label=f"meiva.bridge.claude.{suffix}",
+        program=program,
+        state=state,
+        ctx=ctx,
+        extra_env=extra_env,
+    )
+
+
 def run_cli(argv: Sequence[str], *, ctx: BridgeCliContext) -> int:
     if argv and argv[0] == "codex-desktop":
         desktop = build_parser(desktop=True).parse_args(list(argv[1:]))
@@ -372,6 +492,17 @@ def run_cli(argv: Sequence[str], *, ctx: BridgeCliContext) -> int:
             )
         else:
             asyncio.run(_run_desktop(desktop_args, ctx))
+        return 0
+    if argv and argv[0] == "claude-code":
+        claude = build_parser(claude=True).parse_args(list(argv[1:]))
+        claude_args = _ClaudeArgs.model_validate(vars(claude))
+        if claude_args.install_launchd is not None:
+            _log.info(
+                "Installed bridge LaunchAgent %s",
+                _install_claude_launchd(claude_args, ctx, claude_args.install_launchd),
+            )
+        else:
+            asyncio.run(_run_claude(claude_args, ctx))
         return 0
     ns = build_parser().parse_args(list(argv))
     args = _ParsedBridgeArgs.model_validate(vars(ns))

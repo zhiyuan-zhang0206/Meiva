@@ -200,6 +200,23 @@ class BridgeState:
                 "DELETE FROM attempts WHERE operation_id = ? AND in_context = 1", (operation_id,)
             )
 
+    def unresolved_native_keys(self) -> tuple[str, ...]:
+        """Return durable native keys awaiting either admission or model-context confirmation."""
+        with self._read() as conn:
+            rows = object_sequence(
+                conn.execute(
+                    "SELECT native_key FROM attempts WHERE in_context = 0 OR admitted = 0"
+                ).fetchall()
+            )
+        keys: list[str] = []
+        for row in rows:
+            match row:
+                case (str() as key,):
+                    keys.append(key)
+                case _:
+                    raise ValueError("Malformed Bridge input attempt")
+        return tuple(keys)
+
 
 def open_state(path: Path, binding: BridgeBinding, *, darwin: bool) -> BridgeState:
     BRIDGE_DB.ensure(path, darwin=darwin, timeout_s=_TIMEOUT)

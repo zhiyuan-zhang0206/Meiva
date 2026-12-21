@@ -1,4 +1,4 @@
-exports = ["delivery.py", "session.py", "transcript"]
+exports = ["delivery.py", "frames.py", "options.py", "session.py", "transcript", "transport.py"]
 
 [uses]
 "__init__.py" = ["config.py"]
