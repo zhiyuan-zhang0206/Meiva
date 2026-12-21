@@ -1,4 +1,7 @@
+import asyncio
 from collections.abc import Callable
+from contextlib import nullcontext
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -8,17 +11,24 @@ from pydantic import ValidationError
 from base.api_contracts.agent_contract import Harness
 from base.host.atomic_io import write_text_atomic
 from meiva.support.context import AgentIdentity, MeivaContext
+from meiva.support.host_sdk import SpawnAgent
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
+    ManagedBirthService,
+    ManagedBirthState,
     configure_birth,
     prepare_managed_birth,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     HostConfig,
+    ManagedBirthFacts,
     MeivaHarnessProfile,
     RouteConfig,
     read_config,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import (
+    AgentNumberStore,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.provider_settings import (
     build_local_birth_profiles,
@@ -40,7 +50,10 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
     birth_writer,
     fixture_registry,
 )
+from meiva_meta_harness.domain.inbox.host_write import PrincipalNotAuthorizedError
+from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering, PeerContractError
 from meiva_meta_harness.host.host_bootstrap import meiva_token_file
+from meiva_meta_harness.storage.schemas.host import HOST_DB
 
 _BIRTH_AGENT = UUID("0190a000-0000-7000-8000-000000000003")
 _RETRY_AGENT = UUID("0190a000-0000-7000-8000-000000000004")
@@ -344,3 +357,156 @@ def test_default_external_provider_home_resolves_symlinked_gemini(tmp_path: Path
     plain_home = tmp_path / "plain-home"
     (plain_home / ".gemini").mkdir(parents=True)
     assert HostConfig.default_external_provider_home("antigravity", plain_home) == plain_home
+
+
+def _managed_birth_state(
+    root: Path,
+    *,
+    numbering: AgentNumbering | None,
+    with_managed_child: bool = False,
+    with_profiles: bool = True,
+) -> tuple[BirthRequest, ManagedBirthState, AgentConfig]:
+    root.mkdir(parents=True, exist_ok=True)
+    request, parent = birth_fixture(root)
+    workspace = root / "child-workspaces"
+    workspace.mkdir(mode=0o700)
+    node = read_config(request.config, home=request.home).model_copy(
+        update={
+            "agent_numbering": numbering,
+            "codex": Path("/usr/bin/false").resolve(),
+            "workspace_root": workspace,
+            "enable_sdk": True,
+        }
+    )
+    registry = fixture_registry(request.home)
+    prepared = prepare_managed_birth(node, registry=registry, meiva_home=request.home)
+    assert prepared is not None
+    config = prepared.config
+    if with_managed_child:
+        child_ws = workspace / str(_BIRTH_AGENT)
+        child_ws.mkdir(mode=0o700)
+        child = AgentConfig(
+            agent=_BIRTH_AGENT,
+            workspace=child_ws,
+            activate=True,
+            harness=Harness.CODEX,
+            model="m",
+            host_node=config.node,
+            managed_birth=ManagedBirthFacts(
+                parent=parent.agent,
+                alias=101,
+                label="child",
+                display_to_user=False,
+            ),
+        )
+        config = HostConfig.model_validate(
+            {**config.model_dump(exclude_unset=True), "agents": [*config.agents, child]}
+        )
+    profiles = prepared.profiles if with_profiles else ()
+    return request, ManagedBirthState(config, profiles, registry), parent
+
+
+def _make_birth_service(
+    request: BirthRequest,
+    state: ManagedBirthState,
+    *,
+    stopping: asyncio.Event | None = None,
+) -> ManagedBirthService:
+    writes = birth_writer(request, state.config)
+    provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
+
+    async def noop_register(_entry: AgentConfig) -> None:
+        return None
+
+    return ManagedBirthService(
+        state,
+        writes,
+        provisioned.aliases,
+        lambda: datetime(2026, 12, 21, tzinfo=UTC),
+        lambda: _BIRTH_AGENT,
+        noop_register,
+        asyncio.Event() if stopping is None else stopping,
+    )
+
+
+def test_managed_birth_service_fails_closed_without_numbering_when_head_exists(
+    tmp_path: Path,
+) -> None:
+    request, state, _ = _managed_birth_state(tmp_path, numbering=None)
+    writes = birth_writer(request, state.config)
+    provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
+    numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
+    with HOST_DB.write(writes.node.host_db, darwin=writes.node.darwin, timeout_s=2) as conn:
+        AgentNumberStore(state.config.node, numbering).initialize(conn)
+
+    async def noop_register(_entry: AgentConfig) -> None:
+        return None
+
+    with pytest.raises(PeerContractError, match="durable Agent numbering state"):
+        _ = ManagedBirthService(
+            state,
+            writes,
+            provisioned.aliases,
+            lambda: datetime(2026, 12, 21, tzinfo=UTC),
+            lambda: _BIRTH_AGENT,
+            noop_register,
+            asyncio.Event(),
+        )
+
+
+def test_managed_birth_service_fails_closed_without_numbering_when_managed_child_exists(
+    tmp_path: Path,
+) -> None:
+    request, state, _ = _managed_birth_state(tmp_path, numbering=None, with_managed_child=True)
+    with pytest.raises(PeerContractError, match="managed children"):
+        _ = _make_birth_service(request, state)
+
+
+async def test_managed_birth_service_distinguishes_unauthorized_from_unavailable(
+    tmp_path: Path,
+) -> None:
+    spawn = SpawnAgent(model="child-model", label="worker")
+    unknown = UUID(int=5)
+    request, state, parent = _managed_birth_state(tmp_path / "no-numbering", numbering=None)
+    birth = _make_birth_service(request, state)
+    assert not birth.allows_parent(parent.agent)
+    assert not birth.permits_spawn(parent.agent, spawn)
+    with pytest.raises(PrincipalNotAuthorizedError):
+        _ = await birth.create_child(unknown, spawn, nullcontext)
+    with pytest.raises(PrincipalNotAuthorizedError):
+        _ = birth.authorize_remote_spawn(unknown, spawn)
+    with pytest.raises(RuntimeError, match="agent numbering is not configured"):
+        _ = await birth.create_child(parent.agent, spawn, nullcontext)
+    with pytest.raises(RuntimeError, match="agent numbering is not configured"):
+        _ = birth.authorize_remote_spawn(parent.agent, spawn)
+    with pytest.raises(RuntimeError, match="agent numbering is not configured"):
+        _ = await birth.create_external_child(spawn, spawner=parent.agent)
+
+    numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
+    stop_event = asyncio.Event()
+    stop_event.set()
+    stop_request, stop_state, stop_parent = _managed_birth_state(
+        tmp_path / "stopping", numbering=numbering
+    )
+    stopping_birth = _make_birth_service(stop_request, stop_state, stopping=stop_event)
+    assert not stopping_birth.allows_parent(stop_parent.agent)
+    assert not stopping_birth.permits_spawn(stop_parent.agent, spawn)
+    with pytest.raises(RuntimeError, match="Host is stopping"):
+        _ = await stopping_birth.create_child(stop_parent.agent, spawn, nullcontext)
+    with pytest.raises(RuntimeError, match="Host is stopping"):
+        _ = stopping_birth.authorize_remote_spawn(stop_parent.agent, spawn)
+    with pytest.raises(RuntimeError, match="Host is stopping"):
+        _ = await stopping_birth.create_external_child(spawn, spawner=stop_parent.agent)
+
+    empty_request, empty_state, empty_parent = _managed_birth_state(
+        tmp_path / "no-profiles", numbering=numbering, with_profiles=False
+    )
+    empty_birth = _make_birth_service(empty_request, empty_state)
+    assert not empty_birth.allows_parent(empty_parent.agent)
+    assert not empty_birth.permits_spawn(empty_parent.agent, spawn)
+    with pytest.raises(RuntimeError, match="no local child birth harnesses are configured"):
+        _ = await empty_birth.create_child(empty_parent.agent, spawn, nullcontext)
+    with pytest.raises(RuntimeError, match="no local child birth harnesses are configured"):
+        _ = empty_birth.authorize_remote_spawn(empty_parent.agent, spawn)
+    with pytest.raises(RuntimeError, match="no local child birth harnesses are configured"):
+        _ = await empty_birth.create_external_child(spawn, spawner=empty_parent.agent)

@@ -5,6 +5,7 @@
 # meiva:link meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/README.md
 
 import asyncio
+import logging
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from datetime import datetime
@@ -27,6 +28,7 @@ from meiva.support.host_sdk import (
     HostSDKRefusal,
     HostSDKRequest,
     HostSDKResult,
+    SpawnAgent,
 )
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
@@ -64,6 +66,15 @@ from ..interactions.sdk_contracts import (
 )
 
 _REQUEST_TIMEOUT = 3.0
+_log = logging.getLogger(__name__)
+_UNAUTHORIZED_ERRORS = (
+    psutil.Error,
+    UnixPeerError,
+    PrincipalNotAuthorizedError,
+    PermissionError,
+    UnverifiedCallerError,
+)
+_UNAVAILABLE_ERRORS = (NotCurrentHostError, Error, LookupError, OSError, RuntimeError)
 
 
 class ScheduleSlots(Protocol):
@@ -259,9 +270,25 @@ class HostSDKServer:
                 peer=peer,
                 require_active=partial(self._require_schedule_slot, launch),
             )
-        return await sdk_routes.dispatch(
-            bridge.capabilities if bridge is not None else None, caller, request
-        )
+        try:
+            result = await sdk_routes.dispatch(
+                bridge.capabilities if bridge is not None else None, caller, request
+            )
+        except _UNAUTHORIZED_ERRORS as exc:
+            if isinstance(request, SpawnAgent):
+                _log.warning("Host SDK spawn refused (reason=unauthorized): %s", exc)
+            raise
+        except _UNAVAILABLE_ERRORS as exc:
+            if isinstance(request, SpawnAgent):
+                _log.warning("Host SDK spawn refused (reason=unavailable): %s", exc)
+            raise
+        if (
+            isinstance(request, SpawnAgent)
+            and isinstance(result, HostSDKRefusal)
+            and result.reason in {"unauthorized", "unavailable"}
+        ):
+            _log.warning("Host SDK spawn refused (reason=%s)", result.reason)
+        return result
 
     def _require_active(self, launch: LaunchSession) -> None:
         with self._writes.local_turn_transaction(launch.agent, write=False) as (conn, state):
@@ -332,13 +359,7 @@ class HostSDKServer:
             if not line.endswith(b"\n") or len(line) > HOST_SDK_FRAME_LIMIT:
                 return HostSDKRefusal(reason="invalid_request")
             return await self._route_request(peer, line)
-        except (
-            psutil.Error,
-            UnixPeerError,
-            PrincipalNotAuthorizedError,
-            PermissionError,
-            UnverifiedCallerError,
-        ):
+        except _UNAUTHORIZED_ERRORS:
             return HostSDKRefusal(reason="unauthorized")
         except ShellNotFoundError:
             return HostSDKRefusal(reason="shell_not_found")
@@ -348,7 +369,7 @@ class HostSDKServer:
             return HostSDKRefusal(reason="ambiguous_alias", candidates=exc.candidates)
         except (AgentNumberConflictError, OperationKeyConflictError):
             return HostSDKRefusal(reason="operation_conflict")
-        except (NotCurrentHostError, Error, LookupError, OSError, RuntimeError):
+        except _UNAVAILABLE_ERRORS:
             return HostSDKRefusal(reason="unavailable")
         except ValueError:
             return HostSDKRefusal(reason="invalid_request")

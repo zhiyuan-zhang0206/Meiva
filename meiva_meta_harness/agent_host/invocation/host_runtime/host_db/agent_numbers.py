@@ -20,6 +20,14 @@ class HistoricalAgentNumbers(Protocol):
     def agent(self, conn: Connection, alias: int) -> UUID | None: ...
 
 
+def has_durable_number_head(conn: Connection) -> bool:
+    """Return whether ``host.db`` already holds a durable Agent number head row."""
+    return (
+        conn.execute("SELECT 1 FROM host_agent_number_head WHERE singleton = 1").fetchone()
+        is not None
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class AgentNumberStore:
     node: str

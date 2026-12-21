@@ -30,11 +30,15 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     HostScopeCheck,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.birth import ManagedBirthService
+from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
+    ManagedBirthService,
+    ManagedBirthState,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedDirectory,
     RecordedTurns,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig, HostConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
 )
@@ -52,7 +56,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat 
     ConversationStreams,
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
-from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import capability_bridge
+from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
+    capability_bridge,
+    fixture_registry,
+)
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
@@ -746,3 +753,59 @@ async def test_quiesce_rejects_a_malformed_body() -> None:
         assert PeerErrorReply.model_validate_json(raw) == PeerErrorReply(
             error="invalid quiesce request"
         )
+
+
+async def test_spawn_without_numbering_returns_unavailable_and_logs_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home, pending=False)
+    workspace = home / str(AGENT)
+    config = HostConfig.model_validate(
+        {
+            "node": "mini",
+            "cluster": CLUSTER,
+            "port": 9001,
+            "claude": Path("/usr/bin/false").resolve(),
+            "enable_sdk": True,
+            "agents": [
+                AgentConfig(
+                    agent=AGENT,
+                    workspace=workspace,
+                    activate=True,
+                    host_node="mini",
+                )
+            ],
+        }
+    )
+
+    async def noop_register(_entry: AgentConfig) -> None:
+        return None
+
+    births = ManagedBirthService(
+        ManagedBirthState(config, (), fixture_registry(home)),
+        writes,
+        None,
+        _now,
+        lambda: OTHER_AGENT,
+        noop_register,
+        asyncio.Event(),
+    )
+    bridge = _sdk_test_bridge(
+        home, writes, RecordedTurns(), LegacyAgentAliases({}, {}), births=births
+    )
+    async with AsyncExitStack() as lifetime:
+        path = host_sdk_socket_path(home, lifetime)
+        sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
+        sdk.register_managed_births(births)
+        sdk.register_external_bridge(bridge)
+        _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
+        caller = await lifetime.enter_async_context(_tool_process(path))
+        with (
+            sdk.register_harness_process(AGENT, workspace, caller.pid, disabled=()),
+            caplog.at_level("WARNING"),
+        ):
+            raw = await _request(caller, b'wire:{"action":"spawn","model":"m","label":"worker"}')
+    assert object_of(json.loads, raw) == {"result": "refused", "reason": "unavailable"}
+    assert "reason=unavailable" in caplog.text
+    assert "agent numbering is not configured" in caplog.text

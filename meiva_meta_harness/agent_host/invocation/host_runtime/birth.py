@@ -24,6 +24,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import (
     AgentNumberStore,
     HistoricalAgentNumbers,
+    has_durable_number_head,
 )
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -306,7 +307,21 @@ class ManagedBirthService:
         self._numbers = (
             None if numbering is None else AgentNumberStore(state.config.node, numbering)
         )
-        if self._numbers is not None:
+        if self._numbers is None:
+            has_managed = any(entry.managed_birth is not None for entry in state.config.agents)
+            node = self._writes.node
+            with HOST_DB.read(node.host_db, timeout_s=node.timeout_s) as conn:
+                has_head = has_durable_number_head(conn)
+            if has_head:
+                raise PeerContractError(
+                    "Host has durable Agent numbering state in host.db but no "
+                    "agent_numbering registry document"
+                )
+            if has_managed:
+                raise PeerContractError(
+                    "Host has managed children but no agent_numbering registry document"
+                )
+        else:
             self._numbers.validate_aliases(aliases)
             with self._number_write() as conn:
                 self._numbers.initialize(conn)
@@ -350,18 +365,38 @@ class ManagedBirthService:
         with self._number_write() as conn:
             write(conn, self._numbers)
 
+    def _is_authorized_parent(self, parent: UUID) -> bool:
+        entry = self._entries.get(parent)
+        return (
+            entry is not None
+            and entry.activate
+            and (self._active is None or parent in self._active)
+        )
+
+    def _require_authorized_parent(self, parent: UUID) -> None:
+        if not self._is_authorized_parent(parent):
+            raise PrincipalNotAuthorizedError("Caller has no active managed child birth grant")
+
+    def _require_active_profiles(self) -> tuple[ChatBirthConfig, ...]:
+        if self._stopping.is_set():
+            raise RuntimeError("Host is stopping")
+        if self._numbers is None:
+            raise RuntimeError(
+                "Local child birth is unavailable: host agent numbering is not configured"
+            )
+        if not self._state.profiles:
+            raise RuntimeError(
+                "Local child birth is unavailable: no local child birth harnesses are configured"
+            )
+        return self._state.profiles
+
     def _active_profiles(self) -> tuple[ChatBirthConfig, ...]:
         if self._numbers is None or self._stopping.is_set():
             return ()
         return self._state.profiles
 
     def _parent_profiles(self, parent: UUID) -> tuple[ChatBirthConfig, ...]:
-        entry = self._entries.get(parent)
-        if (
-            entry is None
-            or not entry.activate
-            or (self._active is not None and parent not in self._active)
-        ):
+        if not self._is_authorized_parent(parent):
             return ()
         return self._active_profiles()
 
@@ -369,27 +404,24 @@ class ManagedBirthService:
         return bool(self._parent_profiles(parent))
 
     def authorize_remote_spawn(self, parent: UUID, request: SpawnAgent) -> str:
-        if not self._parent_profiles(parent):
-            raise PrincipalNotAuthorizedError("Caller has no active managed child birth grant")
+        self._require_authorized_parent(parent)
+        _ = self._require_active_profiles()
         _require_spawn_text(request)
         return self.resolve_host(request.machine)
 
     def permits_spawn(self, parent: UUID, request: SpawnAgent) -> bool:
         try:
             _ = self._select_profile(parent, request)
-        except (PrincipalNotAuthorizedError, ValueError):
+        except (PrincipalNotAuthorizedError, RuntimeError, ValueError):
             return False
         return True
 
     def _select_profile(
         self, parent: UUID | None, request: SpawnAgent, *, remote: bool = False
     ) -> ChatBirthConfig:
-        if remote or parent is None:
-            choices = self._active_profiles()
-        else:
-            choices = self._parent_profiles(parent)
-        if not choices:
-            raise PrincipalNotAuthorizedError("Caller has no active local child birth harness")
+        if not remote and parent is not None:
+            self._require_authorized_parent(parent)
+        choices = self._require_active_profiles()
         if self.resolve_host(request.machine) != self._state.config.node:
             raise ValueError("Child birth differs from its approved local scope")
         _require_spawn_text(request)
