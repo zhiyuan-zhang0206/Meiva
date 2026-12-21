@@ -2,7 +2,7 @@
 
 import { ArrowLeft, ScanSearch } from "lucide-react";
 import { BAR_HEIGHT_CLASS, FLEX, FLEX_1, FLEX_COL, ICON_SIZE_CLASS, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { attachNativeTitlebar } from "@/components/app/bridge";
@@ -12,6 +12,12 @@ import { ClosableFileTab, ContextTab, ContextTabs, fileName, PanelBarChrome } fr
 import { FixedDocumentPath, HostWorkspacePathBar } from "./path-bar";
 import { ToUserDocumentView } from "./to-user-document";
 import { WorkspaceFileView } from "./workspace-file-view";
+import {
+  clampFileTreeWidth,
+  FILE_TREE_MAX_WIDTH,
+  FILE_TREE_MIN_WIDTH,
+  useFileTreeWidth,
+} from "@/lib/context/file-tree-width";
 import { workspaceTabKey } from "@/lib/context/live-workspace-tab";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { useLiveWorkspaceDocument } from "@/lib/context/use-to-user";
@@ -21,11 +27,13 @@ import { ApiError } from "@/lib/transport/api";
 import type { LiveContinuationView } from "@/lib/transport/transport-context";
 import { FILES_SHARED_CONTEXT } from "@/lib/shared-copy";
 
+const RESIZE_STEP_PX = 16;
+
 // meiva:note
 // The right panel is an Antigravity-style file viewer: one bar of tabs and controls aligned with
 // the conversation's header, a unified address/info bar beneath it, then the file preview on the
-// left with a persistent workspace file tree on the right (in both side-panel and maximized modes,
-// collapsing to a right-side drawer on mobile when viewing a file).
+// left with a resizable persistent workspace file tree on the right (in both side-panel and
+// maximized modes, collapsing to a right-side drawer on mobile when viewing a file).
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
 export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, onOpenSidebar, inspecting, onDocument, onInspect, focusSection, onSectionFocused, onInspectSubagentActivity }: {
   metadata: LiveInspectorMetadata;
@@ -42,6 +50,13 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   const [browsingScopes, setBrowsingScopes] = useState<ReadonlySet<string>>(() => new Set());
   const [treeCollapsed, setTreeCollapsed] = useState(false);
   const [mobileTreeOpen, setMobileTreeOpen] = useState(false);
+  const [storedTreeWidth, setStoredTreeWidth] = useFileTreeWidth();
+  const [draggingWidth, setDraggingWidth] = useState<number | null>(null);
+  const splitContainerRef = useRef<HTMLDivElement>(null);
+  const treeWrapperRef = useRef<HTMLDivElement>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => dragCleanupRef.current?.(), []);
+
   const browsing = browsingScopes.has(userScope);
   const setBrowsing = (value: boolean) => {
     setBrowsingScopes((previous) => {
@@ -60,6 +75,71 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   const showFiles = currentFile === undefined && browsing;
   const treeAvailable = Boolean(workspace && openWorkspace && !effectiveInspecting && (showFiles || currentFile !== undefined || maximized));
   const treeVisible = treeAvailable && (mobile ? (showFiles || mobileTreeOpen) : !treeCollapsed);
+  const activeTreeWidth = draggingWidth ?? storedTreeWidth;
+
+  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    dragCleanupRef.current?.();
+    const containerWidth = splitContainerRef.current?.getBoundingClientRect().width ?? 0;
+    const measuredTreeWidth = treeWrapperRef.current?.getBoundingClientRect().width ?? 0;
+    const startX = event.clientX;
+    const startWidth = measuredTreeWidth > 0 ? measuredTreeWidth : storedTreeWidth;
+    let latestWidth = clampFileTreeWidth(startWidth, containerWidth);
+    const pointerId = event.pointerId;
+    const handle = event.currentTarget;
+    try {
+      handle.setPointerCapture(pointerId);
+    } catch {
+      // Synthetic or detached pointers may not support capture.
+    }
+    setDraggingWidth(latestWidth);
+
+    const onMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return;
+      latestWidth = clampFileTreeWidth(startWidth + (startX - moveEvent.clientX), containerWidth);
+      setDraggingWidth(latestWidth);
+    };
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      try {
+        handle.releasePointerCapture(pointerId);
+      } catch {
+        // Capture may already have been released.
+      }
+      dragCleanupRef.current = null;
+    };
+    const onUp = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== pointerId) return;
+      cleanup();
+      setDraggingWidth(null);
+      setStoredTreeWidth(latestWidth);
+    };
+    const onCancel = (cancelEvent: PointerEvent) => {
+      if (cancelEvent.pointerId !== pointerId) return;
+      cleanup();
+      setDraggingWidth(null);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    dragCleanupRef.current = cleanup;
+  };
+
+  const handleResizeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const containerWidth = splitContainerRef.current?.getBoundingClientRect().width ?? 0;
+    let next: number | undefined;
+    if (event.key === "ArrowLeft") next = activeTreeWidth + RESIZE_STEP_PX;
+    else if (event.key === "ArrowRight") next = activeTreeWidth - RESIZE_STEP_PX;
+    else if (event.key === "Home") next = FILE_TREE_MIN_WIDTH;
+    else if (event.key === "End") next = FILE_TREE_MAX_WIDTH;
+    if (next === undefined) return;
+    event.preventDefault();
+    setStoredTreeWidth(clampFileTreeWidth(next, containerWidth));
+  };
+
   const toggleTree = () => {
     if (mobile) setMobileTreeOpen((open) => !open);
     else setTreeCollapsed((collapsed) => !collapsed);
@@ -126,9 +206,10 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
           choose={choose}
           treeVisible={treeVisible}
           onToggleTree={treeAvailable && !(mobile && showFiles) ? toggleTree : undefined}
+          onRefreshDocument={!showFiles && !currentFile ? () => docQuery.refetch() : undefined}
         />
       ) : <FixedDocumentPath documentModifiedAt={document?.modified_at} />)}
-      <div className={cn("relative", MIN_H_0, MIN_W_0, FLEX_1, FLEX)}>
+      <div ref={splitContainerRef} className={cn("relative", MIN_H_0, MIN_W_0, FLEX_1, FLEX)}>
         {effectiveInspecting ? (
           <CurrentInspector metadata={metadata} focusSection={focusSection} onSectionFocused={onSectionFocused} onInspectSubagentActivity={onInspectSubagentActivity} />
         ) : (
@@ -161,15 +242,40 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
             )}
           </>
         )}
+        {workspace && openWorkspace && !mobile && treeVisible && (
+          // WAI-ARIA window splitter widget: focusable separator supports pointer drag and arrow keys.
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize file tree"
+            aria-valuemin={FILE_TREE_MIN_WIDTH}
+            aria-valuemax={FILE_TREE_MAX_WIDTH}
+            aria-valuenow={activeTreeWidth}
+            data-testid="file-tree-resizer"
+            data-dragging={draggingWidth !== null ? "true" : undefined}
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+            tabIndex={0}
+            onPointerDown={startResize}
+            onKeyDown={handleResizeKeyDown}
+            className={cn(
+              "relative z-10 w-0 shrink-0 cursor-col-resize select-none touch-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              "before:absolute before:inset-y-0 before:-left-1 before:w-2",
+              "after:absolute after:inset-y-0 after:left-0 after:w-px after:bg-transparent after:transition-colors hover:after:bg-primary/40 data-[dragging=true]:after:bg-primary/60",
+            )}
+          />
+        )}
         {workspace && openWorkspace && (
           <div
+            ref={treeWrapperRef}
             hidden={!treeVisible}
+            style={!mobile ? { width: `${activeTreeWidth}px` } : undefined}
             className={cn(
               treeVisible && FLEX,
               MIN_H_0,
               mobile
                 ? (showFiles ? "w-full" : "absolute inset-y-0 right-0 z-30 w-64 max-w-[85%] bg-background shadow-lg")
-                : "w-52 max-w-[45%] shrink-0 lg:w-56",
+                : "max-w-[55%] shrink-0",
             )}
           >
             <HostFileTree

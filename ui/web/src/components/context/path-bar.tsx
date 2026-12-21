@@ -1,8 +1,8 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Download, FolderTree } from "lucide-react";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronRight, Download, FolderTree, RefreshCw } from "lucide-react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
 import { SIDEBAR_ICON_CLASS, SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -15,7 +15,8 @@ import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { formatRelative } from "@/lib/format/time";
 import { cn, formatFileSize } from "@/lib/format/utils";
 import { BAR_DIVIDER_CLASS, FLEX, FLEX_1, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
-import { FILES_EMPTY_FOLDER, FILES_PATH, LOADING, UNREADABLE_FILE, filesTruncated } from "@/lib/shared-copy";
+import { FILES_PATH, LOADING } from "@/lib/shared-copy";
+import { ancestorDirPaths, prefetchDirPaths, WorkspaceDirBranch, workspaceDirScopeKey } from "./workspace-dir";
 
 // meiva:note
 // One height whether the bar shows the path or edits it, so clicking it does not move the file below
@@ -23,55 +24,37 @@ import { FILES_EMPTY_FOLDER, FILES_PATH, LOADING, UNREADABLE_FILE, filesTruncate
 const BAR_CLASS = cn("@container relative h-8 shrink-0 items-center px-2", BAR_DIVIDER_CLASS, FLEX);
 
 type PathMenuState = { kind: "folder"; path: string } | { kind: "hidden" } | null;
+
 // meiva:note
-// One folder's entries under a segment, like an address bar's drop-down: a folder opens in place
-// (with a way back up), a file opens as a tab.
-function FolderMenu({ start, onClose, workspace, scope, choose }: {
-  start: string; onClose: () => void;
-  workspace: HostWorkspace; scope: string; choose: (path: string) => void;
+// Antigravity-style folder dropdown under a breadcrumb segment: subdirectories expand in place
+// with indentation while keeping parent folders visible above; a file opens as a tab and closes
+// the menu. No drill-down ".." back row is rendered.
+function FolderMenu({ start, onClose, workspace, scope, selected, choose }: {
+  start: string;
+  onClose: () => void;
+  workspace: HostWorkspace;
+  scope: string;
+  selected?: string;
+  choose: (path: string) => void;
 }) {
-  const [trail, setTrail] = useState<string[]>([start]);
-  const folder = trail[trail.length - 1];
-  const listing = useQuery({
-    queryKey: ["workspace-dir", scope, folder],
-    queryFn: ({ signal }) => workspace.list(encodeFile(folder), signal),
-    staleTime: 10_000,
-    refetchOnWindowFocus: true,
-  });
-  const parent = listing.data?.parent;
   return (
-    <div data-testid="path-menu" role="menu" className="absolute left-0 top-full z-40 mt-1 w-72 rounded-lg border border-border bg-background py-1 font-sans shadow-lg">
-      {trail.length > 1 || typeof parent === "string" ? (
-        <button type="button" role="menuitem" onClick={() => setTrail(trail.length > 1
-          ? trail.slice(0, -1)
-          : typeof parent === "string" ? [parent] : trail)} className={cn("w-full items-center gap-1 px-3 py-1 text-left text-[12px] text-muted-foreground hover:bg-accent", FLEX)}>
-          <ChevronLeft aria-hidden className="size-3" />..
-        </button>
-      ) : null}
+    <div
+      data-testid="path-menu"
+      role="menu"
+      className="absolute left-0 top-full z-40 mt-1 w-72 max-w-[calc(100%-1rem)] rounded-lg border border-border bg-background py-1 font-sans shadow-lg"
+    >
       <ScrollArea viewportClassName="max-h-72 overscroll-y-contain">
-        {listing.isLoading ? <div className="px-3 py-1.5"><Spinner className="size-3" label={LOADING} /></div> : null}
-        {listing.error ? <div className="px-3 py-1.5 text-[11px] text-destructive">{UNREADABLE_FILE}</div> : null}
-        {listing.data?.entries.length === 0 ? <div className="px-3 py-1.5 text-[11px] text-muted-foreground">{FILES_EMPTY_FOLDER}</div> : null}
-        {listing.data?.entries.map((entry) => (
-          <button
-            key={entry.path}
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              if (entry.kind === "dir") {
-                setTrail([...trail, entry.path]);
-                return;
-              }
-              choose(encodeFile(entry.path));
-              onClose();
-            }}
-            className={cn("w-full items-center justify-between gap-2 px-3 py-1 text-left text-[12px] hover:bg-accent", FLEX)}
-          >
-            <span className={cn("truncate", MIN_W_0)}>{entry.name}</span>
-            {entry.kind === "dir" ? <ChevronRight aria-hidden className="size-3 shrink-0 opacity-50" /> : null}
-          </button>
-        ))}
-        {listing.data?.truncated ? <div className="px-3 py-1 text-[10px] text-muted-foreground">{filesTruncated(listing.data.entries.length)}</div> : null}
+        <WorkspaceDirBranch
+          workspace={workspace}
+          scope={scope}
+          path={start}
+          depth={0}
+          visible
+          selected={selected}
+          variant="menu"
+          choose={choose}
+          onFileChosen={onClose}
+        />
       </ScrollArea>
     </div>
   );
@@ -95,9 +78,10 @@ export function FixedDocumentPath({ documentModifiedAt }: { documentModifiedAt: 
 // Unified address and file info bar for both the side panel and maximized view. The breadcrumb
 // middle-truncates deep ancestor directories behind an interactive ellipsis while keeping the
 // leading segment, parent folder, and complete trailing filename visible (with the full path in a
-// tooltip). The right side hosts file metadata, the monochrome download icon, and the tree toggle.
+// tooltip). Clicking a segment opens an in-place expanding folder tree. The right side hosts file
+// metadata, the monochrome download, refresh, and tree toggle icons.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = false, documentModifiedAt, choose, treeVisible, onToggleTree }: {
+export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = false, documentModifiedAt, choose, treeVisible, onToggleTree, onRefreshDocument }: {
   workspace: HostWorkspace;
   scope: string;
   file?: LiveWorkspaceFile;
@@ -106,11 +90,14 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
   choose: (path: string, lineRange?: string, sourceItemId?: string, via?: readonly string[]) => void;
   treeVisible?: boolean;
   onToggleTree?: () => void;
+  onRefreshDocument?: () => Promise<unknown>;
 }) {
+  const queryClient = useQueryClient();
   const now = useWallDate();
   const [editing, setEditing] = useState<string | null>(null);
   const [menu, setMenu] = useState<PathMenuState>(null);
   const [downloadRequested, setDownloadRequested] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const bar = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const navigation = useRef<AbortController | null>(null);
@@ -136,8 +123,14 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
     };
   }, [menu]);
 
+  const fileQueryKey = useMemo(
+    () => (file
+      ? (["workspace-file", scope, file.path, ...(file.sourceItemId ? [file.sourceItemId, file.via] : [])] as const)
+      : undefined),
+    [scope, file],
+  );
   const content = useQuery({
-    queryKey: ["workspace-file", scope, file?.path, ...(file?.sourceItemId ? [file.sourceItemId, file.via] : [])],
+    queryKey: fileQueryKey ?? (["workspace-file", scope, undefined] as const),
     queryFn: ({ signal }) => {
       if (!file) throw new Error("A workspace file is required.");
       return workspace.content(file.path, signal, file.sourceItemId, file.via);
@@ -182,9 +175,50 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
   const fullPath = `${prefix}${parts.join("/")}`;
   const hiddenDirs = dirs.length > 2 ? dirs.slice(1, -1) : [];
   const updated = file ? data?.modified_at : browsingRoot ? undefined : documentModifiedAt;
+
+  useEffect(() => {
+    if (!file || !canonical || inside !== undefined || !absoluteOutside) return;
+    void prefetchDirPaths(queryClient, workspace, scope, ancestorDirPaths(canonical));
+  }, [file, canonical, inside, absoluteOutside, queryClient, workspace, scope]);
+
   const toggleFolder = (path: string) => setMenu((current) => (
     current?.kind === "folder" && current.path === path ? null : { kind: "folder", path }
   ));
+
+  async function handleRefresh() {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      const tasks: Promise<unknown>[] = [
+        queryClient.invalidateQueries({ queryKey: workspaceDirScopeKey(scope) }),
+      ];
+      if (file && fileQueryKey) {
+        tasks.push(queryClient.invalidateQueries({ queryKey: fileQueryKey }));
+        tasks.push(
+          queryClient.invalidateQueries({
+            queryKey: ["host-file", scope],
+            predicate: (query) => {
+              const rawKey = query.queryKey[2];
+              if (typeof rawKey !== "string") return false;
+              try {
+                const parsed: unknown = JSON.parse(rawKey);
+                return Array.isArray(parsed)
+                  && parsed[0] === file.path
+                  && (parsed[1] ?? undefined) === file.sourceItemId;
+              } catch {
+                return false;
+              }
+            },
+          }),
+        );
+      } else if (!browsingRoot && onRefreshDocument) {
+        tasks.push(onRefreshDocument());
+      }
+      await Promise.all(tasks);
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   function renderDirSegment(name: string, path: string, showSlash = true) {
     return (
@@ -322,6 +356,17 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
                 </SidebarIconButton>
               )
             )}
+            <SidebarIconButton
+              label="Refresh"
+              title="Refresh"
+              testid="file-refresh-button"
+              disabled={refreshing}
+              aria-busy={refreshing || undefined}
+              onClick={() => void handleRefresh()}
+              className="p-1"
+            >
+              <RefreshCw aria-hidden className={cn("size-3.5", refreshing && "opacity-60")} />
+            </SidebarIconButton>
             {onToggleTree && (
               <SidebarIconButton
                 label={treeVisible ? "Hide file tree" : "Show file tree"}
@@ -348,7 +393,7 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
                 role="menuitem"
                 title={path}
                 onClick={() => setMenu({ kind: "folder", path })}
-                className={cn("w-full items-center justify-between gap-2 px-3 py-1 text-left text-[12px] hover:bg-accent", FLEX)}
+                className={cn("h-6 w-full items-center justify-between gap-2 px-3 text-left text-[12px] hover:bg-accent", FLEX)}
               >
                 <span className={cn("truncate", MIN_W_0)}>{name}</span>
                 <ChevronRight aria-hidden className="size-3 shrink-0 opacity-50" />
@@ -357,8 +402,17 @@ export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = fa
           })}
         </div>
       )}
-      {menu?.kind === "folder" && <FolderMenu key={menu.path} start={menu.path}
-        workspace={workspace} scope={scope} choose={choose} onClose={() => setMenu(null)} />}
+      {menu?.kind === "folder" && (
+        <FolderMenu
+          key={menu.path}
+          start={menu.path}
+          workspace={workspace}
+          scope={scope}
+          selected={file?.path}
+          choose={choose}
+          onClose={() => setMenu(null)}
+        />
+      )}
     </div>
   );
 }

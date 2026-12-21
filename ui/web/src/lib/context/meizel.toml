@@ -1,7 +1,8 @@
-exports = ["context-panel-open.ts", "live-workspace-tab.ts", "host-file-url.ts", "reference-url.ts", "use-to-user.ts", "workspace-file-store.ts"]
+exports = ["context-panel-open.ts", "file-tree-width.ts", "live-workspace-tab.ts", "host-file-url.ts", "reference-url.ts", "use-to-user.ts", "workspace-file-store.ts"]
 
 [uses]
 "context-panel-open.test.tsx" = ["context-panel-open.ts"]
+"file-tree-width.test.ts" = ["file-tree-width.ts"]
 
 [purity]
 "reference-url.ts" = "strict"

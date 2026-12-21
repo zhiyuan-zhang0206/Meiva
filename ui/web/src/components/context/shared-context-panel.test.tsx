@@ -267,6 +267,380 @@ it("opens Host document references, keeps tree folders and file tabs, and restor
   expect(follows(screen.getByRole("heading", { name: "Shared notes" }), screen.getByTestId("file-tree"))).toBe(true);
 });
 
+it("resizes the desktop file tree with pointer drag and keyboard and persists width", async () => {
+  const modified_at = "2026-12-13T08:00:00Z";
+  const root = { kind: "workspace", path: "", agent_id: null } as const;
+  const workspace: NonNullable<LiveContinuationView["workspace"]> = {
+    list: () => Promise.resolve({
+      path: "",
+      root,
+      parent: null,
+      truncated: false,
+      entries: [{ path: "notes.md", name: "notes.md", kind: "file", size: 12, modified_at }],
+    }),
+    content: () => Promise.resolve({
+      path: "notes.md",
+      root,
+      name: "notes.md",
+      extension: ".md",
+      size: 12,
+      binary: false,
+      content: "# Notes",
+      modified_at,
+    }),
+    file: () => Promise.resolve(new Blob(["# Notes"], { type: "text/markdown" })),
+  };
+  const view = renderPanel(
+    <CurrentSharedContextPanel
+      metadata={{ node: "mini", harness: "codex" }}
+      conversation={{
+        agent: AGENT,
+        workspace,
+        readDocument: emptyDocument,
+        openWorkspaceFile: vi.fn(),
+      }}
+      mobile={false}
+      inspecting={false}
+      onDocument={vi.fn()}
+      onClose={vi.fn()}
+      onInspect={vi.fn()}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+  await screen.findByRole("button", { name: "notes.md" });
+
+  const resizer = screen.getByTestId("file-tree-resizer");
+  const treeWrapper = screen.getByTestId("file-tree").parentElement!;
+  expect(treeWrapper.style.width).toBe("224px");
+
+  // Dragging left widens the right-hand file tree.
+  fireEvent.pointerDown(resizer, { button: 0, pointerId: 1, clientX: 500 });
+  fireEvent.pointerMove(window, { pointerId: 1, clientX: 400 });
+  expect(treeWrapper.style.width).toBe("324px");
+  fireEvent.pointerUp(window, { pointerId: 1, clientX: 400 });
+  expect(view.browser.local.read("meiva.home.fileTreeWidth")).toEqual({ state: "found", value: "324" });
+
+  // Dragging far left clamps to 480px.
+  fireEvent.pointerDown(resizer, { button: 0, pointerId: 2, clientX: 500 });
+  fireEvent.pointerMove(window, { pointerId: 2, clientX: 100 });
+  fireEvent.pointerUp(window, { pointerId: 2, clientX: 100 });
+  expect(treeWrapper.style.width).toBe("480px");
+  expect(view.browser.local.read("meiva.home.fileTreeWidth")).toEqual({ state: "found", value: "480" });
+
+  // Keyboard ArrowRight narrows by 16px, Home jumps to 160px.
+  fireEvent.keyDown(resizer, { key: "ArrowRight" });
+  expect(treeWrapper.style.width).toBe("464px");
+  fireEvent.keyDown(resizer, { key: "Home" });
+  expect(treeWrapper.style.width).toBe("160px");
+  expect(view.browser.local.read("meiva.home.fileTreeWidth")).toEqual({ state: "found", value: "160" });
+
+  // Remounting keeps the persisted width from localStorage.
+  view.rerender(
+    <CurrentSharedContextPanel
+      metadata={{ node: "mini", harness: "codex" }}
+      conversation={{
+        agent: AGENT,
+        workspace,
+        readDocument: emptyDocument,
+        openWorkspaceFile: vi.fn(),
+      }}
+      mobile
+      inspecting={false}
+      onDocument={vi.fn()}
+      onClose={vi.fn()}
+      onInspect={vi.fn()}
+    />,
+  );
+  expect(screen.queryByTestId("file-tree-resizer")).toBeNull();
+});
+
+it("expands breadcrumb folders in place with indentation and no parent back row, and caches/prefetches dirs", async () => {
+  const modified_at = "2026-12-13T08:00:00Z";
+  const root = { kind: "workspace", path: "", agent_id: null } as const;
+  const dirs = new Map<string, { path: string; name: string; kind: "dir" | "file"; size: number | null; modified_at: string }[]>([
+    ["", [
+      { path: "src", name: "src", kind: "dir", size: null, modified_at },
+      { path: "docs", name: "docs", kind: "dir", size: null, modified_at },
+    ]],
+    ["src", [
+      { path: "src/components", name: "components", kind: "dir", size: null, modified_at },
+      { path: "src/index.ts", name: "index.ts", kind: "file", size: 20, modified_at },
+    ]],
+    ["src/components", [
+      { path: "src/components/app.tsx", name: "app.tsx", kind: "file", size: 50, modified_at },
+    ]],
+    ["docs", [
+      { path: "docs/readme.md", name: "readme.md", kind: "file", size: 30, modified_at },
+    ]],
+  ]);
+  let resolveSlowDir: ((value: {
+    path: string;
+    root: typeof root;
+    parent: string | null;
+    truncated: boolean;
+    entries: { path: string; name: string; kind: "dir" | "file"; size: number | null; modified_at: string }[];
+  }) => void) | undefined;
+  const list = vi.fn((path?: string) => {
+    const key = path ?? "";
+    if (key === "docs") {
+      return new Promise<Awaited<ReturnType<NonNullable<LiveContinuationView["workspace"]>["list"]>>>((resolve) => {
+        resolveSlowDir = resolve;
+      });
+    }
+    return Promise.resolve({
+      path: key,
+      root,
+      parent: key ? "" : null,
+      truncated: false,
+      entries: dirs.get(key) ?? [],
+    });
+  });
+  const open = vi.fn();
+  const workspace: NonNullable<LiveContinuationView["workspace"]> = {
+    list,
+    content: (path) => Promise.resolve({
+      path,
+      root,
+      name: path.split("/").pop() ?? path,
+      extension: ".ts",
+      size: 20,
+      binary: false,
+      content: "export {};",
+      modified_at,
+    }),
+    file: () => Promise.resolve(new Blob(["export {}"])),
+  };
+
+  renderPanel(
+    <CurrentSharedContextPanel
+      metadata={{ node: "mini", harness: "codex" }}
+      conversation={{
+        agent: AGENT,
+        workspace,
+        readDocument: emptyDocument,
+        openWorkspaceFile: open,
+      }}
+      mobile={false}
+      inspecting={false}
+      onDocument={vi.fn()}
+      onClose={vi.fn()}
+      onInspect={vi.fn()}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+  const srcTreeBtn = await screen.findByRole("button", { name: "src" });
+  expect(srcTreeBtn).toBeTruthy();
+
+  // Root load prefetches immediate child directories ("src", "docs").
+  await waitFor(() => {
+    expect(list).toHaveBeenCalledWith("src", expect.anything());
+    expect(list).toHaveBeenCalledWith("docs", expect.anything());
+  });
+  // Resolving slow folder later prevents flashing spinner immediately.
+  expect(screen.queryByRole("status", { name: "Loading…" })).toBeNull();
+  act(() => {
+    resolveSlowDir?.({ path: "docs", root, parent: "", truncated: false, entries: dirs.get("docs") ?? [] });
+  });
+
+  // Hovering a nested folder prefetches it too.
+  fireEvent.click(srcTreeBtn);
+  const componentsTreeBtn = await screen.findByRole("button", { name: "components" });
+  const listCallsAfterExpand = list.mock.calls.filter(([p]) => p === "src/components").length;
+  fireEvent.mouseEnter(componentsTreeBtn);
+  await waitFor(() => {
+    expect(list.mock.calls.filter(([p]) => p === "src/components").length).toBeGreaterThanOrEqual(Math.max(1, listCallsAfterExpand));
+  });
+
+  // Collapsing and re-expanding reuses cache with zero extra fetch.
+  const srcCallsBeforeToggle = list.mock.calls.filter(([p]) => p === "src").length;
+  fireEvent.click(srcTreeBtn);
+  expect(screen.queryByRole("button", { name: "index.ts" })).toBeNull();
+  fireEvent.click(srcTreeBtn);
+  expect(screen.getByRole("button", { name: "index.ts" })).toBeTruthy();
+  expect(list.mock.calls.filter(([p]) => p === "src").length).toBe(srcCallsBeforeToggle);
+
+  // Open breadcrumb dropdown and expand nested dirs in place with indentation and NO ".." row.
+  fireEvent.click(screen.getByRole("button", { name: "Workspace" }));
+  const menu = await screen.findByTestId("path-menu");
+  const menuSrc = await screen.findByRole("menuitem", { name: "src" });
+  expect(screen.queryByRole("menuitem", { name: ".." })).toBeNull();
+
+  fireEvent.click(menuSrc);
+  const menuComponents = await screen.findByRole("menuitem", { name: "components" });
+  const menuIndex = await screen.findByRole("menuitem", { name: "index.ts" });
+  // Parent item stays visible and child rows indent deeper.
+  expect(menu.contains(menuSrc)).toBe(true);
+  expect(screen.queryByRole("menuitem", { name: ".." })).toBeNull();
+  expect(Number.parseFloat(menuComponents.style.paddingLeft)).toBeGreaterThan(Number.parseFloat(menuSrc.style.paddingLeft));
+  expect(Number.parseFloat(menuIndex.style.paddingLeft)).toBeGreaterThan(Number.parseFloat(menuSrc.style.paddingLeft));
+
+  fireEvent.click(menuComponents);
+  const menuApp = await screen.findByRole("menuitem", { name: "app.tsx" });
+  expect(menu.contains(menuSrc)).toBe(true);
+  expect(menu.contains(menuComponents)).toBe(true);
+  expect(Number.parseFloat(menuApp.style.paddingLeft)).toBeGreaterThan(Number.parseFloat(menuComponents.style.paddingLeft));
+  expect(screen.queryByRole("menuitem", { name: ".." })).toBeNull();
+
+  // Clicking a file opens it and closes the dropdown.
+  fireEvent.click(menuApp);
+  expect(open).toHaveBeenCalledWith("src/components/app.tsx", undefined, undefined, undefined);
+  expect(screen.queryByTestId("path-menu")).toBeNull();
+});
+
+it("refreshes both the active file preview and directory tree from the path bar Refresh button", async () => {
+  const modified_at = "2026-12-13T08:00:00Z";
+  const root = { kind: "workspace", path: "", agent_id: null } as const;
+  let version = 1;
+  const list = vi.fn(() => Promise.resolve({
+    path: "",
+    root,
+    parent: null,
+    truncated: false,
+    entries: version === 1
+      ? [{ path: "report.md", name: "report.md", kind: "file" as const, size: 10, modified_at }]
+      : [
+        { path: "report.md", name: "report.md", kind: "file" as const, size: 10, modified_at },
+        { path: "extra.md", name: "extra.md", kind: "file" as const, size: 5, modified_at },
+      ],
+  }));
+  const content = vi.fn(() => Promise.resolve({
+    path: "report.md",
+    root,
+    name: "report.md",
+    extension: ".md",
+    size: version === 1 ? 10 : 20,
+    binary: false,
+    content: version === 1 ? "# Version 1" : "# Version 2",
+    modified_at,
+  }));
+  const workspace: NonNullable<LiveContinuationView["workspace"]> = {
+    list,
+    content,
+    file: () => Promise.resolve(new Blob(["report"])),
+  };
+
+  renderPanel(
+    <CurrentSharedContextPanel
+      metadata={{ node: "mini", harness: "codex" }}
+      conversation={{
+        agent: AGENT,
+        workspace,
+        readDocument: emptyDocument,
+        workspaceFile: { path: "report.md" },
+        workspaceTabs: [{ path: "report.md" }],
+        openWorkspaceFile: vi.fn(),
+        closeWorkspaceTab: vi.fn(),
+      }}
+      mobile={false}
+      inspecting={false}
+      onDocument={vi.fn()}
+      onClose={vi.fn()}
+      onInspect={vi.fn()}
+    />,
+  );
+
+  expect(await screen.findByRole("heading", { name: "Version 1" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "report.md" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "extra.md" })).toBeNull();
+
+  const refreshBtn = screen.getByTestId("file-refresh-button");
+  expect(refreshBtn.getAttribute("aria-label")).toBe("Refresh");
+  expect(screen.getByTestId("path-bar").contains(refreshBtn)).toBe(true);
+
+  const listCallsBefore = list.mock.calls.length;
+  const contentCallsBefore = content.mock.calls.length;
+  version = 2;
+  fireEvent.click(refreshBtn);
+
+  // Refetches both directory tree and open file while keeping content visible.
+  expect(await screen.findByRole("heading", { name: "Version 2" })).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "extra.md" })).toBeTruthy();
+  expect(list.mock.calls.length).toBeGreaterThan(listCallsBefore);
+  expect(content.mock.calls.length).toBeGreaterThan(contentCallsBefore);
+});
+
+it("refreshes the directory tree from the Refresh button while browsing Files", async () => {
+  const modified_at = "2026-12-13T08:00:00Z";
+  const root = { kind: "workspace", path: "", agent_id: null } as const;
+  let version = 1;
+  const workspace: NonNullable<LiveContinuationView["workspace"]> = {
+    list: vi.fn(() => Promise.resolve({
+      path: "",
+      root,
+      parent: null,
+      truncated: false,
+      entries: version === 1
+        ? [{ path: "old.txt", name: "old.txt", kind: "file" as const, size: 1, modified_at }]
+        : [{ path: "new.txt", name: "new.txt", kind: "file" as const, size: 2, modified_at }],
+    })),
+    content: vi.fn(),
+    file: vi.fn(),
+  };
+
+  renderPanel(
+    <CurrentSharedContextPanel
+      metadata={{ node: "mini", harness: "codex" }}
+      conversation={{
+        agent: AGENT,
+        workspace,
+        readDocument: emptyDocument,
+        openWorkspaceFile: vi.fn(),
+      }}
+      mobile={false}
+      inspecting={false}
+      onDocument={vi.fn()}
+      onClose={vi.fn()}
+      onInspect={vi.fn()}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+  expect(await screen.findByRole("button", { name: "old.txt" })).toBeTruthy();
+
+  version = 2;
+  fireEvent.click(screen.getByTestId("file-refresh-button"));
+  expect(await screen.findByRole("button", { name: "new.txt" })).toBeTruthy();
+});
+
+it("shows delayed static loading text without a spinner if a cold folder fetch is slow", () => {
+  vi.useFakeTimers();
+  try {
+    const workspace: NonNullable<LiveContinuationView["workspace"]> = {
+      list: () => new Promise(() => undefined),
+      content: vi.fn(),
+      file: vi.fn(),
+    };
+    renderPanel(
+      <CurrentSharedContextPanel
+        metadata={{ node: "mini", harness: "codex" }}
+        conversation={{
+          agent: AGENT,
+          workspace,
+          readDocument: emptyDocument,
+          openWorkspaceFile: vi.fn(),
+        }}
+        mobile={false}
+        inspecting={false}
+        onDocument={vi.fn()}
+        onClose={vi.fn()}
+        onInspect={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+    expect(screen.queryByRole("status")).toBeNull();
+    act(() => { vi.advanceTimersByTime(249); });
+    expect(screen.queryByRole("status")).toBeNull();
+    act(() => { vi.advanceTimersByTime(1); });
+    const status = screen.getByRole("status");
+    expect(status.textContent).toBe("Loading…");
+    expect(status.querySelector("svg")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it.each([false, true])("renders CurrentInspector directly without shared-context toggle when workspace and readDocument are unavailable (mobile=%s)", (mobile) => {
   const agent = "0190a000-0000-7000-8000-000000000017";
   renderPanel(

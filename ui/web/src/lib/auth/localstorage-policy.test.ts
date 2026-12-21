@@ -24,6 +24,10 @@ const SETITEM_ALLOWLIST = new Set<string>([
   // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
   "lib/context/context-panel-open.ts",
   // meiva:note
+  // meiva.home.fileTreeWidth: workspace file tree width on this device.
+  // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
+  "lib/context/file-tree-width.ts",
+  // meiva:note
   // meiva.home.sidebarOpen: left sidebar open/closed on this device.
   // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
   "lib/layout/sidebar-open.ts",
@@ -39,6 +43,7 @@ const AUTOSAVE_ALLOWLIST = new Set<string>([
 const ALLOWED_KEYS = new Set<string>([
   "meiva.active.agent_id",
   "meiva.home.contextPanelOpen",
+  "meiva.home.fileTreeWidth",
   "meiva.home.sidebarOpen",
   "meiva.memory.graph.split",
   "meiva.home.columns.context",

@@ -77,7 +77,7 @@ interface WorkspaceFileViewProps {
 }
 
 // meiva:note
-// An open file follows its changes on its own: the file
+// An open file follows its changes on its own (the path bar also offers manual Refresh): the file
 // on show is read again on this interval while the page is visible, and media are not re-read.
 export const FILE_REFRESH_MS = 10_000;
 
