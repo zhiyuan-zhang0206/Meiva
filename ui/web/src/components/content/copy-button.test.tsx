@@ -51,7 +51,11 @@ describe("CopyButton click behavior", () => {
   it("click → aria-label flips to 'Copied' as feedback", async () => {
     renderWithBrowser(<CopyButton text="hello world" />);
     fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Copied" })).toBeTruthy());
+    const btn = await waitFor(() => screen.getByRole("button", { name: "Copied" }));
+    const icon = btn.querySelector("svg");
+    const iconClass = icon?.getAttribute("class") ?? "";
+    expect(iconClass).toContain("text-foreground");
+    expect(`${btn.className} ${iconClass}`).not.toMatch(/text-(emerald|green|teal|lime)-/);
   });
 
   it("a copy the page refused leaves the button as it was", async () => {

@@ -63,7 +63,7 @@ export function CopyButton({ text, compact = false }: { text: string; compact?: 
 
         // meiva:link ui/web/src/docs/frontend-components/timeline-view/card-chrome.md
         compact && "relative p-0 after:absolute after:-inset-1 after:content-['']",
-        copied && "text-emerald-500",
+        copied && "text-foreground",
       )}
       aria-label={copied ? "Copied" : "Copy message"}
     >

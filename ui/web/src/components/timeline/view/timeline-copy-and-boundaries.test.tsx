@@ -21,7 +21,10 @@ describe("CopyButton feedback state machine", () => {
     );
     expect(screen.getByLabelText("Copy message")).toBeTruthy();
     fireEvent.click(screen.getByLabelText("Copy message"));
-    await waitFor(() => expect(screen.getByLabelText("Copied")).toBeTruthy());
+    const btn = await waitFor(() => screen.getByLabelText("Copied"));
+    const iconClass = btn.querySelector("svg")?.getAttribute("class") ?? "";
+    expect(btn.className).toContain("text-foreground");
+    expect(`${btn.className} ${iconClass}`).not.toMatch(/text-(emerald|green|teal|lime)-/);
   });
   it("after 1s reverts to 'copy' automatically (timer fires)", async () => {
     render(

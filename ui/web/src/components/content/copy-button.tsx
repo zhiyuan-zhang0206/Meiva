@@ -66,7 +66,7 @@ export function CopyButton({ text, label = "code", streaming = false, position =
       )}
     >
       {copied ? (
-        <Check className="size-3.5 text-emerald-500" />
+        <Check className="size-3.5 text-foreground" />
       ) : (
         <Copy className="size-3.5" />
       )}
