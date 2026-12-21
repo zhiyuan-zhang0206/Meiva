@@ -102,23 +102,30 @@ async def _serving(
 
     ci_body = "# CI\nhow the CI gate runs\n"
     _ = (memory_root / "ci.md").write_text(ci_body, encoding="utf-8")
-    mem_transport = httpx.MockTransport(
-        lambda _req: httpx.Response(
+
+    def mem_handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/v1/search_text":
+            return httpx.Response(
+                200,
+                json={
+                    "hits": [
+                        {
+                            "path": "ci.md",
+                            "content_hash": memory_content_hash(ci_body),
+                            "kind": "body",
+                            "chunk_idx": 0,
+                            "score": 0.91,
+                        }
+                    ],
+                    "embedding_space": "test:fp",
+                },
+            )
+        return httpx.Response(
             200,
-            json={
-                "hits": [
-                    {
-                        "path": "ci.md",
-                        "content_hash": memory_content_hash(ci_body),
-                        "kind": "body",
-                        "chunk_idx": 0,
-                        "score": 0.91,
-                    }
-                ],
-                "embedding_space": "test:fp",
-            },
+            json={"hits": [{"path": "ci.md", "score": 0.87, "cosine": 0.91}]},
         )
-    )
+
+    mem_transport = httpx.MockTransport(mem_handler)
     mem_client = httpx.AsyncClient(transport=mem_transport)
     host = capability_host(
         tmp_path,

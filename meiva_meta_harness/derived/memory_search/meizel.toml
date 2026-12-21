@@ -1,16 +1,18 @@
 exports = ["app.py", "cli.py", "daemon.py", "tests"]
 
 [uses]
-"app.py" = ["store.py"]
+"app.py" = ["rerank.py", "store.py"]
 "cache.py" = ["snapshot.py"]
 "cli.py" = ["config.py"]
-"daemon.py" = ["app.py", "cli.py", "config.py", "store.py"]
+"daemon.py" = ["app.py", "cli.py", "config.py", "decision_client.py", "store.py"]
+"decision_client.py" = ["rerank.py"]
 "store.py" = ["cache.py", "snapshot.py"]
-"tests" = ["app.py", "cli.py", "config.py", "daemon.py", "store.py"]
+"tests" = ["app.py", "cli.py", "config.py", "daemon.py", "decision_client.py", "rerank.py", "store.py"]
 
 [purity]
 "__init__.py" = "strict"
 "config.py" = "strict"
+"rerank.py" = "strict"
 
 [roots]
 "daemon.py" = { kinds = ["argv", "home", "pid"], why = "process entry point of the memory-search daemon: parses its explicit launch flags and reads the home it runs under; it reads its own pid once to claim its pidfile" }

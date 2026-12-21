@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -22,6 +22,7 @@ class _MemoryRow(BaseModel):
     snippet: str
     description: str = ""
     tags: tuple[str, ...] = ()
+    cosine: float | None = None
 
 
 # meiva:note
@@ -41,17 +42,12 @@ def memory_hits(rows: Sequence[Mapping[str, object]], *, k: int) -> tuple[Memory
                 tags=row.tags,
                 score=row.score,
                 chunk=row.snippet,
+                cosine=row.cosine,
             )
         )
         if len(hits) == k:
             break
     return tuple(hits)
-
-
-# meiva:note
-# How many rows to ask the search for so `k` remain once the excluded paths are dropped.
-def memory_fetch_count(k: int, exclude: Collection[str]) -> int:
-    return k + len(exclude)
 
 
 # meiva:note

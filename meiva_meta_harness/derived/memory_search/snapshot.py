@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import NamedTuple
 
 import numpy as np
 from numpy.typing import NDArray
 
-from base.api_contracts.memory_search import ChunkHit
+from base.api_contracts.memory_search import EXCLUDED_MEMORY_BASENAMES, ChunkHit
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
 
@@ -67,7 +69,13 @@ class Snapshot:
         return meta
 
     def search_topk(
-        self, query_vector: np.ndarray, k: int, *, chunks_per_path: int = 1
+        self,
+        query_vector: np.ndarray,
+        k: int,
+        *,
+        chunks_per_path: int = 1,
+        exclude: Collection[str] = (),
+        excluded_basenames: Collection[str] = EXCLUDED_MEMORY_BASENAMES,
     ) -> list[ChunkHit]:
         if chunks_per_path < 1:
             raise ValueError(f"chunks_per_path must be >= 1, got {chunks_per_path}")
@@ -77,15 +85,31 @@ class Snapshot:
             raise ValueError(f"query shape {query.shape} != ({dim},)")
         if not self.rows:
             return []
+        excluded_paths = frozenset(exclude)
+        excluded_names = frozenset(excluded_basenames)
         q_norm = float(np.linalg.norm(query))
         if q_norm == 0.0:
-            return self._zero_query_hits(k, chunks_per_path)
+            return self._zero_query_hits(k, chunks_per_path, excluded_paths, excluded_names)
         scores = [array_number(c) for c in array_items(self.matrix @ query / (self.norms * q_norm))]
-        return self._top_chunks_per_path(scores, k, chunks_per_path)
+        return self._top_chunks_per_path(scores, k, chunks_per_path, excluded_paths, excluded_names)
 
-    def _zero_query_hits(self, k: int, chunks_per_path: int) -> list[ChunkHit]:
+    @staticmethod
+    def _is_excluded(
+        row: Row, excluded_paths: frozenset[str], excluded_names: frozenset[str]
+    ) -> bool:
+        return row.path in excluded_paths or PurePosixPath(row.path).name in excluded_names
+
+    def _zero_query_hits(
+        self,
+        k: int,
+        chunks_per_path: int,
+        excluded_paths: frozenset[str],
+        excluded_names: frozenset[str],
+    ) -> list[ChunkHit]:
         per_path: dict[str, list[int]] = {}
         for index, row in enumerate(self.rows):
+            if self._is_excluded(row, excluded_paths, excluded_names):
+                continue
             bucket = per_path.setdefault(row.path, [])
             if len(bucket) < chunks_per_path:
                 bucket.append(index)
@@ -93,10 +117,17 @@ class Snapshot:
         return [self._hit(index, 0.0) for index in selected]
 
     def _top_chunks_per_path(
-        self, scores: list[float], k: int, chunks_per_path: int
+        self,
+        scores: list[float],
+        k: int,
+        chunks_per_path: int,
+        excluded_paths: frozenset[str],
+        excluded_names: frozenset[str],
     ) -> list[ChunkHit]:
         by_path: dict[str, list[int]] = {}
         for index, row in enumerate(self.rows):
+            if self._is_excluded(row, excluded_paths, excluded_names):
+                continue
             by_path.setdefault(row.path, []).append(index)
         per_path_best: list[list[int]] = []
         for indices in by_path.values():

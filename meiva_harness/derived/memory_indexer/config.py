@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from base.api_contracts.memory_search import EXCLUDED_MEMORY_BASENAMES
 from meiva_harness.derived.memory_indexer.backends.base import BATCH_COMMIT_TIMEOUT_S
 from meiva_harness.derived.memory_indexer.patrol_plan import liveness_ceiling_s
 
@@ -19,7 +20,7 @@ class MemoryIndexerConfig:
 
     retry_limit: int = 3
 
-    excluded_basenames: tuple[str, ...] = ("MEMORY.md", "index.md")
+    excluded_basenames: tuple[str, ...] = EXCLUDED_MEMORY_BASENAMES
 
     reconcile_chunk_paths: int = 64
 

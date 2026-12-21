@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import replace
 
 from langchain_core.runnables import RunnableConfig
@@ -18,7 +18,11 @@ from base.log import logger
 from base.paths import memory_dir
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import ContextNote, FeatureContributions, PromptSection
-from meiva_builtins.features.memory.preparation.recall import recall_delta, recall_exclusions
+from meiva_builtins.features.memory.preparation.recall import (
+    recall_context_blocks,
+    recall_delta,
+    recall_exclusions,
+)
 from meiva_harness.agent.graph.hooks.compact import auto_compact_will_fire
 from meiva_harness.agent.graph.recall.memory_recall import PassiveRecall, passive_memory_recall
 from meiva_harness.agent.hooks import Hook
@@ -130,12 +134,17 @@ class _PassiveMemoryRecallHook(Hook):
 
         version = state.compact.version
         injected = recall_exclusions(state.memory.injected_paths, state.memory.window, version)
-        recall = await self._recall(state, runtime, injected=injected)
+        blocks = recall_context_blocks(state.memory.injected_blocks, state.memory.window, version)
+        recall = await self._recall(state, runtime, injected=injected, blocks=blocks)
         paths = recall_delta(state.memory.window, version, None if recall is None else recall.paths)
         if paths is None:
             return None
         delta: dict[str, object] = {
-            "memory": MemoryState(injected_paths=set(paths), window=version)
+            "memory": MemoryState(
+                injected_paths=set(paths),
+                injected_blocks=dict(recall.blocks) if recall is not None else {},
+                window=version,
+            )
         }
         if recall is not None:
             delta["messages"] = [recall.note]
@@ -147,6 +156,7 @@ class _PassiveMemoryRecallHook(Hook):
         runtime: Runtime[MeivaContext],
         *,
         injected: Collection[str],
+        blocks: Mapping[str, str],
     ) -> PassiveRecall | None:
         agent = runtime.context.require_agent()
         if not tail_has_recallable_inbound(state.messages):
@@ -169,6 +179,7 @@ class _PassiveMemoryRecallHook(Hook):
                 passive_memory_recall(
                     state.messages,
                     injected_paths=injected,
+                    injected_blocks=blocks,
                     agent=agent,
                     context=runtime.context,
                     memory_root=memory_dir(home=runtime.context.require_meiva_home()),

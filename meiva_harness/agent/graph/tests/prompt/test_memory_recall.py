@@ -18,7 +18,12 @@ from langchain_core.messages import AnyMessage
 
 import meiva_harness.agent.graph.recall.memory_recall as recall
 from base.api_contracts.host.host_capability_wire import MemoryHit, MemorySearchRead, SearchMemory
-from base.api_contracts.memory_search import MEMORY_SEARCH_MAX_EXCLUDE
+from base.api_contracts.memory_search import (
+    MEMORY_CONTEXT_MAX_BLOCKS,
+    MEMORY_CONTEXT_MAX_SNIPPET_CHARS,
+    MEMORY_SEARCH_MAX_EXCLUDE,
+    MemoryContextBlock,
+)
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.boundary.untyped import object_mapping
 from base.host.env.agent_slices import AgentSlices, setting_default
@@ -63,6 +68,8 @@ class _Asked(NamedTuple):
 
     k: int
     exclude: frozenset[str]
+    cosine_pregate: float | None
+    context_blocks: tuple[MemoryContextBlock, ...]
     timeout: float | None
     purpose: str
     query: str
@@ -80,6 +87,8 @@ class _MemoryHost:
             _Asked(
                 request.k,
                 frozenset(request.exclude),
+                request.cosine_pregate,
+                request.context_blocks,
                 request.deadline_seconds,
                 request.purpose,
                 request.query,
@@ -141,6 +150,7 @@ async def _recall(
     context: MeivaContext,
     root: Path,
     injected: set[str] | None = None,
+    injected_blocks: Mapping[str, str] | None = None,
     **changes: object,
 ) -> recall.PassiveRecall | None:
     return await recall.passive_memory_recall(
@@ -149,6 +159,7 @@ async def _recall(
         agent=_agent(**changes),
         memory_root=root,
         injected_paths=injected or frozenset(),
+        injected_blocks=injected_blocks,
     )
 
 
@@ -280,14 +291,12 @@ async def test_the_default_threshold_is_the_one_that_ships(
     memory_root: Path, context: MeivaContext, search: _MemoryHost
 ) -> None:
     # meiva:note
-    # The recall-first default is a live setting, not decoration: at 0.40 a note scoring exactly
-    # 0.40 is injected and one scoring 0.39 is not. Guards a re-calibration that changes the field
-    # without changing what recall actually does.
+    # The Decision 2 calibrated default is 0.70: a note scoring 0.70 is injected and 0.69 is not.
     for name in ("edge", "lo"):
         _write_note(memory_root, f"{name}.md", name)
     _set_search(
         search,
-        [_result("edge.md", score=0.40), _result("lo.md", score=0.39)],
+        [_result("edge.md", score=0.70), _result("lo.md", score=0.69)],
     )
 
     result = await _recall(context, memory_root)
@@ -388,9 +397,45 @@ async def test_search_is_issued_for_recall_not_as_an_agent_search(
 
 def test_defaults_are_the_calibrated_values() -> None:
     # meiva:note
-    # Recall-first defaults (2026-11-29): 0.40 threshold and up to 6 injected notes per turn.
-    assert setting_default("memory_recall_inject_threshold") == 0.40
+    # Two-stage Decision 2 defaults: raw cosine pre-gate 0.60, Decision 2 threshold 0.70, cap 6.
+    assert setting_default("memory_recall_cosine_pregate") == 0.60
+    assert setting_default("memory_recall_inject_threshold") == 0.7
     assert setting_default("memory_recall_inject_max") == 6
+
+
+async def test_context_blocks_are_bounded_and_never_include_memory_md(
+    memory_root: Path, context: MeivaContext, search: _MemoryHost
+) -> None:
+    _write_note(memory_root, "fresh.md", "fresh")
+    _write_note(memory_root, "MEMORY.md", "index")
+    _set_search(
+        search,
+        [
+            _result("fresh.md", score=0.9, chunk="fresh snippet"),
+            _result("MEMORY.md", score=0.95, chunk="index snippet"),
+        ],
+    )
+    injected_blocks = {
+        "MEMORY.md": "never forward index",
+        "dir/index.md": "never forward sub-index",
+        "blank.md": "   ",
+        **{f"prior-{i}.md": f"snippet-{i}-" + ("x" * 1500) for i in range(15)},
+    }
+
+    result = await _recall(context, memory_root, injected_blocks=injected_blocks)
+
+    assert result is not None
+    assert result.blocks == {"fresh.md": "fresh snippet"}
+    sent = search.asked[0]
+    assert sent.cosine_pregate == 0.60
+    assert len(sent.context_blocks) == MEMORY_CONTEXT_MAX_BLOCKS
+    assert [block.path for block in sent.context_blocks] == [f"prior-{i}.md" for i in range(3, 15)]
+    assert all(
+        len(block.snippet) == MEMORY_CONTEXT_MAX_SNIPPET_CHARS for block in sent.context_blocks
+    )
+    assert all(
+        block.path not in {"MEMORY.md", "dir/index.md", "blank.md"} for block in sent.context_blocks
+    )
 
 
 # ── search failure degrades, never propagates ──

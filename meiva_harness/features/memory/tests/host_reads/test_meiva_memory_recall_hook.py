@@ -16,6 +16,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 
 from base.api_contracts.host.host_capability_wire import MemoryHit
+from base.api_contracts.memory_search import MemoryContextBlock
 from base.clock.tests.fakes import system_clock
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home, memory_dir
@@ -287,3 +288,55 @@ async def test_after_a_compaction_only_notes_injected_since_are_excluded(
 
     assert _excluded(host) == [set(), set(), {"b.md"}]
     assert final.memory == MemoryState(injected_paths={"b.md", "c.md"}, window=1)
+
+
+async def test_injected_blocks_accumulate_within_window_and_reset_on_compaction(
+    model_catalog: ModelCatalog, host: HostReads
+) -> None:
+    for name in ("a.md", "b.md", "c.md"):
+        (memory_dir(home=meiva_home()) / name).parent.mkdir(parents=True, exist_ok=True)
+        (memory_dir(home=meiva_home()) / name).write_text(f"body {name}", encoding="utf-8")
+    host.searches = [
+        (MemoryHit(path=name, description="", tags=(), score=0.9, chunk=f"snippet {name}"),)
+        for name in ("a.md", "b.md", "c.md")
+    ]
+    runtime = _runtime(model_catalog, host)
+    state_cls = build_agent_state(EMPTY)
+
+    async def recall_pass(state: Any) -> dict[str, Any] | None:
+        return await _HOOK(state, runtime, RunnableConfig())
+
+    async def compaction(_state: Any) -> dict[str, Any]:
+        return {"compact": CompactState(version=1)}
+
+    graph: Any = StateGraph(state_cls)
+    steps = [
+        ("recall_one", recall_pass),
+        ("recall_two", recall_pass),
+        ("compact", compaction),
+        ("recall_three", recall_pass),
+    ]
+    previous = START
+    for name, node in steps:
+        graph.add_node(name, node)
+        graph.add_edge(previous, name)
+        previous = name
+    graph.add_edge(previous, END)
+
+    final = state_cls.model_validate(
+        await graph.compile().ainvoke(
+            state_cls(messages=[AIMessage(content="prev", id="a0"), _inbound("user")])
+        )
+    )
+
+    requests = host.search_requests()
+    assert [req.context_blocks for req in requests] == [
+        (),
+        (MemoryContextBlock(path="a.md", snippet="snippet a.md"),),
+        (),
+    ]
+    assert final.memory == MemoryState(
+        injected_paths={"c.md"},
+        injected_blocks={"c.md": "snippet c.md"},
+        window=1,
+    )

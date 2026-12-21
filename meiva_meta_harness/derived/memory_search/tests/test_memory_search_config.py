@@ -97,6 +97,36 @@ def test_build_query_embedder_uses_gemini_api_key_from_credentials_file(tmp_path
         _ = daemon.build_query_embedder(missing, uid=os.geteuid())
 
 
+def test_build_decision_reranker_uses_gemini_api_key_from_credentials_file(tmp_path: Path) -> None:
+    import os
+
+    from meiva_meta_harness.derived.memory_search.decision_client import GeminiDecisionReranker
+
+    creds = tmp_path / "credentials"
+    _ = creds.write_text("GEMINI_API_KEY=fixture-gemini\n", encoding="utf-8")
+    creds.chmod(0o600)
+    config = MemorySearchConfig(
+        home=tmp_path,
+        memory_search_pidfile=tmp_path / "memory-search.pid",
+        memory_search_data_dir=tmp_path,
+        memory_search_port=_free_port(),
+        memory_search_max_batch_rows=10,
+        credentials_file=creds.resolve(),
+        require_api_key=True,
+    )
+    reranker = daemon.build_decision_reranker(config, uid=os.geteuid())
+    assert isinstance(reranker, GeminiDecisionReranker)
+
+    no_creds = MemorySearchConfig(
+        home=tmp_path,
+        memory_search_pidfile=tmp_path / "memory-search.pid",
+        memory_search_data_dir=tmp_path,
+        memory_search_port=_free_port(),
+        memory_search_max_batch_rows=10,
+    )
+    assert daemon.build_decision_reranker(no_creds, uid=os.geteuid()) is None
+
+
 def test_schema_vector_bound_belongs_to_each_app(tmp_path: Path) -> None:
     from meiva_meta_harness.derived.memory_search.app import build_app
     from meiva_meta_harness.derived.memory_search.store import MemoryStore

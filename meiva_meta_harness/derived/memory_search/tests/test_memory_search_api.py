@@ -652,3 +652,255 @@ def test_search_text_uses_gemini_query_embedder_and_returns_raw_cosine_scores(
     req_body = json.loads(seen[0].content.decode("utf-8"))
     assert req_body["requests"][0]["taskType"] == "RETRIEVAL_QUERY"
     assert req_body["requests"][0]["outputDimensionality"] == dim
+
+
+def test_stage1_pregate_and_exclusions_for_recall_vs_search(tmp_path: Path) -> None:
+    from collections.abc import Sequence
+
+    from base.api_contracts.memory_search import (
+        MemoryContextBlock,
+        MemorySearchPurpose,
+        RerankCandidate,
+        RerankHit,
+    )
+
+    dim = 4
+    fp = "test:stage1:dim=4"
+    query_vec = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    low_doc = np.array([0.55, float(np.sqrt(1.0 - 0.55**2)), 0.0, 0.0], dtype=np.float32)
+    high_doc = np.array([0.85, float(np.sqrt(1.0 - 0.85**2)), 0.0, 0.0], dtype=np.float32)
+
+    class FixedEmbedder:
+        async def embed_query_async(self, text: str) -> np.ndarray:
+            del text
+            return query_vec
+
+    class CountingReranker:
+        def __init__(self) -> None:
+            self.calls: int = 0
+
+        async def rerank(
+            self,
+            query: str,
+            candidates: Sequence[RerankCandidate],
+            *,
+            context_blocks: Sequence[MemoryContextBlock] = (),
+            purpose: MemorySearchPurpose = "search",
+        ) -> list[RerankHit]:
+            del query, context_blocks, purpose
+            self.calls += 1
+            return [RerankHit(path=c.path, score=0.9, cosine=c.cosine) for c in candidates]
+
+    store = MemoryStore(tmp_path / "stage1.npz", dim=dim, fingerprint=fp)
+    store.upsert("MEMORY.md", 1.0, "h-mem", high_doc, kind="body", chunk_idx=0)
+    store.upsert("sub/index.md", 1.0, "h-idx", high_doc, kind="body", chunk_idx=0)
+    store.upsert("notes/seen.md", 1.0, "h-seen", high_doc, kind="body", chunk_idx=0)
+    store.upsert("notes/low.md", 1.0, "h-low", low_doc, kind="body", chunk_idx=0)
+
+    reranker = CountingReranker()
+    app = build_app(
+        store,
+        _MAX_BATCH_ROWS,
+        embedding_dim=dim,
+        query_embedder=FixedEmbedder(),
+        decision_reranker=reranker,
+    )
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
+        # Recall excludes MEMORY.md, index.md, and seen.md, leaving only low.md (0.55 < 0.60) -> []
+        recall_resp = client.post(
+            "/v1/search_text",
+            json={
+                "query": "deploy gateway",
+                "k": 20,
+                "purpose": "recall",
+                "exclude": ["notes/seen.md"],
+            },
+        )
+        assert recall_resp.status_code == 200
+        assert recall_resp.json() == {"hits": [], "embedding_space": fp}
+        assert reranker.calls == 0
+
+        # Explicit search skips cosine pre-gate and still excludes navigation basenames and seen.md
+        search_resp = client.post(
+            "/v1/search_text",
+            json={
+                "query": "deploy gateway",
+                "k": 20,
+                "purpose": "search",
+                "exclude": ["notes/seen.md"],
+            },
+        )
+        assert search_resp.status_code == 200
+        assert [h["path"] for h in search_resp.json()["hits"]] == ["notes/low.md"]
+        assert search_resp.json()["hits"][0]["score"] == pytest.approx(0.55, abs=1e-4)
+
+        # Lowering pre-gate explicitly lets recall return low.md
+        recall_lower = client.post(
+            "/v1/search_text",
+            json={
+                "query": "deploy gateway",
+                "k": 20,
+                "purpose": "recall",
+                "exclude": ["notes/seen.md"],
+                "cosine_pregate": 0.50,
+            },
+        )
+        assert recall_lower.status_code == 200
+        assert [h["path"] for h in recall_lower.json()["hits"]] == ["notes/low.md"]
+
+
+def test_stage2_rerank_prompt_and_validation() -> None:
+    from pydantic import ValidationError
+
+    from base.api_contracts.memory_search import MemoryContextBlock, RerankCandidate
+    from base.host.boundary.json_values import is_object_dict, is_object_list
+    from meiva_meta_harness.derived.memory_search.rerank import (
+        DecisionRerankError,
+        build_rerank_payload,
+        parse_rerank_probabilities,
+    )
+
+    with pytest.raises(ValidationError, match=r"MEMORY\.md"):
+        _ = MemoryContextBlock(path="MEMORY.md", snippet="forbidden")
+    with pytest.raises(ValidationError, match=r"index\.md"):
+        _ = MemoryContextBlock(path="ops/index.md", snippet="forbidden")
+
+    cands = (
+        RerankCandidate(path="notes/a.md", description="Rule A", snippet="body A", cosine=0.80),
+        RerankCandidate(path="notes/b.md", description="Rule B", snippet="body B", cosine=0.70),
+        RerankCandidate(path="notes/c.md", description="", snippet="body C", cosine=0.90),
+    )
+    payload_no_ctx = build_rerank_payload("how to deploy", cands)
+    input_no_ctx = payload_no_ctx["input"]
+    assert is_object_list(input_no_ctx) and is_object_dict(input_no_ctx[0])
+    text_no_ctx = str(input_no_ctx[0]["text"])
+    assert "<already_in_context_memory>" not in text_no_ctx
+    assert "<conversation_query>" in text_no_ctx
+    assert "<candidate_memory_documents>" in text_no_ctx
+    assert "MEMORY.md" not in text_no_ctx
+
+    ctx = (MemoryContextBlock(path="notes/prior.md", snippet="prior rule text"),)
+    payload_with_ctx = build_rerank_payload("how to deploy", cands, context_blocks=ctx)
+    input_with_ctx = payload_with_ctx["input"]
+    assert is_object_list(input_with_ctx) and is_object_dict(input_with_ctx[0])
+    text_with_ctx = str(input_with_ctx[0]["text"])
+    assert "<already_in_context_memory>" in text_with_ctx
+    assert '<memory_block path="notes/prior.md">\nprior rule text\n</memory_block>' in text_with_ctx
+
+    questions = payload_with_ctx["questions"]
+    assert is_object_dict(questions)
+    assert list(questions.keys()) == ["q0", "q1", "q2"]
+    q0 = questions["q0"]
+    assert is_object_dict(q0)
+    assert q0["type"] == "noul"
+    assert "<already_in_context_memory>" in str(q0["instructions"])
+
+    with pytest.raises(DecisionRerankError, match="mismatch"):
+        _ = parse_rerank_probabilities({"answers": {"q0": {"type": "noul", "noul": 0.5}}}, 2)
+    with pytest.raises(DecisionRerankError, match=r"\[0, 1\]"):
+        _ = parse_rerank_probabilities({"answers": {"q0": {"type": "noul", "noul": 1.2}}}, 1)
+
+
+def test_stage2_rerank_endpoint_ordering_auth_and_errors(tmp_path: Path) -> None:
+    import json
+
+    import httpx
+
+    from base.api_contracts.memory_search import MemoryContextBlock, RerankCandidate
+    from meiva_meta_harness.derived.memory_search.decision_client import GeminiDecisionReranker
+    from meiva_meta_harness.derived.memory_search.rerank import (
+        DECISIONS_ENDPOINT,
+        DECISIONS_MODEL,
+    )
+
+    cands = (
+        RerankCandidate(path="notes/a.md", description="Rule A", snippet="body A", cosine=0.80),
+        RerankCandidate(path="notes/b.md", description="Rule B", snippet="body B", cosine=0.70),
+        RerankCandidate(path="notes/c.md", description="", snippet="body C", cosine=0.90),
+    )
+    ctx = (MemoryContextBlock(path="notes/prior.md", snippet="prior rule text"),)
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        body = json.loads(request.content.decode("utf-8"))
+        assert body["model"] == DECISIONS_MODEL
+        query_text = str(body["input"][0]["text"])
+        if "timeout-me" in query_text:
+            raise httpx.ReadTimeout("timeout", request=request)
+        if "http-500" in query_text:
+            return httpx.Response(500, text="server error")
+        return httpx.Response(
+            200,
+            json={
+                "answers": {
+                    "q0": {"type": "noul", "noul": 0.85},
+                    "q1": {"type": "noul", "noul": 0.92},
+                    "q2": {"type": "noul", "noul": 0.85},
+                },
+                "usage": {"total_input_tokens": 321},
+            },
+        )
+
+    reranker = GeminiDecisionReranker(
+        api_key="decision-fixture-key",
+        timeout_s=5.0,
+        transport=httpx.MockTransport(respond),
+    )
+    token = "d" * 40
+    app = build_app(
+        _store(tmp_path),
+        _MAX_BATCH_ROWS,
+        embedding_dim=_DIM,
+        cluster_token=token,
+        decision_reranker=reranker,
+    )
+    req_json = {
+        "query": "how to deploy",
+        "purpose": "recall",
+        "candidates": [c.model_dump() for c in cands],
+        "context_blocks": [b.model_dump() for b in ctx],
+    }
+    with TestClient(app, client=("10.20.30.40", 50000)) as remote:
+        assert remote.post("/v1/rerank", json=req_json).status_code == 401
+        ok = remote.post("/v1/rerank", headers={"Authorization": f"Bearer {token}"}, json=req_json)
+        assert ok.status_code == 200
+        # b (0.92), then tie 0.85 broken by cosine desc: c (0.90) before a (0.80)
+        assert ok.json() == {
+            "hits": [
+                {"path": "notes/b.md", "score": 0.92, "cosine": 0.70},
+                {"path": "notes/c.md", "score": 0.85, "cosine": 0.90},
+                {"path": "notes/a.md", "score": 0.85, "cosine": 0.80},
+            ]
+        }
+        assert (
+            remote.post(
+                "/v1/rerank",
+                headers={"Authorization": f"Bearer {token}"},
+                json={**req_json, "extra_field": True},
+            ).status_code
+            == 422
+        )
+        assert (
+            remote.post(
+                "/v1/rerank",
+                headers={"Authorization": f"Bearer {token}"},
+                json={**req_json, "query": "timeout-me"},
+            ).status_code
+            == 503
+        )
+        assert (
+            remote.post(
+                "/v1/rerank",
+                headers={"Authorization": f"Bearer {token}"},
+                json={**req_json, "query": "http-500"},
+            ).status_code
+            == 503
+        )
+
+    assert str(seen[0].url) == DECISIONS_ENDPOINT
+    assert seen[0].headers["x-goog-api-key"] == "decision-fixture-key"
+
+    unconfigured = build_app(_store(tmp_path / "u"), _MAX_BATCH_ROWS, embedding_dim=_DIM)
+    with TestClient(unconfigured, client=("127.0.0.1", 50000)) as client:
+        assert client.post("/v1/rerank", json=req_json).status_code == 503

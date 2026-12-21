@@ -65,7 +65,7 @@ from base.api_contracts.host.self_capability import (
     StepsResult,
 )
 from base.api_contracts.identity import try_parse_agent_alias
-from base.api_contracts.memory_search import MemorySearchPurpose
+from base.api_contracts.memory_search import MemoryContextBlock, MemorySearchPurpose
 from base.native_process.ownership import OwnedProcess
 from meiva.support.host_sdk import AgentInterruptResult, InterruptAgent, SpawnAgent
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
@@ -107,7 +107,7 @@ from .peer import (
 from .peer import (
     read_peer_status as read_cluster_status,
 )
-from .reads import ancestor_path, memory_fetch_count
+from .reads import ancestor_path
 from .schedule_process import ScheduleProcess
 from .schedule_rows import new_message_schedule, schedule_wire
 from .self_capability import SelfAccess, SelfCapability
@@ -723,9 +723,11 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         return await asyncio.to_thread(run)
 
     # meiva:note
-    # A single-hop search against the shared memory-search service (`POST /v1/search_text`).
-    # Excluded pool paths are left out of the answer; `deadline_s` bounds the whole search.
-    # Timeouts, unreachability, and errors skip cleanly and return `[]` with no keyword fallback.
+    # Two-stage search against the shared memory-search service: Stage 1 embeds the query and
+    # retrieves fresh unique candidates (`POST /v1/search_text`, applying the raw cosine pre-gate
+    # for `purpose="recall"` only); Stage 2 reranks with `gemini-decision-2` (`POST /v1/rerank`).
+    # `deadline_s` bounds the whole two-stage pass. Timeouts, unreachability, and errors skip
+    # cleanly and return `[]` with no cosine or keyword fallback.
     async def memory_search(
         self,
         query: str,
@@ -733,16 +735,20 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         k: int,
         purpose: MemorySearchPurpose = "search",
         exclude: Collection[str] = (),
+        cosine_pregate: float | None = None,
+        context_blocks: Sequence[MemoryContextBlock] = (),
         deadline_s: float | None = None,
     ) -> list[dict[str, object]]:
-        del purpose
-        fetch = memory_fetch_count(k, exclude)
         memory = self._memory
         search = search_memory(
             memory.root,
             memory.search_uri,
             query,
-            k=fetch,
+            k=k,
+            purpose=purpose,
+            exclude=exclude,
+            cosine_pregate=cosine_pregate,
+            context_blocks=context_blocks,
             http_client=memory.http_client,
             semantic=memory.semantic,
             cluster_token=memory.cluster_token,

@@ -17,36 +17,58 @@ are always restricted to loopback clients (HTTP 403 otherwise).
 
 import asyncio
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from ipaddress import ip_address
 from typing import Annotated, Protocol
 
 import numpy as np
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from base import telemetry
 from base.api_contracts.memory_search import (
     EMBEDDING_SPACE_HEADER,
+    EXCLUDED_MEMORY_BASENAMES,
     INDEX_API_PREFIX,
+    MEMORY_RERANK_DEFAULT_COSINE_PREGATE,
+    MEMORY_SEARCH_MAX_CHUNKS_PER_PATH,
     MEMORY_SEARCH_MAX_K,
+    MemoryContextBlock,
+    MemorySearchPurpose,
     RelativeMemoryPath,
+    RerankCandidate,
+    RerankHit,
+    RerankRequest,
+    RerankResponse,
+    TextSearchRequest,
 )
 from base.embeddings.vectors import EmbeddingAPIError
 from base.host.net.auth import verify_bearer
+from meiva_meta_harness.derived.memory_search.rerank import DecisionRerankError
 from meiva_meta_harness.derived.memory_search.store import MemoryStore
 
 _log = logging.getLogger("meiva_meta_harness.derived.memory_search.app")
 
 MAX_K = MEMORY_SEARCH_MAX_K
-MAX_CHUNKS_PER_PATH = 10
+MAX_CHUNKS_PER_PATH = MEMORY_SEARCH_MAX_CHUNKS_PER_PATH
 
 _STATS_FLUSH_INTERVAL_S = 60.0
 
 
 class QueryEmbedder(Protocol):
     async def embed_query_async(self, text: str) -> np.ndarray: ...
+
+
+class DecisionReranker(Protocol):
+    async def rerank(
+        self,
+        query: str,
+        candidates: Sequence[RerankCandidate],
+        *,
+        context_blocks: Sequence[MemoryContextBlock] = (),
+        purpose: MemorySearchPurpose = "search",
+    ) -> list[RerankHit]: ...
 
 
 class DeleteBody(BaseModel):
@@ -169,22 +191,30 @@ def _mount_mutations(
         return {"status": "ok"}
 
 
+async def _parse_strict_body[M: BaseModel](request: Request, model: type[M]) -> M:
+    raw = await request.body()
+    try:
+        return model.model_validate_json(raw)
+    except ValidationError as exc:
+        detail = [
+            {"loc": list(err["loc"]), "msg": err["msg"], "type": err["type"]}
+            for err in exc.errors(include_input=False)
+        ]
+        raise HTTPException(status_code=422, detail=detail) from exc
+
+
 def _mount_queries(
     protocol: APIRouter,
     text_search: APIRouter,
     store: MemoryStore,
     embedding_dim: int,
     query_embedder: QueryEmbedder | None,
+    decision_reranker: DecisionReranker | None,
 ) -> None:
-    """Mount `/v1/meta`, `/v1/search`, and single-hop `/v1/search_text`."""
+    """Mount `/v1/meta`, `/v1/search`, Stage-1 `/v1/search_text`, and Stage-2 `/v1/rerank`."""
 
     class SearchBody(BaseModel):
         vector: list[float] = Field(max_length=embedding_dim)
-        k: int = Field(ge=1, le=MAX_K)
-        chunks_per_path: int = Field(default=1, ge=1, le=MAX_CHUNKS_PER_PATH)
-
-    class SearchTextBody(BaseModel):
-        query: Annotated[str, Field(min_length=1, pattern=r"\S")]
         k: int = Field(ge=1, le=MAX_K)
         chunks_per_path: int = Field(default=1, ge=1, le=MAX_CHUNKS_PER_PATH)
 
@@ -204,8 +234,9 @@ def _mount_queries(
 
     @text_search.post("/search_text")
     async def search_text(
-        body: SearchTextBody,
+        request: Request,
     ) -> dict[str, str | list[dict[str, str | int | float]]]:
+        body = await _parse_strict_body(request, TextSearchRequest)
         if query_embedder is None:
             raise HTTPException(
                 status_code=503,
@@ -217,13 +248,47 @@ def _mount_queries(
             _log.warning("[memory_search] query embedding failed: %s", exc)
             raise HTTPException(status_code=503, detail=f"query embedding failed: {exc}") from exc
         try:
-            hits = store.search_topk(vector, body.k, chunks_per_path=body.chunks_per_path)
+            hits = store.search_topk(
+                vector,
+                body.k,
+                chunks_per_path=body.chunks_per_path,
+                exclude=body.exclude,
+                excluded_basenames=EXCLUDED_MEMORY_BASENAMES,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if body.purpose == "recall":
+            pregate = (
+                body.cosine_pregate
+                if body.cosine_pregate is not None
+                else MEMORY_RERANK_DEFAULT_COSINE_PREGATE
+            )
+            if not hits or hits[0].score < pregate:
+                return {"hits": [], "embedding_space": store.fingerprint}
         return {
             "hits": [hit._asdict() for hit in hits],
             "embedding_space": store.fingerprint,
         }
+
+    @text_search.post("/rerank")
+    async def rerank(request: Request) -> RerankResponse:
+        body = await _parse_strict_body(request, RerankRequest)
+        if decision_reranker is None:
+            raise HTTPException(
+                status_code=503,
+                detail="decision reranker is not configured on this memory-search server",
+            )
+        try:
+            hits = await decision_reranker.rerank(
+                body.query,
+                body.candidates,
+                context_blocks=body.context_blocks,
+                purpose=body.purpose,
+            )
+        except DecisionRerankError as exc:
+            _log.warning("[memory_search] decision rerank failed: %s", exc)
+            raise HTTPException(status_code=503, detail=f"decision rerank failed: {exc}") from exc
+        return RerankResponse(hits=tuple(hits))
 
 
 def build_app(
@@ -233,6 +298,7 @@ def build_app(
     embedding_dim: int,
     cluster_token: str | None = None,
     query_embedder: QueryEmbedder | None = None,
+    decision_reranker: DecisionReranker | None = None,
 ) -> FastAPI:
     """Serve committed snapshots while writers build and persist the next one."""
 
@@ -286,7 +352,7 @@ def build_app(
         dependencies=[Depends(require_cluster_auth), Depends(check_optional_space)],
     )
     _mount_mutations(protocol, store, max_batch_rows, embedding_dim)
-    _mount_queries(protocol, text_search, store, embedding_dim, query_embedder)
+    _mount_queries(protocol, text_search, store, embedding_dim, query_embedder, decision_reranker)
     app.include_router(protocol)
     app.include_router(text_search)
     return app

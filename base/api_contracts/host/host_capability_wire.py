@@ -20,8 +20,10 @@ from base.api_contracts.host.schedule_capability import (
     ScheduleTriggerKind,
 )
 from base.api_contracts.memory_search import (
+    MEMORY_CONTEXT_MAX_BLOCKS,
     MEMORY_SEARCH_MAX_EXCLUDE,
     MEMORY_SEARCH_MAX_PATH_CHARS,
+    MemoryContextBlock,
     MemorySearchPurpose,
 )
 from base.api_contracts.runtime_event import MAX_SEQ, LegacyAgentAlias
@@ -104,6 +106,10 @@ class SearchMemory(SdkWire):
     k: Annotated[int, Field(ge=1, le=MEMORY_SEARCH_MAX_K)] = 5
     purpose: MemorySearchPurpose
     exclude: tuple[PoolPath, ...] = Field(default=(), max_length=MEMORY_SEARCH_MAX_EXCLUDE)
+    cosine_pregate: Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)] | None = None
+    context_blocks: tuple[MemoryContextBlock, ...] = Field(
+        default=(), max_length=MEMORY_CONTEXT_MAX_BLOCKS
+    )
     deadline_seconds: Annotated[float, Field(gt=0, le=15)] | None = None
 
     def sdk_timeout(self) -> float:
@@ -119,6 +125,7 @@ class MemoryHit(SdkWire):
     tags: tuple[str, ...]
     score: float
     chunk: str
+    cosine: Annotated[float, Field(allow_inf_nan=False)] | None = None
 
 
 class MemorySearchRead(SdkWire):

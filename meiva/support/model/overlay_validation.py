@@ -52,6 +52,7 @@ _OPTIONAL_INT_FIELDS = frozenset({"auto_compact_ceiling_tokens", "claude_thinkin
 _FLOAT_FIELDS = frozenset(
     {
         "exec_timeout_seconds",
+        "memory_recall_cosine_pregate",
         "memory_recall_deadline_seconds",
         "memory_recall_inject_threshold",
         "skill_recall_deadline_seconds",
@@ -232,6 +233,7 @@ _FRAMEWORK_RANGE_VALIDATORS: dict[str, Callable[[object], str | None]] = {
     "llm_stream_inter_chunk_timeout_seconds": _range_validator(gt=0),
     "llm_stream_total_timeout_seconds": _range_validator(gt=0),
     "llm_stream_ttft_timeout_seconds": _range_validator(gt=0),
+    "memory_recall_cosine_pregate": _range_validator(ge=0, le=1),
     "memory_recall_deadline_seconds": _range_validator(gt=0),
     "skill_recall_deadline_seconds": _range_validator(gt=0),
     "memory_recall_inject_threshold": _range_validator(ge=0, le=1),

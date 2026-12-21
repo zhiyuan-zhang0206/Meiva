@@ -5,11 +5,12 @@ Where `memory_index_note` (this plugin's `notes.py`) keeps the standing index
 *rest* of the pool: before a turn woken by new inbound, it asks the host that runs
 the agent to search the pool with the recent conversation as the query, and injects
 the notes whose score reaches `memory_recall_inject_threshold`, as a system-styled
-note. The host answers a recall search from the memory-search sidecar's semantic
-index only (embedding similarity), so recall holds no model call and no relevance
-judgement of its own. Each injected note carries its pool-relative path, its
+note. The host answers a recall search via the two-stage `memory-search` pipeline
+(Stage 1 `gemini-embedding-2` Top-20 with raw cosine pre-gate; Stage 2 single-request
+`gemini-decision-2` rerank with prior-turn `<memory_block>` context-window deduplication).
+Each injected note carries its pool-relative path, its
 frontmatter description (empty when absent, never synthesized from title/body), its
-score and the passage that matched. The agent sees relevant durable notes surface on
+score (Decision 2 probability) and the passage that matched. The agent sees relevant durable notes surface on
 their own, without having to call `meiva.memory.search`.
 
 A removable layer: gated by the agent's `passive_memory_recall_enabled` slice field (default
@@ -18,21 +19,27 @@ down, no host connection, host refusing, feature off -- so the call site degrade
 to nothing rather than failing the turn (the next turn tries again). It runs before
 the LLM on every inbound turn, so a search failure that escaped would kill the agent
 process, not just the recall. Same-window dedup is the caller's job (it passes the
-paths injected in the current context window in and persists the ones this call added); the search leaves them out.
+paths and bounded snippets injected in the current context window in and persists the ones this call added);
+Stage 1 excludes the paths and Stage 2 deduplicates semantically against the snippets.
 """
 
 from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Collection
-from pathlib import Path
+from collections.abc import Collection, Mapping
+from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
 from langchain_core.messages import AnyMessage, HumanMessage
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.host.host_capability_wire import MemoryHit, SearchMemory
+from base.api_contracts.memory_search import (
+    EXCLUDED_MEMORY_BASENAMES,
+    MEMORY_CONTEXT_MAX_SNIPPET_CHARS,
+    MemoryContextBlock,
+)
 from base.host.env.agent_slices import AgentSlices
 from base.log import logger
 from meiva.support.context import MeivaContext
@@ -49,14 +56,24 @@ class PassiveRecall(NamedTuple):
     note: the system-styled human message to inject.
     paths: the memory-pool-relative note paths it lists -- the caller records
         these so the same note is not injected again this session.
+    blocks: the bounded path -> snippet entries recorded for Stage-2 semantic
+        deduplication on subsequent recall turns in the same context window.
     """
 
     note: HumanMessage
     paths: set[str]
+    blocks: dict[str, str]
 
 
 async def _search_or_none(
-    query: str, k: int, *, exclude: Collection[str], deadline: float, ctx: MeivaContext
+    query: str,
+    k: int,
+    *,
+    exclude: Collection[str],
+    cosine_pregate: float,
+    context_blocks: tuple[MemoryContextBlock, ...],
+    deadline: float,
+    ctx: MeivaContext,
 ) -> tuple[MemoryHit, ...] | None:
     """The `k` best results outside `exclude`, or None when the search is unavailable or failed.
 
@@ -73,6 +90,8 @@ async def _search_or_none(
             k=k,
             purpose="recall",
             exclude=tuple(sorted(exclude)),
+            cosine_pregate=cosine_pregate,
+            context_blocks=context_blocks,
             deadline_seconds=deadline,
         )
     except ValueError as exc:
@@ -107,6 +126,7 @@ async def passive_memory_recall(
     context: MeivaContext,
     memory_root: Path,
     injected_paths: Collection[str] = frozenset(),
+    injected_blocks: Mapping[str, str] | None = None,
 ) -> PassiveRecall | None:
     """Search the memory pool on the recent conversation and render the notes that
     clear the score threshold as a note to inject, or `None` when there is nothing
@@ -129,6 +149,7 @@ async def passive_memory_recall(
         build_conversation_query(messages),
         memory,
         excluded=injected_paths,
+        injected_blocks=injected_blocks,
     )
     if request is None:
         return None
@@ -139,6 +160,8 @@ async def passive_memory_recall(
         request.query,
         request.limit,
         exclude=request.exclude,
+        cosine_pregate=request.cosine_pregate,
+        context_blocks=request.context_blocks,
         deadline=request.deadline,
         ctx=context,
     )
@@ -175,4 +198,9 @@ async def passive_memory_recall(
         created_at=now,
         inputs=inputs,
     )
-    return PassiveRecall(note=note, paths={item.path for item in picked})
+    blocks = {
+        item.path: item.chunk[:MEMORY_CONTEXT_MAX_SNIPPET_CHARS]
+        for item in picked
+        if item.chunk.strip() and PurePosixPath(item.path).name not in EXCLUDED_MEMORY_BASENAMES
+    }
+    return PassiveRecall(note=note, paths={item.path for item in picked}, blocks=blocks)

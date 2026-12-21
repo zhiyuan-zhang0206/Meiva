@@ -19,7 +19,7 @@ from base.host.exit_codes import hard_exit as _hard_exit
 from base.log.process import start_process_logging
 from base.paths import meiva_home
 from meiva.support.credentials import read_credentials_file
-from meiva_meta_harness.derived.memory_search.app import QueryEmbedder, build_app
+from meiva_meta_harness.derived.memory_search.app import DecisionReranker, QueryEmbedder, build_app
 from meiva_meta_harness.derived.memory_search.cli import parse_explicit_config
 from meiva_meta_harness.derived.memory_search.config import MemorySearchConfig
 from meiva_meta_harness.derived.memory_search.store import MemoryStore
@@ -50,7 +50,7 @@ def _read_token_file(path: Path) -> str:
     return token
 
 
-def build_query_embedder(config: MemorySearchConfig, *, uid: int) -> QueryEmbedder | None:
+def _read_gemini_api_key(config: MemorySearchConfig, *, uid: int) -> str | None:
     api_key: str | None = None
     if config.credentials_file is not None:
         raw = read_credentials_file(config.credentials_file, uid=uid).get(_API_KEY_ENV)
@@ -60,12 +60,30 @@ def build_query_embedder(config: MemorySearchConfig, *, uid: int) -> QueryEmbedd
             f"memory-search requires an API key but no {_API_KEY_ENV} was read from "
             "--credentials-file"
         )
+    return api_key
+
+
+def build_query_embedder(config: MemorySearchConfig, *, uid: int) -> QueryEmbedder | None:
+    api_key = _read_gemini_api_key(config, uid=uid)
     if api_key is None:
         return None
     # Keep httpx out of memory_search.daemon's module-import graph.
     from base.embeddings.gemini import GeminiQueryEmbedder
 
     return GeminiQueryEmbedder(
+        api_key=api_key,
+        timeout_s=config.embedding_timeout_s,
+    )
+
+
+def build_decision_reranker(config: MemorySearchConfig, *, uid: int) -> DecisionReranker | None:
+    api_key = _read_gemini_api_key(config, uid=uid)
+    if api_key is None:
+        return None
+    # Keep httpx out of memory_search.daemon's module-import graph.
+    from meiva_meta_harness.derived.memory_search.decision_client import GeminiDecisionReranker
+
+    return GeminiDecisionReranker(
         api_key=api_key,
         timeout_s=config.embedding_timeout_s,
     )
@@ -80,7 +98,9 @@ async def build_server(config: MemorySearchConfig) -> uvicorn.Server:
         if config.token_file is None:
             raise ValueError("require_auth requires token_file")
         cluster_token = _read_token_file(config.token_file)
-    query_embedder = build_query_embedder(config, uid=os.geteuid())
+    uid = os.geteuid()
+    query_embedder = build_query_embedder(config, uid=uid)
+    decision_reranker = build_decision_reranker(config, uid=uid)
     store = MemoryStore(
         config.memory_search_data_dir / "vectors.npz",
         dim=descriptor.dim,
@@ -95,6 +115,7 @@ async def build_server(config: MemorySearchConfig) -> uvicorn.Server:
                 embedding_dim=descriptor.dim,
                 cluster_token=cluster_token,
                 query_embedder=query_embedder,
+                decision_reranker=decision_reranker,
             ),
             host=config.bind_host,
             port=config.memory_search_port,

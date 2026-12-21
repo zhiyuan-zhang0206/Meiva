@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import replace
 from pathlib import Path
 from threading import Lock
@@ -11,7 +11,13 @@ from threading import Lock
 import numpy as np
 from numpy.typing import NDArray
 
-from base.api_contracts.memory_search import KIND_BODY, ChunkHit, clean_memory_path, pk_of
+from base.api_contracts.memory_search import (
+    EXCLUDED_MEMORY_BASENAMES,
+    KIND_BODY,
+    ChunkHit,
+    clean_memory_path,
+    pk_of,
+)
 from meiva_meta_harness.derived.memory_search.cache import load_snapshot, save_snapshot, write_npz
 from meiva_meta_harness.derived.memory_search.snapshot import Row, Snapshot
 
@@ -126,9 +132,21 @@ class MemoryStore:
         return self._snapshot.all_meta()
 
     def search_topk(
-        self, query_vector: np.ndarray, k: int, *, chunks_per_path: int = 1
+        self,
+        query_vector: np.ndarray,
+        k: int,
+        *,
+        chunks_per_path: int = 1,
+        exclude: Collection[str] = (),
+        excluded_basenames: Collection[str] = EXCLUDED_MEMORY_BASENAMES,
     ) -> list[ChunkHit]:
-        return self._snapshot.search_topk(query_vector, k, chunks_per_path=chunks_per_path)
+        return self._snapshot.search_topk(
+            query_vector,
+            k,
+            chunks_per_path=chunks_per_path,
+            exclude=exclude,
+            excluded_basenames=excluded_basenames,
+        )
 
     def stats(self) -> tuple[int, float | None]:
         snapshot = self._snapshot

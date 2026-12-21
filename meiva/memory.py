@@ -82,8 +82,8 @@ class MemoryMatch(NamedTuple):
     path: absolute path of the note.
     description: the note's description; empty when it has none.
     tags: the note's tags, including its `type/<x>` tag.
-    score: how relevant the passage is, higher first: the embedding similarity when the
-        memory index answers, a term-match score when the machine falls back to scanning notes.
+    score: how relevant the passage is, higher first (Stage-2 `gemini-decision-2`
+        relevance probability in `[0, 1]`).
     chunk: the matched passage of the note, or its description line.
     """
 
