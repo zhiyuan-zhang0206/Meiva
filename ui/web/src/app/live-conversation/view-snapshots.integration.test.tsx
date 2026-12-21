@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { ApiError } from "@/lib/transport/api";
 import { createLiveChatClient } from "@/lib/transport/host/live";
-import type { LiveChatAgent, LiveTurn } from "@/lib/transport/host/live-wire";
+import type { LiveChatAgent, TimelinePageV4 } from "@/lib/transport/host/live-wire";
 import { useLiveChatView } from "@/lib/transport/transport-context";
 import { useStore } from "@/lib/state/store";
 import { deferred, type Deferred } from "@/test-support/deferred";
@@ -44,18 +44,26 @@ function makeAgent(
   };
 }
 
-const replyTurn: LiveTurn = {
-  timeline_key: "inbox:1",
-  timeline_seq: "1",
-  inbox_id: 1,
-  inbox_id_decimal: "1",
-  input: "Status check",
-  input_source: "user",
-  status: "completed",
-  reply: "Latest reply",
-  reply_created_at: "2026-12-15T08:00:00Z",
-  publication_id_decimal: "11",
-  publication_seq: "11",
+const replyPage: TimelinePageV4 = {
+  head_seq: "11",
+  head_rev: "11",
+  next_before_seq: null,
+  next_after_seq: null,
+  active_turn_id: null,
+  run_status: "idle",
+  server_now: "2026-12-15T08:00:00Z",
+  items: [
+    {
+      seq: "1", rev: "1", item_id: "inbox:1", kind: "user_message", status: "completed",
+      source: "user", inbox_id: 1, user_facing: true, show_timestamp: true,
+      payload: "Status check", body_state: "available", created_at: "2026-12-15T07:59:50Z", meta: {},
+    },
+    {
+      seq: "11", rev: "11", item_id: "pub:11", kind: "assistant_message", status: "completed",
+      user_facing: true, show_timestamp: true,
+      payload: "Latest reply", body_state: "available", created_at: "2026-12-15T08:00:00Z", meta: {},
+    },
+  ],
 };
 
 interface ViewCall {
@@ -96,7 +104,7 @@ function setupLiveHarness(
       }
       if (path.endsWith("/questions")) return Promise.resolve({ open: [] });
       if (path.endsWith("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
-      if (path.includes("/timeline?")) return Promise.resolve({ entries: [replyTurn], next_cursor: null });
+      if (path.includes("/timeline?")) return Promise.resolve(replyPage);
       throw new Error(`Unexpected request: ${path}`);
     },
     (_path, signal) => new Promise<void>((resolve) => {

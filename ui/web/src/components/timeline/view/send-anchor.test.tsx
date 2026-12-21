@@ -17,9 +17,9 @@ afterEach(() => {
 // below the conversation.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/send-anchor.md
 
-const earlier = makeItem({ item_id: "1.0", kind: "inbound_chat", payload: "envelope:earlier", inbound_id: 3, source: "user" });
-const sent = makeItem({ item_id: "2.0", kind: "inbound_chat", payload: "envelope:mine", inbound_id: 7, source: "user" });
-const reply = makeItem({ item_id: "3.0", kind: "agent_chat", payload: "reply" });
+const earlier = makeItem({ item_id: "1.0", kind: "user_message", payload: "envelope:earlier", inbound_id: 3, source: "user" });
+const sent = makeItem({ item_id: "2.0", kind: "user_message", payload: "envelope:mine", inbound_id: 7, source: "user" });
+const reply = makeItem({ item_id: "3.0", kind: "assistant_message", payload: "reply" });
 
 // meiva:note
 // The earlier message overflows the 600px viewport; the reply's height is what streams.
@@ -228,10 +228,10 @@ describe("bottom overlay slack (grown composer and pending strip)", () => {
   it("collapses a turn to the natural end of the log with a grown overlay", () => {
     const workItems = [
       earlier,
-      makeItem({ item_id: "2.0", kind: "agent_reasoning", payload: "step 1" }),
-      makeItem({ item_id: "2.1", kind: "agent_reasoning", payload: "step 2" }),
-      makeItem({ item_id: "2.2", kind: "agent_reasoning", payload: "step 3" }),
-      makeItem({ item_id: "2.3", kind: "agent_chat", payload: "done" }),
+      makeItem({ item_id: "2.0", kind: "reasoning", payload: "step 1" }),
+      makeItem({ item_id: "2.1", kind: "reasoning", payload: "step 2" }),
+      makeItem({ item_id: "2.2", kind: "reasoning", payload: "step 3" }),
+      makeItem({ item_id: "2.3", kind: "assistant_message", payload: "done" }),
     ];
     const heights: Record<string, number> = { "1.0": 1000, "2.0": 200, "2.1": 200, "2.2": 200, "2.3": 80 };
     const model = timelineLayout({ viewportHeight: 600, rowHeight: (row) => heights[row.dataset.itemId ?? ""] ?? 80 });

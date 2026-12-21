@@ -12,10 +12,10 @@ describe("Settled vs live expansion behavior", () => {
     render(
       <TimelineView
         items={[
-          makeItem({ item_id: "1.0", kind: "agent_chat", payload: "visible chat" }),
+          makeItem({ item_id: "1.0", kind: "assistant_message", payload: "visible chat" }),
           makeItem({
             item_id: "2.0",
-            kind: "agent_reasoning",
+            kind: "reasoning",
             payload: "hidden thought",
             started_at: "2026-05-15T12:00:00.000Z",
             ended_at: "2026-05-15T12:00:08.200Z",
@@ -36,8 +36,8 @@ describe("Settled vs live expansion behavior", () => {
     render(
       <TimelineView
         items={[
-          makeItem({ item_id: "1.0", kind: "inbound_chat", source: "user", payload: "user prompt" }),
-          makeItem({ item_id: "2.0", kind: "agent_chat", payload: "the visible chat" }),
+          makeItem({ item_id: "1.0", kind: "user_message", source: "user", payload: "user prompt" }),
+          makeItem({ item_id: "2.0", kind: "assistant_message", payload: "the visible chat" }),
         ]}
       />,
     );
@@ -54,7 +54,7 @@ describe("Settled vs live expansion behavior", () => {
       <TimelineView
         turnActive
         items={[
-          makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "the open thought" }),
+          makeItem({ item_id: "1.0", kind: "reasoning", payload: "the open thought" }),
         ]}
       />,
     );
@@ -74,11 +74,11 @@ describe("Settled turn expansion keeps non-chat child blocks collapsed", () => {
         items={[
           makeItem({
             item_id: "1.0",
-            kind: "agent_reasoning",
+            kind: "reasoning",
             payload: "hidden thought",
             reasoning_tokens: 1234,
           }),
-          makeItem({ item_id: "1.1", kind: "agent_code", payload: "print('hidden code')" }),
+          makeItem({ item_id: "1.1", kind: "tool_call", payload: "print('hidden code')" }),
         ]}
       />,
     );
@@ -99,8 +99,8 @@ describe("Settled turn expansion keeps non-chat child blocks collapsed", () => {
     render(
       <TimelineView
         items={[
-          makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "hidden thought" }),
-          makeItem({ item_id: "1.1", kind: "agent_code", payload: "print('code')" }),
+          makeItem({ item_id: "1.0", kind: "reasoning", payload: "hidden thought" }),
+          makeItem({ item_id: "1.1", kind: "tool_call", payload: "print('code')" }),
         ]}
       />,
     );
@@ -123,7 +123,7 @@ describe("splitEnvelope header length guard", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "code_output",
+            kind: "tool_call_output",
             payload,
           }),
         ]}
@@ -136,7 +136,7 @@ describe("splitEnvelope header length guard", () => {
   it("\\n\\n at char 0 (idx=0) → entire payload is body, no empty header", () => {
     const payload = "\n\nbody with leading newlines";
     render(
-      <TimelineView items={[makeItem({ kind: "code_output", payload })]} />,
+      <TimelineView items={[makeItem({ kind: "tool_call_output", payload })]} />,
     );
     revealCollapsedCards();
     expect(screen.getByText(/body with leading newlines/)).toBeTruthy();
@@ -151,7 +151,7 @@ describe("UnknownMarkerChip console.warn", () => {
         <TimelineView
           items={[
             makeItem({
-              kind: "system_marker",
+              kind: "system_note",
               source: "future_source",
               payload: "future_payload",
             }),
@@ -177,7 +177,7 @@ describe("ItemTimestamp", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "agent_chat",
+            kind: "assistant_message",
             payload: "hello",
             created_at: "this is not a date",
           }),
@@ -191,7 +191,7 @@ describe("ItemTimestamp", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "agent_chat",
+            kind: "assistant_message",
             payload: "hello",
             created_at: "2026-05-15T12:00:00Z",
           }),
@@ -208,7 +208,7 @@ describe("ItemTimestamp", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "agent_chat",
+            kind: "assistant_message",
             payload: "hello",
             created_at: "",
           }),
@@ -226,14 +226,14 @@ describe("card hover footer", () => {
   it("timestamp and Copy share the right-aligned band under the block, outside the message box", () => {
     const humanItem = makeItem({
       item_id: "1.0",
-      kind: "inbound_chat",
+      kind: "user_message",
       source: "user",
       payload: "hi",
       created_at: "2026-10-06T13:39:24+00:00",
     });
     const agentItem = makeItem({
       item_id: "2.0",
-      kind: "agent_chat",
+      kind: "assistant_message",
       payload: "hello",
       created_at: "2026-10-06T13:39:25+00:00",
     });
@@ -262,7 +262,7 @@ describe("card hover footer", () => {
   });
   it("secondary work items inside TurnBlock stamp no time even when expanded", () => {
     const item = makeItem({
-      kind: "agent_reasoning",
+      kind: "reasoning",
       payload: "deep thought",
       created_at: "2026-10-06T13:39:25+00:00",
     });
@@ -274,7 +274,7 @@ describe("card hover footer", () => {
   });
   it("a streaming reply stamps the right-aligned timestamp but offers no Copy", () => {
     const item = makeItem({
-      kind: "agent_chat",
+      kind: "assistant_message",
       payload: "streaming",
       partial: true,
       created_at: "2026-10-06T13:39:25+00:00",
@@ -286,14 +286,14 @@ describe("card hover footer", () => {
   });
   it("standing notes (show_timestamp false) and undated items stamp nothing", () => {
     const standing = makeItem({
-      kind: "system_marker",
+      kind: "system_note",
       source: "agent_id",
       payload: "note",
       show_timestamp: false,
       created_at: "2026-10-06T13:39:25+00:00",
     });
     const undated = makeItem({
-      kind: "system_marker",
+      kind: "system_note",
       source: "impersonation",
       payload: "event",
       created_at: null,
@@ -308,7 +308,7 @@ describe("agent_chat canvas prose and streaming indicators", () => {
   it("plain agent_chat renders directly on canvas with no 'Meiva' header and no template key leak", () => {
     render(
       <TimelineView
-        items={[makeItem({ kind: "agent_chat", payload: "x" })]}
+        items={[makeItem({ kind: "assistant_message", payload: "x" })]}
       />,
     );
     expect(screen.getByTestId("agent-message-prose")).toBeTruthy();
@@ -319,7 +319,7 @@ describe("agent_chat canvas prose and streaming indicators", () => {
   it("agent_chat partial=true → renders no streaming dot and no '(streaming…)' label", () => {
     render(
       <TimelineView
-        items={[makeItem({ kind: "agent_chat", payload: "x", partial: true })]}
+        items={[makeItem({ kind: "assistant_message", payload: "x", partial: true })]}
       />,
     );
     expect(screen.queryByTestId("streaming-cursor")).toBeNull();
@@ -328,7 +328,7 @@ describe("agent_chat canvas prose and streaming indicators", () => {
   it("agent_chat interrupted=true → no InterruptedNotice", () => {
     render(
       <TimelineView
-        items={[makeItem({ kind: "agent_chat", payload: "x", partial: true, interrupted: true })]}
+        items={[makeItem({ kind: "assistant_message", payload: "x", partial: true, interrupted: true })]}
       />,
     );
     expect(screen.queryByText(/streaming interrupted/i)).toBeNull();

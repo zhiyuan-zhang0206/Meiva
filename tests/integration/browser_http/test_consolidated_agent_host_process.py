@@ -87,18 +87,26 @@ async def _next_event(lines: AsyncIterator[str], target: str) -> str:
 async def _verify_sse_stream(client: httpx.AsyncClient, browser_port: int) -> None:
     url = f"http://127.0.0.1:{browser_port}/api/agents/{AGENT}"
     assert (await client.get(f"{url}/stream?cursor=0")).status_code == 400
-    assert (await client.get(f"{url}/stream", headers={"Last-Event-ID": "0"})).status_code == 400
-    async with client.stream("GET", f"{url}/stream", timeout=10.0) as stream:
+    assert (await client.get(f"{url}/stream", headers={"Last-Event-ID": "bad"})).status_code == 400
+    async with client.stream("GET", f"{url}/stream?after_rev=0", timeout=10.0) as stream:
         assert stream.status_code == 200
         lines = stream.aiter_lines()
-        assert await _next_event(lines, "snapshot_invalidated") == "snapshot_invalidated"
         send = await client.post(
             f"{url}/view",
             headers={"Origin": _BROWSER_ORIGIN},
             json={"action": "mark_chat_unread"},
         )
         assert send.status_code == 200
-        assert await _next_event(lines, "snapshot_invalidated") == "snapshot_invalidated"
+        posted = await client.post(
+            f"{url}/inbox",
+            headers={"Origin": _BROWSER_ORIGIN},
+            json={
+                "operation_key": "node-send-v2:11111111-1111-4111-8111-111111111111",
+                "content": "sse check",
+            },
+        )
+        assert posted.status_code == 200
+        assert await _next_event(lines, "item_upsert") == "item_upsert"
 
 
 async def test_single_process_agent_host_serves_browser_http_sse_and_persists_sessions(

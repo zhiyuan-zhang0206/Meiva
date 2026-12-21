@@ -151,7 +151,7 @@ def test_a_reply_has_one_publication_identity_however_it_is_read(tmp_path: Path)
     replay = again.feed(entries, tail=True, release_held=False).items
 
     def keys(items: list[ProjectedItem] | tuple[ProjectedItem, ...]) -> list[str]:
-        return [i.key for i in items if i.item.kind == "agent_chat"]
+        return [i.key for i in items if i.item.kind == "assistant_message"]
 
     assert keys(cold) == keys(list(follower.shown.values())) == keys(replay)
     assert len(keys(cold)) == 1 and keys(cold)[0].startswith("claude:")
@@ -269,16 +269,18 @@ def test_parent_record_agrees_across_incremental_cold_and_historical_reads(
     entries = entry_reader(harness, UnreadRows()).entries(follower.file.rows_after(0).rows)
     assert sum(isinstance(entry, TokenUsage) for entry in entries) == usage
     assert Counter(p.item.kind for p in cold) == {
-        "inbound_chat": 1,
-        "agent_code": len(tools),
-        "code_output": len(tools),
-        "system_marker": notices,
-        "agent_chat": replies,
-        **({"agent_reasoning": reasoning} if reasoning else {}),
+        "user_message": 1,
+        "tool_call": len(tools),
+        "tool_call_output": len(tools),
+        "system_note": notices,
+        "assistant_message": replies,
+        **({"reasoning": reasoning} if reasoning else {}),
     }
-    calls = [p for p in cold if p.item.kind == "agent_code"]
+    calls = [p for p in cold if p.item.kind == "tool_call"]
     assert [p.item.source for p in calls] == tools
-    assert [p.call_id for p in calls] == [p.call_id for p in cold if p.item.kind == "code_output"]
+    assert [p.call_id for p in calls] == [
+        p.call_id for p in cold if p.item.kind == "tool_call_output"
+    ]
     assert _dump(list(follower.shown.values())) == _dump(list(cold))
 
     end = parent.stat().st_size
@@ -356,7 +358,7 @@ def test_codex_late_spawn_links_preserve_notice_identity_in_all_record_reads(
     live.read()
 
     def markers(items: list[ProjectedItem] | tuple[ProjectedItem, ...]) -> list[ProjectedItem]:
-        return sorted((p for p in items if p.item.kind == "system_marker"), key=lambda p: p.offset)
+        return sorted((p for p in items if p.item.kind == "system_note"), key=lambda p: p.offset)
 
     before = markers(list(live.shown.values()))
     assert len(before) == 2 and [p.call_id for p in before] == [None, None]
@@ -386,6 +388,6 @@ def test_codex_late_spawn_links_preserve_notice_identity_in_all_record_reads(
             after[0].item.payload.replace("second-child", "00000000-0000-7000-8000-000000000235")
             == after[1].item.payload
         )
-        (human,) = [p for p in items if p.item.kind == "inbound_chat"]
+        (human,) = [p for p in items if p.item.kind == "user_message"]
         assert human.item.payload == human_text
     assert _dump(list(live.shown.values())) == _dump(list(cold)) == _dump(list(archive))

@@ -105,7 +105,7 @@ describe("server timestamp item predicates", () => {
 
   const base: BackendTimelineItem = {
     item_id: "4.1",
-    kind: "agent_code",
+    kind: "tool_call",
     source: null,
     payload: "x = 1",
     created_at: null,
@@ -123,11 +123,11 @@ describe("server timestamp item predicates", () => {
     expect(isLiveCode({ ...base, interrupted: true })).toBe(false);
     expect(isLiveCode({ ...base, started_at: null })).toBe(false);
 
-    expect(isLiveReasoning({ ...base, kind: "agent_reasoning" })).toBe(true);
-    expect(isLiveReasoning({ ...base, kind: "agent_reasoning", partial: false })).toBe(false);
+    expect(isLiveReasoning({ ...base, kind: "reasoning" })).toBe(true);
+    expect(isLiveReasoning({ ...base, kind: "reasoning", partial: false })).toBe(false);
 
-    expect(isLiveExecution({ ...base, kind: "code_output" })).toBe(true);
-    expect(isLiveExecution({ ...base, kind: "code_output", partial: false })).toBe(false);
+    expect(isLiveExecution({ ...base, kind: "tool_call_output" })).toBe(true);
+    expect(isLiveExecution({ ...base, kind: "tool_call_output", partial: false })).toBe(false);
   });
 
   it("derives nonnegative durations from server start and end timestamps", () => {
@@ -161,7 +161,7 @@ describe("server timestamp item predicates", () => {
   it("never falls back to created_at when started_at is absent", () => {
     const noServerStart: BackendTimelineItem = {
       item_id: "3.0",
-      kind: "agent_code",
+      kind: "tool_call",
       source: "Bash",
       payload: "print(1)",
       created_at: start,

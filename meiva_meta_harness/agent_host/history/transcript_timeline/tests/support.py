@@ -57,7 +57,7 @@ def row_item(row: SentRow) -> TimelineItem | None:
         image_dimensions = _image_dimensions(row, images) if images else None
         return TimelineItem(
             item_id="pending",
-            kind="inbound_chat",
+            kind="user_message",
             source=row.source,
             payload=row.content,
             quote=payload_quote(row.payload),
@@ -73,7 +73,7 @@ def row_item(row: SentRow) -> TimelineItem | None:
         return None
     return TimelineItem(
         item_id="pending",
-        kind="system_marker",
+        kind="system_note",
         source=tag,
         payload=row.content,
         created_at=created,
@@ -153,7 +153,7 @@ def _image_urls(row: SentRow) -> list[str]:
 def inbound(row_id: int, text: str = "hello") -> TimelineItem:
     return TimelineItem(
         item_id="pending",
-        kind="inbound_chat",
+        kind="user_message",
         source="user",
         payload=text,
         inbound_id=row_id,

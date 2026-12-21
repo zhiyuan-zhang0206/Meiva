@@ -19,10 +19,10 @@ _MAX_TEXT = 128 * 1024
 def _projection(turn_id: str, item: JsonObject, native: NativeInput | None) -> TimelineItem | None:
     item_id = required_id(item.get("id"))
     if item.get("type") == "userMessage":
-        kind, text = "inbound_chat", input_text(item)
+        kind, text = "user_message", input_text(item)
         source = "bridge" if native is not None else "native"
     elif (reply := assistant_text(item)) is not None:
-        kind, text, source = "agent_chat", reply, None
+        kind, text, source = "assistant_message", reply, None
     else:
         return None
     raw = text.encode()
@@ -108,7 +108,7 @@ def project_turn(edit: CodexEdit, turn: DesktopTurn, *, thread_id: str) -> None:
             parts=tuple(
                 projection.item.payload
                 for projection in view.items.values()
-                if projection.item.kind == "agent_chat"
+                if projection.item.kind == "assistant_message"
             )
         )
         result = settle(

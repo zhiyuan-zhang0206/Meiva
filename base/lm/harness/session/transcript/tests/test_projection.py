@@ -65,7 +65,7 @@ def test_an_id_the_table_does_not_know_is_shown_as_unmatched_not_dropped() -> No
     )
     assert projection.unmatched_inputs == ("h",)
     assert [(d.kind, d.source, d.payload) for d in projection.drafts] == [
-        (DraftKind.INBOUND_CHAT, "unmatched", "typed elsewhere")
+        (DraftKind.USER_MESSAGE, "unmatched", "typed elsewhere")
     ]
 
 
@@ -90,8 +90,8 @@ def test_a_result_before_its_call_waits_and_pairs() -> None:
     assert projector.unresolved_results() == ("c",)
     projection = projector.feed([call])
     assert [(d.kind, d.exec_ms) for d in projection.drafts] == [
-        (DraftKind.AGENT_CODE, None),
-        (DraftKind.CODE_OUTPUT, 40),
+        (DraftKind.TOOL_CALL, None),
+        (DraftKind.TOOL_CALL_OUTPUT, 40),
     ]
     assert projector.unresolved_results() == () and projector.unanswered_calls() == ()
 
@@ -151,7 +151,7 @@ def test_a_call_unanswered_when_its_turn_closes_is_abandoned_and_a_late_result_s
     late = projector.feed(
         [ToolResult(key="r", order=_order(3), turn="t1", call_id="call-1", content="done")]
     )
-    assert [d.kind for d in late.drafts] == [DraftKind.CODE_OUTPUT]
+    assert [d.kind for d in late.drafts] == [DraftKind.TOOL_CALL_OUTPUT]
 
 
 def test_a_call_left_open_by_a_turn_that_never_closed_is_abandoned_when_the_next_turn_begins() -> (
@@ -183,7 +183,7 @@ def test_a_result_whose_call_never_comes_is_released_top_level_after_the_bound()
     ]
     released = projector.feed(filler)
     assert projector.unresolved_results() == ()
-    assert [d.payload for d in released.drafts if d.kind is DraftKind.CODE_OUTPUT] == [
+    assert [d.payload for d in released.drafts if d.kind is DraftKind.TOOL_CALL_OUTPUT] == [
         "late output"
     ]
     assert [(a.anomaly, a.detail) for a in released.anomalies] == [

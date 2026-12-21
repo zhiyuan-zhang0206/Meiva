@@ -2,10 +2,25 @@ import { expect, it, vi } from "vitest";
 
 import { readLiveChatStream, type LiveChatFrame } from "./live-stream";
 
-it("decodes real UTF-8 chunks and only delivers complete SSE frames", async () => {
-  const frame = { kind: "draft", draft: { turn: "turn-1", blocks: [{ id: "0", text: "reply: é" }], work: [] } } as const;
+const sampleItem = {
+  seq: "1",
+  rev: "2",
+  item_id: "item-1",
+  kind: "assistant_message",
+  status: "streaming",
+  user_facing: true,
+  show_timestamp: true,
+  payload: "reply: é",
+  body_state: "available",
+  meta: {},
+} as const;
+
+it("decodes real UTF-8 chunks, parses optional SSE id, and delivers complete v4 frames", async () => {
+  const upsert = { type: "item_upsert", rev: "2", item: sampleItem, delta_seq: 0 } as const;
+  const delta = { type: "item_delta", item_id: "item-1", base_rev: "2", delta_seq: 1, delta: "!" } as const;
+  const resync = { type: "resync", head_seq: "3", head_rev: "5", reason: "cursor_behind" } as const;
   const data = new TextEncoder().encode(
-    `event: snapshot_invalidated\ndata: {"kind":"snapshot_invalidated","version":0}\n\n: keepalive\n\nevent: draft\ndata: ${JSON.stringify(frame)}\n\n`,
+    `id: 2\nevent: item_upsert\ndata: ${JSON.stringify(upsert)}\n\n: keepalive\n\nevent: item_delta\ndata: ${JSON.stringify(delta)}\n\nevent: resync\ndata: ${JSON.stringify(resync)}\n\n`,
   );
   const stream = new ReadableStream({
     start(controller) {
@@ -17,7 +32,7 @@ it("decodes real UTF-8 chunks and only delivers complete SSE frames", async () =
   await readLiveChatStream(new Response(stream, {
     headers: { "Content-Type": "text/event-stream; charset=utf-8" },
   }), (value) => result.push(value));
-  expect(result).toEqual([{ kind: "snapshot_invalidated", version: 0 }, frame]);
+  expect(result).toEqual([upsert, delta, resync]);
 });
 
 it("aborts and throws when no bytes arrive before idleTimeoutMs", async () => {
@@ -58,6 +73,7 @@ it("resets the idle watchdog on keepalive comments", async () => {
     },
   });
   const frames: LiveChatFrame[] = [];
+  const resync = { type: "resync", head_seq: "4", head_rev: "9", reason: "slow_consumer" } as const;
   try {
     const reading = readLiveChatStream(
       new Response(stream, { headers: { "Content-Type": "text/event-stream" } }),
@@ -67,31 +83,39 @@ it("resets the idle watchdog on keepalive comments", async () => {
     await vi.advanceTimersByTimeAsync(700);
     controller?.enqueue(encoder.encode(": keepalive\n\n"));
     await vi.advanceTimersByTimeAsync(700);
-    controller?.enqueue(encoder.encode("event: snapshot_invalidated\ndata: {\"kind\":\"snapshot_invalidated\",\"version\":1}\n\n"));
+    controller?.enqueue(encoder.encode(`event: resync\ndata: ${JSON.stringify(resync)}\n\n`));
     controller?.close();
     await reading;
-    expect(frames).toEqual([{ kind: "snapshot_invalidated", version: 1 }]);
+    expect(frames).toEqual([resync]);
   } finally {
     vi.useRealTimers();
   }
 });
 
-
-it("enforces the owner draft bounds and event kind through the generated validator", async () => {
-  const tooLong = { kind: "draft", draft: { turn: "turn", blocks: [{ id: "0", text: "x".repeat(65_537) }], work: [] } };
-  const wrongKind = { kind: "snapshot_invalidated", version: 0 };
-  for (const frame of [tooLong, wrongKind]) {
+it("enforces v4 frame bounds and event type matching through the generated validator", async () => {
+  const tooLongDelta = {
+    type: "item_delta",
+    item_id: "item-1",
+    base_rev: "2",
+    delta_seq: 1,
+    delta: "x".repeat(131_073),
+  };
+  const mismatched = { type: "resync", head_seq: "1", head_rev: "1", reason: "slow_consumer" };
+  for (const [ev, frame] of [
+    ["item_delta", tooLongDelta],
+    ["item_upsert", mismatched],
+    ["draft", { kind: "draft", draft: null }],
+  ] as const) {
     await expect(readLiveChatStream(new Response(
-      `event: draft\ndata: ${JSON.stringify(frame)}\n\n`,
+      `event: ${ev}\ndata: ${JSON.stringify(frame)}\n\n`,
       { headers: { "Content-Type": "text/event-stream" } },
-    ), () => undefined)).rejects.toThrow("Invalid live Chat draft.");
+    ), () => undefined)).rejects.toThrow();
   }
 });
 
-it("rejects replay framing and incomplete UTF-8 or frames", async () => {
+it("rejects incomplete UTF-8 or truncated frames", async () => {
   for (const invalid of [
-    'id: 3\nevent: draft\ndata: {"kind":"draft","draft":null}\n\n',
-    'event: draft\ndata: {"kind":"draft","draft":null}',
+    'event: resync\ndata: {"type":"resync","head_rev":"1","reason":"overflow"}',
     Uint8Array.of(0xc3),
   ]) {
     await expect(readLiveChatStream(new Response(invalid, {

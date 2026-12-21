@@ -17,17 +17,21 @@ from base.agents.to_user.models import (
 from base.api_contracts.conversation.live_chat import (
     AgentRoster,
     ChatViewState,
-    ConversationDraft,
-    DraftBlock,
-    DraftFrame,
     LiveOperations,
     LiveRosterAgent,
 )
-from base.api_contracts.conversation.live_timeline import LiveTimelineEntry, LiveTimelinePage
 from base.api_contracts.conversation.open_question import (
     OpenQuestionsFeed,
     PendingQuestion,
     QuestionsChanged,
+)
+from base.api_contracts.conversation.timeline_v4 import (
+    ItemUpsertFrame,
+    TimelineItemKind,
+    TimelineItemMeta,
+    TimelineItemStatus,
+    TimelineItemV4,
+    TimelinePageV4,
 )
 from base.api_contracts.harness.values import AttachmentInfo, QuestionType, TextQuestion
 from base.api_contracts.host.status import (
@@ -79,30 +83,36 @@ def _chat_examples(attachment: AttachmentInfo) -> dict[str, Example]:
         capabilities=LiveOperations(submit=True, stop=True, attachments=True, activity=True),
         alias="1",
     )
-    entry = LiveTimelineEntry(
-        timeline_key="inbox:1",
-        timeline_seq="1",
+    item = TimelineItemV4(
+        seq="1",
+        rev="1",
+        item_id="inbox:1",
+        kind=TimelineItemKind.USER_MESSAGE,
+        status=TimelineItemStatus.COMPLETED,
+        source="user",
+        user_facing=True,
+        payload="Hello",
+        created_at="2026-12-21T00:00:00Z",
         inbox_id=1,
-        inbox_id_decimal="1",
-        status="running",
-        input="Hello",
-        reply=None,
-        attachments=(attachment,),
+        meta=TimelineItemMeta(attachments=(attachment,)),
     )
     return {
         "roster": (AgentRoster(agents=(roster,), unavailable_hosts=()), "agents", {}),
-        "timeline": (LiveTimelinePage(entries=(entry,), next_cursor=None), "entries", {}),
-        "stream": (
-            DraftFrame(
-                kind="draft",
-                draft=ConversationDraft(
-                    turn="turn-1",
-                    blocks=(DraftBlock(id="1", text="Draft"),),
-                    work=(),
-                ),
+        "timeline": (
+            TimelinePageV4(
+                head_seq="1",
+                head_rev="1",
+                items=(item,),
+                run_status="idle",
+                server_now="2026-12-21T00:00:00Z",
             ),
-            "draft",
-            {"turn": "turn-1", "blocks": [{"id": 1, "text": "Draft"}], "work": []},
+            "items",
+            {},
+        ),
+        "stream": (
+            ItemUpsertFrame(rev="1", item=item),
+            "rev",
+            1,
         ),
         "open_questions_feed": (OpenQuestionsFeed(open=[question]), "open", {}),
         "questions_changed": (

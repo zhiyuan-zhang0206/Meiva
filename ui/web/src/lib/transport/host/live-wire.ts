@@ -1,11 +1,13 @@
 import {
   validateAgentRoster, validateAttachedSendReceipt, validateCancelTurnReceipt, validateCompactQueuedReceipt,
-  validateLiveRosterAgent, validateLiveCliTurn, validateLivePriorMessage,
-  validateLiveTimelineEntry, validateLiveTimelinePage, validateSendReceipt,
+  validateLiveRosterAgent, validateSendReceipt, validateTimelineItemV4, validateTimelinePageV4,
   validateWorkspaceDocumentResponse, validateAttachmentInfo, type Validator,
 } from "./wire-validators-generated.cjs";
 
-import type { AgentUuid, LiveCliTurnWire, LivePriorMessageWire, LiveTimelineEntryWire, LiveWorkItemWire, LiveConversationLink, LiveRosterAgentWire, LiveWorkspaceDocument } from "@/lib/contracts/types";
+import type {
+  AgentUuid, LiveConversationLink, LiveRosterAgentWire, LiveWorkspaceDocument,
+  TimelineItemV4Wire, TimelinePageV4Wire,
+} from "@/lib/contracts/types";
 
 import { positiveInt64, record } from "./wire-values";
 
@@ -16,46 +18,12 @@ export interface LiveChatAgent extends LiveConversationLink {
   readonly capabilities: LiveRosterAgentWire["capabilities"];
 }
 
-type WireEntry = LiveTimelineEntryWire;
-type WireCliTurn = LiveCliTurnWire;
-
-type WireWorkItem = LiveWorkItemWire;
-
-/** A step of a turn's work as served; the flags the host always sends default when a step is built locally. */
-export type LiveWorkItem = Omit<WireWorkItem, "show_timestamp" | "user_facing"> &
-  Partial<Pick<WireWorkItem, "show_timestamp" | "user_facing">>;
-
-export type LiveInboxTurn = Omit<WireEntry, "inbox_id_decimal" | "work_items"> & {
-  readonly inbox_id_decimal?: string;
-  readonly work_items?: readonly LiveWorkItem[] | null;
-};
-
-export type LiveCliTurn = Omit<WireCliTurn, "result"> & {
-  readonly result?: WireCliTurn["result"];
-};
-
-/** A timeline entry: an inbox row or a CLI turn, each with its own `timeline_key`. */
-export type LiveTurn = LiveInboxTurn | LiveCliTurn;
-
-export type PriorChatMessage = LivePriorMessageWire;
-
-export interface LiveTimelinePage {
-  readonly entries: LiveTurn[];
-  readonly server_now?: string;
-  readonly next_cursor: string | null;
-  readonly active_turn_id?: string;
-  readonly attached_run_status?: "running" | "idle" | "unavailable";
-  readonly prior_messages?: readonly PriorChatMessage[];
-  readonly next_before_prior_id?: string | null;
-}
+export type TimelineItemV4 = TimelineItemV4Wire;
+export type TimelinePageV4 = TimelinePageV4Wire;
 
 export function readLiveWorkspaceDocument(value: unknown): LiveWorkspaceDocument {
   if (!validateWorkspaceDocumentResponse(value)) throw new Error("Invalid live workspace document.");
   return { content: value.content, modified_at: value.modified_at };
-}
-
-function integer(value: unknown, minimum: number): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= minimum;
 }
 
 function acyclicLineage(agents: readonly LiveChatAgent[]): boolean {
@@ -105,8 +73,8 @@ function liveAgent(row: LiveRosterAgentWire): LiveChatAgent {
     llm_model: row.host_model?.model ?? row.llm_model ?? undefined,
     reasoning_effort: row.host_model ? row.host_model.reasoning_effort ?? undefined : row.reasoning_effort ?? undefined,
     active_schedules: row.active_schedules ?? undefined,
-    active_workers_count: row.active_workers_count ?? undefined,
     shells: row.shells ?? undefined,
+    active_workers_count: row.active_workers_count ?? undefined,
     subagents: row.subagents?.map((worker) => ({
       ...worker,
       source: worker.source ?? "platform",
@@ -114,53 +82,26 @@ function liveAgent(row: LiveRosterAgentWire): LiveChatAgent {
       active_schedules_count: worker.active_schedules_count ?? 0,
       active_workers_count: worker.active_workers_count ?? 0,
     })),
+    last_seen_at: row.last_seen_at ?? undefined,
+    label: row.label ?? undefined,
   };
 }
 
 export interface LiveRosterSnapshot {
-  readonly agents: readonly LiveChatAgent[];
-  readonly unavailableHosts: readonly string[];
+  readonly agents: LiveChatAgent[];
+  readonly unavailableHosts: string[];
 }
 
 export function readLiveRosterResult(value: unknown): LiveRosterSnapshot {
-  if (!validateAgentRoster(value)) {
-    throw new Error(`Invalid live Chat roster: ${problem(validateAgentRoster)}.`);
-  }
-  const agents = value.agents.map((raw, index) => {
-    if (!validateLiveRosterAgent(raw)) {
-      throw new Error(`Invalid live Chat roster row ${index + 1}: ${problem(validateLiveRosterAgent)}.`);
-    }
-    if (!validRosterIdentity(raw)) {
-      throw new Error(`Invalid live Chat roster row ${index + 1}: inconsistent IDs or activity sources.`);
-    }
-    return liveAgent(raw);
+  if (!validateAgentRoster(value)) throw new Error("Invalid live Chat roster.");
+  const agents = value.agents.map((row) => {
+    if (!validateLiveRosterAgent(row) || !validRosterIdentity(row)) throw new Error("Invalid live Chat agent.");
+    return liveAgent(row);
   });
   if (new Set(agents.map(({ agent }) => agent)).size !== agents.length || !acyclicLineage(agents)) {
-    throw new Error("Invalid live Chat roster lineage.");
+    throw new Error("Invalid live Chat roster.");
   }
   return { agents, unavailableHosts: value.unavailable_hosts };
-}
-
-function readPriorMessages(value: readonly unknown[], cursor: string | null): readonly PriorChatMessage[] {
-  const messages: PriorChatMessage[] = [];
-  for (const message of value) {
-    if (cursor !== null || !validateLivePriorMessage(message)) throw new Error("Invalid prior Chat messages.");
-    messages.push(message);
-  }
-  const seen = new Set<string>();
-  let previous = -Infinity;
-  for (const message of messages) {
-    const at = Date.parse(message.created_at);
-    if (seen.has(message.id) || at < previous) throw new Error("Invalid prior Chat ordering.");
-    seen.add(message.id);
-    previous = at;
-  }
-  return messages;
-}
-
-function readPriorCursor(value: string | null | undefined): string | null | undefined {
-  if (value === "latest") throw new Error("Invalid earlier Chat cursor.");
-  return value;
 }
 
 function problem(validate: Validator<unknown>): string {
@@ -168,72 +109,31 @@ function problem(validate: Validator<unknown>): string {
   return first === undefined ? "invalid" : `${first.instancePath || "/"} ${first.message ?? "invalid"}`;
 }
 
-function rowLabel(value: unknown): string {
-  if (record(value) && integer(value.inbox_id, 0)) return `inbox row ${value.inbox_id}`;
-  return record(value) && typeof value.timeline_key === "string"
-    ? value.timeline_key : "a row without a timeline key";
-}
-
-
-function readTimelineRow(row: unknown): LiveTurn {
-  if (record(row) && row.entry_kind === "cli_turn") {
-    if (!validateLiveCliTurn(row)) {
-      throw new Error(`Invalid live Chat CLI turn: ${problem(validateLiveCliTurn)}.`);
+export function readTimelinePageV4(value: unknown): TimelinePageV4 {
+  if (!validateTimelinePageV4(value)) {
+    throw new Error(`Invalid Timeline v4 page: ${problem(validateTimelinePageV4)}.`);
+  }
+  const nonNegInt64 = (v: string) => v === "0" || positiveInt64(v);
+  if (
+    !nonNegInt64(value.head_seq) ||
+    !nonNegInt64(value.head_rev) ||
+    (value.next_before_seq != null && !positiveInt64(value.next_before_seq)) ||
+    (value.next_after_seq != null && !nonNegInt64(value.next_after_seq)) ||
+    (value.next_before_seq != null && value.next_after_seq != null)
+  ) {
+    throw new Error("Invalid Timeline v4 page: invalid cursor bounds.");
+  }
+  const items: TimelineItemV4[] = [];
+  for (const raw of value.items) {
+    if (!validateTimelineItemV4(raw)) {
+      throw new Error(`Invalid Timeline v4 item: ${problem(validateTimelineItemV4)}.`);
     }
-    if (row.publication_id_decimal !== String(row.publication_id) || !positiveInt64(row.timeline_seq)) {
-      throw new Error(`Invalid CLI turn identity: ${row.timeline_key}.`);
-    }
-    return row;
+    items.push(raw);
   }
-  if (!validateLiveTimelineEntry(row)) {
-    throw new Error(`Invalid live Chat ${rowLabel(row)}: ${problem(validateLiveTimelineEntry)}.`);
+  if (new Set(items.map(({ item_id }) => item_id)).size !== items.length) {
+    throw new Error("Invalid Timeline v4 page: duplicate item_id.");
   }
-  if (row.inbox_id_decimal !== String(row.inbox_id) ||
-      (row.timeline_seq !== undefined && !positiveInt64(row.timeline_seq)) ||
-      (row.publication_seq !== undefined && !positiveInt64(row.publication_seq))) {
-    throw new Error(`Invalid inbox row identity: ${row.timeline_key}.`);
-  }
-  return row;
-}
-
-export function readLiveTimeline(value: unknown, before: string | null): LiveTimelinePage {
-  if (!validateLiveTimelinePage(value)) {
-    throw new Error(`Invalid live Chat timeline: ${problem(validateLiveTimelinePage)}.`);
-  }
-  const entries = value.entries.map(readTimelineRow);
-  if (new Set(entries.map(({ timeline_key }) => timeline_key)).size !== entries.length) {
-    throw new Error("Invalid live Chat timeline: duplicate key.");
-  }
-  const cursor = value.next_cursor;
-  if (cursor !== null && (value.entries.length === 0 || (before !== null && cursor === before))) {
-    throw new Error("Invalid live Chat timeline cursor.");
-  }
-  const earlier = readPriorCursor(value.next_before_prior_id);
-  const prior = value.prior_messages == null ? undefined : readPriorMessages(value.prior_messages, cursor);
-  if ((earlier !== undefined && cursor !== null) || (earlier != null && !prior?.length)) {
-    throw new Error("Invalid earlier Chat cursor.");
-  }
-  return {
-    entries,
-    ...(value.server_now == null ? {} : { server_now: value.server_now }),
-    ...(value.active_turn_id == null ? {} : { active_turn_id: value.active_turn_id }),
-    next_cursor: cursor,
-    ...(value.attached_run_status == null ? {} : { attached_run_status: value.attached_run_status }),
-    ...(prior === undefined ? {} : { prior_messages: prior }),
-    ...(earlier === undefined ? {} : { next_before_prior_id: earlier }),
-  };
-}
-
-export function readEarlierChatTimeline(
-  value: unknown, before: string,
-): LiveTimelinePage {
-  const page = readLiveTimeline(value, null);
-  if (page.entries.length !== 0 || page.next_cursor !== null ||
-      page.prior_messages === undefined || page.next_before_prior_id === undefined ||
-      page.next_before_prior_id === before) {
-    throw new Error("Invalid earlier Chat page.");
-  }
-  return page;
+  return { ...value, items };
 }
 
 export function checkLiveSubmission(value: unknown, agent: LiveChatAgent, operationKey: string) {

@@ -18,7 +18,7 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from base.api_contracts.conversation.live_timeline import LiveTimelinePage
+from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
 from base.api_contracts.host.agent_roster import AgentRosterEnvelope, read_roster_rows
 from base.api_contracts.web.submissions import LabelSubmission
 from base.host.boundary.options import options
@@ -208,13 +208,13 @@ def print_agents(client: httpx.Client, opts: ListOptions) -> None:
 
 
 def print_timeline(client: httpx.Client, opts: TimelineOptions) -> None:
-    params = {"after": opts.after, "limit": opts.limit}
+    params = {"after_seq": opts.after, "limit": opts.limit}
     agent = opts.agent_id
     response = client.get(
         f"{_AGENTS}/{agent}/timeline",
         params={key: val for key, val in params.items() if val is not None},
     ).raise_for_status()
-    _ = LiveTimelinePage.model_validate_json(response.content)
+    _ = TimelinePageV4.model_validate_json(response.content)
     print(response.text)
 
 

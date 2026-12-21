@@ -206,15 +206,7 @@ class UserRouteActions:
     async def _read_linked_reply(
         self, agent: UUID, inbox_id: int, *, authorize: HostScopeCheck | None = None
     ) -> str | None:
-        content = await self.projection_reader.resolve_turn(
-            agent,
-            inbox_id,
-            authorize=authorize,
-            replay_work=False,
-            need_reply=True,
-            need_timestamp=False,
-        )
-        return content.reply
+        return await self.projection_reader.read_linked_reply(agent, inbox_id, authorize=authorize)
 
     async def _user_write_view(
         self, _action: str, request: ChatViewSubmission, agent: UUID, authorize: HostScopeCheck

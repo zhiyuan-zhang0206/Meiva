@@ -58,17 +58,15 @@ class TimelineItem(BaseModel):
     quote: Quote | None = None
     activity_pending: bool | None = None
     kind: Literal[
-        "inbound_chat",
-        "inbound_compact_summary",
-        "inbound_compact_request",
-        "attach",
-        "agent_chat",
-        "agent_code",
-        "agent_reasoning",
-        "code_output",
-        "system_prompt",
-        "system_marker",
+        "user_message",
+        "assistant_message",
+        "reasoning",
+        "tool_call",
+        "tool_call_output",
+        "system_note",
     ]
+    note_type: str | None = Field(default=None, exclude_if=_omitted_when_none)
+    note_harness: str | None = Field(default=None, exclude_if=_omitted_when_none)
     source: str | None = None
     payload: str  # rendered content
     created_at: str | None = None  # ISO-8601

@@ -34,15 +34,15 @@ function isLiveTimedItem(item: BackendTimelineItem): boolean {
 }
 
 export function isLiveReasoning(item: BackendTimelineItem): boolean {
-  return item.kind === "agent_reasoning" && isLiveTimedItem(item);
+  return item.kind === "reasoning" && isLiveTimedItem(item);
 }
 
 export function isLiveCode(item: BackendTimelineItem): boolean {
-  return item.kind === "agent_code" && isLiveTimedItem(item);
+  return item.kind === "tool_call" && isLiveTimedItem(item);
 }
 
 export function isLiveExecution(item: BackendTimelineItem): boolean {
-  return item.kind === "code_output" && isLiveTimedItem(item);
+  return item.kind === "tool_call_output" && isLiveTimedItem(item);
 }
 
 const LIVE_CLOCK_INTERVAL_MS = 100;

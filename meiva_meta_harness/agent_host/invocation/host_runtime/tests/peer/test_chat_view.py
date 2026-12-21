@@ -1,6 +1,5 @@
 import sqlite3
 from datetime import UTC, datetime
-from hashlib import sha256
 
 import pytest
 
@@ -9,15 +8,15 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view 
     read_chat_view,
     write_chat_view,
 )
-from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_publication_reference
-from meiva_meta_harness.domain.to_user.delivery.timeline_row import latest_publication_seq
+from meiva_meta_harness.domain.to_user.delivery.sqlite_store import (
+    append_inline_publication,
+    latest_publication_seq,
+)
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 
 def _publish(conn: sqlite3.Connection, key: str) -> int:
-    return append_publication_reference(
-        conn, key, sha256(key.encode()).digest(), mode="naive", created_at=datetime.now(UTC)
-    ).id
+    return append_inline_publication(conn, key, f"Reply {key}", created_at=datetime.now(UTC)).id
 
 
 def test_a_publication_without_a_host_turn_is_unread_and_bounds_seen() -> None:

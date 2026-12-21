@@ -123,11 +123,11 @@ export function Summary({
   live: boolean;
 }) {
   switch (item.kind) {
-    case "agent_reasoning":
+    case "reasoning":
       return <ThinkingSummary item={item} now={now} live={live} />;
-    case "agent_code":
+    case "tool_call":
       return <CodeSummary item={item} now={now} live={live} />;
-    case "code_output":
+    case "tool_call_output":
       return <OutputSummary item={item} now={now} live={live} />;
     default:
       return null;

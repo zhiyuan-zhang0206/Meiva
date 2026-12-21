@@ -6,6 +6,7 @@ from base.agents.messages.envelope import wrap_inbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.quote import host_chat_quote, quoted_context
+from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus
 from base.api_contracts.external_bridge.wire import (
     BridgeAck,
     BridgeAckResult,
@@ -23,8 +24,11 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 )
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact, read_inbound_fact
+from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
 
-from .projection import read_projected_status
+from .events import read_projected_status
+
+_TIMELINE_STORE = TimelineStoreV4()
 
 
 def inbox_watermark(conn: Connection) -> int:
@@ -192,4 +196,28 @@ def acknowledge(conn: Connection, body: BridgeAck) -> BridgeAckResult:
         raise BridgeRequestError(
             409, "ack_conflict", "Bridge admission receipt is already in use"
         ) from error
+    existing = _TIMELINE_STORE.get_item_by_inbox_id(conn, body.inbox_id)
+    if existing is not None and existing.status is TimelineItemStatus.PENDING:
+        _ = _TIMELINE_STORE.upsert_item(
+            conn,
+            TimelineItemWrite(
+                item_id=existing.item_id,
+                turn_id=existing.turn_id,
+                parent_item_id=existing.parent_item_id,
+                kind=existing.kind,
+                status=TimelineItemStatus.COMPLETED,
+                note_type=existing.note_type,
+                note_harness=existing.note_harness,
+                source=existing.source,
+                user_facing=existing.user_facing,
+                show_timestamp=existing.show_timestamp,
+                payload=existing.payload,
+                body_state=existing.body_state,
+                created_at=existing.created_at,
+                started_at=existing.started_at,
+                ended_at=existing.ended_at,
+                inbox_id=existing.inbox_id,
+                meta=existing.meta,
+            ),
+        )
     return BridgeAckResult(already_acked=False)

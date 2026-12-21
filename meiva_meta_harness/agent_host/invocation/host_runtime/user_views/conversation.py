@@ -6,19 +6,19 @@ from contextlib import asynccontextmanager
 from functools import partial
 from uuid import UUID
 
-from base.api_contracts.conversation.live_chat import (
-    ConversationDraft,
-    ConversationStreamUnavailableError,
-)
+from base.api_contracts.conversation.live_chat import ConversationStreamUnavailableError
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.domain.inbox.host_write import (
     NotCurrentHostError,
     PrincipalNotAuthorizedError,
 )
+from meiva_meta_harness.domain.timeline.v4_store import TimelineChangesResult, TimelineStoreV4
 
 from .agent_directory import AmbiguousAgentAliasError, DirectoryUnavailableError
 from .live_chat import ConversationStreams
 from .scope import local_host_scope
+
+_STORE = TimelineStoreV4()
 
 
 class LocalConversation:
@@ -27,12 +27,10 @@ class LocalConversation:
         writes: HostLocalWrites,
         streams: ConversationStreams,
         resolve_alias: Callable[[int], Awaitable[UUID | None]],
-        read_draft: Callable[[UUID], ConversationDraft | None],
     ) -> None:
         self.writes = writes
         self.streams = streams
         self.resolve_alias = resolve_alias
-        self.read_draft = read_draft
         self.host = writes.node.local_node
 
     async def agent(self, address: UUID | int) -> UUID:
@@ -47,13 +45,17 @@ class LocalConversation:
         return agent
 
     @asynccontextmanager
-    async def open(self, address: UUID | int) -> AsyncGenerator[AsyncIterator[bytes]]:
+    async def open(
+        self, address: UUID | int, after_rev: int | None = None
+    ) -> AsyncGenerator[AsyncIterator[bytes]]:
         agent = await self.agent(address)
-        async with self.open_local(agent) as frames:
+        async with self.open_local(agent, after_rev=after_rev) as frames:
             yield frames
 
     @asynccontextmanager
-    async def open_local(self, agent: UUID) -> AsyncGenerator[AsyncIterator[bytes]]:
+    async def open_local(
+        self, agent: UUID, after_rev: int | None = None
+    ) -> AsyncGenerator[AsyncIterator[bytes]]:
         def authorize() -> None:
             try:
                 with self.writes.local_turn_transaction(
@@ -65,9 +67,18 @@ class LocalConversation:
             except (PrincipalNotAuthorizedError, KeyError) as exc:
                 raise ConversationStreamUnavailableError(404) from exc
 
+        def read_replay(cursor: int) -> TimelineChangesResult:
+            with self.writes.local_turn_transaction(
+                agent, write=False, authorize=local_host_scope(self.host)
+            ) as (conn, _):
+                return _STORE.read_changes_since(conn, cursor)
+
         try:
             async with self.streams.subscribe(
-                agent, partial(asyncio.to_thread, authorize), partial(self.read_draft, agent)
+                agent,
+                partial(asyncio.to_thread, authorize),
+                after_rev=after_rev,
+                read_replay=lambda cursor: asyncio.to_thread(read_replay, cursor),
             ) as frames:
                 yield frames
         except ConversationStreamUnavailableError:

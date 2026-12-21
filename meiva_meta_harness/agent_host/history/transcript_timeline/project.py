@@ -34,7 +34,7 @@ from meiva_meta_harness.agent_host.history.transcript_timeline.items import Repl
 # meiva:link base/lm/harness/docs/transcript-projection.md
 
 UNMATCHED = "unmatched"
-_STREAMED_KINDS = (DraftKind.AGENT_CHAT, DraftKind.AGENT_REASONING)
+_STREAMED_KINDS = (DraftKind.ASSISTANT_MESSAGE, DraftKind.REASONING)
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,9 +172,12 @@ class RecordProjector:
             policy=self._policy,
             render_tool=self._render,
         )
-        is_call = draft.kind is DraftKind.AGENT_CODE
+        is_call = draft.kind is DraftKind.TOOL_CALL
         update: dict[str, object] = {"item_id": f"h{draft.order.seq}.{index}"}
-        if self._native_session and draft.kind in (DraftKind.INBOUND_CHAT, DraftKind.AGENT_CHAT):
+        if self._native_session and draft.kind in (
+            DraftKind.USER_MESSAGE,
+            DraftKind.ASSISTANT_MESSAGE,
+        ):
             if draft.source == UNMATCHED:
                 update["source"] = "native"
             if draft.part_ref is None:
@@ -235,7 +238,7 @@ def with_record_identity(
     offset: int,
     entry_key: str,
 ) -> TimelineItem:
-    if item.kind == "system_marker":
+    if item.kind == "system_note":
         return item
     return item.model_copy(
         update={

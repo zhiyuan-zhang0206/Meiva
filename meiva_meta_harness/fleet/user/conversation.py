@@ -31,6 +31,7 @@ class _Request(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     ingress: str
     agent: UUID7
+    after_rev: int | None = None
 
 
 def _require_responder(headers: httpx.Headers, host: str, agent: UUID) -> None:
@@ -53,10 +54,12 @@ class ConversationEndpoint:
         self.host = local.host
 
     @asynccontextmanager
-    async def open(self, address: UUID | int) -> AsyncGenerator[AsyncIterator[bytes]]:
+    async def open(
+        self, address: UUID | int, after_rev: int | None = None
+    ) -> AsyncGenerator[AsyncIterator[bytes]]:
         agent = await self.local.agent(address)
         if self.relay.local.hosted_here(agent):
-            async with self.local.open_local(agent) as frames:
+            async with self.local.open_local(agent, after_rev=after_rev) as frames:
                 yield frames
             return
         directory, exchange = self.relay.directory, self.relay.exchange
@@ -68,7 +71,9 @@ class ConversationEndpoint:
             raise ConversationStreamUnavailableError(503) from exc
         if home is None:
             raise ConversationStreamUnavailableError(404)
-        body = _Request(ingress=self.host, agent=agent).model_dump_json().encode()
+        body = (
+            _Request(ingress=self.host, agent=agent, after_rev=after_rev).model_dump_json().encode()
+        )
         try:
             async with await exchange.stream_peer(home.node, _PATH, body) as response:
                 _require_responder(response.headers, home.node, agent)
@@ -93,7 +98,9 @@ class ConversationEndpoint:
             return 403, b'{"error":"unknown stream ingress"}', "application/json"
         async with AsyncExitStack() as stack:
             try:
-                frames = await stack.enter_async_context(self.local.open_local(request.agent))
+                frames = await stack.enter_async_context(
+                    self.local.open_local(request.agent, after_rev=request.after_rev)
+                )
             except ConversationStreamUnavailableError as exc:
                 return exc.status, b'{"error":"stream unavailable"}', "application/json"
             return (

@@ -12,7 +12,6 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from base.api_contracts.harness.arp.jsonl import CommittedTurn
-from base.api_contracts.runtime_event import MAX_SEQ
 from base.api_contracts.runtime_locators import RecordHarness
 from base.lm.harness.session.transcript.projection import LedgerStatus
 
@@ -82,14 +81,14 @@ def projected_turn_status(status: LedgerStatus) -> ProjectedTurnStatus | None:
 
 def _check_turn_fields(
     status: ProjectedTurnStatus,
-    publication_id: int | None,
+    reply_item_id: str | None,
     reason: object,
     detail: str | None,
 ) -> None:
-    if publication_id is not None and (
-        status is not ProjectedTurnStatus.COMPLETED or not 0 < publication_id <= MAX_SEQ
+    if reply_item_id is not None and (
+        status is not ProjectedTurnStatus.COMPLETED or not reply_item_id
     ):
-        raise ValueError("Only a completed projected turn can carry a valid publication")
+        raise ValueError("Only a completed projected turn can carry a valid reply item id")
     if reason is not None and not isinstance(reason, ProjectedTurnFailure):
         raise ValueError("Unknown projected turn failure reason")
     if status is ProjectedTurnStatus.COMPLETED and (reason is not None or detail is not None):
@@ -105,7 +104,7 @@ class ProjectedTurn:
     turn_key: str
     status: ProjectedTurnStatus
     result: ProjectedTurnResult
-    publication_id: int | None = None
+    reply_item_id: str | None = None
     failure_reason: ProjectedTurnFailure | None = None
     failure_detail: str | None = None
     started_at: str | None = None
@@ -119,7 +118,7 @@ class ProjectedTurn:
         if self.origin not in ("input", "harness"):
             raise ValueError("Unknown projected turn origin")
         _check_turn_fields(
-            self.status, self.publication_id, self.failure_reason, self.failure_detail
+            self.status, self.reply_item_id, self.failure_reason, self.failure_detail
         )
         if type(self.projection_version) is not int or self.projection_version < 1:
             raise ValueError("Invalid projected turn version")

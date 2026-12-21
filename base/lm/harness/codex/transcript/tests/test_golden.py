@@ -65,11 +65,11 @@ def test_a_plain_turn_reads_reasoning_a_command_and_the_answer() -> None:
     _, projection = project(entries, sent("cid-s1-a", "first"), sent("cid-s1-b", "second"))
     first = [draft for draft in arrival(projection) if draft.turn == TURN_S1_A]
     assert [draft.kind.value for draft in first] == [
-        "inbound_chat",
-        "agent_chat",
-        "agent_code",
-        "code_output",
-        "agent_chat",
+        "user_message",
+        "assistant_message",
+        "tool_call",
+        "tool_call_output",
+        "assistant_message",
     ]
     call, output = first[2], first[3]
     assert call.tool_name == "command"
@@ -85,7 +85,7 @@ def test_a_plain_turn_reads_reasoning_a_command_and_the_answer() -> None:
     # meiva:note
     # Reasoning is encrypted: the entry says it happened, the timeline shows nothing for it.
     assert [entry.text for entry in _of(entries, Reasoning)] == ["", "", ""]
-    assert not any(draft.kind.value == "agent_reasoning" for draft in projection.drafts)
+    assert not any(draft.kind.value == "reasoning" for draft in projection.drafts)
 
 
 def test_a_recorded_thread_has_stable_draft_keys_payloads_and_turn_ends() -> None:
@@ -149,7 +149,7 @@ def test_b_a_text_image_text_input_expands_into_the_messages_it_carried() -> Non
     shown = [
         draft
         for draft in arrival(projection)
-        if draft.kind.value == "inbound_chat" and draft.turn == TURN_S1_B
+        if draft.kind.value == "user_message" and draft.turn == TURN_S1_B
     ]
     assert [(draft.part_ref, draft.slot, draft.images) for draft in shown] == [
         ("msg-1", 0, ("img-1",)),
@@ -176,11 +176,11 @@ def test_c_a_steer_joins_the_turn_it_was_sent_into() -> None:
     assert projection.unmatched_inputs == ()
     assert [(o.turn, o.origin) for o in projection.turns_observed] == [(TURN_S2, TurnOrigin.INPUT)]
     assert kinds(projection) == [
-        "inbound_chat",
-        "inbound_chat",
-        "agent_code",
-        "code_output",
-        "agent_chat",
+        "user_message",
+        "user_message",
+        "tool_call",
+        "tool_call_output",
+        "assistant_message",
     ]
 
 
@@ -193,7 +193,7 @@ def test_d_an_interrupt_closes_its_turn_and_the_lost_steer_never_appears() -> No
         (TURN_S3_A, "interrupted"),
         (TURN_S3_B, "interrupted"),
     ]
-    markers = [draft for draft in projection.drafts if draft.kind.value == "system_marker"]
+    markers = [draft for draft in projection.drafts if draft.kind.value == "system_note"]
     assert [(draft.payload, draft.turn) for draft in markers] == [
         ("status:Turn interrupted", TURN_S3_A),
         ("status:Turn interrupted", TURN_S3_B),
@@ -206,8 +206,8 @@ def test_d_an_interrupt_closes_its_turn_and_the_lost_steer_never_appears() -> No
     # meiva:note
     # The streamed half answer of the second turn was never recorded, so that turn shows no agent text.
     assert [draft.kind.value for draft in arrival(projection) if draft.turn == TURN_S3_B] == [
-        "inbound_chat",
-        "system_marker",
+        "user_message",
+        "system_note",
     ]
 
 
@@ -252,7 +252,12 @@ def test_e_a_background_command_that_outlived_its_turn_is_appended_after_the_rep
     assert isinstance(call, ToolCall) and isinstance(result, ToolResult)
     assert call.call_id == result.call_id == "exec-00000000-0000-7000-8000-000000000086"
     _, projection = project(entries, sent("cid-s4-a", "start"))
-    assert kinds(projection) == ["inbound_chat", "agent_chat", "agent_code", "code_output"]
+    assert kinds(projection) == [
+        "user_message",
+        "assistant_message",
+        "tool_call",
+        "tool_call_output",
+    ]
     assert {draft.turn for draft in projection.drafts} == {"00000000-0000-7000-8000-000000000076"}
 
 
@@ -264,7 +269,9 @@ def test_f_the_two_writes_of_one_message_are_read_once() -> None:
     assert len(reasoning_keys) == 2 and len(set(reasoning_keys)) == 2
     _, projection = project(rollout, sent("cid-s2-a", "run"), sent("cid-s2-steer", "also"))
     assert [draft.key for draft in projection.drafts].count(answer) == 1
-    assert len([draft for draft in projection.drafts if draft.kind.value == "agent_chat"]) == 1
+    assert (
+        len([draft for draft in projection.drafts if draft.kind.value == "assistant_message"]) == 1
+    )
 
 
 def test_g_the_sub_agent_report_is_a_notice_and_its_spend_stays_apart() -> None:
@@ -289,7 +296,7 @@ def test_g_the_sub_agent_report_is_a_notice_and_its_spend_stays_apart() -> None:
     assert projector.usage_by_record()[MAIN_RECORD].messages == 5
     assert projector.usage_by_record()[CHILD_THREAD].messages == 1
     assert projector.usage_by_turn()[PARENT_TURN].messages == 5
-    notices = [draft for draft in projection.drafts if draft.kind.value == "system_marker"]
+    notices = [draft for draft in projection.drafts if draft.kind.value == "system_note"]
     assert [draft.source for draft in notices] == ["background_task"]
     assert not [
         observed for observed in projection.turns_observed if observed.origin is TurnOrigin.HARNESS
@@ -345,10 +352,10 @@ def test_completion_identity_comes_from_the_parent_record_and_human_text_stays_a
     }
     entries = parse_rollout([genuine, other, human_echo, human_input, genuine], record=MAIN_RECORD)
     _, projection = project(entries, sent("human-echo", human_text))
-    markers = [draft for draft in projection.drafts if draft.kind.value == "system_marker"]
+    markers = [draft for draft in projection.drafts if draft.kind.value == "system_note"]
     assert [draft.key for draft in markers] == [f"notice:{notice_id}", "notice:second-notice"]
     assert markers[0].payload == markers[1].payload.replace(sender, CHILD_THREAD)
-    [shown_input] = [draft for draft in projection.drafts if draft.kind.value == "inbound_chat"]
+    [shown_input] = [draft for draft in projection.drafts if draft.kind.value == "user_message"]
     assert shown_input.payload == human_text
 
 
@@ -357,7 +364,7 @@ def test_h_a_compaction_is_a_marker_in_its_own_turn_with_its_own_spend() -> None
     (compaction,) = _of(entries, Compaction)
     assert compaction.turn == TURN_COMPACT
     projector, projection = project(entries, sent("cid-s7-a", "resume"))
-    markers = [draft for draft in projection.drafts if draft.kind.value == "system_marker"]
+    markers = [draft for draft in projection.drafts if draft.kind.value == "system_note"]
     assert [(draft.payload, draft.turn) for draft in markers] == [
         ("status:Context compacted", TURN_COMPACT)
     ]
@@ -414,9 +421,9 @@ def test_i_a_known_type_without_a_field_it_needs_is_a_missing_field() -> None:
     _, projection = project(entries, sent("cid-s1-a", "first"), sent("cid-s1-b", "second"))
     assert len(projection.anomalies) == 3
     assert [draft.kind.value for draft in arrival(projection)] == [
-        "inbound_chat",
-        "agent_chat",
-        "inbound_chat",
+        "user_message",
+        "assistant_message",
+        "user_message",
     ]
 
 
@@ -425,11 +432,11 @@ def test_a_command_adds_its_call_and_result_when_the_completion_row_arrives() ->
     entries = parse_rollout(prefix, record=MAIN_RECORD)
     assert not _of(entries, ToolCall) and not _of(entries, ToolResult)
     projector, first = project(entries, sent("cid-s4-a", "start"))
-    assert kinds(first) == ["inbound_chat", "agent_chat"]
+    assert kinds(first) == ["user_message", "assistant_message"]
     second = projector.feed(parse_rollout_line(completed, record=MAIN_RECORD))
     assert [(draft.kind.value, draft.payload) for draft in second.drafts] == [
-        ("agent_code", ""),
-        ("code_output", "BGLATE\n"),
+        ("tool_call", ""),
+        ("tool_call_output", "BGLATE\n"),
     ]
     call, output = second.drafts
     assert call.tool_use_id == output.tool_use_id == "exec-00000000-0000-7000-8000-000000000086"
@@ -446,10 +453,14 @@ def test_a_tool_result_completes_a_call_already_projected() -> None:
     (call,) = parse_rollout_line(call_only, record=MAIN_RECORD)
     assert isinstance(call, ToolCall)
     projector, first = project([call])
-    assert kinds(first) == ["agent_code"]
+    assert kinds(first) == ["tool_call"]
     second = projector.feed(parse_rollout_line(completed, record=MAIN_RECORD))
     (output,) = second.drafts
-    assert (output.kind.value, output.payload, output.exec_ms) == ("code_output", "BGLATE\n", 13890)
+    assert (output.kind.value, output.payload, output.exec_ms) == (
+        "tool_call_output",
+        "BGLATE\n",
+        13890,
+    )
     assert output.tool_use_id == call.call_id
 
 

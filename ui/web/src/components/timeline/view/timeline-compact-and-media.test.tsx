@@ -10,23 +10,23 @@ describe("continuous compact history", () => {
     const items = [
       makeItem({
         item_id: "s2.older-boundary.0.0",
-        kind: "system_marker",
+        kind: "system_note",
         source: "memory",
         payload: "standing context",
       }),
       makeItem({
         item_id: "s2.older-boundary.1.0",
-        kind: "inbound_compact_summary",
+        kind: "system_note", note_type: "compact_summary", note_harness: "meiva",
         payload: "older summary",
       }),
-      makeItem({ item_id: "s2.older-boundary.2.0", kind: "agent_chat", payload: "older" }),
+      makeItem({ item_id: "s2.older-boundary.2.0", kind: "assistant_message", payload: "older" }),
       makeItem({
         item_id: "s1.newer-boundary.0.0",
-        kind: "inbound_compact_summary",
+        kind: "system_note", note_type: "compact_summary", note_harness: "meiva",
         payload: "newer summary",
       }),
-      makeItem({ item_id: "s1.newer-boundary.1.0", kind: "agent_chat", payload: "newer" }),
-      makeItem({ item_id: "1.0", kind: "agent_chat", payload: "current" }),
+      makeItem({ item_id: "s1.newer-boundary.1.0", kind: "assistant_message", payload: "newer" }),
+      makeItem({ item_id: "1.0", kind: "assistant_message", payload: "current" }),
     ];
     const { container } = render(<TimelineView items={items} />);
     expect(screen.queryByTestId("compact-history-divider")).toBeNull();
@@ -59,19 +59,19 @@ describe("continuous compact history", () => {
   });
   it("merges adjacent secondary items across compact summaries, historical segments, and silent markers into one single TurnBlock", () => {
     const items = [
-      makeItem({ item_id: "s1.prev.0.0", kind: "system_marker", source: "memory", payload: "mem 1", created_at: "2026-05-15T12:00:00Z" }),
-      makeItem({ item_id: "s1.prev.0.1", kind: "system_marker", source: "timezone", payload: "tz", created_at: "2026-05-15T12:00:00Z" }),
-      makeItem({ item_id: "s1.prev.1.0", kind: "inbound_compact_summary", payload: "summary 1", created_at: "2026-05-15T12:00:00Z" }),
-      makeItem({ item_id: "s1.prev.2.0", kind: "agent_reasoning", payload: "t1", created_at: "2026-05-15T12:00:04Z", started_at: "2026-05-15T12:00:00Z", ended_at: "2026-05-15T12:00:04Z" }),
-      makeItem({ item_id: "s1.prev.2.1", kind: "agent_code", payload: "x = 1", created_at: "2026-05-15T12:00:06Z", started_at: "2026-05-15T12:00:04Z", ended_at: "2026-05-15T12:00:06Z" }),
-      makeItem({ item_id: "s1.prev.2.2", kind: "code_output", payload: "ok", created_at: "2026-05-15T12:00:07Z", started_at: "2026-05-15T12:00:06Z", ended_at: "2026-05-15T12:00:07Z" }),
-      makeItem({ item_id: "_marker.compact_done", kind: "system_marker", source: null, payload: "compact_done", created_at: "2026-05-15T12:00:07Z" }),
-      makeItem({ item_id: "0.0", kind: "system_prompt", payload: "sys", created_at: "2026-05-15T12:00:07Z" }),
-      makeItem({ item_id: "1.0", kind: "inbound_compact_summary", payload: "summary 2", created_at: "2026-05-15T12:00:07Z" }),
-      makeItem({ item_id: "2.0", kind: "system_marker", source: "memory", payload: "mem 2", created_at: "2026-05-15T12:00:07Z" }),
-      makeItem({ item_id: "3.0", kind: "agent_reasoning", payload: "t2", created_at: "2026-05-15T12:00:10Z", started_at: "2026-05-15T12:00:07Z", ended_at: "2026-05-15T12:00:10Z" }),
-      makeItem({ item_id: "3.1", kind: "agent_chat", payload: "internal note", user_facing: false, created_at: "2026-05-15T12:00:10Z", started_at: "2026-05-15T12:00:10Z", ended_at: "2026-05-15T12:00:10Z" }),
-      makeItem({ item_id: "4.0", kind: "agent_chat", payload: "final user reply", user_facing: true, created_at: "2026-05-15T12:00:10Z" }),
+      makeItem({ item_id: "s1.prev.0.0", kind: "system_note", source: "memory", payload: "mem 1", created_at: "2026-05-15T12:00:00Z" }),
+      makeItem({ item_id: "s1.prev.0.1", kind: "system_note", source: "timezone", payload: "tz", created_at: "2026-05-15T12:00:00Z" }),
+      makeItem({ item_id: "s1.prev.1.0", kind: "system_note", note_type: "compact_summary", note_harness: "meiva", payload: "summary 1", created_at: "2026-05-15T12:00:00Z" }),
+      makeItem({ item_id: "s1.prev.2.0", kind: "reasoning", payload: "t1", created_at: "2026-05-15T12:00:04Z", started_at: "2026-05-15T12:00:00Z", ended_at: "2026-05-15T12:00:04Z" }),
+      makeItem({ item_id: "s1.prev.2.1", kind: "tool_call", payload: "x = 1", created_at: "2026-05-15T12:00:06Z", started_at: "2026-05-15T12:00:04Z", ended_at: "2026-05-15T12:00:06Z" }),
+      makeItem({ item_id: "s1.prev.2.2", kind: "tool_call_output", payload: "ok", created_at: "2026-05-15T12:00:07Z", started_at: "2026-05-15T12:00:06Z", ended_at: "2026-05-15T12:00:07Z" }),
+      makeItem({ item_id: "_marker.compact_done", kind: "system_note", source: null, payload: "compact_done", created_at: "2026-05-15T12:00:07Z" }),
+      makeItem({ item_id: "0.0", kind: "system_note", note_type: "platform_notice", payload: "sys", created_at: "2026-05-15T12:00:07Z" }),
+      makeItem({ item_id: "1.0", kind: "system_note", note_type: "compact_summary", note_harness: "meiva", payload: "summary 2", created_at: "2026-05-15T12:00:07Z" }),
+      makeItem({ item_id: "2.0", kind: "system_note", source: "memory", payload: "mem 2", created_at: "2026-05-15T12:00:07Z" }),
+      makeItem({ item_id: "3.0", kind: "reasoning", payload: "t2", created_at: "2026-05-15T12:00:10Z", started_at: "2026-05-15T12:00:07Z", ended_at: "2026-05-15T12:00:10Z" }),
+      makeItem({ item_id: "3.1", kind: "assistant_message", payload: "internal note", user_facing: false, created_at: "2026-05-15T12:00:10Z", started_at: "2026-05-15T12:00:10Z", ended_at: "2026-05-15T12:00:10Z" }),
+      makeItem({ item_id: "4.0", kind: "assistant_message", payload: "final user reply", user_facing: true, created_at: "2026-05-15T12:00:10Z" }),
     ];
     const { container } = render(<TimelineView items={items} />);
     const turns = container.querySelectorAll("[data-turn-id]");
@@ -84,8 +84,8 @@ describe("continuous compact history", () => {
   });
   it("keeps the oldest segment visible when it has no summary", () => {
     const items = [
-      makeItem({ item_id: "s1.old-boundary.0.0", kind: "agent_chat", payload: "old" }),
-      makeItem({ item_id: "1.0", kind: "agent_chat", payload: "current" }),
+      makeItem({ item_id: "s1.old-boundary.0.0", kind: "assistant_message", payload: "old" }),
+      makeItem({ item_id: "1.0", kind: "assistant_message", payload: "current" }),
     ];
     const { container } = render(<TimelineView items={items} />);
     const timelineColumn = container.querySelector('[role="log"]');
@@ -105,8 +105,8 @@ describe("continuous compact history", () => {
   });
   it("adds no compact separator and reveals the keyboard paging control only on focus", () => {
     const items = [
-      makeItem({ item_id: "s1.old-boundary.0.0", kind: "agent_chat", payload: "old" }),
-      makeItem({ item_id: "1.0", kind: "agent_chat", payload: "current" }),
+      makeItem({ item_id: "s1.old-boundary.0.0", kind: "assistant_message", payload: "old" }),
+      makeItem({ item_id: "1.0", kind: "assistant_message", payload: "current" }),
     ];
     render(<TimelineView items={items} hasMoreOlder onLoadOlder={vi.fn()} />);
     expect(screen.queryByTestId("load-older-divider")).toBeNull();
@@ -116,13 +116,13 @@ describe("continuous compact history", () => {
   });
   it("lets a keyboard user request older messages without a wheel gesture", () => {
     const loadOlder = vi.fn();
-    render(<TimelineView items={[makeItem({ item_id: "10.0", kind: "agent_chat", payload: "ten" })]} hasMoreOlder onLoadOlder={loadOlder} />);
+    render(<TimelineView items={[makeItem({ item_id: "10.0", kind: "assistant_message", payload: "ten" })]} hasMoreOlder onLoadOlder={loadOlder} />);
     fireEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
     expect(loadOlder).toHaveBeenCalledOnce();
   });
   it("top arrival does not fetch; a separate upward gesture requests one page without moving the viewport", () => {
     const loadOlder = vi.fn();
-    const items = [makeItem({ item_id: "10.0", kind: "agent_chat", payload: "ten" })];
+    const items = [makeItem({ item_id: "10.0", kind: "assistant_message", payload: "ten" })];
     render(<TimelineView items={items} hasMoreOlder onLoadOlder={loadOlder} />);
     const viewport = screen.getByTestId("scroll-viewport");
     Object.defineProperty(viewport, "scrollHeight", { value: 1200, configurable: true });
@@ -152,7 +152,7 @@ describe("continuous compact history", () => {
   });
   it("does not auto-load without older pages, and not while a load is already in flight", () => {
     const loadOlder = vi.fn();
-    const items = [makeItem({ item_id: "10.0", kind: "agent_chat", payload: "ten" })];
+    const items = [makeItem({ item_id: "10.0", kind: "assistant_message", payload: "ten" })];
     const { rerender } = render(<TimelineView items={items} onLoadOlder={loadOlder} />);
     const viewport = screen.getByTestId("scroll-viewport");
     viewport.scrollTop = 0;
@@ -168,7 +168,7 @@ describe("continuous compact history", () => {
   });
   it("a failed load releases the anchor so the next deliberate pull can retry", () => {
     const loadOlder = vi.fn();
-    const items = [makeItem({ item_id: "10.0", kind: "agent_chat", payload: "ten" })];
+    const items = [makeItem({ item_id: "10.0", kind: "assistant_message", payload: "ten" })];
     const { rerender } = render(<TimelineView items={items} hasMoreOlder onLoadOlder={loadOlder} />);
     const viewport = screen.getByTestId("scroll-viewport");
     Object.defineProperty(viewport, "scrollHeight", { value: 1200, configurable: true });
@@ -198,7 +198,7 @@ describe("ItemView: inbound_chat images", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "inbound_chat",
+            kind: "user_message",
             source: "user",
             payload: "what is this",
             images: ["/api/agents/7/uploads/shot.png"],
@@ -210,7 +210,7 @@ describe("ItemView: inbound_chat images", () => {
     expect(img.getAttribute("src")).toContain("/api/agents/7/uploads/shot.png");
   });
   it("places human image thumbnails before the message body in the user bubble", () => {
-    render(<TimelineView items={[makeItem({ kind: "inbound_chat", source: "user",
+    render(<TimelineView items={[makeItem({ kind: "user_message", source: "user",
       payload: "Describe these pictures", images: ["/wide.png", "/tall.png"],
     })]} />);
     const body = screen.getByText("Describe these pictures");
@@ -225,7 +225,7 @@ describe("ItemView: inbound_chat images", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "attach",
+            kind: "system_note", note_type: "attach", note_harness: "meiva",
             payload: "Files attached during this turn:\n- [1] render.png (image/png, 1.2 KiB)",
             images: ["data:image/png;base64,iVBORw0KGgo="],
           }),
@@ -244,7 +244,7 @@ describe("ItemView: inbound_chat images", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "inbound_chat",
+            kind: "user_message",
             source: "user",
             payload: "[image]",
             images: ["/api/agents/7/uploads/a.png"],
@@ -263,7 +263,8 @@ describe("ItemView: inbound_chat images", () => {
         items={[
           makeItem({
             item_id: "10.0",
-            kind: "inbound_chat",
+            kind: "system_note",
+            note_type: "platform_notice",
             source: "system:upload",
             payload,
             files: [
@@ -283,7 +284,7 @@ describe("ItemView: inbound_chat images", () => {
           }),
           makeItem({
             item_id: "11.0",
-            kind: "inbound_chat",
+            kind: "user_message",
             source: "user",
             payload: "[files]",
           }),
@@ -330,7 +331,7 @@ describe("ItemView: attach interleaving + lightbox (user 2026-08-27)", () => {
   it("interleaves label line → thumbnail → label line → thumbnail", () => {
     renderAttach(
       makeItem({
-        kind: "attach",
+        kind: "system_note", note_type: "attach", note_harness: "meiva",
         payload,
         images: [IMG1, IMG2],
         image_captions: [LINE1, LINE2],
@@ -348,7 +349,7 @@ describe("ItemView: attach interleaving + lightbox (user 2026-08-27)", () => {
     const skipped = "- [2] notes.pdf (application/pdf, 2.0 KiB) — not delivered: your model cannot receive pdf";
     renderAttach(
       makeItem({
-        kind: "attach",
+        kind: "system_note", note_type: "attach", note_harness: "meiva",
         payload: `${NOTICE}\n${LINE1}\n${skipped}\n${LINE2}`,
         images: [IMG1, IMG2],
         image_captions: [LINE1, LINE2],
@@ -366,7 +367,7 @@ describe("ItemView: attach interleaving + lightbox (user 2026-08-27)", () => {
   it("clicking a thumbnail opens the lightbox; backdrop click and Escape close it", () => {
     renderAttach(
       makeItem({
-        kind: "attach",
+        kind: "system_note", note_type: "attach", note_harness: "meiva",
         payload,
         images: [IMG1, IMG2],
         image_captions: [LINE1, LINE2],
@@ -388,7 +389,7 @@ describe("ItemView: attach interleaving + lightbox (user 2026-08-27)", () => {
   it("lightbox traps focus while open and returns it to the trigger on close", () => {
     renderAttach(
       makeItem({
-        kind: "attach",
+        kind: "system_note", note_type: "attach", note_harness: "meiva",
         payload,
         images: [IMG1, IMG2],
         image_captions: [LINE1, LINE2],
@@ -411,7 +412,7 @@ describe("ItemView: attach interleaving + lightbox (user 2026-08-27)", () => {
   it("mounts the lightbox at document.body so the backdrop is not clipped by the contained timeline row", () => {
     renderAttach(
       makeItem({
-        kind: "attach",
+        kind: "system_note", note_type: "attach", note_harness: "meiva",
         payload,
         images: [IMG1, IMG2],
         image_captions: [LINE1, LINE2],
@@ -426,7 +427,7 @@ describe("ItemView: attach interleaving + lightbox (user 2026-08-27)", () => {
   it("enlarged image is capped at 80% of the viewport (contain, no upscale)", () => {
     renderAttach(
       makeItem({
-        kind: "attach",
+        kind: "system_note", note_type: "attach", note_harness: "meiva",
         payload,
         images: [IMG1, IMG2],
         image_captions: [LINE1, LINE2],
@@ -439,7 +440,7 @@ describe("ItemView: attach interleaving + lightbox (user 2026-08-27)", () => {
     expect(img?.className).toContain("object-contain");
   });
   it("locks unknown-dimension thumbnail buttons to a fixed 256x192 box constrained by the pane", () => {
-    renderAttach(makeItem({ kind: "attach", payload, images: [IMG1], image_captions: [LINE1] }));
+    renderAttach(makeItem({ kind: "system_note", note_type: "attach", note_harness: "meiva", payload, images: [IMG1], image_captions: [LINE1] }));
     const thumb = screen.getByTestId("attach-thumbnail");
     expect(thumb.className.split(/\s+/)).toContain("h-48");
     expect(thumb.className.split(/\s+/)).toContain("w-64");
@@ -454,7 +455,7 @@ describe("ItemView: attach interleaving + lightbox (user 2026-08-27)", () => {
   it("legacy attach (images without image_captions) still renders thumbnails without navigation", () => {
     renderAttach(
       makeItem({
-        kind: "attach",
+        kind: "system_note", note_type: "attach", note_harness: "meiva",
         payload,
         images: [IMG1, IMG2],
         image_captions: null,

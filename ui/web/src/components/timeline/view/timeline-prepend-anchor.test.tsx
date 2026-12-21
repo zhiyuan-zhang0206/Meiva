@@ -21,8 +21,8 @@ describe("load-older prepend keeps the reader's row", () => {
     vi.useRealTimers();
   });
 
-  const chat = (id: string, payload = id) => makeItem({ item_id: id, kind: "agent_chat", payload });
-  const prompt = makeItem({ item_id: "0.0", kind: "system_prompt", payload: "prompt", created_at: null });
+  const chat = (id: string, payload = id) => makeItem({ item_id: id, kind: "assistant_message", payload });
+  const prompt = makeItem({ item_id: "0.0", kind: "system_note", note_type: "platform_notice", payload: "prompt", created_at: null });
 
   function paging(items: BackendTimelineItem[], layout: ReturnType<typeof timelineLayout>) {
     const loadOlder = vi.fn();
@@ -85,7 +85,7 @@ describe("load-older prepend keeps the reader's row", () => {
 
   it("never anchors on an ephemeral _marker row: the real row below it keeps its place", () => {
     const layout = timelineLayout({ rowHeight: 300 });
-    const marker = makeItem({ item_id: "_marker.compact_done", kind: "system_marker", source: "lifecycle", payload: "compact_done" });
+    const marker = makeItem({ item_id: "_marker.compact_done", kind: "system_note", source: "lifecycle", payload: "compact_done" });
     const items = [marker, chat("10.0", "ten"), chat("11.0", "eleven")];
     const history = paging(items, layout);
     history.pullAtTop();
@@ -119,10 +119,10 @@ describe("load-older prepend keeps the reader's row", () => {
     ["the system prompt", [prompt]],
     ["standing head notes", [
       prompt,
-      makeItem({ item_id: "1.0", kind: "system_marker", source: "exec_timeout", payload: "t" }),
-      makeItem({ item_id: "2.0", kind: "system_marker", source: "memory", payload: "m" }),
+      makeItem({ item_id: "1.0", kind: "system_note", source: "exec_timeout", payload: "t" }),
+      makeItem({ item_id: "2.0", kind: "system_note", source: "memory", payload: "m" }),
     ]],
-    ["a re-attached compact summary", [prompt, makeItem({ item_id: "s1.boundary.0.0", kind: "inbound_compact_summary", payload: "sum" })]],
+    ["a re-attached compact summary", [prompt, makeItem({ item_id: "s1.boundary.0.0", kind: "system_note", note_type: "compact_summary", note_harness: "meiva", payload: "sum" })]],
   ])("keeps the first real row in place when an older page lands under %s", (_label, head) => {
     const layout = timelineLayout({ rowHeight: 300 });
     const items = [...head, chat("10.0", "ten"), chat("11.0", "eleven")];
@@ -148,7 +148,7 @@ describe("load-older prepend keeps the reader's row", () => {
   it("keeps the reading row through a prepend of rows with real, uneven heights", () => {
     const heights: Record<string, number> = { "5.0": 500, "6.0": 400, "7.0": 90, "8.0": 70, "9.0": 300 };
     const layout = timelineLayout({ rowHeight: (row) => heights[row.dataset.itemId ?? ""] ?? 80 });
-    const items = [chat("7.0"), chat("8.0"), chat("9.0"), chat("10.0", "ten"), makeItem({ item_id: "11.0", kind: "agent_chat", payload: "x" })];
+    const items = [chat("7.0"), chat("8.0"), chat("9.0"), chat("10.0", "ten"), makeItem({ item_id: "11.0", kind: "assistant_message", payload: "x" })];
     heights["10.0"] = 400;
     heights["11.0"] = 400;
     const history = paging(items, layout);

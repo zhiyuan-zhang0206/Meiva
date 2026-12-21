@@ -51,18 +51,18 @@ def test_every_message_shape_without_a_read_time_renders_with_none() -> None:
                 "meiva_note_tag": NoteTag.MEMORY.value,
             },
         ),
-        HumanMessage(content="attached", additional_kwargs={"meiva_msg_type": "attach"}),
+        HumanMessage(content="attached", additional_kwargs={"meiva_msg_type": "system_note"}),
         HumanMessage(content="plain"),
     )
     assert [item.kind for item in items] == [
-        "inbound_chat",
-        "agent_reasoning",
-        "agent_chat",
-        "agent_code",
-        "code_output",
-        "system_marker",
-        "attach",
-        "system_marker",
+        "user_message",
+        "reasoning",
+        "assistant_message",
+        "tool_call",
+        "tool_call_output",
+        "system_note",
+        "system_note",
+        "system_note",
     ]
     assert [item.created_at for item in items] == [None] * len(items)
 

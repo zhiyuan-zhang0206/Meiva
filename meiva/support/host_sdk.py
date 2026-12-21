@@ -18,8 +18,11 @@ from pydantic import (
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.ask import AskBatch
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery, StrictInboxDelivery
-from base.api_contracts.conversation.live_cursor import LiveCursor
-from base.api_contracts.conversation.live_timeline import LiveTimelinePage, PriorCursor
+from base.api_contracts.conversation.timeline_v4 import (
+    DEFAULT_TIMELINE_PAGE_LIMIT,
+    MAX_TIMELINE_PAGE_LIMIT,
+    TimelinePageV4,
+)
 from base.api_contracts.conversation.user_delivery import (
     MAX_AGENT_STEPS,
     AgentStepsSnapshot,
@@ -67,7 +70,7 @@ from base.api_contracts.host.peer_capability import (
     SpawnPrompt,
 )
 from base.api_contracts.host.schedule_capability import Schedule, ScheduleOperation
-from base.api_contracts.runtime_event import LegacyAgentAlias
+from base.api_contracts.runtime_event import ConfirmedSeq, LegacyAgentAlias, Seq
 from base.host.env.agent_env import host_sdk_socket_from
 
 
@@ -115,14 +118,14 @@ class ReadSelfTimeline(_Wire):
     sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
     sdk_read_limit_bytes: ClassVar[int] = HOST_SDK_READ_LIMIT
     action: Literal["self_timeline"] = "self_timeline"
-    before: LiveCursor | None = None
-    before_prior_id: PriorCursor | None = None
-    limit: Annotated[int, Field(ge=1, le=32)] = 16
+    before_seq: ConfirmedSeq | None = None
+    after_seq: Seq | None = None
+    limit: Annotated[int, Field(ge=1, le=MAX_TIMELINE_PAGE_LIMIT)] = DEFAULT_TIMELINE_PAGE_LIMIT
 
 
 class SelfTimelineRead(_Wire):
     result: Literal["self_timeline_read"] = "self_timeline_read"
-    page: LiveTimelinePage
+    page: TimelinePageV4
 
 
 class SpawnAgent(_Wire):
@@ -448,7 +451,7 @@ class HostSDKClient:
             raise HostSDKError("Node host SDK returned another response")
         return reply.alias
 
-    def self_timeline(self, request: ReadSelfTimeline) -> LiveTimelinePage:
+    def self_timeline(self, request: ReadSelfTimeline) -> TimelinePageV4:
         reply = self._request(request)
         if not isinstance(reply, SelfTimelineRead):
             raise HostSDKError("Agent Host SDK returned another response")

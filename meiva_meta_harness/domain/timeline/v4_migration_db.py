@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from typing import Final, Literal, Protocol, TypeGuard
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemV4
 from base.db.sqlite.schema import read_user_version, set_user_version
+from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of, object_sequence
 from meiva_meta_harness.domain.timeline.v4_migration_mapping import parse_json_dict
 from meiva_meta_harness.domain.timeline.v4_migration_types import (
@@ -90,6 +92,7 @@ class WorkStepRow:
 class V3Snapshot:
     agent_id: str
     acked_inboxes: frozenset[int]
+    delivered_inboxes: frozenset[int]
     old_seen_seq: int
     priors: list[tuple[str, int, str, str, str, str]]
     inbox_rows: dict[int, InboxRow]
@@ -309,9 +312,30 @@ def _load_work_steps(
     return steps_by_turn, work_steps_in, null_ordinal_steps
 
 
+def _load_delivered_inboxes(conn: sqlite3.Connection, tables: set[str]) -> frozenset[int]:
+    if "host_delivery_batch" not in tables:
+        return frozenset()
+    delivered: set[int] = set()
+    for r in fetch_rows(conn, "SELECT input_key, inbox_ids FROM host_delivery_batch", 2):
+        key, raw = as_str(r[0]), as_str(r[1])
+        try:
+            parsed = object_of(json.loads, raw)
+        except json.JSONDecodeError as exc:
+            raise MigrationError(f"Malformed host_delivery_batch[{key}].inbox_ids: {exc}") from exc
+        if not is_object_list(parsed):
+            raise MigrationError(f"host_delivery_batch[{key}].inbox_ids must be a list of ints")
+        for member in parsed:
+            if type(member) is not int or member <= 0:
+                raise MigrationError(
+                    f"host_delivery_batch[{key}].inbox_ids must contain positive ints"
+                )
+            delivered.add(member)
+    return frozenset(delivered)
+
+
 def _load_authority_flags(
     conn: sqlite3.Connection, db_path: Path, tables: set[str]
-) -> tuple[str, frozenset[int], int]:
+) -> tuple[str, frozenset[int], frozenset[int], int]:
     authority_row = (
         fetch_one(conn, "SELECT agent FROM host_authority WHERE singleton = 1", 1)
         if "host_authority" in tables
@@ -330,7 +354,13 @@ def _load_authority_flags(
         if "publication_read_state" in tables
         else None
     )
-    return agent_id, acked_inboxes, as_int(rs_row[0]) if rs_row is not None else 0
+    delivered_inboxes = _load_delivered_inboxes(conn, tables)
+    return (
+        agent_id,
+        acked_inboxes,
+        delivered_inboxes,
+        as_int(rs_row[0]) if rs_row is not None else 0,
+    )
 
 
 def _load_inbox_and_pubs(
@@ -388,7 +418,9 @@ def load_v3_snapshot(
     quick = [as_str(r[0]) for r in fetch_rows(conn, "PRAGMA quick_check", 1)]
     if quick != ["ok"]:
         raise MigrationError(f"Source quick_check failed: {quick[:5]}")
-    agent_id, acked_inboxes, old_seen_seq = _load_authority_flags(conn, db_path, tables)
+    agent_id, acked_inboxes, delivered_inboxes, old_seen_seq = _load_authority_flags(
+        conn, db_path, tables
+    )
     priors = [
         (as_str(r[0]), as_int(r[1]), as_str(r[2]), as_str(r[3]), as_str(r[4]), as_str(r[5]))
         for r in fetch_rows(
@@ -439,6 +471,7 @@ def load_v3_snapshot(
     snap = V3Snapshot(
         agent_id=agent_id,
         acked_inboxes=acked_inboxes,
+        delivered_inboxes=delivered_inboxes,
         old_seen_seq=old_seen_seq,
         priors=priors,
         inbox_rows=inbox_rows,

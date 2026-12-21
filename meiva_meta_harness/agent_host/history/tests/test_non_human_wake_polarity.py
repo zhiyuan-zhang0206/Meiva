@@ -34,5 +34,7 @@ def test_record_projector_propagates_non_human_wake() -> None:
     )
 
     assert [
-        (p.item.payload, p.item.user_facing) for p in projected.items if p.item.kind == "agent_chat"
+        (p.item.payload, p.item.user_facing)
+        for p in projected.items
+        if p.item.kind == "assistant_message"
     ] == [("Checking worker...", False), ("All green.", True)]

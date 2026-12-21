@@ -53,7 +53,19 @@ def _client(seen: list[str]) -> httpx.Client:
         seen.append(request.url.path)
         if request.url.path == "/api/agents":
             return httpx.Response(200, json=_ROSTER)
-        return httpx.Response(200, json={"entries": [], "next_cursor": None})
+        return httpx.Response(
+            200,
+            json={
+                "head_seq": "0",
+                "head_rev": "0",
+                "items": [],
+                "next_before_seq": None,
+                "next_after_seq": None,
+                "active_turn_id": None,
+                "run_status": "idle",
+                "server_now": "2026-12-16T00:00:00Z",
+            },
+        )
 
     return httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
 
@@ -87,47 +99,58 @@ def test_timeline_sends_peer_alias_to_the_host(
     seen: list[str] = []
     print_timeline(_client(seen), TimelineOptions(agent_id=alias, after=None, limit=None))
     assert seen == [f"/api/agents/{alias}/timeline"]
-    assert json.loads(capsys.readouterr().out) == {"entries": [], "next_cursor": None}
+    assert json.loads(capsys.readouterr().out) == {
+        "head_seq": "0",
+        "head_rev": "0",
+        "items": [],
+        "next_before_seq": None,
+        "next_after_seq": None,
+        "active_turn_id": None,
+        "run_status": "idle",
+        "server_now": "2026-12-16T00:00:00Z",
+    }
 
 
-def test_timeline_forwards_an_opaque_after_cursor(
+def test_timeline_forwards_an_after_seq_cursor(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     seen: list[httpx.URL] = []
+    page: dict[str, object] = {
+        "head_seq": "2",
+        "head_rev": "2",
+        "items": [],
+        "next_before_seq": None,
+        "next_after_seq": "2",
+        "active_turn_id": None,
+        "run_status": "idle",
+        "server_now": "2026-12-16T00:00:00Z",
+    }
 
     def handle(request: httpx.Request) -> httpx.Response:
         seen.append(request.url)
-        return httpx.Response(200, json={"entries": [], "next_cursor": "seq1:2"})
+        return httpx.Response(200, json=page)
 
     client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
     print_timeline(
         client,
-        TimelineOptions(agent_id=7, after="seq1:9", limit=3),
+        TimelineOptions(agent_id=7, after="9", limit=3),
     )
-    assert seen == [httpx.URL("http://127.0.0.1:1/api/agents/7/timeline?after=seq1%3A9&limit=3")]
-    assert json.loads(capsys.readouterr().out) == {
-        "entries": [],
-        "next_cursor": "seq1:2",
-    }
+    assert seen == [httpx.URL("http://127.0.0.1:1/api/agents/7/timeline?after_seq=9&limit=3")]
+    assert json.loads(capsys.readouterr().out) == page
 
 
 def test_timeline_prints_every_host_field_unchanged(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    page = {
-        "entries": [],
-        "next_cursor": "seq1:2",
-        "attached_run_status": "idle",
+    page: dict[str, object] = {
+        "head_seq": "2",
+        "head_rev": "3",
+        "items": [],
+        "next_before_seq": None,
+        "next_after_seq": None,
+        "active_turn_id": None,
+        "run_status": "idle",
         "server_now": "2026-12-16T00:00:00Z",
-        "prior_messages": [
-            {
-                "id": "a" * 64,
-                "role": "user",
-                "content": "earlier",
-                "created_at": "2026-12-15T00:00:00Z",
-            }
-        ],
-        "next_before_prior_id": "0",
     }
 
     def handle(_request: httpx.Request) -> httpx.Response:

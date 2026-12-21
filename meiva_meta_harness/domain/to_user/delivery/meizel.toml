@@ -1,8 +1,7 @@
-exports = ["inline.py", "preview.py", "read_state.py", "sqlite_store.py", "timeline_row.py"]
+exports = ["inline.py", "preview.py", "read_state.py", "sqlite_store.py"]
 
 [uses]
-"sqlite_store.py" = ["timeline_row.py"]
-"tests" = ["sqlite_store.py", "timeline_row.py"]
+"tests" = ["sqlite_store.py"]
 
 [purity]
 "__init__.py" = "strict"

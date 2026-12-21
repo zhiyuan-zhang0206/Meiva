@@ -90,7 +90,7 @@ def read_projected_reply(
     if (
         query is None
         or query.turn.status is not ProjectedTurnStatus.COMPLETED
-        or query.turn.publication_id is None
+        or query.turn.reply_item_id is None
     ):
         return None
     try:

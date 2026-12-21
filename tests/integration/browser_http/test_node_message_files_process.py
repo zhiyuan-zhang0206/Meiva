@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from base.agents.to_user.models import WorkspaceFileResponse
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from meiva_meta_harness.domain.to_user.host_workspace import WorkspaceFileChunk
+from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     get_when,
@@ -18,9 +19,6 @@ from tests.integration.browser_http.node_fixture import (
     user_key,
 )
 from tests.integration.browser_http.node_user_fixture import configure_user_relay
-from tests.integration.browser_http.test_node_user_relay_process import (
-    seed_prior_chat,
-)
 
 _AGENT = f"/api/agents/{AGENT}"
 _FILES = f"{_AGENT}/files"
@@ -29,16 +27,22 @@ _USER_PRIOR = "b" * 64
 _SHOWN = "# Published file"
 
 
-class _Turn(BaseModel):
+class _InboxReceipt(BaseModel):
     inbox_id: int
-    input: str
+
+
+class _Item(BaseModel):
+    item_id: str
+    kind: str
     status: str
-    reply: str | None
-    publication_id: int | None = None
+    user_facing: bool
+    payload: str
+    inbox_id: int | None = None
 
 
 class _Timeline(BaseModel):
-    entries: list[_Turn]
+    items: list[_Item]
+    run_status: str
 
 
 @asynccontextmanager
@@ -79,38 +83,72 @@ def _seed_sources(host: Path, report: Path, download: Path) -> None:
         f"[Report]({report.as_uri()}#heading)\n\n[Download]({download})"
         f"\n\n[Other machine]({remote})"
     )
-    seed_prior_chat(
-        host / "state" / "agents" / str(AGENT) / "agent.db",
-        [
-            {"id": source, "role": role, "content": markdown, "created_at": "2026-12-13T00:00:00Z"}
-            for source, role in [(_PRIOR, "assistant"), (_USER_PRIOR, "user")]
-        ],
-    )
+    db = host / "state" / "agents" / str(AGENT) / "agent.db"
+    with AGENT_DB.write(db, darwin=False, timeout_s=5.0) as conn:
+        for seq, (source, kind) in enumerate(
+            [(_PRIOR, "assistant_message"), (_USER_PRIOR, "user_message")], start=1
+        ):
+            _ = conn.execute(
+                "INSERT INTO timeline_items "
+                "(seq, rev, item_id, kind, status, user_facing, show_timestamp, payload, "
+                "body_state, created_at, meta_json) "
+                "VALUES (?, ?, ?, ?, 'completed', 1, 1, ?, "
+                "'available', '2026-12-13T00:00:00+00:00', '{}')",
+                (seq, seq, f"prior:{source}", kind, markdown),
+            )
+        _ = conn.execute(
+            "INSERT INTO timeline_meta (singleton, rev) VALUES (1, 2) "
+            "ON CONFLICT(singleton) DO UPDATE SET rev = MAX(timeline_meta.rev, 2)"
+        )
 
 
-async def _publish(client: httpx.AsyncClient, prompt: str) -> _Turn:
+async def _publish(client: httpx.AsyncClient, prompt: str) -> tuple[_Item, _Item | None]:
     submitted = await client.post(
         f"{_AGENT}/inbox",
         json={"operation_key": user_key(prompt), "content": prompt},
     )
     assert submitted.is_success, submitted.text
+    inbox_id = _InboxReceipt.model_validate_json(submitted.content).inbox_id
 
     def settled(response: httpx.Response) -> bool:
-        return response.is_success and any(
-            entry.input == prompt and entry.status == "completed"
-            for entry in _Timeline.model_validate_json(response.content).entries
+        if not response.is_success:
+            return False
+        tl = _Timeline.model_validate_json(response.content)
+        if tl.run_status != "idle":
+            return False
+        idx = next((i for i, item in enumerate(tl.items) if item.inbox_id == inbox_id), None)
+        if idx is None or tl.items[idx].status != "completed":
+            return False
+        next_user = next(
+            (i for i in range(idx + 1, len(tl.items)) if tl.items[i].inbox_id is not None),
+            len(tl.items),
+        )
+        return any(
+            item.kind == "assistant_message" and item.status == "completed"
+            for item in tl.items[idx + 1 : next_user]
         )
 
-    done = await get_when(client, f"{_AGENT}/timeline?order=desc", settled)
-    return next(
-        row for row in _Timeline.model_validate_json(done.content).entries if row.input == prompt
+    done = await get_when(client, f"{_AGENT}/timeline?limit=50", settled)
+    items = _Timeline.model_validate_json(done.content).items
+    idx = next(i for i, item in enumerate(items) if item.inbox_id == inbox_id)
+    next_user = next(
+        (i for i in range(idx + 1, len(items)) if items[i].inbox_id is not None), len(items)
     )
+    reply = next(
+        (
+            item
+            for item in items[idx + 1 : next_user]
+            if item.kind == "assistant_message" and item.user_facing
+        ),
+        None,
+    )
+    return items[idx], reply
 
 
 async def _assert_prior_source(
     client: httpx.AsyncClient, report: Path, download: Path, data: bytes
 ) -> None:
-    source = f"host-prior:{AGENT}:{_PRIOR}"
+    source = f"prior:{_PRIOR}"
     params = {"path": report.as_uri() + "#heading", "source_item_id": source}
     page = await client.get(f"{_FILES}/content", params=params)
     assert page.is_success, page.text
@@ -134,12 +172,12 @@ async def _assert_prior_source(
 async def _assert_refused_sources(client: httpx.AsyncClient, report: Path, unlinked: Path) -> None:
     href = report.as_uri() + "#heading"
     params = {"path": href}
-    prior = f"host-prior:{AGENT}:{_PRIOR}"
+    prior = f"prior:{_PRIOR}"
     assert (await client.get(f"{_FILES}/content", params=params)).status_code == 403
     for source in (
-        f"host-prior:{AGENT}:{_USER_PRIOR}",
-        f"host-prior:{OTHER_AGENT}:{_PRIOR}",
-        f"host-prior:{AGENT}:{'0' * 64}",
+        f"prior:{_USER_PRIOR}",
+        f"prior:{OTHER_AGENT}:{_PRIOR}",
+        f"prior:{'0' * 64}",
     ):
         reply = await client.get(f"{_FILES}/content", params={**params, "source_item_id": source})
         assert reply.status_code == 404, reply.text
@@ -166,21 +204,21 @@ async def _assert_refused_sources(client: httpx.AsyncClient, report: Path, unlin
 
 
 async def _assert_current_source(client: httpx.AsyncClient, report: Path) -> None:
-    visible = await _publish(client, "publish a file link")
-    hidden = await _publish(client, "keep a file link private")
-    assert visible.publication_id is not None and (visible.reply or "").count(report.as_uri()) == 1
-    assert hidden.publication_id is None and hidden.reply is None
+    visible_user, visible_reply = await _publish(client, "publish a file link")
+    hidden_user, hidden_reply = await _publish(client, "keep a file link private")
+    assert visible_reply is not None and visible_reply.payload.count(report.as_uri()) == 1
+    assert hidden_reply is None
 
-    for inbox_id, role, status in (
-        (visible.inbox_id, 1, 200),
-        (visible.inbox_id, 0, 404),
-        (hidden.inbox_id, 1, 404),
+    for source_item_id, status in (
+        (visible_reply.item_id, 200),
+        (visible_user.item_id, 404),
+        (hidden_user.item_id, 404),
     ):
         reply = await client.get(
             f"{_FILES}/content",
             params={
                 "path": report.as_uri() + "#heading",
-                "source_item_id": f"host-live:{AGENT}:0:{inbox_id}:{role}",
+                "source_item_id": source_item_id,
             },
         )
         assert reply.status_code == status, reply.text

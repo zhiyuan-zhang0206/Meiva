@@ -1,7 +1,4 @@
-exports = ["attached_chat.py", "attached_status.py", "bridge_routes.py", "external_host_state.py", "external_oauth.py", "record_free.py"]
-
-[uses]
-"attached_chat.py" = ["attached_status.py"]
+exports = ["attached_status.py", "bridge_routes.py", "external_host_state.py", "external_oauth.py", "record_free.py"]
 
 [purity]
 "__init__.py" = "strict"

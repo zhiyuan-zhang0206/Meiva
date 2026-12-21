@@ -49,7 +49,7 @@ describe("inboundKind", () => {
 
 describe("classifyItem", () => {
   it("folds a pre-token model wait into the secondary turn without counting a completed reasoning round", () => {
-    const waiting = item("agent_reasoning", null, "5.0", { llmWaiting: true });
+    const waiting = item("reasoning", null, "5.0", { llmWaiting: true });
     expect(classifyItem(waiting)).toBe("secondary");
     const summary = summarizeTurn([waiting]);
     expect(summary.thinking).toBe(0);
@@ -58,29 +58,29 @@ describe("classifyItem", () => {
   });
 
   it("agent_chat and human inbound are primary; non-user-facing agent_chat is secondary", () => {
-    expect(classifyItem(item("agent_chat"))).toBe("primary");
-    expect(classifyItem(item("agent_chat", null, undefined, { user_facing: true }))).toBe("primary");
-    expect(classifyItem(item("agent_chat", null, undefined, { user_facing: false }))).toBe("secondary");
-    expect(classifyItem(item("inbound_chat", "user"))).toBe("primary");
+    expect(classifyItem(item("assistant_message"))).toBe("primary");
+    expect(classifyItem(item("assistant_message", null, undefined, { user_facing: true }))).toBe("primary");
+    expect(classifyItem(item("assistant_message", null, undefined, { user_facing: false }))).toBe("secondary");
+    expect(classifyItem(item("user_message", "user"))).toBe("primary");
   });
 
   it("agent + system inbound are secondary", () => {
-    expect(classifyItem(item("inbound_chat", "agent:5"))).toBe("secondary");
-    expect(classifyItem(item("inbound_chat", "external_agent:claude_code"))).toBe("secondary");
-    expect(classifyItem(item("inbound_chat", "system"))).toBe("secondary");
-    expect(classifyItem(item("inbound_chat", "system:upload"))).toBe("secondary");
-    expect(classifyItem(item("inbound_chat", "watcher:1"))).toBe("secondary");
+    expect(classifyItem(item("system_note", "agent:5", undefined, { note_type: "peer_message" }))).toBe("secondary");
+    expect(classifyItem(item("system_note", "external_agent:claude_code", undefined, { note_type: "peer_message" }))).toBe("secondary");
+    expect(classifyItem(item("system_note", "system", undefined, { note_type: "platform_notice" }))).toBe("secondary");
+    expect(classifyItem(item("system_note", "system:upload", undefined, { note_type: "platform_notice" }))).toBe("secondary");
+    expect(classifyItem(item("system_note", "watcher:1", undefined, { note_type: "platform_notice" }))).toBe("secondary");
   });
 
   it("thinking / code / output / compact / system_prompt / attach are secondary", () => {
     for (const k of [
-      "agent_reasoning",
-      "agent_code",
-      "code_output",
-      "inbound_compact_summary",
-      "inbound_compact_request",
-      "system_prompt",
-      "attach",
+      "reasoning",
+      "tool_call",
+      "tool_call_output",
+      "system_note",
+      "system_note",
+      "system_note",
+      "system_note",
     ] as const) {
       expect(classifyItem(item(k))).toBe("secondary");
     }
@@ -88,7 +88,7 @@ describe("classifyItem", () => {
 
   it("system markers stay secondary regardless of their renderer family", () => {
     for (const source of ["heartbeat", "memory", "lifecycle_terminate", "background_task", "scheduled_wake", null, "future_source"]) {
-      expect(classifyItem(item("system_marker", source))).toBe("secondary");
+      expect(classifyItem(item("system_note", source))).toBe("secondary");
     }
   });
 });
@@ -96,12 +96,12 @@ describe("classifyItem", () => {
 describe("summarizeTurn / formatTurnSummary", () => {
   it("counts action items (thinking/code/output) — the specific metrics shown in the header", () => {
     const run = [
-      item("agent_reasoning"),
-      item("agent_code"),
-      item("code_output"),
-      item("agent_reasoning"),
-      item("inbound_chat", "agent:2"),
-      item("system_marker", "heartbeat"),
+      item("reasoning"),
+      item("tool_call"),
+      item("tool_call_output"),
+      item("reasoning"),
+      item("system_note", "agent:2", undefined, { note_type: "peer_message" }),
+      item("system_note", "heartbeat"),
     ];
     const s = summarizeTurn(run);
     expect(s.total).toBe(6);
@@ -113,9 +113,9 @@ describe("summarizeTurn / formatTurnSummary", () => {
 
   it("collapses action items into one work-rounds count", () => {
     const s = summarizeTurn([
-      item("agent_code"),
-      item("agent_code"),
-      item("code_output"),
+      item("tool_call"),
+      item("tool_call"),
+      item("tool_call_output"),
     ]);
     expect(s.thinking).toBe(0);
     expect(s.code).toBe(2);
@@ -126,8 +126,8 @@ describe("summarizeTurn / formatTurnSummary", () => {
 
   it("a turn with no actions still summarizes every member (never an empty header)", () => {
     const s = summarizeTurn([
-      item("inbound_chat", "agent:1"),
-      item("system_marker", "heartbeat"),
+      item("system_note", "agent:1", undefined, { note_type: "peer_message" }),
+      item("system_note", "heartbeat"),
     ]);
     expect(s.thinking).toBe(0);
     expect(s.code).toBe(0);
@@ -137,8 +137,7 @@ describe("summarizeTurn / formatTurnSummary", () => {
 
   it("never labels the system prompt — the compact summary label stays", () => {
     const s = summarizeTurn([
-      item("system_prompt"),
-      item("inbound_compact_summary"),
+      item("system_note", "compact", undefined, { note_type: "compact_summary", note_harness: "meiva" }),
     ]);
     const line = formatTurnSummary(s);
     expect(line).not.toContain("system prompt");
@@ -147,9 +146,9 @@ describe("summarizeTurn / formatTurnSummary", () => {
 
   it("a turn with only thinking shows the rounds count", () => {
     const s = summarizeTurn([
-      item("agent_reasoning"),
-      item("agent_reasoning"),
-      item("agent_reasoning"),
+      item("reasoning"),
+      item("reasoning"),
+      item("reasoning"),
     ]);
     expect(formatTurnSummary(s)).toBe("3 turns");
   });
@@ -161,10 +160,10 @@ describe("summarizeTurn — server-timestamp definition A", () => {
 
   it("takes first item started_at and last item ended_at directly", () => {
     const run = [
-      item("agent_reasoning", null, "1.0", { started_at: iso(0), ended_at: iso(8_000) }),
-      item("agent_code", null, "1.1", { started_at: iso(8_000), ended_at: iso(11_000) }),
-      item("code_output", null, "2.0", { started_at: iso(11_000), ended_at: iso(45_000) }),
-      item("agent_reasoning", null, "3.0", { started_at: iso(45_000), ended_at: iso(55_000) }),
+      item("reasoning", null, "1.0", { started_at: iso(0), ended_at: iso(8_000) }),
+      item("tool_call", null, "1.1", { started_at: iso(8_000), ended_at: iso(11_000) }),
+      item("tool_call_output", null, "2.0", { started_at: iso(11_000), ended_at: iso(45_000) }),
+      item("reasoning", null, "3.0", { started_at: iso(45_000), ended_at: iso(55_000) }),
     ];
     const s = summarizeTurn(run);
     expect(s.startedAtMs).toBe(t0);
@@ -174,12 +173,12 @@ describe("summarizeTurn — server-timestamp definition A", () => {
   it("spans across multiple turns without visible replies as continuous wall-clock time (including waiting)", () => {
     const MIN = 60_000;
     const run = [
-      item("agent_code", "Bash", "h10.0", { started_at: iso(0), ended_at: iso(1 * MIN) }),
-      item("code_output", null, "h20.0", { started_at: iso(1 * MIN), ended_at: iso(10 * MIN) }),
-      item("agent_chat", null, "h25.0", { user_facing: false, started_at: iso(10 * MIN), ended_at: iso(10 * MIN) }),
-      item("inbound_chat", "agent:228", "h30.0", { started_at: iso(70 * MIN), ended_at: iso(70 * MIN) }),
-      item("agent_code", "Bash", "h40.0", { started_at: iso(70 * MIN), ended_at: iso(71 * MIN) }),
-      item("code_output", null, "h50.0", { started_at: iso(71 * MIN), ended_at: iso(80 * MIN) }),
+      item("tool_call", "Bash", "h10.0", { started_at: iso(0), ended_at: iso(1 * MIN) }),
+      item("tool_call_output", null, "h20.0", { started_at: iso(1 * MIN), ended_at: iso(10 * MIN) }),
+      item("assistant_message", null, "h25.0", { user_facing: false, started_at: iso(10 * MIN), ended_at: iso(10 * MIN) }),
+      item("user_message", "agent:228", "h30.0", { started_at: iso(70 * MIN), ended_at: iso(70 * MIN) }),
+      item("tool_call", "Bash", "h40.0", { started_at: iso(70 * MIN), ended_at: iso(71 * MIN) }),
+      item("tool_call_output", null, "h50.0", { started_at: iso(71 * MIN), ended_at: iso(80 * MIN) }),
     ];
     const s = summarizeTurn(run);
     expect(s.startedAtMs).toBe(t0);
@@ -188,15 +187,15 @@ describe("summarizeTurn — server-timestamp definition A", () => {
 
   it("uses the latest known server timestamp when the last item has no ended_at", () => {
     const run = [
-      item("agent_reasoning", null, "1.0", { started_at: iso(0), ended_at: iso(4_000) }),
-      item("code_output", null, "2.0", { started_at: iso(5_000), ended_at: null }),
+      item("reasoning", null, "1.0", { started_at: iso(0), ended_at: iso(4_000) }),
+      item("tool_call_output", null, "2.0", { started_at: iso(5_000), ended_at: null }),
     ];
     const s = summarizeTurn(run);
     expect(s.startedAtMs).toBe(t0);
     expect(s.endedAtMs).toBe(t0 + 5_000);
 
     const singleOpen = [
-      item("agent_reasoning", null, "3.0", { started_at: iso(2_000), ended_at: null }),
+      item("reasoning", null, "3.0", { started_at: iso(2_000), ended_at: null }),
     ];
     const s2 = summarizeTurn(singleOpen);
     expect(s2.startedAtMs).toBe(t0 + 2_000);
@@ -205,26 +204,26 @@ describe("summarizeTurn — server-timestamp definition A", () => {
 
   it("handles historical rows with null started_at/ended_at cleanly", () => {
     const allUntimed = [
-      item("agent_reasoning", null, "1.0", { started_at: null, ended_at: null }),
-      item("code_output", null, "2.0", { started_at: null, ended_at: null }),
+      item("reasoning", null, "1.0", { started_at: null, ended_at: null }),
+      item("tool_call_output", null, "2.0", { started_at: null, ended_at: null }),
     ];
     expect(summarizeTurn(allUntimed)).toMatchObject({ startedAtMs: null, endedAtMs: null });
 
     const mixed = [
-      item("agent_reasoning", null, "1.0", { started_at: null, ended_at: null }),
-      item("agent_code", null, "2.0", { started_at: iso(1_000), ended_at: iso(4_000) }),
-      item("code_output", null, "3.0", { started_at: null, ended_at: null }),
+      item("reasoning", null, "1.0", { started_at: null, ended_at: null }),
+      item("tool_call", null, "2.0", { started_at: iso(1_000), ended_at: iso(4_000) }),
+      item("tool_call_output", null, "3.0", { started_at: null, ended_at: null }),
     ];
     expect(summarizeTurn(mixed)).toMatchObject({ startedAtMs: t0 + 1_000, endedAtMs: t0 + 4_000 });
   });
 
   it("ignores standing context items and ephemeral error markers when locating block boundaries", () => {
     const run = [
-      item("system_prompt", null, "0.0", { started_at: iso(-3_600_000), ended_at: iso(-3_600_000), show_timestamp: false }),
-      item("system_marker", "agent_id", "0.1", { started_at: iso(-3_500_000), ended_at: iso(-3_500_000), show_timestamp: false }),
-      item("agent_reasoning", null, "1.0", { started_at: iso(0), ended_at: iso(4_000) }),
-      item("agent_code", "Bash", "1.1", { started_at: iso(4_000), ended_at: iso(9_000) }),
-      item("system_marker", null, "_marker.2026-12-04T05:00:12.000Z", { payload: "error:transient", show_timestamp: true }),
+      item("system_note", null, "0.0", { started_at: iso(-3_600_000), ended_at: iso(-3_600_000), show_timestamp: false }),
+      item("system_note", "agent_id", "0.1", { started_at: iso(-3_500_000), ended_at: iso(-3_500_000), show_timestamp: false }),
+      item("reasoning", null, "1.0", { started_at: iso(0), ended_at: iso(4_000) }),
+      item("tool_call", "Bash", "1.1", { started_at: iso(4_000), ended_at: iso(9_000) }),
+      item("system_note", null, "_marker.2026-12-04T05:00:12.000Z", { payload: "error:transient", show_timestamp: true }),
     ];
     const s = summarizeTurn(run);
     expect(s.startedAtMs).toBe(t0);
@@ -234,14 +233,14 @@ describe("summarizeTurn — server-timestamp definition A", () => {
   it("does not count the idle gap after a harness switch as work", () => {
     const HOUR = 3_600_000;
     const run = [
-      item("system_marker", "harness_switch", "e1.sw", {
+      item("system_note", "harness_switch", "e1.sw", {
         payload: "Switched harness: antigravity -> claude_code (claude-sonnet-5-5)",
         started_at: iso(-22 * HOUR),
         ended_at: iso(-22 * HOUR),
       }),
-      item("agent_reasoning", null, "e1.1.0", { started_at: iso(0), ended_at: iso(3_000) }),
-      item("agent_code", "Bash", "e1.1.1", { started_at: iso(3_000), ended_at: iso(3_300) }),
-      item("code_output", null, "e1.1.2", { started_at: iso(3_300), ended_at: iso(4_000) }),
+      item("reasoning", null, "e1.1.0", { started_at: iso(0), ended_at: iso(3_000) }),
+      item("tool_call", "Bash", "e1.1.1", { started_at: iso(3_000), ended_at: iso(3_300) }),
+      item("tool_call_output", null, "e1.1.2", { started_at: iso(3_300), ended_at: iso(4_000) }),
     ];
     const s = summarizeTurn(run);
     expect(s.startedAtMs).toBe(t0);
@@ -251,8 +250,8 @@ describe("summarizeTurn — server-timestamp definition A", () => {
 
   it("never falls back to created_at when started_at / ended_at are absent", () => {
     const legacy = [
-      item("agent_reasoning", null, "1.0", { created_at: iso(5_000) }),
-      item("code_output", null, "2.0", { created_at: iso(10_000) }),
+      item("reasoning", null, "1.0", { created_at: iso(5_000) }),
+      item("tool_call_output", null, "2.0", { created_at: iso(10_000) }),
     ];
     const s = summarizeTurn(legacy);
     expect(s.startedAtMs).toBeNull();
@@ -260,8 +259,8 @@ describe("summarizeTurn — server-timestamp definition A", () => {
   });
 
   it("detects timing changes in turnSummaryEqual", () => {
-    const a = summarizeTurn([item("agent_reasoning", null, "1.0", { started_at: iso(0), ended_at: iso(2_000) })]);
-    const b = summarizeTurn([item("agent_reasoning", null, "1.0", { started_at: iso(0), ended_at: iso(3_000) })]);
+    const a = summarizeTurn([item("reasoning", null, "1.0", { started_at: iso(0), ended_at: iso(2_000) })]);
+    const b = summarizeTurn([item("reasoning", null, "1.0", { started_at: iso(0), ended_at: iso(3_000) })]);
     expect(turnSummaryEqual(a, a)).toBe(true);
     expect(turnSummaryEqual(a, b)).toBe(false);
   });

@@ -53,7 +53,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     read_projected_turn,
     read_projected_turn_for_inbox,
     read_projected_turn_inputs,
-    read_projected_work_steps,
     read_projection_gaps,
 )
 from meiva_meta_harness.domain.inbox.host_write import (
@@ -196,7 +195,13 @@ def test_claude_record_follow_and_read_api(tmp_path: Path) -> None:
     assert follow.written == (observed.turn_key,)
     stored = read_projected_turn_for_inbox(conn, inbox_id)
     assert stored is not None and stored.turn_key == observed.turn_key
-    steps = read_projected_work_steps(conn, (stored.turn_key,))[stored.turn_key]
+    from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
+
+    steps = [
+        it
+        for it in TimelineStoreV4().read_page(conn, limit=50).items
+        if it.turn_id == stored.turn_key
+    ]
     assert steps
 
     _ = attach_projected_reply_publication(
@@ -901,6 +906,12 @@ def test_work_replay_failure_keeps_the_completed_turn_and_records_a_work_gap(
     assert [gap.source_ref for gap in follow.gaps] == [f"work:{scan.turns[0].turn_key}"]
     stored = read_projected_turn_for_inbox(conn, inbox_id)
     assert stored is not None and stored.status is ProjectedTurnStatus.COMPLETED
-    assert read_projected_work_steps(conn, (stored.turn_key,)) == {}
+    from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
+
+    assert [
+        it
+        for it in TimelineStoreV4().read_page(conn, limit=50).items
+        if it.turn_id == stored.turn_key and it.inbox_id is None
+    ] == []
     stored_gaps = read_projection_gaps(conn, harness="claude_code", session_id=_CLAUDE_SESSION)
     assert [gap.source_ref for gap in stored_gaps] == [f"work:{stored.turn_key}"]

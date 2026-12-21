@@ -227,6 +227,18 @@ def plan_turn_evidence(
         )
 
 
+def _split_published_reply(
+    work_steps: tuple[TimelineItem, ...], reply_text: str | None
+) -> tuple[tuple[TimelineItem, ...], str | None]:
+    if reply_text is None:
+        return work_steps, None
+    for index in range(len(work_steps) - 1, -1, -1):
+        item = work_steps[index]
+        if item.kind == "assistant_message" and item.user_facing and item.payload == reply_text:
+            return (*work_steps[:index], *work_steps[index + 1 :]), item.item_id
+    return work_steps, None
+
+
 def write_projection(
     conn: Connection,
     observation: TurnObservation,
@@ -236,6 +248,7 @@ def write_projection(
     work_steps: tuple[TimelineItem, ...] = (),
     has_reply: bool = False,
     reply_mode: ReplyMode | None = None,
+    reply_text: str | None = None,
     usage_rows: Sequence[HostUsageRow] = (),
 ) -> ProjectedTurn | None:
     member_ids = resolve_members(conn, observation)
@@ -249,10 +262,22 @@ def write_projection(
         ended_at=observation.ended_at,
         origin=observation.origin,
     )
-    stored = write_projected_turn(conn, turn, inbox_ids=member_ids, work_steps=work_steps)
     mode: PublicationMode = reply_mode or ("prefix" if profile.harness != "meiva" else "naive")
-    if has_reply and stored.status is ProjectedTurnStatus.COMPLETED:
-        stored = attach_projected_reply_publication(conn, stored, mode=mode, created_at=now)
+    publish = has_reply and observation.status is ProjectedTurnStatus.COMPLETED
+    if publish:
+        filtered_steps, preferred_reply_id = _split_published_reply(work_steps, reply_text)
+    else:
+        filtered_steps, preferred_reply_id = work_steps, None
+    stored = write_projected_turn(conn, turn, inbox_ids=member_ids, work_steps=filtered_steps)
+    if publish and stored.status is ProjectedTurnStatus.COMPLETED:
+        stored = attach_projected_reply_publication(
+            conn,
+            stored,
+            mode=mode,
+            created_at=now,
+            reply_text=reply_text,
+            preferred_item_id=preferred_reply_id,
+        )
     if usage_rows:
         _ = upsert_usage_rows(conn, usage_rows)
     record_directory_activity(conn, now)

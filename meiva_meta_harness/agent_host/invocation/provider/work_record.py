@@ -30,7 +30,7 @@ def project_work_record(
         _ = scrub(row.fields)
     files = tuple(FileRow(offset + row.offset, offset + row.end, row.fields) for row in rows)
     keys = tuple(dict.fromkeys(input_keys if input_key is None else (input_key, *input_keys)))
-    inbound = TimelineItem(item_id="input", kind="inbound_chat", payload="")
+    inbound = TimelineItem(item_id="input", kind="user_message", payload="")
     projected = project_record_rows(
         files,
         harness=harness,
@@ -50,7 +50,7 @@ def _work_items(
 ) -> tuple[TimelineItem, ...]:
     calls = {row.call_id for row in observed if row.is_call}
     if settled_tools_only:
-        results = Counter(row.call_id for row in observed if row.item.kind == "code_output")
+        results = Counter(row.call_id for row in observed if row.item.kind == "tool_call_output")
         calls = {call for call in calls if results[call] == 1}
     call_starts = _call_starts(observed, launches)
     times = tuple(_record_time(row.at) or _record_time(row.item.created_at) for row in observed)
@@ -88,7 +88,7 @@ def _call_starts(
     }
     for row in observed:
         if (
-            row.item.kind == "code_output"
+            row.item.kind == "tool_call_output"
             and row.call_id is not None
             and (launch := launches.get(row.offset)) is not None
         ):
@@ -98,12 +98,12 @@ def _call_starts(
 
 def _is_work(row: ProjectedItem, calls: set[str | None]) -> bool:
     kind = row.item.kind
-    if kind == "agent_chat":
+    if kind == "assistant_message":
         visibility = work_chat_visibility(row.text)
         return visibility is not None and bool(visibility[0])
-    if kind in {"agent_code", "code_output"}:
+    if kind in {"tool_call", "tool_call_output"}:
         return row.call_id in calls
-    return kind == "agent_reasoning"
+    return kind == "reasoning"
 
 
 def _record_time(value: str | None) -> datetime | None:
@@ -123,13 +123,13 @@ def _work_span(
     index: int,
 ) -> tuple[str | None, str | None]:
     item = row.item
-    if item.kind == "code_output":
+    if item.kind == "tool_call_output":
         return _tool_output_span(item, call_starts.get(row.call_id or ""))
     start = _record_time(item.started_at or item.created_at)
-    if start is None and item.kind == "agent_code":
+    if start is None and item.kind == "tool_call":
         start = call_starts.get(row.call_id or "")
     end = item.ended_at
-    if item.kind == "agent_reasoning" and start is not None and end is None:
+    if item.kind == "reasoning" and start is not None and end is None:
         end = _reasoning_end(start, item.measured_duration_ms, times, index)
     return start.isoformat() if start is not None else None, end
 

@@ -56,12 +56,12 @@ def test_basic_turn_projects_in_transcript_order_with_stable_keys() -> None:
     projector, projection = project(entries, [sent(BASIC, "k1", "Think briefly")])
     drafts = in_order(projection.drafts)
     assert kinds(drafts) == [
-        "inbound_chat",
-        "agent_reasoning",
-        "agent_code",
-        "code_output",
-        "agent_reasoning",
-        "agent_chat",
+        "user_message",
+        "reasoning",
+        "tool_call",
+        "tool_call_output",
+        "reasoning",
+        "assistant_message",
     ]
     assert [(d.key) for d in drafts[:1]] == [f"claude:{BASIC}#k1-row"]
     assert len({d.key for d in drafts}) == len(drafts)
@@ -109,11 +109,11 @@ def test_multiblock_input_expands_to_its_original_messages_with_images_on_the_ri
         InboundPart(ref="row-2", text="Last block: name the dominant color in one word."),
     ]
     _, projection = project(entries_of("multiblock"), [sent(MULTI, "k", "ignored", parts)])
-    inbound = [d for d in in_order(projection.drafts) if d.kind.value == "inbound_chat"]
+    inbound = [d for d in in_order(projection.drafts) if d.kind.value == "user_message"]
     assert [(d.part_ref, d.images) for d in inbound] == [("row-1", ("img-1",)), ("row-2", ())]
     assert [d.key for d in inbound] == [f"claude:{MULTI}#row-1", f"claude:{MULTI}#row-2"]
     assert projection.anomalies == ()
-    assert kinds(in_order(projection.drafts))[-2:] == ["agent_reasoning", "agent_chat"]
+    assert kinds(in_order(projection.drafts))[-2:] == ["reasoning", "assistant_message"]
 
 
 def test_a_steer_absorbed_mid_turn_is_delivered_by_its_queued_command_row() -> None:
@@ -129,7 +129,7 @@ def test_a_steer_absorbed_mid_turn_is_delivered_by_its_queued_command_row() -> N
     assert len(projection.turns_observed) == 1
     drafts = in_order(projection.drafts)
     kinds_seen = kinds(drafts)
-    assert kinds_seen.index("inbound_chat", 1) == kinds_seen.index("code_output") + 1
+    assert kinds_seen.index("user_message", 1) == kinds_seen.index("tool_call_output") + 1
     assert projector.undelivered() == ()
     assert sum(t.messages for t in projector.usage_by_turn().values()) == 3
     assert total(projector.usage_by_turn()) == result_usage("steer", 0)
@@ -154,7 +154,7 @@ def test_parallel_tool_calls_of_one_message_pair_with_their_own_results() -> Non
     assert [r.call_id for r in results] == [c.call_id for c in calls]
     projector, projection = project(entries, [])
     assert projector.unanswered_calls() == () and projector.unresolved_results() == ()
-    outputs = [d for d in in_order(projection.drafts) if d.kind.value == "code_output"]
+    outputs = [d for d in in_order(projection.drafts) if d.kind.value == "tool_call_output"]
     assert [d.payload for d in outputs] == ["A", "B", "C"]
 
 
@@ -178,16 +178,16 @@ def test_interrupts_close_their_turns_and_the_half_answer_is_kept_unfinished() -
 
 
 def _check_interrupt_drafts(drafts: list[TimelineDraft]) -> None:
-    markers = [d.payload for d in drafts if d.kind.value == "system_marker"]
+    markers = [d.payload for d in drafts if d.kind.value == "system_note"]
     assert markers == ["status:Turn interrupted"] * 2
-    half = [d for d in drafts if d.kind.value == "agent_chat" and not d.complete]
+    half = [d for d in drafts if d.kind.value == "assistant_message" and not d.complete]
     assert len(half) == 1 and half[0].payload.startswith("1. ")
 
 
 def test_a_denied_call_gets_its_output_and_the_turn_completes() -> None:
     entries = entries_of("denied")
     projector, projection = project(entries, [sent(DENIED, "k", "t")])
-    outputs = [d for d in projection.drafts if d.kind.value == "code_output"]
+    outputs = [d for d in projection.drafts if d.kind.value == "tool_call_output"]
     assert [d.tool_status for d in outputs] == [ToolStatus.DENIED, ToolStatus.DENIED]
     assert all(d.payload.startswith("Claude requested permissions") for d in outputs)
     assert projector.unanswered_calls() == ()
@@ -200,12 +200,12 @@ def test_a_killed_process_loses_its_last_message_and_resume_appends_to_the_same_
     killed_entries = entries_of("kill")
     projector, before = project(killed_entries, inputs)
     assert [d.input_key for d in before.deliveries] == ["a", "b"]
-    assert not any(d.kind.value == "agent_chat" for d in before.drafts)
+    assert not any(d.kind.value == "assistant_message" for d in before.drafts)
     resumed_entries = entries_of("resume")
     assert {e.key for e in killed_entries} <= {e.key for e in resumed_entries}
     after = projector.feed(resumed_entries)
     assert [d.input_key for d in after.deliveries] == ["c"]
-    assert kinds(in_order(after.drafts)) == ["inbound_chat", "agent_chat"]
+    assert kinds(in_order(after.drafts)) == ["user_message", "assistant_message"]
     assert in_order(after.drafts)[-1].payload == "RESUMED"
     whole_projector, whole = project(resumed_entries, inputs)
     assert {d.key for d in whole.drafts} == {d.key for d in (*before.drafts, *after.drafts)}
@@ -258,7 +258,7 @@ def test_a_task_notification_is_a_marker_and_its_turn_is_answered_in_place() -> 
     main, sync_sub, async_sub = _subagent_entries()
     _, projection = project([*main, *sync_sub, *async_sub], [sent(SUBS, "k", "t")])
     observed = projection.turns_observed
-    notices = [d for d in in_order(projection.drafts) if d.kind.value == "system_marker"]
+    notices = [d for d in in_order(projection.drafts) if d.kind.value == "system_note"]
     assert len(notices) == 2
     assert notices[0].payload.startswith("Background task bqvf6fo84 completed: ")
     assert notices[0].tool_use_id == "toolu_9721d49f04df4f79caffc9aa"
@@ -266,7 +266,9 @@ def test_a_task_notification_is_a_marker_and_its_turn_is_answered_in_place() -> 
     for notice, turn in zip(notices, observed[1:], strict=True):
         assert notice.turn == turn.turn
         answer = [
-            d for d in projection.drafts if d.turn == turn.turn and d.kind.value == "agent_chat"
+            d
+            for d in projection.drafts
+            if d.turn == turn.turn and d.kind.value == "assistant_message"
         ]
         assert len(answer) == 1
         assert projection.drafts.index(answer[0]) > projection.drafts.index(notice)
@@ -378,10 +380,10 @@ def test_a_second_input_that_missed_the_turn_is_its_own_turn_not_a_steer() -> No
     assert [t.origin for t in projection.turns_observed] == [TurnOrigin.INPUT, TurnOrigin.INPUT]
     assert [t.reason for t in projection.turns_closed] == ["completed", "completed"]
     assert kinds(in_order(projection.drafts)) == [
-        "inbound_chat",
-        "agent_chat",
-        "inbound_chat",
-        "agent_chat",
+        "user_message",
+        "assistant_message",
+        "user_message",
+        "assistant_message",
     ]
     assert in_order(projection.drafts)[-1].payload == "SECOND"
     assert projector.undelivered() == ()
@@ -393,11 +395,11 @@ def test_an_api_error_row_is_a_failure_that_fails_its_turn_and_costs_nothing() -
     (failure,) = [e for e in entries if isinstance(e, Failure)]
     assert failure.message.startswith("There's an issue with the selected model")
     projector, projection = project(entries, [sent(wire, "k", "t")])
-    assert [d.payload for d in projection.drafts if d.kind.value == "system_marker"] == [
+    assert [d.payload for d in projection.drafts if d.kind.value == "system_note"] == [
         f"error:{failure.message}"
     ]
     assert [t.reason for t in projection.turns_closed] == ["failed"]
-    assert not any(d.kind.value == "agent_chat" for d in projection.drafts)
+    assert not any(d.kind.value == "assistant_message" for d in projection.drafts)
     assert projection.anomalies == () and projector.undelivered() == ()
 
 

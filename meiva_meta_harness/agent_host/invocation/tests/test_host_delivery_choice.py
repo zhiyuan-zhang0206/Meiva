@@ -298,7 +298,7 @@ async def test_compact_drains_earlier_chat_only(tmp_path: Path) -> None:
             assert list(read_delivery_batches(conn).values()) == [(root_id,), (before,), (after,)]
             assert conn.execute("SELECT COUNT(*) FROM host_projected_turns").fetchone() == (3,)
             assert conn.execute(
-                "SELECT COUNT(*) FROM agent_publications WHERE source_key LIKE 'host-compact:%'"
+                "SELECT COUNT(*) FROM timeline_items WHERE source_key LIKE 'host-compact:%'"
             ).fetchone() == (1,)
 
 
@@ -322,7 +322,7 @@ async def test_linked_workspace_reply_runs_through_local_routes(tmp_path: Path) 
                 agent=AGENT,
                 mode="content",
                 path="report.md",
-                source_item_id=f"host-live:{AGENT}:0:{inbox_id}:1",
+                source_item_id=turn.reply_item_id,
             )
             .model_dump_json()
             .encode()

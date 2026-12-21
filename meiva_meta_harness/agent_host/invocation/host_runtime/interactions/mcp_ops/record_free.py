@@ -9,6 +9,7 @@ from uuid import UUID
 from base.agents.messages.envelope import wrap_inbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.conversation.quote import HostChatQuote, host_chat_quote, quoted_context
+from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus
 from base.api_contracts.host.self_capability import InboxMessageEvent
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_sequence
@@ -25,6 +26,9 @@ from meiva_meta_harness.domain.inbox.sqlite_store import (
     read_inbound_fact,
     read_inbound_received_times,
 )
+from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
+
+_TIMELINE_STORE = TimelineStoreV4()
 
 
 def require_record_free(conn: Connection) -> None:
@@ -125,11 +129,37 @@ class RecordFreeInbox:
 
     def ack(self, agent: UUID, inbox_ids: Sequence[int]) -> int:
         with self.open(agent, write=True) as conn:
-            return conn.executemany(
+            acked = conn.executemany(
                 "INSERT INTO host_client_inbox_ack (inbox_id) SELECT id FROM host_inbox WHERE id=? "
                 "ON CONFLICT DO NOTHING",
                 ((inbox_id,) for inbox_id in inbox_ids),
             ).rowcount
+            for inbox_id in inbox_ids:
+                existing = _TIMELINE_STORE.get_item_by_inbox_id(conn, inbox_id)
+                if existing is not None and existing.status is TimelineItemStatus.PENDING:
+                    _ = _TIMELINE_STORE.upsert_item(
+                        conn,
+                        TimelineItemWrite(
+                            item_id=existing.item_id,
+                            turn_id=existing.turn_id,
+                            parent_item_id=existing.parent_item_id,
+                            kind=existing.kind,
+                            status=TimelineItemStatus.COMPLETED,
+                            note_type=existing.note_type,
+                            note_harness=existing.note_harness,
+                            source=existing.source,
+                            user_facing=existing.user_facing,
+                            show_timestamp=existing.show_timestamp,
+                            payload=existing.payload,
+                            body_state=existing.body_state,
+                            created_at=existing.created_at,
+                            started_at=existing.started_at,
+                            ended_at=existing.ended_at,
+                            inbox_id=existing.inbox_id,
+                            meta=existing.meta,
+                        ),
+                    )
+            return acked
 
 
 def _require_fact(conn: Connection, agent: UUID, inbox_id: int) -> HostInboundFact:

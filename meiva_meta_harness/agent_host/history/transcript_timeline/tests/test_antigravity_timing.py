@@ -27,10 +27,10 @@ def test_reasoning_uses_only_the_native_transcript(
         row["thinkingDuration"] = native_duration
     _ = path.write_text(json.dumps(row) + "\n")
     items = window(record_file("antigravity", path), harness="antigravity").timeline_items
-    reasoning = next(item for item in items if item.kind == "agent_reasoning")
+    reasoning = next(item for item in items if item.kind == "reasoning")
     assert reasoning.payload == "synthetic thought"
     assert reasoning.measured_duration_ms == (30265 if native_duration else None)
     assert reasoning.created_at == (
         "2026-11-17T05:30:30.265000+00:00" if native_duration else "2026-11-17T05:30:00+00:00"
     )
-    assert any(item.kind == "agent_chat" for item in items)
+    assert any(item.kind == "assistant_message" for item in items)

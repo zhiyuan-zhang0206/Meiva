@@ -16,7 +16,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from base.agents.to_user.models import WorkspaceDocumentKind
 from base.api_contracts.conversation.live_chat import LiveTurnID
-from base.api_contracts.conversation.live_cursor import MAX_TIMELINE_CURSOR_LENGTH
+from base.api_contracts.conversation.timeline_v4 import MAX_TIMELINE_PAGE_LIMIT
 from base.api_contracts.harness.values import AttachmentId
 from base.api_contracts.web.statistics import StatsWindowHours
 from base.api_contracts.web.submissions import (
@@ -133,23 +133,19 @@ def _agent_routes(
     @router.get(AGENT_TIMELINE)
     async def timeline(
         agent: AgentRef,
-        after: Annotated[str | None, Query(max_length=MAX_TIMELINE_CURSOR_LENGTH)] = None,
-        limit: int | None = None,
-        before: Annotated[str | None, Query(max_length=MAX_TIMELINE_CURSOR_LENGTH)] = None,
-        order: Literal["asc", "desc"] | None = None,
-        before_prior_id: Annotated[str | None, Query(max_length=256)] = None,
+        before_seq: Annotated[str | None, Query(pattern=r"^[1-9][0-9]*$")] = None,
+        after_seq: Annotated[str | None, Query(pattern=r"^(?:0|[1-9][0-9]*)$")] = None,
+        limit: Annotated[int | None, Query(ge=1, le=MAX_TIMELINE_PAGE_LIMIT)] = None,
     ) -> Response:
+        if before_seq is not None and after_seq is not None:
+            raise HTTPException(400, "before_seq and after_seq are mutually exclusive")
         payload: dict[str, object] = {}
-        if after is not None:
-            payload["after"] = after
-        if before is not None:
-            payload["before"] = before
-        if order is not None:
-            payload["order"] = order
+        if before_seq is not None:
+            payload["before_seq"] = before_seq
+        if after_seq is not None:
+            payload["after_seq"] = after_seq
         if limit is not None:
             payload["limit"] = limit
-        if before_prior_id is not None:
-            payload["before_prior_id"] = before_prior_id
         return await invoke("timeline", agent, payload)
 
     @router.get(AGENT_ACTIVITY)

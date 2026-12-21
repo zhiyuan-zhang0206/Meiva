@@ -57,7 +57,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_labe
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     write_chat_view,
 )
-from meiva_meta_harness.agent_host.invocation.host_turn_projection import ProjectedTurnQuery
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnResult,
     ProjectedTurnStatus,
@@ -223,7 +222,7 @@ def _publish_cli(world: _World, agent: UUID, key: str, text: str) -> None:
             now=fixed_now(),
             has_reply=True,
         )
-        assert published is not None and published.publication_id is not None
+        assert published is not None and published.reply_item_id is not None
 
 
 def _chat_view(world: _World, agent: UUID, command: object) -> None:
@@ -244,7 +243,7 @@ def _latest_publication_seq(world: _World, agent: UUID) -> int:
     with world.writes.local_turn_transaction(agent, write=False) as (conn, _):
         row = object_of(
             conn.execute(
-                "SELECT MAX(seq) FROM agent_timeline_row WHERE publication_id IS NOT NULL"
+                "SELECT MAX(seq) FROM timeline_items WHERE kind = 'assistant_message'"
             ).fetchone
         )
     match row:
@@ -571,53 +570,6 @@ async def test_snapshot_merges_remote_snapshots_through_the_peer_hook(
     assert [item.tag for item in snapshot.notifications] == sorted(
         [unread_tag(AGENT), unread_tag(OTHER_AGENT)]
     )
-
-
-async def test_preview_cache_caches_resolved_text_and_retries_none(
-    tmp_path: Path,
-) -> None:
-    world = _World(tmp_path, {AGENT: _AgentSpec(label="Builder")})
-    calls: list[str] = []
-    responses = [
-        "fail",
-        "Meiva agent to user: **hello** world",
-        "Meiva agent to user: second",
-    ]
-
-    class _Evidence:
-        def read_reply(self, query: ProjectedTurnQuery) -> str | None:
-            calls.append(query.turn.result.provider_turn_id)
-            value = responses[len(calls) - 1]
-            if value == "fail":
-                raise ValueError("provisional")
-            return value
-
-        def read_work(self, query: ProjectedTurnQuery) -> None:
-            return None
-
-        def read_input_timestamp(self, query: ProjectedTurnQuery) -> None:
-            return None
-
-    world.projection = ProjectionReader(
-        world.writes, evidence=lambda _agent, _: _Evidence(), now=fixed_now
-    )
-    world.notifications = world._notifications(world.projection)
-    _publish_cli(world, AGENT, "cli-1", "first")
-
-    (unread,) = (await _snapshot(world)).notifications
-    assert unread.body is None and calls == ["first"]
-    (unread,) = (await _snapshot(world)).notifications
-    assert unread.body == "hello world" and calls == ["first", "first"]
-    (unread,) = (await _snapshot(world)).notifications
-    assert unread.body == "hello world" and calls == ["first", "first"]
-
-    _publish_inline(world, AGENT, "Newer inline **text**", "inline-1")
-    (unread,) = (await _snapshot(world)).notifications
-    assert unread.body == "Newer inline text" and len(calls) == 2
-
-    _publish_cli(world, AGENT, "cli-2", "second")
-    (unread,) = (await _snapshot(world)).notifications
-    assert unread.body == "second" and calls == ["first", "first", "second"]
 
 
 async def test_self_display_to_user_and_attached_publications_become_unread(

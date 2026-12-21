@@ -6,9 +6,9 @@ import type { RowRef } from "./dom";
 import { identify, rankOf } from "./rows";
 import type { TailDeparture } from "./saved";
 
-const isHumanMessage = (item: BackendTimelineItem) => item.kind === "inbound_chat" && item.source === "user";
+const isHumanMessage = (item: BackendTimelineItem) => item.kind === "user_message";
 const isReply = (item: BackendTimelineItem, isMetadataOnly?: MarkdownMetadataClassifier) =>
-  item.kind === "agent_chat" && item.user_facing !== false && !isLiveOverlayId(item.item_id) &&
+  item.kind === "assistant_message" && item.user_facing !== false && !isLiveOverlayId(item.item_id) &&
   !isSilentTimelineItem(item, isMetadataOnly);
 const sourceBlock = (item: BackendTimelineItem) => item.source_block_idx ?? parseItemIdParts(item.item_id)?.block;
 const refOf = (item: BackendTimelineItem): RowRef => ({
@@ -104,17 +104,17 @@ export function unreadBoundary(
   if (index < 0) return { row: null, needsOlder: missingDeparture };
   const reply = items[index];
   const row = refOf(reply);
-  if (reply.kind !== "agent_chat" || reply.nonHumanWake) return { row, needsOlder: missingDeparture };
+  if (reply.kind !== "assistant_message" || reply.nonHumanWake) return { row, needsOlder: missingDeparture };
   const headNotes = standingHeadNoteIds(items);
   for (let before = index - 1; before >= 0; before--) {
     const item = items[before];
     if (isSilentTimelineItem(item, isMetadataOnly)) continue;
     if (rankOf(item) === row.rank) {
       if (isHumanMessage(item)) return { row: refOf(item), needsOlder: missingDeparture };
-      if (item.kind === "inbound_compact_summary" && row.rank > 0) return { row, needsOlder: missingDeparture };
+      if (item.kind === "system_note" && item.note_type === "compact_summary" && row.rank > 0) return { row, needsOlder: missingDeparture };
       if (isReattachedTimelineContext(item) || headNotes.has(item.item_id)) continue;
-      if (item.kind === "agent_reasoning" || item.kind === "agent_code" || item.kind === "code_output" ||
-          item.kind === "attach" || (item.kind === "system_marker" && item.source === "reply_visibility")) continue;
+      if (item.kind === "reasoning" || item.kind === "tool_call" || item.kind === "tool_call_output" ||
+          (item.kind === "system_note" && (item.note_type === "attach" || item.source === "reply_visibility"))) continue;
     }
     return { row, needsOlder: missingDeparture };
   }

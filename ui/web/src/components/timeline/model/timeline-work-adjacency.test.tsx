@@ -25,9 +25,9 @@ it.each([
   async (payload, partial) => {
     await preloadChatMarkdown();
     render(<TimelineView items={[
-      makeItem({ item_id: "before", kind: "agent_reasoning", payload: "Prior work" }),
-      makeItem({ item_id: "reply", kind: "agent_chat", payload, user_facing: true, partial }),
-      makeItem({ item_id: "after", kind: "agent_reasoning", payload: "Following work" }),
+      makeItem({ item_id: "before", kind: "reasoning", payload: "Prior work" }),
+      makeItem({ item_id: "reply", kind: "assistant_message", payload, user_facing: true, partial }),
+      makeItem({ item_id: "after", kind: "reasoning", payload: "Following work" }),
     ]} />);
     expect(screen.queryByTestId("agent-message-prose")).toBeNull();
     expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
@@ -44,9 +44,9 @@ it.each([
 ])("keeps visible assistant content between work blocks", async (payload) => {
   await preloadChatMarkdown();
   render(<TimelineView items={[
-    makeItem({ item_id: "before", kind: "agent_reasoning", payload: "Prior work" }),
-    makeItem({ item_id: "reply", kind: "agent_chat", payload, user_facing: true }),
-    makeItem({ item_id: "after", kind: "agent_reasoning", payload: "Following work" }),
+    makeItem({ item_id: "before", kind: "reasoning", payload: "Prior work" }),
+    makeItem({ item_id: "reply", kind: "assistant_message", payload, user_facing: true }),
+    makeItem({ item_id: "after", kind: "reasoning", payload: "Following work" }),
   ]} />);
   expect(screen.getByTestId("agent-message-prose")).toBeTruthy();
   expect(screen.queryByTestId("chat-markdown-plain")).toBeNull();
@@ -58,9 +58,9 @@ it("does not use an invisible reply as an unread destination or tail watermark",
   await preloadChatMarkdown();
   const classify = defaultMarkdownChunk.peek()?.isMarkdownMetadataOnly;
   expect(classify).toBeDefined();
-  const before = makeItem({ item_id: "2.0", kind: "agent_chat", payload: "seen prose" });
-  const hidden = makeItem({ item_id: "3.0", kind: "agent_chat", payload: "<!-- metadata -->" });
-  const later = makeItem({ item_id: "4.0", kind: "agent_chat", payload: "unread prose" });
+  const before = makeItem({ item_id: "2.0", kind: "assistant_message", payload: "seen prose" });
+  const hidden = makeItem({ item_id: "3.0", kind: "assistant_message", payload: "<!-- metadata -->" });
+  const later = makeItem({ item_id: "4.0", kind: "assistant_message", payload: "unread prose" });
   const departure = tailDeparture([before], classify);
   expect(tailDeparture([before, hidden], classify)).toEqual(departure);
   expect(unreadBoundary([before, hidden, later], { itemId: hidden.item_id }, departure, classify).row?.itemId)

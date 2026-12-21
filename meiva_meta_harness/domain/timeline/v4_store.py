@@ -492,7 +492,7 @@ class TimelineStoreV4:
             )
         if existing.inbox_id != item.inbox_id:
             raise ItemConflictError(f"Cannot change inbox_id of {item.item_id!r}")
-        if existing_source_key != item.source_key:
+        if existing_source_key is not None and existing_source_key != item.source_key:
             raise ItemConflictError(f"Cannot change source_key of {item.item_id!r}")
         if not can_transition_status(existing.status, item.status):
             raise InvalidStatusTransitionError(
@@ -509,7 +509,8 @@ class TimelineStoreV4:
             SET rev = ?, turn_id = ?, parent_item_id = ?, status = ?,
                 note_type = ?, note_harness = ?, source = ?, user_facing = ?,
                 show_timestamp = ?, payload = ?, body_state = ?, created_at = ?,
-                started_at = ?, ended_at = ?, meta_json = ?
+                started_at = ?, ended_at = ?, meta_json = ?,
+                source_key = COALESCE(source_key, ?)
             WHERE item_id = ?
             """,
             (
@@ -528,6 +529,7 @@ class TimelineStoreV4:
                 item.started_at,
                 item.ended_at,
                 meta_json,
+                item.source_key,
                 item.item_id,
             ),
         )
@@ -626,6 +628,141 @@ class TimelineStoreV4:
             return None
         item, _ = _row_to_item(raw)
         return item
+
+    def get_item_by_inbox_id(
+        self, conn: sqlite3.Connection, inbox_id: int
+    ) -> TimelineItemV4 | None:
+        raw = object_of(
+            conn.execute(
+                "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
+                "note_harness, source, user_facing, show_timestamp, payload, body_state, "
+                "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
+                "FROM timeline_items WHERE inbox_id = ?",
+                (inbox_id,),
+            ).fetchone
+        )
+        if raw is None:
+            return None
+        item, _ = _row_to_item(raw)
+        return item
+
+    def get_item_by_seq(self, conn: sqlite3.Connection, seq: int) -> TimelineItemV4 | None:
+        raw = object_of(
+            conn.execute(
+                "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
+                "note_harness, source, user_facing, show_timestamp, payload, body_state, "
+                "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
+                "FROM timeline_items WHERE seq = ?",
+                (seq,),
+            ).fetchone
+        )
+        if raw is None:
+            return None
+        item, _ = _row_to_item(raw)
+        return item
+
+    def get_item_by_source_key(
+        self, conn: sqlite3.Connection, source_key: str
+    ) -> TimelineItemV4 | None:
+        raw = object_of(
+            conn.execute(
+                "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
+                "note_harness, source, user_facing, show_timestamp, payload, body_state, "
+                "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
+                "FROM timeline_items WHERE source_key = ?",
+                (source_key,),
+            ).fetchone
+        )
+        if raw is None:
+            return None
+        item, _ = _row_to_item(raw)
+        return item
+
+    def has_publication_reference(self, conn: sqlite3.Connection, reference: str) -> bool:
+        seq: int | None = None
+        if reference.isascii() and reference.isdecimal() and len(reference) <= 19:
+            numeric = int(reference)
+            if 0 < numeric <= 2**63 - 1 and str(numeric) == reference:
+                seq = numeric
+        return (
+            object_of(
+                conn.execute(
+                    "SELECT 1 FROM timeline_items "
+                    "WHERE kind = 'assistant_message' AND body_state <> 'unavailable' "
+                    "AND (source_key = ? OR item_id = ? OR (? IS NOT NULL AND seq = ?)) LIMIT 1",
+                    (reference, reference, seq, seq),
+                ).fetchone
+            )
+            is not None
+        )
+
+    def latest_assistant_message_seq(
+        self, conn: sqlite3.Connection, *, user_facing_only: bool = True
+    ) -> int:
+        sql = (
+            "SELECT COALESCE(MAX(seq), 0) FROM timeline_items "
+            "WHERE kind = 'assistant_message' AND user_facing = 1"
+            if user_facing_only
+            else "SELECT COALESCE(MAX(seq), 0) FROM timeline_items WHERE kind = 'assistant_message'"
+        )
+        row = object_of(conn.execute(sql).fetchone)
+        match row:
+            case (int() as seq,) if seq >= 0:
+                return seq
+            case _:
+                raise RuntimeError("Malformed timeline_items assistant seq")
+
+    def latest_item_seq(self, conn: sqlite3.Connection) -> int:
+        row = object_of(conn.execute("SELECT COALESCE(MAX(seq), 0) FROM timeline_items").fetchone)
+        match row:
+            case (int() as seq,) if seq >= 0:
+                return seq
+            case _:
+                raise RuntimeError("Malformed timeline_items latest seq")
+
+    def mark_inbox_completed(
+        self,
+        conn: sqlite3.Connection,
+        inbox_id: int,
+        *,
+        ended_at: str | None = None,
+    ) -> TimelineItemV4 | None:
+        """Transition a pending inbox item to completed monotonically inside a write tx."""
+        _require_write_transaction(conn)
+        raw = object_of(
+            conn.execute(
+                "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
+                "note_harness, source, user_facing, show_timestamp, payload, body_state, "
+                "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
+                "FROM timeline_items WHERE inbox_id = ?",
+                (inbox_id,),
+            ).fetchone
+        )
+        if raw is None:
+            return None
+        existing, _ = _row_to_item(raw)
+        if existing.status is not TimelineItemStatus.PENDING:
+            return None
+        rev = _next_rev(conn)
+        new_ended = existing.ended_at if existing.ended_at is not None else ended_at
+        _ = conn.execute(
+            "UPDATE timeline_items SET rev = ?, status = ?, ended_at = ? "
+            "WHERE item_id = ? AND status = ?",
+            (
+                rev,
+                TimelineItemStatus.COMPLETED.value,
+                new_ended,
+                existing.item_id,
+                TimelineItemStatus.PENDING.value,
+            ),
+        )
+        return existing.model_copy(
+            update={
+                "rev": str(rev),
+                "status": TimelineItemStatus.COMPLETED,
+                "ended_at": new_ended,
+            }
+        )
 
     def update_seen_seq(self, conn: sqlite3.Connection, seen_seq: int) -> None:
         _require_write_transaction(conn)

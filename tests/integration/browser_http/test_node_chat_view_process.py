@@ -26,7 +26,7 @@ _ROWS: TypeAdapter[list[dict[str, JsonValue]]] = TypeAdapter(list[dict[str, Json
 
 def _timeline(response: httpx.Response) -> list[dict[str, JsonValue]]:
     assert response.status_code == 200
-    return _ROWS.validate_python(_VALUES.validate_json(response.content)["entries"])
+    return _ROWS.validate_python(_VALUES.validate_json(response.content)["items"])
 
 
 async def _scoped_send(client: httpx.AsyncClient, key: str, content: str) -> httpx.Response:
@@ -76,14 +76,7 @@ async def _exercise_chat_view(
     replayed = _VALUES.validate_json(repeat.content)
     assert accepted["inserted"] is True and replayed["inserted"] is False
     assert accepted["inbox_id"] == replayed["inbox_id"]
-    timeline = await get_when(
-        local,
-        f"{_AGENT_ROUTE}/timeline",
-        lambda response: any(row["status"] == "completed" for row in _timeline(response)),
-    )
-    (latest,) = _timeline(timeline)
-    position = latest["publication_seq"]
-    assert isinstance(position, str)
+    position = await _wait_for_latest_reply_seq(local)
     assert (await _user_chat_view(remote))["unread"] is True
     seen = await _write_chat_view(local, "advance_chat_seen", up_to_seq=position)
     assert seen["seen_seq"] == position
@@ -159,3 +152,22 @@ async def test_chat_view_preferences_use_the_current_host_and_survive_restart(
         assert conn.execute("SELECT agent_id FROM user_sends").fetchall() == [(42,)]
     with USER_SENDS_DB.read(source / "turn-activity.sqlite3", timeout_s=3) as conn:
         assert conn.execute("SELECT agent_id FROM user_sends").fetchall() == []
+
+
+async def _wait_for_latest_reply_seq(local: httpx.AsyncClient) -> str:
+    timeline = await get_when(
+        local,
+        f"{_AGENT_ROUTE}/timeline",
+        lambda response: any(
+            row["kind"] == "assistant_message" and row["user_facing"] is True
+            for row in _timeline(response)
+        ),
+    )
+    latest = next(
+        row
+        for row in reversed(_timeline(timeline))
+        if row["kind"] == "assistant_message" and row["user_facing"] is True
+    )
+    position = latest["seq"]
+    assert isinstance(position, str)
+    return position

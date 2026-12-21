@@ -165,7 +165,7 @@ async def test_archived_agent_history_is_unavailable_without_publications(
     AGENT_DB.ensure(database, darwin=False, timeout_s=3)
     with AGENT_DB.write(database, darwin=False, timeout_s=3) as conn:
         AgentAuthorityStore(CLUSTER, AGENT, "mini").initialize(conn)
-        _ = conn.execute("DROP TABLE agent_publications")
+        _ = conn.execute("DROP TABLE timeline_items")
     config = configure_node(home, host_port, activate=False)
     history = f"{_AGENT_ROUTE}/history"
     async with (
@@ -196,7 +196,9 @@ async def test_archived_agent_history_is_unavailable_with_a_malformed_row(
     host_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     database = seed_publications(home)
     with AGENT_DB.write(database, darwin=False, timeout_s=3) as conn:
-        _ = conn.execute("UPDATE agent_publications SET created_at = 'not-a-date' WHERE id = 12000")
+        _ = conn.execute(
+            "UPDATE timeline_items SET created_at = 'not-a-date' WHERE kind = 'assistant_message'"
+        )
     config = configure_node(home, host_port, activate=False)
     history = f"{_AGENT_ROUTE}/history"
     async with (

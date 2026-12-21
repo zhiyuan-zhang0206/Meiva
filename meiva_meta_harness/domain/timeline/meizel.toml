@@ -1,6 +1,7 @@
-exports = ["v4_migration.py", "v4_migration_db.py", "v4_migration_types.py", "v4_store.py"]
+exports = ["mapping.py", "v4_migration.py", "v4_migration_db.py", "v4_migration_types.py", "v4_store.py"]
 
 [uses]
+"mapping.py" = ["v4_store.py"]
 "v4_migration_mapping.py" = ["v4_migration_types.py"]
 "v4_migration_db.py" = ["v4_migration_mapping.py", "v4_migration_types.py"]
 "v4_migration.py" = ["v4_migration_db.py", "v4_migration_mapping.py", "v4_migration_types.py"]

@@ -11,12 +11,6 @@
 import {
   Bot,
   Clock,
-  Eye,
-  FileText,
-  Info,
-  Mail,
-  Paperclip,
-  Settings,
   Sparkles,
   Terminal,
   User,
@@ -29,6 +23,7 @@ import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 
 import { markerVisual } from "./markers";
+import { resolveSystemNoteVisual } from "./model/note-registry";
 import { classifyMarker, isSilentMarker } from "./model/marker-classify";
 import { inboundKind } from "./model/runs";
 import { externalAgentName, inboundAgentSender } from "@/lib/format/inbound-source";
@@ -67,56 +62,31 @@ export interface CardConfig {
   readonly ownQuoteBody?: boolean;
 }
 
-function systemInboundMeta(source: string | null): {
-  readonly icon: LucideIcon;
-  readonly title: string;
-} {
-  const s = source ?? "";
-  if (s === "shell" || s.startsWith("shell:")) {
-    return { icon: Terminal, title: "Shell" };
-  }
-  if (s === "watcher" || s.startsWith("watcher:")) {
-    return { icon: Eye, title: "Watcher" };
-  }
-  if (s === "schedule" || s.startsWith("schedule:")) {
-    return { icon: Clock, title: "Schedule" };
-  }
-  return { icon: Info, title: "System" };
-}
-
 export function inboundChatAuthor(
   item: BackendTimelineItem,
   roster?: Parameters<typeof inboundAgentSender>[1],
 ): string | null {
-  if (item.kind !== "inbound_chat") return null;
-  const kind = inboundKind(item.source);
-  if (kind === "human") return "Human";
-  if (kind === "agent") {
-    const { id, label, alias } = inboundAgentSender(item.source ?? "", roster);
-    if (label) return alias ? `${label} (#${alias})` : label;
-    const displayId = alias ? `#${alias}` : id;
-    return `Agent ${displayId}`;
-  }
-  if (kind === "external_agent") {
-    return `External agent ${externalAgentName(item.source ?? "")}`;
+  if (item.kind === "user_message") return "Human";
+  if (item.kind === "system_note" && item.note_type === "peer_message") {
+    const kind = inboundKind(item.source);
+    if (kind === "agent") {
+      const { id, label, alias } = inboundAgentSender(item.source ?? "", roster);
+      if (label) return alias ? `${label} (#${alias})` : label;
+      return `Agent ${alias ? `#${alias}` : id}`;
+    }
+    if (kind === "external_agent") {
+      return `External agent ${externalAgentName(item.source ?? "")}`;
+    }
+    return item.input_sender_label ?? item.source ?? "Peer";
   }
   return null;
 }
 
 export function messageCardConfig(
-  item: BackendTimelineItem, roster?: Parameters<typeof inboundAgentSender>[1],
+  item: BackendTimelineItem, _roster?: Parameters<typeof inboundAgentSender>[1],
 ): CardConfig | null {
   switch (item.kind) {
-    case "system_prompt":
-      return {
-        rich: null,
-        icon: Settings,
-        title: "System prompt",
-        fixedDefault: false,
-        showTimestamp: false,
-        copy: false,
-      };
-    case "agent_reasoning":
+    case "reasoning":
       return {
         rich: "reasoning",
         icon: Sparkles,
@@ -125,16 +95,16 @@ export function messageCardConfig(
         showTimestamp: true,
         copy: false,
       };
-    case "agent_code":
+    case "tool_call":
       return {
         rich: "code",
-        icon: toolCallIcon(item.source),
+        icon: toolCallIcon(item.tool_name ?? item.source),
         title: null,
         fixedDefault: false,
         showTimestamp: false,
         copy: false,
       };
-    case "code_output":
+    case "tool_call_output":
       return {
         rich: "output",
         icon: Terminal,
@@ -143,7 +113,7 @@ export function messageCardConfig(
         showTimestamp: true,
         copy: false,
       };
-    case "agent_chat": {
+    case "assistant_message":
       return {
         rich: null,
         icon: Bot,
@@ -152,83 +122,40 @@ export function messageCardConfig(
         showTimestamp: true,
         copy: true,
       };
-    }
-    case "attach":
+    case "user_message":
       return {
         rich: null,
-        icon: Paperclip,
-        title: "Attached files",
-        fixedDefault: false,
+        icon: User,
+        title: "Human",
+        fixedDefault: true,
         showTimestamp: true,
-        copy: false,
+        copy: true,
       };
-    case "inbound_chat": {
-      const kind = inboundKind(item.source);
-      if (kind === "agent") {
-        const { id, label, alias } = inboundAgentSender(item.source ?? "", roster);
-        const displayId = alias ? `#${alias}` : id;
-        const sender = label ? (alias ? `${label} (#${alias})` : label) : `Agent ${displayId}`;
+    case "system_note": {
+      if (item.note_type && item.note_type !== "platform_notice") {
+        const visual = resolveSystemNoteVisual(item);
         return {
           rich: null,
-          icon: Mail,
-          title: `Message from ${sender}`,
+          icon: visual.icon,
+          title: visual.title,
           fixedDefault: false,
-          showTimestamp: true,
-          copy: true,
+          showTimestamp: item.show_timestamp,
+          copy: item.note_type === "peer_message",
         };
       }
-      if (kind === "external_agent") {
-        const name = externalAgentName(item.source ?? "");
-        return {
-          rich: null,
-          icon: Mail,
-          title: `Message from external agent ${name}`,
-          fixedDefault: false,
-          showTimestamp: true,
-          copy: true,
-        };
-      }
-      if (kind === "human") {
-        return {
-          rich: null,
-          icon: User,
-          title: "Human",
-          fixedDefault: true,
-          showTimestamp: true,
-          copy: true,
-        };
-      }
-      const meta = systemInboundMeta(item.source);
-      return {
-        rich: null,
-        icon: meta.icon,
-        title: meta.title,
-        fixedDefault: false,
-        showTimestamp: true,
-        copy: false,
-      };
-    }
-    case "inbound_compact_summary":
-      return {
-        rich: null,
-        icon: FileText,
-        title: "Compact summary",
-        fixedDefault: false,
-        showTimestamp: true,
-        copy: false,
-      };
-    case "inbound_compact_request":
-      return {
-        rich: null,
-        icon: FileText,
-        title: "Compact request",
-        fixedDefault: false,
-        showTimestamp: true,
-        copy: false,
-      };
-    case "system_marker": {
       if (isSilentMarker(item.source, item.payload)) return null;
       const cls = classifyMarker(item.source, item.payload);
+      if (cls.kind === "unrecognized") {
+        const visual = resolveSystemNoteVisual(item);
+        return {
+          rich: null,
+          icon: visual.icon,
+          title: visual.title,
+          fixedDefault: false,
+          showTimestamp: item.show_timestamp,
+          copy: false,
+        };
+      }
       const v = markerVisual(cls);
       return {
         rich: null,
@@ -237,7 +164,7 @@ export function messageCardConfig(
         fixedDefault: false,
         showTimestamp: item.show_timestamp,
         copy: false,
-        ownQuoteBody: cls.kind === "error" || cls.kind === "unrecognized",
+        ownQuoteBody: cls.kind === "error",
       };
     }
   }

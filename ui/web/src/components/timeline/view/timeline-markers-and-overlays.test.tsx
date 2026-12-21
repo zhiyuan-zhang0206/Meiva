@@ -8,31 +8,31 @@ import { LoadOlderSpinner } from "../overlays";
 afterEach(cleanupTimelineTest);
 describe("ItemView: system_marker → LifecycleChip", () => {
   it("source='lifecycle_terminate' → Terminated chip", () => {
-    render(<TimelineView items={[makeItem({ kind: "system_marker", source: "lifecycle_terminate", payload: "[ts] You are terminated by user" })]} />);
+    render(<TimelineView items={[makeItem({ kind: "system_note", source: "lifecycle_terminate", payload: "[ts] You are terminated by user" })]} />);
     revealCollapsedCards();
     expect(screen.getByText("Terminated")).toBeTruthy();
     expect(screen.getByText(/terminated by user/)).toBeTruthy();
   });
   it("source='lifecycle_restart' → Restarted chip", () => {
-    render(<TimelineView items={[makeItem({ kind: "system_marker", source: "lifecycle_restart", payload: "[ts] You have been restarted" })]} />);
+    render(<TimelineView items={[makeItem({ kind: "system_note", source: "lifecycle_restart", payload: "[ts] You have been restarted" })]} />);
     revealCollapsedCards();
     expect(screen.getByText("Restarted")).toBeTruthy();
   });
   it("source='lifecycle_resurrect' → Resurrected chip", () => {
-    render(<TimelineView items={[makeItem({ kind: "system_marker", source: "lifecycle_resurrect", payload: "[ts] resurrected" })]} />);
+    render(<TimelineView items={[makeItem({ kind: "system_note", source: "lifecycle_resurrect", payload: "[ts] resurrected" })]} />);
     revealCollapsedCards();
     expect(screen.getByText("Resurrected")).toBeTruthy();
   });
   it("source='lifecycle_interrupt' → Interrupted chip naming who interrupted", () => {
-    render(<TimelineView items={[makeItem({ kind: "system_marker", source: "lifecycle_interrupt", payload: "[ts] Your running turn was interrupted by agent:7. Their message follows." })]} />);
+    render(<TimelineView items={[makeItem({ kind: "system_note", source: "lifecycle_interrupt", payload: "[ts] Your running turn was interrupted by agent:7. Their message follows." })]} />);
     revealCollapsedCards();
     expect(screen.getByText("Interrupted")).toBeTruthy();
     expect(screen.getByText(/interrupted by agent:7/)).toBeTruthy();
   });
   it("source='lifecycle_unknown' → UnknownMarkerChip red alarm asking for a reload", () => {
-    render(<TimelineView items={[makeItem({ kind: "system_marker", source: "lifecycle_future", payload: "x" })]} />);
+    render(<TimelineView items={[makeItem({ kind: "system_note", source: "lifecycle_future", payload: "x" })]} />);
     revealCollapsedCards();
-    expect(screen.getByText(/Unrecognized system_marker/)).toBeTruthy();
+    expect(screen.getByTestId("marker-unrecognized")).toBeTruthy();
     expect(screen.getByTestId("marker-unrecognized-reload").textContent).toMatch(/Reload/);
   });
 });
@@ -41,17 +41,17 @@ describe("ItemView: system_marker → ephemeral by payload", () => {
   it("payload='exec_start' → unrecognized alarm without the reload hint (untagged, not a stale page)", () => {
     render(
       <TimelineView
-        items={[makeItem({ kind: "system_marker", payload: "exec_start" })]}
+        items={[makeItem({ kind: "system_note", payload: "exec_start" })]}
       />,
     );
     revealCollapsedCards();
-    expect(screen.getByText(/Unrecognized system_marker/)).toBeTruthy();
+    expect(screen.getByTestId("marker-unrecognized")).toBeTruthy();
     expect(screen.queryByTestId("marker-unrecognized-reload")).toBeNull();
   });
   it("payload='compact_done' → no visible marker (internal event)", () => {
     render(
       <TimelineView
-        items={[makeItem({ kind: "system_marker", payload: "compact_done" })]}
+        items={[makeItem({ kind: "system_note", payload: "compact_done" })]}
       />,
     );
     expect(screen.queryByText(/compact complete/)).toBeNull();
@@ -59,7 +59,7 @@ describe("ItemView: system_marker → ephemeral by payload", () => {
   it("payload='cancelled' → silent, not rendered (stop button has no UI noise)", () => {
     render(
       <TimelineView
-        items={[makeItem({ kind: "system_marker", payload: "cancelled" })]}
+        items={[makeItem({ kind: "system_note", payload: "cancelled" })]}
       />,
     );
     expect(screen.queryByText(/cancelled/)).toBeNull();
@@ -68,9 +68,9 @@ describe("ItemView: system_marker → ephemeral by payload", () => {
     render(
       <TimelineView
         items={[
-          makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "step 1", started_at: "2026-05-15T12:00:00.000Z", ended_at: "2026-05-15T12:00:00.500Z" }),
-          makeItem({ item_id: "2.0", kind: "system_marker", payload: "status:Cancellation requested." }),
-          makeItem({ item_id: "3.0", kind: "agent_reasoning", payload: "step 2", started_at: "2026-05-15T12:00:00.500Z", ended_at: "2026-05-15T12:00:01.000Z" }),
+          makeItem({ item_id: "1.0", kind: "reasoning", payload: "step 1", started_at: "2026-05-15T12:00:00.000Z", ended_at: "2026-05-15T12:00:00.500Z" }),
+          makeItem({ item_id: "2.0", kind: "system_note", payload: "status:Cancellation requested." }),
+          makeItem({ item_id: "3.0", kind: "reasoning", payload: "step 2", started_at: "2026-05-15T12:00:00.500Z", ended_at: "2026-05-15T12:00:01.000Z" }),
         ]}
       />,
     );
@@ -82,7 +82,7 @@ describe("ItemView: system_marker → ephemeral by payload", () => {
     render(
       <TimelineView
         items={[
-          makeItem({ kind: "system_marker", payload: "compact_request:context too long" }),
+          makeItem({ kind: "system_note", payload: "compact_request:context too long" }),
         ]}
       />,
     );
@@ -92,7 +92,7 @@ describe("ItemView: system_marker → ephemeral by payload", () => {
     render(
       <TimelineView
         items={[
-          makeItem({ kind: "system_marker", payload: "error:redis disconnected" }),
+          makeItem({ kind: "system_note", payload: "error:redis disconnected" }),
         ]}
       />,
     );
@@ -103,12 +103,12 @@ describe("ItemView: system_marker → ephemeral by payload", () => {
     render(
       <TimelineView
         items={[
-          makeItem({ kind: "system_marker", payload: "future_kind_not_adapted" }),
+          makeItem({ kind: "system_note", payload: "future_kind_not_adapted" }),
         ]}
       />,
     );
     revealCollapsedCards();
-    expect(screen.getByText(/Unrecognized system_marker/)).toBeTruthy();
+    expect(screen.getByTestId("marker-unrecognized")).toBeTruthy();
   });
 });
 
@@ -118,7 +118,7 @@ describe("ItemView: system_marker → system_note chip", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "system_marker",
+            kind: "system_note",
             source: "sdk_hint",
             payload: "[system] use meiva.agents.send_message",
           }),
@@ -130,14 +130,14 @@ describe("ItemView: system_marker → system_note chip", () => {
     expect(
       screen.getByText(/use meiva\.agents\.send_message/),
     ).toBeTruthy();
-    expect(screen.queryByText(/Unrecognized system_marker/)).toBeNull();
+    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
   });
   it("source='memory' → dedicated Memory chip (distinct from a guidance note)", () => {
     render(
       <TimelineView
         items={[
           makeItem({
-            kind: "system_marker",
+            kind: "system_note",
             source: "memory",
             payload: "[system] your standing memory",
           }),
@@ -148,14 +148,14 @@ describe("ItemView: system_marker → system_note chip", () => {
     expect(screen.getByText("Memory")).toBeTruthy();
     expect(screen.queryByText("Note")).toBeNull();
     expect(screen.getByText(/your standing memory/)).toBeTruthy();
-    expect(screen.queryByText(/Unrecognized system_marker/)).toBeNull();
+    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
   });
   it("source='compact_reminder' → neutral Note chip", () => {
     render(
       <TimelineView
         items={[
           makeItem({
-            kind: "system_marker",
+            kind: "system_note",
             source: "compact_reminder",
             payload: "[system] wind down soon",
           }),
@@ -164,14 +164,14 @@ describe("ItemView: system_marker → system_note chip", () => {
     );
     revealCollapsedCards();
     expect(screen.getByText("Note")).toBeTruthy();
-    expect(screen.queryByText(/Unrecognized system_marker/)).toBeNull();
+    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
   });
   it("source='security' → neutral Note chip", () => {
     render(
       <TimelineView
         items={[
           makeItem({
-            kind: "system_marker",
+            kind: "system_note",
             source: "security",
             payload: "[security note] sensitive content detected",
           }),
@@ -181,14 +181,14 @@ describe("ItemView: system_marker → system_note chip", () => {
     revealCollapsedCards();
     expect(screen.getByText("Note")).toBeTruthy();
     expect(screen.getByText(/sensitive content detected/)).toBeTruthy();
-    expect(screen.queryByText(/Unrecognized system_marker/)).toBeNull();
+    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
   });
   it("source='context' → neutral Note chip", () => {
     render(
       <TimelineView
         items={[
           makeItem({
-            kind: "system_marker",
+            kind: "system_note",
             source: "context",
             payload: "[context note] additional context injected",
           }),
@@ -198,14 +198,14 @@ describe("ItemView: system_marker → system_note chip", () => {
     revealCollapsedCards();
     expect(screen.getByText("Note")).toBeTruthy();
     expect(screen.getByText(/additional context injected/)).toBeTruthy();
-    expect(screen.queryByText(/Unrecognized system_marker/)).toBeNull();
+    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
   });
   it("source='project_skills' → neutral Note chip", () => {
     render(
       <TimelineView
         items={[
           makeItem({
-            kind: "system_marker",
+            kind: "system_note",
             source: "project_skills",
             payload: "[project_skills note] project skills listed here",
           }),
@@ -215,14 +215,14 @@ describe("ItemView: system_marker → system_note chip", () => {
     revealCollapsedCards();
     expect(screen.getByText("Note")).toBeTruthy();
     expect(screen.getByText(/project skills listed here/)).toBeTruthy();
-    expect(screen.queryByText(/Unrecognized system_marker/)).toBeNull();
+    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
   });
   it("source='new_skills' → neutral Note chip", () => {
     render(
       <TimelineView
         items={[
           makeItem({
-            kind: "system_marker",
+            kind: "system_note",
             source: "new_skills",
             payload: "[system] Skills installed since your index was built: web-ai",
           }),
@@ -232,14 +232,14 @@ describe("ItemView: system_marker → system_note chip", () => {
     revealCollapsedCards();
     expect(screen.getByText("Note")).toBeTruthy();
     expect(screen.getByText(/Skills installed since your index was built/)).toBeTruthy();
-    expect(screen.queryByText(/Unrecognized system_marker/)).toBeNull();
+    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
   });
   it("source='skill_recall' → neutral Note chip", () => {
     render(
       <TimelineView
         items={[
           makeItem({
-            kind: "system_marker",
+            kind: "system_note",
             source: "skill_recall",
             payload: "[system] These skills look relevant to the current request: web-ai",
           }),
@@ -249,14 +249,14 @@ describe("ItemView: system_marker → system_note chip", () => {
     revealCollapsedCards();
     expect(screen.getByText("Note")).toBeTruthy();
     expect(screen.getByText(/look relevant to the current request/)).toBeTruthy();
-    expect(screen.queryByText(/Unrecognized system_marker/)).toBeNull();
+    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
   });
   it("source='preloaded_skills' → neutral Note chip", () => {
     render(
       <TimelineView
         items={[
           makeItem({
-            kind: "system_marker",
+            kind: "system_note",
             source: "preloaded_skills",
             payload: "[system] Preloaded skills — full body of ultra_speed here",
           }),
@@ -266,27 +266,27 @@ describe("ItemView: system_marker → system_note chip", () => {
     revealCollapsedCards();
     expect(screen.getByText("Note")).toBeTruthy();
     expect(screen.getByText(/full body of ultra_speed/)).toBeTruthy();
-    expect(screen.queryByText(/Unrecognized system_marker/)).toBeNull();
+    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
   });
 });
 
 describe("ItemView: inbound_compact_*", () => {
   function expectNoUnrecognizedAlarm() {
-    expect(screen.queryByText(/Unrecognized system_marker/)).toBeNull();
+    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
   }
   it("inbound_compact_summary renders envelope", () => {
     render(
       <TimelineView
         items={[
           makeItem({
-            kind: "inbound_compact_summary",
+            kind: "system_note", note_type: "compact_summary", note_harness: "meiva",
             payload: "Compact summary [ts]:\n\nbody text",
           }),
         ]}
       />,
     );
     revealCollapsedCards();
-    const matches = screen.getAllByText(/Compact summary/);
+    const matches = screen.getAllByText(/Context summary|Compact summary/);
     expect(matches.length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText(/body text/)).toBeTruthy();
     expectNoUnrecognizedAlarm();
@@ -296,7 +296,7 @@ describe("ItemView: inbound_compact_*", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "inbound_compact_request",
+            kind: "system_note", note_type: "compact_request", note_harness: "meiva",
             payload: "Compact request [ts]:\n\nplease compact",
           }),
         ]}
@@ -313,7 +313,7 @@ describe("CopyButton", () => {
     render(
       <TimelineView
         items={[
-          makeItem({ kind: "agent_chat", payload: "streaming...", partial: true }),
+          makeItem({ kind: "assistant_message", payload: "streaming...", partial: true }),
         ]}
       />,
     );
@@ -322,7 +322,7 @@ describe("CopyButton", () => {
   it("final agent_chat shows CopyButton (icon-only, aria-label)", () => {
     render(
       <TimelineView
-        items={[makeItem({ kind: "agent_chat", payload: "done" })]}
+        items={[makeItem({ kind: "assistant_message", payload: "done" })]}
       />,
     );
     expect(screen.getByLabelText("Copy message")).toBeTruthy();
@@ -334,9 +334,9 @@ describe("Scroll-to-bottom button + multi-item render order", () => {
     render(
       <TimelineView
         items={[
-          makeItem({ item_id: "1", kind: "agent_chat", payload: "first" }),
-          makeItem({ item_id: "2", kind: "agent_chat", payload: "second" }),
-          makeItem({ item_id: "3", kind: "agent_chat", payload: "third" }),
+          makeItem({ item_id: "1", kind: "assistant_message", payload: "first" }),
+          makeItem({ item_id: "2", kind: "assistant_message", payload: "second" }),
+          makeItem({ item_id: "3", kind: "assistant_message", payload: "third" }),
         ]}
       />,
     );
@@ -345,16 +345,16 @@ describe("Scroll-to-bottom button + multi-item render order", () => {
   });
   it("ScrollArea wraps the content", () => {
     render(
-      <TimelineView items={[makeItem({ kind: "agent_chat", payload: "x" })]} />,
+      <TimelineView items={[makeItem({ kind: "assistant_message", payload: "x" })]} />,
     );
     expect(screen.getByTestId("scroll-area")).toBeTruthy();
   });
   it("timeline viewport disables scroll anchoring (overflow-anchor: none)", () => {
-    render(<TimelineView items={[makeItem({ kind: "agent_chat", payload: "x" })]} />);
+    render(<TimelineView items={[makeItem({ kind: "assistant_message", payload: "x" })]} />);
     expect(screen.getByTestId("scroll-viewport").className).toContain("overflow-anchor");
   });
   it("timeline viewport contains overscroll (does not chain to the page)", () => {
-    render(<TimelineView items={[makeItem({ kind: "agent_chat", payload: "x" })]} />);
+    render(<TimelineView items={[makeItem({ kind: "assistant_message", payload: "x" })]} />);
     expect(screen.getByTestId("scroll-viewport").className).toContain("overscroll-y-contain");
   });
   // meiva:note
@@ -406,7 +406,7 @@ describe("cold-load spinner", () => {
     expect(screen.getByText(/Loading conversation…/).className).toContain("sr-only");
   });
   it("retained content stays readable under the qualification disc until loading ends", () => {
-    const items = [makeItem({ kind: "agent_chat", payload: "hi" })];
+    const items = [makeItem({ kind: "assistant_message", payload: "hi" })];
     const { rerender } = render(<TimelineView items={items} loading />);
     expectTopFloatingDisc(screen.getByTestId("cold-load-spinner"));
     expect(screen.getByTestId("cold-load-ring")).toBeTruthy();
@@ -451,7 +451,7 @@ describe("loading ring motion (cold load, pull strip, scroll-to-bottom)", () => 
 
 describe("load-older circle (revealed above the messages)", () => {
   it("loadingOlder=false → spinner present in floating disc but hidden (opacity-0) and hidden from assistive tech", () => {
-    render(<TimelineView items={[makeItem({ kind: "agent_chat", payload: "x" })]} />);
+    render(<TimelineView items={[makeItem({ kind: "assistant_message", payload: "x" })]} />);
     const label = screen.getByText(/Loading earlier messages/);
     const overlay = label.closest("div");
     expectTopFloatingDisc(overlay);
@@ -461,7 +461,7 @@ describe("load-older circle (revealed above the messages)", () => {
   });
   it("readerLoadingOlder=true → spinner visible (opacity-100) inside the floating disc, stays mounted at the top, exposed to assistive tech", () => {
     render(
-      <TimelineView items={[makeItem({ kind: "agent_chat", payload: "x" })]} loadingOlder readerLoadingOlder />,
+      <TimelineView items={[makeItem({ kind: "assistant_message", payload: "x" })]} loadingOlder readerLoadingOlder />,
     );
     const label = screen.getByText(/Loading earlier messages/);
     const overlay = label.closest("div");
@@ -473,20 +473,20 @@ describe("load-older circle (revealed above the messages)", () => {
   });
 
   it("loadingOlder=false → the hidden overlay runs no spin animation", () => {
-    render(<TimelineView items={[makeItem({ kind: "agent_chat", payload: "x" })]} />);
+    render(<TimelineView items={[makeItem({ kind: "assistant_message", payload: "x" })]} />);
     const overlay = screen.getByTestId("load-older-spinner");
     expect(overlay.className).toContain("opacity-0");
     expect(overlay.querySelector(".animate-spin")).toBeNull();
   });
   it("pointer-events-none in BOTH states — the overlay never captures the scroll gesture that triggered it", () => {
     const { rerender } = render(
-      <TimelineView items={[makeItem({ kind: "agent_chat", payload: "x" })]} />,
+      <TimelineView items={[makeItem({ kind: "assistant_message", payload: "x" })]} />,
     );
     expect(
       screen.getByText(/Loading earlier messages/).closest("div")?.className,
     ).toContain("pointer-events-none");
     rerender(
-      <TimelineView items={[makeItem({ kind: "agent_chat", payload: "x" })]} loadingOlder readerLoadingOlder />,
+      <TimelineView items={[makeItem({ kind: "assistant_message", payload: "x" })]} loadingOlder readerLoadingOlder />,
     );
     expect(
       screen.getByText(/Loading earlier messages/).closest("div")?.className,
@@ -494,12 +494,12 @@ describe("load-older circle (revealed above the messages)", () => {
   });
   it("re-render with the load flipping true→false does not remount the overlay (same node, opacity only)", () => {
     const { rerender } = render(
-      <TimelineView items={[makeItem({ kind: "agent_chat", payload: "x" })]} loadingOlder readerLoadingOlder />,
+      <TimelineView items={[makeItem({ kind: "assistant_message", payload: "x" })]} loadingOlder readerLoadingOlder />,
     );
     const nodeWhileLoading = screen.getByText(/Loading earlier messages/).closest("div");
     rerender(
       <TimelineView
-        items={[makeItem({ kind: "agent_chat", payload: "x" })]}
+        items={[makeItem({ kind: "assistant_message", payload: "x" })]}
         loadingOlder={false}
         readerLoadingOlder={false}
       />,

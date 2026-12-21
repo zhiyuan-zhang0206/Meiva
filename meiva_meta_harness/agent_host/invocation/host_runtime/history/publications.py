@@ -1,18 +1,17 @@
-"""Read an Agent's committed publication history in canonical order."""
+"""Read an Agent's committed `assistant_message` history from Timeline v4."""
 
 from __future__ import annotations
 
+from datetime import datetime
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from typing import TypedDict
 from uuid import UUID
 
+from base.api_contracts.conversation.timeline_v4 import TimelineBodyState
+from base.host.boundary.untyped import object_sequence
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.domain.to_user.delivery.read_state import read_state
-from meiva_meta_harness.domain.to_user.delivery.sqlite_store import (
-    StoredPublicationEvent,
-    publications_after,
-)
 
 
 class HistoryEntry(TypedDict):
@@ -42,18 +41,32 @@ def read_history(
 
 def _read_rows(conn: Connection, *, after_id: int, limit: int) -> list[HistoryEntry]:
     seen = read_state(conn).seen_seq
-    return [
-        _entry(event, seen=seen)
-        for event in publications_after(conn, after_id=after_id, limit=limit)
-    ]
-
-
-def _entry(event: StoredPublicationEvent, *, seen: int) -> HistoryEntry:
-    publication = event.publication
-    return {
-        "publication_id": str(publication.id),
-        "created_at": publication.created_at.isoformat(),
-        "content": publication.content,
-        "reply_unavailable": publication.content is None,
-        "seen": event.timeline_seq <= seen,
-    }
+    rows = object_sequence(
+        conn.execute(
+            """
+            SELECT seq, created_at, payload, body_state
+            FROM timeline_items
+            WHERE kind = 'assistant_message' AND user_facing = 1 AND seq > ?
+            ORDER BY seq ASC LIMIT ?
+            """,
+            (after_id, limit),
+        ).fetchall()
+    )
+    entries: list[HistoryEntry] = []
+    for row in rows:
+        match row:
+            case (int() as seq, str() as created_at, str() as payload, str() as body_state):
+                _ = datetime.fromisoformat(created_at)
+                unavailable = body_state == TimelineBodyState.UNAVAILABLE.value
+                entries.append(
+                    {
+                        "publication_id": str(seq),
+                        "created_at": created_at,
+                        "content": None if unavailable else payload,
+                        "reply_unavailable": unavailable,
+                        "seen": seq <= seen,
+                    }
+                )
+            case _:
+                raise ValueError("Malformed timeline assistant_message row")
+    return entries

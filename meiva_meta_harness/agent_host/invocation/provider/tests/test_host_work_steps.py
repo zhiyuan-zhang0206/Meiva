@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from base.api_contracts.harness.values import TimelineItem
@@ -39,17 +40,16 @@ async def test_work_items_wait_for_input_and_keep_only_parent_activity() -> None
     )
     assert not recorded
     await work.observe(InputInContext("key", *origin), origin, admitted=True)
-    before = tuple(recorded)
+    assert all(item.kind != "tool_call_output" for item in recorded.values())
     await work.observe(
         ToolResult(turn, "provider-id", True, "exit status 1"), origin, admitted=True
     )
-    assert tuple(recorded) == before
     items = tuple(recorded.values())
     assert [(item.kind, item.payload) for item in items] == [
-        ("agent_reasoning", "A **thought**"),
-        ("agent_chat", "A private note"),
-        ("agent_code", "ls -l"),
-        ("code_output", "Error\nexit status 1"),
+        ("reasoning", "A **thought**"),
+        ("assistant_message", "A private note"),
+        ("tool_call", "ls -l"),
+        ("tool_call_output", "Error\nexit status 1"),
     ]
     assert not items[1].user_facing
     assert items[2].source == "Bash" and not items[2].activity_pending
@@ -66,10 +66,10 @@ async def test_work_items_keep_more_than_64_steps_and_stop_at_a_generation_chang
     for index in range(70):
         await work.observe(ToolUse(origin[0], str(index), "Bash", {}), origin, admitted=False)
     await work.observe(InputInContext("key", *origin), origin, admitted=True)
-    assert len(recorded) == 140
+    assert len(recorded) == 70
     await work.observe(TurnStarted(origin[0], TurnOrigin.INPUT, ("key",), 6), origin, admitted=True)
     await work.observe(ToolResult(origin[0], "1", False, "stale"), origin, admitted=True)
-    assert len(recorded) == 140
+    assert len(recorded) == 70
 
 
 async def test_native_tool_evidence_releases_only_its_own_call_and_result() -> None:
@@ -109,26 +109,17 @@ async def test_host_work_items_record_start_and_settlement() -> None:
     work = ProviderWorkSteps(publish, clock=lambda: now)
     origin = ("turn", 1)
     await work.observe(ReasoningDelta("turn", "Thinking", "reason"), origin, admitted=True)
-    assert recorded["agent_reasoning"].started_at == now.isoformat()
-    assert recorded["agent_reasoning"].ended_at is None
-    now += timedelta(seconds=2)
-    await work.observe(ToolUse("turn", "tool", "Read", {}), origin, admitted=True)
-    assert recorded["agent_reasoning"].ended_at == now.isoformat()
-    assert recorded["agent_reasoning"].activity_pending is None
-    for kind in ("agent_code", "code_output"):
-        assert recorded[kind].started_at == now.isoformat()
-        assert recorded[kind].activity_pending is True
-        assert recorded[kind].ended_at is None
-    now += timedelta(seconds=3)
-    await work.observe(ToolResult("turn", "tool", False, "Done"), origin, admitted=True)
-    for kind in ("agent_code", "code_output"):
-        assert recorded[kind].started_at == (now - timedelta(seconds=3)).isoformat()
-        assert recorded[kind].ended_at == now.isoformat()
-        assert recorded[kind].activity_pending is None
-    await work.observe(ReasoningDelta("turn", "Second thought", "second"), origin, admitted=True)
-    now += timedelta(seconds=4)
-    await work.observe(TextBlockCompleted("turn", "second", "reasoning"), origin, admitted=True)
-    assert recorded["agent_reasoning"].ended_at == now.isoformat()
+    assert recorded["reasoning"].started_at == now.isoformat()
+    assert recorded["reasoning"].ended_at is None
+
+    def _advance(delta: timedelta) -> datetime:
+        nonlocal now
+        now += delta
+        return now
+
+    await _assert_tool_lifecycle(work, recorded, origin, _advance)
+
+    await _assert_second_reasoning_settles(work, recorded, origin, _advance)
 
 
 async def test_proven_tools_before_confirm_preserve_chronological_ordinal_order() -> None:
@@ -182,12 +173,12 @@ async def test_proven_tools_before_confirm_preserve_chronological_ordinal_order(
     await work.observe(InputInContext(key, turn, generation), origin, admitted=True, input_key=key)
     ordered = [item for _, item in sorted(recorded.values(), key=lambda pair: pair[0])]
     assert [(item.kind, item.payload) for item in ordered] == [
-        ("agent_reasoning", "First thought"),
-        ("agent_code", "Read"),
-        ("code_output", "file-contents"),
-        ("agent_reasoning", "Second thought"),
-        ("agent_code", "ls"),
-        ("code_output", "ok"),
+        ("reasoning", "First thought"),
+        ("tool_call", "Read"),
+        ("tool_call_output", "file-contents"),
+        ("reasoning", "Second thought"),
+        ("tool_call", "ls"),
+        ("tool_call_output", "ok"),
     ]
 
 
@@ -252,10 +243,10 @@ async def test_post_steering_tool_calls_with_steered_input_key_are_preserved() -
         input_keys=accepted,
     )
     assert [(item.kind, item.payload) for item in recorded.values()] == [
-        ("agent_code", "Read"),
-        ("code_output", "before"),
-        ("agent_code", "pwd"),
-        ("code_output", "/workspace"),
+        ("tool_call", "Read"),
+        ("tool_call_output", "before"),
+        ("tool_call", "pwd"),
+        ("tool_call_output", "/workspace"),
     ]
 
 
@@ -283,9 +274,45 @@ async def test_summary_burst_reasoning_measures_full_thinking_gap() -> None:
     now = t0 + timedelta(seconds=25, milliseconds=1)
     await work.observe(ToolUse("turn-burst", "tool-2", "Bash", {}), origin, admitted=True)
 
-    reasoning_items = [item for item in recorded.values() if item.kind == "agent_reasoning"]
+    reasoning_items = [item for item in recorded.values() if item.kind == "reasoning"]
     assert len(reasoning_items) == 2
     assert reasoning_items[0].started_at == t0.isoformat()
     assert reasoning_items[0].ended_at == (t0 + timedelta(seconds=10, milliseconds=1)).isoformat()
     assert reasoning_items[1].started_at == (t0 + timedelta(seconds=13)).isoformat()
     assert reasoning_items[1].ended_at == (t0 + timedelta(seconds=25, milliseconds=1)).isoformat()
+
+
+async def _assert_second_reasoning_settles(
+    work: ProviderWorkSteps,
+    recorded: dict[str, TimelineItem],
+    origin: tuple[str, int],
+    advance: Callable[[timedelta], datetime],
+) -> None:
+    await work.observe(ReasoningDelta("turn", "Second thought", "second"), origin, admitted=True)
+    settled = advance(timedelta(seconds=4))
+    await work.observe(TextBlockCompleted("turn", "second", "reasoning"), origin, admitted=True)
+    assert recorded["reasoning"].ended_at == settled.isoformat()
+
+
+async def _assert_tool_lifecycle(
+    work: ProviderWorkSteps,
+    recorded: dict[str, TimelineItem],
+    origin: tuple[str, int],
+    advance: Callable[[timedelta], datetime],
+) -> None:
+    started = advance(timedelta(seconds=2))
+    await work.observe(ToolUse("turn", "tool", "Read", {}), origin, admitted=True)
+    assert recorded["reasoning"].ended_at == started.isoformat()
+    assert recorded["reasoning"].activity_pending is None
+    assert recorded["tool_call"].started_at == started.isoformat()
+    assert recorded["tool_call"].activity_pending is True
+    assert recorded["tool_call"].ended_at is None
+    assert "tool_call_output" not in recorded
+    ended = advance(timedelta(seconds=3))
+    await work.observe(ToolResult("turn", "tool", False, "Done"), origin, admitted=True)
+    assert recorded["tool_call"].started_at == started.isoformat()
+    assert recorded["tool_call"].ended_at == ended.isoformat()
+    assert recorded["tool_call"].activity_pending is None
+    assert recorded["tool_call_output"].started_at == ended.isoformat()
+    assert recorded["tool_call_output"].ended_at == ended.isoformat()
+    assert recorded["tool_call_output"].activity_pending is None

@@ -17,7 +17,7 @@ describe("CopyButton feedback state machine", () => {
   });
   it("click copy → 'copy' flips immediately to 'copied'", async () => {
     render(
-      <TimelineView items={[makeItem({ kind: "agent_chat", payload: "x" })]} />,
+      <TimelineView items={[makeItem({ kind: "assistant_message", payload: "x" })]} />,
     );
     expect(screen.getByLabelText("Copy message")).toBeTruthy();
     fireEvent.click(screen.getByLabelText("Copy message"));
@@ -25,7 +25,7 @@ describe("CopyButton feedback state machine", () => {
   });
   it("after 1s reverts to 'copy' automatically (timer fires)", async () => {
     render(
-      <TimelineView items={[makeItem({ kind: "agent_chat", payload: "x" })]} />,
+      <TimelineView items={[makeItem({ kind: "assistant_message", payload: "x" })]} />,
     );
     fireEvent.click(screen.getByLabelText("Copy message"));
     await waitFor(() => expect(screen.getByLabelText("Copied")).toBeTruthy());
@@ -38,7 +38,7 @@ describe("CopyButton feedback state machine", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "inbound_chat",
+            kind: "user_message",
             source: "user",
             payload: "hello raw body",
           }),
@@ -68,52 +68,52 @@ describe("Copy is scoped to message text (per-kind whitelist)", () => {
   }[] = [
     {
       label: "human inbound_chat (human text)",
-      item: makeItem({ kind: "inbound_chat", source: "user", payload: "hi" }),
+      item: makeItem({ kind: "user_message", source: "user", payload: "hi" }),
       copy: true,
     },
     {
       label: "agent_chat (agent text)",
-      item: makeItem({ kind: "agent_chat", payload: "done" }),
+      item: makeItem({ kind: "assistant_message", payload: "done" }),
       copy: true,
     },
     {
       label: "inbound_chat from a peer agent (agent text)",
-      item: makeItem({ kind: "inbound_chat", source: "agent:42", payload: "peer says hi" }),
+      item: makeItem({ kind: "system_note", note_type: "peer_message", source: "agent:42", payload: "peer says hi" }),
       copy: true,
     },
     {
       label: "inbound_chat from the system (no author to quote)",
-      item: makeItem({ kind: "inbound_chat", source: "scheduler", payload: "wake-up" }),
+      item: makeItem({ kind: "system_note", note_type: "platform_notice", source: "scheduler", payload: "wake-up" }),
       copy: false,
     },
     {
       label: "agent_reasoning (thinking)",
-      item: makeItem({ kind: "agent_reasoning", payload: "thinking" }),
+      item: makeItem({ kind: "reasoning", payload: "thinking" }),
       copy: false,
     },
     {
       label: "agent_code (tool call)",
-      item: makeItem({ kind: "agent_code", payload: "print(1)" }),
+      item: makeItem({ kind: "tool_call", payload: "print(1)" }),
       copy: false,
     },
     {
       label: "code_output (tool output)",
-      item: makeItem({ kind: "code_output", payload: "stdout" }),
+      item: makeItem({ kind: "tool_call_output", payload: "stdout" }),
       copy: false,
     },
     {
       label: "system_marker (system note)",
-      item: makeItem({ kind: "system_marker", source: "memory", payload: "memory updated" }),
+      item: makeItem({ kind: "system_note", source: "memory", payload: "memory updated" }),
       copy: false,
     },
     {
-      label: "system_prompt",
-      item: makeItem({ kind: "system_prompt", payload: "You are a test agent." }),
+      label: "system_note",
+      item: makeItem({ kind: "system_note", note_type: "platform_notice", payload: "You are a test agent." }),
       copy: false,
     },
     {
-      label: "attach",
-      item: makeItem({ kind: "attach", payload: "attached file" }),
+      label: "system_note",
+      item: makeItem({ kind: "system_note", note_type: "attach", note_harness: "meiva", payload: "attached file" }),
       copy: false,
     },
   ];
@@ -130,7 +130,7 @@ describe("Copy is scoped to message text (per-kind whitelist)", () => {
 
   it("a kind with neither Copy nor a stamp mounts no band (no empty hover strip)", () => {
     const { container } = render(
-      <TimelineView items={[makeItem({ kind: "system_prompt", payload: "prompt" })]} />,
+      <TimelineView items={[makeItem({ kind: "system_note", note_type: "platform_notice", payload: "prompt" })]} />,
     );
     revealCollapsedCards();
     const row = container.querySelector(".timeline-item");
@@ -140,7 +140,7 @@ describe("Copy is scoped to message text (per-kind whitelist)", () => {
   });
 
   it("secondary items such as thinking mount neither Copy nor a below-card timestamp", () => {
-    const item = makeItem({ kind: "agent_reasoning", payload: "thinking" });
+    const item = makeItem({ kind: "reasoning", payload: "thinking" });
     render(<TimelineView items={[item]} />);
     revealCollapsedCards();
     expect(screen.queryByTestId("card-chrome")).toBeNull();
@@ -148,7 +148,7 @@ describe("Copy is scoped to message text (per-kind whitelist)", () => {
   });
 
   it("a streaming primary reply keeps its timestamp and drops only the button", () => {
-    const item = makeItem({ kind: "agent_chat", payload: "streaming", partial: true });
+    const item = makeItem({ kind: "assistant_message", payload: "streaming", partial: true });
     render(<TimelineView items={[item]} />);
     const stamp = screen.getByTitle(formatItemTime(item.created_at!));
     expect(stamp.parentElement?.className).toContain("justify-end");
@@ -165,7 +165,7 @@ describe("block-level copy actions (hover band)", () => {
   it("the footer holds Copy and no other control", () => {
     render(
       <TimelineView
-        items={[makeItem({ kind: "agent_chat", payload: "ok" })]}
+        items={[makeItem({ kind: "assistant_message", payload: "ok" })]}
       />,
     );
     const band = screen.getByLabelText("Copy message").parentElement;
@@ -174,21 +174,22 @@ describe("block-level copy actions (hover band)", () => {
   it("renders expanded work-block agent messages with the same borderless timestamp + Copy footer as primary messages", () => {
     const internal = makeItem({
       item_id: "1.1",
-      kind: "agent_chat",
+      kind: "assistant_message",
       payload: "internal reply",
       user_facing: false,
       created_at: "2026-05-15T12:00:00Z",
     });
     const peer = makeItem({
       item_id: "1.2",
-      kind: "inbound_chat",
+      kind: "system_note",
+      note_type: "peer_message",
       source: "agent:42",
       payload: "peer ping",
       created_at: "2026-05-15T12:01:00Z",
     });
     const primary = makeItem({
       item_id: "2.0",
-      kind: "agent_chat",
+      kind: "assistant_message",
       payload: "final reply",
       user_facing: true,
       created_at: "2026-05-15T12:02:00Z",
@@ -196,7 +197,7 @@ describe("block-level copy actions (hover band)", () => {
     const { container } = render(
       <TimelineView
         items={[
-          makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "thought" }),
+          makeItem({ item_id: "1.0", kind: "reasoning", payload: "thought" }),
           internal,
           peer,
           primary,
@@ -235,7 +236,7 @@ describe("block-level copy actions (hover band)", () => {
   it("keeps the timestamp and drops only Copy on a streaming work-block agent_chat", () => {
     const streaming = makeItem({
       item_id: "1.0",
-      kind: "agent_chat",
+      kind: "assistant_message",
       payload: "streaming internal",
       user_facing: false,
       partial: true,
@@ -255,7 +256,7 @@ describe("block-level copy actions (hover band)", () => {
   it("copy button carries no title tooltip (aria-label only)", () => {
     render(
       <TimelineView
-        items={[makeItem({ kind: "agent_chat", payload: "ok" })]}
+        items={[makeItem({ kind: "assistant_message", payload: "ok" })]}
       />,
     );
     const copyBtn = screen.getByLabelText("Copy message").closest("button");
@@ -270,8 +271,8 @@ describe("block-level copy actions (hover band)", () => {
     render(
       <TimelineView
         items={[
-          makeItem({ item_id: "1.0", kind: "inbound_chat", source: "user", payload: "hi" }),
-          makeItem({ item_id: "2.0", kind: "agent_chat", payload: "ok" }),
+          makeItem({ item_id: "1.0", kind: "user_message", source: "user", payload: "hi" }),
+          makeItem({ item_id: "2.0", kind: "assistant_message", payload: "ok" }),
         ]}
       />,
     );
@@ -293,7 +294,7 @@ describe("block-level copy actions (hover band)", () => {
   it("scopes human message hover and touch reveal to the bubble rather than the full-width row", () => {
     const { container } = render(
       <TimelineView
-        items={[makeItem({ item_id: "1.0", kind: "inbound_chat", source: "user", payload: "hi" })]}
+        items={[makeItem({ item_id: "1.0", kind: "user_message", source: "user", payload: "hi" })]}
       />,
     );
     const row = container.querySelector<HTMLElement>('.timeline-item[data-message-role="user"]')!;
@@ -326,7 +327,7 @@ describe("block-level copy actions (hover band)", () => {
     // a few seconds; leaving the band painted put chrome under every message for
     // good.
     // meiva:link ui/web/src/docs/frontend-components/timeline-view/card-chrome.md
-    render(<TimelineView items={[makeItem({ kind: "agent_chat", payload: "ok" })]} />);
+    render(<TimelineView items={[makeItem({ kind: "assistant_message", payload: "ok" })]} />);
     const band = screen.getByLabelText("Copy message").parentElement;
     const row = screen.getByLabelText("Copy message").closest(".timeline-item");
     expect(row).not.toBeNull();
@@ -338,7 +339,7 @@ describe("block-level copy actions (hover band)", () => {
     expect(band?.className).toContain("opacity-100");
   });
   it("keeps the band hidden when a mouse presses the block", () => {
-    render(<TimelineView items={[makeItem({ kind: "agent_chat", payload: "ok" })]} />);
+    render(<TimelineView items={[makeItem({ kind: "assistant_message", payload: "ok" })]} />);
     const band = screen.getByLabelText("Copy message").parentElement;
     const row = screen.getByLabelText("Copy message").closest(".timeline-item");
     expect(row).not.toBeNull();
@@ -350,7 +351,7 @@ describe("block-level copy actions (hover band)", () => {
     // The stamp is 9px and the band 12px; at the body's size-3 the glyph read as
     // visibly bigger than the time beside it.
     // meiva:link ui/web/src/docs/frontend-components/timeline-view/card-chrome.md
-    render(<TimelineView items={[makeItem({ kind: "agent_chat", payload: "ok" })]} />);
+    render(<TimelineView items={[makeItem({ kind: "assistant_message", payload: "ok" })]} />);
     const icon = screen.getByLabelText("Copy message").querySelector("svg");
     expect(icon?.getAttribute("class")).toContain("size-2.5");
   });
@@ -361,7 +362,7 @@ describe("splitEnvelope boundary", () => {
     const header = "h".repeat(199);
     const payload = `${header}\n\nbody-199`;
     render(
-      <TimelineView items={[makeItem({ kind: "code_output", payload })]} />,
+      <TimelineView items={[makeItem({ kind: "tool_call_output", payload })]} />,
     );
     revealCollapsedCards();
     const bodyEl = screen.getByText(/body-199/);
@@ -373,7 +374,7 @@ describe("splitEnvelope boundary", () => {
     "<system_note>\nliteral\n</system_note>",
   ])("preserves raw first paragraph in DOM and Copy: %s", async (first) => {
     const payload = `${first}\n\nSecond paragraph`;
-    const { browser } = render(<TimelineView items={[makeItem({ kind: "inbound_chat", source: "user", payload })]} />);
+    const { browser } = render(<TimelineView items={[makeItem({ kind: "user_message", source: "user", payload })]} />);
     expect(screen.getByTestId("user-message-bubble").textContent).toBe(payload);
     fireEvent.click(screen.getByLabelText("Copy message"));
     await waitFor(() => expect(browser.actions.copied).toEqual([payload]));
@@ -387,7 +388,7 @@ describe("UnknownMarkerChip source render", () => {
       render(
         <TimelineView
           items={[
-            makeItem({ kind: "system_marker", source: null, payload: "wat" }),
+            makeItem({ kind: "system_note", source: null, payload: "wat" }),
           ]}
         />,
       );
@@ -404,7 +405,7 @@ describe("UnknownMarkerChip source render", () => {
         <TimelineView
           items={[
             makeItem({
-              kind: "system_marker",
+              kind: "system_note",
               source: "future:kind",
               payload: "wat",
             }),
@@ -425,7 +426,7 @@ describe("ItemTimestamp: exact title without a zone name", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "agent_chat",
+            kind: "assistant_message",
             payload: "x",
             created_at: "2026-05-15T12:00:00Z",
           }),
@@ -441,7 +442,7 @@ describe("ItemTimestamp: exact title without a zone name", () => {
 describe("system_marker error prefix boundary", () => {
   it("payload='error:' (empty content) → still goes to error branch ([error] empty)", () => {
     render(
-      <TimelineView items={[makeItem({ kind: "system_marker", payload: "error:" })]} />,
+      <TimelineView items={[makeItem({ kind: "system_note", payload: "error:" })]} />,
     );
     revealCollapsedCards();
     expect(screen.getByText(/error/)).toBeTruthy();
@@ -451,11 +452,11 @@ describe("system_marker error prefix boundary", () => {
     try {
       render(
         <TimelineView
-          items={[makeItem({ kind: "system_marker", payload: "error_no_colon" })]}
+          items={[makeItem({ kind: "system_note", payload: "error_no_colon" })]}
         />,
       );
       revealCollapsedCards();
-      expect(screen.getByText(/Unrecognized system_marker/)).toBeTruthy();
+      expect(screen.getByText(/System note/)).toBeTruthy();
     } finally {
       warnSpy.mockRestore();
     }
@@ -466,7 +467,7 @@ describe("splitEnvelope idx === 0 boundary", () => {
   it("payload starts with \\n\\n → body keeps leading \\n\\n (entire payload as body), no split", () => {
     const payload = "\n\nthe-body-text";
     render(
-      <TimelineView items={[makeItem({ kind: "code_output", payload })]} />,
+      <TimelineView items={[makeItem({ kind: "tool_call_output", payload })]} />,
     );
     revealCollapsedCards();
     const bodyEl = screen.getByText(/the-body-text/);
@@ -481,7 +482,7 @@ describe("splitEnvelope idx === 0 boundary", () => {
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
 describe("force-scroll: renders without a scroll-token prop", () => {
   it("mounts and renders content (the pin needs no prop)", () => {
-    render(<TimelineView items={[makeItem({ kind: "agent_chat", payload: "x" })]} />);
+    render(<TimelineView items={[makeItem({ kind: "assistant_message", payload: "x" })]} />);
     expect(screen.getByText("x")).toBeTruthy();
   });
 });
@@ -489,7 +490,7 @@ describe("force-scroll: renders without a scroll-token prop", () => {
 describe("EphemeralMarker isError path", () => {
   it("payload='error:msg' → renders text-destructive class (red error)", () => {
     const { container } = render(
-      <TimelineView items={[makeItem({ kind: "system_marker", payload: "error:failed" })]} />,
+      <TimelineView items={[makeItem({ kind: "system_note", payload: "error:failed" })]} />,
     );
     revealCollapsedCards();
     const errEl = container.querySelector(".text-destructive");
@@ -498,7 +499,7 @@ describe("EphemeralMarker isError path", () => {
   });
   it("payload='exec_start' → unrecognized, renders text-destructive (red alarm)", () => {
     const { container } = render(
-      <TimelineView items={[makeItem({ kind: "system_marker", payload: "exec_start" })]} />,
+      <TimelineView items={[makeItem({ kind: "system_note", payload: "exec_start" })]} />,
     );
     revealCollapsedCards();
     const errEl = container.querySelector(".text-destructive");
@@ -506,7 +507,7 @@ describe("EphemeralMarker isError path", () => {
   });
   it("payload='compact_done' → no text-destructive rendered (renders nothing)", () => {
     const { container } = render(
-      <TimelineView items={[makeItem({ kind: "system_marker", payload: "compact_done" })]} />,
+      <TimelineView items={[makeItem({ kind: "system_note", payload: "compact_done" })]} />,
     );
     expect(container.querySelector(".text-destructive")).toBeNull();
     expect(screen.queryByText(/compact/)).toBeNull();
@@ -518,7 +519,7 @@ describe("LifecycleChip payload render", () => {
     const payload = "[2026-05-15 12:00:00 PDT] You are terminated by user";
     render(
       <TimelineView
-        items={[makeItem({ kind: "system_marker", source: "lifecycle_terminate", payload })]}
+        items={[makeItem({ kind: "system_note", source: "lifecycle_terminate", payload })]}
       />,
     );
     revealCollapsedCards();
@@ -528,7 +529,7 @@ describe("LifecycleChip payload render", () => {
     const payload = "[ts] Restart was accepted from yourself";
     render(
       <TimelineView
-        items={[makeItem({ kind: "system_marker", source: "lifecycle_restart", payload })]}
+        items={[makeItem({ kind: "system_note", source: "lifecycle_restart", payload })]}
       />,
     );
     revealCollapsedCards();
@@ -538,7 +539,7 @@ describe("LifecycleChip payload render", () => {
     const payload = "[ts] You were resurrected by user";
     render(
       <TimelineView
-        items={[makeItem({ kind: "system_marker", source: "lifecycle_resurrect", payload })]}
+        items={[makeItem({ kind: "system_note", source: "lifecycle_resurrect", payload })]}
       />,
     );
     revealCollapsedCards();

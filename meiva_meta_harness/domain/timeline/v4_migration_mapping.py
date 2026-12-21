@@ -10,6 +10,7 @@ from typing import Final
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.quote import HostChatQuote
 from base.api_contracts.conversation.timeline_v4 import (
+    TOP_LEVEL_TIMELINE_KINDS,
     TimelineBodyState,
     TimelineItemKind,
     TimelineItemMeta,
@@ -158,7 +159,7 @@ def _extract_media_meta(raw: Mapping[str, object]) -> dict[str, object]:
         fields["files"] = tuple(TimelineUploadFile.model_validate(item) for item in raw_files)
     if is_object_list(raw_attachments := raw.get("attachments")):
         fields["attachments"] = tuple(
-            AttachmentInfo.model_validate(item) for item in raw_attachments
+            AttachmentInfo.model_validate_json(json.dumps(item)) for item in raw_attachments
         )
     return fields
 
@@ -252,11 +253,7 @@ def convert_projected_item(
     if not isinstance(payload, str):
         raise MigrationError(f"Projected item {context.legacy_ref!r} missing string payload")
     raw_uf = raw_item.get("user_facing")
-    user_facing = (
-        raw_uf
-        if isinstance(raw_uf, bool)
-        else kind in (TimelineItemKind.USER_MESSAGE, TimelineItemKind.ASSISTANT_MESSAGE)
-    )
+    user_facing = raw_uf if isinstance(raw_uf, bool) else kind in TOP_LEVEL_TIMELINE_KINDS
     raw_st = raw_item.get("show_timestamp")
     orig_id = raw_item.get("item_id")
     parent_id, next_pairing, events, is_orphan = _pair_tool_item(

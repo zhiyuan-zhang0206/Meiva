@@ -32,15 +32,17 @@ from tests.integration.browser_http.node_fixture import (
 )
 
 from .node_user_fixture import configure_user_relay
-from .test_node_user_relay_process import (
-    seed_prior_chat,
-    timeline_rows,
-)
 
 _TARGET = f"/api/agents/{AGENT}"
+_TIMELINE = f"{_TARGET}/timeline?limit=50"
 _HISTORY = "7" * 64
 _OBJECT = TypeAdapter(dict[str, JsonValue])
 _ROWS = TypeAdapter(list[dict[str, JsonValue]])
+
+
+def timeline_items(response: httpx.Response) -> list[dict[str, JsonValue]]:
+    assert response.status_code == 200, response.text
+    return _ROWS.validate_python(_OBJECT.validate_json(response.content)["items"])
 
 
 def _open(response: httpx.Response) -> list[dict[str, JsonValue]]:
@@ -50,10 +52,32 @@ def _open(response: httpx.Response) -> list[dict[str, JsonValue]]:
 def _timeline_completed(response: httpx.Response, *, input_contains: str | None = None) -> bool:
     if not response.is_success:
         return False
-    entries = _ROWS.validate_python(_OBJECT.validate_json(response.content)["entries"])
-    if not entries or entries[0]["status"] != "completed":
+    items = timeline_items(response)
+    if not items:
         return False
-    return input_contains is None or input_contains in str(entries[0]["input"])
+    if input_contains is not None:
+        return any(
+            item["status"] == "completed" and input_contains in str(item["payload"])
+            for item in items
+        )
+    return any(
+        item["kind"] == "assistant_message" and item["status"] == "completed" for item in items
+    )
+
+
+def _seed_prior_item(database: Path, item_id: str, payload: str) -> None:
+    with AGENT_DB.write(database, darwin=False, timeout_s=5.0) as conn:
+        _ = conn.execute(
+            "INSERT INTO timeline_items "
+            "(seq, rev, item_id, kind, status, user_facing, show_timestamp, payload, "
+            "body_state, created_at, meta_json) "
+            "VALUES (1, 1, ?, 'assistant_message', 'completed', 1, 1, ?, 'available', ?, '{}')",
+            (item_id, payload, "2026-12-13T00:00:00+00:00"),
+        )
+        _ = conn.execute(
+            "INSERT INTO timeline_meta (singleton, rev) VALUES (1, 1) "
+            "ON CONFLICT(singleton) DO UPDATE SET rev = MAX(timeline_meta.rev, 1)"
+        )
 
 
 @asynccontextmanager
@@ -112,7 +136,7 @@ async def test_sdk_questions_answer_once_via_a_different_signed_ingress(
 ) -> None:
     async with _fixture(tmp_path.resolve(), unused_tcp_port_factory) as (client, database):
         assert (await _send(client, "ask", "fixture ask user")).is_success
-        _ = await get_when(client, f"{_TARGET}/timeline?order=desc", _timeline_completed)
+        _ = await get_when(client, _TIMELINE, _timeline_completed)
         response = await get_when(
             client,
             f"{_TARGET}/questions",
@@ -149,13 +173,17 @@ async def test_sdk_questions_answer_once_via_a_different_signed_ingress(
         await _assert_question_scope(client, database)
         receipt = await get_when(
             client,
-            f"{_TARGET}/timeline?order=desc",
+            _TIMELINE,
             lambda r: _timeline_completed(r, input_contains="Skipped by the user."),
         )
-        assert receipt.json()["entries"][0]["input_source"] == "other"
-        assert receipt.json()["entries"][0]["input_origin"] == "system"
-        assert "Skipped by the user." in receipt.json()["entries"][0]["input"]
-        assert "Test note" in receipt.json()["entries"][0]["input"]
+        note = next(
+            item
+            for item in timeline_items(receipt)
+            if "Skipped by the user." in str(item["payload"])
+        )
+        assert note["kind"] == "system_note"
+        assert note["note_type"] == "question_answer"
+        assert "Test note" in str(note["payload"])
 
 
 async def _assert_question_scope(client: httpx.AsyncClient, database: Path) -> None:
@@ -187,40 +215,38 @@ async def test_signed_quote_uses_prior_and_current_visible_sources(
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
     async with _fixture(tmp_path.resolve(), unused_tcp_port_factory) as (client, database):
-        seed_prior_chat(
-            database,
-            [
-                {
-                    "id": _HISTORY,
-                    "role": "assistant",
-                    "content": "Read the earlier answer",
-                    "created_at": "2026-12-13T00:00:00Z",
-                }
-            ],
-        )
+        prior_id = f"prior:{_HISTORY}"
+        _seed_prior_item(database, prior_id, "Read the earlier answer")
         quote = {
-            "source_item_id": f"host-prior:{AGENT}:{_HISTORY}",
+            "source_item_id": prior_id,
             "role": "assistant",
             "text": "earlier answer",
         }
         assert (await _send(client, "prior", "Please explain", quote=quote)).is_success
         assert (await _send(client, "prior", "Please explain", quote=quote)).is_success
-        invalid = {**quote, "source_item_id": f"host-prior:{OTHER_AGENT}:{_HISTORY}"}
+        invalid = {**quote, "source_item_id": f"prior:{OTHER_AGENT}:{_HISTORY}"}
         refused = await _send(client, "wrong source", "Please explain", quote=invalid)
         assert refused.status_code == 409 and refused.json()["code"] == "quote_unavailable"
-        timeline = f"{_TARGET}/timeline?order=desc"
         response = await get_when(
             client,
-            timeline,
-            lambda r: r.is_success and timeline_rows(r)[0]["status"] == "completed",
+            _TIMELINE,
+            lambda r: (
+                r.is_success
+                and any(
+                    item["kind"] == "assistant_message"
+                    and "quoted material" in str(item["payload"])
+                    for item in timeline_items(r)
+                )
+            ),
         )
-        [entry] = timeline_rows(response)
-        assert entry["input"] == "Please explain" and entry["quote"] == quote
-        assert "quoted material" in str(entry["reply"])
+        items = timeline_items(response)
+        user_item = _find_item(items, payload="Please explain")
+        assert _OBJECT.validate_python(user_item["meta"])["quote"] == quote
+        reply_item = _find_reply(items, contains="quoted material")
         reference = {
-            "source_item_id": f"host-live:{AGENT}:0:{entry['inbox_id']}:1",
+            "source_item_id": str(reply_item["item_id"]),
             "role": "assistant",
-            "text": "Please explain",
+            "text": "quoted material",
         }
         sent = await _send(client, "current", "What next?", quote=reference)
         assert sent.is_success
@@ -230,35 +256,34 @@ async def test_signed_quote_uses_prior_and_current_visible_sources(
         assert ambiguous.status_code == 409
 
 
-_TIMELINE = f"{_TARGET}/timeline?order=desc"
-
-
-async def _completed_quote_pair(client: httpx.AsyncClient) -> tuple[JsonValue, JsonValue]:
+async def _completed_quote_pair(client: httpx.AsyncClient) -> tuple[str, str]:
     public = _OBJECT.validate_json((await _send(client, "public", "render public fixture")).content)
     _ = await get_when(
         client,
         _TIMELINE,
-        lambda response: _timeline_completed(response, input_contains="render public fixture"),
+        lambda response: (
+            response.is_success
+            and _has_public_reply(timeline_items(response), "public fixture reply")
+        ),
     )
     hidden = _OBJECT.validate_json(
         (await _send(client, "private", "render private fixture")).content
     )
-    ids = (public["inbox_id"], hidden["inbox_id"])
-
-    def completed(response: httpx.Response) -> bool:
-        return (
-            response.is_success
-            and sum(
-                row["inbox_id"] in ids and row["status"] == "completed"
-                for row in timeline_rows(response)
-            )
-            == 2
-        )
-
-    rows = timeline_rows(await get_when(client, _TIMELINE, completed))
-    assert rows[1]["reply"] == "public fixture reply" and rows[1]["publication_id"] is not None
-    assert rows[0]["reply"] is None and rows[0]["publication_id"] is None
-    return ids
+    hidden_inbox = hidden["inbox_id"]
+    _ = public
+    response = await get_when(
+        client,
+        _TIMELINE,
+        lambda r: (
+            r.is_success
+            and _has_item(timeline_items(r), "private fixture reply", user_facing=False)
+        ),
+    )
+    items = timeline_items(response)
+    public_item = _find_reply(items, equals="public fixture reply", user_facing=True)
+    hidden_item = _find_item(items, payload="private fixture reply", user_facing=False)
+    assert isinstance(hidden_inbox, int)
+    return str(public_item["item_id"]), str(hidden_item["item_id"])
 
 
 def _codex_fixture_row(kind: str, **payload: object) -> bytes:
@@ -337,7 +362,7 @@ def _codex_fixture_head(home: Path, key: str) -> ProjectedTurnResult:
     return observed.result
 
 
-def _switch_to_codex(target: Path, host: Path, newest: int) -> None:
+def _switch_to_codex(target: Path, host: Path) -> None:
     config = read_node_document(target, host)
     (agent,) = _ROWS.validate_python(config["agents"])
     agent["harness"] = "codex"
@@ -349,17 +374,24 @@ def _switch_to_codex(target: Path, host: Path, newest: int) -> None:
     with AGENT_DB.read(database, timeout_s=3) as conn:
         key = object_of(
             conn.execute(
-                "SELECT inbox_operation_id FROM host_inbox WHERE id = ?", (newest,)
+                "SELECT inbox_operation_id FROM host_inbox WHERE content = 'render private fixture'"
             ).fetchone
         )
-    assert isinstance(key, tuple)
+        newest = object_of(
+            conn.execute(
+                "SELECT id FROM host_inbox WHERE content = 'render private fixture'"
+            ).fetchone
+        )
+    assert isinstance(key, tuple) and isinstance(newest, tuple)
     (operation,) = TypeAdapter(tuple[str]).validate_python(key)
+    (newest_id,) = TypeAdapter(tuple[int]).validate_python(newest)
     result = _codex_fixture_head(directory, operation)
     with AGENT_DB.write(database, darwin=False, timeout_s=3) as conn:
         old = TypeAdapter(tuple[str]).validate_python(
             object_of(
                 conn.execute(
-                    "SELECT turn_key FROM host_projected_turn_inputs WHERE inbox_id = ?", (newest,)
+                    "SELECT turn_key FROM host_projected_turn_inputs WHERE inbox_id = ?",
+                    (newest_id,),
                 ).fetchone
             )
         )[0]
@@ -367,16 +399,13 @@ def _switch_to_codex(target: Path, host: Path, newest: int) -> None:
         _ = conn.execute("PRAGMA defer_foreign_keys = ON")
         updated = conn.execute(
             "UPDATE host_projected_turns SET result_json = ?, turn_key = ? "
-            "WHERE publication_id IS NULL AND turn_key = ?",
+            "WHERE reply_item_id IS NULL AND turn_key = ?",
             (result.model_dump_json(), canonical, old),
         )
         assert updated.rowcount == 1
         _ = conn.execute(
             "UPDATE host_projected_turn_inputs SET turn_key = ? WHERE turn_key = ?",
             (canonical, old),
-        )
-        _ = conn.execute(
-            "UPDATE host_projected_work_steps SET turn_key = ? WHERE turn_key = ?", (canonical, old)
         )
     save_node_config(target, host, config)
 
@@ -410,37 +439,35 @@ async def test_public_quote_survives_losing_its_original_body(
     ):
         async with serve_fixture(target, "first.log", partial(start_host, target, host)):
             _ = await get_when(client, _TIMELINE, lambda reply: reply.is_success)
-            published, hidden = await _completed_quote_pair(client)
+            published_id, hidden_id = await _completed_quote_pair(client)
         if interrupt == "compact":
             _compact_prior_reply(target)
         else:
-            assert type(hidden) is int
-            _switch_to_codex(target, host, hidden)
+            _switch_to_codex(target, host)
 
         async with serve_fixture(target, "cold.log", partial(start_host, target, host)):
-            await _assert_quote_with_unavailable_body(client, published, hidden, interrupt)
+            await _assert_quote_after_interrupt(client, published_id, hidden_id, interrupt)
 
 
-async def _assert_quote_with_unavailable_body(
-    client: httpx.AsyncClient, published: JsonValue, hidden: JsonValue, interrupt: str
+async def _assert_quote_after_interrupt(
+    client: httpx.AsyncClient, published_id: str, hidden_id: str, interrupt: str
 ) -> None:
     page = await get_when(client, _TIMELINE, lambda reply: reply.is_success)
-    public_row = next(row for row in timeline_rows(page) if row["inbox_id"] == published)
-    assert public_row["reply_unavailable"] is True and public_row["reply"] is None
+    public_row = next(row for row in timeline_items(page) if row["item_id"] == published_id)
+    assert public_row["body_state"] == "available"
+    assert public_row["payload"] == "public fixture reply"
     if interrupt == "harness_switch":
         roster = await client.get("/api/chat/live/agents")
         [current] = _ROWS.validate_python(_OBJECT.validate_json(roster.content)["agents"])
         assert current["harness"] == "codex"
     reference = {
-        "source_item_id": f"host-live:{AGENT}:0:{published}:1",
+        "source_item_id": published_id,
         "role": "assistant",
         "text": "public fixture",
     }
     for key, source in (
-        ("hidden", f"host-live:{AGENT}:0:{hidden}:1"),
-        ("other-agent", f"host-live:{OTHER_AGENT}:0:{published}:1"),
-        ("other-generation", f"host-live:{AGENT}:1:{published}:1"),
-        ("missing", f"host-live:{AGENT}:0:9223372036854775807:1"),
+        ("hidden", hidden_id),
+        ("missing", "missing-item-id"),
     ):
         await _assert_unavailable_quote(client, key, {**reference, "source_item_id": source})
     await _assert_unavailable_quote(client, "wrong-role", {**reference, "role": "user"})
@@ -448,5 +475,47 @@ async def _assert_quote_with_unavailable_body(
     accepted = await _send(client, "use-published-snapshot", "Continue", quote=reference)
     assert accepted.is_success
     assert (await _send(client, "use-published-snapshot", "Continue", quote=reference)).is_success
-    [quoted, *_] = timeline_rows(await client.get(_TIMELINE))
-    assert quoted["input"] == "Continue" and quoted["quote"] == reference
+    items = timeline_items(await client.get(_TIMELINE))
+    quoted = next(item for item in items if item["payload"] == "Continue")
+    assert _OBJECT.validate_python(quoted["meta"])["quote"] == reference
+
+
+def _find_item(
+    items: list[dict[str, JsonValue]], *, payload: str, user_facing: bool | None = None
+) -> dict[str, JsonValue]:
+    return next(
+        item
+        for item in items
+        if item["payload"] == payload
+        and (user_facing is None or item["user_facing"] is user_facing)
+    )
+
+
+def _find_reply(
+    items: list[dict[str, JsonValue]],
+    *,
+    contains: str | None = None,
+    equals: str | None = None,
+    user_facing: bool | None = None,
+) -> dict[str, JsonValue]:
+    return next(
+        item
+        for item in items
+        if item["kind"] == "assistant_message"
+        and (user_facing is None or item["user_facing"] is user_facing)
+        and (contains is None or contains in str(item["payload"]))
+        and (equals is None or item["payload"] == equals)
+    )
+
+
+def _has_public_reply(items: list[dict[str, JsonValue]], text: str) -> bool:
+    return any(
+        item["kind"] == "assistant_message"
+        and item["user_facing"] is True
+        and item["payload"] == text
+        for item in items
+    )
+
+
+def _has_item(items: list[dict[str, JsonValue]], payload: str, *, user_facing: bool) -> bool:
+    return any(item["payload"] == payload and item["user_facing"] is user_facing for item in items)

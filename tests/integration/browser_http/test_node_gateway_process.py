@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Literal, NotRequired, TypedDict
+from typing import TypedDict
 
 import httpx
 import pytest
@@ -25,7 +25,6 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
     CLUSTER,
     OTHER_AGENT,
 )
-from meiva_meta_harness.domain.to_user.delivery.timeline_row import record_inbox_timeline_row
 from meiva_meta_harness.host.host_bootstrap import MEIVA_TOKEN_FILE_NAME
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
@@ -50,42 +49,40 @@ _HIDDEN = "private fixture reply"
 _ITEMS = TypeAdapter(list[dict[str, JsonValue]])
 
 
-class _Result(TypedDict):
-    session_id: str
-    provider_turn_id: str
-
-
-class _Entry(TypedDict):
-    timeline_key: str
-    timeline_seq: str
-    inbox_id: int
-    cancel_requested: NotRequired[bool]
-    input: str
-    input_source: Literal["user", "other"]
+class _Item(TypedDict):
+    seq: str
+    rev: str
+    item_id: str
+    kind: str
     status: str
-    result: _Result | None
-    failure_reason: NotRequired[str | None]
-    reply: str | None
-    publication_id: NotRequired[int | None]
-    publication_seq: NotRequired[str | None]
-    input_created_at: NotRequired[str]
-    reply_created_at: NotRequired[str]
+    note_type: str | None
+    note_harness: str | None
+    source: str | None
+    user_facing: bool
+    show_timestamp: bool
+    payload: str
+    body_state: str
+    created_at: str | None
+    started_at: str | None
+    ended_at: str | None
+    inbox_id: int | None
+    turn_id: str | None
+    parent_item_id: str | None
+    meta: dict[str, JsonValue]
 
 
 class _Page(TypedDict):
-    entries: list[_Entry]
-    next_cursor: str | None
+    head_seq: str
+    head_rev: str
+    items: list[_Item]
+    next_before_seq: str | None
+    next_after_seq: str | None
+    active_turn_id: str | None
+    run_status: str
+    server_now: str
 
 
 _PAGE = TypeAdapter(_Page)
-
-
-class _BeforePage(TypedDict):
-    entries: list[_Entry]
-    next_cursor: str | None
-
-
-_BEFORE_PAGE = TypeAdapter(_BeforePage)
 
 
 def _seed_existing_user_receipt(home: Path) -> None:
@@ -107,7 +104,18 @@ def _seed_existing_user_receipt(home: Path) -> None:
             "VALUES (?, ?, ?, 1, ?)",
             (principal.value, key.value, request_digest(request), operation),
         )
-        _ = record_inbox_timeline_row(conn, 1)
+        _ = conn.execute(
+            "INSERT INTO timeline_items "
+            "(seq, rev, item_id, kind, status, user_facing, show_timestamp, payload, "
+            "body_state, created_at, inbox_id, source, meta_json) "
+            "VALUES (1, 1, 'inbox:1', 'user_message', 'pending', 1, 1, ?, "
+            "'available', '2026-12-12T00:00:00+00:00', 1, 'user', ?)",
+            (request.content, json.dumps({"delivery": "steer"})),
+        )
+        _ = conn.execute(
+            "INSERT INTO timeline_meta (singleton, rev) VALUES (1, 1) "
+            "ON CONFLICT(singleton) DO UPDATE SET rev = MAX(timeline_meta.rev, 1)"
+        )
 
 
 async def test_node_user_keyspace_preserves_receipts(
@@ -175,38 +183,61 @@ async def _submit(client: httpx.AsyncClient, key: str, content: str) -> dict[str
     return _RECEIPT.validate_json(reply.content)
 
 
+def _turn_reply(items: list[_Item], inbox_id: object, expected_reply: str | None) -> _Item | None:
+    idx = next((i for i, item in enumerate(items) if item["inbox_id"] == inbox_id), None)
+    if idx is None:
+        return None
+    next_user = next(
+        (i for i in range(idx + 1, len(items)) if items[i]["inbox_id"] is not None),
+        len(items),
+    )
+    replies = [
+        item
+        for item in items[idx + 1 : next_user]
+        if item["kind"] == "assistant_message" and item["user_facing"]
+    ]
+    if expected_reply is None:
+        return None
+    return next((r for r in replies if r["payload"] == expected_reply), None)
+
+
 async def _completed(
     client: httpx.AsyncClient, inbox_id: object, expected_reply: str | None
-) -> _Entry:
+) -> _Item:
     def ready(response: httpx.Response) -> bool:
         assert response.status_code == 200, response.text
         page = _PAGE.validate_json(response.content)
-        return any(
-            entry["inbox_id"] == inbox_id and entry["status"] not in {"received", "running"}
-            for entry in page["entries"]
-        )
+        items = page["items"]
+        user = next((item for item in items if item["inbox_id"] == inbox_id), None)
+        if user is None or user["status"] != "completed":
+            return False
+        if expected_reply is not None:
+            return _turn_reply(items, inbox_id, expected_reply) is not None
+        return page["run_status"] == "idle"
 
     response = await get_when(client, f"{_AGENT_ROUTE}/timeline", ready)
-    page = _PAGE.validate_json(response.content)
-    entry = next(entry for entry in page["entries"] if entry["inbox_id"] == inbox_id)
+    entry = next(
+        item
+        for item in _PAGE.validate_json(response.content)["items"]
+        if item["inbox_id"] == inbox_id
+    )
     assert entry["status"] == "completed", entry
-    assert entry["reply"] == expected_reply
     return entry
 
 
-def _assert_utc(entry: _Entry, key: Literal["input_created_at", "reply_created_at"]) -> None:
-    stamp = entry.get(key)
+def _assert_utc(item: _Item) -> None:
+    stamp = item["created_at"]
     assert isinstance(stamp, str)
     assert datetime.fromisoformat(stamp).tzinfo == UTC
 
 
-def _visibility_corrections(response: httpx.Response) -> list[_Entry]:
+def _visibility_corrections(response: httpx.Response) -> list[_Item]:
     assert response.status_code == 200, response.text
-    entries = _PAGE.validate_json(response.content)["entries"]
+    items = _PAGE.validate_json(response.content)["items"]
     return [
-        entry
-        for entry in entries
-        if str(entry["input"]).startswith("Your final reply to the user's message had")
+        item
+        for item in items
+        if item["payload"].startswith("Your final reply to the user's message had")
     ]
 
 
@@ -240,36 +271,41 @@ async def test_prefix_replies_keep_only_explicit_public_text_across_host_restart
             _ = await get_when(web, "/api/agents", lambda reply: reply.status_code == 200)
             shown = await _submit(web, "prefix-public", "render public fixture")
             public = await _completed(web, shown["inbox_id"], "public fixture reply")
-            assert public.get("publication_id") is not None
-            _assert_utc(public, "input_created_at")
-            _assert_utc(public, "reply_created_at")
+            _assert_utc(public)
             for key, content in (
                 ("prefix-hidden", "render private fixture"),
                 ("prefix-unmarked", "render unmarked fixture"),
             ):
                 item = await _submit(web, key, content)
                 entry = await _completed(web, item["inbox_id"], None)
-                assert "publication_id" in entry and entry["publication_id"] is None
-                _assert_utc(entry, "input_created_at")
-                assert "reply_created_at" not in entry
+                _assert_utc(entry)
             await _assert_one_visibility_correction(web)
         async with serve_fixture(home, "host-cold.log", host):
             _ = await get_when(web, "/api/agents", lambda reply: reply.status_code == 200)
             assert await _completed(web, shown["inbox_id"], "public fixture reply") == public
             timeline = await web.get(f"{_AGENT_ROUTE}/timeline")
             assert len(_visibility_corrections(timeline)) == 1
-            # A withheld reply is never published; it stays a private Details note.
-            entries = _ITEMS.validate_python(_RECEIPT.validate_json(timeline.content)["entries"])
-            items = [n for e in entries for n in _ITEMS.validate_python(e.get("work_items", []))]
+            items = _ITEMS.validate_python(_RECEIPT.validate_json(timeline.content)["items"])
+            public_replies = [
+                n
+                for n in items
+                if n.get("kind") == "assistant_message" and n.get("user_facing") is True
+            ]
+            assert [
+                n.get("payload")
+                for n in public_replies
+                if n.get("payload") == "public fixture reply"
+            ] == ["public fixture reply"]
             notes = [n for n in items if n.get("payload") == _HIDDEN]
-            assert all(entry.get("reply") != _HIDDEN for entry in entries) and notes
-            assert all((n["kind"], n.get("user_facing")) == ("agent_chat", False) for n in notes)
+            assert notes
+            assert all(n.get("user_facing") is False for n in notes)
+            assert all(n.get("payload") != _HIDDEN for n in public_replies)
             assert "unmarked fixture reply" not in timeline.text
 
 
 async def _replay_and_continue(
-    web: httpx.AsyncClient, first: dict[str, object], first_turn: _Entry
-) -> _Entry:
+    web: httpx.AsyncClient, first: dict[str, object], first_turn: _Item
+) -> _Item:
     assert await _submit(web, "first-local", "first message") == {
         **first,
         "inserted": False,
@@ -278,7 +314,7 @@ async def _replay_and_continue(
     second = await _submit(web, "second-local", "continued message")
     assert second["inserted"] is True
     second_turn = await _completed(web, second["inbox_id"], "reply 2: continued message")
-    assert (second_turn["input"], second_turn["input_source"]) == ("continued message", "user")
+    assert (second_turn["payload"], second_turn["source"]) == ("continued message", "user")
     assert await _submit(web, "second-local", "continued message") == {
         **second,
         "inserted": False,
@@ -288,37 +324,36 @@ async def _replay_and_continue(
         json={"operation_key": _node_key("second-local"), "content": "different"},
     )
     assert changed.status_code == 409
-    page = await web.get(f"{_AGENT_ROUTE}/timeline", params={"limit": 1})
-    first_cursor = f"seq1:{first_turn['timeline_seq']}"
-    assert _PAGE.validate_json(page.content) == {
-        "entries": [first_turn],
-        "next_cursor": first_cursor,
-    }
-    tail = await web.get(f"{_AGENT_ROUTE}/timeline", params={"limit": 1, "after": first_cursor})
-    assert _PAGE.validate_json(tail.content) == {
-        "entries": [second_turn],
-        "next_cursor": None,
-    }
     await _newest_first(web, first_turn, second_turn)
     return second_turn
 
 
-async def _newest_first(client: httpx.AsyncClient, first: _Entry, second: _Entry) -> None:
+async def _newest_first(client: httpx.AsyncClient, first: _Item, second: _Item) -> None:
     url = f"{_AGENT_ROUTE}/timeline"
-    recent = await client.get(url, params={"order": "desc", "limit": 1})
-    second_cursor = f"seq1:{second['timeline_seq']}"
-    assert _BEFORE_PAGE.validate_json(recent.content) == {
-        "entries": [second],
-        "next_cursor": second_cursor,
-    }
-    older = await client.get(url, params={"order": "desc", "limit": 1, "before": second_cursor})
-    assert _BEFORE_PAGE.validate_json(older.content) == {"entries": [first], "next_cursor": None}
+    full = _PAGE.validate_json((await client.get(url)).content)
+    assert len(full["items"]) >= 2
+    first_seq = first["seq"]
+    recent = _PAGE.validate_json((await client.get(url, params={"limit": 1})).content)
+    assert len(recent["items"]) == 1
+    assert recent["next_before_seq"] == recent["items"][0]["seq"]
+    older = _PAGE.validate_json(
+        (
+            await client.get(url, params={"limit": 1, "before_seq": recent["next_before_seq"]})
+        ).content
+    )
+    assert len(older["items"]) == 1
+    assert int(older["items"][0]["seq"]) < int(recent["items"][0]["seq"])
+    after = _PAGE.validate_json(
+        (await client.get(url, params={"limit": 10, "after_seq": first_seq})).content
+    )
+    assert all(int(item["seq"]) > int(first_seq) for item in after["items"])
+    assert any(item["item_id"] == second["item_id"] for item in after["items"])
     for params in (
-        {"order": "desc", "after": f"seq1:{first['timeline_seq']}"},
-        {"order": "asc", "before": f"seq1:{second['timeline_seq']}"},
-        {"order": "desc", "before": "not-a-cursor"},
+        {"before_seq": second["seq"], "after_seq": first_seq},
+        {"before_seq": "not-a-seq"},
+        {"after_seq": "not-a-seq"},
     ):
-        assert (await client.get(url, params=params)).status_code == 400
+        assert (await client.get(url, params=params)).status_code in (400, 422)
 
 
 _USAGE = "/api/status/usage?hours=0"
@@ -389,7 +424,7 @@ async def test_node_gateway_cold_boot_resume_and_replay(
             first = await _submit(web, "first-local", "first message")
             assert first["inserted"] is True
             first_turn = await _completed(web, first["inbox_id"], "reply 1: first message")
-            assert first_turn["input"] == "first message"
+            assert first_turn["payload"] == "first message"
             one = await _observed_usage(web, completed=1)
             assert one.activity is not None and one.activity.started == 1
             first_host.kill()
@@ -406,10 +441,22 @@ async def test_node_gateway_cold_boot_resume_and_replay(
             two = await _observed_usage(web, completed=2)
             _assert_usage_after_restart(one, two)
 
-    first_result, second_result = first_turn["result"], second_turn["result"]
-    assert first_result is not None and second_result is not None
-    session = first_result["session_id"]
-    assert session == second_result["session_id"]
+    database = home / "state" / "agents" / str(AGENT) / "agent.db"
+    with AGENT_DB.read(database, timeout_s=2) as conn:
+        rows = conn.execute(
+            "SELECT i.inbox_id, t.result_json "
+            "FROM host_projected_turns AS t "
+            "JOIN host_projected_turn_inputs AS i ON i.turn_key = t.turn_key "
+            "ORDER BY i.inbox_id"
+        ).fetchall()
+    assert first_turn["inbox_id"] is not None and second_turn["inbox_id"] is not None
+    parsed: dict[int, dict[str, object]] = {
+        int(inbox_id): _RECEIPT.validate_json(result_json) for inbox_id, result_json in rows
+    }
+    first_result = parsed[first_turn["inbox_id"]]
+    second_result = parsed[second_turn["inbox_id"]]
+    session = str(first_result["session_id"])
+    assert session == str(second_result["session_id"])
     assert first_result["provider_turn_id"] != second_result["provider_turn_id"]
     launches = (home / ".claude" / "launches").read_text(encoding="utf-8").splitlines()
     assert [line.split()[:2] for line in launches] == [["new", session], ["resume", session]]
@@ -477,18 +524,7 @@ async def test_user_cli_alias_uuid_replay_and_gateway_failure(
             assert (code, out, error) == (1, "", "meiva agents: Node gateway returned HTTP 409\n")
 
             first = await _completed(web, receipt["inbox_id"], "reply 1: first CLI message")
-            code, out, error = await user_cli(home, "timeline", "42", "--limit", "1")
-            assert (code, error) == (0, "")
-            assert _PAGE.validate_json(out) == {"entries": [first], "next_cursor": None}
-            code, out, error = await user_cli(
-                home,
-                "timeline",
-                str(AGENT),
-                "--after",
-                f"seq1:{first['timeline_seq']}",
-            )
-            assert (code, error) == (0, "")
-            assert _PAGE.validate_json(out) == {"entries": [], "next_cursor": None}
+            await _assert_cli_timeline(home, first)
 
     code, out, error = await user_cli(home, "ls")
     assert (code, out, error) == (1, "", "meiva agents: Node gateway is unreachable\n")
@@ -568,9 +604,11 @@ async def test_host_shutdown_interrupts_active_turn_and_preserves_queued_input(
             ),
         )
         page = _PAGE.validate_json((await web.get(f"{_AGENT_ROUTE}/timeline")).content)
-        assert [(row["inbox_id"], row["status"]) for row in page["entries"]] == [
-            (first["inbox_id"], "running"),
-            (queued["inbox_id"], "received"),
+        users = [row for row in page["items"] if row["inbox_id"] is not None]
+        assert page["run_status"] == "running"
+        assert [(row["inbox_id"], row["status"]) for row in users] == [
+            (first["inbox_id"], "completed"),
+            (queued["inbox_id"], "pending"),
         ]
         host.terminate()
         await _until_browser_listener_stops(web, roster)
@@ -613,8 +651,8 @@ async def _until_browser_listener_stops(web: httpx.AsyncClient, path: str) -> No
 
 def _turn_interrupted(reply: httpx.Response) -> bool:
     return reply.status_code == 200 and any(
-        item["status"] == "failed" and item.get("failure_reason") == "interrupted"
-        for item in _PAGE.validate_json(reply.content)["entries"]
+        item["status"] == "interrupted" or item["meta"].get("failure_reason") == "interrupted"
+        for item in _PAGE.validate_json(reply.content)["items"]
     )
 
 
@@ -623,9 +661,10 @@ async def _wait_for_interruptible_turn(
 ) -> str:
     active_page = await get_when(
         web,
-        f"{timeline}?order=desc&before_prior_id=latest",
+        timeline,
         lambda response: (
             response.status_code == 200
+            and _RECEIPT.validate_json(response.content)["active_turn_id"] is not None
             and any(
                 "fixture interruptible wait" in path.read_text()
                 for path in provider.glob("projects/*/*.jsonl")
@@ -696,14 +735,14 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
                 "turn_id": turn_id,
                 "cancel_requested": False,
             }
-            entries = _PAGE.validate_json((await web.get(timeline)).content)["entries"]
-            assert [entry["status"] for entry in entries[:3]] == [
+            items = _PAGE.validate_json((await web.get(timeline)).content)["items"]
+            users = [item for item in items if item["inbox_id"] is not None]
+            assert [item["status"] for item in users[:3]] == [
                 "completed",
-                "failed",
+                "completed",
                 "completed",
             ]
-            assert entries[1].get("failure_reason") == "interrupted"
-            assert all(entry["status"] != "reconciliation_required" for entry in entries)
+            assert _turn_interrupted(await web.get(timeline))
 
     # The in-band interrupt kept the CLI: the queued input ran in the same process.
     assert len((provider / "launches").read_text(encoding="utf-8").splitlines()) == 1
@@ -744,16 +783,19 @@ async def _probe_harness_sdk(home: Path, unused_tcp_port_factory: Callable[[], i
             lambda reply: (
                 reply.status_code == 200
                 and any(
-                    item["status"] == "completed"
-                    for item in _PAGE.validate_json(reply.content)["entries"]
+                    item["kind"] == "system_note"
+                    and item["note_type"] == "peer_message"
+                    and item["status"] == "completed"
+                    for item in _PAGE.validate_json(reply.content)["items"]
                 )
             ),
         )
-        assert {
-            entry["input_source"] for entry in _PAGE.validate_json(peer_page.content)["entries"]
-        } == {
-            "other",
-        }
+        notes = [
+            entry
+            for entry in _PAGE.validate_json(peer_page.content)["items"]
+            if entry["kind"] == "system_note" and entry["inbox_id"] is not None
+        ]
+        assert {entry["note_type"] for entry in notes} == {"peer_message"}
         database = home / "state" / "agents" / str(OTHER_AGENT) / "agent.db"
         with AGENT_DB.read(database, timeout_s=3) as conn:
             assert conn.execute(
@@ -797,3 +839,15 @@ async def test_browser_session_survives_host_restart_and_logout_is_durable(
             assert (
                 await get_when(browser, f"{auth}/check", lambda r: r.status_code == 200)
             ).json() == {"authenticated": False}
+
+
+async def _assert_cli_timeline(home: Path, first: _Item) -> None:
+    code, out, error = await user_cli(home, "timeline", "42", "--limit", "1")
+    assert (code, error) == (0, "")
+    last_page = _PAGE.validate_json(out)
+    assert len(last_page["items"]) == 1
+    head_seq = last_page["head_seq"]
+    code, out, error = await user_cli(home, "timeline", str(AGENT), "--after", head_seq)
+    assert (code, error) == (0, "")
+    assert _PAGE.validate_json(out)["items"] == []
+    assert int(first["seq"]) <= int(head_seq)

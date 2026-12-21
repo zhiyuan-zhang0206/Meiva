@@ -17,12 +17,12 @@ from base.lm.harness.session.transcript.entries import AnomalyKind, Order, ToolS
 
 
 class DraftKind(StrEnum):
-    INBOUND_CHAT = "inbound_chat"
-    AGENT_CHAT = "agent_chat"
-    AGENT_REASONING = "agent_reasoning"
-    AGENT_CODE = "agent_code"
-    CODE_OUTPUT = "code_output"
-    SYSTEM_MARKER = "system_marker"
+    USER_MESSAGE = "user_message"
+    ASSISTANT_MESSAGE = "assistant_message"
+    REASONING = "reasoning"
+    TOOL_CALL = "tool_call"
+    TOOL_CALL_OUTPUT = "tool_call_output"
+    SYSTEM_NOTE = "system_note"
 
 
 # meiva:note

@@ -2,5 +2,5 @@ exports = ["agent.py", "bridge.py", "browser_sessions.py", "host.py", "runtime_o
 
 
 [uses]
-"agent.py" = ["shared.py"]
+"agent.py" = ["shared.py", "timeline_v4.py"]
 "host.py" = ["shared.py"]

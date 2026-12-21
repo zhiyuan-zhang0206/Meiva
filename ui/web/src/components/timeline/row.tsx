@@ -23,7 +23,7 @@ import {
 } from "./card";
 import { copyPayloadFor, ItemView } from "./item";
 import { ItemErrorBoundary } from "./item-error-boundary";
-import { inboundKind, isRenderedKind, isSilentTimelineItem } from "./model/runs";
+import { isRenderedKind, isSilentTimelineItem } from "./model/runs";
 
 // meiva:note
 // How long a touch keeps the chrome band up: long enough to read the time and
@@ -128,12 +128,12 @@ export const TimelineRow = memo(function TimelineRow({
   // carrying the timestamp and Copy. Non-message secondary work items omit it.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/card-chrome.md
   const isHumanBubble =
-    item.kind === "inbound_chat" && inboundKind(item.source) === "human";
+    item.kind === "user_message";
   const isAgentProse =
-    item.kind === "agent_chat" && item.user_facing !== false;
+    item.kind === "assistant_message" && item.user_facing !== false;
   const isPrimaryMessage = isHumanBubble || isAgentProse;
   const showExpandedBody =
-    expanded && !(item.kind === "agent_reasoning" && item.payload === "" && !item.interrupted);
+    expanded && !(item.kind === "reasoning" && item.payload === "" && !item.interrupted);
   const isSecondaryMessage = !isPrimaryMessage && config.copy;
 
   const stamp =

@@ -1,7 +1,6 @@
 import asyncio
 import json
 from collections.abc import Callable
-from contextlib import suppress
 from dataclasses import replace
 from datetime import datetime
 from hashlib import sha256
@@ -11,22 +10,20 @@ from uuid import UUID
 
 from pydantic import TypeAdapter
 
-from base.agents.messages.envelope import sender_class
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.handoff import RECENT_EXCHANGES, HandoffFacts, HumanExchange, handoff_notes
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.timeline_v4 import TimelineBodyState, TimelineItemKind
 from base.api_contracts.harness.arp.jsonl import OpeningNote
-from base.host.boundary.untyped import object_of
+from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.system_note import wrap_system_note
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import (
-    ProjectedTimelineEntry,
     ProjectionReader,
 )
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HARNESS_HANDOFF_KIND,
     HarnessTurn,
     HostLocalWrites,
-    inbound_source,
 )
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -99,46 +96,56 @@ def _handoff_facts(
     )
 
 
-def _recent_entries(reader: ProjectionReader, agent: UUID) -> tuple[ProjectedTimelineEntry, ...]:
-    rows = reader.read_candidates(
-        agent,
-        cursor=None,
-        descending=True,
-        limit=_SCAN_ROWS,
-        authorize=None,
-        replay_work=False,
-        include_cli=False,
-    )
-    return tuple(row for row in rows if isinstance(row, ProjectedTimelineEntry))
+def _recent_exchanges_sync(reader: ProjectionReader, agent: UUID) -> tuple[HumanExchange, ...]:
+    with reader.writes.local_turn_transaction(agent, write=False, authorize=None) as (conn, _):
+        rows = object_sequence(
+            conn.execute(
+                """
+                SELECT seq, kind, payload, body_state, inbox_id
+                FROM timeline_items
+                WHERE ((kind = 'user_message' AND status != 'pending') OR (kind = 'assistant_message' AND user_facing = 1))
+                  AND NOT EXISTS (
+                      SELECT 1 FROM host_projected_turns t
+                      WHERE t.turn_key = timeline_items.turn_id AND t.origin = 'harness'
+                  )
+                ORDER BY seq DESC
+                LIMIT ?
+                """,
+                (_SCAN_ROWS,),
+            ).fetchall()
+        )
+    exchanges: list[HumanExchange] = []
+    pending_reply: str | None = None
+    for row in rows:
+        match row:
+            case (
+                int() as seq,
+                str() as kind,
+                str() as payload,
+                str() as body_state,
+                (int() | None) as inbox_id,
+            ):
+                pass
+            case _:
+                raise ValueError("Malformed timeline row during handoff scan")
+        if (
+            kind == TimelineItemKind.ASSISTANT_MESSAGE.value
+            and body_state != TimelineBodyState.UNAVAILABLE.value
+            and pending_reply is None
+        ):
+            pending_reply = payload
+            continue
+        if kind == TimelineItemKind.USER_MESSAGE.value:
+            exchange_id = inbox_id if inbox_id is not None else seq
+            exchanges.append(HumanExchange(exchange_id, payload, pending_reply))
+            pending_reply = None
+            if len(exchanges) == RECENT_EXCHANGES:
+                break
+    return tuple(reversed(exchanges))
 
 
 async def _recent_exchanges(reader: ProjectionReader, agent: UUID) -> tuple[HumanExchange, ...]:
-    rows = await asyncio.to_thread(_recent_entries, reader, agent)
-    exchanges: list[HumanExchange] = []
-    for row in rows:
-        turn = row.turn
-        if turn is None:
-            continue
-        if row.live:
-            continue
-        human = row.fact.content if sender_class(inbound_source(row.fact)) == "user" else None
-        reply = None
-        if row.publication_id is not None:
-            with suppress(LookupError, ValueError, OSError, RuntimeError):
-                resolved = await reader.resolve_turn(
-                    agent,
-                    row.fact.receipt.inbox_id,
-                    authorize=None,
-                    replay_work=False,
-                    need_reply=True,
-                    need_timestamp=False,
-                )
-                reply = resolved.reply
-        if human is not None or reply is not None:
-            exchanges.append(HumanExchange(row.fact.receipt.inbox_id, human, reply))
-        if len(exchanges) == RECENT_EXCHANGES:
-            break
-    return tuple(reversed(exchanges))
+    return await asyncio.to_thread(_recent_exchanges_sync, reader, agent)
 
 
 async def prepare_handoff(

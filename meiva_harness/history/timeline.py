@@ -153,9 +153,7 @@ def _project_message(
 ) -> list[TimelineItem]:
     content = message_content(message)
     if isinstance(message, SystemMessage):
-        return [
-            _system_prompt_item(position, content if isinstance(content, str) else str(content))
-        ]
+        return []
     kwargs = read_meiva_kwargs(message)
     if kwargs.get("meiva_msg_type") == MeivaMsgType.INBOUND:
         return [_inbound_item(position, content, kwargs)]
@@ -195,7 +193,7 @@ def _message_items(
         return [
             _compact_item(
                 msg_idx,
-                "inbound_compact_summary",
+                "compact_summary",
                 content,
                 created_at,
                 inputs=inputs,
@@ -205,7 +203,7 @@ def _message_items(
         return [
             _compact_item(
                 msg_idx,
-                "inbound_compact_request",
+                "compact_request",
                 content,
                 created_at,
                 inputs=inputs,
@@ -216,17 +214,6 @@ def _message_items(
     if isinstance(msg, HumanMessage):
         return [_fallback_human_item(msg_idx, content, created_at)]
     return []
-
-
-def _system_prompt_item(msg_idx: int, content: str) -> TimelineItem:
-    return TimelineItem(
-        item_id=f"{msg_idx}.0",
-        kind="system_prompt",
-        source=None,
-        payload=content,
-        created_at=None,
-        inbound_id=None,
-    )
 
 
 def _inbound_image_dimensions(
@@ -261,7 +248,7 @@ def _inbound_item(
     )
     return TimelineItem(
         item_id=f"{msg_idx}.0",
-        kind="inbound_chat",
+        kind="user_message",
         source="user" if kwargs.get("meiva_source") == REPLY_SOURCE else kwargs.get("meiva_source"),
         # meiva:note
         # The card shows the original text and credits the person who answered a question.
@@ -354,8 +341,10 @@ def _attach_item(msg_idx: int, raw_content: MessageContent, created_at: str | No
     images = _attach_images(raw_content)
     return TimelineItem(
         item_id=f"{msg_idx}.0",
-        kind="attach",
-        source=None,
+        kind="system_note",
+        note_type="attach",
+        note_harness="meiva",
+        source="attach",
         payload=_inbound_text(raw_content),
         created_at=created_at,
         inbound_id=None,
@@ -370,7 +359,7 @@ def _exec_output_item(
 ) -> TimelineItem:
     return TimelineItem(
         item_id=f"{msg_idx}.0",
-        kind="code_output",
+        kind="tool_call_output",
         source=None,
         payload=content,
         created_at=created_at,
@@ -384,7 +373,7 @@ def _system_note_item(
 ) -> TimelineItem:
     return TimelineItem(
         item_id=f"{msg_idx}.0",
-        kind="system_marker",
+        kind="system_note",
         source=note_tag,
         payload=_unwrap_envelope(content),
         created_at=created_at,
@@ -395,18 +384,20 @@ def _system_note_item(
 
 def _compact_item(
     msg_idx: int,
-    kind: Literal["inbound_compact_summary", "inbound_compact_request"],
+    note_type: Literal["compact_summary", "compact_request"],
     content: str,
     created_at: str | None,
     *,
     inputs: TimestampPolicy,
 ) -> TimelineItem:
     ts = f" {inputs.now_stamp()}" if inputs.timestamps_enabled else ""
-    label = "Compact summary" if kind == "inbound_compact_summary" else "Compact request"
+    label = "Compact summary" if note_type == "compact_summary" else "Compact request"
     return TimelineItem(
         item_id=f"{msg_idx}.0",
-        kind=kind,
-        source=None,
+        kind="system_note",
+        note_type=note_type,
+        note_harness="meiva",
+        source=note_type,
         payload=f"{label}{ts}:\n\n{_unwrap_envelope(content)}",
         created_at=created_at,
         inbound_id=None,
@@ -417,7 +408,7 @@ def _compact_item(
 def _fallback_human_item(msg_idx: int, content: str, created_at: str | None) -> TimelineItem:
     return TimelineItem(
         item_id=f"{msg_idx}.0",
-        kind="system_marker",
+        kind="system_note",
         source=None,
         payload=_unwrap_envelope(content),
         created_at=created_at,
@@ -485,7 +476,7 @@ def _chat_item(ctx: _AiBlockContext, block_idx: int, raw_text: str) -> TimelineI
     )
     return TimelineItem(
         item_id=f"{ctx.msg_idx}.{block_idx}",
-        kind="agent_chat",
+        kind="assistant_message",
         source=None,
         payload=payload,
         created_at=ctx.created_at,
@@ -512,7 +503,7 @@ def _content_block_item(
         )
         item = TimelineItem(
             item_id=f"{ctx.msg_idx}.{block_idx}",
-            kind="agent_reasoning",
+            kind="reasoning",
             source=None,
             payload=block.text,
             created_at=ctx.created_at,
@@ -561,7 +552,7 @@ def _tool_call_items(
         out.append(
             TimelineItem(
                 item_id=f"{msg_idx}.{code_block_idx}",
-                kind="agent_code",
+                kind="tool_call",
                 source=tool_source,
                 payload=code,
                 created_at=created_at,

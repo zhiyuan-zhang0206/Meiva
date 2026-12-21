@@ -40,7 +40,7 @@ vi.mock("../../ui/scroll-area", () => ({
     ),
 }));
 const items: BackendTimelineItem[] = Array.from({ length: 16 }, (_, index) => ({
-  item_id: `${index + 1}.0`, kind: "agent_chat", payload: `Reply ${index + 1}`,
+  item_id: `${index + 1}.0`, kind: "assistant_message", payload: `Reply ${index + 1}`,
   source: null, created_at: null, inbound_id: null, show_timestamp: false,
 }));
 const empty: BackendTimelineItem[] = [];
@@ -460,7 +460,7 @@ describe("layout changes keep the reader's row", () => {
 
   const withImage = () => {
     const rows = items.map<BackendTimelineItem>((item, index) => index === 0
-      ? { ...item, kind: "inbound_chat", source: "user", images: ["/picture.png"] } : item);
+      ? { ...item, kind: "user_message", source: "user", images: ["/picture.png"] } : item);
     setRows(42, rows);
     return rows;
   };
@@ -585,7 +585,7 @@ describe("first visit and the reveal", () => {
 
 describe("bounded unread return geometry", () => {
   const history = items[0];
-  const human: BackendTimelineItem = { ...items[1], kind: "inbound_chat", source: "user", payload: "My message" };
+  const human: BackendTimelineItem = { ...items[1], kind: "user_message", source: "user", payload: "My message" };
   const reply = items[2];
   const viewportHeight = 1000;
   const dockOverlap = 80;
@@ -622,7 +622,7 @@ describe("bounded unread return geometry", () => {
   }
 
   it.each([false, true])("brings a prompt from an older page into the first visible return (delivered: %s)", (delivered) => {
-    const work: BackendTimelineItem = { ...items[3], item_id: "2.1", kind: "agent_reasoning" };
+    const work: BackendTimelineItem = { ...items[3], item_id: "2.1", kind: "reasoning" };
     const loadOlder = vi.fn();
     const entry = `paged-boundary-${delivered}`;
     const opening = [history, human];
@@ -645,11 +645,11 @@ describe("bounded unread return geometry", () => {
   });
 
   it.each([false, true])("treats reattached standing context as a page edge and respects a real wake (%s)", (wake) => {
-    const system: BackendTimelineItem = { ...history, item_id: "0.0", kind: "system_prompt" };
-    const note: BackendTimelineItem = { ...history, item_id: "0.1", kind: "system_marker", source: "agent_id" };
-    const summary: BackendTimelineItem = { ...history, item_id: "0.2", kind: "inbound_compact_summary" };
-    const scheduled: BackendTimelineItem = { ...history, item_id: "2.1", kind: "inbound_chat", source: "schedule:2" };
-    const work: BackendTimelineItem = { ...history, item_id: "2.2", kind: "agent_reasoning" };
+    const system: BackendTimelineItem = { ...history, item_id: "0.0", kind: "system_note", note_type: "platform_notice" };
+    const note: BackendTimelineItem = { ...history, item_id: "0.1", kind: "system_note", source: "agent_id" };
+    const summary: BackendTimelineItem = { ...history, item_id: "0.2", kind: "system_note", note_type: "compact_summary", note_harness: "meiva" };
+    const scheduled: BackendTimelineItem = { ...history, item_id: "2.1", kind: "system_note", note_type: "platform_notice", source: "schedule:2" };
+    const work: BackendTimelineItem = { ...history, item_id: "2.2", kind: "reasoning" };
     const partial = { ...reply, partial: true, payload: reply.payload.slice(0, 2) };
     const head = [system, note, summary];
     const suffix = [...(wake ? [scheduled] : []), work];
@@ -801,8 +801,8 @@ describe("cross-reload reading position restore", () => {
 
     const grownItems: BackendTimelineItem[] = [
       ...locatedItems,
-      { item_id: "17.0", kind: "agent_chat", payload: "New live reply below restored tail", source: null, created_at: "2026-11-18T12:00:00Z", inbound_id: null, show_timestamp: true },
-      { item_id: "18.0", kind: "agent_reasoning", payload: "Analyzing live stream...", source: null, created_at: "2026-11-18T12:00:01Z", started_at: "2026-11-18T12:00:01.000Z", ended_at: null, inbound_id: null, show_timestamp: false },
+      { item_id: "17.0", kind: "assistant_message", payload: "New live reply below restored tail", source: null, created_at: "2026-11-18T12:00:00Z", inbound_id: null, show_timestamp: true },
+      { item_id: "18.0", kind: "reasoning", payload: "Analyzing live stream...", source: null, created_at: "2026-11-18T12:00:01Z", started_at: "2026-11-18T12:00:01.000Z", ended_at: null, inbound_id: null, show_timestamp: false },
     ];
     act(() => {
       height = 5600;
@@ -840,7 +840,7 @@ describe("cross-reload reading position restore", () => {
   it("finds a deep bookmark through background older pages while the rows stay hidden", () => {
     const browser = fakeBrowser({ session: {} });
     const allItems: BackendTimelineItem[] = Array.from({ length: 16 }, (_, idx) => ({
-      item_id: `${idx + 1}.0`, kind: "agent_chat", payload: `History row ${idx + 1}`,
+      item_id: `${idx + 1}.0`, kind: "assistant_message", payload: `History row ${idx + 1}`,
       source: null, created_at: null, inbound_id: null, show_timestamp: false, reading_locator: `loc-${idx + 1}`,
     }));
     saveReloadBookmark(browser.session, "42", { readingLocator: "loc-2", itemId: "2.0", rank: 0, viewportTop: -60, scrollTop: 360, savedAt: 5000 }, 5000);
@@ -889,7 +889,7 @@ describe("cross-reload reading position restore", () => {
     const browser = fakeBrowser({ session: {} });
     saveReloadBookmark(browser.session, "42", { readingLocator: "loc-compacted-away", itemId: "3.0", rank: 0, viewportTop: 0, scrollTop: 900, savedAt: 5000 }, 5000);
     const pageItems = (startId: number): BackendTimelineItem[] => Array.from({ length: 4 }, (_, idx) => ({
-      item_id: `${startId + idx}.0`, kind: "agent_chat", payload: `Row ${startId + idx}`,
+      item_id: `${startId + idx}.0`, kind: "assistant_message", payload: `Row ${startId + idx}`,
       source: null, created_at: null, inbound_id: null, show_timestamp: false, reading_locator: `loc-current-${startId + idx}`,
     }));
     let currentItems = pageItems(50);
@@ -936,7 +936,7 @@ describe("cross-reload reading position restore", () => {
     const browser = fakeBrowser({ session: {} });
     saveReloadBookmark(browser.session, "42", { readingLocator: "loc-older-target", itemId: "2.0", rank: 0, viewportTop: 0, scrollTop: 300, savedAt: 5000 }, 5000);
     const makeRow = (id: string, loc: string): BackendTimelineItem => ({
-      item_id: id, kind: "agent_chat", payload: `Row ${id}`, source: null, created_at: null, inbound_id: null, show_timestamp: false, reading_locator: loc,
+      item_id: id, kind: "assistant_message", payload: `Row ${id}`, source: null, created_at: null, inbound_id: null, show_timestamp: false, reading_locator: loc,
     });
     let currentItems: BackendTimelineItem[] = [makeRow("10.0", "loc-10"), makeRow("11.0", "loc-11")];
     let loadingOlder = false;
@@ -981,7 +981,7 @@ describe("cross-reload reading position restore", () => {
     const browser = fakeBrowser({ session: {} });
     saveReloadBookmark(browser.session, "42", { readingLocator: "loc-unreachable-on-503", itemId: "2.0", rank: 0, viewportTop: 0, scrollTop: 300, savedAt: 5000 }, 5000);
     const makeRow = (id: string, loc: string): BackendTimelineItem => ({
-      item_id: id, kind: "agent_chat", payload: `Row ${id}`, source: null, created_at: null, inbound_id: null, show_timestamp: false, reading_locator: loc,
+      item_id: id, kind: "assistant_message", payload: `Row ${id}`, source: null, created_at: null, inbound_id: null, show_timestamp: false, reading_locator: loc,
     });
     let currentItems: BackendTimelineItem[] = [makeRow("10.0", "loc-10"), makeRow("11.0", "loc-11")];
     let loadingOlder = false;
@@ -1014,8 +1014,8 @@ describe("cross-reload reading position restore", () => {
 
   it("pages back from a post-compact window whose only cursor is the compact summary", () => {
     const postCompactHead: BackendTimelineItem[] = [
-      { item_id: "0.0", kind: "system_prompt", payload: "System prompt", source: null, created_at: null, inbound_id: null, show_timestamp: false },
-      { item_id: "1.0", kind: "inbound_compact_summary", payload: "Compacted summary", source: "compact", created_at: null, inbound_id: 1, show_timestamp: false, reading_locator: "loc-compact-summary" },
+      { item_id: "0.0", kind: "system_note", note_type: "platform_notice", payload: "System prompt", source: null, created_at: null, inbound_id: null, show_timestamp: false },
+      { item_id: "1.0", kind: "system_note", note_type: "compact_summary", note_harness: "meiva", payload: "Compacted summary", source: "compact", created_at: null, inbound_id: 1, show_timestamp: false, reading_locator: "loc-compact-summary" },
     ];
     const browser = fakeBrowser({ session: {} });
     saveReloadBookmark(browser.session, "42", { readingLocator: "loc-pre-compact-msg", itemId: "8.0", rank: 0, viewportTop: 0, scrollTop: 300, savedAt: 5000 }, 5000);
@@ -1032,7 +1032,7 @@ describe("cross-reload reading position restore", () => {
     expect(onLoadOlder).toHaveBeenCalledTimes(1);
     act(() => {
       currentItems = [
-        { item_id: "s1.cp.7.0", kind: "agent_chat", payload: "Pre-compact paragraph", source: null, created_at: null, inbound_id: null, show_timestamp: false, reading_locator: "loc-pre-compact-msg" },
+        { item_id: "s1.cp.7.0", kind: "assistant_message", payload: "Pre-compact paragraph", source: null, created_at: null, inbound_id: null, show_timestamp: false, reading_locator: "loc-pre-compact-msg" },
         ...postCompactHead,
       ];
       loadingOlder = false;
@@ -1047,7 +1047,7 @@ describe("cross-reload reading position restore", () => {
     const browser = fakeBrowser({ session: {} });
     saveReloadBookmark(browser.session, "42", { readingLocator: "loc-stale", itemId: "2.0", rank: 0, viewportTop: 0, scrollTop: 300, savedAt: 5000 }, 5000);
     const makeItems = (count: number): BackendTimelineItem[] => Array.from({ length: count }, (_, idx) => ({
-      item_id: `${idx + 1}.0`, kind: "agent_chat", payload: `Stream row ${idx + 1}`,
+      item_id: `${idx + 1}.0`, kind: "assistant_message", payload: `Stream row ${idx + 1}`,
       source: null, created_at: null, inbound_id: null, show_timestamp: false, reading_locator: `loc-${idx + 1}`,
     }));
     const renderView = (bfcacheId: string, list: BackendTimelineItem[], hasMoreOlder = false, onLoadOlder?: () => void) => host(
@@ -1191,7 +1191,7 @@ describe("virtualized restore", () => {
     };
 
     const virtualItems: BackendTimelineItem[] = Array.from({ length: 110 }, (_, idx) => ({
-      item_id: `${idx + 1}.0`, kind: "agent_chat",
+      item_id: `${idx + 1}.0`, kind: "assistant_message",
       payload: idx + 1 === 90 ? "Very long message ".repeat(40) : `Virtual message ${idx + 1}`,
       source: null, created_at: null, inbound_id: null, show_timestamp: false, reading_locator: `loc-virt-${idx + 1}`,
     }));

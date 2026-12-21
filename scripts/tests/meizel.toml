@@ -1,2 +1,3 @@
 [uses]
 "test_test_selector.py" = ["child_estimate_seconds.py"]
+"test_migrate_timeline_v4.py" = ["v3_agent_schema_fixture.py"]

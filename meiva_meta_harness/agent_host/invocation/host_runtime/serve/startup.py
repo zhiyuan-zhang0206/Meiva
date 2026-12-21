@@ -168,8 +168,8 @@ def _meiva_evidence_plan(
     work = tuple(
         item
         for item in committed.items
-        if item.kind in ("agent_reasoning", "agent_code", "code_output", "attach")
-        or (item.kind == "agent_chat" and not item.user_facing)
+        if item.kind in ("reasoning", "tool_call", "tool_call_output", "system_note")
+        or (item.kind == "assistant_message" and not item.user_facing)
     )
     return TurnEvidencePlan(work, committed.reply is not None, "naive", usage, committed.reply)
 
@@ -257,6 +257,7 @@ def _commit_projection(
             work_steps=plan.work_steps,
             has_reply=plan.has_reply,
             reply_mode=plan.reply_mode,
+            reply_text=plan.reply_text,
             usage_rows=plan.usage_rows,
         )
         if plan.invalid_visibility and members:

@@ -5,15 +5,19 @@
 # Every reader takes the label from `effective_label` on the owning host: the roster, and through
 # `shown_labels` the Agent's own ID note, `list_agents` and timeline sender names. Peers see it
 # through the roster rows and agent summaries that host serves.
-
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from sqlite3 import Connection
+from typing import Protocol
 from uuid import UUID
 
 from base.api_contracts.web.submissions import LabelText
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, RosterCache
+from meiva_meta_harness.agent_host.invocation.host_local import (
+    HostLocalWrites,
+    RosterCache,
+    SenderLookup,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     ManagedBirthFacts,
@@ -149,3 +153,40 @@ def write_label(conn: Connection, text: LabelText) -> str | None:
         (label,),
     )
     return label
+
+
+class AgentNumberReader(Protocol):
+    def number(self, agent: UUID) -> int | None: ...
+
+
+def _fallback_external_sender(
+    agent: UUID,
+    label: str | None,
+    alias: int | None,
+    external_lookup: SenderLookup | None,
+) -> tuple[str | None, int | None]:
+    if external_lookup is None or (label and alias is not None):
+        return label, alias
+    ext_label, ext_alias = external_lookup(agent)
+    return (label if label else ext_label, alias if alias is not None else ext_alias)
+
+
+def timeline_sender_lookup(
+    shown_label: Callable[[UUID], str | None],
+    births: Mapping[UUID, ManagedBirthFacts],
+    aliases: LegacyAgentAliases | None,
+    numbers: AgentNumberReader | None,
+    *,
+    external_lookup: SenderLookup | None = None,
+) -> SenderLookup:
+    def lookup(agent: UUID) -> tuple[str | None, int | None]:
+        birth = births.get(agent)
+        label = shown_label(agent)
+        alias = None if birth is None else birth.alias
+        if alias is None and aliases is not None:
+            alias = aliases.by_agent.get(agent)
+        if alias is None and numbers is not None:
+            alias = numbers.number(agent)
+        return _fallback_external_sender(agent, label, alias, external_lookup)
+
+    return lookup

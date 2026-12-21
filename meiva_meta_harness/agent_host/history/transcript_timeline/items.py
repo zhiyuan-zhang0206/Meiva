@@ -32,33 +32,31 @@ def item_of(
     render_tool: Callable[[str, Mapping[str, object]], str],
 ) -> TimelineItem:
     match draft.kind:
-        case DraftKind.INBOUND_CHAT:
+        case DraftKind.USER_MESSAGE:
             return _inbound(draft, sent_items)
-        case DraftKind.AGENT_CHAT:
+        case DraftKind.ASSISTANT_MESSAGE:
             payload, user_facing = resolve_agent_reply(
                 draft.payload,
                 non_human_wake=non_human,
                 explicit_visibility=policy.explicit_visibility,
                 delivery_mode=policy.delivery_mode,
             )
-            return _base(draft, "agent_chat", payload, user_facing=user_facing)
-        case DraftKind.AGENT_REASONING:
-            return _base(
-                draft, "agent_reasoning", draft.payload, measured_duration_ms=draft.reasoning_ms
-            )
-        case DraftKind.AGENT_CODE:
+            return _base(draft, "assistant_message", payload, user_facing=user_facing)
+        case DraftKind.REASONING:
+            return _base(draft, "reasoning", draft.payload, measured_duration_ms=draft.reasoning_ms)
+        case DraftKind.TOOL_CALL:
             name = draft.tool_name or ""
             return _base(
                 draft,
-                "agent_code",
+                "tool_call",
                 render_tool(name, draft.tool_input or {}),
                 source=name if name != "execute_code" else None,
                 sdk_calls=[SdkCall(method=name, count=1)],
             )
-        case DraftKind.CODE_OUTPUT:
-            return _base(draft, "code_output", draft.payload)
-        case DraftKind.SYSTEM_MARKER:
-            return _base(draft, "system_marker", _marker_line(draft), source=draft.source)
+        case DraftKind.TOOL_CALL_OUTPUT:
+            return _base(draft, "tool_call_output", draft.payload)
+        case DraftKind.SYSTEM_NOTE:
+            return _base(draft, "system_note", _marker_line(draft), source=draft.source)
 
 
 # meiva:note
@@ -76,7 +74,7 @@ def _inbound(draft: TimelineDraft, sent_items: Mapping[str, TimelineItem]) -> Ti
     prebuilt = sent_items.get(draft.part_ref) if draft.part_ref else None
     if prebuilt is not None:
         return prebuilt
-    return _base(draft, "inbound_chat", draft.payload, source=draft.source)
+    return _base(draft, "user_message", draft.payload, source=draft.source)
 
 
 def _base(draft: TimelineDraft, kind: str, payload: str, **fields: object) -> TimelineItem:

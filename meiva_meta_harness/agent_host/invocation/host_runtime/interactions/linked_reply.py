@@ -1,25 +1,21 @@
+"""Resolve workspace doc and Timeline v4 item references for file links."""
+
+from __future__ import annotations
+
 import asyncio
-import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
-from base.api_contracts.runtime_event import MAX_SEQ
+from base.api_contracts.conversation.timeline_v4 import TimelineBodyState, TimelineItemKind
 from meiva.support.to_user.document import read_workspace_document
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
-from meiva_meta_harness.agent_host.invocation.settlement.projection_store import has_projected_reply
-from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
-from meiva_meta_harness.domain.incarnation.prior_messages import read_prior_chat_reply
+from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 
-_IMPORT_ID = re.compile(r"[0-9a-f]{64}")
 _DOC_PREFIX = "host-doc"
-_PRIOR_PREFIX = "host-prior"
-_LIVE_PREFIX = "host-live"
-# meiva:note
-# `host-doc:` and `host-live:` locators keep a fixed `0` where the retired placement generation
-# stood: quotes and links already stored in messages carry it, so the format does not change.
 _SCOPE = "0"
+_STORE = TimelineStoreV4()
 type ReplyReader = Callable[[UUID, int], Awaitable[str | None]]
 
 
@@ -28,56 +24,33 @@ class LinkedReply:
     writes: HostLocalWrites
     agent: UUID
     authorize: HostScopeCheck
-    read_reply: ReplyReader | None
+    read_reply: ReplyReader | None = None
 
     async def text(self, source: str, workspace: Path) -> str | None:
         parts = source.split(":")
         agent = str(self.agent)
         if len(parts) == 4 and parts[0] == _DOC_PREFIX and parts[1:3] == [agent, _SCOPE]:
-            kind = parts[3]
-            if kind == "to-user":
-                return await asyncio.to_thread(self._document, workspace)
-            return None
-        if parts[0] == _PRIOR_PREFIX and parts[1:2] == [agent]:
-            return await self._prior_text(parts)
-        return await self._live_text(parts)
-
-    async def _prior_text(self, parts: list[str]) -> str | None:
-        if len(parts) != 3 or not _IMPORT_ID.fullmatch(parts[2]):
-            return None
-        return await asyncio.to_thread(self._prior, parts[2])
-
-    async def _live_text(self, parts: list[str]) -> str | None:
-        if (
-            len(parts) != 5
-            or parts[0] != _LIVE_PREFIX
-            or parts[1:3] != [str(self.agent), _SCOPE]
-            or parts[4] != "1"
-            or not parts[3].isascii()
-            or not parts[3].isdecimal()
-        ):
-            return None
-        inbox_id = int(parts[3])
-        if not 0 < inbox_id <= MAX_SEQ or parts[3] != str(inbox_id):
-            return None
-        if not await asyncio.to_thread(self._published, inbox_id):
-            return None
-        return await self.read_reply(self.agent, inbox_id) if self.read_reply else None
+            return (
+                await asyncio.to_thread(self._document, workspace)
+                if parts[3] == "to-user"
+                else None
+            )
+        return await asyncio.to_thread(self._item_text, source)
 
     def _document(self, workspace: Path) -> str | None:
         with self.writes.local_turn_transaction(self.agent, write=False, authorize=self.authorize):
             content, _ = read_workspace_document(workspace, "to-user", max_bytes=1 << 20)
             return content
 
-    def _prior(self, identity: str) -> str | None:
+    def _item_text(self, item_id: str) -> str | None:
         with self.writes.local_turn_transaction(
             self.agent, write=False, authorize=self.authorize
         ) as (conn, _):
-            return read_prior_chat_reply(conn, self.agent, identity)
-
-    def _published(self, inbox_id: int) -> bool:
-        with self.writes.local_turn_transaction(
-            self.agent, write=False, authorize=self.authorize
-        ) as (conn, _):
-            fact = read_inbound_fact(conn, self.agent, inbox_id)
-            return fact is not None and has_projected_reply(conn, inbox_id)
+            item = _STORE.get_item(conn, item_id)
+            if (
+                item is None
+                or item.kind is not TimelineItemKind.ASSISTANT_MESSAGE
+                or item.body_state is TimelineBodyState.UNAVAILABLE
+            ):
+                return None
+            return item.payload

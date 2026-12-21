@@ -29,16 +29,14 @@ from .host_fixture import fixture_host, submit_chat
 _TABLES = frozenset(
     [
         "agent_message_outbox",
-        "agent_publications",
-        "agent_timeline_row",
+        "timeline_items",
+        "timeline_meta",
         "host_agent_steps",
         "host_authority",
         "host_chat_attachments",
         "host_bridge_event",
         "host_bridge_home",
         "host_bridge_inbox_offer",
-        "host_bridge_projection",
-        "host_bridge_projection_epoch",
         "host_bridge_status",
         "host_client_admission",
         "host_client_inbox_ack",
@@ -50,10 +48,8 @@ _TABLES = frozenset(
         "host_inbox_receipts",
         "host_inbox_received",
         "host_llm_usage_ledger",
-        "host_prior_chat_messages",
         "host_projected_turn_inputs",
         "host_projected_turns",
-        "host_projected_work_steps",
         "host_projection_gaps",
         "host_question_operations",
         "host_questions",
@@ -67,9 +63,12 @@ _TABLES = frozenset(
 _INDEXES = frozenset(
     [
         "agent_message_outbox_pending",
-        "idx_agent_timeline_row_inbox",
-        "idx_agent_timeline_row_publication",
-        "idx_agent_timeline_row_publication_seq",
+        "idx_timeline_items_active",
+        "idx_timeline_items_note_type",
+        "idx_timeline_items_parent",
+        "idx_timeline_items_rev",
+        "idx_timeline_items_turn_seq",
+        "idx_timeline_items_user_facing_seq",
         "idx_host_inbox_delivery_id",
         "idx_host_llm_usage_ledger_occurred_at",
     ]
@@ -135,11 +134,11 @@ def test_activation_and_local_opens_reject_an_unstamped_database(tmp_path: Path)
     database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
     with closing(sqlite3.connect(database)) as conn:
         _ = conn.execute("PRAGMA user_version = 0")
-    with pytest.raises(SchemaVersionError, match="version 0, expected 3"):
+    with pytest.raises(SchemaVersionError, match="version 0, expected 4"):
         writes.activate(AGENT)
     for write in (False, True):
         with (
-            pytest.raises(SchemaVersionError, match="version 0, expected 3"),
+            pytest.raises(SchemaVersionError, match="version 0, expected 4"),
             writes.local_turn_transaction(AGENT, write=write),
         ):
             pytest.fail("An unstamped database reached the caller")

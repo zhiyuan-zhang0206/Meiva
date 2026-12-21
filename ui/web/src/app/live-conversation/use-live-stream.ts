@@ -1,180 +1,75 @@
-"use client";
+import { useEffect, useRef } from "react";
 
-import { useEffect, useEffectEvent, useState } from "react";
-
-import type { BackendTimelineItem } from "@/lib/contracts/types";
-import { ApiError } from "@/lib/transport/api";
 import type { LiveChatClient, LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 
-import { rawLiveWorkItemId } from "./timeline-keys";
-
-type Draft = Extract<LiveChatFrame, { kind: "draft" }>["draft"];
+const BACKOFF_MS = [1000, 2000, 4000, 8000, 15_000, 30_000];
 
 export function useLiveStream(
   row: LiveChatAgent | undefined,
   client: LiveChatClient,
-  refresh: () => Promise<void>,
-  refreshRoster: () => void,
-  wallNow: () => number,
-): Draft {
-  const scope = row && `${row.node}:${row.agent}`;
-  const [sample, setSample] = useState<{ scope: string; client: LiveChatClient; draft: Draft }>();
-  const read = useEffectEvent(refresh);
-  const roster = useEffectEvent(refreshRoster);
-  const watch = useEffectEvent((signal: AbortSignal, emit: (frame: LiveChatFrame) => void, onActivity: () => void) => {
-    if (!row) throw new Error("Missing live Chat grant.");
-    return client.watch(row, signal, emit, onActivity);
-  });
+  afterRev: string | undefined,
+  onFrame: (frame: LiveChatFrame) => void,
+  onResync: () => void,
+) {
+  const callbacks = useRef({ onFrame, onResync });
+  useEffect(() => {
+    callbacks.current = { onFrame, onResync };
+  }, [onFrame, onResync]);
+
+  const scope = row ? `${row.node}:${row.agent}:${row.harness}:${row.alias ?? ""}` : undefined;
+  const lastRevRef = useRef<string | undefined>(afterRev);
 
   useEffect(() => {
-    if (scope === undefined) return;
-    const currentScope = scope;
-    let attempt: AbortController | undefined;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    let failures = 0;
-    let lastFrame = wallNow();
-    let suspended = document.visibilityState === "hidden";
-    const clear = () => setSample(undefined);
+    lastRevRef.current = afterRev;
+  }, [scope, afterRev]);
 
-    function reset() {
-      attempt?.abort();
-      attempt = undefined;
-      clearTimeout(retry);
-      clear();
-    }
+  useEffect(() => {
+    if (!row || !scope || afterRev === undefined) return;
+    let active = true;
+    let attempt = 0;
+    let abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
-    async function connect() {
-      reset();
-      if (suspended) return;
-      const controller = new AbortController();
-      attempt = controller;
-      const { signal } = controller;
-      let queued = false;
-      let refreshing = false;
-      let latest: Draft = null;
-      const show = () => setSample({ scope: currentScope, client, draft: latest });
-
-      async function refreshSnapshot() {
-        queued = true;
-        if (refreshing) return;
-        refreshing = true;
-        try {
-          while (queued && !signal.aborted) {
-            queued = false;
-            await read();
+    const connect = () => {
+      if (!active) return;
+      abort = new AbortController();
+      void client.watch(
+        row,
+        abort.signal,
+        (frame) => {
+          if (!active) return;
+          if (frame.type === "resync") {
+            callbacks.current.onResync();
+            abort.abort();
+            return;
           }
-          if (!signal.aborted) show();
-        } catch {
-          if (!signal.aborted) reconnect();
-        } finally {
-          refreshing = false;
-        }
-      }
-
-      let attached = false;
-      function onFrame(frame: LiveChatFrame) {
-        if (signal.aborted) return;
-        failures = 0;
-        if (frame.kind === "snapshot_invalidated") {
-          attached = true;
-          latest = null;
-          clear();
-          void refreshSnapshot();
-        } else {
-          latest = frame.draft;
-          if (attached && !refreshing) show();
-        }
-      }
-
-      try {
-        lastFrame = wallNow();
-        await watch(signal, onFrame, () => {
-          const now = wallNow();
-          if (now - lastFrame >= 25_000) throw new Error("Live Chat transport paused.");
-          lastFrame = now;
-        });
-        signal.throwIfAborted();
-      } catch (error: unknown) {
-        if (signal.aborted) return;
-        if (error instanceof ApiError && [401, 403, 404, 405, 409].includes(error.status)) {
-          reset();
-          roster();
-          return;
-        }
-      }
-      reconnect();
-    }
-
-    function reconnect() {
-      reset();
-      if (!suspended) retry = setTimeout(() => void connect(), Math.min(1_000 * 2 ** failures++, 20_000));
-    }
-
-    function resume() {
-      suspended = document.visibilityState === "hidden";
-      void connect();
-    }
-
-    function hide() {
-      suspended = true;
-      reset();
-    }
-
-    function focus() {
-      if (!suspended && (attempt === undefined || wallNow() - lastFrame >= 25_000)) resume();
-    }
-
-    document.addEventListener("visibilitychange", resume);
-    window.addEventListener("pagehide", hide);
-    window.addEventListener("pageshow", resume);
-    window.addEventListener("online", resume);
-    window.addEventListener("focus", focus);
-    void connect();
-    return () => {
-      attempt?.abort();
-      clearTimeout(retry);
-      document.removeEventListener("visibilitychange", resume);
-      window.removeEventListener("pagehide", hide);
-      window.removeEventListener("pageshow", resume);
-      window.removeEventListener("online", resume);
-      window.removeEventListener("focus", focus);
+          if (frame.type === "item_upsert") {
+            const current = lastRevRef.current;
+            if (current === undefined || BigInt(frame.item.rev) > BigInt(current)) {
+              lastRevRef.current = frame.item.rev;
+            }
+          }
+          callbacks.current.onFrame(frame);
+        },
+        () => {
+          attempt = 0;
+        },
+        lastRevRef.current ?? afterRev,
+      ).catch(() => {
+        if (!active) return;
+        const delay = BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)];
+        attempt += 1;
+        timer = setTimeout(connect, delay);
+      });
     };
-  }, [scope, client, wallNow]);
 
-  return sample?.scope === scope && sample?.client === client ? sample.draft : null;
-}
-
-export function draftTimelineItems(draft: Draft, committed: readonly BackendTimelineItem[]): BackendTimelineItem[] {
-  if (draft === null) return [];
-  const present = new Set<string>();
-  for (const item of committed) {
-    present.add(item.item_id);
-    const rawId = rawLiveWorkItemId(item.item_id);
-    if (rawId !== null) present.add(rawId);
-  }
-  return [
-    ...draft.work.filter((item) => !present.has(item.id)).map((item) => ({ ...item, visible: false })),
-    ...draft.blocks.filter((block) => !present.has(block.id)).map((block) => ({
-      id: `host-live-draft:${draft.turn}:${block.id}`,
-      kind: "agent_chat" as const,
-      text: block.text,
-      visible: true,
-      started_at: null,
-      ended_at: null,
-    })),
-  ].map((item) => ({
-    item_id: item.id,
-    kind: item.kind,
-    payload: item.text,
-    source: null,
-    inbound_id: null,
-    created_at: null,
-    started_at: item.started_at,
-    ended_at: item.ended_at,
-    show_timestamp: false,
-    partial: true,
-    user_facing: item.visible,
-    runtimeQuoteEligible: false,
-  }));
+    connect();
+    return () => {
+      active = false;
+      if (timer !== undefined) clearTimeout(timer);
+      abort.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client, scope, afterRev]);
 }

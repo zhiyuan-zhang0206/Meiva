@@ -18,15 +18,15 @@ it("preserves wall-clock work across adjacent turns without a visible separator"
   const bOpened = "2026-12-05T02:54:51.983Z";
   const bEnded = "2026-12-05T02:56:05.929Z";
   const boundary = (item_id: string, runtimeTurnBoundary: "turn_opened" | "turn_ended", at: string) => ({
-    ...makeItem({ item_id, kind: "system_marker", payload: "", started_at: at, ended_at: at }),
+    ...makeItem({ item_id, kind: "system_note", payload: "", started_at: at, ended_at: at }),
     runtimeTurnBoundary,
   });
   const work = [
     boundary("a-open", "turn_opened", aOpened),
-    makeItem({ item_id: "a-work", kind: "agent_reasoning", payload: "first turn", started_at: aOpened, ended_at: aEnded }),
+    makeItem({ item_id: "a-work", kind: "reasoning", payload: "first turn", started_at: aOpened, ended_at: aEnded }),
     boundary("a-end", "turn_ended", aEnded),
     boundary("b-open", "turn_opened", bOpened),
-    makeItem({ item_id: "b-work", kind: "agent_reasoning", payload: "second turn", started_at: bOpened, ended_at: bEnded }),
+    makeItem({ item_id: "b-work", kind: "reasoning", payload: "second turn", started_at: bOpened, ended_at: bEnded }),
   ];
   vi.spyOn(Date, "now").mockReturnValue(Date.parse(bEnded));
   const { rerender } = render(<TimelineView items={work} turnActive />);
@@ -46,7 +46,7 @@ it("closes a host work segment before an intermediate public agent_chat output w
     {
       ...makeItem({
         item_id: "host-live:a:0:323:0",
-        kind: "inbound_chat",
+        kind: "user_message",
         source: "user",
         payload: "Long task",
         created_at: startedAt,
@@ -56,7 +56,7 @@ it("closes a host work segment before an intermediate public agent_chat output w
     {
       ...makeItem({
         item_id: "host-live:a:0:323:work:w1",
-        kind: "agent_code",
+        kind: "tool_call",
         payload: "step 1",
         started_at: startedAt,
         ended_at: w1End,
@@ -66,7 +66,7 @@ it("closes a host work segment before an intermediate public agent_chat output w
     {
       ...makeItem({
         item_id: "host-live:a:0:323:work:w2",
-        kind: "code_output",
+        kind: "tool_call_output",
         payload: "result 1",
         started_at: w1End,
         ended_at: w2End,
@@ -75,7 +75,7 @@ it("closes a host work segment before an intermediate public agent_chat output w
     },
     makeItem({
       item_id: "host-live:a:0:323:work:pub",
-      kind: "agent_chat",
+      kind: "assistant_message",
       payload: "Intermediate update",
       user_facing: true,
       created_at: answerAt,
@@ -83,7 +83,7 @@ it("closes a host work segment before an intermediate public agent_chat output w
     {
       ...makeItem({
         item_id: "host-live:a:0:323:work:w3",
-        kind: "agent_code",
+        kind: "tool_call",
         payload: "step 2",
         started_at: w3Start,
         ended_at: null,

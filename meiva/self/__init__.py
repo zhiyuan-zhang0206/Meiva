@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import NamedTuple, NoReturn
 from uuid import UUID
 
-from base.api_contracts.conversation.live_timeline import LiveTimelinePage
+from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
 from base.api_contracts.lifecycle_signals import SystemHalt
 from meiva.files import workspace_base_for
 from meiva.sdk_surface import attachment_transport, process_context
@@ -174,17 +174,16 @@ def compact(summary: str) -> NoReturn:
 
 
 def timeline(
-    *, before: str | None = None, before_prior_id: str | None = None, limit: int = 16
-) -> LiveTimelinePage:
-    """Read your timeline newest first, including earlier harnesses and imported history.
+    *, before_seq: str | None = None, after_seq: str | None = None, limit: int = 16
+) -> TimelinePageV4:
+    """Read your flat Timeline v4 page ordered by monotonic `seq`.
 
-    Pass `next_cursor` as `before` for the next live page. When the page
-    returns `next_before_prior_id`, pass that cursor as `before_prior_id` to
-    continue into the imported timeline.
+    Pass `next_before_seq` as `before_seq` to page backward or `next_after_seq`
+    as `after_seq` to page forward.
     """
     host = host_client()
     if host is None:
         raise RuntimeError("Timeline access requires an Agent Host SDK session")
     return host.self_timeline(
-        ReadSelfTimeline(before=before, before_prior_id=before_prior_id, limit=limit)
+        ReadSelfTimeline(before_seq=before_seq, after_seq=after_seq, limit=limit)
     )

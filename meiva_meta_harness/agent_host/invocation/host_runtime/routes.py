@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
@@ -13,8 +13,9 @@ from pydantic import ValidationError
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import delivery_argument
 from base.api_contracts.conversation.live_chat import LiveHostModel
-from base.api_contracts.conversation.live_timeline import LiveTimelinePage
 from base.api_contracts.conversation.quote import host_chat_payload
+from base.api_contracts.conversation.timeline_v4 import TimelineItemV4, TimelinePageV4
+from base.api_contracts.harness.values import AttachedRunStatus
 from base.api_contracts.host.agent_roster import RosterAgent, read_roster_rows
 from base.api_contracts.identity import parse_agent_uuid
 from base.daemon.health import RouteHandler
@@ -30,7 +31,10 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     HostScopeCheck,
     RosterCache,
+    SenderLookup,
+    bridge_home,
     is_compact_composer_command,
+    record_free_home,
     require_managed,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
@@ -68,12 +72,9 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
     PrincipalNotAuthorizedError,
 )
-from meiva_meta_harness.domain.incarnation.prior_messages import (
-    PriorChatCursorStaleError,
-    PriorChatPageUnavailableError,
-)
 from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
 from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
+from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 from meiva_meta_harness.domain.upload_delivery.host_attachments import AttachmentConflictError
 
@@ -105,25 +106,11 @@ from .capabilities.user.contracts import (
 from .capabilities.user.table import USER_SCOPED_PATH, UserBinding
 from .config import HostConfig, ManagedBirthFacts
 from .history import HistoryUnavailableError
-from .interactions.mcp_ops.attached_chat import (
-    AttachedCursorStaleError,
-    attached_chat_page,
-)
+from .interactions.bridge_daemon.events import read_projected_status
 from .interactions.mcp_ops.attached_status import ActiveBridgeBinding
-from .interactions.prior_timeline import (
-    prior_timeline_fields,
-    prior_window_page,
-    verify_prior_request,
-)
 from .interactions.questions import HostQuestions
 from .interactions.quote_admission import valid_host_quote
 from .interactions.steps import HostSteps
-from .interactions.timeline_turn import (
-    SenderLookup,
-    TimelineRequestPlan,
-    plan_timeline_request,
-    read_timeline_page,
-)
 from .interactions.usage_ledger import ActivityReader
 from .interactions.user_routing.agent_ref import with_agent_refs
 from .interactions.user_routing.current_placement import CurrentPlacement
@@ -165,12 +152,6 @@ _ERROR_RESPONSES: tuple[tuple[type[Exception], int, BrowserError], ...] = (
         BrowserError(error="the current session is owned by the attached client"),
     ),
     (NotCurrentHostError, 503, BrowserError(error="local host is unavailable")),
-    (
-        PriorChatCursorStaleError,
-        409,
-        BrowserError(code="prior_cursor_stale", error="prior message cursor is stale"),
-    ),
-    (PriorChatPageUnavailableError, 503, BrowserError(error="prior message page is unavailable")),
     (HistoryUnavailableError, 503, BrowserError(error="agent history is unavailable")),
     (
         AttachmentConflictError,
@@ -250,17 +231,6 @@ class LocalRoutes(UserRouteActions):
         access.attention_focus = (
             self._call_attention_focus if self.attention_focus is not None else None
         )
-        running_inputs = getattr(self.delivery, "running_inputs", None)
-        if (
-            self.projection is not None
-            and self.projection.running_inputs is None
-            and callable(running_inputs)
-        ):
-            object.__setattr__(
-                self,
-                "projection",
-                replace(self.projection, running_inputs=running_inputs),
-            )
 
     @property
     def projection_reader(self) -> ProjectionReader:
@@ -464,7 +434,6 @@ class LocalRoutes(UserRouteActions):
             _,
         ):
             view = write_chat_view(conn, request.command, born_displayed=born)
-        self._timeline_changed(agent)
         return _json(
             200,
             ChatViewReceipt(agent=agent, chat_view=view).model_dump(mode="json"),
@@ -534,7 +503,7 @@ class LocalRoutes(UserRouteActions):
                     409, {"code": "quote_unavailable", "error": "The quoted message is unavailable"}
                 )
 
-        def commit() -> DeliveryResult:
+        def commit() -> tuple[DeliveryResult, TimelineItemV4 | None]:
             request = InboundRequest(
                 agent,
                 self.local_principal,
@@ -551,11 +520,21 @@ class LocalRoutes(UserRouteActions):
             )
             if result is None:
                 raise NotCurrentHostError("user send returned no committed receipt")
-            return result
+            item: TimelineItemV4 | None = None
+            if result.inserted and self.watch is not None:
+                with self.writes.local_turn_transaction(
+                    agent, write=False, authorize=authorize
+                ) as (
+                    conn,
+                    _,
+                ):
+                    item = TimelineStoreV4().get_item_by_inbox_id(conn, result.receipt.inbox_id)
+            return result, item
 
-        result = await asyncio.to_thread(commit)
+        result, item = await asyncio.to_thread(commit)
         if result.inserted:
-            self._timeline_changed(agent)
+            if self.watch is not None and item is not None:
+                self.watch.publish_upsert(agent, item)
             if self.on_user_send is not None:
                 self.on_user_send(agent)
         return _json(
@@ -635,84 +614,63 @@ class LocalRoutes(UserRouteActions):
     async def read_timeline(self, body: bytes) -> JSONAnswer:
         return await self._query_timeline(UserTimelinePage.model_validate_json(body))
 
-    async def read_self_timeline(self, agent: UUID, request: ReadSelfTimeline) -> LiveTimelinePage:
+    async def read_self_timeline(self, agent: UUID, request: ReadSelfTimeline) -> TimelinePageV4:
         def require_active(state: AuthorityState) -> None:
             if not state.writable:
                 raise NotCurrentHostError("Timeline requires an active local Agent")
 
         query = UserTimelinePage(
             agent=agent,
+            before_seq=request.before_seq,
+            after_seq=request.after_seq,
             limit=request.limit,
-            order="desc",
-            before=request.before,
-            before_prior_id=request.before_prior_id or "latest",
         )
         status, response, _ = await self._query_timeline(query, authorize=require_active)
         if status != 200:
             raise ValueError("Timeline page is unavailable")
-        return LiveTimelinePage.model_validate_json(response)
-
-    async def _attached_timeline_page(
-        self,
-        agent: UUID,
-        query: UserTimelinePage,
-        plan: TimelineRequestPlan,
-        authorize: HostScopeCheck | None,
-    ) -> JSONAnswer | None:
-        try:
-            attached = await attached_chat_page(
-                self.writes,
-                agent,
-                before=plan.live_cursor if plan.attached_cursor else None,
-                limit=query.limit,
-                user=self.local_principal.value,
-                authorize=authorize,
-                clock=self.projection_reader.now,
-                active_binding=self.active_bridge_binding,
-            )
-        except AttachedCursorStaleError:
-            return _json(409, {"code": "attached_cursor_stale", "error": "Attached Chat changed"})
-        return None if attached is None else _json(200, attached)
+        return TimelinePageV4.model_validate_json(response)
 
     async def _query_timeline(
         self, query: UserTimelinePage, *, authorize: HostScopeCheck | None = None
     ) -> JSONAnswer:
         agent = self.require_agent(query.agent)
-        plan = plan_timeline_request(query)
-        if plan.prior_window:
-            verify_prior_request(query, authorize)
-            prior = await prior_window_page(self.writes, agent, query, authorize)
-            return _json(200, {"entries": [], "next_cursor": None, **prior})
-        if plan.managed_cursor and await asyncio.to_thread(self.writes.client_owned, agent):
-            raise ValueError("timeline cursor belongs to another home")
-        if plan.needs_attached:
-            attached = await self._attached_timeline_page(agent, query, plan, authorize)
-            if attached is not None:
-                return attached
-        if query.before_prior_id is not None:
-            verify_prior_request(query, authorize)
-        return await self._live_timeline(agent, query, authorize)
+        store = TimelineStoreV4()
+        before_seq = None if query.before_seq is None else int(query.before_seq)
+        after_seq = None if query.after_seq is None else int(query.after_seq)
+        active_turn_id = self.delivery.running_turn_id(agent)
+        server_now = self.projection_reader.now().astimezone(UTC).isoformat()
 
-    async def _live_timeline(
-        self, agent: UUID, query: UserTimelinePage, authorize: HostScopeCheck | None
-    ) -> JSONAnswer:
-        reader = self.projection_reader
-        rendered = await read_timeline_page(
-            reader, agent, query, self.local_principal, authorize, self.sender_lookup
-        )
-        prior = await prior_timeline_fields(
-            self.writes, agent, query, rendered.next_cursor, authorize
-        )
-        payload: dict[str, object] = {
-            "entries": rendered.entries,
-            "next_cursor": rendered.next_cursor,
-            **prior,
-        }
-        if query.before_prior_id == "latest" and query.before is None:
-            payload["server_now"] = reader.now().astimezone(UTC).isoformat()
-            if (turn_id := self.delivery.running_turn_id(agent)) is not None:
-                payload["active_turn_id"] = turn_id
-        return _json(200, payload)
+        def read_page() -> TimelinePageV4:
+            with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+                conn,
+                _,
+            ):
+                page = store.read_page(
+                    conn, before_seq=before_seq, after_seq=after_seq, limit=query.limit
+                )
+                if active_turn_id is not None:
+                    run_status: AttachedRunStatus = "running"
+                elif bridge_home(conn) or record_free_home(conn):
+                    binding = (
+                        None
+                        if self.active_bridge_binding is None
+                        else self.active_bridge_binding(agent)
+                    )
+                    run_status = (
+                        "unavailable"
+                        if binding is None
+                        else read_projected_status(conn, binding.binding_id, binding.generation)
+                    )
+                else:
+                    run_status = "idle"
+            return page.to_wire(
+                active_turn_id=active_turn_id,
+                run_status=run_status,
+                server_now=server_now,
+            )
+
+        wire = await asyncio.to_thread(read_page)
+        return 200, wire.model_dump_json().encode(), "application/json"
 
     async def _send_message(self, message: AgentSend, delivery: AgentMessageDelivery) -> JSONAnswer:
         source = self.require_agent(message.source)

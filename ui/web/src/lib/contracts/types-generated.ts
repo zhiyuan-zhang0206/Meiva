@@ -221,11 +221,6 @@ export interface components {
             estimated: boolean;
             children?: components["schemas"]["ContextSection"][];
         };
-        ConversationDraft: {
-            turn: components["schemas"]["LiveTurnID"];
-            blocks: components["schemas"]["DraftBlock"][];
-            work: components["schemas"]["DraftWork"][];
-        };
         DeliveryStatus: {
             batch_id: string;
             state: "pending" | "accepted" | "hold";
@@ -240,23 +235,6 @@ export interface components {
             attempts: number;
             next_attempt_at: string | null;
         };
-        DraftBlock: {
-            id: components["schemas"]["DraftItemID"];
-            text: components["schemas"]["DraftText"];
-        };
-        DraftFrame: {
-            kind: "draft";
-            draft: components["schemas"]["ConversationDraft"] | null;
-        };
-        DraftItemID: string;
-        DraftText: string;
-        DraftWork: {
-            id: components["schemas"]["DraftItemID"];
-            kind: "agent_reasoning" | "agent_code" | "code_output" | "agent_chat";
-            text: components["schemas"]["DraftText"];
-            started_at: string | null;
-            ended_at: string | null;
-        };
         FeedbackOutcome: "accepted" | "edited" | "rejected";
         FileRoot: {
             kind: "workspace" | "home" | "machine";
@@ -264,6 +242,13 @@ export interface components {
             agent_id: number | null;
         };
         Harness: "meiva" | "claude_code" | "codex" | "antigravity";
+        HarnessNoteDescriptor: {
+            layer: "meta_harness" | "harness";
+            harness?: components["schemas"]["Harness"] | null;
+            note_type: components["schemas"]["NoteTypeKey"];
+            label: components["schemas"]["NoteLabel"];
+            icon: components["schemas"]["NoteIconKey"];
+        };
         HostAttentionSummary: {
             switches: number;
             looks: number;
@@ -344,6 +329,19 @@ export interface components {
             delivery?: components["schemas"]["InboxDelivery"] | null;
             attachment_ids?: components["schemas"]["AttachmentIds"];
         };
+        ItemDeltaFrame: {
+            type: "item_delta";
+            item_id: string;
+            base_rev: string;
+            delta_seq: number;
+            delta: string;
+        };
+        ItemUpsertFrame: {
+            type: "item_upsert";
+            rev: string;
+            item: components["schemas"]["TimelineItemV4"];
+            delta_seq?: number | null;
+        };
         LabelSubmission: {
             label: components["schemas"]["LabelText"];
         };
@@ -352,20 +350,6 @@ export interface components {
         LiveAgentParent: {
             agent: string;
             alias?: string | null;
-        };
-        LiveChatEvent: components["schemas"]["DraftFrame"] | components["schemas"]["SnapshotInvalidated"];
-        LiveCliTurn: {
-            timeline_key: string;
-            timeline_seq: string;
-            entry_kind: "cli_turn";
-            publication_id: number;
-            publication_id_decimal: string;
-            result: {
-                [key: string]: unknown;
-            };
-            reply: string | null;
-            reply_created_at: string;
-            reply_unavailable?: true | null;
         };
         LiveContextUsage: {
             used_tokens: number;
@@ -415,12 +399,6 @@ export interface components {
             attachments?: true | null;
             workspace_files?: true | null;
             activity?: true | null;
-        };
-        LivePriorMessage: {
-            id: string;
-            role: "user" | "assistant";
-            content: string;
-            created_at: string;
         };
         LiveRosterAgent: {
             agent: string;
@@ -480,53 +458,6 @@ export interface components {
             entries: components["schemas"]["SubscriptionBalance"][];
             unavailable_hosts: components["schemas"]["UnavailableHosts"];
         };
-        LiveTimelineEntry: {
-            timeline_key: string;
-            timeline_seq?: string | null;
-            inbox_id: number;
-            inbox_id_decimal: string;
-            status: "received" | "running" | "completed" | "failed" | "reconciliation_required";
-            delivery?: components["schemas"]["InboxDelivery"] | null;
-            input: string;
-            reply: string | null;
-            entry_kind?: ("turn" | "display_to_user") | null;
-            kind?: string | null;
-            input_source?: ("user" | "other") | null;
-            input_origin?: string | null;
-            input_sender_label?: string | null;
-            input_sender_alias?: string | null;
-            input_created_at?: string | null;
-            foreground_inbox_id?: number | null;
-            quote?: components["schemas"]["HostChatQuote"] | null;
-            attachments?: components["schemas"]["AttachmentInfo"][] | null;
-            browser_send_id?: string | null;
-            cancel_requested?: boolean | null;
-            result?: {
-                [key: string]: unknown;
-            } | null;
-            publication_id?: number | null;
-            publication_id_decimal?: string | null;
-            publication_seq?: string | null;
-            failure_reason?: string | null;
-            failure_detail?: string | null;
-            reply_created_at?: string | null;
-            reply_unavailable?: true | null;
-            started_at?: string | null;
-            ended_at?: string | null;
-            work_items?: components["schemas"]["LiveWorkItem"][] | null;
-            native_items?: components["schemas"]["TimelineItem"][] | null;
-            display_id?: number | null;
-            suggestions?: string[] | null;
-        };
-        LiveTimelinePage: {
-            entries: (components["schemas"]["LiveTimelineEntry"] | components["schemas"]["LiveCliTurn"])[];
-            next_cursor: string | null;
-            active_turn_id?: components["schemas"]["LiveTurnID"] | null;
-            attached_run_status?: ("running" | "idle" | "unavailable") | null;
-            server_now?: string | null;
-            prior_messages?: components["schemas"]["LivePriorMessage"][] | null;
-            next_before_prior_id?: string | null;
-        };
         LiveTurnID: string;
         LiveUserAgent: {
             agent: string;
@@ -552,31 +483,6 @@ export interface components {
             spawned_at?: string | null;
             worker?: components["schemas"]["LiveSubagent"] | null;
             worker_observations?: components["schemas"]["WorkerObservation"][] | null;
-        };
-        LiveWorkItem: {
-            item_id: string;
-            browser_send_id?: string | null;
-            publication_key?: string | null;
-            quote?: components["schemas"]["Quote"] | null;
-            activity_pending?: boolean | null;
-            kind: "agent_reasoning" | "agent_code" | "code_output" | "agent_chat";
-            source?: string | null;
-            payload: string;
-            created_at?: string | null;
-            started_at?: string | null;
-            ended_at?: string | null;
-            inbound_id?: number | null;
-            source_message_id?: string | null;
-            source_inbound_id?: number | null;
-            source_block_idx?: number | null;
-            reasoning_tokens?: number | null;
-            show_timestamp?: boolean | null;
-            user_facing?: boolean | null;
-            images?: string[] | null;
-            image_dimensions?: (components["schemas"]["ImageDimensions"] | null)[] | null;
-            files?: components["schemas"]["TimelineUploadFile"][] | null;
-            image_captions?: string[] | null;
-            sdk_calls?: components["schemas"]["SdkCall"][] | null;
         };
         MachineStatus: {
             name: string;
@@ -642,6 +548,9 @@ export interface components {
             unavailable_hosts: components["schemas"]["UnavailableHosts"];
             full_cluster_status: "unavailable";
         };
+        NoteIconKey: string;
+        NoteLabel: string;
+        NoteTypeKey: string;
         Notification: {
             tag: string;
             kind: components["schemas"]["NotificationKind"];
@@ -767,6 +676,13 @@ export interface components {
             battery_charging?: boolean | null;
             battery_remaining_min?: number | null;
         };
+        ResyncFrame: {
+            type: "resync";
+            head_seq: string;
+            head_rev: string;
+            reason: components["schemas"]["ResyncReason"];
+        };
+        ResyncReason: "cursor_ahead" | "cursor_behind" | "slow_consumer" | "db_rewritten";
         RuntimeAttachmentBody: {
             type: "attachment";
             text: string;
@@ -937,10 +853,6 @@ export interface components {
         SkillsView: {
             skills: components["schemas"]["SkillView"][];
         };
-        SnapshotInvalidated: {
-            kind: "snapshot_invalidated";
-            version: number;
-        };
         StagedFile: {
             file_id: string;
             name: string;
@@ -987,30 +899,59 @@ export interface components {
             note_suggestion?: string | null;
             type: "text";
         };
-        TimelineItem: {
-            item_id: string;
+        TimelineBodyState: "available" | "unavailable" | "truncated";
+        TimelineItemKind: "user_message" | "assistant_message" | "reasoning" | "tool_call" | "tool_call_output" | "system_note";
+        TimelineItemMeta: {
+            images?: string[] | null;
+            image_dimensions?: (components["schemas"]["ImageDimensions"] | null)[] | null;
+            image_captions?: string[] | null;
+            files?: components["schemas"]["TimelineUploadFile"][] | null;
+            attachments?: components["schemas"]["AttachmentInfo"][] | null;
+            quote?: components["schemas"]["HostChatQuote"] | null;
             browser_send_id?: string | null;
-            publication_key?: string | null;
-            quote?: components["schemas"]["Quote"] | null;
-            activity_pending?: boolean | null;
-            kind: "inbound_chat" | "inbound_compact_summary" | "inbound_compact_request" | "attach" | "agent_chat" | "agent_code" | "agent_reasoning" | "code_output" | "system_prompt" | "system_marker";
+            delivery?: components["schemas"]["InboxDelivery"] | null;
+            input_origin?: string | null;
+            input_sender_label?: string | null;
+            input_sender_alias?: string | null;
+            suggestions?: string[] | null;
+            sdk_calls?: components["schemas"]["SdkCall"][] | null;
+            reasoning_tokens?: number | null;
+            tool_name?: string | null;
+            tool_use_id?: string | null;
+            tool_is_error?: boolean | null;
+            compact_id?: string | null;
+            reply_mode?: ("naive" | "prefix") | null;
+            harness?: components["schemas"]["Harness"] | null;
+            session_id?: string | null;
+            provider_turn_id?: string | null;
+            checkpoint_id?: string | null;
+            failure_reason?: string | null;
+            failure_detail?: string | null;
+            legacy_ref?: string | null;
+            gap_key?: string | null;
+            source_ref?: string | null;
+        };
+        TimelineItemStatus: "pending" | "streaming" | "completed" | "failed" | "interrupted";
+        TimelineItemV4: {
+            seq: string;
+            rev: string;
+            item_id: string;
+            turn_id?: string | null;
+            parent_item_id?: string | null;
+            kind: components["schemas"]["TimelineItemKind"];
+            status: components["schemas"]["TimelineItemStatus"];
+            note_type?: components["schemas"]["NoteTypeKey"] | null;
+            note_harness?: components["schemas"]["Harness"] | null;
             source?: string | null;
+            user_facing: boolean;
+            show_timestamp: boolean;
             payload: string;
+            body_state: components["schemas"]["TimelineBodyState"];
             created_at?: string | null;
             started_at?: string | null;
             ended_at?: string | null;
-            inbound_id?: number | null;
-            source_message_id?: string | null;
-            source_inbound_id?: number | null;
-            source_block_idx?: number | null;
-            reasoning_tokens?: number | null;
-            show_timestamp: boolean;
-            user_facing: boolean;
-            images?: string[] | null;
-            image_dimensions?: (components["schemas"]["ImageDimensions"] | null)[] | null;
-            files?: components["schemas"]["TimelineUploadFile"][] | null;
-            image_captions?: string[] | null;
-            sdk_calls?: components["schemas"]["SdkCall"][] | null;
+            inbox_id?: number | null;
+            meta?: components["schemas"]["TimelineItemMeta"];
         };
         TimelinePage: {
             head_seq: string;
@@ -1031,6 +972,17 @@ export interface components {
             delivery_mode: components["schemas"]["UserDeliveryMode"];
             server_now: string;
         };
+        TimelinePageV4: {
+            head_seq: string;
+            head_rev: string;
+            items: components["schemas"]["TimelineItemV4"][];
+            next_before_seq?: string | null;
+            next_after_seq?: string | null;
+            active_turn_id?: string | null;
+            run_status: "running" | "idle" | "unavailable";
+            server_now: string;
+        };
+        TimelineStreamFrame: components["schemas"]["ItemUpsertFrame"] | components["schemas"]["ItemDeltaFrame"] | components["schemas"]["ResyncFrame"];
         TimelineTurnOpening: {
             epoch: number;
             context_id: string;

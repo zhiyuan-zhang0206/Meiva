@@ -35,16 +35,12 @@ export type ItemClass = "primary" | "secondary" | "bare";
 // row where the new kind sits.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
 const RENDERED_KINDS: Record<BackendTimelineItem["kind"], true> = {
-  inbound_chat: true,
-  inbound_compact_summary: true,
-  inbound_compact_request: true,
-  attach: true,
-  agent_chat: true,
-  agent_code: true,
-  agent_reasoning: true,
-  code_output: true,
-  system_prompt: true,
-  system_marker: true,
+  user_message: true,
+  assistant_message: true,
+  reasoning: true,
+  tool_call: true,
+  tool_call_output: true,
+  system_note: true,
 };
 
 export function isRenderedKind(kind: string): boolean {
@@ -80,16 +76,19 @@ export function isSilentTimelineItem(
   item: BackendTimelineItem, isMetadataOnly?: MarkdownMetadataClassifier,
 ): boolean {
   if (item.runtimeTurnBoundary || !isRenderedKind(item.kind)) return true;
-  if (item.kind === "system_marker" && isSilentMarker(item.source, item.payload)) {
+  if (
+    item.kind === "system_note" &&
+    (!item.note_type || item.note_type === "platform_notice") &&
+    isSilentMarker(item.source, item.payload)
+  ) {
     return true;
   }
   if (
-    item.kind === "agent_chat" && !item.files?.length && !item.images?.length &&
+    item.kind === "assistant_message" && !item.files?.length && !item.images?.length &&
     !hasDrawableReplyText(item, isMetadataOnly)
   ) return true;
   if (
-    item.kind === "inbound_chat" &&
-    item.source === "user" &&
+    item.kind === "user_message" &&
     !item.files?.length &&
     !item.images?.length &&
     item.payload === "[files]"
@@ -101,18 +100,14 @@ export function isSilentTimelineItem(
 
 export function classifyItem(item: BackendTimelineItem): ItemClass {
   switch (item.kind) {
-    case "agent_chat":
+    case "assistant_message":
       return item.user_facing === false ? "secondary" : "primary";
-    case "inbound_chat":
-      return inboundKind(item.source) === "human" ? "primary" : "secondary";
-    case "attach":
-    case "agent_reasoning":
-    case "agent_code":
-    case "code_output":
-    case "inbound_compact_summary":
-    case "inbound_compact_request":
-    case "system_prompt":
-    case "system_marker":
+    case "user_message":
+      return "primary";
+    case "reasoning":
+    case "tool_call":
+    case "tool_call_output":
+    case "system_note":
       return "secondary";
   }
   const _exhaustive: never = item.kind;
@@ -143,10 +138,7 @@ export interface TurnSummary {
 }
 
 function isStandingContextItem(it: BackendTimelineItem): boolean {
-  return (
-    it.kind === "system_prompt" ||
-    (it.kind === "system_marker" && (!it.show_timestamp || it.source === HARNESS_SWITCH_SOURCE))
-  );
+  return it.kind === "system_note" && (!it.show_timestamp || it.source === HARNESS_SWITCH_SOURCE);
 }
 
 function isBlockTimedItem(it: BackendTimelineItem): boolean {
@@ -188,7 +180,7 @@ function summarizeBlockTiming(
     const hostTurn = item.hostWorkTurn;
     if (!hostTurn) continue;
     const turn = turns.get(hostTurn.id) ?? { hostTurn, steps: [] };
-    if (item.kind !== "inbound_chat") turn.steps.push(item);
+    if (item.kind !== "user_message") turn.steps.push(item);
     turns.set(hostTurn.id, turn);
   }
   if (!turns.size) return itemTiming(items);
@@ -214,7 +206,7 @@ export function summarizeTurn(
   let thinking = 0;
   let code = 0;
   let output = 0;
-  let systemPrompts = 0;
+  const systemPrompts = 0;
   let compactSummaries = 0;
   let memories = 0;
   let agentMessages = 0;
@@ -225,35 +217,30 @@ export function summarizeTurn(
     if (it.runtimeTurnBoundary) continue;
     total += 1;
     if (it.llmWaiting) continue;
-    if (it.kind === "agent_reasoning") {
+    if (it.kind === "reasoning") {
       thinking += 1;
-    } else if (it.kind === "agent_code") {
+    } else if (it.kind === "tool_call") {
       code += 1;
       if (it.sdk_calls) {
         for (const c of it.sdk_calls) {
           sdkCounts.set(c.method, (sdkCounts.get(c.method) ?? 0) + c.count);
         }
       }
-    } else if (it.kind === "code_output") {
+    } else if (it.kind === "tool_call_output") {
       output += 1;
-    } else if (it.kind === "system_prompt") {
-      systemPrompts += 1;
-    } else if (it.kind === "inbound_compact_summary" || it.kind === "inbound_compact_request") {
-      compactSummaries += 1;
-    } else if (it.kind === "inbound_chat") {
-      const sender = inboundKind(it.source);
-      if (sender === "agent" || sender === "external_agent") agentMessages += 1;
-      else systemNotes += 1;
-    } else if (it.kind === "agent_chat" && it.hostWorkTurn) {
+    } else if (it.kind === "system_note") {
+      if (it.note_type === "compact_summary" || it.note_type === "compact_request") {
+        compactSummaries += 1;
+      } else if (it.note_type === "peer_message") {
+        agentMessages += 1;
+      } else if (classifyMarker(it.source, it.payload).kind === "memory") {
+        memories += 1;
+      } else {
+        systemNotes += 1;
+      }
+    } else if (it.kind === "assistant_message" && it.hostWorkTurn) {
       agentMessages += 1;
-    } else if (it.kind === "system_marker") {
-      if (classifyMarker(it.source, it.payload).kind === "memory") memories += 1;
-      else systemNotes += 1;
     } else {
-      // meiva:note
-      // `attach` and non-user-facing `agent_chat` (internal background-wake notes)
-      // land here so every secondary member contributes to a non-empty summary count.
-      // meiva:link ui/web/src/docs/frontend-components/timeline-view/timeline-view.md
       systemNotes += 1;
     }
   }

@@ -8,7 +8,7 @@ afterEach(cleanupTimelineTest);
 describe("ItemView: agent_chat", () => {
   it("partial=false → renders unboxed canvas prose with no streaming marker", () => {
     render(
-      <TimelineView items={[makeItem({ kind: "agent_chat", payload: "hello" })]} />,
+      <TimelineView items={[makeItem({ kind: "assistant_message", payload: "hello" })]} />,
     );
     expect(screen.getByTestId("agent-message-prose")).toBeTruthy();
     expect(screen.queryByText(/streaming…/)).toBeNull();
@@ -18,7 +18,7 @@ describe("ItemView: agent_chat", () => {
   it("partial=true → renders normal prose with no streaming dot and no ellipsis prefix", () => {
     render(
       <TimelineView
-        items={[makeItem({ kind: "agent_chat", payload: "in progress", partial: true })]}
+        items={[makeItem({ kind: "assistant_message", payload: "in progress", partial: true })]}
       />,
     );
     expect(screen.getByTestId("chat-markdown").textContent).toBe("in progress");
@@ -30,7 +30,7 @@ describe("ItemView: agent_chat", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "agent_chat",
+            kind: "assistant_message",
             payload: "broke",
             partial: true,
             interrupted: true,
@@ -46,7 +46,7 @@ describe("ItemView: agent_code + agent_reasoning", () => {
   it("agent_code renders PythonCode below a monochrome 'Tool call' toggle chip without a line count", () => {
     render(
       <TimelineView
-        items={[makeItem({ kind: "agent_code", payload: "print(1)" })]}
+        items={[makeItem({ kind: "tool_call", payload: "print(1)" })]}
       />,
     );
     revealCollapsedCards();
@@ -59,7 +59,7 @@ describe("ItemView: agent_code + agent_reasoning", () => {
     // The shared wrapper injects a chunk whose import never resolves. A macrotask is long enough for the real prism chunk to load and tokenize, so a wrapper that lost its provider would show .token spans here — this is what keeps every timeline test reading plain source.
     // meiva:link ui/web/src/docs/frontend-components/code-blocks.md
     const { container } = render(
-      <TimelineView items={[makeItem({ kind: "agent_code", payload: "print(1)\nprint(2)" })]} />,
+      <TimelineView items={[makeItem({ kind: "tool_call", payload: "print(1)\nprint(2)" })]} />,
     );
     revealCollapsedCards();
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -70,7 +70,7 @@ describe("ItemView: agent_code + agent_reasoning", () => {
   it("agent_reasoning renders markdown below a 'Thinking' toggle chip", () => {
     render(
       <TimelineView
-        items={[makeItem({ kind: "agent_reasoning", payload: "thinking..." })]}
+        items={[makeItem({ kind: "reasoning", payload: "thinking..." })]}
       />,
     );
     revealCollapsedCards();
@@ -84,7 +84,7 @@ describe("ItemView: system_prompt", () => {
   it("collapsed by default: turn wraps the prompt unlabeled, body is hidden", () => {
     render(
       <TimelineView
-        items={[makeItem({ kind: "system_prompt", payload: PROMPT, created_at: null })]}
+        items={[makeItem({ kind: "system_note", note_type: "platform_notice", payload: PROMPT, created_at: null })]}
       />,
     );
     expect(screen.queryByText("system prompt")).toBeNull();
@@ -95,11 +95,11 @@ describe("ItemView: system_prompt", () => {
   it("clicking the turn toggle opens the prompt card collapsed without a line count; a second click expands it", () => {
     render(
       <TimelineView
-        items={[makeItem({ kind: "system_prompt", payload: PROMPT, created_at: null })]}
+        items={[makeItem({ kind: "system_note", note_type: "platform_notice", payload: PROMPT, created_at: null })]}
       />,
     );
     fireEvent.click(screen.getByTestId("turn-toggle"));
-    expect(screen.getByText("System prompt")).toBeTruthy();
+    expect(screen.getByText("Platform notice")).toBeTruthy();
     expect(screen.queryByText(/lines/)).toBeNull();
     expect(screen.queryByText(/Act via execute_code/)).toBeNull();
     fireEvent.click(screen.getByTestId("card-toggle"));
@@ -113,7 +113,7 @@ describe("toggle chip: summary on expanded items", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "agent_reasoning",
+            kind: "reasoning",
             payload: "ponder",
             started_at: "2026-12-04T05:00:00.000Z",
             ended_at: "2026-12-04T05:00:08.200Z",
@@ -133,7 +133,7 @@ describe("toggle chip: summary on expanded items", () => {
         turnActive
         items={[
           makeItem({
-            kind: "agent_reasoning",
+            kind: "reasoning",
             payload: "ponder",
             partial: true,
             started_at: new Date(Date.now() - 3000).toISOString(),
@@ -150,7 +150,7 @@ describe("toggle chip: summary on expanded items", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "agent_reasoning",
+            kind: "reasoning",
             payload: "ponder",
             started_at: "2026-12-04T05:00:00.000Z",
             ended_at: "2026-12-04T05:00:04.000Z",
@@ -167,7 +167,7 @@ describe("toggle chip: summary on expanded items", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "agent_reasoning",
+            kind: "reasoning",
             payload: "ponder",
             partial: true,
             interrupted: true,
@@ -182,7 +182,7 @@ describe("toggle chip: summary on expanded items", () => {
   });
   it("thinking with no timing data falls back to a plain 'Thinking' label", () => {
     render(
-      <TimelineView items={[makeItem({ kind: "agent_reasoning", payload: "ponder" })]} />,
+      <TimelineView items={[makeItem({ kind: "reasoning", payload: "ponder" })]} />,
     );
     revealCollapsedCards();
     expect(screen.queryByText(/Thought for|Thinking for|tokens/)).toBeNull();
@@ -193,7 +193,7 @@ describe("toggle chip: summary on expanded items", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "agent_code",
+            kind: "tool_call",
             payload: "meiva.files.read('a')\nmeiva.files.read('b')\nstdout, stderr, rc = meiva.shell.run('ls')",
             sdk_calls: [
               { method: "files.read", count: 2 },
@@ -210,7 +210,7 @@ describe("toggle chip: summary on expanded items", () => {
   });
   it("plain-python code chip shows no histogram", () => {
     render(
-      <TimelineView items={[makeItem({ kind: "agent_code", payload: "x = 1\nprint(x)" })]} />,
+      <TimelineView items={[makeItem({ kind: "tool_call", payload: "x = 1\nprint(x)" })]} />,
     );
     revealCollapsedCards();
     expect(screen.queryByText(/×/)).toBeNull();
@@ -220,7 +220,7 @@ describe("toggle chip: summary on expanded items", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "code_output",
+            kind: "tool_call_output",
             payload: "Code execution output [t]:\n\nstdout: hi",
             started_at: "2026-12-04T05:00:00.000Z",
             ended_at: "2026-12-04T05:00:01.300Z",
@@ -235,7 +235,7 @@ describe("toggle chip: summary on expanded items", () => {
   it("code_output without server timestamps shows neutral 'Output' label and no 'ran in' meta", () => {
     render(
       <TimelineView
-        items={[makeItem({ kind: "code_output", payload: "stdout: hi" })]}
+        items={[makeItem({ kind: "tool_call_output", payload: "stdout: hi" })]}
       />,
     );
     revealCollapsedCards();
@@ -248,7 +248,7 @@ describe("toggle chip: summary on expanded items", () => {
         turnActive
         items={[
           makeItem({
-            kind: "code_output",
+            kind: "tool_call_output",
             payload: "stdout: hi",
             partial: true,
             started_at: new Date(Date.now() - 3000).toISOString(),
@@ -265,7 +265,7 @@ describe("toggle chip: summary on expanded items", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "code_output",
+            kind: "tool_call_output",
             payload: "stdout: hi",
             started_at: new Date(Date.now() - 3000).toISOString(),
             ended_at: null,
@@ -285,7 +285,8 @@ describe("ItemView: inbound_chat source-driven rendering", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "inbound_chat",
+            kind: "system_note",
+            note_type: "peer_message",
             source: "agent:5",
             payload: "from agent 5",
           }),
@@ -293,7 +294,7 @@ describe("ItemView: inbound_chat source-driven rendering", () => {
       />,
     );
     revealCollapsedCards();
-    expect(screen.getByText("Message from Agent 5")).toBeTruthy();
+    expect(screen.getByText("Peer message · agent:5")).toBeTruthy();
     expect(screen.getByText("from agent 5")).toBeTruthy();
     expect(screen.queryByTestId("user-message-bubble")).toBeNull();
   });
@@ -302,7 +303,7 @@ describe("ItemView: inbound_chat source-driven rendering", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "inbound_chat",
+            kind: "user_message",
             source: "user",
             payload: "from web",
           }),
@@ -318,7 +319,8 @@ describe("ItemView: inbound_chat source-driven rendering", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "inbound_chat",
+            kind: "system_note",
+            note_type: "platform_notice",
             source: "kernel",
             payload: "from kernel",
           }),
@@ -326,19 +328,19 @@ describe("ItemView: inbound_chat source-driven rendering", () => {
       />,
     );
     revealCollapsedCards();
-    expect(screen.getByText("System")).toBeTruthy();
+    expect(screen.getByText("Platform notice")).toBeTruthy();
     expect(screen.getByText("from kernel")).toBeTruthy();
   });
   it("source=null → renders secondary CardHeader 'System' (default branch)", () => {
     render(
       <TimelineView
         items={[
-          makeItem({ kind: "inbound_chat", source: null, payload: "no source" }),
+          makeItem({ kind: "system_note", note_type: "platform_notice", source: null, payload: "no source" }),
         ]}
       />,
     );
     revealCollapsedCards();
-    expect(screen.getByText("System")).toBeTruthy();
+    expect(screen.getByText("Platform notice")).toBeTruthy();
     expect(screen.getByText("no source")).toBeTruthy();
   });
 });
@@ -347,7 +349,7 @@ describe("ItemView: Markdown-authored inbound bodies", () => {
   it("compact summary body goes through ChatMarkdown", () => {
     render(
       <TimelineView
-        items={[makeItem({ kind: "inbound_compact_summary", payload: "Compact summary [ts]:\n\n## Goal" })]}
+        items={[makeItem({ kind: "system_note", note_type: "compact_summary", note_harness: "meiva", payload: "Compact summary [ts]:\n\n## Goal" })]}
       />,
     );
     revealCollapsedCards();
@@ -357,8 +359,8 @@ describe("ItemView: Markdown-authored inbound bodies", () => {
     render(
       <TimelineView
         items={[
-          makeItem({ item_id: "1.0", kind: "inbound_chat", source: "agent:7", payload: "see **this**" }),
-          makeItem({ item_id: "2.0", kind: "inbound_chat", source: "user", payload: "render **markdown**" }),
+          makeItem({ item_id: "1.0", kind: "system_note", note_type: "peer_message", source: "agent:7", payload: "see **this**" }),
+          makeItem({ item_id: "2.0", kind: "user_message", source: "user", payload: "render **markdown**" }),
         ]}
       />,
     );
@@ -372,9 +374,9 @@ describe("ItemView: Markdown-authored inbound bodies", () => {
     render(
       <TimelineView
         items={[
-          makeItem({ item_id: "0.0", kind: "system_prompt", payload: "# Role\n\nFollow **rules**" }),
-          makeItem({ item_id: "1.0", kind: "system_marker", source: "memory", payload: "- [Title](a.md)" }),
-          makeItem({ item_id: "2.0", kind: "system_marker", source: "sdk_hint", payload: "use **markdown** text" }),
+          makeItem({ item_id: "0.0", kind: "system_note", note_type: "platform_notice", source: "sdk_hint", payload: "# Role\n\nFollow **rules**" }),
+          makeItem({ item_id: "1.0", kind: "system_note", source: "memory", payload: "- [Title](a.md)" }),
+          makeItem({ item_id: "2.0", kind: "system_note", source: "sdk_hint", payload: "use **markdown** text" }),
         ]}
       />,
     );
@@ -393,7 +395,7 @@ describe("ItemView: display-ready inbound_chat", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "inbound_chat",
+            kind: "user_message",
             source: "user",
             payload: "hello world",
           }),
@@ -407,7 +409,8 @@ describe("ItemView: display-ready inbound_chat", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "inbound_chat",
+            kind: "system_note",
+            note_type: "peer_message",
             source: "agent:5",
             payload: "hello world",
           }),
@@ -423,7 +426,7 @@ describe("ItemView: display-ready inbound_chat", () => {
     render(
       <TimelineView
         items={[
-          makeItem({ kind: "inbound_chat", source: "system", payload: "no envelope" }),
+          makeItem({ kind: "system_note", note_type: "platform_notice", source: "system", payload: "no envelope" }),
         ]}
       />,
     );
@@ -439,7 +442,7 @@ describe("ItemView: code_output", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "code_output",
+            kind: "tool_call_output",
             payload,
           }),
         ]}
@@ -463,13 +466,13 @@ describe("ItemView: monochrome secondary headers and turn child defaults", () =>
         items={[
           makeItem({
             item_id: "1.0",
-            kind: "system_marker",
+            kind: "system_note",
             source: "memory",
             payload: "[memory] recalled fact",
           }),
           makeItem({
             item_id: "1.1",
-            kind: "system_marker",
+            kind: "system_note",
             source: "sdk_hint",
             payload: "[note] monochrome note",
           }),
@@ -491,18 +494,18 @@ describe("ItemView: monochrome secondary headers and turn child defaults", () =>
         items={[
           makeItem({
             item_id: "1.0",
-            kind: "agent_reasoning",
+            kind: "reasoning",
             payload: "hidden reasoning",
           }),
           makeItem({
             item_id: "1.1",
-            kind: "agent_chat",
+            kind: "assistant_message",
             user_facing: false,
             payload: "internal background note",
           }),
           makeItem({
             item_id: "2.0",
-            kind: "agent_chat",
+            kind: "assistant_message",
             user_facing: true,
             payload: "final user reply",
           }),
@@ -526,7 +529,7 @@ describe("ItemView: monochrome secondary headers and turn child defaults", () =>
         items={[
           makeItem({
             item_id: "1.0",
-            kind: "agent_chat",
+            kind: "assistant_message",
             user_facing: false,
             payload: "Internal closing text",
           }),
@@ -542,18 +545,18 @@ describe("ItemView: monochrome secondary headers and turn child defaults", () =>
     render(
       <TimelineView
         items={[
-          makeItem({ item_id: "1.0", kind: "agent_chat", user_facing: false, payload: "agent internal output" }),
-          makeItem({ item_id: "1.1", kind: "system_marker", source: "sdk_hint", payload: "hidden sdk note" }),
-          makeItem({ item_id: "1.2", kind: "system_marker", source: "memory", payload: "hidden memory" }),
-          makeItem({ item_id: "1.3", kind: "system_marker", source: "lifecycle_restart", payload: "hidden lifecycle" }),
-          makeItem({ item_id: "1.4", kind: "system_marker", source: "task", payload: "hidden archived note" }),
-          makeItem({ item_id: "1.5", kind: "system_marker", source: "background_task", payload: "status:hidden bg task" }),
-          makeItem({ item_id: "1.6", kind: "system_marker", source: "scheduled_wake", payload: "status:hidden wake notice" }),
-          makeItem({ item_id: "1.7", kind: "attach", payload: "hidden attach body" }),
-          makeItem({ item_id: "1.8", kind: "inbound_chat", source: "shell:1", payload: "hidden shell inbound" }),
-          makeItem({ item_id: "1.9", kind: "inbound_chat", source: "watcher:2", payload: "hidden watcher inbound" }),
-          makeItem({ item_id: "1.10", kind: "inbound_chat", source: "schedule:3", payload: "hidden schedule inbound" }),
-          makeItem({ item_id: "1.11", kind: "inbound_chat", source: "system", payload: "hidden system inbound" }),
+          makeItem({ item_id: "1.0", kind: "assistant_message", user_facing: false, payload: "agent internal output" }),
+          makeItem({ item_id: "1.1", kind: "system_note", source: "sdk_hint", payload: "hidden sdk note" }),
+          makeItem({ item_id: "1.2", kind: "system_note", source: "memory", payload: "hidden memory" }),
+          makeItem({ item_id: "1.3", kind: "system_note", source: "lifecycle_restart", payload: "hidden lifecycle" }),
+          makeItem({ item_id: "1.4", kind: "system_note", source: "task", payload: "hidden archived note" }),
+          makeItem({ item_id: "1.5", kind: "system_note", source: "background_task", payload: "status:hidden bg task" }),
+          makeItem({ item_id: "1.6", kind: "system_note", source: "scheduled_wake", payload: "status:hidden wake notice" }),
+          makeItem({ item_id: "1.7", kind: "system_note", note_type: "attach", note_harness: "meiva", payload: "hidden attach body" }),
+          makeItem({ item_id: "1.8", kind: "system_note", note_type: "platform_notice", source: "shell:1", payload: "hidden shell inbound" }),
+          makeItem({ item_id: "1.9", kind: "system_note", note_type: "platform_notice", source: "watcher:2", payload: "hidden watcher inbound" }),
+          makeItem({ item_id: "1.10", kind: "system_note", note_type: "platform_notice", source: "schedule:3", payload: "hidden schedule inbound" }),
+          makeItem({ item_id: "1.11", kind: "system_note", note_type: "platform_notice", source: "system", payload: "hidden system inbound" }),
         ]}
       />,
     );
@@ -570,10 +573,7 @@ describe("ItemView: monochrome secondary headers and turn child defaults", () =>
     expect(screen.queryByTestId("marker-unrecognized")).toBeNull();
     expect(screen.getByText("Background task")).toBeTruthy();
     expect(screen.getByText("System notice")).toBeTruthy();
-    expect(screen.getByText("Shell")).toBeTruthy();
-    expect(screen.getByText("Watcher")).toBeTruthy();
-    expect(screen.getByText("Schedule")).toBeTruthy();
-    expect(screen.getByText("System")).toBeTruthy();
+    expect(screen.getAllByText("Platform notice")).toHaveLength(4);
     fireEvent.click(toggles[4]);
     expect(screen.getByText("hidden archived note")).toBeTruthy();
   });

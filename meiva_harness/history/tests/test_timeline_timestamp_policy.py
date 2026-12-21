@@ -50,7 +50,7 @@ def test_historical_termination_notice_keeps_its_timeline_timestamp() -> None:
         inputs=TimestampPolicy.off(),
     )
     assert len(items) == 1
-    assert items[0].kind == "system_marker"
+    assert items[0].kind == "system_note"
     assert items[0].source == NoteTag.AGENT_TERMINATED.value
     assert items[0].show_timestamp is True
 

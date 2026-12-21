@@ -131,25 +131,25 @@ def test_sealed_claude_projects_root_tools_and_hidden_notes(tmp_path: Path) -> N
 
 
 def _assert_root_steps(steps: tuple[TimelineItem, ...]) -> None:
-    assert [step.source for step in steps if step.kind == "agent_code"] == [
+    assert [step.source for step in steps if step.kind == "tool_call"] == [
         "WebSearch",
         "Read",
         "/private/host-specific-name",
         "Write",
     ]
-    (thought,) = [step for step in steps if step.kind == "agent_reasoning"]
+    (thought,) = [step for step in steps if step.kind == "reasoning"]
     assert (thought.started_at, thought.ended_at) == (
         "2026-12-14T03:00:00+00:00",
         "2026-12-14T03:00:02+00:00",
     )
-    outputs = [step for step in steps if step.kind == "code_output"]
+    outputs = [step for step in steps if step.kind == "tool_call_output"]
     assert {(step.started_at, step.ended_at) for step in outputs} == {
         ("2026-12-14T03:00:02+00:00", "2026-12-14T03:00:05+00:00"),
     }
     assert all("private output" in step.payload for step in outputs)
-    assert [(step.payload, step.user_facing) for step in steps if step.kind == "agent_chat"] == [
-        ("Hidden note", False)
-    ]
+    assert [
+        (step.payload, step.user_facing) for step in steps if step.kind == "assistant_message"
+    ] == [("Hidden note", False)]
 
 
 def test_a_background_report_absorbed_mid_turn_does_not_unseal_the_turn(tmp_path: Path) -> None:
@@ -233,7 +233,7 @@ def test_parsed_claude_context_replays_work_at_absolute_record_offsets(tmp_path:
     assert outcome is not None
     text, steps = outcome
     assert text == "MEIVA_HIDE_FROM_USER\nworked"
-    assert [step.source for step in steps if step.kind == "agent_code"] == ["Read"]
-    assert [(step.payload, step.user_facing) for step in steps if step.kind == "agent_chat"] == [
-        ("worked", False)
-    ]
+    assert [step.source for step in steps if step.kind == "tool_call"] == ["Read"]
+    assert [
+        (step.payload, step.user_facing) for step in steps if step.kind == "assistant_message"
+    ] == [("worked", False)]

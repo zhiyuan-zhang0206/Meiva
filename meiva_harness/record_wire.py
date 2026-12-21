@@ -130,7 +130,7 @@ def _timeline_evidence(
     selected: list[TimelineItem] = []
     included = include_prefix
     for item in items:
-        if item.kind == "inbound_chat":
+        if item.kind == "user_message":
             included = item.inbound_id in inbox_ids
         if included:
             selected.append(item)
@@ -141,7 +141,7 @@ def _timeline_evidence(
             (
                 item.payload
                 for item in reversed(selected)
-                if item.kind == "agent_chat"
+                if item.kind == "assistant_message"
                 and item.user_facing
                 and not item.activity_pending
                 and item.payload.strip()

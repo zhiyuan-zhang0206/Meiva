@@ -12,7 +12,12 @@ from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.live_chat import ConversationDraft
+from base.api_contracts.conversation.timeline_v4 import (
+    TimelineItemKind,
+    TimelineItemMeta,
+    TimelineItemStatus,
+    TimelineItemV4,
+)
 from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import (
     ArpEvent,
@@ -63,9 +68,13 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
 from meiva_meta_harness.agent_host.invocation.settlement.stop_note import stage_stop_note
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact, read_inbound_facts
+from meiva_meta_harness.domain.timeline.mapping import (
+    normalize_utc_iso,
+    timeline_item_write_from_item,
+)
+from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
 
-from .conversation_draft import append_visible_text, read_draft
 from .delivery_session import AgentLane, Compact, LiveTurn, SessionDriver, Terminal
 
 _PAGE = 128
@@ -86,7 +95,8 @@ class DeliveryService:
         active_handoff: Callable[[UUID], tuple[int | None, bool]] | None = None,
         opening_notes: Callable[[HarnessTurn], tuple[object, ...]] | None = None,
         previous_turn: Callable[[UUID], Awaitable[PreviousTurn | None]] | None = None,
-        draft_changed: Callable[[UUID], None] | None = None,
+        publish_item: Callable[[UUID, TimelineItemV4], None] | None = None,
+        publish_delta: Callable[[UUID, str, str, str], None] | None = None,
         timeline_changed: Callable[[UUID], None] | None = None,
         admit: Callable[[UUID], Awaitable[bool]] | None = None,
         pending_restart: Callable[[UUID], bool] | None = None,
@@ -100,7 +110,8 @@ class DeliveryService:
         self._mint_selection = mint_selection
         self._sender_lookup, self._hosted_context = sender_lookup, hosted_context
         self._active_handoff, self._opening_notes = active_handoff, opening_notes
-        self._previous_turn, self._draft_changed = previous_turn, draft_changed
+        self._previous_turn = previous_turn
+        self._publish_item, self._publish_delta = publish_item, publish_delta
         self._timeline_changed = timeline_changed
         self._admit, self._pending_restart, self._frozen = admit, pending_restart, frozen
         self._block_new_claims, self._on_turn_finished = block_new_claims, on_turn_finished
@@ -130,10 +141,6 @@ class DeliveryService:
     def _active(self, agent: UUID) -> LiveTurn | None:
         state = self._agents.get(agent)
         return None if state is None else state.active
-
-    def current_draft(self, agent: UUID) -> ConversationDraft | None:
-        active = self._active(agent)
-        return None if active is None else read_draft(active)
 
     def running_turn_id(self, agent: UUID) -> str | None:
         active = self._active(agent)
@@ -245,6 +252,28 @@ class DeliveryService:
         state.offered[batch.key] = batch
         return True
 
+    def _mark_inboxes_delivered(self, agent: UUID, inbox_ids: Sequence[int]) -> None:
+        unique_ids = tuple(dict.fromkeys(inbox_ids))
+        if not unique_ids:
+            return
+        store = TimelineStoreV4()
+        ended_at = normalize_utc_iso(self.now().isoformat())
+        updated: list[TimelineItemV4] = []
+        with self._writes.local_turn_transaction(agent, write=True) as (conn, authority):
+            if not authority.writable or client_owned_home(conn):
+                return
+            for inbox_id in unique_ids:
+                item = store.mark_inbox_completed(conn, inbox_id, ended_at=ended_at)
+                if item is not None:
+                    updated.append(item)
+        if not updated:
+            return
+        if self._publish_item is None:
+            self.notify_timeline(agent)
+            return
+        for item in updated:
+            self._publish_item(agent, item)
+
     async def _open(
         self, agent: UUID, state: AgentLane, batch: HarnessTurn | None
     ) -> HarnessSession:
@@ -269,6 +298,7 @@ class DeliveryService:
             return
         state.flush = False
         state.last_used = self._clock.monotonic()
+        ids = tuple(fact.receipt.inbox_id for fact in batch.members)
         try:
             if target is None:
                 state.opening = batch.key
@@ -277,10 +307,12 @@ class DeliveryService:
                 SteerCommand(entry, target.turn.turn_id, target.turn.generation)
             ):
                 state.release(batch.key)
+                return
         except InputsNotWrittenError as error:
             if batch.key in error.keys:
                 state.release(batch.key)
             raise
+        self._mark_inboxes_delivered(agent, ids)
 
     def _started(self, agent: UUID, state: AgentLane, event: TurnStarted) -> None:
         active = LiveTurn(event, self._mint_selection(), self.now())
@@ -288,22 +320,94 @@ class DeliveryService:
         state.opening = None
         for key in event.keys:
             state.attribute(key, active)
+        self._mark_inboxes_delivered(
+            agent,
+            tuple(
+                fact.receipt.inbox_id
+                for key in event.keys
+                if (offered := state.offered.get(key)) is not None
+                for fact in offered.members
+            ),
+        )
+
+        session = state.session
+        harness_enum = Harness(session.harness) if session is not None else None
+
+        def persist(item: TimelineItem) -> TimelineItemV4 | None:
+            status = (
+                TimelineItemStatus.STREAMING
+                if item.activity_pending
+                else TimelineItemStatus.COMPLETED
+            )
+            store = TimelineStoreV4()
+            with self._writes.local_turn_transaction(agent, write=True) as (conn, authority):
+                if not authority.writable:
+                    return None
+                return store.upsert_item(
+                    conn,
+                    timeline_item_write_from_item(
+                        item,
+                        item_id=item.item_id,
+                        turn_id=active.selection,
+                        parent_item_id=None,
+                        status=status,
+                        harness=harness_enum,
+                    ),
+                )
 
         async def publish(item: TimelineItem) -> None:
             active.work[item.item_id] = item
-            self.notify_timeline(agent)
+            if self._publish_item is None:
+                self.notify_timeline(agent)
+                return
+            stored = await asyncio.to_thread(persist, item)
+            if stored is not None:
+                if stored.status is TimelineItemStatus.STREAMING:
+                    active.stream_revs[stored.item_id] = stored.rev
+                else:
+                    _ = active.stream_revs.pop(stored.item_id, None)
+                self._publish_item(agent, stored)
 
         active.steps = ProviderWorkSteps(publish, clock=self.now)
-        session = state.session
         if session is not None:
 
             def draft(block: str, text: str) -> None:
-                if (
-                    self._draft_changed is not None
-                    and state.active is active
-                    and append_visible_text(active, work_item_id("agent_chat", block), text)
-                ):
-                    self._draft_changed(agent)
+                if not text or self._publish_delta is None or state.active is not active:
+                    return
+                item_id = work_item_id("assistant_message", block)
+                rev = active.stream_revs.get(item_id)
+                if rev is None and self._publish_item is not None:
+                    store = TimelineStoreV4()
+                    meta = (
+                        TimelineItemMeta(harness=harness_enum)
+                        if harness_enum is not None
+                        else TimelineItemMeta()
+                    )
+                    with self._writes.local_turn_transaction(agent, write=True) as (
+                        conn,
+                        authority,
+                    ):
+                        if not authority.writable:
+                            return
+                        stored = store.upsert_item(
+                            conn,
+                            TimelineItemWrite(
+                                item_id=item_id,
+                                turn_id=active.selection,
+                                kind=TimelineItemKind.ASSISTANT_MESSAGE,
+                                status=TimelineItemStatus.STREAMING,
+                                user_facing=True,
+                                show_timestamp=True,
+                                payload="",
+                                created_at=self.now().astimezone(UTC).isoformat(),
+                                meta=meta,
+                            ),
+                        )
+                    rev = stored.rev
+                    active.stream_revs[item_id] = rev
+                    self._publish_item(agent, stored)
+                if rev is not None:
+                    self._publish_delta(agent, item_id, rev, text)
 
             active.drafts = ProviderReplyDrafts(Harness(session.harness), draft)
         self.notify_timeline(agent)
@@ -328,6 +432,10 @@ class DeliveryService:
             return None
         if isinstance(event, InputInContext):
             state.attribute(event.key, active)
+            if (offered := state.offered.get(event.key)) is not None:
+                self._mark_inboxes_delivered(
+                    agent, tuple(fact.receipt.inbox_id for fact in offered.members)
+                )
             self.notify_timeline(agent)
         return active
 

@@ -5,7 +5,7 @@ import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { identify, locate, rankOf, type RowIdentity } from "./rows";
 
 function row(id: string, extra: Partial<BackendTimelineItem> = {}): BackendTimelineItem {
-  return { item_id: id, kind: "agent_chat", payload: `Row ${id}`, source: null, created_at: null, inbound_id: null, show_timestamp: false, ...extra };
+  return { item_id: id, kind: "assistant_message", payload: `Row ${id}`, source: null, created_at: null, inbound_id: null, show_timestamp: false, ...extra };
 }
 
 describe("identify", () => {
@@ -14,7 +14,7 @@ describe("identify", () => {
       row: { itemId: "3.2", rank: 0 },
       locator: "loc-3",
       coordinate: { rank: 0, msg: 3, block: 2 },
-      content: { kind: "agent_chat" },
+      content: { kind: "assistant_message" },
     });
   });
 
@@ -42,11 +42,11 @@ describe("locate", () => {
 
   it("never matches an id at another rank: a compact's new segment reuses message numbers", () => {
     const reused = [row("3.0", { payload: "a different message" })];
-    expect(locate(identity({ row: { itemId: "3.0", rank: 1 }, content: { kind: "agent_chat", payload: "mine" } }), reused)).toBeNull();
+    expect(locate(identity({ row: { itemId: "3.0", rank: 1 }, content: { kind: "assistant_message", payload: "mine" } }), reused)).toBeNull();
   });
 
   it("then the row's content, nearest to its coordinate when the text repeats", () => {
-    const mine = { kind: "agent_chat", payload: "mine" };
+    const mine = { kind: "assistant_message", payload: "mine" };
     const rows = [row("s1.cp.2.0", { payload: "mine" }), row("s1.cp.9.0", { payload: "mine" }), row("3.0", { payload: "other" })];
     expect(locate(identity({ row: { itemId: "3.0", rank: 1 }, content: mine, coordinate: { rank: 1, msg: 3, block: 0 } }), rows))
       .toEqual({ itemId: "s1.cp.2.0", rank: 1 });
@@ -54,7 +54,7 @@ describe("locate", () => {
 
   it("names no row by a repeated text without a coordinate to choose by", () => {
     const rows = [row("4.0", { payload: "continue" }), row("8.0", { payload: "continue" })];
-    expect(locate(identity({ row: { itemId: "3.0", rank: 1 }, content: { kind: "agent_chat", payload: "continue" } }), rows)).toBeNull();
+    expect(locate(identity({ row: { itemId: "3.0", rank: 1 }, content: { kind: "assistant_message", payload: "continue" } }), rows)).toBeNull();
   });
 
   it("then the compact coordinate", () => {

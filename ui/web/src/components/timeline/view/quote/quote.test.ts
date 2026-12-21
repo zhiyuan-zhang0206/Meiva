@@ -36,7 +36,7 @@ function makeRectList(rects: DOMRect[]): DOMRectList {
 }
 
 const item: BackendTimelineItem = {
-  item_id: "4.0", kind: "agent_chat", payload: "hello exact\nselection", source: null,
+  item_id: "4.0", kind: "assistant_message", payload: "hello exact\nselection", source: null,
   created_at: "2026-11-17T10:00:00Z", inbound_id: null, source_message_id: "durable-message",
   source_block_idx: 0, show_timestamp: true, user_facing: true,
 };
@@ -54,7 +54,7 @@ describe("selected text quotes", () => {
   });
   it("quotes a marker body fragment with stable provenance while excluding its title", () => {
     const { root, range } = fixture();
-    const marker: BackendTimelineItem = { ...item, kind: "system_marker", source: "system_note", source_message_id: "durable-marker" };
+    const marker: BackendTimelineItem = { ...item, kind: "system_note", source: "system_note", source_message_id: "durable-marker" };
     root.querySelector(".timeline-item")!.insertAdjacentHTML("afterbegin", "<button>Error title</button>");
     expect(quoteFromRange(range, root, [marker], 12)).toMatchObject({ text: "exact\nselection", source_message_id: "durable-marker", source_block_idx: 0 });
     range.selectNodeContents(root.querySelector("button")!);
@@ -232,7 +232,7 @@ describe("live conversation UUID quotes", () => {
         item: {
           ...item,
           item_id: `host-live:${agentUuid}:0:5:work:pub-1`,
-          kind: "agent_chat",
+          kind: "assistant_message",
           user_facing: true,
           runtimeQuoteEligible: true,
         },
@@ -242,7 +242,7 @@ describe("live conversation UUID quotes", () => {
         item: {
           ...item,
           item_id: `host-live:${agentUuid}:0:5:work:tool-1`,
-          kind: "agent_code",
+          kind: "tool_call",
           runtimeQuoteEligible: true,
         },
         role: "assistant",
@@ -251,7 +251,7 @@ describe("live conversation UUID quotes", () => {
         item: {
           ...item,
           item_id: `host-live:${agentUuid}:0:5:work:out-1`,
-          kind: "code_output",
+          kind: "tool_call_output",
           runtimeQuoteEligible: true,
         },
         role: "assistant",
@@ -260,7 +260,7 @@ describe("live conversation UUID quotes", () => {
         item: {
           ...item,
           item_id: `host-live:${agentUuid}:0:5:work:reason-1`,
-          kind: "agent_reasoning",
+          kind: "reasoning",
           runtimeQuoteEligible: true,
         },
         role: "assistant",
@@ -269,7 +269,7 @@ describe("live conversation UUID quotes", () => {
         item: {
           ...item,
           item_id: `host-live:${agentUuid}:0:6:0`,
-          kind: "inbound_chat",
+          kind: "user_message",
           source: "agent:405",
           runtimeQuoteEligible: true,
         },
@@ -279,7 +279,7 @@ describe("live conversation UUID quotes", () => {
         item: {
           ...item,
           item_id: "4.0",
-          kind: "agent_chat",
+          kind: "assistant_message",
           runtimeQuoteEligible: undefined,
         },
         role: "assistant",
@@ -303,7 +303,7 @@ describe("live conversation UUID quotes", () => {
 
   it("rejects unavailable markers and partial drafts in live conversations", () => {
     const { root, range } = fixture();
-    expect(quoteFromRange(range, root, [{ ...item, kind: "system_marker", runtimeQuoteEligible: false }], agentUuid)).toBeNull();
+    expect(quoteFromRange(range, root, [{ ...item, kind: "system_note", runtimeQuoteEligible: false }], agentUuid)).toBeNull();
     expect(quoteFromRange(range, root, [{ ...item, partial: true, runtimeQuoteEligible: false }], agentUuid)).toBeNull();
   });
 
@@ -318,7 +318,8 @@ describe("live conversation UUID quotes", () => {
     const inboundItem: BackendTimelineItem = {
       ...item,
       item_id: inboundId,
-      kind: "inbound_chat",
+      kind: "system_note",
+      note_type: "peer_message",
       source: "agent:42?label=Claude+Duet&alias=17",
       runtimeQuoteEligible: true,
     };

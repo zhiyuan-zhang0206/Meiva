@@ -25,12 +25,12 @@ from meiva_meta_harness.agent_host.history.transcript_timeline.tests.support imp
 )
 
 BASIC_KINDS = [
-    "inbound_chat",
-    "agent_reasoning",
-    "agent_code",
-    "code_output",
-    "agent_reasoning",
-    "agent_chat",
+    "user_message",
+    "reasoning",
+    "tool_call",
+    "tool_call_output",
+    "reasoning",
+    "assistant_message",
 ]
 
 
@@ -68,7 +68,7 @@ def test_one_input_of_several_messages_shows_one_item_per_message(tmp_path: Path
     text = with_wire_ids(fixture_text("basic"), {"ae862918-422f-52d6-87ee-116f8211642e": "group"})
     file = write(tmp_path / "group.jsonl", text)
     items = window(file, sent={"group": [inbound(7, "first"), inbound(8, "second")]}).items
-    shown = [projected.item for projected in items if projected.item.kind == "inbound_chat"]
+    shown = [projected.item for projected in items if projected.item.kind == "user_message"]
     assert [(item.inbound_id, item.payload) for item in shown] == [(7, "first"), (8, "second")]
     assert shown[0].item_id.split(".")[0] == shown[1].item_id.split(".")[0]
     assert [item.item_id.split(".")[1] for item in shown] == ["0", "1"]
@@ -124,12 +124,12 @@ def test_a_call_without_a_result_is_running_until_its_result_is_in_the_record(
     path = tmp_path / "record.jsonl"
     file = write(path, "".join(lines[: call_at + 1]))
     first = window(file, native_session=native_session)
-    call = next(p.item for p in first.items if p.item.kind == "agent_code")
+    call = next(p.item for p in first.items if p.item.kind == "tool_call")
     assert call.activity_pending is True
     with path.open("a") as stream:
         _ = stream.writelines(lines[call_at + 1 :])
     updated = window(file, native_session=native_session)
-    settled = next(p.item for p in updated.items if p.item.kind == "agent_code")
+    settled = next(p.item for p in updated.items if p.item.kind == "tool_call")
     assert settled.activity_pending is None
     assert settled.item_id == call.item_id, "the same item, updated in place"
 
@@ -144,7 +144,7 @@ def test_the_window_of_an_old_page_shows_no_call_as_running(tmp_path: Path) -> N
 
 def test_an_interrupted_turn_shows_the_interrupt_the_record_wrote(tmp_path: Path) -> None:
     file = write(tmp_path / "interrupt.jsonl", fixture_text("interrupt"))
-    payloads = [p.item.payload for p in window(file).items if p.item.kind == "system_marker"]
+    payloads = [p.item.payload for p in window(file).items if p.item.kind == "system_note"]
     assert "status:Turn interrupted" in payloads
 
 
@@ -156,7 +156,7 @@ def test_an_interrupted_turn_shows_the_interrupt_the_record_wrote(tmp_path: Path
 )
 def test_every_marker_of_a_record_is_a_line_a_page_shows(tmp_path: Path, scenario: str) -> None:
     file = write(tmp_path / f"{scenario}.jsonl", fixture_text(scenario))
-    markers = [p.item for p in window(file).items if p.item.kind == "system_marker"]
+    markers = [p.item for p in window(file).items if p.item.kind == "system_note"]
     assert markers
     assert [m.payload for m in markers if not m.payload.startswith(("status:", "error:"))] == []
 
@@ -177,7 +177,9 @@ def test_a_result_is_read_together_with_its_call(tmp_path: Path) -> None:
     file = write(tmp_path / "pairs.jsonl", "".join(generation(turn, i) for i in range(1, 30)))
     page = window(file, limit=3)
     kinds = [p.item.kind for p in page.items]
-    assert kinds[0] != "code_output", "a window never starts with the result of a call it lacks"
+    assert kinds[0] != "tool_call_output", (
+        "a window never starts with the result of a call it lacks"
+    )
 
 
 def _filler(megabytes: float) -> str:
@@ -217,7 +219,9 @@ def test_a_sparse_record_costs_work_in_proportion_to_the_range_it_has_to_cover(
     turn = fixture_text("basic")
     file = write(tmp_path / "sparse.jsonl", generation(turn, 1) + _filler(3) + generation(turn, 2))
     found = window(file, limit=50)
-    assert [p.item.kind for p in found.items].count("agent_chat") == 2, "both turns are reached"
+    assert [p.item.kind for p in found.items].count("assistant_message") == 2, (
+        "both turns are reached"
+    )
     assert file.bytes_read <= 3 * file.size(), (
         "the look-back doubles: a small multiple of the range"
     )
@@ -247,7 +251,7 @@ def test_a_row_the_reader_does_not_know_is_skipped_and_reported_once(tmp_path: P
         kinds = [p.item.kind for p in window(write(tmp_path / "unknown.jsonl", text)).items]
     finally:
         logger.remove(sink)
-    assert kinds == [k for k in BASIC_KINDS if k != "inbound_chat"]
+    assert kinds == [k for k in BASIC_KINDS if k != "user_message"]
     assert len([m for m in messages if "mystery-row" in m]) == 1
 
 
@@ -298,9 +302,9 @@ def test_anchored_tool_activity_depends_on_reaching_record_tail(
         )
         file = ZstdRecordFile(packed)
     offset = len("".join(lines[:call_at]).encode())
-    head_call = next(p.item for p in window(file).items if p.item.kind == "agent_code")
+    head_call = next(p.item for p in window(file).items if p.item.kind == "tool_call")
     assert head_call.activity_pending is (None if newer else True)
-    call = next(p.item for p in window(file, anchor=offset).items if p.item.kind == "agent_code")
+    call = next(p.item for p in window(file, anchor=offset).items if p.item.kind == "tool_call")
     assert call.activity_pending is (None if newer else True)
 
 
@@ -326,9 +330,9 @@ def test_incomplete_text_is_not_an_anchor_source_and_keeps_other_block_ids(tmp_p
     file = write(tmp_path / "aborted.jsonl", json.dumps(row) + "\n")
     head = window(file)
     assert [(p.item.item_id, p.item.kind) for p in head.items] == [
-        ("h0.0", "agent_chat"),
-        ("h0.1", "agent_code"),
+        ("h0.0", "assistant_message"),
+        ("h0.1", "tool_call"),
     ]
     anchored = window(file, anchor=0)
-    assert [(p.item.item_id, p.item.kind) for p in anchored.items] == [("h0.1", "agent_code")]
+    assert [(p.item.item_id, p.item.kind) for p in anchored.items] == [("h0.1", "tool_call")]
     assert anchored.items[0].item.activity_pending is True

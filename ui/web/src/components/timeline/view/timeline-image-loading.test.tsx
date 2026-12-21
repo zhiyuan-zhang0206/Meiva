@@ -44,7 +44,7 @@ describe("TimelineView image placeholders and zero-jitter loading", () => {
         items={[
           makeItem({
             item_id: "1.0",
-            kind: "inbound_chat",
+            kind: "user_message",
             source: "user",
             payload: "see screenshot",
             images: ["/api/agents/7/uploads/a/0"],
@@ -52,7 +52,7 @@ describe("TimelineView image placeholders and zero-jitter loading", () => {
           }),
           makeItem({
             item_id: "2.0",
-            kind: "agent_chat",
+            kind: "assistant_message",
             payload: '<img src="https://example.com/chart.png" alt="chart" width="400" height="200">',
           }),
         ]}
@@ -94,7 +94,7 @@ describe("TimelineView image placeholders and zero-jitter loading", () => {
   it("keeps unknown-size legacy thumbnails inside a fixed 256x192 box on first mount and uses cached dimensions on remount", () => {
     const item = makeItem({
       item_id: "1.0",
-      kind: "inbound_chat",
+      kind: "user_message",
       source: "user",
       payload: "legacy upload",
       images: ["/api/agents/7/uploads/legacy/0"],
@@ -128,7 +128,7 @@ describe("TimelineView image placeholders and zero-jitter loading", () => {
         items={[
           makeItem({
             item_id: "1.0",
-            kind: "agent_chat",
+            kind: "assistant_message",
             payload:
               "First ![one](https://example.com/one.png)\n\nSecond ![two](https://example.com/two.png)",
           }),
@@ -188,7 +188,7 @@ describe("TimelineView image placeholders and zero-jitter loading", () => {
           items={[
             makeItem({
               item_id: "1.0",
-              kind: "agent_chat",
+              kind: "assistant_message",
               payload: "Look at ![lazy](https://example.com/lazy-chunk.png)",
             }),
           ]}
@@ -223,7 +223,7 @@ describe("TimelineView image placeholders and zero-jitter loading", () => {
         items={[
           makeItem({
             item_id: "1.0",
-            kind: "agent_chat",
+            kind: "assistant_message",
             payload: "Hanging ![broken](https://example.com/hang.png)",
           }),
         ]}
@@ -246,7 +246,7 @@ describe("TimelineView image placeholders and zero-jitter loading", () => {
     const initialItems = [
       makeItem({
         item_id: "1.0",
-        kind: "agent_chat",
+        kind: "assistant_message",
         payload: "Ready conversation",
       }),
     ];
@@ -263,7 +263,7 @@ describe("TimelineView image placeholders and zero-jitter loading", () => {
           ...initialItems,
           makeItem({
             item_id: "2.0",
-            kind: "agent_chat",
+            kind: "assistant_message",
             payload:
               "Batch ![a](https://example.com/batch-a.png)\n\n![b](https://example.com/batch-b.png)",
           }),
@@ -297,7 +297,7 @@ describe("TimelineView image placeholders and zero-jitter loading", () => {
   it("releases a post-reveal item batch after the safety timeout if one image never finishes", () => {
     vi.useFakeTimers();
     const initialItems = [
-      makeItem({ item_id: "1.0", kind: "agent_chat", payload: "Initial message" }),
+      makeItem({ item_id: "1.0", kind: "assistant_message", payload: "Initial message" }),
     ];
     const { container, rerender } = render(<TimelineView threadKey="13" items={initialItems} />);
 
@@ -308,7 +308,7 @@ describe("TimelineView image placeholders and zero-jitter loading", () => {
           ...initialItems,
           makeItem({
             item_id: "2.0",
-            kind: "agent_chat",
+            kind: "assistant_message",
             payload:
               "Fast ![ok](https://example.com/ok.png)\n\nStalled ![slow](https://example.com/slow.png)",
           }),

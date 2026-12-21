@@ -2,8 +2,7 @@ exports = ["birth_workers.py", "delivery.py", "delivery_build.py", "delivery_dri
 
 [uses]
 "birth_workers.py" = ["delivery.py", "host_process.py", "queue_workers.py"]
-"conversation_draft.py" = ["delivery_session.py"]
-"delivery.py" = ["conversation_draft.py", "delivery_session.py"]
+"delivery.py" = ["delivery_session.py"]
 "delivery_build.py" = ["delivery.py", "delivery_driver.py", "host_process.py"]
 "delivery_driver.py" = ["delivery_session.py", "startup.py"]
 "harness_restart.py" = ["delivery.py", "host_process.py", "queue_workers.py"]

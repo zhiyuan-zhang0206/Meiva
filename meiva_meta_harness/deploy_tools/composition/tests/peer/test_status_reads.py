@@ -36,8 +36,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer imp
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.projection import (
-    apply_projection,
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
+    append_events,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
     AttachedRunStatusReader,
@@ -230,16 +230,18 @@ def _stage_attached_home(
     with writes.local_turn_transaction(binding.agent_uuid, write=True) as (conn, _):
         _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
         if has_projection:
-            apply_projection(
+            append_events(
                 conn,
                 binding,
-                BridgeEvent(
-                    binding_id=binding.binding_id,
-                    generation=binding.generation,
-                    event_id="running",
-                    seq=1,
-                    payload=BridgeStatus(status="running"),
-                ),
+                [
+                    BridgeEvent(
+                        binding_id=binding.binding_id,
+                        generation=binding.generation,
+                        event_id="running",
+                        seq=1,
+                        payload=BridgeStatus(status="running"),
+                    )
+                ],
             )
 
 

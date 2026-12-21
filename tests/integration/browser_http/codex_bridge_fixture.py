@@ -25,6 +25,7 @@ from base.api_contracts.external_bridge.wire import (
     BridgeEvents,
     BridgeProjection,
 )
+from base.api_contracts.harness.values import TimelineItem
 from base.host.boundary.untyped import object_of
 from base.lm.harness.codex.daemon_peer import DaemonPeer, daemon_peer
 from base.lm.harness.codex.daemon_transport import DaemonAppServer
@@ -43,9 +44,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_contra
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_identity import (
     BridgeIdentityStore,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.projection import (
-    read_projection_page,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.service import (
     HostBridgeProtocol,
 )
@@ -61,6 +59,7 @@ from meiva_meta_harness.browser_http.contracts.routes import (
 )
 from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient
 from meiva_meta_harness.external_bridge.core.codex_sender import CodexSender
 from meiva_meta_harness.external_bridge.core.codex_socket import connect_codex_socket
@@ -172,9 +171,26 @@ class HostFixture:
 
     def projections(self, scope: BridgeBinding) -> list[BridgeProjection]:
         with self.host.writes.local_turn_transaction(ROOT, write=False) as (conn, _):
-            return read_projection_page(
-                conn, scope.binding_id, scope.generation, through=None, limit=100
+            page = TimelineStoreV4().read_page(conn, limit=100)
+        return [
+            BridgeProjection(
+                provider_turn_id=item.meta.provider_turn_id or "turn",
+                provider_item_id=item.item_id,
+                position=int(item.seq),
+                item=TimelineItem(
+                    item_id=item.item_id,
+                    kind=item.kind.value,
+                    payload=item.payload,
+                    note_type=item.note_type,
+                    note_harness=None if item.note_harness is None else item.note_harness.value,
+                    source=item.source,
+                    user_facing=item.user_facing,
+                    show_timestamp=item.show_timestamp,
+                ),
             )
+            for item in page.items
+            if item.item_id.startswith(f"br:{scope.binding_id}:")
+        ]
 
     def acks(self) -> list[tuple[int, str, str]]:
         with self.host.writes.local_turn_transaction(ROOT, write=False) as (conn, _):

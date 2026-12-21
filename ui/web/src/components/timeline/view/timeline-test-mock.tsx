@@ -170,6 +170,13 @@ export function makeItem(
   return {
     item_id: overrides.item_id ?? "1.0",
     kind: overrides.kind,
+    note_type: overrides.note_type,
+    note_harness: overrides.note_harness,
+    input_sender_label: overrides.input_sender_label,
+    input_sender_alias: overrides.input_sender_alias,
+    tool_name: overrides.tool_name,
+    tool_use_id: overrides.tool_use_id,
+    tool_is_error: overrides.tool_is_error,
     payload: overrides.payload,
     source: overrides.source ?? null,
     created_at: "created_at" in overrides ? (overrides.created_at ?? null) : "2026-05-15T12:00:00Z",

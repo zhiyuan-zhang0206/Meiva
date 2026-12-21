@@ -14,7 +14,11 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.live_timeline import LiveTimelineEntry, LiveTimelinePage
+from base.api_contracts.conversation.timeline_v4 import (
+    TimelineItemKind,
+    TimelineItemV4,
+    TimelinePageV4,
+)
 from base.api_contracts.host.agent_roster import AgentRoster
 from base.api_contracts.host.status import (
     SubscriptionBalance,
@@ -152,8 +156,10 @@ async def test_host_runtime_changes_live_and_survives_restart(
         assert reply.status_code == 200, reply.text
         await _assert_roster(client, Harness.CODEX, "gpt-6.3-astra", "xhigh")
         handoff = _inbox_entries(await _read_timeline(client, agent))
-        assert [row.kind for row in handoff] == [HARNESS_HANDOFF_KIND]
-        assert "Harness switched from claude_code to codex" in handoff[0].input
+        assert [(row.kind, row.source) for row in handoff] == [
+            (TimelineItemKind.SYSTEM_NOTE, HARNESS_HANDOFF_KIND)
+        ]
+        assert "Harness switched from claude_code to codex" in handoff[0].payload
         reply = await client.post(
             _RUNTIME,
             json={
@@ -353,15 +359,24 @@ async def test_sdk_restart_delivers_handoff_without_another_user_input(
             queued = await _wait_for_launch(entry.workspace / "restart-queued")
             assert "Harness switch queued" in queued
             assert await _read_roster(client) == {agent: Harness.CLAUDE_CODE}
-            pending = await _await_entry(client, agent, handoff_text, "received")
-            assert pending.kind == HARNESS_HANDOFF_KIND
+            pending = await _await_entry(client, agent, handoff_text, "pending")
+            assert pending.source == HARNESS_HANDOFF_KIND or pending.note_type == "platform_notice"
         finally:
             (entry.workspace / "release-restart").touch()
 
-        outgoing = await _await_entry(client, agent, prompt, "completed")
-        assert outgoing.reply == queued
+        _ = await _await_entry(client, agent, prompt, "completed")
+        found_queued = False
+        for _ in range(160):
+            if any(
+                i.kind is TimelineItemKind.ASSISTANT_MESSAGE and i.payload == queued
+                for i in (await _read_timeline(client, agent)).items
+            ):
+                found_queued = True
+                break
+            await asyncio.sleep(0.05)
+        assert found_queued, f"Expected assistant_message {queued!r}"
         successor = await _await_entry(client, agent, handoff_text, "completed")
-        assert successor.kind == HARNESS_HANDOFF_KIND
+        assert successor.source == HARNESS_HANDOFF_KIND or successor.note_type == "platform_notice"
         assert await _read_roster(client) == {agent: Harness.ANTIGRAVITY}
         (transcript,) = (request.home / ".gemini/antigravity-cli/brain").glob(
             "*/.system_generated/logs/transcript_full.jsonl"
@@ -395,14 +410,23 @@ async def test_subscription_balance_does_not_change_delivery(
     async with _host(request.home, request.config, config.port) as client:
         client.headers["Authorization"] = f"Bearer {_TOKEN}"
         await _send_chat(client, agent, "first real turn")
-        first = await _await_entry(client, agent, "first real turn", "completed")
+        _ = await _await_entry(client, agent, "first real turn", "completed")
         await _send_chat(client, agent, "next real turn")
-        second = await _await_entry(client, agent, "next real turn", "completed")
+        _ = await _await_entry(client, agent, "next real turn", "completed")
 
-        assert first.reply == "reply 1: first real turn"
-        assert second.reply == "reply 2: next real turn"
+        replies: list[str] = []
+        for _ in range(160):
+            replies = [
+                i.payload
+                for i in (await _read_timeline(client, agent)).items
+                if i.kind is TimelineItemKind.ASSISTANT_MESSAGE
+            ]
+            if len(replies) >= 2:
+                break
+            await asyncio.sleep(0.05)
+        assert replies == ["reply 1: first real turn", "reply 2: next real turn"]
         entries = _inbox_entries(await _read_timeline(client, agent))
-        assert {row.input for row in entries} == {"first real turn", "next real turn"}
+        assert {row.payload for row in entries} == {"first real turn", "next real turn"}
         assert len(entries) == 2
         assert await _read_roster(client) == {agent: Harness.CLAUDE_CODE}
 
@@ -421,11 +445,11 @@ async def _send_chat(client: httpx.AsyncClient, agent: str, text: str) -> None:
 
 async def _await_entry(
     client: httpx.AsyncClient, agent: str, text: str, status: str
-) -> LiveTimelineEntry:
+) -> TimelineItemV4:
     for _ in range(160):
         history = await _read_timeline(client, agent)
         for item in _inbox_entries(history):
-            if item.input == text and item.status == status:
+            if text in item.payload and item.status.value == status:
                 return item
         await asyncio.sleep(0.05)
     pytest.fail(f"Expected {status} fixture chat: {text}")
@@ -440,14 +464,14 @@ async def _read_roster(client: httpx.AsyncClient) -> dict[str, str]:
     }
 
 
-async def _read_timeline(client: httpx.AsyncClient, agent: str) -> LiveTimelinePage:
-    response = await client.post("/host-local/timeline", json={"agent": agent, "order": "desc"})
+async def _read_timeline(client: httpx.AsyncClient, agent: str) -> TimelinePageV4:
+    response = await client.post("/host-local/timeline", json={"agent": agent, "limit": 100})
     assert response.status_code == 200, response.text
-    return LiveTimelinePage.model_validate_json(response.content)
+    return TimelinePageV4.model_validate_json(response.content)
 
 
-def _inbox_entries(page: LiveTimelinePage) -> list[LiveTimelineEntry]:
-    return [entry for entry in page.entries if isinstance(entry, LiveTimelineEntry)]
+def _inbox_entries(page: TimelinePageV4) -> list[TimelineItemV4]:
+    return [entry for entry in page.items if entry.inbox_id is not None]
 
 
 async def test_attached_home_boot_and_restart_keep_managed_runtime_disabled(

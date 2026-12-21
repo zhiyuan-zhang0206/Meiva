@@ -560,15 +560,15 @@ describe("Work block definition-A duration semantics (spec section 6)", () => {
     const iso = (offsetMs: number) => new Date(t0 + offsetMs).toISOString();
 
     const seg1 = [
-      blockItem("agent_reasoning", "h10.0", { started_at: iso(0), ended_at: iso(4 * MIN) }),
-      blockItem("agent_code", "h20.0", { started_at: iso(4 * MIN), ended_at: iso(5 * MIN) }),
-      blockItem("code_output", "h30.0", { started_at: iso(5 * MIN), ended_at: iso(10 * MIN) }),
+      blockItem("reasoning", "h10.0", { started_at: iso(0), ended_at: iso(4 * MIN) }),
+      blockItem("tool_call", "h20.0", { started_at: iso(4 * MIN), ended_at: iso(5 * MIN) }),
+      blockItem("tool_call_output", "h30.0", { started_at: iso(5 * MIN), ended_at: iso(10 * MIN) }),
     ];
 
     const seg2Live = [
       ...seg1,
-      blockItem("inbound_chat", "h40.0", { source: "agent:228", started_at: iso(70 * MIN), ended_at: iso(70 * MIN) }),
-      blockItem("agent_code", "h50.0", { started_at: iso(70 * MIN), ended_at: null }),
+      blockItem("user_message", "h40.0", { source: "agent:228", started_at: iso(70 * MIN), ended_at: iso(70 * MIN) }),
+      blockItem("tool_call", "h50.0", { started_at: iso(70 * MIN), ended_at: null }),
     ];
 
     vi.setSystemTime(t0 + 73 * MIN);
@@ -604,9 +604,9 @@ describe("Work block definition-A duration semantics (spec section 6)", () => {
 
     const settled = [
       ...seg1,
-      blockItem("inbound_chat", "h40.0", { source: "agent:228", started_at: iso(70 * MIN), ended_at: iso(70 * MIN) }),
-      blockItem("agent_code", "h50.0", { started_at: iso(70 * MIN), ended_at: iso(71 * MIN) }),
-      blockItem("code_output", "h60.0", { started_at: iso(71 * MIN), ended_at: iso(80 * MIN) }),
+      blockItem("user_message", "h40.0", { source: "agent:228", started_at: iso(70 * MIN), ended_at: iso(70 * MIN) }),
+      blockItem("tool_call", "h50.0", { started_at: iso(70 * MIN), ended_at: iso(71 * MIN) }),
+      blockItem("tool_call_output", "h60.0", { started_at: iso(71 * MIN), ended_at: iso(80 * MIN) }),
     ];
     cleanup();
     render(
@@ -623,7 +623,7 @@ describe("Work block definition-A duration semantics (spec section 6)", () => {
   });
 
   it("shows plain Worked with no warning icon when block timestamps are missing", () => {
-    const legacy = [blockItem("agent_code", "h0.0"), blockItem("code_output", "h1.0")];
+    const legacy = [blockItem("tool_call", "h0.0"), blockItem("tool_call_output", "h1.0")];
     const summary = summarizeTurn(legacy);
     expect(summary.startedAtMs).toBeNull();
     expect(summary.endedAtMs).toBeNull();
@@ -656,7 +656,7 @@ describe("Work block definition-A duration semantics (spec section 6)", () => {
     expect(screen.getByText("Working for 7s")).toBeTruthy();
 
     const inFlightItems = [
-      blockItem("agent_reasoning", "1.0", {
+      blockItem("reasoning", "1.0", {
         started_at: iso(0),
         ended_at: null,
       }),
@@ -680,7 +680,7 @@ describe("Work block definition-A duration semantics (spec section 6)", () => {
     expect(screen.getByText("Working for 9s")).toBeTruthy();
 
     const settledItems = [
-      blockItem("agent_reasoning", "1.0", {
+      blockItem("reasoning", "1.0", {
         started_at: iso(0),
         ended_at: iso(9_000),
       }),

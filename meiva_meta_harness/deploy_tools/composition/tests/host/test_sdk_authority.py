@@ -677,13 +677,12 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
         async def authorize() -> None:
             return
 
-        frames = await lifetime.enter_async_context(watch.subscribe(AGENT, authorize, lambda: None))
-        assert b'"version":0' in await anext(frames)
-        assert b'"draft":null' in await anext(frames)
+        frames = await lifetime.enter_async_context(watch.subscribe(AGENT, authorize))
+        assert await anext(frames) == b": keepalive\n\n"
         with enabled.register(caller.pid):
             assert await _request(caller, b"set_steps") == "1"
             async with asyncio.timeout(1):
-                assert b'"version":1' in await anext(frames)
+                assert b"event: resync" in await anext(frames)
             snap = steps.read(AGENT)
             assert snap.goal == "Ship phase 1"
             assert len(snap.steps) == 1

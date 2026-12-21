@@ -22,7 +22,6 @@ from base.api_contracts.conversation.live_chat import (
     AgentRoster,
     ChatViewState,
     ChatViewWrite,
-    LiveChatEvent,
     LiveHostModel,
     LiveOperations,
     LiveRosterAgent,
@@ -31,11 +30,20 @@ from base.api_contracts.conversation.live_chat import (
     LiveUserAgent,
     WorkerObservation,
 )
-from base.api_contracts.conversation.live_timeline import LiveTimelinePage
 from base.api_contracts.conversation.open_question import (
     OpenQuestionsFeed,
     PendingQuestion,
     QuestionsChanged,
+)
+from base.api_contracts.conversation.timeline_note_registry import HarnessNoteDescriptor
+from base.api_contracts.conversation.timeline_v4 import (
+    ItemDeltaFrame,
+    ItemUpsertFrame,
+    ResyncFrame,
+    TimelineItemMeta,
+    TimelineItemV4,
+    TimelinePageV4,
+    TimelineStreamFrame,
 )
 from base.api_contracts.conversation.user_delivery import AgentStepsSnapshot
 from base.api_contracts.harness.values import AttachmentInfo, QuestionAnswer
@@ -155,7 +163,14 @@ _RESPONSE_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     HostScheduleScopeIssue,
     HostTurnActivity,
     ImageDimensions,
-    LiveChatEvent,
+    HarnessNoteDescriptor,
+    ItemDeltaFrame,
+    ItemUpsertFrame,
+    ResyncFrame,
+    TimelineItemMeta,
+    TimelineItemV4,
+    TimelinePageV4,
+    TimelineStreamFrame,
     LiveHostModel,
     LiveHostPeerObservation,
     LiveHostStatus,
@@ -164,7 +179,6 @@ _RESPONSE_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     LiveRosterAgent,
     LiveShell,
     LiveSubagent,
-    LiveTimelinePage,
     LiveUserAgent,
     LiveSubscriptionBalances,
     MachineStatus,

@@ -23,7 +23,7 @@ import { ItemView } from "../item";
 function chat(payload: string, extra: Partial<BackendTimelineItem> = {}): BackendTimelineItem {
   return {
     item_id: "7.1",
-    kind: "agent_chat",
+    kind: "assistant_message",
     source: null,
     payload,
     created_at: "2026-11-25T00:00:00Z",

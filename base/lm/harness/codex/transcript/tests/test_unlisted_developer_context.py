@@ -14,5 +14,5 @@ def test_the_record_projection_reads_the_turn_as_completed_with_its_answer() -> 
     _, projection = project(rollout, sent(_KEY, "", key="k1"))
     assert [(item.input_key, item.turn) for item in projection.deliveries] == [("k1", _TURN)]
     assert [(item.turn, item.reason) for item in projection.turns_closed] == [(_TURN, "completed")]
-    replies = [draft for draft in projection.drafts if draft.kind.value == "agent_chat"]
+    replies = [draft for draft in projection.drafts if draft.kind.value == "assistant_message"]
     assert replies, "the final answer is on the timeline"

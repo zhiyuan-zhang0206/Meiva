@@ -683,7 +683,7 @@ def test_agy_rebuild_preserves_the_publication_binding(tmp_path: Path) -> None:
     rebuilt = follow_external_record(conn, source, _AGY_SESSION, now=_NOW, rebuild=True)
     assert set(rebuilt.written) == {stored_first.turn_key, stored_second.turn_key}
     stored_after = read_projected_turn(conn, stored_first.turn_key)
-    assert stored_after is not None and stored_after.publication_id == publication.publication_id
+    assert stored_after is not None and stored_after.reply_item_id == publication.reply_item_id
     reader = ExternalRecordReader(conn, {"antigravity": source})
     assert read_projected_reply(conn, first, reader) == "first reply"
     assert follow_external_record(conn, source, _AGY_SESSION, now=_NOW).written == ()

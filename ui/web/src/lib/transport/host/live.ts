@@ -18,7 +18,7 @@ import {
   COMMANDS,
   USER_SEND_OPERATION_PREFIX,
 } from "@/lib/contracts/constants-generated";
-import { isAgentUuid, type AgentInspectStatistics, type AgentStepsSnapshot, type AgentUuid, type AnswerQuestions, type ChatQuote, type ConversationAddress, type CommandItem, type HostQuoteInput, type InboxDelivery, type InboxSubmissionWire, type QuestionSubmissionWire, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
+import { isAgentUuid, type AgentInspectStatistics, type AgentStepsSnapshot, type AnswerQuestions, type ChatQuote, type ConversationAddress, type CommandItem, type HostQuoteInput, type InboxDelivery, type InboxSubmissionWire, type QuestionSubmissionWire, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 
 import { ApiError } from "../api-error";
 import { fillRoute, record } from "./wire-values";
@@ -30,9 +30,8 @@ import { validateAgentInspectStatistics, validateAttachmentDiscarded, validateCo
 import {
   checkLiveSubmission,
   readLiveCancellation,
-  readEarlierChatTimeline,
   readLiveRosterResult,
-  readLiveTimeline,
+  readTimelinePageV4,
   readLiveWorkspaceDocument,
   type LiveChatAgent,
   type LiveRosterSnapshot,
@@ -166,34 +165,19 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         throw error;
       }
     },
-    async timeline(agent: AgentUuid, before: string | null, signal: AbortSignal, expected?: LiveChatAgent, prior?: "latest") {
-      const session = authorize();
-      const row = session.roster?.agents.find((candidate) => candidate.agent === agent);
-      if (!row) throw new ApiError(404, "Unknown live Chat agent.");
-      if (expected && !sameGrant(row, expected)) throw new ApiError(409, "The live Chat scope changed.");
-      if (before !== null && (typeof before !== "string" || before.length === 0)) {
-        throw new ApiError(422, "Invalid live Chat cursor.");
-      }
-      const query = new URLSearchParams({ order: "desc", limit: "32" });
-      if (before !== null) query.set("before", before);
-      if (prior !== undefined) query.set("before_prior_id", prior);
-      const payload = await request(resource(row, AGENT_TIMELINE, query), signal);
-      const signedIn = authorize();
-      const current = signedIn.roster?.agents.find((candidate) => candidate.agent === agent);
-      if (signedIn !== session || !current || !sameGrant(current, row)) {
-        throw new ApiError(409, "The live Chat scope changed.");
-      }
-      return readLiveTimeline(payload, before);
-    },
-    async earlierTimeline(row: LiveChatAgent, before: string, signal: AbortSignal) {
+    async timeline(
+      row: LiveChatAgent,
+      options: { beforeSeq?: string; afterSeq?: string; limit?: number },
+      signal: AbortSignal,
+    ) {
       const session = authorize();
       requireScope(session, row);
-      const query = new URLSearchParams({
-        order: "desc", before_prior_id: before,
-      });
+      const query = new URLSearchParams({ limit: String(options.limit ?? 128) });
+      if (options.beforeSeq !== undefined) query.set("before_seq", options.beforeSeq);
+      if (options.afterSeq !== undefined) query.set("after_seq", options.afterSeq);
       const payload = await request(resource(row, AGENT_TIMELINE, query), signal);
       requireScope(session, row);
-      return readEarlierChatTimeline(payload, before);
+      return readTimelinePageV4(payload);
     },
     async questions(row: LiveChatAgent, signal: AbortSignal) {
       const session = authorize();
@@ -256,10 +240,12 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       }
       return payload;
     },
-    async watch(row: LiveChatAgent, signal: AbortSignal, emit: (frame: LiveChatFrame) => void, onActivity?: () => void) {
+    async watch(row: LiveChatAgent, signal: AbortSignal, emit: (frame: LiveChatFrame) => void, onActivity?: () => void, afterRev?: string) {
       const session = authorize();
       requireScope(session, row);
-      const url = resource(row, AGENT_STREAM);
+      const query = new URLSearchParams();
+      if (afterRev !== undefined) query.set("after_rev", afterRev);
+      const url = resource(row, AGENT_STREAM, query);
       await stream(url, signal, (frame) => {
         if (signal.aborted) return;
         requireScope(session, row);

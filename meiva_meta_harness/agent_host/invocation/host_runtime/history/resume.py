@@ -165,7 +165,7 @@ def _verify_completed(
             "configured Meiva Harness thread differs from its committed host turn"
         )
     if result.harness == "meiva":
-        if turn.publication_id is not None and result.meiva_reply is None:
+        if turn.reply_item_id is not None and result.meiva_reply is None:
             raise ResumeEvidenceError("Projected Meiva Harness reply is missing")
         return
     workspace, provider = _record_paths(entry, config, home=home, user_home=user_home)

@@ -193,7 +193,7 @@ def test_native_projection_waits_for_complete_rows_and_resets_on_replacement(
     point, payloads, _ = projection.read(point)
     (item,) = payloads
     assert isinstance(item, BridgeProjection)
-    assert item.item.kind == "agent_chat"
+    assert item.item.kind == "assistant_message"
     assert item.item.payload == "Selected native reply"
     state.stage(point, payloads)
     detached = tmp_path / "detached.jsonl"

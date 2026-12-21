@@ -9,7 +9,7 @@ from pathlib import Path
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.live_timeline import LiveTimelinePage
+from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
 from base.native_process.ownership import OwnedProcess
 from meiva.support.host_sdk import (
     AllocateShellSession,
@@ -179,9 +179,15 @@ async def test_lifecycle_rows_enforce_grants_and_report_missing_hooks(tmp_path: 
         authorize()
         restart_calls.append(agent)
 
-    async def timeline(agent: UUID, request: ReadSelfTimeline) -> LiveTimelinePage:
-        assert agent == GRANDCHILD and request.before is None
-        return LiveTimelinePage(entries=(), next_cursor=None)
+    async def timeline(agent: UUID, request: ReadSelfTimeline) -> TimelinePageV4:
+        assert agent == GRANDCHILD and request.before_seq is None
+        return TimelinePageV4(
+            head_seq="0",
+            head_rev="0",
+            items=(),
+            run_status="idle",
+            server_now="2026-12-21T00:00:00Z",
+        )
 
     restart_request = RestartSelf(
         message="hand off", config_overlay=SelfRestartOverlay(harness=Harness.CODEX, llm_model="m")
@@ -202,7 +208,15 @@ async def test_lifecycle_rows_enforce_grants_and_report_missing_hooks(tmp_path: 
     assert restart_calls == [GRANDCHILD]
     assert await sdk_routes.dispatch(
         host.service, _agent_caller(), ReadSelfTimeline()
-    ) == SelfTimelineRead(page=LiveTimelinePage(entries=(), next_cursor=None))
+    ) == SelfTimelineRead(
+        page=TimelinePageV4(
+            head_seq="0",
+            head_rev="0",
+            items=(),
+            run_status="idle",
+            server_now="2026-12-21T00:00:00Z",
+        )
+    )
     missing = capability_host(tmp_path / "missing")
     assert await sdk_routes.dispatch(
         missing.service, _agent_caller(), restart_request
@@ -216,8 +230,14 @@ async def test_shell_and_lifecycle_rows_refuse_schedule_processes(tmp_path: Path
     async def no_restart(*_args: object) -> None:
         return None
 
-    async def no_timeline(*_args: object) -> LiveTimelinePage:
-        return LiveTimelinePage(entries=(), next_cursor=None)
+    async def no_timeline(*_args: object) -> TimelinePageV4:
+        return TimelinePageV4(
+            head_seq="0",
+            head_rev="0",
+            items=(),
+            run_status="idle",
+            server_now="2026-12-21T00:00:00Z",
+        )
 
     host = capability_host(
         tmp_path,

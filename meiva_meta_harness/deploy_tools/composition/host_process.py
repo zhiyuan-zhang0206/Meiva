@@ -82,9 +82,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.runtime_
     runtime_route,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.steps import HostSteps
-from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.timeline_turn import (
-    timeline_sender_lookup,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.notifications.snapshot import (
     HostNotifications,
 )
@@ -127,6 +124,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.standing_contex
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
     agent_alias,
     birth_displays,
+    timeline_sender_lookup,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.conversation import (
     LocalConversation,
@@ -620,9 +618,7 @@ async def _run_live_services(
             body_limits={("POST", RUNTIME_CONFIGURE_PATH): RESTART_REQUEST_LIMIT},
         )
         _ = listeners.push_async_callback(stop_health_server, server)
-        local_conversation = LocalConversation(
-            writes, watch, local_routes.agent_by_alias, delivery_service.current_draft
-        )
+        local_conversation = LocalConversation(writes, watch, local_routes.agent_by_alias)
         conversation = _relay_conversation(op_relay, local_conversation)
         browser_cfg = _updating_browser(process, quiesce)
         await maybe_start_browser_server(

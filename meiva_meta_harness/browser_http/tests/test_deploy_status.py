@@ -54,7 +54,9 @@ async def test_quiesce_closes_the_chat_stream_while_a_read_is_pending() -> None:
         raise AssertionError("The stream must use its own port")
 
     @asynccontextmanager
-    async def open_conversation(_agent: UUID | int) -> AsyncGenerator[AsyncIterator[bytes]]:
+    async def open_conversation(
+        _agent: UUID | int, _after_rev: int | None = None
+    ) -> AsyncGenerator[AsyncIterator[bytes]]:
         async def frames() -> AsyncIterator[bytes]:
             yield _ATTACH
             reading.set()

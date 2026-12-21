@@ -18,7 +18,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 )
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 
-from ..bridge_daemon.projection import read_projected_status
+from ..bridge_daemon.events import read_projected_status
 
 type ActiveBridgeBinding = Callable[[UUID], BridgeBinding | None]
 

@@ -140,3 +140,103 @@ export const BROWSER_SEND_PATTERN = "^(web-send:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f
 
 // meiva:link base/api_contracts/conversation/live_cursor.py
 export const LIVE_CURSOR_PATTERN = "^(?:seq1:(?:[1-9]|[1-9][0-9]{1}|[1-9][0-9]{2}|[1-9][0-9]{3}|[1-9][0-9]{4}|[1-9][0-9]{5}|[1-9][0-9]{6}|[1-9][0-9]{7}|[1-9][0-9]{8}|[1-9][0-9]{9}|[1-9][0-9]{10}|[1-9][0-9]{11}|[1-9][0-9]{12}|[1-9][0-9]{13}|[1-9][0-9]{14}|[1-9][0-9]{15}|[1-9][0-9]{16}|[1-9][0-9]{17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)|attached:[A-Za-z0-9_.-]{1,128}:(?::0:0:(?:0|[1-9a-f][0-9a-f]{0,14}|[1-7][0-9a-f]{15})|[^:]{1,128}:(?:[1-9a-f][0-9a-f]{0,14}|[1-7][0-9a-f]{15}):(?:0|[1-9a-f][0-9a-f]{0,14}|[1-7][0-9a-f]{15}):(?:0|[1-9a-f][0-9a-f]{0,14}|[1-7][0-9a-f]{15})))$";
+
+// meiva:link base/api_contracts/conversation/timeline_note_registry.py
+export const TIMELINE_NOTE_REGISTRY = {
+  "default": {
+    "layer": "meta_harness",
+    "harness": null,
+    "note_type": "system_note",
+    "label": "System note",
+    "icon": "sticky-note"
+  },
+  "core": {
+    "peer_message": {
+      "layer": "meta_harness",
+      "harness": null,
+      "note_type": "peer_message",
+      "label": "Peer message",
+      "icon": "messages-square"
+    },
+    "question_answer": {
+      "layer": "meta_harness",
+      "harness": null,
+      "note_type": "question_answer",
+      "label": "Question answer",
+      "icon": "message-circle-check"
+    },
+    "platform_notice": {
+      "layer": "meta_harness",
+      "harness": null,
+      "note_type": "platform_notice",
+      "label": "Platform notice",
+      "icon": "info"
+    }
+  },
+  "harnesses": {
+    "meiva": {
+      "attach": {
+        "layer": "harness",
+        "harness": "meiva",
+        "note_type": "attach",
+        "label": "Attachment",
+        "icon": "paperclip"
+      },
+      "compact_summary": {
+        "layer": "harness",
+        "harness": "meiva",
+        "note_type": "compact_summary",
+        "label": "Context summary",
+        "icon": "archive"
+      },
+      "compact_request": {
+        "layer": "harness",
+        "harness": "meiva",
+        "note_type": "compact_request",
+        "label": "Compact request",
+        "icon": "minimize-2"
+      },
+      "background_task": {
+        "layer": "harness",
+        "harness": "meiva",
+        "note_type": "background_task",
+        "label": "Background task",
+        "icon": "cog"
+      }
+    },
+    "claude_code": {
+      "background_task": {
+        "layer": "harness",
+        "harness": "claude_code",
+        "note_type": "background_task",
+        "label": "Background task",
+        "icon": "cog"
+      },
+      "compact_summary": {
+        "layer": "harness",
+        "harness": "claude_code",
+        "note_type": "compact_summary",
+        "label": "Context summary",
+        "icon": "archive"
+      }
+    },
+    "codex": {
+      "compact_summary": {
+        "layer": "harness",
+        "harness": "codex",
+        "note_type": "compact_summary",
+        "label": "Context summary",
+        "icon": "archive"
+      }
+    },
+    "antigravity": {
+      "compact_summary": {
+        "layer": "harness",
+        "harness": "antigravity",
+        "note_type": "compact_summary",
+        "label": "Context summary",
+        "icon": "archive"
+      }
+    }
+  }
+} as const;

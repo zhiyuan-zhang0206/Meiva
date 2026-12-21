@@ -10,7 +10,7 @@ vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
 import { TimelineView } from "..";
 afterEach(cleanupTimelineTest);
 
-const items = [makeItem({ item_id: "10.0", kind: "agent_chat", payload: "ten" })];
+const items = [makeItem({ item_id: "10.0", kind: "assistant_message", payload: "ten" })];
 
 // meiva:note
 // The strip is in the DOM in both states, so a missing ring is an assertion
@@ -87,7 +87,7 @@ describe("the older-page strip presents the reader's own request only", () => {
       const [rows, setRows] = useState(items);
       return (
         <>
-          <button type="button" onClick={() => setRows([...rows, makeItem({ item_id: `${rows.length + 11}.0`, kind: "agent_chat", payload: "tick" })])}>
+          <button type="button" onClick={() => setRows([...rows, makeItem({ item_id: `${rows.length + 11}.0`, kind: "assistant_message", payload: "tick" })])}>
             tick
           </button>
           <TimelineView
@@ -121,7 +121,7 @@ describe("the older-page strip presents the reader's own request only", () => {
   });
 });
 
-const human = makeItem({ kind: "inbound_chat", source: "user", payload: "Please continue" });
+const human = makeItem({ kind: "user_message", source: "user", payload: "Please continue" });
 
 describe("timeline loading presentation", () => {
   it("cold loading wins over older loading and an active empty turn", () => {
@@ -134,7 +134,7 @@ describe("timeline loading presentation", () => {
 
   it("an older reader request owns the ring while a human prompt awaits its first step", () => {
     const startedAt = new Date(Date.now() - 1_000).toISOString();
-    const freshHuman = makeItem({ kind: "inbound_chat", source: "user", payload: "Please continue", created_at: startedAt });
+    const freshHuman = makeItem({ kind: "user_message", source: "user", payload: "Please continue", created_at: startedAt });
     const { container, rerender } = render(<TimelineView items={[freshHuman]} readerLoadingOlder turnActive activeTurnStartedAt={startedAt} />);
     expect(container.querySelectorAll(".animate-spin")).toHaveLength(1);
     expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
@@ -160,7 +160,7 @@ describe("timeline loading presentation", () => {
 
   it("real work remains expandable while a reader load is in progress", () => {
     const now = Date.now();
-    render(<TimelineView items={[human, makeItem({ item_id: "2.0", kind: "agent_reasoning", payload: "Actual reasoning", created_at: new Date(now).toISOString(), started_at: new Date(now - 2_000).toISOString(), ended_at: new Date(now).toISOString() })]} readerLoadingOlder turnActive />);
+    render(<TimelineView items={[human, makeItem({ item_id: "2.0", kind: "reasoning", payload: "Actual reasoning", created_at: new Date(now).toISOString(), started_at: new Date(now - 2_000).toISOString(), ended_at: new Date(now).toISOString() })]} readerLoadingOlder turnActive />);
     const header = screen.getByTestId("turn-toggle");
     expect(header.textContent).toContain("Working for 2s");
     fireEvent.click(header);

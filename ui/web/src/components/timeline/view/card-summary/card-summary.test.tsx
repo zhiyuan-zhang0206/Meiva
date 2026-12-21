@@ -44,7 +44,7 @@ function renderWithQuery(ui: React.ReactElement) {
 
 describe("CardHeader rich summaries", () => {
   it("renders rich summary for agent_reasoning with server started_at / ended_at", () => {
-    const rItem = item("agent_reasoning", {
+    const rItem = item("reasoning", {
       payload: "thinking...",
       started_at: T0,
       ended_at: at(8_000),
@@ -57,7 +57,7 @@ describe("CardHeader rich summaries", () => {
   });
 
   it("reasoning with reasoning_tokens omits the token count", () => {
-    const rItem = item("agent_reasoning", {
+    const rItem = item("reasoning", {
       payload: "x",
       started_at: T0,
       ended_at: at(5_000),
@@ -74,7 +74,7 @@ describe("CardHeader rich summaries", () => {
   it("reasoning with partial=true and started_at renders live 'Thinking for' shifted by ServerClockOffset", () => {
     vi.useFakeTimers();
     vi.setSystemTime(T0_MS + 1_000);
-    const rItem = item("agent_reasoning", {
+    const rItem = item("reasoning", {
       payload: "t",
       partial: true,
       started_at: T0,
@@ -92,7 +92,7 @@ describe("CardHeader rich summaries", () => {
   it("completed reasoning missing ended_at does not tick", () => {
     vi.useFakeTimers();
     vi.setSystemTime(T0_MS + 5_000);
-    const rItem = item("agent_reasoning", {
+    const rItem = item("reasoning", {
       item_id: "done-no-end",
       payload: "t",
       partial: false,
@@ -108,7 +108,7 @@ describe("CardHeader rich summaries", () => {
   });
 
   it("historical untimed reasoning renders 'Thinking' without a duration", () => {
-    const rItem = item("agent_reasoning", { payload: "old", started_at: null, ended_at: null });
+    const rItem = item("reasoning", { payload: "old", started_at: null, ended_at: null });
     const cfg = messageCardConfig(rItem)!;
     const { container } = renderWithQuery(
       <CardHeader item={rItem} config={cfg} expanded={false} onToggle={noop} />,
@@ -117,7 +117,7 @@ describe("CardHeader rich summaries", () => {
   });
 
   it("agent_code with SDK calls shows method names", () => {
-    const cItem = item("agent_code", {
+    const cItem = item("tool_call", {
       payload: "meiva.files.read('x')",
       sdk_calls: [
         { method: "files.read", count: 2 },
@@ -134,7 +134,7 @@ describe("CardHeader rich summaries", () => {
   });
 
   it("agent_code header keeps SDK chips in namespace and count order", () => {
-    const cItem = item("agent_code", {
+    const cItem = item("tool_call", {
       sdk_calls: [
         { method: "shell.run", count: 10 },
         { method: "files.write", count: 1 },
@@ -153,7 +153,7 @@ describe("CardHeader rich summaries", () => {
   it("agent_code streaming (partial=true, started_at set) → live 'Writing tool call for'", () => {
     vi.useFakeTimers();
     vi.setSystemTime(T0_MS + 2_000);
-    const cItem = item("agent_code", {
+    const cItem = item("tool_call", {
       payload: "x = 1",
       partial: true,
       started_at: T0,
@@ -167,7 +167,7 @@ describe("CardHeader rich summaries", () => {
   });
 
   it("agent_code with started_at and ended_at → past-tense 'Wrote tool call for'", () => {
-    const cItem = item("agent_code", {
+    const cItem = item("tool_call", {
       payload: "x = 1",
       started_at: T0,
       ended_at: at(5_000),
@@ -181,9 +181,9 @@ describe("CardHeader rich summaries", () => {
 
   it("committed 0ms duration → all three inner blocks show a floored timer", () => {
     const cases: [BackendTimelineItem["kind"], string][] = [
-      ["agent_reasoning", "Thought for 0.1s"],
-      ["agent_code", "Wrote tool call for 0.1s"],
-      ["code_output", "Ran in 0.1s"],
+      ["reasoning", "Thought for 0.1s"],
+      ["tool_call", "Wrote tool call for 0.1s"],
+      ["tool_call_output", "Ran in 0.1s"],
     ];
     for (const [kind, expected] of cases) {
       const it = item(kind, { payload: "x", started_at: T0, ended_at: T0 });
@@ -196,7 +196,7 @@ describe("CardHeader rich summaries", () => {
   });
 
   it("agent_code without SDK calls or timing falls back to 'Tool call' without a line count", () => {
-    const cItem = item("agent_code", {
+    const cItem = item("tool_call", {
       payload: "x = 1\ny = 2\nz = 3",
     });
     const cfg = messageCardConfig(cItem)!;
@@ -208,7 +208,7 @@ describe("CardHeader rich summaries", () => {
   });
 
   it("agent_code without sdk_calls never scans the payload for call names", () => {
-    const cItem = item("agent_code", {
+    const cItem = item("tool_call", {
       payload: "meiva.files.read('x')\nstdout, stderr, rc = meiva.shell.run('ls')",
     });
     const cfg = messageCardConfig(cItem)!;
@@ -222,7 +222,7 @@ describe("CardHeader rich summaries", () => {
   });
 
   it("agent_code with external tool source renders tool name without a line count", () => {
-    const cItem = item("agent_code", {
+    const cItem = item("tool_call", {
       source: "Bash",
       payload: "git status\ngit diff",
       sdk_calls: [{ method: "Bash", count: 1 }],
@@ -239,7 +239,7 @@ describe("CardHeader rich summaries", () => {
   });
 
   it("code_output with server timestamps shows 'Ran in' duration without a line count", () => {
-    const oItem = item("code_output", {
+    const oItem = item("tool_call_output", {
       payload: "line1\nline2",
       started_at: T0,
       ended_at: at(8_000),
@@ -253,7 +253,7 @@ describe("CardHeader rich summaries", () => {
   });
 
   it("code_output with error text → neutral 'Output' label without error styling or line count", () => {
-    const oItem = item("code_output", {
+    const oItem = item("tool_call_output", {
       payload: "ValueError: something went wrong",
     });
     const cfg = messageCardConfig(oItem)!;
@@ -269,7 +269,7 @@ describe("CardHeader rich summaries", () => {
   it("code_output live execution (partial=true, started_at set) shows 'Running for' and freezes when LiveClockGate closes", () => {
     vi.useFakeTimers();
     vi.setSystemTime(T0_MS + 2_000);
-    const oItem = item("code_output", {
+    const oItem = item("tool_call_output", {
       payload: "running...",
       partial: true,
       started_at: T0,
@@ -293,7 +293,7 @@ describe("CardHeader rich summaries", () => {
 });
 
 describe("CardHeader non-sticky header", () => {
-  const chatItem = item("agent_chat", { payload: "hello" });
+  const chatItem = item("assistant_message", { payload: "hello" });
 
   it("keeps card headers in normal flow without sticky classes and stays clickable", () => {
     const onToggle = vi.fn();

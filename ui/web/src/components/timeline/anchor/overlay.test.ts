@@ -12,7 +12,7 @@ const LIVE = "live.t1.msg_a:0";
 function row(itemId: string, overrides: Partial<BackendTimelineItem> = {}): BackendTimelineItem {
   return {
     item_id: itemId,
-    kind: "agent_chat",
+    kind: "assistant_message",
     source: null,
     payload: "",
     created_at: "2026-01-01T00:00:00Z",
@@ -23,7 +23,7 @@ function row(itemId: string, overrides: Partial<BackendTimelineItem> = {}): Back
 }
 
 describe("an overlay row is not a reading or paging position", () => {
-  const user = row("3.0", { kind: "inbound_chat", source: "user", payload: "q" });
+  const user = row("3.0", { kind: "user_message", source: "user", payload: "q" });
   const reply = row("h120.0", { payload: "done", created_at: "2026-01-01T00:00:01Z" });
   const live = row(LIVE, { payload: "writing", partial: true });
 

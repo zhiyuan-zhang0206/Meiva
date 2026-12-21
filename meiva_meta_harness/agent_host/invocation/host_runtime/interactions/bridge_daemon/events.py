@@ -1,15 +1,31 @@
-"""Transactional event replay and the contiguous Bridge watermark."""
+"""Transactional Bridge event replay writing directly into Timeline v4 `timeline_items`."""
 
 from hashlib import sha256
 from itertools import pairwise
 from sqlite3 import Connection, IntegrityError
 
-from base.api_contracts.external_bridge.wire import BridgeArp, BridgeBinding, BridgeEvent
+from base.api_contracts.conversation.timeline_v4 import (
+    TimelineItemKind,
+    TimelineItemMeta,
+    TimelineItemStatus,
+    TimelineItemV4,
+)
+from base.api_contracts.external_bridge.wire import (
+    BridgeArp,
+    BridgeBinding,
+    BridgeEvent,
+    BridgeProjection,
+    BridgeProjectionReset,
+    BridgeStatus,
+)
 from base.api_contracts.harness.arp.events import is_droppable
+from base.api_contracts.harness.values import AttachedRunStatus
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
+from meiva_meta_harness.domain.timeline.mapping import timeline_item_write_from_item
+from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
 
-from .projection import apply_projection
+_STORE = TimelineStoreV4()
 
 
 def event_watermark(conn: Connection, binding: BridgeBinding) -> int:
@@ -27,9 +43,82 @@ def event_watermark(conn: Connection, binding: BridgeBinding) -> int:
             raise ValueError("Malformed Bridge event watermark")
 
 
+def read_projected_status(conn: Connection, binding_id: str, generation: int) -> AttachedRunStatus:
+    row = object_of(
+        conn.execute(
+            "SELECT status FROM host_bridge_status WHERE binding_id = ? AND generation = ?",
+            (binding_id, generation),
+        ).fetchone
+    )
+    match row:
+        case None:
+            return "unavailable"
+        case ("running",):
+            return "running"
+        case ("idle",):
+            return "idle"
+        case ("unavailable",):
+            return "unavailable"
+        case _:
+            raise ValueError("Malformed Bridge status row")
+
+
+def _apply_bridge_event(
+    conn: Connection, binding: BridgeBinding, event: BridgeEvent
+) -> TimelineItemV4 | None:
+    key = (binding.binding_id, binding.generation)
+    match event.payload:
+        case BridgeArp():
+            return None
+        case BridgeProjection() as item:
+            if item.item.kind not in {k.value for k in TimelineItemKind}:
+                return None
+            item_id = f"br:{binding.binding_id}:{item.provider_turn_id}:{item.provider_item_id}"
+            status = (
+                TimelineItemStatus.STREAMING
+                if item.item.activity_pending
+                else TimelineItemStatus.COMPLETED
+            )
+            return _STORE.upsert_item(
+                conn,
+                timeline_item_write_from_item(
+                    item.item,
+                    item_id=item_id,
+                    turn_id=f"br:{binding.binding_id}:{item.provider_turn_id}",
+                    status=status,
+                    provider_turn_id=item.provider_turn_id,
+                ),
+            )
+        case BridgeProjectionReset():
+            return _STORE.upsert_item(
+                conn,
+                TimelineItemWrite(
+                    item_id=f"br:{binding.binding_id}:reset:{event.seq}",
+                    kind=TimelineItemKind.SYSTEM_NOTE,
+                    status=TimelineItemStatus.COMPLETED,
+                    note_type="platform_notice",
+                    source="projection_reset",
+                    user_facing=False,
+                    show_timestamp=False,
+                    payload="Bridge projection reset",
+                    meta=TimelineItemMeta(source_ref=f"bridge:{binding.binding_id}:{event.seq}"),
+                ),
+            )
+        case BridgeStatus(status=status):
+            _ = conn.execute(
+                """
+                INSERT INTO host_bridge_status (binding_id, generation, status)
+                VALUES (?, ?, ?) ON CONFLICT(binding_id, generation)
+                DO UPDATE SET status = excluded.status
+                """,
+                (*key, status),
+            )
+            return None
+
+
 def _insert_event(
     conn: Connection, binding: BridgeBinding, event: BridgeEvent, digest: bytes
-) -> None:
+) -> TimelineItemV4 | None:
     payload = event.payload
     arp = (
         payload.model_dump_json()
@@ -43,7 +132,7 @@ def _insert_event(
         """,
         (binding.binding_id, binding.generation, event.seq, event.event_id, digest, arp),
     )
-    apply_projection(conn, binding, event)
+    return _apply_bridge_event(conn, binding, event)
 
 
 def _stored_event(conn: Connection, binding: BridgeBinding, seq: int) -> object:
@@ -58,7 +147,7 @@ def _stored_event(conn: Connection, binding: BridgeBinding, seq: int) -> object:
 
 def _append(
     conn: Connection, binding: BridgeBinding, event: BridgeEvent, watermark: int, committed: int
-) -> int:
+) -> tuple[int, TimelineItemV4 | None]:
     if (event.binding_id, event.generation) != (binding.binding_id, binding.generation):
         raise BridgeRequestError(
             409,
@@ -82,9 +171,9 @@ def _append(
                 "Bridge event differs from the committed event",
                 watermark=committed,
             )
-        return watermark
+        return watermark, None
     try:
-        _insert_event(conn, binding, event, digest)
+        upserted = _insert_event(conn, binding, event, digest)
     except (IntegrityError, ValueError) as error:
         raise BridgeRequestError(
             409,
@@ -92,12 +181,19 @@ def _append(
             "Bridge event ID or projection position conflicts",
             watermark=committed,
         ) from error
-    return event.seq
+    return event.seq, upserted
 
 
 def append_events(
     conn: Connection, binding: BridgeBinding, events: list[BridgeEvent]
 ) -> tuple[int, bool]:
+    watermark, changed, _ = append_events_with_items(conn, binding, events)
+    return watermark, changed
+
+
+def append_events_with_items(
+    conn: Connection, binding: BridgeBinding, events: list[BridgeEvent]
+) -> tuple[int, bool, tuple[TimelineItemV4, ...]]:
     committed = watermark = event_watermark(conn, binding)
     for previous, current in pairwise(events):
         if current.seq != previous.seq + 1:
@@ -107,6 +203,9 @@ def append_events(
                 "Bridge batch is not contiguous; resume after the watermark",
                 watermark=committed,
             )
+    upserted: list[TimelineItemV4] = []
     for event in events:
-        watermark = _append(conn, binding, event, watermark, committed)
-    return watermark, watermark != committed
+        watermark, item = _append(conn, binding, event, watermark, committed)
+        if item is not None:
+            upserted.append(item)
+    return watermark, watermark != committed, tuple(upserted)

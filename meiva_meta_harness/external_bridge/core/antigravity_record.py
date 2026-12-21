@@ -41,13 +41,13 @@ def _anchor(path: Path, offset: int) -> str:
 
 def _payload(draft: TimelineDraft) -> str:
     text = draft.payload
-    if draft.kind is DraftKind.AGENT_CODE:
+    if draft.kind is DraftKind.TOOL_CALL:
         text = (
             json.dumps(draft.tool_input, ensure_ascii=False)
             if draft.tool_input
             else (draft.tool_name or "")
         )
-    elif draft.kind is DraftKind.SYSTEM_MARKER and draft.source and not text.startswith(_FLAGGED):
+    elif draft.kind is DraftKind.SYSTEM_NOTE and draft.source and not text.startswith(_FLAGGED):
         text = f"status:{text}"
     raw = text.encode()
     if len(raw) > _MAX_PAYLOAD_BYTES:
@@ -96,7 +96,7 @@ def _render_projection(
     openings = [
         NativeOpening(key, item.provider_turn_id)
         for draft, item in zip(projection.drafts, projected, strict=True)
-        if draft.kind is DraftKind.INBOUND_CHAT and (key := inputs.get(draft.order.seq)) is not None
+        if draft.kind is DraftKind.USER_MESSAGE and (key := inputs.get(draft.order.seq)) is not None
     ]
     return projected, openings
 

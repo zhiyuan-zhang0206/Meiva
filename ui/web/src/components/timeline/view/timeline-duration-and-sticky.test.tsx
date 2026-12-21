@@ -20,10 +20,10 @@ describe("detail-block duration display", () => {
     const sentAt = now - 2_500;
     const sentIso = new Date(sentAt).toISOString();
     const prompt = {
-      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "1.0", payload: "hello", created_at: sentIso }),
+      ...makeItem({ kind: "user_message", source: "user", item_id: "1.0", payload: "hello", created_at: sentIso }),
       browser_send_id: "web-send:chat",
     };
-    const reply = (payload: string) => ({ ...makeItem({ kind: "agent_chat", item_id: "2.0", payload }), partial: true });
+    const reply = (payload: string) => ({ ...makeItem({ kind: "assistant_message", item_id: "2.0", payload }), partial: true });
     const { rerender, unmount } = render(
       <TimelineView items={[prompt]} turnActive activeTurnStartedAt={sentIso} />,
     );
@@ -54,17 +54,17 @@ describe("detail-block duration display", () => {
     expect(screen.queryByTestId("worked-activity-window")).toBeNull();
     expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
 
-    render(<TimelineView items={[prompt, makeItem({ kind: "agent_chat", item_id: "3.0", payload: "---" })]} />);
+    render(<TimelineView items={[prompt, makeItem({ kind: "assistant_message", item_id: "3.0", payload: "---" })]} />);
     expect(document.querySelector('[data-item-id="3.0"]')).not.toBeNull();
   });
 
   it("hands an external harness's live reply to its transcript row inside the same slot", () => {
     const sentAt = Date.now() - 2_000;
     const prompt = {
-      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "h10.0", payload: "hi", created_at: new Date(sentAt).toISOString() }),
+      ...makeItem({ kind: "user_message", source: "user", item_id: "h10.0", payload: "hi", created_at: new Date(sentAt).toISOString() }),
       browser_send_id: "web-send:ext",
     };
-    const live = { ...makeItem({ kind: "agent_chat", item_id: "live.turn-1.n0", payload: "Hel" }), partial: true };
+    const live = { ...makeItem({ kind: "assistant_message", item_id: "live.turn-1.n0", payload: "Hel" }), partial: true };
     const { rerender } = render(<TimelineView items={[prompt]} turnActive />);
     const slot = screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]");
     rerender(<TimelineView items={[prompt, { ...live, payload: " " }]} turnActive />);
@@ -74,7 +74,7 @@ describe("detail-block duration display", () => {
     expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
     expect(document.querySelector('[data-item-id="live.turn-1.n0"]')?.closest("[data-virtual-group]")).toBe(slot);
 
-    const committed = makeItem({ kind: "agent_chat", item_id: "h11.0", payload: "Hello there" });
+    const committed = makeItem({ kind: "assistant_message", item_id: "h11.0", payload: "Hello there" });
     rerender(<TimelineView items={[prompt, committed]} />);
     expect(document.querySelectorAll('[data-item-id^="live."]')).toHaveLength(0);
     expect(document.querySelector('[data-item-id="h11.0"]')?.closest("[data-virtual-group]")).toBe(slot);
@@ -87,16 +87,16 @@ describe("detail-block duration display", () => {
     const sentAt2 = Date.now() - 2_000;
     const sentIso2 = new Date(sentAt2).toISOString();
     const first = {
-      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "63.0", payload: "first", created_at: new Date(sentAt1).toISOString() }),
+      ...makeItem({ kind: "user_message", source: "user", item_id: "63.0", payload: "first", created_at: new Date(sentAt1).toISOString() }),
       browser_send_id: "web-send:first",
     };
-    const reply1 = makeItem({ kind: "agent_chat", item_id: "64.1", payload: "Reply 1" });
+    const reply1 = makeItem({ kind: "assistant_message", item_id: "64.1", payload: "Reply 1" });
     const second = {
-      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "65.0", payload: "second", created_at: sentIso2 }),
+      ...makeItem({ kind: "user_message", source: "user", item_id: "65.0", payload: "second", created_at: sentIso2 }),
       browser_send_id: "web-send:second",
     };
-    const keepalive = { ...makeItem({ kind: "agent_reasoning", item_id: "66.0", payload: "" }), llmWaiting: true, partial: true };
-    const reply2 = makeItem({ kind: "agent_chat", item_id: "66.1", payload: "Reply 2" });
+    const keepalive = { ...makeItem({ kind: "reasoning", item_id: "66.0", payload: "" }), llmWaiting: true, partial: true };
+    const reply2 = makeItem({ kind: "assistant_message", item_id: "66.1", payload: "Reply 2" });
 
     const { rerender } = render(<TimelineView items={[first, reply1, second]} turnActive activeTurnStartedAt={sentIso2} />);
     const slot2 = screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]");
@@ -115,18 +115,18 @@ describe("detail-block duration display", () => {
     const newAt = Date.now() - 2_000;
     const newIso = new Date(newAt).toISOString();
     const historical = {
-      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "5.0", payload: "cancelled earlier", created_at: new Date(oldAt).toISOString() }),
+      ...makeItem({ kind: "user_message", source: "user", item_id: "5.0", payload: "cancelled earlier", created_at: new Date(oldAt).toISOString() }),
       browser_send_id: "web-send:old",
     };
     const fresh = {
-      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "6.0", payload: "new prompt", created_at: newIso }),
+      ...makeItem({ kind: "user_message", source: "user", item_id: "6.0", payload: "new prompt", created_at: newIso }),
       browser_send_id: "web-send:new",
     };
 
     const { rerender } = render(<TimelineView items={[historical, fresh]} turnActive activeTurnStartedAt={newIso} />);
     expect(screen.getByTestId("pending-live-activity-window").textContent).toContain("Working for 2s");
 
-    const hb = makeItem({ kind: "agent_reasoning", item_id: "7.0", payload: "heartbeat step", started_at: newIso, ended_at: null });
+    const hb = makeItem({ kind: "reasoning", item_id: "7.0", payload: "heartbeat step", started_at: newIso, ended_at: null });
     rerender(<TimelineView items={[historical, hb]} turnActive activeTurnStartedAt={newIso} />);
     expect(screen.getByTestId("turn-toggle").textContent).toContain("Working for 2s");
   });
@@ -135,11 +135,11 @@ describe("detail-block duration display", () => {
     const sentAt = Date.now() - 2_000;
     const sentIso = new Date(sentAt).toISOString();
     const prompt = {
-      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "h1.0", payload: "hi", created_at: sentIso }),
+      ...makeItem({ kind: "user_message", source: "user", item_id: "h1.0", payload: "hi", created_at: sentIso }),
       browser_send_id: "web-send:detail",
     };
-    const thought = makeItem({ kind: "agent_reasoning", item_id: "h2.0", payload: "public thought", started_at: sentIso, ended_at: new Date(sentAt + 900).toISOString() });
-    const answer = makeItem({ kind: "agent_chat", item_id: "h3.0", payload: "Answer" });
+    const thought = makeItem({ kind: "reasoning", item_id: "h2.0", payload: "public thought", started_at: sentIso, ended_at: new Date(sentAt + 900).toISOString() });
+    const answer = makeItem({ kind: "assistant_message", item_id: "h3.0", payload: "Answer" });
     const { rerender } = render(<TimelineView items={[prompt]} turnActive activeTurnStartedAt={sentIso} />);
     const slot = screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]");
     rerender(<TimelineView items={[prompt, thought, answer]} />);
@@ -155,11 +155,11 @@ describe("detail-block duration display", () => {
     const sentAt = Date.now() - 2_000;
     const sentIso = new Date(sentAt).toISOString();
     const prompt = {
-      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "42.0", payload: "hi", created_at: sentIso }),
+      ...makeItem({ kind: "user_message", source: "user", item_id: "42.0", payload: "hi", created_at: sentIso }),
       browser_send_id: "web-send:sysnote",
     };
-    const note = makeItem({ kind: "system_marker", source: "skill_recall", item_id: "43.0", payload: "Loaded skill", started_at: sentIso, ended_at: sentIso });
-    const partialReply = { ...makeItem({ kind: "agent_chat", item_id: "44.1", payload: "READY" }), partial: true };
+    const note = makeItem({ kind: "system_note", source: "skill_recall", item_id: "43.0", payload: "Loaded skill", started_at: sentIso, ended_at: sentIso });
+    const partialReply = { ...makeItem({ kind: "assistant_message", item_id: "44.1", payload: "READY" }), partial: true };
     const { rerender } = render(<TimelineView items={[prompt]} turnActive activeTurnStartedAt={sentIso} />);
     const slot = screen.getByTestId("pending-live-activity-window").closest("[data-virtual-group]");
 
@@ -183,13 +183,13 @@ describe("detail-block duration display", () => {
     const sentAt = Date.now() - 3_000;
     const sentIso = new Date(sentAt).toISOString();
     const outbound = {
-      ...makeItem({ kind: "inbound_chat", source: "user", item_id: "1.0", payload: "hello", created_at: sentIso }),
+      ...makeItem({ kind: "user_message", source: "user", item_id: "1.0", payload: "hello", created_at: sentIso }),
       browser_send_id: "web-send:chat",
     };
     const { rerender } = render(<TimelineView items={[outbound]} turnActive activeTurnStartedAt={sentIso} />);
     const work = screen.getByTestId("pending-live-activity-window").closest("[data-turn-id]");
     const reasoning = makeItem({
-      kind: "agent_reasoning",
+      kind: "reasoning",
       item_id: "2.0",
       payload: "public reasoning",
       started_at: new Date(sentAt + 2_000).toISOString(),
@@ -204,21 +204,21 @@ describe("detail-block duration display", () => {
 
     const measured = { ...reasoning, ended_at: new Date(sentAt + 6_000).toISOString() };
     const code = makeItem({
-      kind: "agent_code",
+      kind: "tool_call",
       item_id: "2.1",
       payload: "tool code",
       started_at: new Date(sentAt + 6_000).toISOString(),
       ended_at: new Date(sentAt + 8_000).toISOString(),
     });
     const result = makeItem({
-      kind: "code_output",
+      kind: "tool_call_output",
       item_id: "3.0",
       payload: "done",
       started_at: new Date(sentAt + 8_000).toISOString(),
       ended_at: new Date(sentAt + 12_000).toISOString(),
     });
     const answer = makeItem({
-      kind: "agent_chat",
+      kind: "assistant_message",
       item_id: "4.0",
       payload: "answer",
       started_at: new Date(sentAt + 12_000).toISOString(),
@@ -239,16 +239,16 @@ describe("detail-block duration display", () => {
         items={[
           makeItem({
             item_id: "e1.sw",
-            kind: "system_marker",
+            kind: "system_note",
             source: "harness_switch",
             payload: "Switched harness: antigravity -> claude_code (claude-sonnet-5-5)",
             started_at: iso(-22 * 3_600_000),
             ended_at: iso(-22 * 3_600_000),
           }),
-          makeItem({ item_id: "e1.1.0", kind: "agent_reasoning", payload: "x", started_at: iso(0), ended_at: iso(3_000) }),
-          makeItem({ item_id: "e1.1.1", kind: "agent_code", source: "Bash", payload: "ls", started_at: iso(3_000), ended_at: iso(3_300) }),
-          makeItem({ item_id: "e1.1.2", kind: "code_output", payload: "ok", started_at: iso(3_300), ended_at: iso(4_000) }),
-          makeItem({ item_id: "e1.1.3", kind: "agent_chat", payload: "done" }),
+          makeItem({ item_id: "e1.1.0", kind: "reasoning", payload: "x", started_at: iso(0), ended_at: iso(3_000) }),
+          makeItem({ item_id: "e1.1.1", kind: "tool_call", source: "Bash", payload: "ls", started_at: iso(3_000), ended_at: iso(3_300) }),
+          makeItem({ item_id: "e1.1.2", kind: "tool_call_output", payload: "ok", started_at: iso(3_300), ended_at: iso(4_000) }),
+          makeItem({ item_id: "e1.1.3", kind: "assistant_message", payload: "done" }),
         ]}
       />,
     );
@@ -261,10 +261,10 @@ describe("detail-block duration display", () => {
       <TimelineView
         turnActive
         items={[
-          makeItem({ item_id: "1.0", kind: "agent_chat", payload: "on it" }),
+          makeItem({ item_id: "1.0", kind: "assistant_message", payload: "on it" }),
           makeItem({
             item_id: "2.0",
-            kind: "agent_code",
+            kind: "tool_call",
             payload: "x = 1",
             partial: true,
             started_at: new Date(Date.now() - 3_000).toISOString(),
@@ -282,7 +282,7 @@ describe("detail-block duration display", () => {
       <TimelineView
         turnActive
         items={[
-          makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "hmm", started_at: new Date(Date.now() - 2_000).toISOString(), ended_at: null }),
+          makeItem({ item_id: "1.0", kind: "reasoning", payload: "hmm", started_at: new Date(Date.now() - 2_000).toISOString(), ended_at: null }),
         ]}
       />,
     );
@@ -301,10 +301,10 @@ describe("detail-block duration display", () => {
         turnActive
         activeTurnStartedAt={new Date(Date.now() - 2_000).toISOString()}
         items={[
-          makeItem({ item_id: "1.0", kind: "inbound_chat", source: "user", payload: "hello" }),
+          makeItem({ item_id: "1.0", kind: "user_message", source: "user", payload: "hello" }),
           makeItem({
             item_id: "2.0",
-            kind: "agent_reasoning",
+            kind: "reasoning",
             payload: "",
             ...placeholder,
           }),
@@ -324,7 +324,8 @@ describe("detail-block duration display", () => {
         items={[
           makeItem({
             item_id: "1.0",
-            kind: "inbound_chat",
+            kind: "system_note",
+            note_type: "platform_notice",
             source: "schedule:1",
             payload: "wake",
             started_at: nowIso,
@@ -340,15 +341,15 @@ describe("detail-block duration display", () => {
     render(
       <TimelineView
         items={[
-          makeItem({ item_id: "1.0", kind: "agent_chat", payload: "hi" }),
+          makeItem({ item_id: "1.0", kind: "assistant_message", payload: "hi" }),
           makeItem({
             item_id: "2.0",
-            kind: "agent_code",
+            kind: "tool_call",
             payload: "x = 1",
             started_at: new Date(t0).toISOString(),
             ended_at: new Date(t0 + 5_000).toISOString(),
           }),
-          makeItem({ item_id: "3.0", kind: "agent_chat", payload: "done" }),
+          makeItem({ item_id: "3.0", kind: "assistant_message", payload: "done" }),
         ]}
       />,
     );
@@ -361,9 +362,9 @@ describe("detail-block duration display", () => {
     render(
       <TimelineView
         items={[
-          makeItem({ item_id: "1.0", kind: "agent_chat", payload: "hi" }),
-          makeItem({ item_id: "2.0", kind: "system_marker", source: "sdk_hint", payload: "note text" }),
-          makeItem({ item_id: "3.0", kind: "agent_chat", payload: "done" }),
+          makeItem({ item_id: "1.0", kind: "assistant_message", payload: "hi" }),
+          makeItem({ item_id: "2.0", kind: "system_note", source: "sdk_hint", payload: "note text" }),
+          makeItem({ item_id: "3.0", kind: "assistant_message", payload: "done" }),
         ]}
       />,
     );
@@ -376,14 +377,14 @@ describe("detail-block duration display", () => {
     render(
       <TimelineView
         items={[
-          makeItem({ item_id: "1.0", kind: "agent_chat", payload: "hi" }),
+          makeItem({ item_id: "1.0", kind: "assistant_message", payload: "hi" }),
           makeItem({
             item_id: "2.0",
-            kind: "agent_reasoning",
+            kind: "reasoning",
             payload: "quick thought",
             created_at: new Date(Date.now() - 112_000).toISOString(),
           }),
-          makeItem({ item_id: "3.0", kind: "agent_chat", payload: "done" }),
+          makeItem({ item_id: "3.0", kind: "assistant_message", payload: "done" }),
         ]}
       />,
     );
@@ -400,10 +401,10 @@ describe("detail-block duration display", () => {
     render(
       <TimelineView
         items={[
-          makeItem({ item_id: "1.0", kind: "agent_chat", payload: "hi" }),
-          makeItem({ item_id: "2.0", kind: "agent_reasoning", payload: "thought", started_at: start, ended_at: end }),
-          makeItem({ item_id: "2.1", kind: "agent_chat", user_facing: false, payload: "internal", started_at: end, ended_at: end }),
-          makeItem({ item_id: "3.0", kind: "agent_chat", payload: "done" }),
+          makeItem({ item_id: "1.0", kind: "assistant_message", payload: "hi" }),
+          makeItem({ item_id: "2.0", kind: "reasoning", payload: "thought", started_at: start, ended_at: end }),
+          makeItem({ item_id: "2.1", kind: "assistant_message", user_facing: false, payload: "internal", started_at: end, ended_at: end }),
+          makeItem({ item_id: "3.0", kind: "assistant_message", payload: "done" }),
         ]}
       />,
     );
@@ -414,10 +415,11 @@ describe("detail-block duration display", () => {
     const startIso = new Date(now - 6 * 60_000).toISOString();
     const endIso = new Date(now).toISOString();
     const items = [
-      makeItem({ item_id: "1.0", kind: "agent_chat", payload: "hi" }),
+      makeItem({ item_id: "1.0", kind: "assistant_message", payload: "hi" }),
       makeItem({
         item_id: "2.0",
-        kind: "inbound_chat",
+        kind: "system_note",
+        note_type: "platform_notice",
         source: "schedule:1",
         payload: "wake",
         started_at: startIso,
@@ -425,7 +427,7 @@ describe("detail-block duration display", () => {
       }),
       makeItem({
         item_id: "3.0",
-        kind: "agent_code",
+        kind: "tool_call",
         payload: "x = 1",
         started_at: new Date(now - 17_000).toISOString(),
         ended_at: endIso,
@@ -443,19 +445,19 @@ describe("detail-block duration display", () => {
     const base = now - 73 * MIN;
     const iso = (offsetMs: number) => new Date(base + offsetMs).toISOString();
     const liveItems = [
-      makeItem({ item_id: "1.0", kind: "agent_chat", payload: "hi" }),
-      makeItem({ item_id: "2.0", kind: "agent_code", payload: "x = 1", started_at: iso(0), ended_at: iso(1 * MIN) }),
-      makeItem({ item_id: "3.0", kind: "code_output", payload: "ok", started_at: iso(1 * MIN), ended_at: iso(10 * MIN) }),
-      makeItem({ item_id: "4.0", kind: "inbound_chat", source: "agent:228", payload: "next", started_at: iso(70 * MIN), ended_at: iso(70 * MIN) }),
-      makeItem({ item_id: "5.0", kind: "agent_code", payload: "y = 2", started_at: iso(70 * MIN), ended_at: null }),
+      makeItem({ item_id: "1.0", kind: "assistant_message", payload: "hi" }),
+      makeItem({ item_id: "2.0", kind: "tool_call", payload: "x = 1", started_at: iso(0), ended_at: iso(1 * MIN) }),
+      makeItem({ item_id: "3.0", kind: "tool_call_output", payload: "ok", started_at: iso(1 * MIN), ended_at: iso(10 * MIN) }),
+      makeItem({ item_id: "4.0", kind: "system_note", note_type: "peer_message", source: "agent:228", payload: "next", started_at: iso(70 * MIN), ended_at: iso(70 * MIN) }),
+      makeItem({ item_id: "5.0", kind: "tool_call", payload: "y = 2", started_at: iso(70 * MIN), ended_at: null }),
     ];
     const { rerender } = render(<TimelineView turnActive items={liveItems} />);
     expect(runToggle().textContent).toContain("Working for 73m");
 
     const settledItems = [
       ...liveItems.slice(0, -1),
-      makeItem({ item_id: "5.0", kind: "agent_code", payload: "y = 2", started_at: iso(70 * MIN), ended_at: iso(71 * MIN) }),
-      makeItem({ item_id: "6.0", kind: "code_output", payload: "done", started_at: iso(71 * MIN), ended_at: iso(80 * MIN) }),
+      makeItem({ item_id: "5.0", kind: "tool_call", payload: "y = 2", started_at: iso(70 * MIN), ended_at: iso(71 * MIN) }),
+      makeItem({ item_id: "6.0", kind: "tool_call_output", payload: "done", started_at: iso(71 * MIN), ended_at: iso(80 * MIN) }),
     ];
     rerender(<TimelineView items={settledItems} />);
     expect(runToggle().textContent).toContain("Worked for 80m");
@@ -466,17 +468,17 @@ describe("detail-block duration display", () => {
       <TimelineView
         turnActive
         items={[
-          makeItem({ item_id: "1.0", kind: "agent_chat", payload: "hi" }),
+          makeItem({ item_id: "1.0", kind: "assistant_message", payload: "hi" }),
           makeItem({
             item_id: "2.0",
-            kind: "agent_reasoning",
+            kind: "reasoning",
             payload: "hmm",
             started_at: new Date(now - 13_000).toISOString(),
             ended_at: new Date(now - 3_000).toISOString(),
           }),
           makeItem({
             item_id: "3.0",
-            kind: "agent_code",
+            kind: "tool_call",
             payload: "x = 1",
             started_at: new Date(now - 3_000).toISOString(),
             ended_at: null,
@@ -494,10 +496,10 @@ describe("detail-block duration display", () => {
       <TimelineView
         turnActive
         items={[
-          makeItem({ item_id: "1.0", kind: "agent_chat", payload: "hi" }),
+          makeItem({ item_id: "1.0", kind: "assistant_message", payload: "hi" }),
           makeItem({
             item_id: "2.0",
-            kind: "agent_reasoning",
+            kind: "reasoning",
             payload: "hmm",
             created_at: null,
           }),
@@ -515,7 +517,7 @@ describe("detail-block duration display", () => {
         items={[
           makeItem({
             item_id: "1.0",
-            kind: "inbound_chat",
+            kind: "user_message",
             source: "user",
             payload: "do it",
             created_at: nowIso,
@@ -535,11 +537,11 @@ describe("detail-block duration display", () => {
     const block1End = new Date(now - 11 * 60_000).toISOString();
     const replyEnd = new Date(now - 2_000).toISOString();
     const baseItems = [
-      makeItem({ item_id: "1.0", kind: "inbound_chat", source: "user", payload: "go", started_at: turnStart, ended_at: turnStart }),
-      makeItem({ item_id: "2.0", kind: "agent_reasoning", payload: "step 1", started_at: turnStart, ended_at: block1End }),
-      makeItem({ item_id: "3.0", kind: "agent_chat", payload: "progress update", started_at: block1End, ended_at: replyEnd }),
+      makeItem({ item_id: "1.0", kind: "user_message", source: "user", payload: "go", started_at: turnStart, ended_at: turnStart }),
+      makeItem({ item_id: "2.0", kind: "reasoning", payload: "step 1", started_at: turnStart, ended_at: block1End }),
+      makeItem({ item_id: "3.0", kind: "assistant_message", payload: "progress update", started_at: block1End, ended_at: replyEnd }),
     ];
-    const untimedNote = makeItem({ item_id: "3.5", kind: "system_marker", source: "sdk_hint", payload: "continuing" });
+    const untimedNote = makeItem({ item_id: "3.5", kind: "system_note", source: "sdk_hint", payload: "continuing" });
     const { rerender } = render(
       <TimelineView turnActive activeTurnStartedAt={turnStart} items={[...baseItems, untimedNote]} />,
     );
@@ -555,7 +557,7 @@ describe("detail-block duration display", () => {
         items={[
           ...baseItems,
           untimedNote,
-          makeItem({ item_id: "4.0", kind: "agent_reasoning", payload: "step 2", partial: true, started_at: block2Start, ended_at: null }),
+          makeItem({ item_id: "4.0", kind: "reasoning", payload: "step 2", partial: true, started_at: block2Start, ended_at: null }),
         ]}
       />,
     );
@@ -577,8 +579,8 @@ describe("detail-block duration display", () => {
         turnActive
         activeTurnStartedAt={hasTurnStart ? turnStart : null}
         items={[
-          makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "step 1", started_at: turnStart, ended_at: new Date(now - 4 * 60_000).toISOString() }),
-          makeItem({ item_id: "2.0", kind: "inbound_chat", source: "user", payload: "also check tests", started_at: steerAt, ended_at: hasInputEnd ? steerAt : null }),
+          makeItem({ item_id: "1.0", kind: "reasoning", payload: "step 1", started_at: turnStart, ended_at: new Date(now - 4 * 60_000).toISOString() }),
+          makeItem({ item_id: "2.0", kind: "user_message", source: "user", payload: "also check tests", started_at: steerAt, ended_at: hasInputEnd ? steerAt : null }),
         ]}
       />,
     );
@@ -590,10 +592,10 @@ describe("detail-block duration display", () => {
     const reasonEnd = "2026-12-04T05:00:05.000Z";
     const end = "2026-12-04T05:00:09.000Z";
     const items = [
-      makeItem({ item_id: "1.0", kind: "system_marker", payload: "", show_timestamp: false, runtimeTurnBoundary: "turn_opened", started_at: start, ended_at: start }),
-      makeItem({ item_id: "2.0", kind: "inbound_chat", source: "user", payload: "start", started_at: start, ended_at: start }),
-      makeItem({ item_id: "3.0", kind: "agent_reasoning", payload: "thinking", started_at: reasonStart, ended_at: reasonEnd }),
-      makeItem({ item_id: "4.0", kind: "system_marker", payload: "", show_timestamp: false, runtimeTurnBoundary: "turn_ended", started_at: end, ended_at: end }),
+      makeItem({ item_id: "1.0", kind: "system_note", payload: "", show_timestamp: false, runtimeTurnBoundary: "turn_opened", started_at: start, ended_at: start }),
+      makeItem({ item_id: "2.0", kind: "user_message", source: "user", payload: "start", started_at: start, ended_at: start }),
+      makeItem({ item_id: "3.0", kind: "reasoning", payload: "thinking", started_at: reasonStart, ended_at: reasonEnd }),
+      makeItem({ item_id: "4.0", kind: "system_note", payload: "", show_timestamp: false, runtimeTurnBoundary: "turn_ended", started_at: end, ended_at: end }),
     ];
     const { container, rerender } = render(<TimelineView items={items} />);
     expect(runToggle().textContent).toBe("Worked for 9s");
@@ -611,10 +613,10 @@ describe("detail-block duration display", () => {
     const reasonEnd = "2026-12-04T05:00:04.000Z";
     const end = "2026-12-04T05:00:09.000Z";
     render(<TimelineView items={[
-      makeItem({ item_id: "1.0", kind: "system_marker", payload: "", show_timestamp: false, runtimeTurnBoundary: "turn_opened", started_at: start, ended_at: start }),
-      makeItem({ item_id: "2.0", kind: "agent_reasoning", payload: "thinking", started_at: start, ended_at: reasonEnd }),
-      makeItem({ item_id: "3.0", kind: "agent_chat", payload: "answer", user_facing: true, started_at: reasonEnd, ended_at: end }),
-      makeItem({ item_id: "4.0", kind: "system_marker", payload: "", show_timestamp: false, runtimeTurnBoundary: "turn_ended", started_at: end, ended_at: end }),
+      makeItem({ item_id: "1.0", kind: "system_note", payload: "", show_timestamp: false, runtimeTurnBoundary: "turn_opened", started_at: start, ended_at: start }),
+      makeItem({ item_id: "2.0", kind: "reasoning", payload: "thinking", started_at: start, ended_at: reasonEnd }),
+      makeItem({ item_id: "3.0", kind: "assistant_message", payload: "answer", user_facing: true, started_at: reasonEnd, ended_at: end }),
+      makeItem({ item_id: "4.0", kind: "system_note", payload: "", show_timestamp: false, runtimeTurnBoundary: "turn_ended", started_at: end, ended_at: end }),
     ]} />);
     expect(screen.getAllByTestId("turn-toggle").map((heading) => heading.textContent)).toEqual(["Worked for 4s"]);
   });
@@ -626,21 +628,21 @@ describe("Marker contract: every NoteTag renders without the red alarm", () => {
       <TimelineView
         items={[
           makeItem({
-            kind: "system_marker",
+            kind: "system_note",
             source,
             payload: "[system] contract-test payload",
           }),
         ]}
       />,
     );
-    expect(screen.queryByText(/Unrecognized system_marker/)).toBeNull();
+    expect(screen.queryByText(/Unrecognized system note/)).toBeNull();
   });
   it("positive control: an unknown source still renders the red alarm", () => {
     render(
       <TimelineView
         items={[
           makeItem({
-            kind: "system_marker",
+            kind: "system_note",
             source: "lifecycle_future_tag",
             payload: "x",
           }),
@@ -648,7 +650,7 @@ describe("Marker contract: every NoteTag renders without the red alarm", () => {
       />,
     );
     revealCollapsedCards();
-    expect(screen.getByText(/Unrecognized system_marker/)).toBeTruthy();
+    expect(screen.getByTestId("marker-unrecognized")).toBeTruthy();
   });
 });
 
@@ -680,10 +682,10 @@ describe("TimelineView expanded work block height", () => {
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
   it("keeps historical turns collapsed until opened, then renders them at their natural height", () => {
     const { container } = render(<TimelineView items={[
-      makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "Earlier thought" }),
-      makeItem({ item_id: "1.1", kind: "agent_chat", user_facing: false, payload: "Earlier progress" }),
-      makeItem({ item_id: "2.0", kind: "agent_chat", payload: "Reply" }),
-      makeItem({ item_id: "3.0", kind: "agent_code", payload: "latest()" }),
+      makeItem({ item_id: "1.0", kind: "reasoning", payload: "Earlier thought" }),
+      makeItem({ item_id: "1.1", kind: "assistant_message", user_facing: false, payload: "Earlier progress" }),
+      makeItem({ item_id: "2.0", kind: "assistant_message", payload: "Reply" }),
+      makeItem({ item_id: "3.0", kind: "tool_call", payload: "latest()" }),
     ]} />);
     const [historical, trailing] = screen.getAllByTestId("turn-toggle");
     expect(historical.getAttribute("aria-expanded")).toBe("false");
@@ -707,12 +709,12 @@ describe("TimelineView expanded work block height", () => {
   });
 
   it("keeps an opened trailing turn expanded at natural height once it becomes historical", () => {
-    const work = [makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "Thought" })];
+    const work = [makeItem({ item_id: "1.0", kind: "reasoning", payload: "Thought" })];
     const { container, rerender } = render(<TimelineView items={work} />);
     const header = screen.getByTestId("turn-toggle");
     fireEvent.click(header);
     expect(container.querySelectorAll("[data-virtual-row]")).toHaveLength(1);
-    rerender(<TimelineView items={[...work, makeItem({ item_id: "2.0", kind: "agent_chat", payload: "Done" })]} />);
+    rerender(<TimelineView items={[...work, makeItem({ item_id: "2.0", kind: "assistant_message", payload: "Done" })]} />);
     expect(screen.getByTestId("turn-toggle")).toBe(header);
     expect(header.getAttribute("aria-expanded")).toBe("true");
     expect(screen.queryByTestId("turn-scroll-viewport")).toBeNull();
@@ -721,9 +723,9 @@ describe("TimelineView expanded work block height", () => {
 
   it("renders the expanded trailing work block with a sticky header and no height cap", () => {
     const items = [
-      makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "thinking" }),
-      makeItem({ item_id: "1.1", kind: "agent_code", payload: "code" }),
-      makeItem({ item_id: "1.2", kind: "code_output", payload: "output" }),
+      makeItem({ item_id: "1.0", kind: "reasoning", payload: "thinking" }),
+      makeItem({ item_id: "1.1", kind: "tool_call", payload: "code" }),
+      makeItem({ item_id: "1.2", kind: "tool_call_output", payload: "output" }),
     ];
     const { container } = render(<TimelineView items={items} />);
     const toggle = screen.getByTestId("turn-toggle");
@@ -738,9 +740,9 @@ describe("TimelineView expanded work block height", () => {
 
   it("renders a work block under a human message at its natural height too", () => {
     const items = [
-      makeItem({ item_id: "0.0", kind: "inbound_chat", payload: "envelope:go", source: "user" }),
-      makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "thinking" }),
-      makeItem({ item_id: "1.1", kind: "agent_code", payload: "code" }),
+      makeItem({ item_id: "0.0", kind: "user_message", payload: "envelope:go", source: "user" }),
+      makeItem({ item_id: "1.0", kind: "reasoning", payload: "thinking" }),
+      makeItem({ item_id: "1.1", kind: "tool_call", payload: "code" }),
     ];
     const { container } = render(<TimelineView items={items} />);
     fireEvent.click(screen.getByTestId("turn-toggle"));
@@ -754,10 +756,10 @@ describe("TimelineView expanded work block height", () => {
     const heights: Record<string, number> = { "1.0": 1000, "3.0": 300 };
     const layout = timelineLayout({ rowHeight: (row) => heights[row.dataset.itemId ?? ""] ?? 300 });
     const work = [
-      makeItem({ item_id: "1.0", kind: "agent_chat", payload: "Reply" }),
-      makeItem({ item_id: "2.0", kind: "agent_reasoning", payload: "thinking" }),
-      makeItem({ item_id: "2.1", kind: "agent_code", payload: "code" }),
-      makeItem({ item_id: "2.2", kind: "code_output", payload: "output" }),
+      makeItem({ item_id: "1.0", kind: "assistant_message", payload: "Reply" }),
+      makeItem({ item_id: "2.0", kind: "reasoning", payload: "thinking" }),
+      makeItem({ item_id: "2.1", kind: "tool_call", payload: "code" }),
+      makeItem({ item_id: "2.2", kind: "tool_call_output", payload: "output" }),
     ];
     const view = render(<TimelineView items={work} />);
     layout.resize();
@@ -778,7 +780,7 @@ describe("TimelineView expanded work block height", () => {
     expect(layout.top()).toBe(layout.naturalEnd());
     expect(screen.queryByTestId("scroll-to-bottom")).toBeNull();
 
-    const withReply = [...work, makeItem({ item_id: "3.0", kind: "agent_chat", payload: "Done", partial: true })];
+    const withReply = [...work, makeItem({ item_id: "3.0", kind: "assistant_message", payload: "Done", partial: true })];
     view.rerender(<TimelineView items={withReply} />);
     expect(layout.top()).toBeGreaterThan(540);
     expect(layout.top()).toBe(layout.naturalEnd());
@@ -791,16 +793,16 @@ describe("TimelineView expanded work block height", () => {
 
     const readingTop = layout.top() - 80;
     layout.scrollTo(readingTop);
-    view.rerender(<TimelineView items={[...withReply, makeItem({ item_id: "4.0", kind: "agent_chat", payload: "Next reply" })]} />);
+    view.rerender(<TimelineView items={[...withReply, makeItem({ item_id: "4.0", kind: "assistant_message", payload: "Next reply" })]} />);
     expect(layout.top()).toBe(readingTop);
   });
 
   it.each([false, true])("keeps manual expansion of a bottom work block at the clicked offset (active: %s)", (turnActive) => {
     const layout = timelineLayout({ rowHeight: (row) => row.dataset.itemId === "1.0" ? 1000 : 300 });
     const work = [
-      makeItem({ item_id: "1.0", kind: "agent_chat", payload: "Reply" }),
-      makeItem({ item_id: "2.0", kind: "agent_reasoning", payload: "thinking" }),
-      makeItem({ item_id: "2.1", kind: "agent_code", payload: "code" }),
+      makeItem({ item_id: "1.0", kind: "assistant_message", payload: "Reply" }),
+      makeItem({ item_id: "2.0", kind: "reasoning", payload: "thinking" }),
+      makeItem({ item_id: "2.1", kind: "tool_call", payload: "code" }),
     ];
     render(<TimelineView items={work} turnActive={turnActive} />);
     layout.resize();
@@ -820,12 +822,12 @@ describe("TimelineView expanded work block height", () => {
   it("collapses a stuck header in history at the clicked offset", () => {
     const layout = timelineLayout({ rowHeight: 400 });
     render(<TimelineView items={[
-      makeItem({ item_id: "0.0", kind: "agent_chat", payload: "Earlier reply" }),
-      makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "thinking" }),
-      makeItem({ item_id: "1.1", kind: "agent_code", payload: "code" }),
-      makeItem({ item_id: "1.2", kind: "code_output", payload: "output" }),
-      makeItem({ item_id: "2.0", kind: "agent_chat", payload: "Later reply" }),
-      makeItem({ item_id: "3.0", kind: "agent_chat", payload: "Latest reply" }),
+      makeItem({ item_id: "0.0", kind: "assistant_message", payload: "Earlier reply" }),
+      makeItem({ item_id: "1.0", kind: "reasoning", payload: "thinking" }),
+      makeItem({ item_id: "1.1", kind: "tool_call", payload: "code" }),
+      makeItem({ item_id: "1.2", kind: "tool_call_output", payload: "output" }),
+      makeItem({ item_id: "2.0", kind: "assistant_message", payload: "Later reply" }),
+      makeItem({ item_id: "3.0", kind: "assistant_message", payload: "Latest reply" }),
     ]} />);
     layout.resize();
     const toggle = screen.getByTestId("turn-toggle");
@@ -850,11 +852,11 @@ describe("TimelineView expanded work block height", () => {
 
 describe("TimelineView header scrolling scope", () => {
   const items = [
-    makeItem({ item_id: "1.0", kind: "inbound_chat", source: "user", payload: "Human message" }),
-    makeItem({ item_id: "2.0", kind: "agent_reasoning", payload: "Thinking body" }),
-    makeItem({ item_id: "2.1", kind: "agent_code", payload: "print('result')" }),
-    makeItem({ item_id: "2.2", kind: "code_output", payload: "result" }),
-    makeItem({ item_id: "3.0", kind: "agent_chat", payload: "Agent reply" }),
+    makeItem({ item_id: "1.0", kind: "user_message", source: "user", payload: "Human message" }),
+    makeItem({ item_id: "2.0", kind: "reasoning", payload: "Thinking body" }),
+    makeItem({ item_id: "2.1", kind: "tool_call", payload: "print('result')" }),
+    makeItem({ item_id: "2.2", kind: "tool_call_output", payload: "result" }),
+    makeItem({ item_id: "3.0", kind: "assistant_message", payload: "Agent reply" }),
   ];
   it("keeps primary messages headerless and only expanded work headers sticky", () => {
     const { container } = render(<TimelineView items={items} />);
@@ -884,13 +886,13 @@ describe("TimelineView header scrolling scope", () => {
       height: (node) => node.hasAttribute("data-turn-header") ? headerHeight : undefined,
     });
     const work = Array.from({ length: 15 }, (_, index) => ({
-      ...makeItem({ item_id: `2.${index}`, kind: "agent_reasoning", payload: `Step ${index}` }),
+      ...makeItem({ item_id: `2.${index}`, kind: "reasoning", payload: `Step ${index}` }),
       source_message_id: `work-${index}`, source_block_idx: 0,
     }));
     const { container } = render(<div style={{ width: 390 }}><TimelineView threadKey="42" items={[
       ...work,
-      makeItem({ item_id: "3.0", kind: "agent_chat", payload: "Ready" }),
-      { ...makeItem({ item_id: "4.0", kind: "inbound_chat", source: "user", payload: "Question" }), quote: {
+      makeItem({ item_id: "3.0", kind: "assistant_message", payload: "Ready" }),
+      { ...makeItem({ item_id: "4.0", kind: "user_message", source: "user", payload: "Question" }), quote: {
         source_agent_id: 42, source_item_id: "2.4", source_message_id: "work-4", author: "Agent", created_at: "", text: "Step 4", source_block_idx: 0,
       } },
     ]} /></div>);
@@ -922,7 +924,7 @@ describe("TimelineView header scrolling scope", () => {
 
 it("renders zero-step Host prompts as a human bubble followed by Working", () => {
   const prompt = {
-    ...makeItem({ kind: "inbound_chat", source: "user", item_id: "h10.0", payload: "hello" }),
+    ...makeItem({ kind: "user_message", source: "user", item_id: "h10.0", payload: "hello" }),
     hostWorkTurn: { id: "host-1", active: true, startedAt: null, endedAt: null },
   };
   render(<TimelineView items={[prompt]} turnActive />);
@@ -936,23 +938,23 @@ it("renders zero-step Host prompts as a human bubble followed by Working", () =>
 it("keeps the running Agent card in the merged work block and settles the complete span", () => {
   const now = Date.now();
   const prior = {
-    ...makeItem({ kind: "inbound_chat", source: "schedule", item_id: "h10.0", payload: "Schedule" }),
+    ...makeItem({ kind: "system_note", note_type: "platform_notice", source: "schedule", item_id: "h10.0", payload: "Schedule", created_at: null }),
     hostWorkTurn: { id: "host-1", active: false, startedAt: new Date(now - 180_000).toISOString(), endedAt: new Date(now - 120_000).toISOString() },
   };
   const sender = "agent:0190a000-0000-7000-8000-00000000f00f";
   const running = {
-    ...makeItem({ kind: "inbound_chat", source: agentSource(sender, "Gateway Sessions", "9934"), item_id: "h11.0", payload: "Message" }),
+    ...makeItem({ kind: "system_note", note_type: "peer_message", source: agentSource(sender, "Gateway Sessions", "9934"), input_sender_label: "Gateway Sessions", input_sender_alias: "9934", item_id: "h11.0", payload: "Message", created_at: null }),
     hostWorkTurn: { id: "host-2", active: true, startedAt: new Date(now - 60_000).toISOString(), endedAt: null },
   };
   const queued = {
-    ...makeItem({ kind: "inbound_chat", source: sender, item_id: "h12.0", payload: "Queued" }),
+    ...makeItem({ kind: "system_note", note_type: "peer_message", source: sender, item_id: "h12.0", payload: "Queued", created_at: null }),
     hostWorkTurn: { id: "host-3", active: false, startedAt: null, endedAt: null },
   };
   const { rerender } = render(<TimelineView items={[prior, running, queued]} turnActive />);
   expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
   expect(screen.getByTestId("turn-toggle").textContent).toContain("Working for 3m");
   revealCollapsedCards();
-  const card = screen.getByText("Message from Gateway Sessions");
+  const card = screen.getByText("Peer message · Gateway Sessions");
   expect(card.closest("[data-virtual-group]")).toBe(screen.getByTestId("turn-toggle").closest("[data-virtual-group]"));
   const settled = { ...running, hostWorkTurn: { ...running.hostWorkTurn, active: false, endedAt: new Date(now).toISOString() } };
   rerender(<TimelineView items={[prior, settled, queued]} />);
@@ -974,13 +976,13 @@ describe("steered hostWorkTurn split TurnBlocks", () => {
     "6.0": 1000,
   };
   const baseItems = [
-    makeItem({ item_id: "0.0", kind: "inbound_chat", source: "user", payload: "initial prompt" }),
-    { ...makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "work run 1" }), hostWorkTurn },
-    makeItem({ item_id: "2.0", kind: "agent_chat", payload: "public reply 1" }),
-    { ...makeItem({ item_id: "3.0", kind: "agent_reasoning", payload: "work run 2" }), hostWorkTurn },
-    makeItem({ item_id: "4.0", kind: "agent_chat", payload: "public reply 2" }),
-    { ...makeItem({ item_id: "5.0", kind: "agent_reasoning", payload: "work run 3" }), hostWorkTurn },
-    makeItem({ item_id: "6.0", kind: "agent_chat", payload: "public reply 3" }),
+    makeItem({ item_id: "0.0", kind: "user_message", source: "user", payload: "initial prompt" }),
+    { ...makeItem({ item_id: "1.0", kind: "reasoning", payload: "work run 1" }), hostWorkTurn },
+    makeItem({ item_id: "2.0", kind: "assistant_message", payload: "public reply 1" }),
+    { ...makeItem({ item_id: "3.0", kind: "reasoning", payload: "work run 2" }), hostWorkTurn },
+    makeItem({ item_id: "4.0", kind: "assistant_message", payload: "public reply 2" }),
+    { ...makeItem({ item_id: "5.0", kind: "reasoning", payload: "work run 3" }), hostWorkTurn },
+    makeItem({ item_id: "6.0", kind: "assistant_message", payload: "public reply 3" }),
   ];
 
   it("assigns distinct data-turn-id and data-item-id from each TurnBlock's first member", () => {
@@ -1008,7 +1010,7 @@ describe("steered hostWorkTurn split TurnBlocks", () => {
 
     rerender(<TimelineView items={[
       ...baseItems,
-      makeItem({ item_id: "6.1", kind: "agent_chat", payload: "streaming follow-up", partial: true }),
+      makeItem({ item_id: "6.1", kind: "assistant_message", payload: "streaming follow-up", partial: true }),
     ]} turnActive />);
     layout.resize();
 

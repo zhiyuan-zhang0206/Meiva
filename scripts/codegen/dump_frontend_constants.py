@@ -31,6 +31,7 @@ if __name__ == "__main__":
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.live_cursor import LIVE_CURSOR_PATTERN
+from base.api_contracts.conversation.timeline_note_registry import export_note_registry
 from base.api_contracts.harness.values import NoteTag
 from base.api_contracts.host.status import HOST_USAGE_WINDOWS, SUBSCRIPTION_ACCOUNT_KEY_PREFIXES
 from base.api_contracts.idempotency import (
@@ -85,6 +86,9 @@ export const BROWSER_SEND_PATTERN = {browser_send_pattern};
 
 // meiva:link base/api_contracts/conversation/live_cursor.py
 export const LIVE_CURSOR_PATTERN = {live_cursor_pattern};
+
+// meiva:link base/api_contracts/conversation/timeline_note_registry.py
+export const TIMELINE_NOTE_REGISTRY = {timeline_note_registry} as const;
 """
 
 
@@ -115,6 +119,7 @@ def main(out_dir: str | None = None) -> None:
             browser_send_prefix=json.dumps(BROWSER_SEND_PREFIX),
             browser_send_pattern=json.dumps(BROWSER_SEND_PATTERN),
             live_cursor_pattern=json.dumps(LIVE_CURSOR_PATTERN),
+            timeline_note_registry=json.dumps(export_note_registry(), indent=2),
         )
     )
     if not out_dir:

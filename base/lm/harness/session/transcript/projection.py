@@ -212,7 +212,7 @@ class Projector:
             )
             self._draft(
                 result,
-                DraftKind.CODE_OUTPUT,
+                DraftKind.TOOL_CALL_OUTPUT,
                 result.content or ("Tool failed" if _failed(result) else ""),
                 _Extra(
                     tool_use_id=result.call_id,
@@ -379,14 +379,14 @@ class Projector:
         if isinstance(entry, Reasoning):
             self._draft(
                 entry,
-                DraftKind.AGENT_REASONING,
+                DraftKind.REASONING,
                 entry.text,
                 _Extra(reasoning_ms=entry.duration_ms, block=entry.block),
             )
         else:
             self._draft(
                 entry,
-                DraftKind.AGENT_CHAT,
+                DraftKind.ASSISTANT_MESSAGE,
                 entry.text,
                 _Extra(complete=entry.complete, block=entry.block),
             )
@@ -394,7 +394,7 @@ class Projector:
     def _on_call(self, entry: ToolCall) -> None:
         self._draft(
             entry,
-            DraftKind.AGENT_CODE,
+            DraftKind.TOOL_CALL,
             "",
             _Extra(tool_use_id=entry.call_id, tool_call=(entry.name, entry.tool_input)),
         )
@@ -414,7 +414,7 @@ class Projector:
         self._calls[entry.call_id] = replace(started, answered=True)
         self._draft(
             entry,
-            DraftKind.CODE_OUTPUT,
+            DraftKind.TOOL_CALL_OUTPUT,
             entry.content or ("Tool failed" if _failed(entry) else ""),
             _Extra(tool_use_id=entry.call_id, tool_status=entry.status, exec_ms=entry.duration_ms),
         )
@@ -441,7 +441,7 @@ class Projector:
         turn = self._turn(entry, opens=not entry.joined_running_turn)
         if not matches:
             self._out.unmatched.append(entry.key)
-            self._draft(entry, DraftKind.INBOUND_CHAT, entry.text, _Extra(source="unmatched"))
+            self._draft(entry, DraftKind.USER_MESSAGE, entry.text, _Extra(source="unmatched"))
             return
         for matched, matched_basis in matches:
             if matched_basis is None:
@@ -454,7 +454,7 @@ class Projector:
                 self._emit(
                     TimelineDraft(
                         key=f"{entry.key}#{part.ref}",
-                        kind=DraftKind.INBOUND_CHAT,
+                        kind=DraftKind.USER_MESSAGE,
                         payload=part.text,
                         order=entry.order,
                         slot=slot,
@@ -515,7 +515,7 @@ class Projector:
             _ = self._turn(entry, opens=True)
         self._draft(
             entry,
-            DraftKind.SYSTEM_MARKER,
+            DraftKind.SYSTEM_NOTE,
             entry.text,
             _Extra(source=entry.cause.value, tool_use_id=entry.call_id),
         )
@@ -537,12 +537,12 @@ class Projector:
         turn = self._turn(entry)
         match entry:
             case Interrupt():
-                self._draft(entry, DraftKind.SYSTEM_MARKER, INTERRUPT_MARKER)
+                self._draft(entry, DraftKind.SYSTEM_NOTE, INTERRUPT_MARKER)
                 self._close(turn, "interrupted", offset=entry.order.seq)
             case Compaction():
-                self._draft(entry, DraftKind.SYSTEM_MARKER, COMPACTION_MARKER)
+                self._draft(entry, DraftKind.SYSTEM_NOTE, COMPACTION_MARKER)
             case Failure():
-                self._draft(entry, DraftKind.SYSTEM_MARKER, f"error:{entry.message}")
+                self._draft(entry, DraftKind.SYSTEM_NOTE, f"error:{entry.message}")
                 self._close(turn, TurnEndReason.FAILED.value, offset=entry.order.seq)
             case TurnEnd():
                 self._close(turn, entry.reason.value, offset=entry.order.seq)

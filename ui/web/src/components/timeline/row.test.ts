@@ -12,7 +12,7 @@ import { cardConfigFor } from "./row";
 function item(): BackendTimelineItem {
   return {
     item_id: "1.0",
-    kind: "agent_code",
+    kind: "tool_call",
     source: null,
     payload: "",
     created_at: "2026-05-15T12:00:00Z",

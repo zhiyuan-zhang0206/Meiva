@@ -18,7 +18,7 @@ describe("TimelineView accessibility", () => {
     render(<TimelineView items={[
       makeItem({
         item_id: "queued",
-        kind: "inbound_chat",
+        kind: "user_message",
         source: "user",
         payload: "Wait for the running turn",
         queued: true,
@@ -31,7 +31,8 @@ describe("TimelineView accessibility", () => {
     render(<TimelineView items={[
       makeItem({
         item_id: "queued-peer",
-        kind: "inbound_chat",
+        kind: "system_note",
+        note_type: "peer_message",
         source: "agent:0190a000-0000-7000-8000-00000000f00f",
         payload: "Wait for the running turn",
         queued: true,
@@ -55,7 +56,7 @@ describe("TimelineView accessibility", () => {
     rerender(
       <TimelineView
         turnActive
-        items={[makeItem({ item_id: "streaming", kind: "agent_chat", payload: "A streaming chunk" })]}
+        items={[makeItem({ item_id: "streaming", kind: "assistant_message", payload: "A streaming chunk" })]}
       />,
     );
     expect(log.querySelector('[data-item-id="streaming"]')?.getAttribute("aria-live")).toBe("off");
@@ -68,7 +69,7 @@ describe("TimelineView accessibility", () => {
 
 describe("timeline document work", () => {
   it("skips its render when the page re-renders with identical props", () => {
-    const items = [makeItem({ kind: "agent_chat", payload: "steady" })];
+    const items = [makeItem({ kind: "assistant_message", payload: "steady" })];
     const onLoadOlder = vi.fn();
     const { rerender } = render(<TimelineView items={items} threadKey="memo" onLoadOlder={onLoadOlder} />);
     const reads = windowLimitsState.reads;
@@ -83,7 +84,7 @@ describe("timeline document work", () => {
   it("reuses turn summaries for view changes and refreshes them when items change", () => {
     const code = makeItem({
       item_id: "1.0",
-      kind: "agent_code",
+      kind: "tool_call",
       payload: "meiva.files.read('first')",
       sdk_calls: [{ method: "files.read", count: 1 }],
     });
@@ -120,7 +121,7 @@ describe("timeline document work", () => {
 
     rerender(
       <TimelineView
-        items={[makeItem({ kind: "agent_chat", payload: "another conversation" })]}
+        items={[makeItem({ kind: "assistant_message", payload: "another conversation" })]}
         threadKey="second"
       />,
     );
@@ -134,7 +135,7 @@ describe("CopyButton click behavior", () => {
     const browser = fakeBrowser();
     render(
       <TimelineView
-        items={[makeItem({ kind: "agent_chat", payload: "to copy" })]}
+        items={[makeItem({ kind: "assistant_message", payload: "to copy" })]}
       />,
       { browser },
     );
@@ -146,7 +147,7 @@ describe("CopyButton click behavior", () => {
     const browser = fakeBrowser();
     render(
       <TimelineView
-        items={[makeItem({ kind: "agent_chat", payload: "fallback text" })]}
+        items={[makeItem({ kind: "assistant_message", payload: "fallback text" })]}
       />,
       { browser },
     );
@@ -165,7 +166,7 @@ describe("touch drag vs streaming pin", () => {
   function streamingReply() {
     let height = 1000;
     const layout = timelineLayout({ rowHeight: () => height });
-    render(<TimelineView items={[makeItem({ item_id: "10.0", kind: "agent_chat", payload: "ten" })]} />);
+    render(<TimelineView items={[makeItem({ item_id: "10.0", kind: "assistant_message", payload: "ten" })]} />);
     return { layout, grow: (by: number) => { height += by; layout.resize(); } };
   }
 
@@ -216,7 +217,7 @@ describe("bounded timeline history", () => {
   it("fills a short cold viewport but layout echoes never walk more than two pages", () => {
     const layout = timelineLayout();
     const loadOlder = vi.fn();
-    const item = (id: number) => makeItem({ item_id: `${id}.0`, kind: "agent_chat", payload: `row ${id}` });
+    const item = (id: number) => makeItem({ item_id: `${id}.0`, kind: "assistant_message", payload: `row ${id}` });
     const { rerender } = render(<TimelineView threadKey="42" items={[item(30)]}
       hasMoreOlder onLoadOlder={loadOlder} />);
     expect(layout.scrollHeight()).toBe(600);
@@ -247,7 +248,7 @@ describe("bounded timeline history", () => {
   it("does not load from layout changes when the viewport already scrolls", () => {
     const layout = timelineLayout({ rowHeight: 1200 });
     const loadOlder = vi.fn();
-    render(<TimelineView threadKey="42" items={[makeItem({ item_id: "30.0", kind: "agent_chat", payload: "tail" })]}
+    render(<TimelineView threadKey="42" items={[makeItem({ item_id: "30.0", kind: "assistant_message", payload: "tail" })]}
       hasMoreOlder onLoadOlder={loadOlder} />);
     expect(layout.scrollHeight()).toBeGreaterThan(600);
     for (let i = 0; i < 10; i++) layout.resize();
@@ -257,7 +258,7 @@ describe("bounded timeline history", () => {
   it("loads one page per upward gesture and ignores compensation and momentum after the page lands", () => {
     const layout = timelineLayout({ rowHeight: (row) => row.dataset.itemId === "90.0" ? 300 : 1200 });
     const loadOlder = vi.fn();
-    const item = (id: number) => makeItem({ item_id: `${id}.0`, kind: "agent_chat", payload: `row ${id}` });
+    const item = (id: number) => makeItem({ item_id: `${id}.0`, kind: "assistant_message", payload: `row ${id}` });
     const items = [item(100)];
     const { rerender } = render(
       <TimelineView threadKey="42" items={items} hasMoreOlder onLoadOlder={loadOlder} />,
@@ -303,8 +304,8 @@ describe("bounded timeline history", () => {
 describe("the gap above the composer rule", () => {
   it("keeps the list's share of the gap in timeline-log, and a trailing element to hold it", () => {
     render(<TimelineView items={[
-      makeItem({ item_id: "1.0", kind: "agent_chat", payload: "one" }),
-      makeItem({ item_id: "2.0", kind: "agent_chat", payload: "two" }),
+      makeItem({ item_id: "1.0", kind: "assistant_message", payload: "one" }),
+      makeItem({ item_id: "2.0", kind: "assistant_message", payload: "two" }),
     ]} />);
     const log = screen.getByRole("log");
     expect(log.className).toContain("timeline-log");

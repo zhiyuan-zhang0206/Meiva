@@ -153,7 +153,7 @@ def _read_blocks(
 
 def _sealed_item(entry: ProjectedItem, batch: RecordBodyBatch) -> TimelineItem:
     item = entry.item
-    if item.kind == "agent_chat" and item.publication_key is None:
+    if item.kind == "assistant_message" and item.publication_key is None:
         item = item.model_copy(
             update={"publication_key": reply_key(batch.harness, entry.key, batch.session_id)}
         )
@@ -322,13 +322,13 @@ def _cut(projected: Projected, limit: int) -> int:
         return 0
     calls: dict[str, int] = {}
     for i, item in enumerate(items):
-        if item.call_id is not None and (item.is_call or item.item.kind == "code_output"):
+        if item.call_id is not None and (item.is_call or item.item.kind == "tool_call_output"):
             _ = calls.setdefault(item.call_id, i)
     for i in range(len(items) - 1, -1, -1):
         if i < cut:
             break
         item = items[i]
-        if item.call_id is not None and (item.is_call or item.item.kind == "code_output"):
+        if item.call_id is not None and (item.is_call or item.item.kind == "tool_call_output"):
             cut = min(cut, calls[item.call_id])
         if i == cut and i > 0 and items[i - 1].offset == item.offset:
             cut -= 1
@@ -341,7 +341,7 @@ def _whole(projected: Projected, cut: int) -> bool:
         return True
     calls = {item.call_id for item in items if item.is_call}
     return (items[0].turn is None or items[0].turn in projected.opened_turns) and all(
-        item.item.kind != "code_output" or item.call_id is None or item.call_id in calls
+        item.item.kind != "tool_call_output" or item.call_id is None or item.call_id in calls
         for item in items
     )
 

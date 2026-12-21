@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from sqlite3 import Connection
 from uuid import UUID
 
+from base.api_contracts.conversation.timeline_v4 import TimelineItemV4
 from base.api_contracts.external_bridge.wire import (
     BridgeAck,
     BridgeAckResult,
@@ -21,7 +22,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites,
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeCredentials, BridgeRequestError
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 
-from .events import append_events, event_watermark
+from .events import append_events_with_items, event_watermark
 from .inbox import acknowledge, inbox_watermark, read_inbox_page
 
 
@@ -32,6 +33,7 @@ class HostBridgeProtocol:
     authorize: Callable[[BridgeBinding, str, str], None]
     sender_lookup: SenderLookup | None = None
     notify: Callable[[UUID], None] | None = None
+    publish_item: Callable[[UUID, TimelineItemV4], None] | None = None
 
     @contextmanager
     def _transaction(
@@ -76,11 +78,14 @@ class HostBridgeProtocol:
         return result
 
     async def events(self, body: BridgeEvents, credentials: BridgeCredentials) -> BridgeWatermark:
-        def write() -> tuple[int, bool]:
+        def write() -> tuple[int, bool, tuple[TimelineItemV4, ...]]:
             with self._transaction(body, credentials, write=True) as conn:
-                return append_events(conn, body, body.events)
+                return append_events_with_items(conn, body, body.events)
 
-        watermark, changed = await asyncio.to_thread(write)
+        watermark, changed, items = await asyncio.to_thread(write)
+        if self.publish_item is not None:
+            for item in items:
+                self.publish_item(body.agent_uuid, item)
         if changed and self.notify is not None:
             self.notify(body.agent_uuid)
         return BridgeWatermark(watermark=watermark)

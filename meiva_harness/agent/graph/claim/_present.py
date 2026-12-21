@@ -28,7 +28,7 @@ def observe_claimed_inputs(
         inputs=ctx.timestamp_policy(),
     )
     for item in delta:
-        if item.kind == "inbound_chat":
+        if item.kind == "user_message":
             observer(
                 ClaimedInput(
                     item.item_id,

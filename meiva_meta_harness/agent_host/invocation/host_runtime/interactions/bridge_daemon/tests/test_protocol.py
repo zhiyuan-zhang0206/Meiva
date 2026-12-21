@@ -34,10 +34,8 @@ from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixtu
     record_local,
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
-from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.projection import (
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
     read_projected_status,
-    read_projection_epoch,
-    read_projection_page,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.service import (
     HostBridgeProtocol,
@@ -51,6 +49,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
+from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 
 _SCOPE = BridgeBinding(
     agent_uuid=AGENT,
@@ -244,7 +243,7 @@ def _projection(text: str) -> BridgeProjection:
         provider_turn_id="native-turn",
         provider_item_id="native-item",
         position=1,
-        item=TimelineItem(item_id="native-item", kind="agent_chat", payload=text),
+        item=TimelineItem(item_id="native-item", kind="assistant_message", payload=text),
     )
 
 
@@ -266,17 +265,21 @@ async def test_event_replay_gap_conflict_and_projection_recovery(tmp_path: Path)
         duplicate_id = await _events(client, _event(3, BridgeStatus(status="running"), key="2"))
         assert (duplicate_id.status_code, duplicate_id.json()["code"]) == (409, "event_conflict")
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            page = read_projection_page(conn, _SCOPE.binding_id, 1, through=None, limit=10)
-            assert [item.item.payload for item in page] == ["reply"]
+            page = TimelineStoreV4().read_page(conn, limit=10)
+            assert [item.payload for item in page.items] == ["reply"]
             assert read_projected_status(conn, _SCOPE.binding_id, 1) == "idle"
         reset = _event(3, BridgeProjectionReset())
         updated = _event(4, _projection("new record"))
         assert (await _events(client, reset, updated)).json() == {"watermark": 4}
         assert (await _events(client, reset, updated)).json() == {"watermark": 4}
         with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-            assert read_projection_epoch(conn, _SCOPE.binding_id, 1) == 3
-            page = read_projection_page(conn, _SCOPE.binding_id, 1, through=1, limit=10)
-            assert [item.item.payload for item in page] == ["new record"]
+            page = TimelineStoreV4().read_page(conn, limit=10)
+            assert [item.source for item in page.items if item.source == "projection_reset"] == [
+                "projection_reset"
+            ]
+            assert [
+                item.payload for item in page.items if item.kind.value == "assistant_message"
+            ] == ["new record"]
 
 
 async def test_arp_replay_retains_completed_events_and_rejects_unknown_fields(

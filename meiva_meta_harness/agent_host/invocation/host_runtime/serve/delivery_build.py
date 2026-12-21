@@ -10,6 +10,7 @@ from pathlib import Path
 from uuid import UUID
 
 from base.api_contracts.agent_contract import DEFAULT_HARNESS, Harness, is_built_in
+from base.api_contracts.conversation.timeline_v4 import TimelineItemV4
 from meiva.support.context import HostedContext
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness import MeivaHarnessSessions
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness_config import (
@@ -122,8 +123,14 @@ def host_delivery(
     def hosted_context(agent: UUID) -> HostedContext | None:
         return None if harness.standing_context is None else harness.standing_context(agent)
 
+    def _publish_item(agent: UUID, item: TimelineItemV4) -> None:
+        _ = loop.call_soon_threadsafe(watch.publish_upsert, agent, item)
+
+    def _publish_delta(agent: UUID, item_id: str, rev: str, delta: str) -> None:
+        _ = loop.call_soon_threadsafe(watch.publish_delta, agent, item_id, rev, delta)
+
     def timeline_changed(agent: UUID) -> None:
-        _ = loop.call_soon_threadsafe(watch.invalidate, agent)
+        del agent
 
     async def admit(agent: UUID) -> bool:
         if harness.admit_restart is not None and not await harness.admit_restart(agent):
@@ -144,7 +151,7 @@ def host_delivery(
             return None
         text = (
             None
-            if turn.publication_id is None
+            if turn.reply_item_id is None
             else await harness.projection.read_latest_reply(agent, authorize=lambda _: None)
         )
         return PreviousTurn(turn.result, text)
@@ -166,7 +173,8 @@ def host_delivery(
         active_handoff=harness.active_handoff,
         opening_notes=opening_notes,
         previous_turn=previous,
-        draft_changed=watch.draft_changed,
+        publish_item=_publish_item,
+        publish_delta=_publish_delta,
         timeline_changed=timeline_changed,
         admit=admit,
         pending_restart=lambda agent: harness.store.pending(agent) is not None,
@@ -175,12 +183,7 @@ def host_delivery(
         on_turn_finished=quiesce.notify_turn_finished,
         agent_lock=lambda agent: harness.locks.setdefault(agent, asyncio.Lock()),
     )
-    harness.projection = replace(
-        harness.projection,
-        running_inputs=service.running_inputs,
-        running_work=service.running_work,
-        running_timing=service.running_timing,
-    )
+    harness.projection = replace(harness.projection, running_inputs=service.running_inputs)
     harness.store.running = service.busy
     harness.retire_session = service.quiesce
     provider_roster = {

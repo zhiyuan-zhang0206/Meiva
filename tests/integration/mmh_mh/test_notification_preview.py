@@ -44,7 +44,6 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
 )
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
-    record_evidence_factory,
 )
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
     record_local,
@@ -322,10 +321,11 @@ async def test_preview_resolves_claude_codex_and_antigravity_projected_replies(
                 stored,
                 mode="prefix",
                 created_at=_NOW,
+                reply_text=f"{label} preview",
             )
+        _ = sources
         projection = ProjectionReader(
             writes,
-            evidence=record_evidence_factory(lambda _agent, name, table=sources: table.get(name)),
             now=_fixed_now,
         )
         (unread,) = (await _snapshot(writes, projection)).notifications
@@ -431,9 +431,9 @@ async def test_preview_resolves_autonomous_and_replacing_inline_replies(tmp_path
     workspace.mkdir()
     source = ExternalRecordSource("claude_code", home, workspace)
     profile = RecordProfile("claude_code", provider_home=home, workspace=workspace)
+    _ = source
     projection = ProjectionReader(
         writes,
-        evidence=record_evidence_factory(lambda _agent, _harness: source),
         now=_fixed_now,
     )
     clock = clock_at(_NOW)
@@ -517,12 +517,12 @@ async def test_preview_reports_a_publication_when_its_record_is_missing(tmp_path
             stored,
             mode="prefix",
             created_at=_NOW,
+            reply_text=None,
         )
     record = project_record_path(home, workspace, _CLAUDE_SESSION)
     record.unlink()
     missing_projection = ProjectionReader(
         missing_writes,
-        evidence=record_evidence_factory(lambda _agent, name: {"claude_code": source}.get(name)),
         now=_fixed_now,
     )
     (unread,) = (await _snapshot(missing_writes, missing_projection)).notifications

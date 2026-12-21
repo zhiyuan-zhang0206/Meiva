@@ -75,7 +75,7 @@ it("unmounts a remote conversation on outage and restores its selected address o
   const opened = vi.fn();
   const closed = vi.fn();
   const api = liveRosterApi(roster, (path, { signal }) => {
-    if (path.endsWith("/stream")) {
+    if (path.includes("/stream")) {
       opened();
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
@@ -87,7 +87,7 @@ it("unmounts a remote conversation on outage and restores its selected address o
       });
       return Promise.resolve(new Response(body, { headers: { "content-type": "text/event-stream" } }));
     }
-    if (path.includes("/timeline?")) return Promise.resolve(Response.json({ entries: [], next_cursor: null }));
+    if (path.includes("/timeline?")) return Promise.resolve(Response.json({ head_seq: "0", head_rev: "0", items: [], next_before_seq: null, next_after_seq: null, active_turn_id: null, run_status: "idle", server_now: "2026-12-21T00:00:00Z" }));
     if (path.endsWith("/questions")) return Promise.resolve(Response.json({ open: [] }));
     if (path.endsWith("/steps")) return Promise.resolve(Response.json({ goal: null, steps: [], updated_at: null, max_visible_items: 6 }));
     return Promise.resolve(new Response(null, { status: 403 }));
@@ -349,7 +349,7 @@ it("shows external agent label without header badges and passes display_to_user 
     label: "an agent · Architect",
     available: true,
     loading: false,
-    items: [makeItem({ item_id: "1", kind: "agent_chat", payload: "Ready for review", user_facing: true })],
+    items: [makeItem({ item_id: "1", kind: "assistant_message", payload: "Ready for review", user_facing: true })],
     status: null,
     hasActiveWork: false,
     canSend: true,

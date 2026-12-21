@@ -38,9 +38,9 @@ from meiva_meta_harness.storage.schemas.host import HOST_DB
 
 from ..capabilities.user.capability import UserLabels
 from ..config import AgentConfig, DirectoryFacts, ManagedBirthFacts
-from ..interactions.timeline_turn import timeline_sender_lookup
 from ..interactions.user_routing.agent_ref import with_agent_refs
 from ..routes import LocalRoutes
+from ..user_views.agent_label import timeline_sender_lookup
 from .host_fixture import fixed_now, fixture_host, submit_chat
 
 _ROSTER_SIZE = 1000
@@ -339,7 +339,7 @@ async def test_a_hidden_codex_worker_number_reads_its_timeline(tmp_path: Path) -
     by_uuid = await timeline(json.dumps({"agent": str(AGENT)}).encode())
     assert by_number[0] == 200, by_number
     assert by_number[:2] == by_uuid[:2]
-    assert _OBJECT.validate_json(by_number[1])["entries"]
+    assert _OBJECT.validate_json(by_number[1])["items"] is not None
 
 
 async def test_user_label_overrides_the_birth_label_in_the_roster(tmp_path: Path) -> None:

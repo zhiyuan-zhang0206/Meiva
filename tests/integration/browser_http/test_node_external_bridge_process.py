@@ -16,7 +16,7 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.live_timeline import LiveTimelineEntry, LiveTimelinePage
+from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.host_authority.authority_store import (
     AgentAuthorityStore,
@@ -245,14 +245,12 @@ async def _provision(client: httpx.AsyncClient, bridge_home: Path) -> tuple[Brid
 def _has_delivered_projection(response: httpx.Response, inbox_id: int) -> bool:
     if response.status_code != 200:
         return False
-    timeline = LiveTimelinePage.model_validate_json(response.content)
-    rows = [row for row in timeline.entries if isinstance(row, LiveTimelineEntry)]
+    timeline = TimelinePageV4.model_validate_json(response.content)
+    rows = list(timeline.items)
     return (
-        timeline.attached_run_status == "idle"
-        and any(row.inbox_id == inbox_id and row.status == "completed" for row in rows)
-        and any(
-            item.payload == "Bridge-pushed reply" for row in rows for item in row.native_items or ()
-        )
+        timeline.run_status == "idle"
+        and any(row.inbox_id == inbox_id and row.status.value == "completed" for row in rows)
+        and any(row.payload == "Bridge-pushed reply" for row in rows)
     )
 
 

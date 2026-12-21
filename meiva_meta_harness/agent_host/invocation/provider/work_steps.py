@@ -102,9 +102,9 @@ class ProviderWorkSteps:
             await self._text(event, public_complete=admitted and reply_proven)
         elif isinstance(event, TextBlockCompleted):
             if event.kind == "reasoning":
-                _ = await self._settle(work_item_id(DraftKind.AGENT_REASONING, event.block))
+                _ = await self._settle(work_item_id(DraftKind.REASONING, event.block))
             elif admitted and reply_proven:
-                text = self._texts.get((DraftKind.AGENT_CHAT, event.block), "")
+                text = self._texts.get((DraftKind.ASSISTANT_MESSAGE, event.block), "")
                 await self._chat(event.block, text, public_complete=True)
 
     async def observe(
@@ -140,7 +140,7 @@ class ProviderWorkSteps:
 
     async def _settle_reasoning(self) -> None:
         for item_id, item in self._items.items():
-            if item.kind == "agent_reasoning" and item.activity_pending:
+            if item.kind == "reasoning" and item.activity_pending:
                 _ = await self._settle(item_id)
 
     async def _settle(self, item_id: str) -> bool:
@@ -217,16 +217,15 @@ class ProviderWorkSteps:
         key = (event.block if proven else None) or event.tool_use_id
         self._tool_keys[event.tool_use_id] = key
         self._thinking_since = None
-        await self._save(DraftKind.AGENT_CODE, key, "", tool=event, pending=True, proven=proven)
-        await self._save(DraftKind.CODE_OUTPUT, key, "", pending=True, proven=proven)
+        await self._save(DraftKind.TOOL_CALL, key, "", tool=event, pending=True, proven=proven)
 
     async def _finish_tool(self, event: ToolResult, key: str) -> None:
-        call = work_item_id(DraftKind.AGENT_CODE, key)
+        call = work_item_id(DraftKind.TOOL_CALL, key)
         if not await self._settle(call):
             return
         proven = call in self._proven
         await self._save(
-            DraftKind.CODE_OUTPUT,
+            DraftKind.TOOL_CALL_OUTPUT,
             key,
             f"Error\n{event.content}" if event.is_error else event.content,
             proven=proven,
@@ -239,7 +238,7 @@ class ProviderWorkSteps:
         public_complete: bool,
     ) -> None:
         reasoning = isinstance(event, (ReasoningDelta, ReasoningText))
-        kind = DraftKind.AGENT_REASONING if reasoning else DraftKind.AGENT_CHAT
+        kind = DraftKind.REASONING if reasoning else DraftKind.ASSISTANT_MESSAGE
         block = event.block
         if not block:
             if isinstance(event, (TextDelta, ReasoningDelta)) or event.already_streamed:
@@ -266,10 +265,10 @@ class ProviderWorkSteps:
     async def _chat(self, block: str, text: str, *, public_complete: bool) -> None:
         visibility = work_chat_visibility(text)
         if visibility is not None and visibility[0] and (not visibility[1] or public_complete):
-            await self._save(DraftKind.AGENT_CHAT, block, text)
+            await self._save(DraftKind.ASSISTANT_MESSAGE, block, text)
 
     def _timing(self, kind: DraftKind, item_id: str, *, pending: bool) -> dict[str, object]:
-        if kind == DraftKind.AGENT_CHAT:
+        if kind == DraftKind.ASSISTANT_MESSAGE:
             previous = self._items.get(item_id)
             stamp = (
                 self.clock().astimezone(UTC).isoformat()
@@ -279,7 +278,7 @@ class ProviderWorkSteps:
             return {"created_at": stamp}
         now = self.clock().astimezone(UTC).isoformat()
         if item_id not in self._started_at:
-            if kind == DraftKind.AGENT_REASONING:
+            if kind == DraftKind.REASONING:
                 self._started_at[item_id] = self._thinking_since or now
                 self._thinking_since = None
             else:

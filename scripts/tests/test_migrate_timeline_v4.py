@@ -15,9 +15,9 @@ from base.api_contracts.conversation.timeline_v4 import (
 )
 from base.host.boundary.untyped import object_of, object_sequence
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
-from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.timeline_v4 import DROPPED_V3_TIMELINE_TABLES
 from scripts.migrate_timeline_v4 import MigrationError, main, migrate_agent_db
+from scripts.tests.v3_agent_schema_fixture import AGENT_DB as V3_AGENT_DB
 
 _AGENT = "0190a000-0000-7676-8f6c-bfe8916e8eae"
 _PRIOR_ID = "a" * 64
@@ -26,8 +26,8 @@ _PRIOR_ID = "a" * 64
 def _build_rich_v3_db(path: Path) -> None:
     conn = sqlite3.connect(str(path))
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.executescript(AGENT_DB.ddl)
-    conn.execute(f"PRAGMA user_version = {AGENT_DB.version}")
+    conn.executescript(V3_AGENT_DB.ddl)
+    conn.execute(f"PRAGMA user_version = {V3_AGENT_DB.version}")
     conn.execute(
         "INSERT INTO host_authority (singleton, cluster_id, agent) VALUES (1, 'c1', ?)",
         (_AGENT,),
@@ -449,6 +449,49 @@ def test_migrate_apply_idempotency_and_turns(tmp_path: Path) -> None:
     )
     with pytest.raises(MigrationError, match="user_version=3"):
         migrate_agent_db(db_path, open_db=_open_sqlite, apply=True)
+
+
+def test_migrate_marks_delivery_batch_inboxes_completed_without_projection(tmp_path: Path) -> None:
+    db_path = tmp_path / "batch_gap.db"
+    _build_rich_v3_db(db_path)
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        "INSERT INTO host_inbox (id, inbox_operation_id, principal, kind, content, payload_json, delivery) "
+        "VALUES (9, 'op9', 'user', 'chat', 'delivered before gap', NULL, 'steer')"
+    )
+    conn.execute(
+        "INSERT INTO host_inbox_received (inbox_id, received_at) VALUES (9, '2026-12-10T10:09:00+00:00')"
+    )
+    conn.execute(
+        "INSERT INTO host_inbox (id, inbox_operation_id, principal, kind, content, payload_json, delivery) "
+        "VALUES (10, 'op10', ?, 'chat', 'peer delivered before gap', NULL, 'steer')",
+        (f"agent:{_AGENT}",),
+    )
+    conn.execute(
+        "INSERT INTO host_inbox_received (inbox_id, received_at) VALUES (10, '2026-12-10T10:09:05+00:00')"
+    )
+    conn.execute(
+        "INSERT INTO host_inbox (id, inbox_operation_id, principal, kind, content, payload_json, delivery) "
+        "VALUES (11, 'op11', 'user', 'chat', 'never delivered', NULL, 'steer')"
+    )
+    conn.execute(
+        "INSERT INTO host_inbox_received (inbox_id, received_at) VALUES (11, '2026-12-10T10:09:10+00:00')"
+    )
+    conn.execute(
+        "INSERT INTO host_delivery_batch (input_key, inbox_ids, created_at) "
+        "VALUES (?, '[9,10]', '2026-12-10T10:09:06+00:00')",
+        ("d" * 64,),
+    )
+    conn.commit()
+    conn.close()
+    res = migrate_agent_db(db_path, open_db=_open_sqlite, apply=True, keep_backup=False)
+    assert res.status == "applied"
+    conn = sqlite3.connect(str(db_path))
+    by_id = {item.item_id: item for item in TimelineStoreV4().read_page(conn, limit=100).items}
+    conn.close()
+    assert by_id["inbox:9"].status is TimelineItemStatus.COMPLETED
+    assert by_id["inbox:10"].status is TimelineItemStatus.COMPLETED
+    assert by_id["inbox:11"].status is TimelineItemStatus.PENDING
 
 
 def test_fail_closed_on_wrong_version_and_unknown_kind(tmp_path: Path) -> None:

@@ -159,8 +159,10 @@ def _emit_inbox(
     turn = snap.turns.get(turn_key) if turn_key is not None else None
     if turn is not None:
         status = TURN_STATUSES[turn.status]
-    elif row.inbox_id in snap.acked_inboxes or (
-        kind is TimelineItemKind.SYSTEM_NOTE and note_type != "peer_message"
+    elif (
+        row.inbox_id in snap.acked_inboxes
+        or row.inbox_id in snap.delivered_inboxes
+        or (kind is TimelineItemKind.SYSTEM_NOTE and note_type != "peer_message")
     ):
         status = TimelineItemStatus.COMPLETED
     else:

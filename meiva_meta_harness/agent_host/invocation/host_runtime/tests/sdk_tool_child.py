@@ -59,7 +59,7 @@ def _self_call(client: HostSDKClient, action: str) -> str:
     from meiva import self as agent_self
 
     if action == "timeline":
-        return str(len(agent_self.timeline().entries))
+        return str(len(agent_self.timeline().items))
     letter = " \nGoal: transfer this turn. \u72b6\u6001\r\n" * 800
     _ = agent_self.restart(
         letter, config_overlay={"harness": action.removeprefix("restart:"), "llm_model": "fixture"}

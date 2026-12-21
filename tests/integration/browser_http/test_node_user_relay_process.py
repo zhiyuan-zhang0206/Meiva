@@ -1,7 +1,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator, Callable
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
 from uuid import UUID
@@ -64,7 +64,7 @@ async def _scoped_send(client: httpx.AsyncClient, key: str, content: str) -> htt
 
 def timeline_rows(response: httpx.Response) -> list[dict[str, JsonValue]]:
     assert response.status_code == 200, response.text
-    return _ROWS.validate_python(_VALUES.validate_json(response.content)["entries"])
+    return _ROWS.validate_python(_VALUES.validate_json(response.content)["items"])
 
 
 class _FaultProxy:
@@ -146,22 +146,28 @@ async def _verify_cancel(client: httpx.AsyncClient, timeline: str) -> None:
     _ = await get_when(
         client,
         timeline,
-        lambda r: any(
-            entry["inbox_id"] == inbox_id and entry["status"] == "running"
-            for entry in timeline_rows(r)
+        lambda r: (
+            r.is_success
+            and _VALUES.validate_json(r.content)["active_turn_id"] is not None
+            and any(
+                e["inbox_id"] == inbox_id and e["status"] == "completed" for e in timeline_rows(r)
+            )
         ),
     )
-    recent = await client.get(
-        timeline, params={"order": "desc", "limit": 1, "before_prior_id": "latest"}
+    recent = await client.get(timeline)
+    users = [item for item in timeline_rows(recent) if item["kind"] == "user_message"]
+    latest = users[-1]
+    assert latest["inbox_id"] == inbox_id and latest["source"] == "user"
+    before_seq = str(latest["seq"])
+    older = await client.get(f"{_LIVE_TARGET}/timeline", params={"before_seq": before_seq})
+    prior_items = timeline_rows(older)
+    assert any(
+        item["kind"] == "user_message"
+        and item["payload"] == "delivered once"
+        and item["source"] == "user"
+        for item in prior_items
     )
-    [latest] = timeline_rows(recent)
-    assert latest["inbox_id"] == inbox_id and latest["input_source"] == "user"
-    cursor = f"seq1:{latest['timeline_seq']}"
-    assert _VALUES.validate_json(recent.content)["next_cursor"] == cursor
-    older = await client.get(f"{_LIVE_TARGET}/timeline?order=desc&before={cursor}")
-    [prior] = timeline_rows(older)
-    assert prior["input"] == "delivered once" and prior["input_source"] == "user"
-    assert _VALUES.validate_json(older.content)["next_cursor"] is None
+    assert _VALUES.validate_json(older.content)["next_before_seq"] is None
 
     turn = _VALUES.validate_json(recent.content)["active_turn_id"]
     assert isinstance(turn, str)
@@ -197,12 +203,18 @@ async def _assert_lost_ack(client: httpx.AsyncClient, timeline: str, proxy: _Fau
         client,
         timeline,
         lambda r: any(
-            e["status"] == "completed" and e["input"] == "delivered once" for e in timeline_rows(r)
+            e["kind"] == "user_message"
+            and e["status"] == "completed"
+            and e["payload"] == "delivered once"
+            for e in timeline_rows(r)
         ),
     )
     assert proxy.lost_attempts == 1
     await _verify_peer_denials(proxy.downstream)
-    assert len(timeline_rows(await client.get(timeline))) == 1
+    user_items = [
+        e for e in timeline_rows(await client.get(timeline)) if e["kind"] == "user_message"
+    ]
+    assert len(user_items) == 1
 
 
 async def _assert_explicit_replay(
@@ -214,7 +226,10 @@ async def _assert_explicit_replay(
     assert replayed.status_code == 200
     receipt = _VALUES.validate_json(replayed.content)
     assert receipt["inserted"] is False and proxy.lost_attempts == 2
-    assert len(timeline_rows(await client.get(timeline))) == 1
+    user_items = [
+        e for e in timeline_rows(await client.get(timeline)) if e["kind"] == "user_message"
+    ]
+    assert len(user_items) == 1
     assert (await _scoped_send(client, _LOST_KEY, "different")).status_code == 409
 
     await _verify_cancel(client, timeline)
@@ -280,9 +295,6 @@ async def test_user_relay_real_nodes_drop_ack_cold_retry_and_cancel(
 async def test_ls_on_one_host_lists_every_peer_agent_with_or_without_a_number(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
-    # Real `/host-local/roster` rows from host B travel through `/host-local/user-peer-directory`:
-    # one with the integer number 42 and one with no number (`alias: null`). `meiva agents ls`
-    # on host A lists both, and `--query 42` finds the numbered one.
     source, target = tmp_path.resolve() / "source", tmp_path.resolve() / "target"
     source.mkdir()
     target.mkdir()
@@ -360,38 +372,49 @@ async def test_user_live_agents_reports_the_full_capabilities_without_grants(
 
 
 async def _next_event(lines: AsyncIterator[str]) -> tuple[str, dict[str, JsonValue]]:
+    event_name: str | None = None
     async for line in lines:
         if line.startswith("event: "):
-            body = await anext(lines)
-            assert body.startswith("data: ")
-            name = line.removeprefix("event: ")
-            payload = _VALUES.validate_json(body.removeprefix("data: "))
-            if name == "steps_updated":
-                assert payload["kind"] == "steps_updated"
-                continue
+            event_name = line.removeprefix("event: ")
+        elif line.startswith("data: ") and event_name is not None:
+            payload = _VALUES.validate_json(line.removeprefix("data: "))
+            name = event_name
+            event_name = None
             return name, payload
     raise AssertionError("Live Chat stream closed before the expected event")
 
 
-async def _wait_for_event(lines: AsyncIterator[str], expected: str) -> dict[str, JsonValue]:
+async def _wait_for_upsert_item(
+    lines: AsyncIterator[str], predicate: Callable[[dict[str, JsonValue]], bool]
+) -> dict[str, JsonValue]:
     while True:
         name, data = await _next_event(lines)
-        if name == expected:
-            return data
+        if name == "item_upsert":
+            item = _VALUES.validate_python(data["item"])
+            if predicate(item):
+                return item
 
 
-async def _assert_visible_provider_chunks(lines: AsyncIterator[str]) -> None:
+async def _wait_for_streamed_text(lines: AsyncIterator[str], expected: str) -> None:
+    buffers: dict[str, str] = {}
     while True:
-        data = await _wait_for_event(lines, "draft")
-        if (draft := data["draft"]) is None:
-            continue
-        blocks = _ROWS.validate_python(_VALUES.validate_python(draft)["blocks"])
-        if [block["text"] for block in blocks] == ["first second"]:
-            assert str(blocks[0]["id"]).startswith("agent_chat:")
-            return
+        name, data = await _next_event(lines)
+        if name == "item_upsert":
+            item = _VALUES.validate_python(data["item"])
+            if item["kind"] == "assistant_message" and item["user_facing"] is True:
+                item_id = str(item["item_id"])
+                buffers[item_id] = str(item["payload"])
+                if expected in buffers[item_id]:
+                    return
+        elif name == "item_delta":
+            item_id = str(data["item_id"])
+            if item_id in buffers:
+                buffers[item_id] += str(data["delta"])
+                if expected in buffers[item_id]:
+                    return
 
 
-async def test_live_chat_stream_forwards_only_scoped_provider_drafts(
+async def test_live_chat_stream_forwards_only_scoped_provider_items(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     source, target = (tmp_path / "source").resolve(), (tmp_path / "target").resolve()
@@ -426,15 +449,13 @@ async def _exercise_live_chat(
     host = f"http://127.0.0.1:{target_gateway}"
     watch = f"{_AGENT_ROUTE}/stream"
     await _authorize_live_chat(client, ingress, watch)
-    async with client.stream("GET", f"{ingress}{watch}") as remote:
+    async with client.stream("GET", f"{ingress}{watch}?after_rev=0") as remote:
         assert remote.status_code == 200
         assert remote.headers["cache-control"] == "no-store, no-transform"
         assert remote.headers["x-accel-buffering"] == "no"
         remote_lines = remote.aiter_lines()
-        _ = await _wait_for_event(remote_lines, "snapshot_invalidated")
-        async with client.stream("GET", f"{host}{watch}") as local:
+        async with client.stream("GET", f"{host}{watch}?after_rev=0") as local:
             local_lines = local.aiter_lines()
-            _ = await _wait_for_event(local_lines, "snapshot_invalidated")
             reply = await client.post(
                 f"{ingress}{_AGENT_ROUTE}/inbox",
                 json={
@@ -443,40 +464,30 @@ async def _exercise_live_chat(
                 },
             )
             assert reply.status_code == 200, reply.text
-            await _assert_visible_provider_chunks(local_lines)
-            await _assert_visible_provider_chunks(remote_lines)
+            async with asyncio.timeout(15):
+                await _wait_for_streamed_text(local_lines, "first second")
+                await _wait_for_streamed_text(remote_lines, "first second")
             before = timeline_rows(await client.get(f"{ingress}{_AGENT_ROUTE}/timeline"))
-            assert before[0]["reply"] is None and before[0]["status"] == "running"
-            private_work = str(before[0]["work_items"])
-            assert "private plan" in private_work and "private child" not in private_work
+            assert any("private plan" in str(item["payload"]) for item in before)
+            assert all("private child" not in str(item["payload"]) for item in before)
             await _assert_queued_live_head(client, ingress, host, local_lines, remote_lines)
-        await _release_reconnected_stream(client, host, watch, target, remote_lines)
+        (workspace_dir,) = (target / ".claude" / "projects").iterdir()
+        (workspace_dir / "release-stream-fixture").touch()
     settled = await get_when(
         client,
         f"{ingress}{_AGENT_ROUTE}/timeline",
         lambda response: (
             response.is_success
-            and len(rows := timeline_rows(response)) == 2
-            and rows[0]["reply"] == "first second"
+            and any(
+                item["kind"] == "assistant_message"
+                and item["user_facing"] is True
+                and item["payload"] == "first second"
+                for item in timeline_rows(response)
+            )
         ),
     )
-    assert len(timeline_rows(settled)) == 2
-
-
-async def _release_reconnected_stream(
-    client: httpx.AsyncClient,
-    host: str,
-    watch: str,
-    target: Path,
-    remote_lines: AsyncIterator[str],
-) -> None:
-    async with client.stream("GET", f"{host}{watch}") as reconnected:
-        local_lines = reconnected.aiter_lines()
-        _ = await _wait_for_event(local_lines, "snapshot_invalidated")
-        (workspace_dir,) = (target / ".claude" / "projects").iterdir()
-        (workspace_dir / "release-stream-fixture").touch()
-        _ = await _wait_for_event(local_lines, "snapshot_invalidated")
-    _ = await _wait_for_event(remote_lines, "snapshot_invalidated")
+    user_items = [item for item in timeline_rows(settled) if item["kind"] == "user_message"]
+    assert len(user_items) == 2
 
 
 async def _assert_queued_live_head(
@@ -489,14 +500,21 @@ async def _assert_queued_live_head(
     queued_key = user_key("enqueue behind active provider")
     queued = await client.post(
         f"{host}{_AGENT_ROUTE}/inbox",
-        json={"operation_key": queued_key, "content": "second tab message"},
+        json={"operation_key": queued_key, "content": "second tab message", "delivery": "queue"},
     )
     assert queued.status_code == 200, queued.text
-    _ = await _wait_for_event(local_lines, "snapshot_invalidated")
-    _ = await _wait_for_event(remote_lines, "snapshot_invalidated")
+    expected_send_id = queued_key.replace("node-send-v2:", "web-send:")
+
+    def _is_queued(item: dict[str, JsonValue]) -> bool:
+        return item["kind"] == "user_message" and item["payload"] == "second tab message"
+
+    async with asyncio.timeout(10):
+        _ = await _wait_for_upsert_item(local_lines, _is_queued)
+        _ = await _wait_for_upsert_item(remote_lines, _is_queued)
     busy = timeline_rows(await client.get(f"{ingress}{_AGENT_ROUTE}/timeline"))
-    assert [entry["status"] for entry in busy] == ["running", "received"]
-    assert busy[1]["browser_send_id"] == queued_key.replace("node-send-v2:", "web-send:")
+    queued_item = next(item for item in busy if item["payload"] == "second tab message")
+    assert queued_item["status"] == "pending"
+    assert _VALUES.validate_python(queued_item["meta"])["browser_send_id"] == expected_send_id
 
 
 async def _authorize_live_chat(client: httpx.AsyncClient, ingress: str, watch: str) -> None:
@@ -529,7 +547,6 @@ async def _assert_workspace_read(client: httpx.AsyncClient, workspace: Path) -> 
         assert isinstance(instant, str) and datetime.fromisoformat(
             instant
         ).utcoffset() == timedelta(0)
-    # A tab from an older release still names the retired placement generation.
     assert (await client.get(to_user + "?generation=0")).status_code == 200
     assert (await client.get(f"{root}/ongoing")).status_code == 422
     assert (await client.get(f"{root}/other")).status_code == 422
@@ -604,183 +621,3 @@ async def test_workspace_documents_allow_local_reads_without_a_peer(
         assert _VALUES.validate_json(reply.content)["content"] == "local working document"
         rows = _ROWS.validate_python((await client.get(_LIVE_AGENTS)).json()["agents"])
         assert [row["agent"] for row in rows] == [str(AGENT)]
-
-
-async def _assert_prior_pages(
-    client: httpx.AsyncClient, database: Path, messages: list[dict[str, str]]
-) -> None:
-    newest = f"{_AGENT_ROUTE}/timeline?order=desc&limit=1"
-    empty = _VALUES.validate_json((await client.get(newest)).content)
-    assert empty == {"entries": [], "next_cursor": None, "prior_messages": messages}
-
-    for index in range(2):
-        message = f"new message {index}"
-        sent = await _scoped_send(client, user_key(f"new-{index}"), message)
-        assert sent.status_code == 200
-        # Each submission must start its own turn for the cursor to span two turns.
-        _ = await get_when(
-            client,
-            newest,
-            lambda response, message=message: any(
-                row["input"] == message and row["status"] == "completed"
-                for row in timeline_rows(response)
-            ),
-        )
-    first = _VALUES.validate_json((await client.get(newest)).content)
-    marker = first["next_cursor"]
-    assert marker is not None and "prior_messages" not in first
-    oldest = _VALUES.validate_json((await client.get(f"{newest}&before={marker}")).content)
-    assert oldest["next_cursor"] is None and oldest["prior_messages"] == messages
-    asc = f"{_AGENT_ROUTE}/timeline?order=asc&limit=1"
-    assert _VALUES.validate_json((await client.get(asc)).content)["prior_messages"] == messages
-
-    await _assert_prior_custody(client, database, f"{newest}&before={marker}", oldest)
-
-
-async def _assert_prior_custody(
-    client: httpx.AsyncClient, database: Path, route: str, oldest: dict[str, JsonValue]
-) -> None:
-    with AGENT_DB.write(database, darwin=False, timeout_s=5.0) as conn:
-        _ = conn.execute(
-            "UPDATE host_prior_chat_messages SET content = content || 'x' "
-            "WHERE agent = ? AND position = 1",
-            (str(AGENT),),
-        )
-    too_large = _VALUES.validate_json((await client.get(route)).content)
-    assert "prior_messages" not in too_large and too_large["next_cursor"] is None
-    with AGENT_DB.write(database, darwin=False, timeout_s=5.0) as conn:
-        _ = conn.execute(
-            "UPDATE host_prior_chat_messages SET agent = ?, content = substr(content, 1, 512) "
-            "WHERE agent = ?",
-            (str(OTHER_AGENT), str(AGENT)),
-        )
-    outside_scope = _VALUES.validate_json((await client.get(route)).content)
-    assert "prior_messages" not in outside_scope and outside_scope["next_cursor"] is None
-    assert (
-        _ROWS.validate_python(outside_scope["entries"])[0]["inbox_id"]
-        == _ROWS.validate_python(oldest["entries"])[0]["inbox_id"]
-    )
-    with AGENT_DB.write(database, darwin=False, timeout_s=5.0) as conn:
-        _ = conn.execute(
-            "UPDATE host_prior_chat_messages SET agent = ?, position = position + 4096 "
-            "WHERE agent = ?",
-            (str(AGENT), str(OTHER_AGENT)),
-        )
-    invalid = _VALUES.validate_json((await client.get(route)).content)
-    assert "prior_messages" not in invalid and invalid["next_cursor"] is None
-
-
-def seed_prior_chat(database: Path, messages: list[dict[str, str]]) -> None:
-    with AGENT_DB.write(database, darwin=False, timeout_s=5.0) as conn:
-        _ = conn.executemany(
-            "INSERT INTO host_prior_chat_messages "
-            "(agent, position, id, role, content, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            [
-                (str(AGENT), pos, row["id"], row["role"], row["content"], row["created_at"])
-                for pos, row in enumerate(messages, start=1)
-            ],
-        )
-
-
-async def _assert_prior_pagination(client: httpx.AsyncClient, database: Path) -> None:
-    with AGENT_DB.write(database, darwin=False, timeout_s=5.0) as conn:
-        _ = conn.execute("DELETE FROM host_prior_chat_messages WHERE agent = ?", (str(AGENT),))
-        _ = conn.execute(
-            "INSERT INTO host_prior_chat_messages "
-            "(agent, position, id, role, content, created_at) "
-            "WITH RECURSIVE rows(position) AS (VALUES (1) UNION ALL "
-            "SELECT position + 1 FROM rows WHERE position < 10050) "
-            "SELECT ?, position, printf('%064x', position), 'user', "
-            "printf('%0512d', position), '2026-12-13T00:00:00Z' FROM rows",
-            (str(AGENT),),
-        )
-    route = f"{_AGENT_ROUTE}/timeline?order=desc&limit=1"
-    first = _VALUES.validate_json((await client.get(f"{route}&before_prior_id=latest")).content)
-    assert "prior_messages" not in first and first["next_cursor"] is not None
-    marker = first["next_cursor"]
-    oldest = await client.get(f"{route}&before={marker}&before_prior_id=latest")
-    page = _VALUES.validate_json(oldest.content)
-    initial = page["next_before_prior_id"]
-    assert isinstance(initial, str) and page["next_cursor"] is None
-    assert "prior_messages" not in _VALUES.validate_json(
-        (await client.get(f"{route}&before={marker}")).content
-    )
-    seen: list[JsonValue] = []
-    while True:
-        rows = _ROWS.validate_python(page["prior_messages"])
-        assert 0 < len(rows) <= 64
-        for row in reversed(rows):
-            seen.append(row["id"])
-        cursor = page["next_before_prior_id"]
-        if cursor is None:
-            break
-        assert isinstance(cursor, str)
-        page = _VALUES.validate_json(
-            (await client.get(f"{route}&before_prior_id={cursor}")).content
-        )
-        assert page["entries"] == [] and page["next_cursor"] is None
-    assert seen == [f"{index:064x}" for index in range(10050, 0, -1)]
-    assert (await client.get(f"{route}&before=seq1:1&before_prior_id={initial}")).status_code == 400
-    with AGENT_DB.write(database, darwin=False, timeout_s=5.0) as conn:
-        _ = conn.execute(
-            "UPDATE host_prior_chat_messages SET id = printf('%064x', 10051) "
-            "WHERE agent = ? AND position = 10050",
-            (str(AGENT),),
-        )
-    stale = await client.get(f"{route}&before_prior_id={initial}")
-    assert (
-        stale.status_code == 409
-        and _VALUES.validate_json(stale.content)["code"] == "prior_cursor_stale"
-    )
-
-
-async def test_user_prior_chat_attaches_only_at_start_of_the_scoped_timeline(
-    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
-) -> None:
-    source, target = tmp_path.resolve() / "source", tmp_path.resolve() / "target"
-    source.mkdir()
-    target.mkdir()
-    origin_port, host_port, origin_peer, host_peer, gateway_port = (
-        unused_tcp_port_factory() for _ in range(5)
-    )
-    origin, host = configure_user_relay(
-        source,
-        target,
-        origin_port,
-        host_port,
-        origin_peer,
-        host_peer,
-        host_peer,
-    )
-    database = target / "state" / "agents" / str(AGENT) / "agent.db"
-    first = datetime(2026, 12, 13, tzinfo=UTC)
-    messages = [
-        {
-            "id": f"{index:064x}",
-            "role": "user" if index % 2 == 0 else "assistant",
-            "content": f"prior Markdown **{index}**".ljust(512, "x"),
-            "created_at": (first + timedelta(seconds=index)).isoformat(),
-        }
-        for index in range(4096)
-    ]
-    async with (
-        serve_fixture(
-            source, "ingress.log", partial(start_host, source, origin, browser_port=gateway_port)
-        ),
-        serve_fixture(target, "receiver.log", partial(start_host, target, host)),
-        httpx.AsyncClient(
-            base_url=f"http://127.0.0.1:{gateway_port}",
-            trust_env=False,
-            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
-        ) as client,
-    ):
-        newest = f"{_AGENT_ROUTE}/timeline?order=desc&limit=1"
-        empty = await get_when(client, newest, lambda r: r.status_code == 200)
-        assert _VALUES.validate_json(empty.content) == {"entries": [], "next_cursor": None}
-        seed_prior_chat(database, messages)
-        assert (
-            await client.get(newest, headers={"Authorization": "Bearer forbidden"})
-        ).status_code == 401
-        await _assert_prior_pages(client, database, messages)
-        await _assert_prior_pagination(client, database)

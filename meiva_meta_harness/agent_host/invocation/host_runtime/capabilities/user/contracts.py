@@ -9,7 +9,7 @@
 import json
 from datetime import datetime
 from operator import not_
-from typing import Annotated, Literal, Self
+from typing import Annotated, Self
 from uuid import UUID
 
 from pydantic import Field, RootModel, model_validator
@@ -19,10 +19,13 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.ask import AnswerQuestions
 from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery
 from base.api_contracts.conversation.live_chat import LiveTurnID
-from base.api_contracts.conversation.live_cursor import LiveCursor
 from base.api_contracts.conversation.quote import HostChatQuote
+from base.api_contracts.conversation.timeline_v4 import (
+    DEFAULT_TIMELINE_PAGE_LIMIT,
+    MAX_TIMELINE_PAGE_LIMIT,
+)
 from base.api_contracts.harness.model.reasoning_effort import EFFORT_VOCAB
-from base.api_contracts.runtime_event import Seq
+from base.api_contracts.runtime_event import ConfirmedSeq, Seq
 from base.api_contracts.web.statistics import StatsWindowHours
 from base.api_contracts.web.submissions import LabelText
 from meiva.support.host_sdk import RestartLetter
@@ -148,16 +151,17 @@ class UserCancelTurn(StrictJSON):
     turn_id: LiveTurnID
 
 
-class UserTimelineTail(StrictJSON):
+class UserTimelinePage(StrictJSON):
     agent: UUID
-    after: LiveCursor | None = None
-    limit: Annotated[int, Field(ge=1, le=64)] = 32
+    before_seq: ConfirmedSeq | None = None
+    after_seq: Seq | None = None
+    limit: Annotated[int, Field(ge=1, le=MAX_TIMELINE_PAGE_LIMIT)] = DEFAULT_TIMELINE_PAGE_LIMIT
 
-
-class UserTimelinePage(UserTimelineTail):
-    before: LiveCursor | None = None
-    order: Literal["asc", "desc"] = "asc"
-    before_prior_id: Annotated[str, Field(max_length=256)] | None = None
+    @model_validator(mode="after")
+    def validate_cursors(self) -> Self:
+        if self.before_seq is not None and self.after_seq is not None:
+            raise ValueError("before_seq and after_seq are mutually exclusive")
+        return self
 
 
 class UserWorkspaceDocument(UserAgentTarget):

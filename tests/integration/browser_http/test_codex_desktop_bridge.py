@@ -94,7 +94,7 @@ async def test_idle_start_streams_and_acks_one_bridge_turn(tmp_path: Path) -> No
         assert host.wire.ack_calls == 1
         rows = host.projections(binding)
         assert len(rows) == 2 and {row.provider_turn_id for row in rows} == {"turn-1"}
-        assert rows[-1].item.source == "bridge" and "BRIDGE-START-1" in rows[-1].item.payload
+        assert rows[0].item.source == "bridge" and "BRIDGE-START-1" in rows[0].item.payload
         arp = _arp(host)
         assert [type(event) for event in arp] == [
             InputReceived,
@@ -133,8 +133,7 @@ async def test_busy_queue_and_explicit_steer_preserve_native_origin(tmp_path: Pa
                 (method, params.get("expectedTurnId")) for method, params in fake.calls
             ]
             assert [
-                (row.provider_turn_id, row.item.source)
-                for row in reversed(host.projections(binding))
+                (row.provider_turn_id, row.item.source) for row in host.projections(binding)
             ] == [
                 (turn, "native"),
                 (turn, "bridge"),
@@ -212,7 +211,7 @@ async def test_disconnect_replays_only_tail_and_dropped_host_ack_is_idempotent(
         assert [
             row.item.source
             for row in rows
-            if row.provider_turn_id == "turn-3" and row.item.kind == "inbound_chat"
+            if row.provider_turn_id == "turn-3" and row.item.kind == "user_message"
         ] == ["bridge"]
         (key,) = fake.requested_keys
         assert host.acks() == [(inbox, "codex", key)]

@@ -35,7 +35,7 @@ export type RankedTimelineGroup =
 export function isHumanMessageGroup(
   group: RankedTimelineGroup | undefined,
 ): group is Extract<RankedTimelineGroup, { kind: "single" }> {
-  return group?.kind === "single" && group.member.item.kind === "inbound_chat" &&
+  return group?.kind === "single" && group.member.item.kind === "user_message" &&
     inboundKind(group.member.item.source) === "human";
 }
 
@@ -48,11 +48,11 @@ function isWorkPlaceholder(item: BackendTimelineItem): boolean {
   if (item.llmWaiting) return true;
   if (item.payload.trim() !== "" || item.images?.length || item.files?.length) return false;
   switch (item.kind) {
-    case "agent_reasoning":
+    case "reasoning":
       return true;
-    case "agent_code":
+    case "tool_call":
       return !item.source;
-    case "code_output":
+    case "tool_call_output":
       return item.execPending === true;
     default:
       return false;
@@ -97,7 +97,8 @@ export function groupTimelineSegments(
     const rawHostActive = hostTurns.length ? hostTurns.some((turn) => turn.active) : null;
     const hostActive = rawHostActive === null ? null : (!closedByAnswer && rawHostActive);
     const activeHost = answer === undefined && hostActive === true;
-    const showPending = activeHost || (pending && (visibleRun.length > 0 || promptMember !== null));
+    const hasLiveItem = visibleRun.some(({ item }) => item.status === "streaming" || item.status === "pending");
+    const showPending = activeHost || (answer === undefined && (hasLiveItem || (pending && (visibleRun.length > 0 || promptMember !== null))));
     if (markersOnly || (!hasDetails && !showPending)) {
       run = [];
       return answer !== undefined ? (promptMember ?? undefined) : undefined;
@@ -119,7 +120,7 @@ export function groupTimelineSegments(
   for (const member of ranked) {
     const { item } = member;
     if (!item.runtimeTurnBoundary && isSilentTimelineItem(item, isMetadataOnly)) continue;
-    const activeHostInput = item.kind === "inbound_chat" && inboundKind(item.source) === "human" &&
+    const activeHostInput = item.kind === "user_message" && inboundKind(item.source) === "human" &&
       item.hostWorkTurn?.active === true;
     if (item.runtimeTurnBoundary || classifyItem(item) === "secondary") {
       if (run.length === 0) runStartIndex = groups.length;
@@ -127,18 +128,18 @@ export function groupTimelineSegments(
       continue;
     }
 
-    if (item.kind === "agent_chat") {
+    if (item.kind === "assistant_message") {
       const slot = flush(item);
       groups.push(slot ? { kind: "single", member, slot } : { kind: "single", member });
       afterReply = true;
       pickupAt = null;
       continue;
     }
-    const openingBoundary = item.kind === "inbound_chat" && run.at(-1)?.item.runtimeTurnBoundary === "turn_opened"
+    const openingBoundary = item.kind === "user_message" && run.at(-1)?.item.runtimeTurnBoundary === "turn_opened"
       ? run.pop()
       : undefined;
     const pickedUpAt = item.runtimePickup === "steer" ? parseServerTimestampMs(item.started_at) : null;
-    if (run.length > 0 || (item.kind === "inbound_chat" && prompt !== null)) {
+    if (run.length > 0 || (item.kind === "user_message" && prompt !== null)) {
       flush(undefined, false, pickedUpAt);
     }
     if (pickedUpAt === null || !isHumanMessageGroup(groups.at(-1))) pickupAt = pickedUpAt;
@@ -148,7 +149,7 @@ export function groupTimelineSegments(
       run.push(openingBoundary);
     }
     afterReply = false;
-    if (item.kind === "inbound_chat" && (
+    if (item.kind === "user_message" && (
       (item.source === "user" && Boolean(item.browser_send_id)) || activeHostInput
     )) {
       prompt = member;

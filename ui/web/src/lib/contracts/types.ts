@@ -12,7 +12,7 @@ import type { components } from "./types-generated";
 
 export type { LiveHostUsage, LiveSubscriptionBalances, NodeObservationState, NodeStatusObservation, NodeSystemStatus, SubscriptionBalance, SubscriptionWindow } from "./types-node-status";
 
-export type { BackendTimelineItem } from "./types-events";
+export type { BackendTimelineItem, TimelineItemKind, TimelineItemStatus } from "./types-events";
 
 type Schemas = components["schemas"];
 
@@ -40,15 +40,17 @@ export type LiveRosterAgentWire = Omit<Schemas["LiveRosterAgent"], "agent" | "pa
   parent?: LiveConversationLink["parent"] | null;
   subagents?: RosterWorkerWire[] | null;
 };
-export type LiveTimelinePageWire = Schemas["LiveTimelinePage"];
-export type LiveTimelineEntryWire = Schemas["LiveTimelineEntry"];
+export type TimelinePageV4Wire = Schemas["TimelinePageV4"];
+export type TimelineItemV4Wire = Schemas["TimelineItemV4"];
+export type TimelineItemMetaWire = Schemas["TimelineItemMeta"];
+export type ItemUpsertFrameWire = Schemas["ItemUpsertFrame"];
+export type ItemDeltaFrameWire = Schemas["ItemDeltaFrame"];
+export type ResyncFrameWire = Schemas["ResyncFrame"];
+export type TimelineStreamFrameWire = Schemas["TimelineStreamFrame"];
+export type HarnessNoteDescriptorWire = Schemas["HarnessNoteDescriptor"];
 export type InboxDelivery = Schemas["InboxDelivery"];
-export type LiveCliTurnWire = Schemas["LiveCliTurn"];
-export type LivePriorMessageWire = Schemas["LivePriorMessage"];
-export type LiveWorkItemWire = Schemas["LiveWorkItem"];
 export type NotificationWire = Schemas["Notification"];
 export type NotificationSnapshotWire = Schemas["NotificationSnapshot"];
-export type LiveChatEventWire = Schemas["LiveChatEvent"];
 
 export type PendingQuestion = Schemas["PendingQuestion"];
 export type PendingQuestionWire = Schemas["PendingQuestion"];

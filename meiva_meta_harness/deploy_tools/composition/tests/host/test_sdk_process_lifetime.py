@@ -17,7 +17,7 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.ask import parse_ask_items
-from base.api_contracts.conversation.live_timeline import LiveTimelinePage
+from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
 from base.api_contracts.conversation.user_delivery import parse_set_steps
 from base.api_contracts.harness.values import AttachedRunStatus
 from base.host.boundary.json_values import is_object_dict
@@ -387,9 +387,15 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
         clock=lambda: _NOW,
     )
 
-    async def timeline(agent: UUID, request: ReadSelfTimeline) -> LiveTimelinePage:
-        assert agent == AGENT and request.before is None
-        return LiveTimelinePage(entries=(), next_cursor=None)
+    async def timeline(agent: UUID, request: ReadSelfTimeline) -> TimelinePageV4:
+        assert agent == AGENT and request.before_seq is None
+        return TimelinePageV4(
+            head_seq="0",
+            head_rev="0",
+            items=(),
+            run_status="idle",
+            server_now="2026-12-21T00:00:00Z",
+        )
 
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
@@ -450,10 +456,16 @@ async def test_socket_lifecycle_and_shell_rows_enforce_grants_and_principal_refu
         authorize()
         restarts.append(agent)
 
-    async def timeline(agent: UUID, request: ReadSelfTimeline) -> LiveTimelinePage:
+    async def timeline(agent: UUID, request: ReadSelfTimeline) -> TimelinePageV4:
         del request
         assert agent == AGENT
-        return LiveTimelinePage(entries=(), next_cursor=None)
+        return TimelinePageV4(
+            head_seq="0",
+            head_rev="0",
+            items=(),
+            run_status="idle",
+            server_now="2026-12-21T00:00:00Z",
+        )
 
     executor = RecordedTurns()
     async with AsyncExitStack() as lifetime:
@@ -564,11 +576,17 @@ async def test_socket_self_timeline_rechecks_the_live_claim_after_the_read(
     now = datetime(2026, 12, 17, tzinfo=UTC)
     reads: list[UUID] = []
 
-    async def timeline(agent: UUID, request: ReadSelfTimeline) -> LiveTimelinePage:
+    async def timeline(agent: UUID, request: ReadSelfTimeline) -> TimelinePageV4:
         del request
         reads.append(agent)
         record_host(writes.node.host_db, AGENT, "air", local_node=writes.node.local_node)
-        return LiveTimelinePage(entries=(), next_cursor=None)
+        return TimelinePageV4(
+            head_seq="0",
+            head_rev="0",
+            items=(),
+            run_status="idle",
+            server_now="2026-12-21T00:00:00Z",
+        )
 
     executor = RecordedTurns()
     async with AsyncExitStack() as lifetime:

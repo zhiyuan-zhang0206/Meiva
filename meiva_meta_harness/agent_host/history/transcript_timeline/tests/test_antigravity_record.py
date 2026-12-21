@@ -131,7 +131,7 @@ def test_pages_equal_full_projection_without_splitting_offset(size: int, tmp_pat
     assert all(
         item.payload.startswith(("status:", "error:"))
         for item in actual
-        if item.kind == "system_marker"
+        if item.kind == "system_note"
     )
 
 
@@ -266,7 +266,7 @@ def test_a_row_no_ledger_binds_is_never_wanted_matched_by_text_or_shown(tmp_path
     wires = [e.wire_id for e in entries if isinstance(e, HumanInput)]
     assert wires == ["agy-unmarked:0", "agy-unmarked:1"]
     shown = window(write(tmp_path / "record.jsonl", text), harness="antigravity").timeline_items
-    assert [item for item in shown if item.kind == "inbound_chat"] == []
+    assert [item for item in shown if item.kind == "user_message"] == []
 
 
 def test_a_row_with_a_legacy_first_line_marker_is_named_in_the_same_namespace_as_a_bound_key() -> (
@@ -334,7 +334,7 @@ def test_sealed_batch_excludes_a_rewritten_row_at_the_same_coordinates(tmp_path:
     item = next(
         item
         for item in window(file, harness="antigravity").timeline_items
-        if item.kind == "agent_chat"
+        if item.kind == "assistant_message"
     )
     first = block.rows[0]
     locator = RecordBodyLocator(

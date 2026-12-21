@@ -13,7 +13,7 @@ import { useTimelineWindow } from "../model/use-timeline-window";
 
 afterEach(cleanupTimelineTest);
 
-const chat = (n: number) => makeItem({ item_id: `${n}.0`, kind: "agent_chat", payload: `Reply ${n}` });
+const chat = (n: number) => makeItem({ item_id: `${n}.0`, kind: "assistant_message", payload: `Reply ${n}` });
 const chats = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => chat(from + index));
 
 // meiva:note
@@ -101,7 +101,7 @@ describe("deep history DOM window", () => {
     layout.finishSmooth();
     expect(layout.top()).toBe(layout.naturalEnd());
     const older = Array.from({ length: 20 }, (_, index) => makeItem({
-      item_id: `s1.older.${index + 1}.0`, kind: "agent_chat", payload: `Older ${index + 1}`,
+      item_id: `s1.older.${index + 1}.0`, kind: "assistant_message", payload: `Older ${index + 1}`,
     }));
     rerender([...older, ...items]);
     expect(layout.top()).toBe(layout.naturalEnd());
@@ -111,7 +111,7 @@ describe("deep history DOM window", () => {
   it("uses configured activation and child-window row thresholds", () => {
     windowLimits.set("activationRows", 20);
     const chats = Array.from({ length: 60 }, (_, index) => makeItem({
-      item_id: `${index + 1}.0`, kind: "agent_chat", payload: `Reply ${index + 1}`,
+      item_id: `${index + 1}.0`, kind: "assistant_message", payload: `Reply ${index + 1}`,
     }));
     const { unmount } = render(<TimelineView items={chats} threadKey="configured-activation" />);
     let viewport = screen.getByTestId("scroll-viewport");
@@ -121,7 +121,7 @@ describe("deep history DOM window", () => {
 
     windowLimits.set("turnRows", 20);
     const reasoning = Array.from({ length: 60 }, (_, index) => makeItem({
-      item_id: `${index + 1}.0`, kind: "agent_reasoning", payload: `Thought ${index + 1}`,
+      item_id: `${index + 1}.0`, kind: "reasoning", payload: `Thought ${index + 1}`,
     }));
     render(<TimelineView items={reasoning} threadKey="configured-turn" />);
     fireEvent.click(screen.getByTestId("turn-toggle"));
@@ -134,9 +134,9 @@ describe("deep history DOM window", () => {
     windowLimits.set("activationRows", 20);
     windowLimits.set("turnRows", 20);
     const reasoning = Array.from({ length: 60 }, (_, index) => makeItem({
-      item_id: `${index + 1}.0`, kind: "agent_reasoning", payload: `Thought ${index + 1}`,
+      item_id: `${index + 1}.0`, kind: "reasoning", payload: `Thought ${index + 1}`,
     }));
-    render(<TimelineView items={[...reasoning, makeItem({ item_id: "61.0", kind: "agent_chat", payload: "Done" })]} />);
+    render(<TimelineView items={[...reasoning, makeItem({ item_id: "61.0", kind: "assistant_message", payload: "Done" })]} />);
     fireEvent.click(screen.getByTestId("turn-toggle"));
     const viewport = screen.getByTestId("scroll-viewport");
     expect(screen.queryByTestId("turn-scroll-viewport")).toBeNull();
@@ -165,9 +165,9 @@ describe("deep history DOM window", () => {
     const layout = timelineLayout({ rowHeight: 600 });
     const items = [
       ...Array.from({ length: 8 }, (_, index) => makeItem({
-        item_id: `1.${index}`, kind: "agent_reasoning", payload: `Step ${index + 1}`,
+        item_id: `1.${index}`, kind: "reasoning", payload: `Step ${index + 1}`,
       })),
-      makeItem({ item_id: "2.0", kind: "agent_chat", payload: "Final reply" }),
+      makeItem({ item_id: "2.0", kind: "assistant_message", payload: "Final reply" }),
     ];
     render(<TimelineView items={items} threadKey="expand-keep-top" />);
     layout.scrollTo(40);
@@ -191,9 +191,9 @@ describe("deep history DOM window", () => {
     });
     const items = [
       ...Array.from({ length: 12 }, (_, index) => makeItem({
-        item_id: `1.${index}`, kind: "agent_reasoning", payload: `Step ${index + 1}`,
+        item_id: `1.${index}`, kind: "reasoning", payload: `Step ${index + 1}`,
       })),
-      makeItem({ item_id: "2.0", kind: "agent_chat", payload: "Final reply" }),
+      makeItem({ item_id: "2.0", kind: "assistant_message", payload: "Final reply" }),
     ];
     render(<TimelineView items={items} threadKey="expand-at-bottom-no-pin" />);
     const viewport = screen.getByTestId("scroll-viewport");
@@ -226,9 +226,9 @@ describe("deep history DOM window", () => {
       disconnect = vi.fn();
     });
     const items = [
-      makeItem({ item_id: "1.0", kind: "agent_chat", payload: "Opening reply" }),
+      makeItem({ item_id: "1.0", kind: "assistant_message", payload: "Opening reply" }),
       ...Array.from({ length: 35 }, (_, index) => makeItem({
-        item_id: `2.${index}`, kind: "agent_reasoning", payload: `Step ${index + 1}`,
+        item_id: `2.${index}`, kind: "reasoning", payload: `Step ${index + 1}`,
       })),
     ];
     render(<TimelineView items={items} threadKey="pretrack-collapsed-turn" />);
@@ -271,7 +271,7 @@ describe("deep history DOM window", () => {
       disconnect = vi.fn();
     });
     const chats = Array.from({ length: 20 }, (_, index) => makeItem({
-      item_id: `${index + 1}.0`, kind: "agent_chat", payload: `Reply ${index + 1}`,
+      item_id: `${index + 1}.0`, kind: "assistant_message", payload: `Reply ${index + 1}`,
     }));
     render(<TimelineView items={chats} threadKey="configured-measure" />);
     expect(observed.some((node) => node.hasAttribute("data-virtual-group"))).toBe(true);
@@ -280,7 +280,7 @@ describe("deep history DOM window", () => {
 
   it("keeps keyboard focus in the log when a focused card leaves the window", () => {
     const items = Array.from({ length: 1200 }, (_, index) => makeItem({
-      item_id: `${index + 1}.0`, kind: "agent_chat", payload: `Reply ${index + 1}`,
+      item_id: `${index + 1}.0`, kind: "assistant_message", payload: `Reply ${index + 1}`,
     }));
     render(<TimelineView items={items} threadKey="focus-window" />);
     const viewport = screen.getByTestId("scroll-viewport");
@@ -364,7 +364,7 @@ describe("deep history DOM window", () => {
       unobserve(target: Element) { this.record.targets.delete(target); }
       disconnect() { this.record.targets.clear(); }
     });
-    const chat = (n: number) => makeItem({ item_id: `${n}.0`, kind: "agent_chat", payload: `Reply ${n}` });
+    const chat = (n: number) => makeItem({ item_id: `${n}.0`, kind: "assistant_message", payload: `Reply ${n}` });
     let items = Array.from({ length: 120 }, (_, index) => chat(index + 1));
     const { rerender } = render(<TimelineView items={items} threadKey="streaming-window" />);
     const viewport = screen.getByTestId("scroll-viewport");
@@ -454,7 +454,7 @@ describe("deep history DOM window", () => {
     const layout = timelineLayout({ viewportHeight: 360 });
     const items = Array.from({ length: 600 }, (_, index) => makeItem({
       item_id: `${index + 1}.0`,
-      kind: "agent_reasoning",
+      kind: "reasoning",
       payload: `Thought ${index + 1}`,
     }));
     render(<TimelineView items={items} threadKey="deep-run" />);
@@ -476,7 +476,7 @@ describe("deep history DOM window", () => {
     const layout = timelineLayout({ viewportHeight: 600, rowHeight: 300 });
     const work = Array.from({ length: 260 }, (_, index) => makeItem({
       item_id: `1.${index}`,
-      kind: "agent_reasoning",
+      kind: "reasoning",
       payload: `Thought ${index + 1}`,
     }));
     const { rerender } = render(<TimelineView items={work} threadKey="smooth-drift-jump" turnActive />);
@@ -490,7 +490,7 @@ describe("deep history DOM window", () => {
       layout.drift(next);
       rerender(
         <TimelineView
-          items={[...work, makeItem({ item_id: `1.${260 + step}`, kind: "agent_reasoning", payload: `Live ${step}` })]}
+          items={[...work, makeItem({ item_id: `1.${260 + step}`, kind: "reasoning", payload: `Live ${step}` })]}
           threadKey="smooth-drift-jump"
           turnActive
         />,
@@ -555,7 +555,7 @@ describe("deep history DOM window", () => {
 
 
 it("preserves every paragraph of a human message", () => {
-  const item = makeItem({ kind: "inbound_chat", source: "user", payload: "User at 12:00:\n\nFirst paragraph.\n\nSecond paragraph." });
+  const item = makeItem({ kind: "user_message", source: "user", payload: "User at 12:00:\n\nFirst paragraph.\n\nSecond paragraph." });
   const { container } = render(<ItemView item={item} />);
   expect(container.querySelector("[data-testid=chat-markdown]")?.textContent).toContain("First paragraph.");
   expect(container.textContent).toContain("Second paragraph.");
@@ -563,7 +563,7 @@ it("preserves every paragraph of a human message", () => {
 
 
 it("renders image-only human messages as thumbnails", () => {
-  const item = makeItem({ kind: "inbound_chat", source: "user", payload: "[image]",
+  const item = makeItem({ kind: "user_message", source: "user", payload: "[image]",
     images: ["/api/agents/42/uploads/screenshot.png"] });
   const { container } = render(<ItemView item={item} />);
   expect(container.querySelector("img")?.getAttribute("src")).toContain("/api/agents/42/uploads/screenshot.png");
@@ -572,7 +572,7 @@ it("renders image-only human messages as thumbnails", () => {
 
 
 it("restores expanded work and detail blocks when returning to an agent", () => {
-  const work = [makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "Read this detail" })];
+  const work = [makeItem({ item_id: "1.0", kind: "reasoning", payload: "Read this detail" })];
   const { rerender } = render(<TimelineView key="read-A" threadKey="A" scrollMemoryKey="expansion:A" items={work} />);
   fireEvent.click(screen.getByTestId("turn-toggle"));
   fireEvent.click(screen.getByTestId("card-toggle"));

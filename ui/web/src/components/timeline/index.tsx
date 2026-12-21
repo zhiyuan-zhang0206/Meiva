@@ -108,7 +108,7 @@ export const TimelineView = memo(function TimelineView({
   const [quoteStatus, setQuoteStatus] = useState<string | null>(null);
   const [quoteTarget, setQuoteTarget] = useState<{ itemId: string; token: number } | null>(null);
   const resolvingMarkdown = markdownClassifier === undefined &&
-    items.some((item) => item.kind === "agent_chat" && mayBeMarkdownMetadata(item.payload));
+    items.some((item) => item.kind === "assistant_message" && mayBeMarkdownMetadata(item.payload));
 
   // meiva:note
   // The `<div>` at the end of the log also marks the last content box. It

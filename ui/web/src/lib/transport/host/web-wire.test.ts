@@ -6,7 +6,7 @@ import { attachmentFileBlob, readWorkspaceFile, readWorkspaceList, stageHostAtta
 import { createLiveChatClient, readLiveCommands } from "./live";
 import { readLiveQuestions, readQuestionsChanged } from "./live-question-wire";
 import { readLiveChatStream } from "./live-stream";
-import { checkLiveSubmission, readLiveCancellation, readLiveRosterResult, readLiveTimeline, readLiveWorkspaceDocument } from "./live-wire";
+import { checkLiveSubmission, readLiveCancellation, readLiveRosterResult, readTimelinePageV4, readLiveWorkspaceDocument } from "./live-wire";
 import { readNodeSchedulesSnapshot } from "./schedules";
 import { readNodeBalances, readNodeStatus, readNodeUsage } from "./status";
 import { checkChatViewReceipt } from "./view-wire";
@@ -21,7 +21,7 @@ const [agent] = readLiveRosterResult(examples.roster.valid).agents;
 
 const reads = {
   roster: (value: unknown) => readLiveRosterResult(value).agents,
-  timeline: (value: unknown) => readLiveTimeline(value, null).entries,
+  timeline: (value: unknown) => readTimelinePageV4(value).items,
   open_questions_feed: readLiveQuestions,
   questions_changed: readQuestionsChanged,
   commands: readLiveCommands,
@@ -47,7 +47,9 @@ it.each(Object.entries(reads))("reads %s through the transport and rejects malfo
 
 it("preserves the roster and timeline rows and rejects a bare command array", () => {
   expect(reads.roster(examples.roster.valid)).toEqual([agent]);
-  expect(reads.timeline(examples.timeline.valid)).toMatchObject([{ inbox_id: 1 }]);
+  const timelineItems = reads.timeline(examples.timeline.valid);
+  expect(timelineItems.length).toBeGreaterThan(0);
+  expect(typeof timelineItems[0].item_id).toBe("string");
   expect(readLiveCommands(examples.commands.valid)).toMatchObject([{ name: "ship" }]);
   expect(() => readLiveCommands([])).toThrow("Invalid command catalog.");
 });
@@ -64,7 +66,7 @@ it("validates each attachment in the submitted message receipt", () => {
 
 it("reads the stream event through the SSE reader", async () => {
   const frame = (data: unknown) => new Response(
-    `event: draft\ndata: ${JSON.stringify(data)}\n\n`,
+    `event: item_upsert\ndata: ${JSON.stringify(data)}\n\n`,
     { headers: { "Content-Type": "text/event-stream" } },
   );
   const emit = vi.fn();

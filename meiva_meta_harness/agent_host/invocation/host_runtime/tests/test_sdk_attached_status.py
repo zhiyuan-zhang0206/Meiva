@@ -22,8 +22,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
     recorded_schedule_engine,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import ensure_host_db
-from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.projection import (
-    apply_projection,
+from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
+    append_events,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
@@ -136,14 +136,16 @@ async def test_sdk_status_reads_current_bridge_projection(tmp_path: Path) -> Non
 
 def _project_running_status(writes: HostLocalWrites, binding: BridgeBinding) -> None:
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        apply_projection(
+        append_events(
             conn,
             binding,
-            BridgeEvent(
-                binding_id=binding.binding_id,
-                generation=binding.generation,
-                event_id="running",
-                seq=1,
-                payload=BridgeStatus(status="running"),
-            ),
+            [
+                BridgeEvent(
+                    binding_id=binding.binding_id,
+                    generation=binding.generation,
+                    event_id="running",
+                    seq=1,
+                    payload=BridgeStatus(status="running"),
+                )
+            ],
         )

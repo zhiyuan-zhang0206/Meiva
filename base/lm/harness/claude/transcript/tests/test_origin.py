@@ -97,7 +97,7 @@ def test_an_input_of_ours_is_settled_by_its_wire_id_whatever_origin_the_row_name
     assert [(d.input_key, d.basis) for d in projection.deliveries] == [
         ("row:1", MatchBasis.WIRE_ID)
     ]
-    assert [d.kind for d in projection.drafts] == [DraftKind.INBOUND_CHAT]
+    assert [d.kind for d in projection.drafts] == [DraftKind.USER_MESSAGE]
     assert not projection.anomalies and not projection.unmatched_inputs
 
 
@@ -107,7 +107,7 @@ def test_an_origin_the_vocabulary_knows_is_a_notice_and_an_unknown_one_is_report
 ) -> None:
     known = Projector().feed([_entry(build("task-notification"))])
     assert [(d.kind, d.payload) for d in known.drafts] == [
-        (DraftKind.SYSTEM_MARKER, "Background task b1 completed.")
+        (DraftKind.SYSTEM_NOTE, "Background task b1 completed.")
     ]
     assert not known.deliveries and not known.unmatched_inputs and not known.anomalies
 
@@ -124,7 +124,7 @@ def test_a_row_with_no_origin_or_human_that_is_not_ours_is_an_unmatched_input(
 ) -> None:
     for build in (_queued, _user):
         projection = Projector().feed([_entry(build(origin, text="hello"))])
-        assert [d.kind for d in projection.drafts] == [DraftKind.INBOUND_CHAT]
+        assert [d.kind for d in projection.drafts] == [DraftKind.USER_MESSAGE]
         assert len(projection.unmatched_inputs) == 1 and not projection.anomalies
 
 
@@ -178,7 +178,7 @@ def test_parent_notices_keep_call_identity_and_human_markup_stays_input() -> Non
     assert list(input_wire_ids(rows)) == ["user"]
     projection = Projector().feed(EntryParser(UnreadRows()).entries(rows))
     assert [(d.kind, d.tool_use_id, d.payload) for d in projection.drafts] == [
-        (DraftKind.SYSTEM_MARKER, "first-call", "Background task b1 completed: same report"),
-        (DraftKind.INBOUND_CHAT, None, first),
-        (DraftKind.SYSTEM_MARKER, "second-call", "Background task b1 completed: same report"),
+        (DraftKind.SYSTEM_NOTE, "first-call", "Background task b1 completed: same report"),
+        (DraftKind.USER_MESSAGE, None, first),
+        (DraftKind.SYSTEM_NOTE, "second-call", "Background task b1 completed: same report"),
     ]

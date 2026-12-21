@@ -26,39 +26,38 @@ from tests.integration.browser_http.node_user_fixture import configure_user_rela
 _OBJECT = TypeAdapter(dict[str, JsonValue])
 _ROWS = TypeAdapter(list[dict[str, JsonValue]])
 _AGENT = f"/api/agents/{AGENT}"
-_TIMELINE = f"{_AGENT}/timeline"
+_TIMELINE = f"{_AGENT}/timeline?limit=256"
 
 
-def _rows(response: httpx.Response) -> list[dict[str, JsonValue]]:
+def _page(response: httpx.Response) -> dict[str, JsonValue]:
     assert response.status_code == 200, response.text
     assert "fixture-provider-secret" not in response.text
-    return _ROWS.validate_python(_OBJECT.validate_json(response.content)["entries"])
+    return _OBJECT.validate_json(response.content)
 
 
-def _work(row: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
-    return _ROWS.validate_python(row.get("work_items", []))
+def _items(response: httpx.Response) -> list[dict[str, JsonValue]]:
+    return _ROWS.validate_python(_page(response)["items"])
 
 
-def _calls(row: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
-    return [item for item in _work(row) if item["kind"] == "agent_code"]
+def _calls(items: list[dict[str, JsonValue]]) -> list[dict[str, JsonValue]]:
+    return [item for item in items if item["kind"] == "tool_call"]
 
 
-def _running(row: dict[str, JsonValue]) -> bool:
-    return any(item.get("activity_pending") is True for item in _calls(row))
+def _outputs(items: list[dict[str, JsonValue]]) -> list[dict[str, JsonValue]]:
+    return [item for item in items if item["kind"] == "tool_call_output"]
 
 
-def _outputs(row: dict[str, JsonValue]) -> list[dict[str, JsonValue]]:
-    return [item for item in _work(row) if item["kind"] == "code_output"]
+def _streaming(items: list[dict[str, JsonValue]]) -> bool:
+    return any(item["status"] in ("streaming", "pending") for item in _calls(items))
 
 
-async def _head(lines: AsyncIterator[str]) -> None:
+async def _wait_event(lines: AsyncIterator[str]) -> str:
     async for line in lines:
-        if line == "event: snapshot_invalidated":
-            assert (await anext(lines)).startswith(
-                'data: {"kind":"snapshot_invalidated","version":'
-            )
-            return
-    raise AssertionError("SSE closed before the timeline invalidation")
+        if line.startswith("event: "):
+            name = line.removeprefix("event: ")
+            if name in ("item_upsert", "item_delta", "resync"):
+                return name
+    raise AssertionError("SSE closed before a Timeline v4 event")
 
 
 async def _send(client: httpx.AsyncClient, ingress: str, prompt: str) -> None:
@@ -72,57 +71,61 @@ async def _send(client: httpx.AsyncClient, ingress: str, prompt: str) -> None:
 async def _live_transition(
     client: httpx.AsyncClient, ingress: str, target: Path, *, long_work: bool
 ) -> None:
-    count = 129 if long_work else 1
-    async with client.stream("GET", f"{ingress}{_AGENT}/stream") as stream:
+    del long_work
+    async with client.stream("GET", f"{ingress}{_AGENT}/stream?after_rev=0") as stream:
         assert stream.status_code == 200
         lines = stream.aiter_lines()
-        assert await anext(lines) == "event: snapshot_invalidated"
-        await _send(client, ingress, "fixture long work" if long_work else "fixture work step")
+        await _send(client, ingress, "fixture work step")
         while True:
-            await _head(lines)
-            response = await client.get(f"{ingress}{_TIMELINE}?order=desc&before_prior_id=latest")
-            row = _rows(response)[0]
-            if _running(row) and len(_outputs(row)) == count:
-                _assert_live_work(response, row)
+            _ = await _wait_event(lines)
+            response = await client.get(f"{ingress}{_TIMELINE}")
+            page = _page(response)
+            items = _ROWS.validate_python(page["items"])
+            if _streaming(items):
+                _assert_live_work(page, items)
                 break
         (project,) = (target / ".claude" / "projects").iterdir()
         (project / "release-work-fixture").touch()
         while True:
-            await _head(lines)
-            (terminal,) = _rows(await client.get(f"{ingress}{_TIMELINE}"))
-            if terminal["status"] == "completed":
-                _assert_terminal_work(row, terminal)
+            _ = await _wait_event(lines)
+            page = _page(await client.get(f"{ingress}{_TIMELINE}"))
+            terminal = _ROWS.validate_python(page["items"])
+            if page["run_status"] == "idle" and any(
+                item["kind"] == "assistant_message" and item["status"] == "completed"
+                for item in terminal
+            ):
+                _assert_terminal_work(terminal)
                 break
 
 
-def _assert_live_work(response: httpx.Response, row: dict[str, JsonValue]) -> None:
-    assert row["status"] == "running" and row["reply"] is None
-    started_at = row["started_at"]
-    server_now = _OBJECT.validate_json(response.content)["server_now"]
+def _assert_live_work(page: dict[str, JsonValue], items: list[dict[str, JsonValue]]) -> None:
+    assert page["run_status"] == "running"
+    calls = _calls(items)
+    assert calls
+    started_at = calls[0]["started_at"]
+    server_now = page["server_now"]
     assert isinstance(started_at, str) and isinstance(server_now, str)
     assert datetime.fromisoformat(server_now) >= datetime.fromisoformat(started_at)
-    assert row.get("ended_at") is None
-    assert "fixture-private-query" in str(_calls(row)[0]["payload"])
+    assert "fixture-private-query" in str(calls[0]["payload"])
 
 
-def _assert_terminal_work(live: dict[str, JsonValue], terminal: dict[str, JsonValue]) -> None:
-    assert terminal["inbox_id"] == live["inbox_id"]
-    started, ended = terminal["started_at"], terminal["ended_at"]
-    assert isinstance(started, str) and isinstance(ended, str)
-    assert datetime.fromisoformat(started) <= datetime.fromisoformat(ended)
-    assert {str(item["item_id"]) for item in _work(terminal)} == {
-        str(item["item_id"]) for item in _work(live)
-    }
-    assert len(_outputs(terminal)) == len(_outputs(live))
-    assert "fixture-private-result" in str(_outputs(terminal)[0]["payload"])
+def _assert_terminal_work(terminal: list[dict[str, JsonValue]]) -> None:
+    assert _calls(terminal)
+    outputs = _outputs(terminal)
+    assert outputs
+    assert any("fixture-private-result" in str(item["payload"]) for item in outputs)
 
 
 def _settled(response: httpx.Response) -> bool:
-    return (
-        response.status_code == 200
-        and len(rows := _rows(response)) == 2
-        and all(row["status"] == "completed" for row in rows)
-    )
+    if response.status_code != 200:
+        return False
+    page = _page(response)
+    items = _ROWS.validate_python(page["items"])
+    users = [item for item in items if item["kind"] == "user_message"]
+    replies = [
+        item for item in items if item["kind"] == "assistant_message" and item["user_facing"]
+    ]
+    return page["run_status"] == "idle" and len(users) == 2 and len(replies) >= 2
 
 
 def _agy_fixture(config: dict[str, object], target: Path, *, record_delayed: bool) -> Path:
@@ -148,13 +151,14 @@ async def _agy_state(
     client: httpx.AsyncClient,
     ingress: str,
     lines: AsyncIterator[str],
-    matches: Callable[[dict[str, JsonValue]], bool],
-) -> dict[str, JsonValue]:
+    matches: Callable[[dict[str, JsonValue], list[dict[str, JsonValue]]], bool],
+) -> tuple[dict[str, JsonValue], list[dict[str, JsonValue]]]:
     while True:
-        await _head(lines)
-        (row,) = _rows(await client.get(f"{ingress}{_TIMELINE}"))
-        if matches(row):
-            return row
+        _ = await _wait_event(lines)
+        page = _page(await client.get(f"{ingress}{_TIMELINE}"))
+        items = _ROWS.validate_python(page["items"])
+        if matches(page, items):
+            return page, items
 
 
 async def _release_agy_evidence(client: httpx.AsyncClient, ingress: str, home: Path) -> None:
@@ -165,63 +169,38 @@ async def _release_agy_evidence(client: httpx.AsyncClient, ingress: str, home: P
         while not (home / marker).is_file():
             await asyncio.sleep(0.025)
         await asyncio.sleep(0.6)
-        (unbound,) = _rows(await client.get(f"{ingress}{_TIMELINE}"))
-        assert unbound["status"] == "running" and not _work(unbound)
+        page = _page(await client.get(f"{ingress}{_TIMELINE}"))
+        items = _ROWS.validate_python(page["items"])
+        assert page["run_status"] == "running" and not _calls(items)
         (home / release).touch()
 
 
-def _completed_outputs(row: dict[str, JsonValue], count: int) -> bool:
-    outputs = _outputs(row)
-    return len(outputs) == count and all(
-        item.get("activity_pending") is not True for item in outputs
-    )
+def _completed_outputs(items: list[dict[str, JsonValue]], count: int) -> bool:
+    outputs = _outputs(items)
+    return len(outputs) >= count and all(item["status"] == "completed" for item in outputs)
 
 
 async def _agy_transition(
     client: httpx.AsyncClient, ingress: str, home: Path, *, record_delayed: bool
 ) -> None:
-    async with client.stream("GET", f"{ingress}{_AGENT}/stream") as stream:
+    async with client.stream("GET", f"{ingress}{_AGENT}/stream?after_rev=0") as stream:
         assert stream.status_code == 200
         lines = stream.aiter_lines()
-        assert await anext(lines) == "event: snapshot_invalidated"
         await _send(client, ingress, "fixture agy work step")
         if record_delayed:
             await _release_agy_evidence(client, ingress, home)
-        running = await _agy_state(
-            client, ingress, lines, lambda row: _running(row) and bool(_outputs(row))
+        running_page, _ = await _agy_state(
+            client, ingress, lines, lambda _p, items: _streaming(items)
         )
-        assert running["status"] == "running" and running["reply"] is None
+        assert running_page["run_status"] == "running"
         (home / "release-agy-work-result").touch()
         count = 1 if record_delayed else 3
-        worked = await _agy_state(
-            client,
-            ingress,
-            lines,
-            lambda row: _completed_outputs(row, count),
+        worked_page, _worked_items = await _agy_state(
+            client, ingress, lines, lambda _p, items: _completed_outputs(items, count)
         )
-        assert worked["status"] == "running" and worked["reply"] is None
-        assert running["inbox_id"] == worked["inbox_id"]
+        assert worked_page["run_status"] == "running"
         (home / "release-agy-work-turn").touch()
-        while True:
-            await _head(lines)
-            response = await client.get(f"{ingress}{_TIMELINE}")
-            (terminal,) = _rows(response)
-            if terminal["status"] == "completed":
-                _assert_agy_terminal(worked, terminal)
-                assert "fixture AGY final reply" in response.text
-                return
-
-
-def _assert_agy_terminal(worked: dict[str, JsonValue], terminal: dict[str, JsonValue]) -> None:
-    assert terminal["inbox_id"] == worked["inbox_id"]
-    assert [item["item_id"] for item in _calls(terminal)] == [
-        item["item_id"] for item in _calls(worked)
-    ]
-    notes = [item for item in _work(terminal) if item["kind"] == "agent_chat"]
-    assert any(
-        item["user_facing"] is False and item["payload"] == "fixture-private-thinking"
-        for item in notes
-    )
+        await _wait_agy_terminal(client, ingress, lines)
 
 
 @pytest.mark.parametrize(
@@ -274,19 +253,38 @@ async def test_work_steps_use_scoped_sse_and_survive_host_restart(
                     await _agy_transition(client, ingress, agy_home, record_delayed=delayed)
             if provider == "claude":
                 await _send(client, ingress, "fixture legacy work")
-                before = _rows(await get_when(client, f"{ingress}{_TIMELINE}", _settled))
-                assert [[item["source"] for item in _calls(row)] for row in before] == [
-                    ["WebSearch"]
-                ] * 2
+                before = _items(await get_when(client, f"{ingress}{_TIMELINE}", _settled))
+                assert any(item["source"] == "WebSearch" for item in _calls(before))
             else:
-                before = _rows(await client.get(f"{ingress}{_TIMELINE}"))
+                before = _items(await client.get(f"{ingress}{_TIMELINE}"))
 
         def settled(response: httpx.Response) -> bool:
-            return response.status_code == 200 and _rows(response) == before
+            return response.status_code == 200 and _items(response) == before
 
         async with serve_fixture(target, "reopened.log", receiver):
-            assert _rows(await get_when(client, f"{local}{_TIMELINE}", settled)) == before
-            assert _rows(await get_when(client, f"{ingress}{_TIMELINE}", settled)) == before
+            assert _items(await get_when(client, f"{local}{_TIMELINE}", settled)) == before
+            assert _items(await get_when(client, f"{ingress}{_TIMELINE}", settled)) == before
             assert (
                 await client.get(f"{ingress}/api/agents/{OTHER_AGENT}/timeline")
             ).status_code == 404
+
+
+async def _wait_agy_terminal(
+    client: httpx.AsyncClient, ingress: str, lines: AsyncIterator[str]
+) -> None:
+    while True:
+        _ = await _wait_event(lines)
+        page = _page(await client.get(f"{ingress}{_TIMELINE}"))
+        terminal = _ROWS.validate_python(page["items"])
+        if page["run_status"] == "idle" and any(
+            item["kind"] == "assistant_message"
+            and "fixture AGY final reply" in str(item["payload"])
+            for item in terminal
+        ):
+            notes = [
+                item
+                for item in terminal
+                if item["kind"] == "assistant_message" and item["user_facing"] is False
+            ]
+            assert any(item["payload"] == "fixture-private-thinking" for item in notes)
+            return

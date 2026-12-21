@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
-from base.api_contracts.conversation.live_timeline import LiveTimelinePage
+from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
 from meiva.support.host_sdk import (
     AllocateShellSession,
     CompleteBackgroundShell,
@@ -63,7 +63,7 @@ class ShellSessions(Protocol):
 class LifecycleAccess:
     shells: ShellSessions | None = None
     restart: Callable[[UUID, RestartSelf, Callable[[], None]], Awaitable[None]] | None = None
-    timeline: Callable[[UUID, ReadSelfTimeline], Awaitable[LiveTimelinePage]] | None = None
+    timeline: Callable[[UUID, ReadSelfTimeline], Awaitable[TimelinePageV4]] | None = None
 
 
 class LifecycleCapability:
@@ -151,7 +151,7 @@ class LifecycleCapability:
 
     async def read_self_timeline(
         self, request: ReadSelfTimeline, caller: AgentCaller
-    ) -> LiveTimelinePage:
+    ) -> TimelinePageV4:
         reader = self._access.timeline
         if reader is None:
             raise RuntimeError("Self timeline is not configured on this host")
@@ -199,5 +199,5 @@ class LifecycleOperations:
 
     async def read_self_timeline(
         self, request: ReadSelfTimeline, caller: AgentCaller
-    ) -> LiveTimelinePage:
+    ) -> TimelinePageV4:
         return await self._lifecycle.read_self_timeline(request, caller)

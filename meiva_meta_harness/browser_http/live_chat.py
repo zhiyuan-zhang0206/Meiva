@@ -10,12 +10,37 @@ from fastapi.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
 from base.api_contracts.conversation.live_chat import ConversationStreamUnavailableError
+from base.api_contracts.runtime_event import MAX_SEQ
 
 type OpenConversationStream = Callable[
-    [UUID | int], AbstractAsyncContextManager[AsyncIterator[bytes]]
+    [UUID | int, int | None], AbstractAsyncContextManager[AsyncIterator[bytes]]
 ]
 
 _HEADERS = {"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"}
+
+
+def _parse_cursor_int(raw: str) -> int:
+    if not raw or not raw.isascii() or not raw.isdecimal():
+        raise HTTPException(400, "Invalid stream replay cursor")
+    if len(raw) > 1 and raw.startswith("0"):
+        raise HTTPException(400, "Invalid stream replay cursor")
+    parsed = int(raw)
+    if parsed > MAX_SEQ:
+        raise HTTPException(400, "Invalid stream replay cursor")
+    return parsed
+
+
+def parse_after_rev(request: Request) -> int | None:
+    """Parse `Last-Event-ID` (preferred) or `?after_rev=<Seq>`, failing closed with HTTP 400."""
+    query_params = request.query_params.multi_items()
+    if any(name != "after_rev" for name, _ in query_params):
+        raise HTTPException(400, "Unsupported Live Chat stream query parameter")
+    after_values = [value for name, value in query_params if name == "after_rev"]
+    if len(after_values) > 1:
+        raise HTTPException(400, "Duplicate after_rev query parameter")
+    header_raw = request.headers.get("last-event-id")
+    raw = header_raw if header_raw is not None else (after_values[0] if after_values else None)
+    return None if raw is None else _parse_cursor_int(raw)
 
 
 class _ConversationResponse(StreamingResponse):
@@ -41,15 +66,14 @@ async def stream_live_chat(
     authorized: Callable[[Request], bool],
     updating: asyncio.Event,
 ) -> StreamingResponse:
-    if "last-event-id" in request.headers or request.url.query:
-        raise HTTPException(400, "Live Chat streams do not accept replay parameters")
+    after_rev = parse_after_rev(request)
     if updating.is_set():
         raise HTTPException(503, "Live Chat stream is unavailable")
     if opener is None:
         raise HTTPException(503, "Live Chat stream is unavailable")
     async with AsyncExitStack() as stack:
         try:
-            upstream = await stack.enter_async_context(opener(agent))
+            upstream = await stack.enter_async_context(opener(agent, after_rev))
         except ConversationStreamUnavailableError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
         return _ConversationResponse(

@@ -1,77 +1,79 @@
 import { describe, expect, it } from "vitest";
 
-import { readLiveTimeline, type LiveTimelinePage } from "@/lib/transport/host/live-wire";
+import { readTimelinePageV4, type TimelinePageV4 } from "@/lib/transport/host/live-wire";
 
-import producer from "./fixtures/live-timeline-cli-turns.json";
-import { currentTimelineItems, liveEntries } from "./timeline";
+import { createTimelineState, mergeTimelinePage, orderedTimelineItems } from "./timeline";
 
-// The fixture is the host's own timeline output (`test_cli_turn_timeline.py` keeps it current): rows
-// one, two, three and top-level CLI turns before any input, after row one and after row three; each
-// page reads two newest-first rows with one opaque cursor.
-const agent = "0190a000-0000-7eea-84ea-97c355b164a5";
-
-function readAll(): LiveTimelinePage[] {
-  const pages: LiveTimelinePage[] = [];
-  let cursor: string | null = null;
-  for (const page of producer.pages) {
-    const parsed = readLiveTimeline(page, cursor);
-    pages.push(parsed);
-    if (parsed.next_cursor !== page.next_cursor) throw new Error("Fixture cursor mismatch.");
-    cursor = parsed.next_cursor;
-  }
-  return pages;
+function page(items: TimelinePageV4["items"], overrides: Partial<TimelinePageV4> = {}): TimelinePageV4 {
+  return readTimelinePageV4({
+    head_seq: "4",
+    head_rev: "5",
+    items,
+    next_before_seq: null,
+    next_after_seq: null,
+    active_turn_id: null,
+    run_status: "idle",
+    server_now: "2026-12-21T00:00:00Z",
+    ...overrides,
+  });
 }
 
-function said(pages: readonly LiveTimelinePage[]): string[] {
-  return liveEntries(pages).map((entry) => entry.entry_kind === "cli_turn" ? entry.reply ?? "" : entry.input);
-}
+describe("Timeline v4 pages", () => {
+  it("merges older pages and orders items strictly by BigInt seq", () => {
+    const newest = page([
+      {
+        seq: "10", rev: "11", item_id: "m10", kind: "assistant_message", status: "completed",
+        user_facing: true, show_timestamp: true, payload: "answer", body_state: "available", meta: {},
+      },
+    ], { head_seq: "10", head_rev: "11", next_before_seq: "10" });
+    const older = page([
+      {
+        seq: "2", rev: "2", item_id: "m2", kind: "user_message", status: "completed",
+        user_facing: true, show_timestamp: true, payload: "question", body_state: "available", meta: {},
+      },
+      {
+        seq: "9", rev: "9", item_id: "m9", kind: "system_note", status: "completed",
+        note_type: "peer_message", source: "agent:peer", user_facing: false, show_timestamp: true,
+        payload: "peer update", body_state: "available", meta: { input_sender_label: "Peer" },
+      },
+    ], { head_seq: "10", head_rev: "11", next_before_seq: null });
 
-describe("live Chat timeline pages from the host", () => {
-  it("shows each CLI turn once, top-level, across page boundaries", () => {
-    const pages = readAll();
-    expect(pages.map((page) => page.next_cursor)).toEqual([
-      "seq1:7",
-      "seq1:4",
-      null,
+    const state = mergeTimelinePage(createTimelineState(newest.items), older);
+    expect(orderedTimelineItems(state).map(({ item }) => item.item_id)).toEqual(["m2", "m9", "m10"]);
+  });
+
+  it("keeps the newer rev when merging overlapping pages", () => {
+    const initial = createTimelineState([
+      {
+        seq: "1", rev: "5", item_id: "m1", kind: "user_message", status: "completed",
+        user_facing: true, show_timestamp: true, payload: "settled", body_state: "available", meta: {},
+      },
     ]);
-    expect(said(pages)).toEqual([
-      "answer before any input", "one", "answer after one", "two", "three", "answer after three",
+    const stale = page([
+      {
+        seq: "1", rev: "1", item_id: "m1", kind: "user_message", status: "pending",
+        user_facing: true, show_timestamp: true, payload: "stale", body_state: "available", meta: {},
+      },
     ]);
-    const items = currentTimelineItems(pages, liveEntries(pages), "unavailable", agent);
-    expect(new Set(items.map((item) => item.item_id)).size).toBe(items.length);
-    expect(items.filter((item) => item.kind === "agent_chat").map((item) => item.payload))
-      .toEqual(expect.arrayContaining(["answer before any input", "answer after one", "answer after three"]));
+    const merged = mergeTimelinePage(initial, stale);
+    expect(merged.get("m1")?.item.status).toBe("completed");
+    expect(merged.get("m1")?.item.rev).toBe("5");
   });
 
-  it("reads a row from a peer agent that has a label and no number", () => {
-    const pages = readAll();
-    const two = liveEntries(pages).find((entry) => entry.entry_kind !== "cli_turn" && entry.input === "two");
-    expect(two).toMatchObject({ input_sender_label: "Peer", input_source: "other" });
-    expect(two).not.toHaveProperty("input_sender_alias");
-    const items = currentTimelineItems(pages, liveEntries(pages), "unavailable", agent);
-    const sent = items.find((item) => item.kind === "inbound_chat" && item.payload === "two");
-    expect(sent?.source).toBe("agent:0190a000-0000-7484-873b-dc20576b7fed?label=Peer");
-  });
-
-  it("reads an inbox row and a CLI turn that carry a field from a newer host", () => {
-    const [cli, three] = producer.pages[0].entries;
-    const newerCli = { ...cli, from_newer_host: 1 };
-    const newerRow = { ...three, from_newer_host: 1 };
-    const page = readLiveTimeline(
-      { ...producer.pages[0], entries: [newerCli, newerRow], from_newer_host: 1 },
-      null,
-    );
-    expect(said([page])).toEqual(["three", "answer after three"]);
-  });
-
-  it("rejects the whole page when a row is malformed", () => {
-    const [cli, three] = producer.pages[0].entries;
-    const borrowed = { entry_kind: "cli_turn", inbox_id: three.inbox_id, status: "completed", input: "", reply: "x" };
-    const unknown = { ...three, inbox_id: 9, entry_kind: "future_kind" };
-    const invalidTime = { ...cli, reply_created_at: "later" };
-    for (const row of [borrowed, unknown, invalidTime]) {
-      expect(() => readLiveTimeline({ ...producer.pages[0], entries: [cli, row, three] }, null))
-        .toThrow("Invalid live Chat");
-    }
+  it("rejects duplicate item_id or invalid kind in a Timeline v4 page", () => {
+    const dup = {
+      seq: "1", rev: "1", item_id: "dup", kind: "user_message", status: "completed",
+      user_facing: true, show_timestamp: true, payload: "a", body_state: "available", meta: {},
+    };
+    expect(() => readTimelinePageV4({
+      head_seq: "2", head_rev: "2", items: [dup, { ...dup, seq: "2", rev: "2" }],
+      next_before_seq: null, next_after_seq: null, active_turn_id: null, run_status: "idle",
+      server_now: "2026-12-21T00:00:00Z",
+    })).toThrow("duplicate item_id");
+    expect(() => readTimelinePageV4({
+      head_seq: "1", head_rev: "1", items: [{ ...dup, kind: "agent_code" }],
+      next_before_seq: null, next_after_seq: null, active_turn_id: null, run_status: "idle",
+      server_now: "2026-12-21T00:00:00Z",
+    })).toThrow("Invalid Timeline v4 item");
   });
 });

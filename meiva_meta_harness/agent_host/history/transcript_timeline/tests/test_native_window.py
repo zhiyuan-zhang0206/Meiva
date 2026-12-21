@@ -33,11 +33,11 @@ def test_native_inputs_are_private_and_a_proved_input_keeps_its_envelope(tmp_pat
         tmp_path / "native.jsonl", text + native + "".join(json.dumps(r) + "\n" for r in attached)
     )
     items = window(file, native_session=True, sent={"sent": [inbound(5)]}).timeline_items
-    inputs = [item for item in items if item.kind == "inbound_chat"]
+    inputs = [item for item in items if item.kind == "user_message"]
     assert [(item.inbound_id, item.source) for item in inputs] == [(5, "user"), (None, "native")]
     assert inputs[1].user_facing is False
-    assert all(not item.user_facing for item in items if item.kind == "agent_chat")
-    assert any(item.kind == "system_marker" and item.source == "background_task" for item in items)
+    assert all(not item.user_facing for item in items if item.kind == "assistant_message")
+    assert any(item.kind == "system_note" and item.source == "background_task" for item in items)
 
 
 def test_native_pages_keep_record_order_across_equal_missing_and_backward_dates(
@@ -79,10 +79,10 @@ def test_a_tool_result_later_in_the_page_keeps_its_call(tmp_path: Path) -> None:
     file = write(tmp_path / "interleaved.jsonl", "".join(lines))
     page = window(file, native_session=True, limit=3)
     assert [item.item.kind for item in page.items] == [
-        "agent_code",
-        "agent_reasoning",
-        "code_output",
-        "agent_chat",
+        "tool_call",
+        "reasoning",
+        "tool_call_output",
+        "assistant_message",
     ]
     assert page.before is not None and page.before <= page.items[0].offset
     assert page.items[0].call_id == page.items[2].call_id

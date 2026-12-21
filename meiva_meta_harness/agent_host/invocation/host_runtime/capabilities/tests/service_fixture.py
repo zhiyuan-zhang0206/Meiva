@@ -19,7 +19,6 @@ from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.harness.values import AgentRunStatus, AttachedRunStatus
 from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.host.status import LiveHostState
-from base.api_contracts.runtime_event import MAX_SEQ
 from base.clock import SYSTEM_TIMERS
 from base.host.env.processes import ProcessHomes
 from meiva.support.host_sdk import (
@@ -82,7 +81,7 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import (
 )
 from meiva_meta_harness.agent_host.invocation.inbound_result import HostDeliverReply
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest, OperationKey
-from meiva_meta_harness.domain.to_user.delivery.sqlite_store import inline_publications_before
+from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.host.net.read_snapshot import PeerRead
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
@@ -532,8 +531,11 @@ def capability_host(
                 conn,
                 _,
             ):
-                rows = inline_publications_before(conn, MAX_SEQ, 1)
-                return rows[0].content if rows else None
+                latest_item = TimelineStoreV4().latest_assistant_message(
+                    conn, user_facing_only=True
+                )
+                rows = [] if latest_item is None else [latest_item]
+                return rows[0].payload if rows else None
 
         found = await asyncio.to_thread(inline)
         if found is not None:

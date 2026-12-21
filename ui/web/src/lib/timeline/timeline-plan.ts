@@ -28,12 +28,12 @@ export function findOldestTimelineCursor(
     if (headNoteIds.has(it.item_id)) return false;
     return (
       !isReattachedTimelineContext(it) ||
-      (parts.rank > 0 && it.kind === "inbound_compact_summary")
+      (parts.rank > 0 && it.kind === "system_note" && it.note_type === "compact_summary")
     );
   };
   let oldest = items.find(isRealCursor);
   oldest ??= items.find((it, idx) => {
-    if (it.kind !== "inbound_compact_summary") return false;
+    if (it.kind !== "system_note" || it.note_type !== "compact_summary") return false;
     if (parseItemIdParts(it.item_id)?.rank !== 0) return false;
     return items
       .slice(0, idx)

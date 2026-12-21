@@ -45,10 +45,7 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
     OTHER_AGENT,
 )
 from meiva_meta_harness.domain.to_user.delivery.read_state import AdvanceSeen, apply_read_state
-from meiva_meta_harness.domain.to_user.delivery.timeline_row import (
-    latest_publication_seq,
-    record_publication_timeline_row,
-)
+from meiva_meta_harness.domain.to_user.delivery.sqlite_store import latest_publication_seq
 from meiva_meta_harness.fleet.config import read_fleet_bootstrap
 from meiva_meta_harness.host.host_bootstrap import meiva_token_file
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
@@ -340,17 +337,29 @@ def seed_publications(home: Path) -> Path:
     AGENT_DB.ensure(database, darwin=False, timeout_s=3)
     with AGENT_DB.write(database, darwin=False, timeout_s=3) as conn:
         authority.initialize(conn)
-        _ = conn.executemany(
-            "INSERT INTO agent_publications "
-            "(id, source_key, mode, content, runtime_source_key, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            [(*publication, created.isoformat()) for publication in publications],
-        )
-        for publication_id, _source_key, _mode, content, _ref in publications:
-            _ = record_publication_timeline_row(
-                conn, publication_id, "publication" if content is not None else "reply"
+        for publication_id, source_key, mode, content, _ref in publications:
+            _ = conn.execute(
+                "INSERT INTO timeline_items "
+                "(seq, rev, item_id, kind, status, user_facing, show_timestamp, payload, "
+                "body_state, created_at, source_key, meta_json) "
+                "VALUES (?, ?, ?, 'assistant_message', 'completed', 1, 1, ?, ?, ?, ?, ?)",
+                (
+                    publication_id,
+                    publication_id,
+                    f"pub:{source_key}",
+                    content if content is not None else "",
+                    "available" if content is not None else "unavailable",
+                    created.isoformat(),
+                    source_key,
+                    f'{{"reply_mode":"{mode}"}}',
+                ),
             )
-        apply_read_state(conn, AdvanceSeen(1), latest_delivery_seq=latest_publication_seq)
+            _ = conn.execute(
+                "INSERT INTO timeline_meta (singleton, rev) VALUES (1, ?) "
+                "ON CONFLICT(singleton) DO UPDATE SET rev = MAX(timeline_meta.rev, excluded.rev)",
+                (publication_id,),
+            )
+        apply_read_state(conn, AdvanceSeen(12000), latest_delivery_seq=latest_publication_seq)
     return database
 
 

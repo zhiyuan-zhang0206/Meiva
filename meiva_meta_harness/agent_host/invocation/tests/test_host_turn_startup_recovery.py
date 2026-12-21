@@ -223,11 +223,13 @@ async def test_startup_projects_a_closed_delivered_turn_and_does_not_redeliver(
         turn = read_projected_turn_for_inbox(conn, inbox_id)
     assert turn is not None and turn.status is ProjectedTurnStatus.COMPLETED
     assert turn.result.session_id == _SESSION
-    assert turn.publication_id is not None
+    assert turn.reply_item_id is not None
     await _recover(writes, config)
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert read_projected_turn_for_inbox(conn, inbox_id) == turn
-        assert conn.execute("SELECT COUNT(*) FROM agent_publications").fetchone() == (1,)
+        assert conn.execute(
+            "SELECT COUNT(*) FROM timeline_items WHERE kind = 'assistant_message' AND source_key IS NOT NULL"
+        ).fetchone() == (1,)
 
 
 async def test_startup_projects_consumed_open_input_as_interrupted(
@@ -248,4 +250,4 @@ async def test_startup_projects_consumed_open_input_as_interrupted(
         turn = read_projected_turn_for_inbox(conn, inbox_id)
     assert turn is not None
     assert turn.status is ProjectedTurnStatus.INTERRUPTED
-    assert turn.publication_id is None
+    assert turn.reply_item_id is None

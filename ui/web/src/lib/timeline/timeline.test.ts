@@ -12,7 +12,7 @@ let _id_counter_fix = 0;
 function item(overrides: Partial<BackendTimelineItem>): BackendTimelineItem {
   return {
     item_id: `fix.${++_id_counter_fix}`,
-    kind: "agent_chat",
+    kind: "assistant_message",
     source: null,
     payload: "",
     created_at: "2026-01-01T00:00:00Z",
@@ -25,25 +25,25 @@ function item(overrides: Partial<BackendTimelineItem>): BackendTimelineItem {
 describe("standingHeadNoteIds", () => {
   it("returns the contiguous system_marker run right after 0.0", () => {
     const items = [
-      item({ item_id: "0.0", kind: "system_prompt" }),
-      item({ item_id: "1.0", kind: "system_marker", source: "exec_timeout" }),
-      item({ item_id: "2.0", kind: "system_marker", source: "timezone" }),
-      item({ item_id: "3.0", kind: "system_marker", source: "memory" }),
-      item({ item_id: "4.0", kind: "system_marker", source: "agent_id" }),
-      item({ item_id: "5.0", kind: "system_marker", source: "agent_memory" }),
-      item({ item_id: "6.0", kind: "inbound_compact_summary" }),
+      item({ item_id: "0.0", kind: "system_note", note_type: "platform_notice" }),
+      item({ item_id: "1.0", kind: "system_note", source: "exec_timeout" }),
+      item({ item_id: "2.0", kind: "system_note", source: "timezone" }),
+      item({ item_id: "3.0", kind: "system_note", source: "memory" }),
+      item({ item_id: "4.0", kind: "system_note", source: "agent_id" }),
+      item({ item_id: "5.0", kind: "system_note", source: "agent_memory" }),
+      item({ item_id: "6.0", kind: "system_note", note_type: "compact_summary", note_harness: "meiva" }),
     ];
     expect(standingHeadNoteIds(items)).toEqual(new Set(["1.0", "2.0", "3.0", "4.0", "5.0"]));
   });
 
   it("stops the run at the first non-marker (compact summary / real item)", () => {
     const items = [
-      item({ item_id: "0.0", kind: "system_prompt" }),
-      item({ item_id: "1.0", kind: "system_marker", source: "exec_timeout" }),
-      item({ item_id: "2.0", kind: "inbound_compact_summary" }),
+      item({ item_id: "0.0", kind: "system_note", note_type: "platform_notice" }),
+      item({ item_id: "1.0", kind: "system_note", source: "exec_timeout" }),
+      item({ item_id: "2.0", kind: "system_note", note_type: "compact_summary", note_harness: "meiva" }),
       // Mid-conversation markers are NOT head notes — they sit after real items.
-      item({ item_id: "3.0", kind: "inbound_chat" }),
-      item({ item_id: "4.0", kind: "system_marker", source: "memory" }),
+      item({ item_id: "3.0", kind: "user_message" }),
+      item({ item_id: "4.0", kind: "system_note", source: "memory" }),
     ];
     expect(standingHeadNoteIds(items)).toEqual(new Set(["1.0"]));
   });
@@ -54,17 +54,17 @@ describe("standingHeadNoteIds", () => {
     // notes, and must end the run — otherwise old data would be re-attached
     // to every window and skipped in paging.
     const items = [
-      item({ item_id: "0.0", kind: "system_prompt" }),
-      item({ item_id: "1.0", kind: "system_marker", source: "exec_timeout" }),
-      item({ item_id: "2.0", kind: "system_marker", source: null, payload: "legacy" }),
-      item({ item_id: "3.0", kind: "system_marker", source: "memory" }),
+      item({ item_id: "0.0", kind: "system_note", note_type: "platform_notice" }),
+      item({ item_id: "1.0", kind: "system_note", source: "exec_timeout" }),
+      item({ item_id: "2.0", kind: "system_note", source: null, payload: "legacy" }),
+      item({ item_id: "3.0", kind: "system_note", source: "memory" }),
     ];
     expect(standingHeadNoteIds(items)).toEqual(new Set(["1.0"]));
   });
 
   it("returns an empty set when there is no 0.0 prompt", () => {
     expect(
-      standingHeadNoteIds([item({ item_id: "1.0", kind: "system_marker", source: "memory" })]),
+      standingHeadNoteIds([item({ item_id: "1.0", kind: "system_note", source: "memory" })]),
     ).toEqual(new Set());
   });
 
@@ -74,25 +74,25 @@ describe("standingHeadNoteIds", () => {
 
   it("does not treat historical segment head notes as current head notes", () => {
     const items = [
-      item({ item_id: "s2.cpid2.0.0", kind: "system_prompt" }),
-      item({ item_id: "s2.cpid2.1.0", kind: "system_marker", source: "exec_timeout" }),
-      item({ item_id: "0.0", kind: "system_prompt" }),
-      item({ item_id: "1.0", kind: "system_marker", source: "exec_timeout" }),
-      item({ item_id: "2.0", kind: "system_marker", source: "memory" }),
-      item({ item_id: "6.0", kind: "inbound_compact_summary" }),
+      item({ item_id: "s2.cpid2.0.0", kind: "system_note", note_type: "platform_notice" }),
+      item({ item_id: "s2.cpid2.1.0", kind: "system_note", source: "exec_timeout" }),
+      item({ item_id: "0.0", kind: "system_note", note_type: "platform_notice" }),
+      item({ item_id: "1.0", kind: "system_note", source: "exec_timeout" }),
+      item({ item_id: "2.0", kind: "system_note", source: "memory" }),
+      item({ item_id: "6.0", kind: "system_note", note_type: "compact_summary", note_harness: "meiva" }),
     ];
     expect(standingHeadNoteIds(items)).toEqual(new Set(["1.0", "2.0"]));
   });
 
   it("returns external harness contiguous system_marker run right after h0.0", () => {
     const items = [
-      item({ item_id: "h0.0", kind: "system_prompt" }),
-      item({ item_id: "h1.0", kind: "system_marker", source: "exec_timeout" }),
-      item({ item_id: "h2.0", kind: "system_marker", source: "timezone" }),
-      item({ item_id: "h3.0", kind: "system_marker", source: "memory" }),
-      item({ item_id: "h4.0", kind: "system_marker", source: "agent_id" }),
-      item({ item_id: "h5.0", kind: "system_marker", source: "agent_memory" }),
-      item({ item_id: "h1161.0", kind: "agent_chat" }),
+      item({ item_id: "h0.0", kind: "system_note", note_type: "platform_notice" }),
+      item({ item_id: "h1.0", kind: "system_note", source: "exec_timeout" }),
+      item({ item_id: "h2.0", kind: "system_note", source: "timezone" }),
+      item({ item_id: "h3.0", kind: "system_note", source: "memory" }),
+      item({ item_id: "h4.0", kind: "system_note", source: "agent_id" }),
+      item({ item_id: "h5.0", kind: "system_note", source: "agent_memory" }),
+      item({ item_id: "h1161.0", kind: "assistant_message" }),
     ];
     expect(standingHeadNoteIds(items)).toEqual(
       new Set(["h1.0", "h2.0", "h3.0", "h4.0", "h5.0"]),
@@ -101,12 +101,12 @@ describe("standingHeadNoteIds", () => {
 
   it("stops the run at lifecycle_* or unknown system_marker sources", () => {
     const items = [
-      item({ item_id: "0.0", kind: "system_prompt" }),
-      item({ item_id: "1.0", kind: "system_marker", source: "exec_timeout" }),
-      item({ item_id: "2.0", kind: "system_marker", source: "lifecycle_resurrect" }),
-      item({ item_id: "3.0", kind: "system_marker", source: "lifecycle_restart" }),
-      item({ item_id: "4.0", kind: "system_marker", source: "impersonation" }),
-      item({ item_id: "5.0", kind: "system_marker", source: "memory" }),
+      item({ item_id: "0.0", kind: "system_note", note_type: "platform_notice" }),
+      item({ item_id: "1.0", kind: "system_note", source: "exec_timeout" }),
+      item({ item_id: "2.0", kind: "system_note", source: "lifecycle_resurrect" }),
+      item({ item_id: "3.0", kind: "system_note", source: "lifecycle_restart" }),
+      item({ item_id: "4.0", kind: "system_note", source: "impersonation" }),
+      item({ item_id: "5.0", kind: "system_note", source: "memory" }),
     ];
     expect(standingHeadNoteIds(items)).toEqual(new Set(["1.0"]));
   });

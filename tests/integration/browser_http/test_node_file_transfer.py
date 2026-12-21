@@ -13,6 +13,7 @@ from base.agents.to_user.models import WorkspaceDirListing, WorkspaceFileRespons
 from base.api_contracts.conversation.quote import HostChatQuote
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from meiva_meta_harness.domain.to_user.host_workspace import WorkspaceFileChunk
+from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     get_when,
@@ -21,9 +22,6 @@ from tests.integration.browser_http.node_fixture import (
     user_key,
 )
 from tests.integration.browser_http.node_user_fixture import configure_user_relay
-from tests.integration.browser_http.test_node_user_relay_process import (
-    seed_prior_chat,
-)
 
 _AGENT = f"/api/agents/{AGENT}"
 _FILE = UUID("0190a000-0000-4000-9000-00000000f007")
@@ -50,15 +48,23 @@ class _AttachmentRef(BaseModel):
     id: UUID
 
 
-class _Turn(BaseModel):
-    status: str
+class _ItemMeta(BaseModel):
     attachments: list[_AttachmentRef] = []
     quote: HostChatQuote | None = None
-    reply: str | None = None
+
+
+class _Item(BaseModel):
+    kind: str
+    status: str
+    user_facing: bool
+    payload: str
+    inbox_id: int | None = None
+    meta: _ItemMeta = _ItemMeta()
 
 
 class _Timeline(BaseModel):
-    entries: list[_Turn]
+    items: list[_Item]
+    run_status: str
 
 
 async def _upload(
@@ -158,7 +164,7 @@ async def _exercise_message(
     assert (owned / "request.bin").read_bytes() == _CONTENT
     assert private_name.read_text() == "Unrelated existing workspace file"
     await _exercise_download(client)
-    await _check_agent_reply(client, quote)
+    await _check_agent_reply(client, saved.inbox_id, quote)
 
 
 async def _exercise_download(client: httpx.AsyncClient) -> None:
@@ -171,29 +177,46 @@ async def _exercise_download(client: httpx.AsyncClient) -> None:
     assert (await client.get(f"{_BLOB}")).status_code == 200
 
 
-def _has_completed_turn(response: httpx.Response) -> bool:
-    if response.status_code != 200:
-        return False
-    return any(
-        row.status == "completed" for row in _Timeline.model_validate_json(response.content).entries
+def _turn_pair(items: list[_Item], inbox_id: int) -> tuple[_Item, _Item] | None:
+    idx = next((i for i, item in enumerate(items) if item.inbox_id == inbox_id), None)
+    if idx is None or items[idx].status != "completed":
+        return None
+    next_user = next(
+        (i for i in range(idx + 1, len(items)) if items[i].inbox_id is not None), len(items)
     )
+    reply = next(
+        (
+            item
+            for item in items[idx + 1 : next_user]
+            if item.kind == "assistant_message" and item.user_facing and item.status == "completed"
+        ),
+        None,
+    )
+    return None if reply is None else (items[idx], reply)
 
 
 class _Rejection(BaseModel):
     code: str
 
 
-async def _check_agent_reply(client: httpx.AsyncClient, quote: HostChatQuote | None) -> None:
-    timeline = f"{_AGENT}/timeline?order=desc"
-    done = await get_when(
-        client,
-        timeline,
-        _has_completed_turn,
-    )
-    [turn] = _Timeline.model_validate_json(done.content).entries
-    assert turn.attachments[0].id == _FILE
-    assert turn.quote == quote
-    assert turn.reply == (
+async def _check_agent_reply(
+    client: httpx.AsyncClient, inbox_id: int, quote: HostChatQuote | None
+) -> None:
+    timeline = f"{_AGENT}/timeline?limit=50"
+
+    def ready(response: httpx.Response) -> bool:
+        if response.status_code != 200:
+            return False
+        tl = _Timeline.model_validate_json(response.content)
+        return tl.run_status == "idle" and _turn_pair(tl.items, inbox_id) is not None
+
+    done = await get_when(client, timeline, ready)
+    pair = _turn_pair(_Timeline.model_validate_json(done.content).items, inbox_id)
+    assert pair is not None
+    user_item, reply = pair
+    assert user_item.meta.attachments[0].id == _FILE
+    assert user_item.meta.quote == quote
+    assert reply.payload == (
         "[Agent generated file](./sent-report.md)\n\n![Agent generated image](./sent-image.png)"
     )
     response = await client.get(
@@ -217,7 +240,7 @@ async def _exercise_image_and_resume(
     await _upload(client, file_id=file_id, name="shot.png", data=png)
     await _upload(client, file_id=fake_id, name="not-an-image.png", data=b"File reference only")
     href = f"{_AGENT}/inbox"
-    timeline = f"{_AGENT}/timeline?order=desc"
+    timeline = f"{_AGENT}/timeline?limit=50"
     for key, prompt, ids in (
         ("with-image", "Look at the screenshot.", [str(file_id), str(fake_id)]),
         ("after-image", "Continue the conversation.", []),
@@ -233,16 +256,23 @@ async def _exercise_image_and_resume(
             },
         )
         assert accepted.status_code == 200, accepted.text
+        inbox_id = _Receipt.model_validate_json(accepted.content).inbox_id
 
-        def completed_latest(response: httpx.Response, expected: str = prompt) -> bool:
+        def completed_latest(
+            response: httpx.Response, target_inbox: int = inbox_id, expected: str = prompt
+        ) -> bool:
             if response.status_code != 200:
                 return False
-            row = _Timeline.model_validate_json(response.content).entries[0]
-            return row.status == "completed" and (row.reply or "").endswith(expected)
+            tl = _Timeline.model_validate_json(response.content)
+            pair = _turn_pair(tl.items, target_inbox)
+            return (
+                tl.run_status == "idle" and pair is not None and pair[1].payload.endswith(expected)
+            )
 
         settled = await get_when(client, timeline, completed_latest)
-        row = _Timeline.model_validate_json(settled.content).entries[0]
-        assert row.quote == reference
+        pair = _turn_pair(_Timeline.model_validate_json(settled.content).items, inbox_id)
+        assert pair is not None
+        assert pair[0].meta.quote == reference
     assert (target / "workspace" / "uploads" / str(fake_id) / "not-an-image.png").is_file()
     launches = (target / ".claude" / "launches").read_text().splitlines()
     assert len(launches) == 1
@@ -282,21 +312,31 @@ async def test_files_and_chat_attachments_follow_the_host_over_real_http(
         await _exercise_workspace(client, mini / "workspace")
         quote = None
         if with_quote:
-            seed_prior_chat(
+            _seed_prior_item(
                 mini / "state" / "agents" / str(AGENT) / "agent.db",
-                [
-                    {
-                        "id": _PRIOR,
-                        "role": "assistant",
-                        "content": "Earlier report.",
-                        "created_at": "2026-12-13T00:00:00Z",
-                    }
-                ],
+                f"prior:{_PRIOR}",
+                "Earlier report.",
             )
             quote = HostChatQuote(
-                source_item_id=f"host-prior:{AGENT}:{_PRIOR}",
+                source_item_id=f"prior:{_PRIOR}",
                 role="assistant",
                 text="Earlier report.",
             )
         await _exercise_message(client, mini / "workspace", quote=quote)
         await _exercise_image_and_resume(client, mini, quote=quote)
+
+
+def _seed_prior_item(database: Path, item_id: str, content: str) -> None:
+    with AGENT_DB.write(database, darwin=False, timeout_s=5.0) as conn:
+        _ = conn.execute(
+            "INSERT INTO timeline_items "
+            "(seq, rev, item_id, kind, status, user_facing, show_timestamp, payload, "
+            "body_state, created_at, meta_json) "
+            "VALUES (1, 1, ?, 'assistant_message', 'completed', 1, 1, ?, "
+            "'available', '2026-12-13T00:00:00+00:00', '{}')",
+            (item_id, content),
+        )
+        _ = conn.execute(
+            "INSERT INTO timeline_meta (singleton, rev) VALUES (1, 1) "
+            "ON CONFLICT(singleton) DO UPDATE SET rev = MAX(timeline_meta.rev, 1)"
+        )

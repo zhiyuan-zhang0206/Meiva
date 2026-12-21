@@ -13,7 +13,7 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.live_timeline import LiveTimelinePage
+from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
 from base.api_contracts.external_bridge.wire import (
     BRIDGE_EVENTS,
     PAIRING_HEADER,
@@ -236,10 +236,10 @@ async def _agent_status(client: httpx.AsyncClient, agent: UUID) -> str:
 async def _timeline_run_status(client: httpx.AsyncClient, agent: UUID) -> AttachedRunStatus:
     reply = await client.get(
         f"/api/agents/{agent}/timeline",
-        params={"order": "desc", "before_prior_id": "latest"},
+        params={"limit": "1"},
     )
     assert reply.status_code == 200, reply.text
-    status = LiveTimelinePage.model_validate_json(reply.content).attached_run_status
+    status = TimelinePageV4.model_validate_json(reply.content).run_status
     assert status is not None
     return status
 

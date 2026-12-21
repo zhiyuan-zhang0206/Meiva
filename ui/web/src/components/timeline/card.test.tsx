@@ -10,7 +10,7 @@
  * afterEach(cleanup), which unmounts and clears those intervals per test.
 
  */
-import { Bot, Mail } from "lucide-react";
+import { Bot } from "lucide-react";
 import { Profiler } from "react";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
@@ -72,138 +72,151 @@ describe("messageCardConfig", () => {
       "status:Cancellation requested.",
       "compact_request:abc",
     ]) {
-      expect(messageCardConfig(item("system_marker", { source: null, payload }))).toBeNull();
+      expect(messageCardConfig(item("system_note", { source: null, payload }))).toBeNull();
     }
   });
 
-  it("system_prompt → monochrome System prompt label, fixed default collapsed", () => {
-    const cfg = messageCardConfig(item("system_prompt", { payload: "hello" }));
+  it("system_note without note_type falls back to Layer 1 default System note card", () => {
+    const cfg = messageCardConfig(item("system_note", { payload: "hello" }));
     expect(cfg).not.toBeNull();
     expect(cfg!.rich).toBeNull();
-    expect(cfg!.title).toBe("System prompt");
+    expect(cfg!.icon?.displayName).toBe("StickyNote");
+    expect(cfg!.title).toBe("System note");
     expect(cfg!.fixedDefault).toBe(false);
   });
 
   it("agent_reasoning → rich=reasoning, collapsed when a None-mode turn is opened", () => {
-    const cfg = messageCardConfig(item("agent_reasoning"));
+    const cfg = messageCardConfig(item("reasoning"));
     expect(cfg!.rich).toBe("reasoning");
     // A turn opened by hand keeps its children collapsed.
     expect(cfg!.fixedDefault).toBe(false);
   });
 
   it("agent_code → rich=code", () => {
-    const cfg = messageCardConfig(item("agent_code"));
+    const cfg = messageCardConfig(item("tool_call"));
     expect(cfg!.rich).toBe("code");
   });
 
-  it("attach → paperclip card, collapsed by default", () => {
-    const cfg = messageCardConfig(item("attach"));
+  it("attach → Layer 2 meiva paperclip card, collapsed by default", () => {
+    const cfg = messageCardConfig(item("system_note", { note_type: "attach", note_harness: "meiva" }));
     expect(cfg).not.toBeNull();
     expect(cfg!.icon?.displayName).toBe("Paperclip");
-    expect(cfg!.title).toBe("Attached files");
+    expect(cfg!.title).toBe("Attachment");
     expect(cfg!.fixedDefault).toBe(false);
     expect(cfg!.showTimestamp).toBe(true);
   });
 
   it("code_output → rich=output", () => {
-    const cfg = messageCardConfig(item("code_output"));
+    const cfg = messageCardConfig(item("tool_call_output"));
     expect(cfg!.rich).toBe("output");
   });
 
   it("agent_chat → Bot icon, no rich, title='Meiva', expanded by default in both primary and secondary contexts", () => {
-    const cfg = messageCardConfig(item("agent_chat"));
+    const cfg = messageCardConfig(item("assistant_message"));
     expect(cfg!.rich).toBeNull();
     expect(cfg!.icon).toBe(Bot);
     expect(cfg!.title).toBe("Meiva");
     expect(cfg!.fixedDefault).toBe(true);
     expect(cfg!.copy).toBe(true);
 
-    const internalCfg = messageCardConfig(item("agent_chat", { user_facing: false }));
+    const internalCfg = messageCardConfig(item("assistant_message", { user_facing: false }));
     expect(internalCfg!.fixedDefault).toBe(true);
     expect(internalCfg!.copy).toBe(true);
   });
 
   it("agent_chat partial → title includes '(streaming…)'", () => {
-    const cfg = messageCardConfig(item("agent_chat", { partial: true }));
+    const cfg = messageCardConfig(item("assistant_message", { partial: true }));
     expect(cfg!.title).toContain("(streaming…)");
   });
 
   it("agent_chat interrupted → title does not include '(streaming interrupted)'", () => {
-    const cfg = messageCardConfig(item("agent_chat", { interrupted: true }));
+    const cfg = messageCardConfig(item("assistant_message", { interrupted: true }));
     expect(cfg!.title).not.toContain("(streaming interrupted)");
   });
 
   it("inbound_chat source=user → Human", () => {
-    const cfg = messageCardConfig(item("inbound_chat", { source: "user" }));
+    const cfg = messageCardConfig(item("user_message", { source: "user" }));
     expect(cfg!.title).toBe("Human");
   });
 
-  it("inbound_chat source=agent:42 → Mail icon and Message from an agent", () => {
-    const cfg = messageCardConfig(item("inbound_chat", { source: "agent:42" }));
-    expect(cfg!.icon).toBe(Mail);
+  it("system_note peer_message → Layer 1 MessagesSquare icon and sender badge", () => {
+    const cfg = messageCardConfig(item("system_note", { note_type: "peer_message", source: "agent:42" }));
+    expect(cfg!.icon?.displayName).toBe("MessagesSquare");
     expect(cfg!.icon).not.toBe(Bot);
-    expect(cfg!.title).toBe("Message from an agent");
+    expect(cfg!.title).toBe("Peer message · agent:42");
     expect(cfg!.fixedDefault).toBe(false);
+    expect(cfg!.copy).toBe(true);
   });
 
-  it("resolves the sender of historical UUID sources from the live roster with Mail icon", () => {
+  it("resolves peer_message sender label and alias cleanly", () => {
     const id = "0190a000-0000-7000-8000-00000000f00f";
-    const inbound = item("inbound_chat", { source: `agent:${id}` });
+    const inbound = item("system_note", { note_type: "peer_message", source: `agent:${id}` });
 
     const unknownCfg = messageCardConfig(inbound);
-    expect(unknownCfg?.icon).toBe(Mail);
-    expect(unknownCfg?.title).toBe(`Message from Agent ${id}`);
+    expect(unknownCfg?.icon?.displayName).toBe("MessagesSquare");
+    expect(unknownCfg?.title).toBe(`Peer message · agent:${id}`);
 
-    const aliasCfg = messageCardConfig(inbound, new Map([[id, { alias: "9934" }]]));
-    expect(aliasCfg?.icon).toBe(Mail);
-    expect(aliasCfg?.title).toBe("Message from an agent");
+    const aliasCfg = messageCardConfig(
+      item("system_note", {
+        note_type: "peer_message",
+        source: `agent:${id}`,
+        input_sender_alias: "9934",
+        input_sender_label: "Worker",
+      }),
+    );
+    expect(aliasCfg?.icon?.displayName).toBe("MessagesSquare");
+    expect(aliasCfg?.title).toBe("Peer message · Worker");
 
-    const labelCfg = messageCardConfig(inbound, new Map([[id, { label: "Gateway Sessions" }]]));
-    expect(labelCfg?.icon).toBe(Mail);
-    expect(labelCfg?.title).toBe("Message from Gateway Sessions");
+    const labelCfg = messageCardConfig(
+      item("system_note", { note_type: "peer_message", source: `agent:${id}`, input_sender_label: "Gateway Sessions" }),
+    );
+    expect(labelCfg?.icon?.displayName).toBe("MessagesSquare");
+    expect(labelCfg?.title).toBe("Peer message · Gateway Sessions");
 
-    const bothCfg = messageCardConfig(inbound, new Map([[id, { alias: "9934", label: "Gateway Sessions" }]]));
-    expect(bothCfg?.icon).toBe(Mail);
-    expect(bothCfg?.title).toBe("Message from Gateway Sessions");
+    const bothCfg = messageCardConfig(
+      item("system_note", {
+        note_type: "peer_message",
+        source: `agent:${id}`,
+        input_sender_alias: "9934",
+        input_sender_label: "Gateway Sessions",
+      }),
+    );
+    expect(bothCfg?.icon?.displayName).toBe("MessagesSquare");
+    expect(bothCfg?.title).toBe("Peer message · Gateway Sessions");
   });
 
-  it("keeps external agent messages collapsed with Mail icon and Message from wording", () => {
-    const cfg = messageCardConfig(item("inbound_chat", { source: "external_agent:codex" }));
-    expect(cfg?.icon).toBe(Mail);
+  it("keeps external peer messages collapsed with MessagesSquare icon and peer badge", () => {
+    const cfg = messageCardConfig(item("system_note", { note_type: "peer_message", source: "external_agent:codex" }));
+    expect(cfg?.icon?.displayName).toBe("MessagesSquare");
     expect(cfg?.icon).not.toBe(Bot);
-    expect(cfg?.title).toBe("Message from external agent codex");
+    expect(cfg?.title).toBe("Peer message · external_agent:codex");
     expect(cfg?.fixedDefault).toBe(false);
   });
 
-  it("classifies system inbound_chat sources and keeps them collapsed by default", () => {
-    const shellCfg = messageCardConfig(item("inbound_chat", { source: "shell:3" }));
-    expect(shellCfg!.title).toBe("Shell");
-    expect(shellCfg!.fixedDefault).toBe(false);
+  it("keeps platform_notice and question_answer system_notes collapsed by default", () => {
+    const qaCfg = messageCardConfig(item("system_note", { note_type: "question_answer", source: "reply" }));
+    expect(qaCfg!.icon?.displayName).toBe("MessageCircleCheck");
+    expect(qaCfg!.title).toBe("Question answer");
+    expect(qaCfg!.fixedDefault).toBe(false);
 
-    const watcherCfg = messageCardConfig(item("inbound_chat", { source: "watcher:7" }));
-    expect(watcherCfg!.title).toBe("Watcher");
-    expect(watcherCfg!.fixedDefault).toBe(false);
-
-    const scheduleCfg = messageCardConfig(item("inbound_chat", { source: "schedule:1" }));
-    expect(scheduleCfg!.title).toBe("Schedule");
-    expect(scheduleCfg!.fixedDefault).toBe(false);
-
-    const kernelCfg = messageCardConfig(item("inbound_chat", { source: "kernel" }));
-    expect(kernelCfg!.title).toBe("System");
-    expect(kernelCfg!.fixedDefault).toBe(false);
+    const noticeCfg = messageCardConfig(item("system_note", { note_type: "platform_notice", source: "schedule:1", payload: "status:Tick" }));
+    expect(noticeCfg!.title).toBe("System notice");
+    expect(noticeCfg!.fixedDefault).toBe(false);
   });
 
-  it("inbound_compact → differentiated labels", () => {
-    const cfgSummary = messageCardConfig(item("inbound_compact_summary"));
-    expect(cfgSummary!.title).toBe("Compact summary");
+  it("Layer 2 meiva compact notes → differentiated registry labels", () => {
+    const cfgSummary = messageCardConfig(item("system_note", { note_type: "compact_summary", note_harness: "meiva" }));
+    expect(cfgSummary!.icon?.displayName).toBe("Archive");
+    expect(cfgSummary!.title).toBe("Context summary");
 
-    const cfgRequest = messageCardConfig(item("inbound_compact_request"));
+    const cfgRequest = messageCardConfig(item("system_note", { note_type: "compact_request", note_harness: "meiva" }));
+    expect(cfgRequest!.icon?.displayName).toBe("Minimize2");
     expect(cfgRequest!.title).toBe("Compact request");
   });
 
   it("system_marker lifecycle_terminate → Terminated with monochrome header", () => {
     const cfg = messageCardConfig(
-      item("system_marker", { source: "lifecycle_terminate" }),
+      item("system_note", { source: "lifecycle_terminate" }),
     );
     expect(cfg!.title).toBe("Terminated");
     expect(cfg!.fixedDefault).toBe(false);
@@ -211,7 +224,7 @@ describe("messageCardConfig", () => {
 
   it("system_marker memory → Memory with monochrome header, collapsed by default", () => {
     for (const src of ["memory", "agent_memory"]) {
-      const cfg = messageCardConfig(item("system_marker", { source: src }));
+      const cfg = messageCardConfig(item("system_note", { source: src }));
       expect(cfg!.title).toBe("Memory");
       expect(cfg!.fixedDefault).toBe(false);
     }
@@ -226,20 +239,20 @@ describe("messageCardConfig", () => {
       "heartbeat",
       "security",
     ]) {
-      const cfg = messageCardConfig(item("system_marker", { source: src }));
+      const cfg = messageCardConfig(item("system_note", { source: src }));
       expect(cfg!.title).toBe("Note");
       expect(cfg!.fixedDefault).toBe(false);
     }
   });
 
   it("classifies archived notes, background_task, status, error, and unrecognized system_markers as collapsed cards", () => {
-    const taskCfg = messageCardConfig(item("system_marker", { source: "task", payload: "Task updated" }));
+    const taskCfg = messageCardConfig(item("system_note", { source: "task", payload: "Task updated" }));
     expect(taskCfg!.title).toBe("Note");
     expect(taskCfg!.fixedDefault).toBe(false);
 
     for (const src of ["background_task", "task-notification"]) {
       const bgCfg = messageCardConfig(
-        item("system_marker", { source: src, payload: "status:Task finished" }),
+        item("system_note", { source: src, payload: "status:Task finished" }),
       );
       expect(bgCfg!.title).toBe("Background task");
       expect(bgCfg!.fixedDefault).toBe(false);
@@ -247,21 +260,21 @@ describe("messageCardConfig", () => {
 
     for (const src of [null, "scheduled_wake", "queued_input_revived", "unknown"]) {
       const noticeCfg = messageCardConfig(
-        item("system_marker", { source: src, payload: "status:Retrying attempt 2" }),
+        item("system_note", { source: src, payload: "status:Retrying attempt 2" }),
       );
       expect(noticeCfg!.title).toBe("System notice");
       expect(noticeCfg!.fixedDefault).toBe(false);
     }
 
     const errCfg = messageCardConfig(
-      item("system_marker", { source: null, payload: "error:boom" }),
+      item("system_note", { source: null, payload: "error:boom" }),
     );
     expect(errCfg!.title).toBe("Error");
     expect(errCfg!.fixedDefault).toBe(false);
     expect(errCfg!.ownQuoteBody).toBe(true);
 
     const switchCfg = messageCardConfig(
-      item("system_marker", {
+      item("system_note", {
         source: "harness_switch",
         payload: "Switched harness: antigravity -> claude_code (claude-sonnet-5-5)",
       }),
@@ -271,21 +284,21 @@ describe("messageCardConfig", () => {
     expect(switchCfg!.ownQuoteBody).toBe(false);
 
     const unknownHarnessCfg = messageCardConfig(
-      item("system_marker", { source: "harness_switch", payload: "Switched harness: kimi_code -> meiva" }),
+      item("system_note", { source: "harness_switch", payload: "Switched harness: kimi_code -> meiva" }),
     );
     expect(unknownHarnessCfg!.title).toBe("Harness switch · Kimi Code → Meiva");
 
     const bareSwitchCfg = messageCardConfig(
-      item("system_marker", { source: "harness_switch", payload: "Switched harness" }),
+      item("system_note", { source: "harness_switch", payload: "Switched harness" }),
     );
     expect(bareSwitchCfg!.title).toBe("Harness switch");
 
     const unrecognizedCfg = messageCardConfig(
-      item("system_marker", { source: "future_tag", payload: "raw payload" }),
+      item("system_note", { source: "future_tag", payload: "raw payload" }),
     );
-    expect(unrecognizedCfg!.title).toBe("Unrecognized system_marker");
+    expect(unrecognizedCfg!.icon?.displayName).toBe("StickyNote");
+    expect(unrecognizedCfg!.title).toBe("System note");
     expect(unrecognizedCfg!.fixedDefault).toBe(false);
-    expect(unrecognizedCfg!.ownQuoteBody).toBe(true);
   });
 });
 
@@ -502,7 +515,7 @@ describe("CardHeader", () => {
   // The item timestamp left the header when it moved to the card's hover footer, so the header carries only the toggle chrome; the stamp's own placement is asserted at the TimelineView level.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/card-chrome.md
   it("carries no item timestamp — the stamp lives in the card's hover footer", () => {
-    const event = item("system_marker", {
+    const event = item("system_note", {
       source: "sdk_hint",
       created_at: "2026-10-06T13:39:25+00:00",
     });
@@ -520,7 +533,7 @@ describe("CardHeader", () => {
 
   it("a row of a kind this build does not know renders nothing, not an empty row", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(noop);
-    const unknown = item("agent_chat", { payload: "x" });
+    const unknown = item("assistant_message", { payload: "x" });
     (unknown as { kind: string }).kind = "from_a_newer_backend";
     const { container } = renderWithQuery(
       <TimelineRow
@@ -540,7 +553,7 @@ describe("CardHeader", () => {
     warn.mockRestore();
   });
 
-  const baseItem = item("agent_chat", { payload: "test" });
+  const baseItem = item("assistant_message", { payload: "test" });
 
   it("renders title and chevron for a non-rich config", () => {
     const cfg = messageCardConfig(baseItem)!;
@@ -601,24 +614,24 @@ describe("CardHeader", () => {
     expect(focusImport).toHaveBeenCalledTimes(1);
   });
 
-  it("renders plain 'System prompt' label without a line count", () => {
-    const sysItem = item("system_prompt", {
+  it("renders plain 'System note' label without a line count", () => {
+    const sysItem = item("system_note", {
       payload: "line1\nline2\nline3",
     });
     const cfg = messageCardConfig(sysItem)!;
     const { container } = renderWithQuery(
       <CardHeader item={sysItem} config={cfg} expanded={false} onToggle={noop} />,
     );
-    expect(container.textContent).toContain("System prompt");
+    expect(container.textContent).toContain("System note");
     expect(container.textContent).not.toContain("lines");
   });
 
   it.each([
-    ["agent_code", { source: "shell:run", payload: "echo hi" }],
-    ["agent_code", { source: "run_command", payload: "{\"command\":\"pnpm test\"}" }],
-    ["code_output", { payload: "line 1\nline 2" }],
-    ["agent_reasoning", { payload: "thinking" }],
-    ["agent_chat", { user_facing: false, payload: "internal note" }],
+    ["tool_call", { source: "shell:run", payload: "echo hi" }],
+    ["tool_call", { source: "run_command", payload: "{\"command\":\"pnpm test\"}" }],
+    ["tool_call_output", { payload: "line 1\nline 2" }],
+    ["reasoning", { payload: "thinking" }],
+    ["assistant_message", { user_facing: false, payload: "internal note" }],
   ] as const)("makes expanded %s CardHeader sticky below TurnBlock header and non-sticky when collapsed", (kind, overrides) => {
     const workItem = item(kind, overrides);
     const cfg = messageCardConfig(workItem)!;
@@ -659,13 +672,19 @@ describe("CardHeader", () => {
     expect(onToggle).toHaveBeenCalledTimes(1);
   });
 
-  it("renders CardHeader with Message from sender wording for a named and aliased inbound agent", () => {
+  it("renders CardHeader with peer badge for a named and aliased peer_message", () => {
     const id = "0190a000-0000-7000-8000-00000000f00f";
-    const inboundItem = item("inbound_chat", { source: `agent:${id}`, payload: "Status update" });
-    const cfg = messageCardConfig(inboundItem, new Map([[id, { label: "Claude Duet", alias: "17" }]]))!;
+    const inboundItem = item("system_note", {
+      note_type: "peer_message",
+      source: `agent:${id}`,
+      input_sender_label: "Claude Duet",
+      input_sender_alias: "17",
+      payload: "Status update",
+    });
+    const cfg = messageCardConfig(inboundItem)!;
     const { container } = renderWithQuery(
       <CardHeader item={inboundItem} config={cfg} expanded={false} onToggle={noop} />,
     );
-    expect(container.textContent).toContain("Message from Claude Duet (#17)");
+    expect(container.textContent).toContain("Peer message · Claude Duet (#17)");
   });
 });

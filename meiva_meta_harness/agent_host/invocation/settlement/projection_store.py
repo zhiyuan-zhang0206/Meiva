@@ -1,10 +1,9 @@
-"""SQLite cache for the step 9 projected-turn projection.
+"""SQLite cache for projected turns backed by Timeline v4 `timeline_items`.
 
-One row per closed turn in `agent.db`, keyed by record identity, plus input
-attribution, work steps and projection gaps. An interrupted row is provisional: when the record
-later closes its turn, the row is replaced in place. The store is rebuilt from the record; resume,
-runtime switch and handoff verification read it. Reply publications go through
-`append_publication_reference`, the stored timeline sequence hook.
+One row per closed turn in `host_projected_turns`, keyed by record identity, plus input
+attribution and projection gaps. Work steps and materialized replies are written directly into
+`timeline_items` via `TimelineStoreV4` in real occurrence order with zero pre-reserved empty
+`tool_call_output` rows.
 """
 
 from __future__ import annotations
@@ -16,6 +15,14 @@ from datetime import datetime
 from hashlib import sha256
 from sqlite3 import Connection
 
+from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.timeline_v4 import (
+    TimelineBodyState,
+    TimelineItemKind,
+    TimelineItemMeta,
+    TimelineItemStatus,
+    TimelineItemV4,
+)
 from base.api_contracts.harness.values import TimelineItem
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
@@ -36,10 +43,17 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     expand_members,
     read_delivery_batches,
 )
-from meiva_meta_harness.domain.to_user.delivery.sqlite_store import (
-    PublicationMode,
-    append_publication_reference,
+from meiva_meta_harness.domain.timeline.mapping import (
+    projection_gap_item_write,
+    publication_item_write,
+    timeline_item_write_from_item,
 )
+from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
+from meiva_meta_harness.domain.to_user.delivery.sqlite_store import PublicationMode
+
+_STORE = TimelineStoreV4()
+_TOOL_CALL_PREFIXES = ("tool_call:",)
+_TOOL_OUTPUT_PREFIXES = ("tool_call_output:",)
 
 
 def _require_transaction(conn: Connection, operation: str) -> None:
@@ -53,6 +67,46 @@ def _normalized_turn(turn: ProjectedTurn) -> ProjectedTurn:
         started_at=normalize_projected_timestamp(turn.started_at, "started_at"),
         ended_at=normalize_projected_timestamp(turn.ended_at, "ended_at"),
     )
+
+
+def _strip_prefix(value: str, prefixes: tuple[str, ...]) -> str | None:
+    for prefix in prefixes:
+        if value.startswith(prefix):
+            return value[len(prefix) :]
+    return None
+
+
+def _coerce_harness(value: str) -> Harness | None:
+    try:
+        return Harness(value)
+    except ValueError:
+        return None
+
+
+def _turn_item_id(turn: ProjectedTurn, item: TimelineItem) -> str:
+    return f"turn:{turn.turn_key}:{item.item_id}"
+
+
+def _live_reusable_item_id(
+    conn: Connection, turn: ProjectedTurn, item_id: str, kind: str
+) -> str | None:
+    existing = _STORE.get_item(conn, item_id)
+    if existing is None or existing.kind.value != kind:
+        return None
+    if existing.turn_id is None or existing.turn_id == turn.turn_key:
+        return existing.item_id
+    # Only reuse a row stamped with an ephemeral live selection (not another settled turn_key).
+    other = read_projected_turn(conn, existing.turn_id)
+    return existing.item_id if other is None else None
+
+
+def _resolve_step_item_id(conn: Connection, turn: ProjectedTurn, item: TimelineItem) -> str:
+    reused = _live_reusable_item_id(conn, turn, item.item_id, item.kind)
+    return reused if reused is not None else _turn_item_id(turn, item)
+
+
+def _turn_reply_item_id(turn: ProjectedTurn, source_key: str) -> str:
+    return f"turn:{turn.turn_key}:reply:{sha256(source_key.encode()).hexdigest()[:16]}"
 
 
 def _validate_inputs(conn: Connection, turn_key: str, inbox_ids: Sequence[int]) -> None:
@@ -76,7 +130,7 @@ def _validate_inputs(conn: Connection, turn_key: str, inbox_ids: Sequence[int]) 
 def _insert_turn(conn: Connection, stored: ProjectedTurn) -> None:
     _ = conn.execute(
         """INSERT INTO host_projected_turns (
-            turn_key, origin, status, result_json, publication_id, failure_reason,
+            turn_key, origin, status, result_json, reply_item_id, failure_reason,
             failure_detail, started_at, ended_at, projection_version
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
@@ -84,7 +138,7 @@ def _insert_turn(conn: Connection, stored: ProjectedTurn) -> None:
             stored.origin,
             stored.status.value,
             stored.result.model_dump_json(),
-            stored.publication_id,
+            stored.reply_item_id,
             stored.failure_reason,
             stored.failure_detail,
             stored.started_at,
@@ -97,15 +151,15 @@ def _insert_turn(conn: Connection, stored: ProjectedTurn) -> None:
 def _replace_interrupted(
     conn: Connection, stored: ProjectedTurn, existing: ProjectedTurn
 ) -> ProjectedTurn:
-    publication_id = existing.publication_id or stored.publication_id
-    if existing.publication_id not in (None, stored.publication_id) or (
-        publication_id is not None and stored.status is not ProjectedTurnStatus.COMPLETED
+    reply_item_id = existing.reply_item_id or stored.reply_item_id
+    if existing.reply_item_id not in (None, stored.reply_item_id) or (
+        reply_item_id is not None and stored.status is not ProjectedTurnStatus.COMPLETED
     ):
-        raise ValueError("A projected turn's publication is immutable")
+        raise ValueError("A projected turn's reply item is immutable")
     _ = conn.execute(
         """
         UPDATE host_projected_turns
-        SET origin = ?, status = ?, result_json = ?, publication_id = ?, failure_reason = ?,
+        SET origin = ?, status = ?, result_json = ?, reply_item_id = ?, failure_reason = ?,
             failure_detail = ?, started_at = ?, ended_at = ?, projection_version = ?
         WHERE turn_key = ?
         """,
@@ -113,7 +167,7 @@ def _replace_interrupted(
             stored.origin,
             stored.status.value,
             stored.result.model_dump_json(),
-            publication_id,
+            reply_item_id,
             stored.failure_reason,
             stored.failure_detail,
             stored.started_at,
@@ -126,22 +180,163 @@ def _replace_interrupted(
         "DELETE FROM host_projection_gaps WHERE source_ref IN (?, ?, ?)",
         (f"input:{stored.turn_key}", f"work:{stored.turn_key}", f"record:{stored.turn_key}"),
     )
-    return replace(stored, publication_id=publication_id)
+    return replace(stored, reply_item_id=reply_item_id)
 
 
 def _accept_closed(
     conn: Connection, stored: ProjectedTurn, existing: ProjectedTurn
 ) -> ProjectedTurn:
-    if replace(existing, publication_id=None) != replace(stored, publication_id=None):
+    if replace(existing, reply_item_id=None) != replace(stored, reply_item_id=None):
         raise ValueError("A projected turn is immutable")
-    if stored.publication_id not in (None, existing.publication_id):
-        raise ValueError("A projected turn's publication is immutable")
-    if existing.publication_id is None and stored.publication_id is not None:
+    if stored.reply_item_id not in (None, existing.reply_item_id):
+        raise ValueError("A projected turn's reply item is immutable")
+    if existing.reply_item_id is None and stored.reply_item_id is not None:
         _ = conn.execute(
-            "UPDATE host_projected_turns SET publication_id = ? WHERE turn_key = ?",
-            (stored.publication_id, stored.turn_key),
+            "UPDATE host_projected_turns SET reply_item_id = ? WHERE turn_key = ?",
+            (stored.reply_item_id, stored.turn_key),
         )
-    return replace(stored, publication_id=existing.publication_id or stored.publication_id)
+    return replace(stored, reply_item_id=existing.reply_item_id or stored.reply_item_id)
+
+
+def _record_turn_status_note(conn: Connection, stored: ProjectedTurn) -> None:
+    status = (
+        TimelineItemStatus.FAILED
+        if stored.status is ProjectedTurnStatus.FAILED
+        else TimelineItemStatus.INTERRUPTED
+    )
+    meta_fields: dict[str, object] = {}
+    if stored.failure_reason is not None:
+        meta_fields["failure_reason"] = stored.failure_reason.value
+    if stored.failure_detail is not None:
+        meta_fields["failure_detail"] = stored.failure_detail
+    harness = _coerce_harness(stored.result.harness)
+    if harness is not None:
+        meta_fields["harness"] = harness
+    if stored.result.session_id:
+        meta_fields["session_id"] = stored.result.session_id
+    if stored.result.provider_turn_id:
+        meta_fields["provider_turn_id"] = stored.result.provider_turn_id
+    payload = stored.failure_detail or f"Turn {stored.status.value}."
+    _ = _STORE.upsert_item(
+        conn,
+        TimelineItemWrite(
+            item_id=f"turn:{stored.turn_key}:status",
+            turn_id=stored.turn_key,
+            kind=TimelineItemKind.SYSTEM_NOTE,
+            status=status,
+            note_type="platform_notice",
+            note_harness=None,
+            source=f"status:{stored.status.value}",
+            user_facing=False,
+            show_timestamp=True,
+            payload=payload,
+            created_at=stored.ended_at or stored.started_at,
+            started_at=stored.started_at,
+            ended_at=stored.ended_at,
+            meta=TimelineItemMeta.model_validate(meta_fields),
+        ),
+    )
+
+
+def _mark_inputs_settled(conn: Connection, stored: ProjectedTurn, inbox_ids: Sequence[int]) -> None:
+    target = (
+        TimelineItemStatus.COMPLETED
+        if stored.status is ProjectedTurnStatus.COMPLETED
+        else (
+            TimelineItemStatus.FAILED
+            if stored.status is ProjectedTurnStatus.FAILED
+            else TimelineItemStatus.INTERRUPTED
+        )
+    )
+    for inbox_id in inbox_ids:
+        existing = _STORE.get_item_by_inbox_id(conn, inbox_id)
+        if existing is None:
+            continue
+        if existing.status in (TimelineItemStatus.COMPLETED, TimelineItemStatus.FAILED):
+            continue
+        _ = _STORE.upsert_item(
+            conn,
+            _item_v4_to_write(
+                existing,
+                turn_id=stored.turn_key,
+                status=target,
+                ended_at=stored.ended_at or existing.ended_at,
+            ),
+        )
+
+
+def _item_v4_to_write(
+    existing: TimelineItemV4,
+    *,
+    turn_id: str | None = None,
+    status: TimelineItemStatus | None = None,
+    ended_at: str | None = None,
+) -> TimelineItemWrite:
+    return TimelineItemWrite(
+        item_id=existing.item_id,
+        turn_id=turn_id if turn_id is not None else existing.turn_id,
+        parent_item_id=existing.parent_item_id,
+        kind=existing.kind,
+        status=status if status is not None else existing.status,
+        note_type=existing.note_type,
+        note_harness=existing.note_harness,
+        source=existing.source,
+        user_facing=existing.user_facing,
+        show_timestamp=existing.show_timestamp,
+        payload=existing.payload,
+        body_state=existing.body_state,
+        created_at=existing.created_at,
+        started_at=existing.started_at,
+        ended_at=ended_at,
+        inbox_id=existing.inbox_id,
+        meta=existing.meta,
+    )
+
+
+def _write_work_steps_v4(
+    conn: Connection, stored: ProjectedTurn, work_steps: Sequence[TimelineItem]
+) -> None:
+    calls_by_suffix: dict[str, str] = {}
+    last_call: str | None = None
+    harness = _coerce_harness(stored.result.harness)
+    status = (
+        TimelineItemStatus.COMPLETED
+        if stored.status is ProjectedTurnStatus.COMPLETED
+        else (
+            TimelineItemStatus.FAILED
+            if stored.status is ProjectedTurnStatus.FAILED
+            else TimelineItemStatus.INTERRUPTED
+        )
+    )
+    allowed_kinds = {k.value for k in TimelineItemKind}
+    for item in work_steps:
+        if item.kind not in allowed_kinds:
+            continue
+        item_id = _resolve_step_item_id(conn, stored, item)
+        parent_item_id: str | None = None
+        if item.kind == "tool_call":
+            suffix = _strip_prefix(item.item_id, _TOOL_CALL_PREFIXES)
+            if suffix is not None:
+                calls_by_suffix[suffix] = item_id
+            last_call = item_id
+        elif item.kind == "tool_call_output":
+            suffix = _strip_prefix(item.item_id, _TOOL_OUTPUT_PREFIXES)
+            parent_item_id = (
+                calls_by_suffix.get(suffix) if suffix is not None else None
+            ) or last_call
+        _ = _STORE.upsert_item(
+            conn,
+            timeline_item_write_from_item(
+                item,
+                item_id=item_id,
+                turn_id=stored.turn_key,
+                parent_item_id=parent_item_id,
+                status=status,
+                harness=harness,
+                session_id=stored.result.session_id,
+                provider_turn_id=stored.result.provider_turn_id,
+            ),
+        )
 
 
 def write_projected_turn(
@@ -151,10 +346,7 @@ def write_projected_turn(
     inbox_ids: Sequence[int] = (),
     work_steps: Sequence[TimelineItem] = (),
 ) -> ProjectedTurn:
-    """Insert a projected turn and its cache rows in the caller's transaction.
-
-    An `interrupted` row is provisional and is replaced in place when the record closes it.
-    """
+    """Insert a projected turn and project its work steps into `timeline_items`."""
     _require_transaction(conn, "A projected turn")
     stored = _normalized_turn(turn)
     if stored.origin == "input" and not inbox_ids:
@@ -170,9 +362,6 @@ def write_projected_turn(
         _ = conn.execute(
             "DELETE FROM host_projected_turn_inputs WHERE turn_key = ?", (stored.turn_key,)
         )
-        _ = conn.execute(
-            "DELETE FROM host_projected_work_steps WHERE turn_key = ?", (stored.turn_key,)
-        )
     else:
         if tuple(inbox_ids) != read_projected_turn_inputs(conn, stored.turn_key):
             raise ValueError("A closed turn's ordered input membership is immutable")
@@ -183,73 +372,121 @@ def write_projected_turn(
             "ON CONFLICT (inbox_id) DO NOTHING",
             (inbox_id, stored.turn_key, ordinal),
         )
-    for ordinal, item in enumerate(work_steps):
-        _ = write_projected_work_step(conn, stored.turn_key, item, ordinal=ordinal)
+    _mark_inputs_settled(conn, stored, inbox_ids)
+    if stored.status in (ProjectedTurnStatus.INTERRUPTED, ProjectedTurnStatus.FAILED):
+        _record_turn_status_note(conn, stored)
+    if work_steps:
+        _write_work_steps_v4(conn, stored, work_steps)
     return stored
 
 
 def write_projected_work_step(
     conn: Connection, turn_key: str, item: TimelineItem, *, ordinal: int | None = None
 ) -> bool:
-    if not conn.in_transaction:
-        raise ValueError("A projected Chat work item requires the current turn transaction")
-    cursor = conn.execute(
-        """
-        INSERT INTO host_projected_work_steps (turn_key, item_id, item_json, ordinal)
-        VALUES (?, ?, ?, ?)
-        ON CONFLICT (turn_key, item_id) DO UPDATE SET
-            item_json = excluded.item_json,
-            ordinal = COALESCE(host_projected_work_steps.ordinal, excluded.ordinal)
-        WHERE host_projected_work_steps.item_json <> excluded.item_json
-           OR (host_projected_work_steps.ordinal IS NULL AND excluded.ordinal IS NOT NULL)
-        """,
-        (turn_key, item.item_id, item.model_dump_json(exclude_none=True), ordinal),
+    del ordinal
+    _require_transaction(conn, "A projected Chat work item")
+    turn = read_projected_turn(conn, turn_key)
+    if turn is None:
+        raise ValueError("Projected turn does not exist for work step")
+    if item.kind not in {k.value for k in TimelineItemKind}:
+        return False
+    item_id = _resolve_step_item_id(conn, turn, item)
+    before = _STORE.get_item(conn, item_id)
+    after = _STORE.upsert_item(
+        conn,
+        timeline_item_write_from_item(
+            item,
+            item_id=item_id,
+            turn_id=turn_key,
+            status=TimelineItemStatus.COMPLETED,
+            harness=_coerce_harness(turn.result.harness),
+            session_id=turn.result.session_id,
+            provider_turn_id=turn.result.provider_turn_id,
+        ),
     )
-    return cursor.rowcount == 1
+    return before is None or before.rev != after.rev
 
 
 def attach_projected_reply_publication(
-    conn: Connection, turn: ProjectedTurn, *, mode: PublicationMode, created_at: datetime
+    conn: Connection,
+    turn: ProjectedTurn,
+    *,
+    mode: PublicationMode,
+    created_at: datetime,
+    reply_text: str | None = None,
+    preferred_item_id: str | None = None,
 ) -> ProjectedTurn:
-    """Bind a completed turn's reply to its timeline position in the current transaction."""
+    """Materialize a completed turn's reply directly into `timeline_items`."""
     _require_transaction(conn, "A projected reply publication")
     if turn.status is not ProjectedTurnStatus.COMPLETED:
         raise ValueError("Only a completed projected turn can publish a reply")
     current = read_projected_turn(conn, turn.turn_key)
     if current is None or current.status is not ProjectedTurnStatus.COMPLETED:
         raise ValueError("A projected reply needs its completed turn")
-    if current.publication_id is not None:
+    if current.reply_item_id is not None:
         return current
     source_key = f"meiva.projected-turn-reply.v1:{turn.turn_key}"
-    publication = append_publication_reference(
-        conn, source_key, sha256(source_key.encode()).digest(), mode=mode, created_at=created_at
+    reused_id = (
+        None
+        if preferred_item_id is None
+        else _live_reusable_item_id(
+            conn, current, preferred_item_id, TimelineItemKind.ASSISTANT_MESSAGE.value
+        )
     )
-    updated = conn.execute(
-        "UPDATE host_projected_turns SET publication_id = ? "
-        "WHERE turn_key = ? AND publication_id IS NULL",
-        (publication.id, turn.turn_key),
+    reply_item_id = reused_id if reused_id is not None else _turn_reply_item_id(current, source_key)
+    text = reply_text if reply_text is not None else current.result.meiva_reply
+    available = text is not None
+    item = _STORE.upsert_item(
+        conn,
+        publication_item_write(
+            item_id=reply_item_id,
+            source_key=source_key,
+            content=text if text is not None else "",
+            created_at=created_at,
+            reply_mode=mode,
+            turn_id=current.turn_key,
+            harness=_coerce_harness(current.result.harness),
+            session_id=current.result.session_id,
+            provider_turn_id=current.result.provider_turn_id,
+            status=TimelineItemStatus.COMPLETED,
+            body_state=TimelineBodyState.AVAILABLE if available else TimelineBodyState.UNAVAILABLE,
+        ),
     )
-    if updated.rowcount != 1:
-        raise ValueError("A projected reply needs an unbound projected turn")
-    return replace(current, publication_id=publication.id)
+    _ = conn.execute(
+        "UPDATE host_projected_turns SET reply_item_id = ? WHERE turn_key = ?",
+        (item.item_id, current.turn_key),
+    )
+    return replace(current, reply_item_id=item.item_id)
 
 
 def record_projection_gap(conn: Connection, gap: ProjectionGap) -> None:
     _require_transaction(conn, "A projection gap")
+    gap_key = sha256(
+        f"{gap.harness}\0{gap.session_id or ''}\0{gap.source_ref}".encode()
+    ).hexdigest()
+    observed = normalize_projected_timestamp(gap.observed_at, "observed_at")
+    if observed is None:
+        raise ValueError("A projection gap needs its observation timestamp")
     _ = conn.execute(
         """
-        INSERT INTO host_projection_gaps (
-            gap_key, harness, session_id, source_ref, detail, observed_at
-        ) VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT (gap_key) DO NOTHING
+        INSERT INTO host_projection_gaps
+            (gap_key, harness, session_id, source_ref, detail, observed_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT (gap_key) DO UPDATE SET
+            detail = excluded.detail,
+            observed_at = excluded.observed_at
         """,
-        (
-            gap.gap_key,
-            gap.harness,
-            gap.session_id,
-            gap.source_ref,
-            gap.detail,
-            normalize_projected_timestamp(gap.observed_at, "observed_at"),
+        (gap_key, gap.harness, gap.session_id, gap.source_ref, gap.detail, observed),
+    )
+    _ = _STORE.upsert_item(
+        conn,
+        projection_gap_item_write(
+            gap_key=gap_key,
+            harness=gap.harness,
+            session_id=gap.session_id,
+            source_ref=gap.source_ref,
+            detail=gap.detail,
+            observed_at=observed,
         ),
     )
 
@@ -258,29 +495,31 @@ def _projected_turn(row: object) -> ProjectedTurn:
     match row:
         case (
             str() as turn_key,
-            str() as raw_status,
+            str() as origin,
+            str() as status,
             str() as result_json,
-            (int() | None) as publication_id,
+            (str() | None) as reply_item_id,
             (str() | None) as failure_reason,
             (str() | None) as failure_detail,
             (str() | None) as started_at,
             (str() | None) as ended_at,
             int() as version,
-            str() as origin,
         ):
             if origin not in ("input", "harness"):
                 raise ValueError("Malformed projected turn origin")
             return ProjectedTurn(
                 turn_key,
-                ProjectedTurnStatus(raw_status),
+                ProjectedTurnStatus(status),
                 ProjectedTurnResult.model_validate_json(result_json),
-                publication_id,
-                None if failure_reason is None else ProjectedTurnFailure(failure_reason),
-                failure_detail,
-                started_at,
-                ended_at,
-                version,
-                origin,
+                reply_item_id=reply_item_id,
+                failure_reason=(
+                    None if failure_reason is None else ProjectedTurnFailure(failure_reason)
+                ),
+                failure_detail=failure_detail,
+                started_at=started_at,
+                ended_at=ended_at,
+                projection_version=version,
+                origin=origin,
             )
         case _:
             raise ValueError("Malformed projected turn row")
@@ -289,9 +528,11 @@ def _projected_turn(row: object) -> ProjectedTurn:
 def read_projected_turn(conn: Connection, turn_key: str) -> ProjectedTurn | None:
     row = object_of(
         conn.execute(
-            """SELECT turn_key, status, result_json, publication_id, failure_reason,
-                      failure_detail, started_at, ended_at, projection_version, origin
-               FROM host_projected_turns WHERE turn_key = ?""",
+            """
+            SELECT turn_key, origin, status, result_json, reply_item_id, failure_reason,
+                   failure_detail, started_at, ended_at, projection_version
+            FROM host_projected_turns WHERE turn_key = ?
+            """,
             (turn_key,),
         ).fetchone
     )
@@ -299,30 +540,33 @@ def read_projected_turn(conn: Connection, turn_key: str) -> ProjectedTurn | None
 
 
 def read_projected_turn_for_inbox(conn: Connection, inbox_id: int) -> ProjectedTurn | None:
-    if not inbox_id:
-        return None
     row = object_of(
         conn.execute(
-            """SELECT t.turn_key, t.status, t.result_json, t.publication_id, t.failure_reason,
-                      t.failure_detail, t.started_at, t.ended_at, t.projection_version, t.origin
-               FROM host_projected_turn_inputs AS i
-               JOIN host_projected_turns AS t ON t.turn_key = i.turn_key
-               WHERE i.inbox_id = ?""",
+            """
+            SELECT t.turn_key, t.origin, t.status, t.result_json, t.reply_item_id,
+                   t.failure_reason, t.failure_detail, t.started_at, t.ended_at,
+                   t.projection_version
+            FROM host_projected_turn_inputs i
+            JOIN host_projected_turns t ON t.turn_key = i.turn_key
+            WHERE i.inbox_id = ?
+            """,
             (inbox_id,),
         ).fetchone
     )
     return None if row is None else _projected_turn(row)
 
 
-def read_projected_turn_for_publication(
-    conn: Connection, publication_id: int
+def read_projected_turn_for_reply_item(
+    conn: Connection, reply_item_id: str
 ) -> ProjectedTurn | None:
     row = object_of(
         conn.execute(
-            """SELECT turn_key, status, result_json, publication_id, failure_reason,
-                      failure_detail, started_at, ended_at, projection_version, origin
-               FROM host_projected_turns WHERE publication_id = ?""",
-            (publication_id,),
+            """
+            SELECT turn_key, origin, status, result_json, reply_item_id, failure_reason,
+                   failure_detail, started_at, ended_at, projection_version
+            FROM host_projected_turns WHERE reply_item_id = ?
+            """,
+            (reply_item_id,),
         ).fetchone
     )
     return None if row is None else _projected_turn(row)
@@ -331,69 +575,80 @@ def read_projected_turn_for_publication(
 def read_projected_turns_for_inboxes(
     conn: Connection, inbox_ids: Sequence[int]
 ) -> dict[int, ProjectedTurn]:
-    turns: dict[int, ProjectedTurn] = {}
-    for inbox_id in inbox_ids:
-        turn = read_projected_turn_for_inbox(conn, inbox_id)
-        if turn is not None:
-            turns[inbox_id] = turn
-    return turns
+    if not inbox_ids:
+        return {}
+    rows = conn.execute(
+        """
+        SELECT i.inbox_id, t.turn_key, t.origin, t.status, t.result_json, t.reply_item_id,
+               t.failure_reason, t.failure_detail, t.started_at, t.ended_at, t.projection_version
+        FROM host_projected_turn_inputs i
+        JOIN host_projected_turns t ON t.turn_key = i.turn_key
+        WHERE i.inbox_id IN (SELECT value FROM json_each(?))
+        """,
+        (json.dumps(list(inbox_ids)),),
+    )
+    found: dict[int, ProjectedTurn] = {}
+    for row in object_sequence(rows.fetchall()):
+        match row:
+            case (
+                int() as inbox_id,
+                object() as a,
+                object() as b,
+                object() as c,
+                object() as d,
+                object() as e,
+                object() as f,
+                object() as g,
+                object() as h,
+                object() as i,
+                object() as j,
+            ):
+                found[inbox_id] = _projected_turn((a, b, c, d, e, f, g, h, i, j))
+            case _:
+                raise ValueError("Malformed projected turn input row")
+    return found
 
 
 def latest_projected_turn(conn: Connection, *, harness: str | None = None) -> ProjectedTurn | None:
-    """The latest completed projected turn, skipping failed or interrupted attempts."""
-    match object_of(
-        conn.execute(
-            """
-            SELECT t.turn_key
-            FROM host_projected_turns AS t
-            WHERE t.status = 'completed'
-              AND (? IS NULL OR json_extract(t.result_json, '$.harness') = ?)
-            ORDER BY t.rowid DESC
-            LIMIT 1
-            """,
-            (harness, harness),
-        ).fetchone
-    ):
-        case (str() as turn_key,):
-            return read_projected_turn(conn, turn_key)
-        case None:
-            return None
-        case _:
-            raise ValueError("Malformed projected turn row")
-
-
-def read_projected_sessions(conn: Connection, harness: ProjectedHarness) -> tuple[str, ...]:
-    """The session ids present in the projected-turn cache for one harness."""
     rows = object_sequence(
         conn.execute(
             """
-            SELECT DISTINCT json_extract(result_json, '$.session_id')
+            SELECT turn_key, origin, status, result_json, reply_item_id, failure_reason,
+                   failure_detail, started_at, ended_at, projection_version
             FROM host_projected_turns
-            WHERE json_extract(result_json, '$.harness') = ?
-            ORDER BY 1
-            """,
-            (harness,),
+            """
         ).fetchall()
     )
+    turns = [_projected_turn(row) for row in rows]
+    if harness is not None:
+        turns = [turn for turn in turns if turn.result.harness == harness]
+    if not turns:
+        return None
+    return max(turns, key=lambda turn: (turn.ended_at or "", turn.started_at or "", turn.turn_key))
+
+
+def read_projected_sessions(conn: Connection, harness: ProjectedHarness) -> tuple[str, ...]:
+    rows = conn.execute(
+        "SELECT DISTINCT json_extract(result_json, '$.session_id') "
+        "FROM host_projected_turns WHERE json_extract(result_json, '$.harness') = ?",
+        (harness,),
+    )
     sessions: list[str] = []
-    for row in rows:
+    for row in object_sequence(rows.fetchall()):
         match row:
             case (str() as session_id,):
                 sessions.append(session_id)
             case _:
-                raise ValueError("Malformed projected session row")
-    return tuple(sessions)
+                raise ValueError("Malformed projected session id")
+    return tuple(sorted(sessions))
 
 
 def read_projected_turn_inputs(conn: Connection, turn_key: str) -> tuple[int, ...]:
-    rows = object_sequence(
-        conn.execute(
-            "SELECT inbox_id FROM host_projected_turn_inputs WHERE turn_key = ? "
-            "ORDER BY ordinal, inbox_id",
-            (turn_key,),
-        ).fetchall()
+    rows = conn.execute(
+        "SELECT inbox_id FROM host_projected_turn_inputs WHERE turn_key = ? ORDER BY ordinal ASC",
+        (turn_key,),
     )
-    return tuple(_inbox_id(row) for row in rows)
+    return tuple(_inbox_id(row) for row in object_sequence(rows.fetchall()))
 
 
 def _inbox_id(row: object) -> int:
@@ -401,125 +656,96 @@ def _inbox_id(row: object) -> int:
         case (int() as inbox_id,):
             return inbox_id
         case _:
-            raise ValueError("Malformed projected turn input row")
+            raise ValueError("Malformed projected turn input id")
 
 
 def primary_projected_input(conn: Connection, turn_key: str) -> tuple[int, str] | None:
-    inputs = read_projected_turn_inputs(conn, turn_key)
-    if not inputs:
-        return None
-    match object_of(
-        conn.execute(
-            "SELECT inbox_operation_id FROM host_inbox WHERE id = ?", (inputs[0],)
-        ).fetchone
-    ):
-        case (str() as operation,):
-            return inputs[0], operation
-        case _:
-            return None
-
-
-def read_projected_work_steps(
-    conn: Connection, turn_keys: Sequence[str]
-) -> dict[str, tuple[TimelineItem, ...]]:
-    if not turn_keys:
-        return {}
-    rows = object_sequence(
+    row = object_of(
         conn.execute(
             """
-            SELECT turn_key, item_json FROM host_projected_work_steps
-            WHERE turn_key IN (SELECT value FROM json_each(?))
-            ORDER BY turn_key, COALESCE(ordinal, rowid), rowid
+            SELECT i.inbox_id, h.inbox_operation_id
+            FROM host_projected_turn_inputs i
+            JOIN host_inbox h ON h.id = i.inbox_id
+            WHERE i.turn_key = ? ORDER BY i.ordinal ASC LIMIT 1
             """,
-            (json.dumps(tuple(turn_keys)),),
-        ).fetchall()
+            (turn_key,),
+        ).fetchone
     )
-    grouped: dict[str, list[TimelineItem]] = {}
-    for row in rows:
-        match row:
-            case (str() as turn_key, str() as item_json):
-                grouped.setdefault(turn_key, []).append(TimelineItem.model_validate_json(item_json))
-            case _:
-                raise ValueError("Invalid projected Chat work item row")
-    return {key: tuple(items) for key, items in grouped.items()}
+    match row:
+        case None:
+            return None
+        case (int() as inbox_id, str() as operation_id):
+            return inbox_id, operation_id
+        case _:
+            raise ValueError("Malformed primary projected input")
 
 
 def read_projection_gaps(
-    conn: Connection, *, harness: ProjectedHarness | None = None, session_id: str | None = None
+    conn: Connection,
+    *,
+    harness: ProjectedHarness | None = None,
+    session_id: str | None = None,
 ) -> tuple[ProjectionGap, ...]:
-    clauses: list[str] = []
-    params: list[object] = []
-    if harness is not None:
-        clauses.append("harness = ?")
-        params.append(harness)
-    if session_id is not None:
-        clauses.append("session_id = ?")
-        params.append(session_id)
-    where = "" if not clauses else " WHERE " + " AND ".join(clauses)
-    rows = object_sequence(
-        conn.execute(
-            "SELECT harness, session_id, source_ref, detail, observed_at "  # noqa: S608
-            f"FROM host_projection_gaps{where} ORDER BY observed_at, gap_key",
-            tuple(params),
-        ).fetchall()
+    rows = conn.execute(
+        "SELECT harness, session_id, source_ref, detail, observed_at "
+        "FROM host_projection_gaps "
+        "WHERE (? IS NULL OR harness = ?) AND (? IS NULL OR session_id = ?) "
+        "ORDER BY observed_at ASC, gap_key ASC",
+        (harness, harness, session_id, session_id),
     )
-    return tuple(_projection_gap(row) for row in rows)
+    return tuple(_projection_gap(row) for row in object_sequence(rows.fetchall()))
 
 
 def projected_reply_created_at(conn: Connection, turn: ProjectedTurn) -> str | None:
-    if turn.status is not ProjectedTurnStatus.COMPLETED or turn.publication_id is None:
+    if turn.reply_item_id is None:
         return None
-    row = object_of(
-        conn.execute(
-            "SELECT created_at FROM agent_publications WHERE id = ?",
-            (turn.publication_id,),
-        ).fetchone
-    )
-    return row[0] if isinstance(row, tuple) and isinstance(row[0], str) else None
+    item = _STORE.get_item(conn, turn.reply_item_id)
+    return None if item is None else item.created_at
 
 
 def has_projected_reply(conn: Connection, inbox_id: int) -> bool:
     turn = read_projected_turn_for_inbox(conn, inbox_id)
-    return turn is not None and projected_reply_created_at(conn, turn) is not None
+    return turn is not None and turn.reply_item_id is not None
 
 
 def read_inbox_operation_ids(conn: Connection) -> dict[str, int]:
-    rows = object_sequence(conn.execute("SELECT id, inbox_operation_id FROM host_inbox").fetchall())
-    result: dict[str, int] = {}
-    for row in rows:
+    rows = conn.execute("SELECT inbox_operation_id, id FROM host_inbox")
+    mapping: dict[str, int] = {}
+    for row in object_sequence(rows.fetchall()):
         match row:
-            case (int() as inbox_id, str() as operation_id):
-                result[operation_id] = inbox_id
+            case (str() as operation_id, int() as inbox_id):
+                mapping[operation_id] = inbox_id
             case _:
-                raise ValueError("Malformed inbox operation row")
-    return result
+                raise ValueError("Malformed host inbox identity")
+    return mapping
 
 
 def record_input_keys(conn: Connection) -> tuple[str, ...]:
-    """The submitted input keys that the record can attribute to host inbox members."""
-    return tuple(dict.fromkeys((*read_inbox_operation_ids(conn), *read_delivery_batches(conn))))
+    return (*read_inbox_operation_ids(conn), *read_delivery_batches(conn))
 
 
 def clear_projected_session(conn: Connection, harness: ProjectedHarness, session_id: str) -> None:
-    """Drop a session's cached projections before a rebuild from its record."""
-    _require_transaction(conn, "Clearing projected turns")
-    rows = object_sequence(
-        conn.execute(
-            """
-            SELECT turn_key FROM host_projected_turns
-            WHERE json_extract(result_json, '$.harness') = ?
-              AND json_extract(result_json, '$.session_id') = ?
-            """,
-            (harness, session_id),
-        ).fetchall()
+    _require_transaction(conn, "A projected session rebuild")
+    rows = conn.execute(
+        """
+        SELECT turn_key FROM host_projected_turns
+        WHERE json_extract(result_json, '$.harness') = ?
+          AND json_extract(result_json, '$.session_id') = ?
+        """,
+        (harness, session_id),
     )
-    keys = json.dumps([_turn_key(row) for row in rows])
-    for statement in (
-        "DELETE FROM host_projected_work_steps WHERE turn_key IN (SELECT value FROM json_each(?))",
-        "DELETE FROM host_projected_turn_inputs WHERE turn_key IN (SELECT value FROM json_each(?))",
-        "DELETE FROM host_projected_turns WHERE turn_key IN (SELECT value FROM json_each(?))",
-    ):
-        _ = conn.execute(statement, (keys,))
+    keys = [_turn_key(row) for row in object_sequence(rows.fetchall())]
+    if keys:
+        payload = json.dumps(keys)
+        _ = conn.execute(
+            "DELETE FROM host_projected_turn_inputs "
+            "WHERE turn_key IN (SELECT value FROM json_each(?))",
+            (payload,),
+        )
+        _ = conn.execute(
+            "DELETE FROM host_projected_turns WHERE turn_key IN (SELECT value FROM json_each(?))",
+            (payload,),
+        )
     _ = conn.execute(
         "DELETE FROM host_projection_gaps WHERE harness = ? AND session_id = ?",
         (harness, session_id),
@@ -528,8 +754,8 @@ def clear_projected_session(conn: Connection, harness: ProjectedHarness, session
 
 def _turn_key(row: object) -> str:
     match row:
-        case (str() as key,):
-            return key
+        case (str() as turn_key,):
+            return turn_key
         case _:
             raise ValueError("Malformed projected turn key")
 
@@ -556,13 +782,13 @@ def _persist_observed(
     batches: Mapping[str, tuple[int, ...]],
     work: Mapping[str, tuple[TimelineItem, ...]],
     now: datetime | None,
-    publication_id: int | None,
+    reply_item_id: str | None,
 ) -> tuple[str | None, ProjectionGap | None]:
     turn = ProjectedTurn(
         observed.turn_key,
         observed.status,
         observed.result,
-        publication_id,
+        reply_item_id,
         observed.failure_reason,
         observed.failure_detail,
         observed.started_at,
@@ -601,14 +827,14 @@ def persist_record_scan(
 ) -> ProjectionFollow:
     """Write a scanned record into the projected-turn store in the caller's transaction."""
     _require_transaction(conn, "Persisting a record scan")
-    publications: dict[str, int] = {}
+    reply_items: dict[str, str] = {}
     if rebuild:
         for observed in scan.turns:
             previous = read_projected_turn(conn, observed.turn_key)
-            if previous is not None and previous.publication_id is not None:
+            if previous is not None and previous.reply_item_id is not None:
                 if observed.status is not ProjectedTurnStatus.COMPLETED:
-                    raise ValueError("A recorded publication requires its completed turn")
-                publications[observed.turn_key] = previous.publication_id
+                    raise ValueError("A recorded reply requires its completed turn")
+                reply_items[observed.turn_key] = previous.reply_item_id
         _clear_rebuild_sessions(conn, scan, session)
     operations = read_inbox_operation_ids(conn) if inbox_ids is None else dict(inbox_ids)
     batches = read_delivery_batches(conn)
@@ -617,7 +843,7 @@ def persist_record_scan(
     gaps: list[ProjectionGap] = []
     for observed in scan.turns:
         key, gap = _persist_observed(
-            conn, observed, operations, batches, work, now, publications.get(observed.turn_key)
+            conn, observed, operations, batches, work, now, reply_items.get(observed.turn_key)
         )
         if key is not None:
             written.append(key)

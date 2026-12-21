@@ -44,8 +44,8 @@ import { cn, formatFileSize, isRasterImageType } from "@/lib/format/utils";
 
 import { TimelineItemImageBatch } from "./model/image-loading";
 import { ErrorMarkerBody, harnessSwitchBody, MarkerBody, UnknownMarkerChip } from "./markers";
+import { peerSenderBadge, resolveSystemNoteVisual } from "./model/note-registry";
 import { classifyMarker, isSilentMarker, stripStatusPrefix } from "./model/marker-classify";
-import { inboundKind } from "./model/runs";
 import { isLiveReasoning } from "./model/reasoning-clock";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 
@@ -524,10 +524,9 @@ export const ItemView = memo(function ItemView({
 }) {
   const liveChat = useLiveChatView();
   const current = liveChat?.continuation;
-  const replySource = current && !item.partial && (
-    item.item_id.startsWith(`host-prior:${current.agent}:`) ||
-    (item.item_id.startsWith(`host-live:${current.agent}:`) && item.item_id.endsWith(":1"))
-  ) ? item.item_id : undefined;
+  const replySource = current && !item.partial && item.kind === "assistant_message"
+    ? item.item_id
+    : undefined;
   const openReplyFile = replySource || item.partial ? current?.openWorkspaceFile : undefined;
   // Display what the reveal has uncovered, not what has arrived: the store keeps
   // every received byte, this hook paces what the reader sees (see
@@ -535,7 +534,7 @@ export const ItemView = memo(function ItemView({
   // budget. The hook is called unconditionally (rules of hooks); `live` is false
   // for every other kind, so the text passes through untouched.
   const live =
-    (item.kind === "agent_chat" && Boolean(item.partial) && !item.interrupted) ||
+    (item.kind === "assistant_message" && Boolean(item.partial) && !item.interrupted) ||
     isLiveReasoning(item);
   const { text: streamingPayload, revealing, caughtUp } = useStreamReveal(
     item.payload,
@@ -552,7 +551,7 @@ export const ItemView = memo(function ItemView({
   useStreamEdgeFade(bodyRef, caughtUp, streamingPayload, reducedMotion ? null : edgeFadeHost);
 
   switch (item.kind) {
-    case "inbound_chat": {
+    case "user_message":
       return (
         <TimelineItemImageBatch>
           <EnvelopeContent
@@ -561,63 +560,32 @@ export const ItemView = memo(function ItemView({
             imageDimensions={item.image_dimensions}
             files={item.files}
             source={item.source}
-            imagesFirst={inboundKind(item.source) === "human"}
+            imagesFirst
             markdown
           />
         </TimelineItemImageBatch>
       );
-    }
-    case "inbound_compact_summary":
+    case "assistant_message":
       return (
         <TimelineItemImageBatch>
-          <EnvelopeContent
-            payload={item.payload}
-            images={item.images}
-            imageDimensions={item.image_dimensions}
-            markdown
-          />
-        </TimelineItemImageBatch>
-      );
-    case "inbound_compact_request":
-      return (
-        <TimelineItemImageBatch>
-          <EnvelopeContent
-            payload={item.payload}
-            images={item.images}
-            imageDimensions={item.image_dimensions}
-            markdown
-          />
-        </TimelineItemImageBatch>
-      );
-
-    case "attach":
-      return (
-        <EnvelopeContent
-          payload={item.payload}
-          images={item.images}
-          imageDimensions={item.image_dimensions}
-          attachMode
-          imageCaptions={item.image_captions}
-        />
-      );
-
-    case "agent_chat":
-      return (
-        <TimelineItemImageBatch>
-          <div ref={bodyRef}>
-            <ChatMarkdown content={markdownPayload}
+          <div ref={bodyRef} data-quote-body className={cn("text-[14px] leading-[1.65]", OVERFLOW_HIDDEN)}>
+            <ChatMarkdown
+              content={markdownPayload}
               onOpenFile={openReplyFile ?
                 (href, lineRange) => openReplyFile(href, lineRange, replySource) : undefined}
               userImages={liveChat ? {
                 scope: `${current?.agent}:${current?.inspector?.node}`,
                 workspace: openReplyFile ? current?.workspace : undefined,
                 base: "", replyReference: true, sourceItemId: replySource,
-              } : undefined} />
-            </div>
+              } : undefined}
+            />
+          </div>
+          {item.files && item.files.length > 0 ? (
+            <EnvelopeContent payload="" files={item.files} />
+          ) : null}
         </TimelineItemImageBatch>
       );
-
-    case "agent_code":
+    case "tool_call":
       return (
         <div ref={bodyRef} className="rounded-md border border-border/50 bg-muted/45 dark:bg-black/20 px-2.5 py-2">
           {item.source && item.source !== "execute_code" ? (
@@ -629,8 +597,7 @@ export const ItemView = memo(function ItemView({
           )}
         </div>
       );
-
-    case "agent_reasoning":
+    case "reasoning":
       return (
         <TimelineItemImageBatch>
           <div
@@ -641,25 +608,91 @@ export const ItemView = memo(function ItemView({
           </div>
         </TimelineItemImageBatch>
       );
-
-    case "code_output":
+    case "tool_call_output":
       return <EnvelopeContent payload={item.payload} codeSurface />;
-
-    case "system_prompt":
-      return (
-        <TimelineItemImageBatch>
-          <div className="text-[12px] leading-relaxed text-muted-foreground/90">
-            <ChatMarkdown content={item.payload} />
-          </div>
-        </TimelineItemImageBatch>
-      );
-
-    case "system_marker": {
-      if (isSilentMarker(item.source, item.payload)) return null;
-      const cls = classifyMarker(item.source, item.payload);
-      if (cls.kind === "error") {
-        return <ErrorMarkerBody payload={item.payload} />;
+    case "system_note": {
+      if (item.note_type === "attach") {
+        return (
+          <EnvelopeContent
+            payload={item.payload}
+            images={item.images}
+            imageDimensions={item.image_dimensions}
+            attachMode
+            imageCaptions={item.image_captions}
+          />
+        );
       }
+      if (item.note_type === "compact_summary" || item.note_type === "compact_request") {
+        return (
+          <TimelineItemImageBatch>
+            <EnvelopeContent
+              payload={item.payload}
+              images={item.images}
+              imageDimensions={item.image_dimensions}
+              markdown
+            />
+          </TimelineItemImageBatch>
+        );
+      }
+      if (item.note_type === "peer_message") {
+        const badge = peerSenderBadge(item);
+        return (
+          <TimelineItemImageBatch>
+            <div className="space-y-1.5">
+              {badge ? (
+                <div
+                  data-testid="peer-sender-badge"
+                  className="inline-flex items-center rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
+                >
+                  {badge}
+                </div>
+              ) : null}
+              <EnvelopeContent
+                payload={item.payload}
+                images={item.images}
+                imageDimensions={item.image_dimensions}
+                files={item.files}
+                source={item.source}
+                markdown
+              />
+            </div>
+          </TimelineItemImageBatch>
+        );
+      }
+      if (item.note_type === "question_answer" || item.note_type === "background_task") {
+        return (
+          <TimelineItemImageBatch>
+            <MarkerBody payload={item.payload} markdown />
+          </TimelineItemImageBatch>
+        );
+      }
+      if (item.note_type && item.note_type !== "platform_notice") {
+        const visual = resolveSystemNoteVisual(item);
+        return (
+          <TimelineItemImageBatch>
+            <div data-testid={`system-note-${visual.descriptor.note_type}`}>
+              <MarkerBody payload={item.payload} markdown />
+            </div>
+          </TimelineItemImageBatch>
+        );
+      }
+      if (isSilentMarker(item.source, item.payload)) return null;
+      if (item.source === "system:upload" || (item.files && item.files.length > 0)) {
+        return (
+          <TimelineItemImageBatch>
+            <EnvelopeContent
+              payload={item.payload}
+              images={item.images}
+              imageDimensions={item.image_dimensions}
+              files={item.files}
+              source={item.source}
+              markdown
+            />
+          </TimelineItemImageBatch>
+        );
+      }
+      const cls = classifyMarker(item.source, item.payload);
+      if (cls.kind === "error") return <ErrorMarkerBody payload={item.payload} />;
       if (cls.kind === "unrecognized") {
         return <UnknownMarkerChip source={item.source} payload={item.payload} showHeading={false} />;
       }
@@ -676,9 +709,6 @@ export const ItemView = memo(function ItemView({
       );
     }
   }
-
-  // Exhaustiveness guard: TS narrows item to never at compile time; this is the
-  // runtime fallback.
   /* v8 ignore next 3 */
   const _exhaustive: never = item.kind;
   console.warn("[timeline] ItemView: unknown item kind", _exhaustive);

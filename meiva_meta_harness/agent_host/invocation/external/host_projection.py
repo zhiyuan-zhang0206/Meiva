@@ -548,7 +548,7 @@ class ExternalRecordReader(ProjectedTurnEvidence):
     def read_reply(self, query: ProjectedTurnQuery) -> str | None:
         turn = query.turn
         result = turn.result
-        if turn.publication_id is None:
+        if turn.reply_item_id is None:
             return None
         source = self._sources.get(result.harness)
         mode = self._reply_mode(turn)
@@ -573,7 +573,7 @@ class ExternalRecordReader(ProjectedTurnEvidence):
         source = self._sources.get(result.harness)
         if source is None:
             return None
-        mode = self._reply_mode(turn) if turn.publication_id is not None else None
+        mode = self._reply_mode(turn) if turn.reply_item_id is not None else None
         context = self._context(source, result.session_id)
         for key in self._input_keys(query) or (None,):
             replay = _read_work(context, result.provider_turn_id, key, mode)
@@ -606,24 +606,23 @@ class ExternalRecordReader(ProjectedTurnEvidence):
                 return read_agy_turn_input_timestamp(context, provider_turn_id, primary)
 
     def _reply_mode(self, turn: ProjectedTurn) -> ReplyMode | None:
-        if turn.publication_id is None:
+        if turn.reply_item_id is None:
             return None
         row = object_of(
             self._conn.execute(
-                "SELECT mode FROM agent_publications WHERE id = ?", (turn.publication_id,)
+                "SELECT json_extract(meta_json, '$.reply_mode') FROM timeline_items WHERE item_id = ?",
+                (turn.reply_item_id,),
             ).fetchone
         )
         match row:
-            case (str() as mode,):
-                if mode == "naive":
-                    return "naive"
-                if mode == "prefix":
-                    return "prefix"
-                raise ValueError("Invalid publication mode on a projected turn")
-            case None:
+            case ("naive",):
+                return "naive"
+            case ("prefix",):
+                return "prefix"
+            case (None,) | None:
                 return None
             case _:
-                raise ValueError("Invalid publication mode on a projected turn")
+                raise ValueError("Invalid reply mode on a projected turn")
 
 
 def _public_text(mode: ReplyMode | None) -> Callable[[str], str | None]:

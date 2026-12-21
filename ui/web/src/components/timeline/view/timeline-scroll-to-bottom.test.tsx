@@ -19,7 +19,7 @@ afterEach(() => {
   cleanupTimelineTest();
 });
 
-const chat = (id: string, payload = id) => makeItem({ item_id: id, kind: "agent_chat", payload });
+const chat = (id: string, payload = id) => makeItem({ item_id: id, kind: "assistant_message", payload });
 const arrow = () => screen.queryByTestId("scroll-to-bottom");
 
 // meiva:note
@@ -128,9 +128,9 @@ describe("scroll-to-bottom control presence", () => {
 
   it("drives to the true bottom in one click even when an expanded live work block grows", () => {
     const layout = timelineLayout({ rowHeight: 300 });
-    const step = (i: number) => makeItem({ item_id: `2.${i}`, kind: "agent_reasoning", payload: `Step ${i + 1}` });
+    const step = (i: number) => makeItem({ item_id: `2.${i}`, kind: "reasoning", payload: `Step ${i + 1}` });
     const live = (count: number): BackendTimelineItem[] => [
-      makeItem({ item_id: "1.0", kind: "inbound_chat", source: "user", payload: "Run diagnostics" }),
+      makeItem({ item_id: "1.0", kind: "user_message", source: "user", payload: "Run diagnostics" }),
       ...Array.from({ length: count }, (_, i) => step(i)),
     ];
     const view = render(<TimelineView items={live(15)} threadKey="live-block-ride" turnActive />);
@@ -193,7 +193,7 @@ describe("the arrow's target", () => {
     const layout = timelineLayout({ rowHeight: (row) => row.dataset.itemId === "3.0" ? 2000 : 200 });
     render(<TimelineView items={[
       chat("1.0"),
-      makeItem({ item_id: "2.0", kind: "inbound_chat", source: "user", payload: "My question" }),
+      makeItem({ item_id: "2.0", kind: "user_message", source: "user", payload: "My question" }),
       chat("3.0", "A long answer"),
     ]} />);
     layout.scrollTo(0);
@@ -235,7 +235,7 @@ describe("header toggle", () => {
     const layout = timelineLayout({ rowHeight: (row) => row.dataset.itemId === "1.0" ? 1500 : 80 });
     const workItems = [
       chat("1.0", "Progress"),
-      ...Array.from({ length: 40 }, (_, i) => makeItem({ item_id: `2.${i}`, kind: "agent_reasoning", payload: `Step ${i + 1}` })),
+      ...Array.from({ length: 40 }, (_, i) => makeItem({ item_id: `2.${i}`, kind: "reasoning", payload: `Step ${i + 1}` })),
     ];
     const view = render(<TimelineView items={workItems} turnActive={turnActive} />);
     // meiva:note
@@ -262,7 +262,7 @@ describe("header toggle", () => {
     expect(layout.top()).toBe(initialTop);
     expect(arrow()).toBeTruthy();
 
-    view.rerender(<TimelineView items={[...workItems, makeItem({ item_id: "2.40", kind: "agent_reasoning", payload: "New step" })]} turnActive={turnActive} />);
+    view.rerender(<TimelineView items={[...workItems, makeItem({ item_id: "2.40", kind: "reasoning", payload: "New step" })]} turnActive={turnActive} />);
     layout.resize();
     layout.echo();
     expect(layout.top()).toBe(initialTop);

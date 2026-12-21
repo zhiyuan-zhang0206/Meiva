@@ -1,31 +1,34 @@
 import { ApiError } from "../api-error";
-import type { LiveChatEventWire } from "@/lib/contracts/types";
+import type { TimelineStreamFrameWire } from "@/lib/contracts/types";
 
-import { validateLiveChatEvent } from "./wire-validators-generated.cjs";
+import { validateTimelineStreamFrame } from "./wire-validators-generated.cjs";
 
-export type LiveChatFrame = LiveChatEventWire;
+export type LiveChatFrame = TimelineStreamFrameWire;
 
 export const LIVE_CHAT_IDLE_MS = 25_000;
-const MAX_FRAME_BYTES = 128 * 1024;
-const MAX_TEXT_BYTES = 64 * 1024;
+const MAX_FRAME_BYTES = 256 * 1024;
+const MAX_ITEM_DELTA_BYTES = 128 * 1024;
+const UTF8_ENCODER = new TextEncoder();
 
 function frameOf(raw: string): LiveChatFrame | null {
   if (raw === ": keepalive") return null;
-  const parts = raw.split("\n");
-  const [event, data] = parts;
-  if (parts.length !== 2 || !event.startsWith("event: ") || !data.startsWith("data: ")) {
-    throw new Error("Invalid live Chat event.");
+  let eventName: string | undefined;
+  let data: string | undefined;
+  for (const line of raw.split("\n")) {
+    if (line.startsWith("id: ")) continue;
+    if (line.startsWith("event: ")) eventName = line.slice(7);
+    else if (line.startsWith("data: ")) data = line.slice(6);
+    else throw new Error("Invalid Timeline v4 SSE line.");
   }
-  const eventName = event.slice(7);
-  const value: unknown = JSON.parse(data.slice(6));
-  if (!validateLiveChatEvent(value) || value.kind !== eventName) {
-    throw new Error("Invalid live Chat draft.");
+  if (eventName === undefined || data === undefined) {
+    throw new Error("Invalid Timeline v4 SSE frame.");
   }
-  if (value.kind === "draft" && value.draft !== null) {
-    const encoder = new TextEncoder();
-    const bytes = [...value.draft.blocks, ...value.draft.work]
-      .reduce((total, item) => total + encoder.encode(item.text).length, 0);
-    if (bytes > MAX_TEXT_BYTES) throw new Error("Oversized live Chat draft.");
+  const value: unknown = JSON.parse(data);
+  if (!validateTimelineStreamFrame(value) || value.type !== eventName) {
+    throw new Error("Invalid Timeline v4 stream frame.");
+  }
+  if (value.type === "item_delta" && UTF8_ENCODER.encode(value.delta).length > MAX_ITEM_DELTA_BYTES) {
+    throw new Error("Invalid Timeline v4 stream frame: delta too large.");
   }
   return value;
 }

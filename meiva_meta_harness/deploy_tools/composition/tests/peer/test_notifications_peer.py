@@ -59,8 +59,10 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import (
     CLUSTER,
     OTHER_AGENT,
 )
-from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
-from meiva_meta_harness.domain.to_user.delivery.timeline_row import latest_publication_seq
+from meiva_meta_harness.domain.to_user.delivery.sqlite_store import (
+    append_inline_publication,
+    latest_publication_seq,
+)
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.fleet.config import PeerConfig
 from meiva_meta_harness.fleet.runtime import (

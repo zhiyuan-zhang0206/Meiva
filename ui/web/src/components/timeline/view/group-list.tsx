@@ -6,7 +6,7 @@ import { useLiveChatView } from "@/lib/transport/transport-context";
 
 import { messageCardConfig } from "../card";
 import { LiveClockGate, parseServerTimestampMs } from "../model/reasoning-clock";
-import { classifyItem, inboundKind, type MarkdownMetadataClassifier } from "../model/runs";
+import { classifyItem, type MarkdownMetadataClassifier } from "../model/runs";
 import { groupTimelineSegments, isHumanMessageGroup, type RankedTimelineGroup } from "../model/segments";
 import { useTimelineWindow, useTimelineWindowLimits } from "../model/use-timeline-window";
 import { TimelineRow, cardConfigFor } from "../row";
@@ -275,7 +275,7 @@ export function TimelineGroupList({
   const senderRoster = useMemo(() => roster && new Map(roster.map((agent) => [agent.agent, agent])), [roster]);
   const renderRow = (item: BackendTimelineItem, rank: number) => {
     const renderKey = item.item_id;
-    const config = senderRoster && item.kind === "inbound_chat" && inboundKind(item.source) === "agent"
+    const config = senderRoster && item.kind === "system_note" && item.note_type === "peer_message"
       ? messageCardConfig(item, senderRoster)
       : cardConfigFor(item);
 
@@ -360,7 +360,7 @@ export function TimelineGroupList({
                 memberIds={group.members.map((m) => m.item.item_id)}
                 memberRanks={group.members.map((m) => `${m.rank}:${m.item.item_id}`)}
                 summary={group.summary}
-                hasHostNote={group.members.some(({ item }) => item.hostWorkTurn && item.kind === "agent_chat")}
+                hasHostNote={group.members.some(({ item }) => item.hostWorkTurn && item.kind === "assistant_message")}
                 hasDetails={group.hasDetails}
                 expanded={runExpanded}
                 onToggle={toggleTurn}

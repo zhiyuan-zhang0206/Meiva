@@ -71,21 +71,22 @@ export function quoteFromRange(range: Range, scope: Element, items: readonly Bac
   const row = body.closest(".timeline-item[data-item-id]");
   const item = items.find((candidate) => candidate.item_id === row?.getAttribute("data-item-id"));
   if (!item || item.partial || (item.runtimeSeq && !item.runtimeQuoteEligible)) return null;
-  if (!["inbound_chat", "agent_chat", "agent_code", "agent_reasoning", "code_output", "system_marker"].includes(item.kind)) return null;
+  if (!["user_message", "assistant_message", "tool_call", "reasoning", "tool_call_output", "system_note"].includes(item.kind)) return null;
   if (typeof agentId === "string" && item.runtimeQuoteEligible === false) return null;
   const text = selectionMarkdown(range, body);
   if (!text) return null;
   // meiva:note
   // The conversation's own agent is named without its number: a quote can only come from the
   // conversation it is sent in, so the number says nothing.
+  const isInbound = item.kind === "user_message" || (item.kind === "system_note" && item.note_type === "peer_message");
   return {
     ...(typeof agentId === "number" ? { source_agent_id: agentId } : {
       source_agent_id: agentId,
-      source_role: item.kind === "inbound_chat" ? "user" as const : "assistant" as const,
+      source_role: isInbound ? "user" as const : "assistant" as const,
     }),
     source_item_id: item.item_id,
     ...(item.runtimeSeq ? { source_seq: item.runtimeSeq } : {}),
-    author: item.kind === "inbound_chat" ? (inboundChatAuthor(item) ?? messageCardConfig(item)?.title ?? item.source ?? "User") : "Agent",
+    author: isInbound ? (inboundChatAuthor(item) ?? messageCardConfig(item)?.title ?? item.source ?? "User") : "Agent",
     created_at: item.created_at ?? "", text,
     source_message_id: item.source_message_id, source_inbound_id: item.source_inbound_id ?? item.inbound_id,
     source_block_idx: item.source_block_idx,

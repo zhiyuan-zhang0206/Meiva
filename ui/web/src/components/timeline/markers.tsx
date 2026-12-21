@@ -75,7 +75,7 @@ const SYSTEM_NOTICE_META: MarkerVisual = {
 const ERROR_META: MarkerVisual = { icon: AlertTriangle, title: "Error" };
 const UNRECOGNIZED_META: MarkerVisual = {
   icon: AlertTriangle,
-  title: "Unrecognized system_marker",
+  title: "Unrecognized system note",
 };
 
 export function markerVisual(cls: MarkerClass): MarkerVisual {
@@ -126,7 +126,7 @@ export function UnknownMarkerChip({
   payload: string;
   showHeading?: boolean;
 }) {
-  console.warn("[timeline] unrecognized system_marker", { source, payload });
+  console.warn("[timeline] unrecognized system_note", { source, payload });
   return (
     <div
       data-testid="marker-unrecognized"
@@ -134,7 +134,7 @@ export function UnknownMarkerChip({
     >
       {showHeading ? (
         <div className="text-[11px] font-mono uppercase tracking-widest mb-1">
-          Unrecognized system_marker
+          Unrecognized system note
         </div>
       ) : null}
       {source !== null ? (

@@ -49,7 +49,7 @@ export function parseItemIdParts(itemId: string): ItemIdParts | null {
 
 function isStandingPromptItem(it: BackendTimelineItem): boolean {
   if (it.item_id === "0.0") return true;
-  if (it.kind !== "system_prompt") return false;
+  if (it.kind !== "system_note") return false;
   if (it.runtimeSeq !== undefined) return true;
   const parts = parseItemIdParts(it.item_id);
   return parts !== null && parts.rank === 0 && parts.msg === 0;
@@ -58,8 +58,7 @@ function isStandingPromptItem(it: BackendTimelineItem): boolean {
 export function isReattachedTimelineContext(item: BackendTimelineItem): boolean {
   return (
     isStandingPromptItem(item) ||
-    item.kind === "system_prompt" ||
-    item.kind === "inbound_compact_summary"
+    item.kind === "system_note" && item.note_type === "compact_summary"
   );
 }
 
@@ -85,7 +84,7 @@ export function standingHeadNoteIds(items: readonly BackendTimelineItem[]): Set<
   let i = promptIdx + 1;
   while (
     i < items.length &&
-    items[i].kind === "system_marker" &&
+    items[i].kind === "system_note" &&
     isStandingHeadNoteTag(items[i].source)
   ) {
     ids.add(items[i].item_id);

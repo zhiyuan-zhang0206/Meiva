@@ -56,32 +56,32 @@ INPUTS = {
     "cid-a2-1": 8,
 }
 SESSION_KINDS = [
-    "inbound_chat",
-    "agent_chat",
-    "agent_code",
-    "code_output",
-    "agent_chat",
-    "inbound_chat",
-    "agent_chat",
-    "inbound_chat",
-    "agent_chat",
-    "inbound_chat",
-    "agent_code",
-    "code_output",
-    "agent_chat",
-    "inbound_chat",
-    "agent_chat",
-    "agent_code",
-    "code_output",
-    "agent_chat",
-    "inbound_chat",
-    "agent_chat",
-    "system_marker",
-    "inbound_chat",
-    "agent_chat",
-    "system_marker",
-    "inbound_chat",
-    "agent_chat",
+    "user_message",
+    "assistant_message",
+    "tool_call",
+    "tool_call_output",
+    "assistant_message",
+    "user_message",
+    "assistant_message",
+    "user_message",
+    "assistant_message",
+    "user_message",
+    "tool_call",
+    "tool_call_output",
+    "assistant_message",
+    "user_message",
+    "assistant_message",
+    "tool_call",
+    "tool_call_output",
+    "assistant_message",
+    "user_message",
+    "assistant_message",
+    "system_note",
+    "user_message",
+    "assistant_message",
+    "system_note",
+    "user_message",
+    "assistant_message",
 ]
 
 
@@ -116,17 +116,17 @@ def test_a_real_thread_reads_as_the_conversation_in_file_order(tmp_path: Path) -
     result = window(_read(tmp_path, text), harness=CODEX, sent=_sent())
     items = [projected.item for projected in result.items]
     assert [item.kind for item in items] == SESSION_KINDS
-    assert [item.item_id for item in items if item.kind != "code_output"] == [
+    assert [item.item_id for item in items if item.kind != "tool_call_output"] == [
         f"h{projected.offset}.0"
         for projected in result.items
-        if projected.item.kind != "code_output"
+        if projected.item.kind != "tool_call_output"
     ]
     starts, at = set[int](), 0
     for line in text.splitlines(keepends=True):
         starts.add(at)
         at += len(line.encode())
     assert {projected.offset for projected in result.items} <= starts
-    assert [item.inbound_id for item in items if item.kind == "inbound_chat"] == [
+    assert [item.inbound_id for item in items if item.kind == "user_message"] == [
         1,
         2,
         3,
@@ -143,17 +143,15 @@ def test_a_real_thread_reads_as_the_conversation_in_file_order(tmp_path: Path) -
 def test_a_message_added_to_a_running_turn_is_its_own_input_in_file_order(tmp_path: Path) -> None:
     items = window(_read(tmp_path, _text("session")), harness=CODEX, sent=_sent()).items
     texts = [(p.item.kind, p.item.payload) for p in items]
-    steer = texts.index(("inbound_chat", "input cid-a1-steer"))
+    steer = texts.index(("user_message", "input cid-a1-steer"))
     assert texts[steer - 1][1] == "\u6211\u6b63\u5728\u8fd0\u884c\u6307\u5b9a\u547d\u4ee4\u3002"
-    assert texts[steer + 1][0] == "agent_code", (
-        "the command finished after the message was taken in"
-    )
+    assert texts[steer + 1][0] == "tool_call", "the command finished after the message was taken in"
     assert len({p.turn for p in items[steer - 1 : steer + 4]}) == 1
 
 
 def test_an_input_nobody_registered_is_not_shown(tmp_path: Path) -> None:
     items = window(_read(tmp_path, _text("session")), harness=CODEX).items
-    assert "inbound_chat" not in [p.item.kind for p in items]
+    assert "user_message" not in [p.item.kind for p in items]
 
 
 def test_a_file_change_a_web_search_an_image_view_and_a_sub_agent_are_calls_with_results(
@@ -165,18 +163,18 @@ def test_a_file_change_a_web_search_an_image_view_and_a_sub_agent_are_calls_with
     tools = window(
         _read(tmp_path, _text("tools")), harness=CODEX, sent={"cid-a3-1": [inbound(30)]}
     ).items
-    assert [(p.item.kind, p.item.source) for p in tools if p.item.kind == "agent_code"] == [
-        ("agent_code", "web_search"),
-        ("agent_code", "view_image"),
+    assert [(p.item.kind, p.item.source) for p in tools if p.item.kind == "tool_call"] == [
+        ("tool_call", "web_search"),
+        ("tool_call", "view_image"),
     ]
     spawn = window(
         _read(tmp_path, _text("spawn")), harness=CODEX, sent={"cid-a2-3": [inbound(31)]}
     ).items
     call = next(p for p in spawn if p.item.source == "spawnAgent")
     result = spawn[spawn.index(call) + 1]
-    assert result.item.kind == "code_output" and "01a1d14d-8c22" in result.item.payload
+    assert result.item.kind == "tool_call_output" and "01a1d14d-8c22" in result.item.payload
     report = spawn[-1].item
-    assert (report.kind, report.source) == ("system_marker", "background_task")
+    assert (report.kind, report.source) == ("system_note", "background_task")
     assert report.payload.startswith("status:"), "a page shows a notice only as a status line"
 
 
@@ -269,7 +267,7 @@ def test_reading_the_file_as_it_grows_gives_the_items_a_cold_read_gives(tmp_path
 
 
 def _replies(items: Sequence[ProjectedItem]) -> list[str]:
-    return [reply_key(CODEX, i.key) for i in items if i.item.kind == "agent_chat"]
+    return [reply_key(CODEX, i.key) for i in items if i.item.kind == "assistant_message"]
 
 
 def test_a_reply_has_one_publication_key_however_often_it_is_read(tmp_path: Path) -> None:
@@ -401,7 +399,7 @@ def test_inclusive_anchor_reads_one_complete_old_row_with_bounded_window(
 ) -> None:
     text = _text("session")
     plain = window(_read(tmp_path, text), harness=CODEX)
-    target = next(item for item in plain.items if item.item.kind == "agent_chat")
+    target = next(item for item in plain.items if item.item.kind == "assistant_message")
     file = _packed(tmp_path, text, "inclusive") if packed else _read(tmp_path, text)
     anchored = window(file, harness=CODEX, anchor=target.offset, limit=2)
     assert any(item.item.item_id == target.item.item_id for item in anchored.items)
@@ -432,6 +430,6 @@ def test_cross_turn_spawn_notice_keeps_its_call_id_on_a_one_item_page(tmp_path: 
     page = window(file, harness=CODEX, limit=1)
 
     [notice] = page.items
-    assert notice.item.kind == "system_marker"
+    assert notice.item.kind == "system_note"
     assert notice.call_id == "exec-00000000-0000-7000-8000-000000000234"
     assert page.has_more

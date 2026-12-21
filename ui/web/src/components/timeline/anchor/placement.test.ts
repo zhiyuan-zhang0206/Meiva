@@ -12,7 +12,7 @@ import { tailDeparture } from "./unread";
 const BOUNDS: SearchBounds = { maxPages: 5, maxItems: 250, timeoutMs: 10_000 };
 
 function row(id: string, extra: Partial<BackendTimelineItem> = {}): BackendTimelineItem {
-  return { item_id: id, kind: "agent_chat", payload: `Row ${id}`, source: null, created_at: null, inbound_id: null, show_timestamp: false, ...extra };
+  return { item_id: id, kind: "assistant_message", payload: `Row ${id}`, source: null, created_at: null, inbound_id: null, show_timestamp: false, ...extra };
 }
 const rows = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => row(`${from + index}.0`, { reading_locator: `loc-${from + index}` }));
 
@@ -200,8 +200,8 @@ describe("first visit", () => {
 });
 
 describe("unread boundary", () => {
-  const human = row("1.0", { kind: "inbound_chat", source: "user" });
-  const work = row("2.0", { kind: "agent_reasoning" });
+  const human = row("1.0", { kind: "user_message", source: "user" });
+  const work = row("2.0", { kind: "reasoning" });
   const reply = row("4.0");
   const showReply = { decided: true, itemId: reply.item_id };
 
@@ -215,10 +215,10 @@ describe("unread boundary", () => {
 
   it.each([
     row("3.0"),
-    row("3.0", { kind: "inbound_chat", source: "agent:7" }),
-    row("3.0", { kind: "inbound_chat", source: "schedule:2" }),
-    row("3.0", { kind: "system_marker", source: "non_human_wake" }),
-    row("3.0", { kind: "system_marker", source: "lifecycle_restart" }),
+    row("3.0", { kind: "system_note", note_type: "peer_message", source: "agent:7" }),
+    row("3.0", { kind: "system_note", note_type: "platform_notice", source: "schedule:2" }),
+    row("3.0", { kind: "system_note", source: "non_human_wake" }),
+    row("3.0", { kind: "system_note", source: "lifecycle_restart" }),
   ])("keeps the reply as the boundary after a prior chat or wake (%o)", (boundary) => {
     const machine = machineFor(null);
     const fx = effects();
@@ -231,7 +231,7 @@ describe("unread boundary", () => {
     const fx = effects();
     const archived = [
       { ...human, item_id: "s1.cp.1.0" },
-      row("s1.cp.2.0", { kind: "inbound_compact_summary" }),
+      row("s1.cp.2.0", { kind: "system_note", note_type: "compact_summary", note_harness: "meiva" }),
       { ...work, item_id: "s1.cp.3.0" },
       { ...reply, item_id: "s1.cp.4.0" },
     ];

@@ -5,28 +5,49 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus, TimelineItemV4
+from base.api_contracts.harness.arp.commands import SteerCommand, TextBlock
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
+    ContextUsage,
+    TurnFaulted,
+    TurnOrigin,
+    TurnStarted,
+)
 from base.clock import Clock
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.base_session import SessionBinding, SessionClock
+from base.lm.harness.cancel import CancelReport
 from base.lm.harness.codex import CodexConfig, JsonRpcError
 from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.codex.tests.fake_app_server import CODEX_PID, FakeAppServer
 from base.lm.harness.codex.tests.support import ScriptedProbe, turn_text
+from base.lm.harness.delivery import HarnessInput
+from base.lm.harness.protocol import HarnessSession
+from base.lm.harness.session import BackgroundWork
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
     record_local,
 )
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_local import (
+    HarnessTurn,
+    HostLocalNode,
+    HostLocalWrites,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_session import (
+    RecordDrain,
+    Terminal,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import external_driver
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
@@ -44,6 +65,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
+from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 _THREAD = str(UUID(int=7))
@@ -377,7 +399,7 @@ async def test_codex_terminal_waits_for_durable_record(tmp_path: Path) -> None:
             assert read_projected_turn_for_inbox(conn, inbox_id) is None
         server.record_completed(native_turn, "recorded after notification")
         projected = await _wait_turn(writes, inbox_id)
-        assert projected.publication_id is not None
+        assert projected.reply_item_id is not None
         assert (
             await reader.read_latest_reply(AGENT, authorize=lambda _: None)
             == "recorded after notification"
@@ -488,6 +510,164 @@ async def test_antigravity_delivery_batches_pending_rows(tmp_path: Path) -> None
         assert reply is not None
         assert reply.index("first agy input") < reply.index("second agy input")
         assert len((root / "launches").read_text(encoding="utf-8").splitlines()) == 1
+    finally:
+        stop.set()
+        wake.set()
+        delivery.cancel_for_shutdown()
+        await asyncio.wait_for(worker, 5)
+
+
+class _GapSession:
+    harness: str = Harness.ANTIGRAVITY.value
+
+    def __init__(self) -> None:
+        self._events: asyncio.Queue[ArpEvent | None] = asyncio.Queue()
+
+    @property
+    def generation(self) -> int:
+        return 0
+
+    async def start(self, *, resume: str | None = None) -> None:
+        del resume
+
+    async def deliver(self, inputs: Sequence[HarnessInput]) -> None:
+        await self._events.put(
+            TurnStarted(
+                turn_id="agy:gap-1",
+                generation=0,
+                origin=TurnOrigin.INPUT,
+                keys=tuple(entry.key for entry in inputs),
+            )
+        )
+
+    async def steer(self, command: SteerCommand) -> bool:
+        del command
+        return True
+
+    async def interrupt(self, *, turn_id: str | None = None) -> CancelReport:
+        await self._events.put(TurnFaulted(turn_id=turn_id or "agy:gap-1", error="interrupted"))
+        return CancelReport(turn_id or "agy:gap-1", 0.0, True, (), (), 0.0, None, None)
+
+    async def compact(self) -> None:
+        return None
+
+    def context_usage(self) -> ContextUsage | None:
+        return None
+
+    async def close(self, *, reason: str = "closed") -> None:
+        del reason
+
+    def background_work(self) -> BackgroundWork:
+        return BackgroundWork(())
+
+    def push_eof(self) -> None:
+        self._events.put_nowait(None)
+
+    async def events(self) -> AsyncGenerator[ArpEvent, None]:
+        while (event := await self._events.get()) is not None:
+            yield event
+
+
+class _GapDriver:
+    def __init__(self, session: _GapSession) -> None:
+        self._session = session
+        self.projected = False
+
+    async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
+        del agent, first
+        return self._session
+
+    async def prepare_input(
+        self, agent: UUID, session: HarnessSession, batch: HarnessTurn
+    ) -> HarnessInput:
+        del agent, session
+        return HarnessInput(batch.key, (TextBlock("prompt"),))
+
+    async def observe_event(self, agent: UUID, session: HarnessSession, event: ArpEvent) -> bool:
+        del agent, session, event
+        return False
+
+    async def project(
+        self,
+        agent: UUID,
+        session: HarnessSession,
+        *,
+        writer_alive: bool,
+        terminal: Terminal | None,
+        submitted: tuple[HarnessTurn, ...],
+    ) -> RecordDrain:
+        del agent, session, terminal, submitted
+        self.projected = True
+        if writer_alive:
+            raise ValueError("Provider record changed during projection")
+        return RecordDrain(frozenset(), ambiguous=True)
+
+    async def close_session(self, agent: UUID, session: HarnessSession, *, reason: str) -> None:
+        del agent, session, reason
+        self._session.push_eof()
+
+
+async def test_inbound_marks_completed_on_delivery_despite_projection_gap(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    wake = asyncio.Event()
+    writes = _writes(root, wake)
+    session = _GapSession()
+    driver = _GapDriver(session)
+    published: list[TimelineItemV4] = []
+    delivery = DeliveryService(
+        writes,
+        system_clock(),
+        driver,
+        mint_selection=lambda: UUID(int=2697).hex,
+        publish_item=lambda _agent, item: published.append(item),
+    )
+    user_inbox = _accept(writes, "rapid msg 345", InboxDelivery.STEER)
+    peer_inbox = writes.accept(
+        InboundRequest(
+            AGENT,
+            OriginPrincipal(f"agent:{AGENT}"),
+            OperationKey("node-send-v2:peer-346"),
+            "chat",
+            "peer ping 346",
+            delivery=InboxDelivery.STEER,
+        )
+    ).receipt.inbox_id
+
+    store = TimelineStoreV4()
+    db_path = writes.node.agent_state_dir / str(AGENT) / "agent.db"
+    with AGENT_DB.read(db_path, timeout_s=2) as conn:
+        user_before = store.get_item_by_inbox_id(conn, user_inbox)
+        peer_before = store.get_item_by_inbox_id(conn, peer_inbox)
+    assert user_before is not None and user_before.status is TimelineItemStatus.PENDING
+    assert peer_before is not None and peer_before.status is TimelineItemStatus.PENDING
+
+    stop = asyncio.Event()
+    worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
+    try:
+        await _wait_for(
+            lambda: (
+                {item.inbox_id for item in published if item.status is TimelineItemStatus.COMPLETED}
+                >= {user_inbox, peer_inbox}
+            ),
+            "Inbound items were not marked completed on delivery",
+        )
+        # Complete the turn and wait for live record projection to fail with the gap error.
+        await session._events.put(TurnFaulted(turn_id="agy:gap-1", error="gap"))
+        await _wait_for(lambda: driver.projected, "Live projection did not execute")
+        with AGENT_DB.read(db_path, timeout_s=2) as conn:
+            user_after = store.get_item_by_inbox_id(conn, user_inbox)
+            peer_after = store.get_item_by_inbox_id(conn, peer_inbox)
+            assert read_projected_turn_for_inbox(conn, user_inbox) is None
+            assert read_projected_turn_for_inbox(conn, peer_inbox) is None
+        assert user_after is not None and user_after.status is TimelineItemStatus.COMPLETED
+        assert int(user_after.rev) > int(user_before.rev)
+        assert peer_after is not None and peer_after.status is TimelineItemStatus.COMPLETED
+        assert int(peer_after.rev) > int(peer_before.rev)
+        assert driver.projected
+        assert any(
+            item.inbox_id == user_inbox and item.status is TimelineItemStatus.COMPLETED
+            for item in published
+        )
     finally:
         stop.set()
         wake.set()

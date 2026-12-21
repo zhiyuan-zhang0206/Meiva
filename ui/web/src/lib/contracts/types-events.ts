@@ -3,12 +3,33 @@ import type { components } from "./types-generated";
 
 type Schemas = components["schemas"];
 
+export type TimelineItemKind =
+  | "user_message"
+  | "assistant_message"
+  | "reasoning"
+  | "tool_call"
+  | "tool_call_output"
+  | "system_note";
+
+export type TimelineItemStatus =
+  | "pending"
+  | "streaming"
+  | "completed"
+  | "failed"
+  | "interrupted";
+
 export interface BackendTimelineItem {
   readonly item_id: string;
   readonly payload: string;
-  readonly kind: "inbound_chat" | "inbound_compact_summary" | "inbound_compact_request"
-    | "attach" | "agent_chat" | "agent_code" | "agent_reasoning" | "code_output"
-    | "system_prompt" | "system_marker";
+  readonly kind: TimelineItemKind;
+  readonly status?: TimelineItemStatus;
+  readonly seq?: string;
+  readonly rev?: string;
+  readonly turn_id?: string | null;
+  readonly parent_item_id?: string | null;
+  readonly note_type?: string | null;
+  readonly note_harness?: string | null;
+  readonly body_state?: "available" | "unavailable" | "truncated";
   readonly show_timestamp: boolean;
   readonly reading_locator?: string | null;
   readonly browser_send_id?: string | null;
@@ -29,6 +50,13 @@ export interface BackendTimelineItem {
   readonly ended_at?: string | null;
   readonly inbound_id: number | null;
   readonly user_facing?: boolean;
+  readonly input_sender_label?: string | null;
+  readonly input_sender_alias?: string | null;
+  readonly tool_name?: string | null;
+  readonly tool_use_id?: string | null;
+  readonly tool_is_error?: boolean | null;
+  readonly failure_reason?: string | null;
+  readonly failure_detail?: string | null;
   readonly partial?: boolean;
   readonly runtimeSeq?: string;
   readonly runtimePickup?: "pickup" | "steer";

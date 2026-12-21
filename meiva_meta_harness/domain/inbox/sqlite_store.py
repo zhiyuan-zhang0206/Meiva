@@ -18,7 +18,8 @@ from meiva_meta_harness.domain.inbox.host_write import (
     inbox_operation_id,
     request_digest,
 )
-from meiva_meta_harness.domain.to_user.delivery.timeline_row import record_inbox_timeline_row
+from meiva_meta_harness.domain.timeline.mapping import inbox_item_write
+from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 
 
 def read_receipt(
@@ -86,7 +87,6 @@ def insert_inbound(conn: Connection, request: InboundRequest, *, digest: str) ->
             pass
         case _:
             raise RuntimeError("host inbox insert did not return an id")
-    _ = record_inbox_timeline_row(conn, inbox_id)
     receipt = DeliveryReceipt(
         request.agent, request.principal, request.operation_key, digest, inbox_id
     )
@@ -104,10 +104,31 @@ def insert_inbound(conn: Connection, request: InboundRequest, *, digest: str) ->
             operation_id,
         ),
     )
-    _ = conn.execute(
-        "INSERT INTO host_inbox_received (inbox_id, received_at) "
-        "VALUES (?, strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'))",
-        (inbox_id,),
+    received_row = object_of(
+        conn.execute(
+            "INSERT INTO host_inbox_received (inbox_id, received_at) "
+            "VALUES (?, strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')) "
+            "RETURNING received_at",
+            (inbox_id,),
+        ).fetchone
+    )
+    match received_row:
+        case (str() as received_at,):
+            pass
+        case _:
+            raise RuntimeError("host inbox received insert did not return a timestamp")
+    _ = TimelineStoreV4().append_item(
+        conn,
+        inbox_item_write(
+            inbox_id=inbox_id,
+            principal=request.principal.value,
+            operation_key=request.operation_key.value,
+            kind=request.kind,
+            content=request.content,
+            payload_json=request.payload_json,
+            delivery=request.delivery,
+            received_at=received_at,
+        ),
     )
     return receipt
 

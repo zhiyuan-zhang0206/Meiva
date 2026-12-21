@@ -19,7 +19,7 @@ from meiva_meta_harness.domain.to_user.delivery.read_state import (
     apply_read_state,
     read_state,
 )
-from meiva_meta_harness.domain.to_user.delivery.timeline_row import latest_publication_seq
+from meiva_meta_harness.domain.to_user.delivery.sqlite_store import latest_publication_seq
 
 
 class ChatViewSubmission(StrictJSON):

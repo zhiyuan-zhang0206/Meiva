@@ -36,7 +36,7 @@ from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
 from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAlias
 from meiva_meta_harness.domain.to_user.delivery.preview import unread_preview
 from meiva_meta_harness.domain.to_user.delivery.read_state import read_state
-from meiva_meta_harness.domain.to_user.delivery.timeline_row import latest_publication_seq
+from meiva_meta_harness.domain.to_user.delivery.sqlite_store import latest_publication_seq
 
 _log = logging.getLogger(__name__)
 
