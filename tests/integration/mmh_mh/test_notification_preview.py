@@ -46,6 +46,9 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection_reads imp
     ProjectionReader,
     record_evidence_factory,
 )
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.notifications.snapshot import (
     HostNotifications,
@@ -61,13 +64,12 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     read_projected_turn_for_inbox,
 )
 from meiva_meta_harness.browser_http.notification_wire import NotificationSnapshot, unread_tag
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import CLUSTER
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
 )
+from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
 
 _USER = OriginPrincipal("user:fixture")

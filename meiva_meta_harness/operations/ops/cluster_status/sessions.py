@@ -19,7 +19,7 @@ from pathlib import Path
 from base.api_contracts.agent_contract import ShellKillMode
 from meiva.support.sessions.backend import get_shell_backend
 from meiva.support.sessions.protocol import SessionBackend
-from meiva_meta_harness.cluster import session_name
+from meiva_meta_harness.host.env.names import session_name
 from meiva_meta_harness.operations.ops.cluster_status.listing import SessionStart, session_rows
 from meiva_meta_harness.operations.ops.cluster_status.model import (
     SessionInfo,
@@ -49,7 +49,7 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 # meiva:note
-# Session names are `meiva-<service>` (see `meiva_meta_harness.cluster.session_name`); the per-home
+# Session names are `meiva-<service>` (see `meiva_meta_harness.host.env.names.session_name`); the per-home
 # session-record namespace already scopes them to this cluster, and the prefix filter drops
 # non-meiva sessions.
 def _cluster_prefix() -> str:

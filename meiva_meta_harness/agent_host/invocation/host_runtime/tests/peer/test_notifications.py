@@ -23,6 +23,10 @@ from base.api_contracts.conversation.live_chat import (
 from base.api_contracts.host.self_capability import AskQuery, CloseQuestionQuery, DisplayToUserQuery
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_host,
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
@@ -70,13 +74,12 @@ from meiva_meta_harness.browser_http.notification_wire import (
     unread_tag,
 )
 from meiva_meta_harness.browser_http.server import local_route_caller
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
+from meiva_meta_harness.domain.inbox.host_write import OperationKey, OriginPrincipal
+from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
     OTHER_AGENT,
 )
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_host, record_local
-from meiva_meta_harness.domain.inbox.host_write import OperationKey, OriginPrincipal
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
 
 from ..host_fixture import (

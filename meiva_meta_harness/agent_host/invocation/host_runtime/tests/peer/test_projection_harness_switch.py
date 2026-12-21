@@ -39,9 +39,9 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection imp
     plan_turn_evidence,
     write_projection,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 
 from ..host_fixture import fixed_now, fixture_host, submit_chat
 

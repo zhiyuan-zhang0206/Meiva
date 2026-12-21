@@ -21,6 +21,9 @@ from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.routes import LocalRoutes
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
@@ -33,14 +36,13 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     read_projected_turn_inputs,
     read_projection_gaps,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
 from meiva_meta_harness.domain.inbox.host_write import (
     HostWake,
     InboundRequest,
     OperationKey,
     OriginPrincipal,
 )
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 from meiva_meta_harness.domain.to_user.host_workspace import HostWorkspaceRead
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB

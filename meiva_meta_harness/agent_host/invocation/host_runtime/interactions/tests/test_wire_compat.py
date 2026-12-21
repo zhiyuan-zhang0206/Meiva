@@ -6,6 +6,9 @@ from uuid import UUID
 
 from base.api_contracts.conversation.quote import HostChatQuote
 from base.api_contracts.harness.values import TimelineItem
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.linked_reply import (
     LinkedReply,
@@ -28,16 +31,15 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     write_projected_turn,
     write_projected_work_step,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
-    AGENT,
-    CLUSTER,
-    OTHER_AGENT,
-)
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
+)
+from meiva_meta_harness.domain.peer_contract.tests.ids import (
+    AGENT,
+    CLUSTER,
+    OTHER_AGENT,
 )
 
 _NOW = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)

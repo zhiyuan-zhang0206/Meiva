@@ -19,6 +19,9 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     startup_external_scan,
 )
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.startup import recover_startup
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus, RecordScan
@@ -33,16 +36,15 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     read_projected_sessions,
     read_projected_turn_for_inbox,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
-    AGENT,
-    CLUSTER,
-    OTHER_AGENT,
-)
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
+)
+from meiva_meta_harness.domain.peer_contract.tests.ids import (
+    AGENT,
+    CLUSTER,
+    OTHER_AGENT,
 )
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 

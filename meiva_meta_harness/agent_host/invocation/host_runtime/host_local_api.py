@@ -49,10 +49,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roste
 )
 from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
 from meiva_meta_harness.browser_http.notification_wire import NotificationSnapshot
-from meiva_meta_harness.cluster.authority.peer_contract.trust import (
+from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
+from meiva_meta_harness.domain.peer_contract.trust import (
     canonical_json,
 )
-from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 from meiva_meta_harness.host.net.read_snapshot import SNAPSHOT_TIMEOUT_S
 
 type LocalNotificationSnapshot = Callable[[], Awaitable[NotificationSnapshot]]

@@ -1,10 +1,10 @@
 # meiva:note
 # Fixed reader fault for consumers that must propagate invalid capability tokens.
-# meiva:link meiva_meta_harness/cluster/machine/docs/machine.md
+# meiva:link base/cluster/docs/machine.md
 
 from __future__ import annotations
 
-from meiva_meta_harness.cluster.machine import MachineFacts, MachineRoleInvalid, MachineRoles
+from base.api_contracts.machine_identity import MachineFacts, MachineRoleInvalid, MachineRoles
 
 __all__ = ["InvalidRoleIdentity"]
 

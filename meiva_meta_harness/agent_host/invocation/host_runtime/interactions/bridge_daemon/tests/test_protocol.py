@@ -30,6 +30,9 @@ from base.api_contracts.external_bridge.wire import (
 )
 from base.api_contracts.harness.arp.events import AssistantText, TextDelta
 from base.api_contracts.harness.values import TimelineItem
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.projection import (
     read_projected_status,
@@ -42,13 +45,12 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_d
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError, bridge_hint_key
 from meiva_meta_harness.browser_http.bridge.router import create_bridge_router
 from meiva_meta_harness.browser_http.external_mcp import EventHub
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
 )
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 
 _SCOPE = BridgeBinding(
     agent_uuid=AGENT,

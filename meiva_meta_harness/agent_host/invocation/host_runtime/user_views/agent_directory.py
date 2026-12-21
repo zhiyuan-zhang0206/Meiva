@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.live_chat import LiveNodeID
 from base.api_contracts.host.agent_roster import RosterAgent
-from meiva_meta_harness.cluster.authority.peer_contract.trust import canonical_json
+from meiva_meta_harness.domain.peer_contract.trust import canonical_json
 from meiva_meta_harness.host.net.read_snapshot import PeerRead
 
 

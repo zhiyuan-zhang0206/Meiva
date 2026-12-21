@@ -1,12 +1,12 @@
 # meiva:note
-# `meiva_meta_harness.cluster.machine` contracts — explicitly owned resolution and validation.
+# `base.api_contracts.machine_identity` contracts — explicitly owned resolution and validation.
 #
 # `ConfiguredMachineIdentity.role` is derived from independent capability booleans
 # (serve_gateway / serve_agent_runner); None = off. Identity comes from the machine facts source
 # the root supplies (normally the host's host.json bootstrap); identity files in the home are
 # not read (`test_identity_files_in_the_home_are_not_read`).
 # Role injection is exercised through the public `ConfiguredMachineIdentity.set/role` contract.
-# meiva:link meiva_meta_harness/cluster/machine/docs/machine.md
+# meiva:link base/cluster/docs/machine.md
 
 from __future__ import annotations
 
@@ -14,11 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from base.cluster.configured_machine import ConfiguredMachineIdentity
-from base.cluster.tests.machine_identity import TestMachineConfig
-from base.paths.tests.homes import point_home
-from meiva_meta_harness.cluster import machine as _machine
-from meiva_meta_harness.cluster.machine import (
+from base.api_contracts.machine_identity import (
     MachineFacts,
     MachineNameMissing,
     MachineRoleInvalid,
@@ -26,7 +22,10 @@ from meiva_meta_harness.cluster.machine import (
     format_capabilities,
     roles_from_flags,
 )
-from meiva_meta_harness.cluster.machine.tests.faults import InvalidRoleIdentity
+from base.cluster.configured_machine import ConfiguredMachineIdentity
+from base.cluster.tests.faults import InvalidRoleIdentity
+from base.cluster.tests.machine_identity import TestMachineConfig
+from base.paths.tests.homes import point_home
 
 _SECRET = "cluster-" + "s" * 24
 
@@ -300,7 +299,7 @@ def test_identity_files_in_the_home_are_not_read(
 ) -> None:
     """The home's `.env` is the only identity source: the `machine_*`, `gateway_url`
     and `memory_remote` files older homes kept are not read by any resolver."""
-    from meiva_meta_harness.cluster.machine import MachineNameMissing
+    from base.api_contracts.machine_identity import MachineNameMissing
 
     point_home(monkeypatch, tmp_path)
     machine_config.set_field("machine_name", "")
@@ -393,27 +392,6 @@ def test_machine_description_none_when_empty(
 
     machine_config.set_field("machine_description", "")
     assert machine_identity.description() is None
-
-
-@pytest.mark.parametrize(
-    ("configured", "resolved"),
-    [
-        ("http://gw.vpn:8000/", "http://gw.vpn:8000"),
-        ("https://meiva.example.com", "https://meiva.example.com"),
-    ],
-)
-def test_gateway_api_base_resolves_the_configured_url_role_blind(
-    configured: str, resolved: str
-) -> None:
-    # Rung 0.A / §2 rule 4: a gateway-capable host resolves the SAME configured
-    # gateway_url as any other caller — no localhost shortcut, and the role is not an input.
-    assert _machine.gateway_api_base(configured) == resolved
-
-
-@pytest.mark.parametrize("configured", ["", "   "])
-def test_gateway_api_base_unset_raises(configured: str) -> None:
-    with pytest.raises(_machine.GatewayApiBaseMissing):
-        _machine.gateway_api_base(configured)
 
 
 def test_owned_identity_set_overrides_resolution(

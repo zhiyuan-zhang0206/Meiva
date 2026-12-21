@@ -15,7 +15,7 @@ from base.native_process.loaded_commit import LoadedCommit
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
 from meiva_meta_harness.agent_host.daemon.schedules.inputs import ScheduleInputs
-from meiva_meta_harness.cluster.machine import MachineIdentityReader
+from base.api_contracts.machine_identity import MachineIdentityReader
 from meiva_meta_harness.host.env.harness.catalog import CLAUDE_REQUIRED_FLAGS
 from meiva_meta_harness.host.env.harness.convergence import (
     CommandResult,

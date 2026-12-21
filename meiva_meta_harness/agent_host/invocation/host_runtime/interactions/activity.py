@@ -24,9 +24,9 @@ from base.lm.pricing import PriceBook
 from base.log import logger
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import iso_utc
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.inbox.attention.model import UserSend
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.host.net.read_snapshot import PeerRead
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 

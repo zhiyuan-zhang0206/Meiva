@@ -18,6 +18,9 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.live_timeline import LiveTimelineEntry, LiveTimelinePage
 from base.host.boundary.untyped import object_of
+from meiva_meta_harness.agent_host.invocation.host_authority.authority_store import (
+    AgentAuthorityStore,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_contracts import (
     BridgeClaimResult,
     BridgeClientCredentials,
@@ -28,8 +31,6 @@ from meiva_meta_harness.browser_http.contracts.routes import (
     BRIDGE_ADMIN_GRANTS,
     MCP_LOCAL,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
@@ -37,6 +38,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     request_digest,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import insert_inbound
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,

@@ -33,6 +33,9 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     scan_external_record,
 )
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import (
     HostAttentionService,
@@ -67,14 +70,13 @@ from meiva_meta_harness.agent_host.invocation.provider.usage_record import (
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import RecordProfile
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import upsert_usage_rows
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import CLUSTER
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
 from meiva_meta_harness.domain.inbox.attention.model import UserSend
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
 )
+from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 _NOW = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)

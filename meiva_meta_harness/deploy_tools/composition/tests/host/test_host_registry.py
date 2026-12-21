@@ -33,14 +33,14 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import
     replace_documents,
     upsert_rows,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import index_legacy_aliases
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import CLUSTER
-from meiva_meta_harness.cluster.authority.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     birth_writer,
     fixture_registry,
 )
 from meiva_meta_harness.deploy_tools.composition.tests.host.registry_fixture import seeded_home
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import index_legacy_aliases
+from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
+from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.host_deploy import AgentRegistryMissingError, read_active_agent_ids
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 

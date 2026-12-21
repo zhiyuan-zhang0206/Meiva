@@ -17,6 +17,10 @@ from base.api_contracts.conversation.user_delivery import StepItemIn
 from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_host,
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
@@ -35,10 +39,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
 )
 from meiva_meta_harness.browser_http.app import create_browser_app
 from meiva_meta_harness.browser_http.server import local_route_caller
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import CLUSTER
-from meiva_meta_harness.cluster.authority.peer_contract.trust import canonical_json
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_host, record_local
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
+from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
+from meiva_meta_harness.domain.peer_contract.trust import canonical_json
 from meiva_meta_harness.domain.to_user.steps.host_store import write_agent_steps
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.fleet.user.user_relay import UserRelay

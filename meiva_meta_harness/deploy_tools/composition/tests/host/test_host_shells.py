@@ -30,6 +30,9 @@ from meiva.support.host_sdk import (
 from meiva.support.sessions.backend import PtySessionBackend
 from meiva.support.sessions.pty.client import PtyClientConfig
 from meiva.support.sessions.pty.paths import service_socket_path
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.lifecycle_capability import (
     LifecycleAccess,
@@ -49,12 +52,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     UserActivity,
     WorkerIdentity,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
+from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
     OTHER_AGENT,
 )
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
 from meiva_meta_harness.host.tests.short_tmp import short_tmp as short_tmp
 
 

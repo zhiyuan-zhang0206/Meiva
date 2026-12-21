@@ -76,7 +76,7 @@ def helper_job_label(home: Path) -> str:
     Per-cluster, keyed on the home-path slug (path-only identity); the bundle id
     (the TCC grant) stays shared across clusters.
     """
-    from meiva_meta_harness.cluster import home_slug
+    from meiva_meta_harness.host.env.names import home_slug
 
     return f"{HELPER_BUNDLE_ID}.{home_slug(home)}"
 

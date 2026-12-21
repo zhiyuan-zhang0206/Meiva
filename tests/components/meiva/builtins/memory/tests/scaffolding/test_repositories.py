@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
+from base.api_contracts.machine_identity import MachineFacts
 from base.paths import meiva_home, vault_dir
 from base.paths.tests.homes import unit_home as unit_home
 from meiva_meta_harness.cli.commands.extensions.memory_setup import MemoryInitFacts, scaffold
-from meiva_meta_harness.cluster.machine import MachineFacts
 from meiva_meta_harness.operations.toolchain.git.memory_repo import (
     MemoryBranchMismatch,
     MemoryRemoteMissing,

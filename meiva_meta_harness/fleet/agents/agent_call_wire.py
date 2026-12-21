@@ -14,7 +14,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_call
     Token,
     TurnSnapshot,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAlias
 
 AGENT_CALL = "agent.sdk.call"
 # A call or spawn of the sending node itself, for a caller that is no Agent (an external MCP

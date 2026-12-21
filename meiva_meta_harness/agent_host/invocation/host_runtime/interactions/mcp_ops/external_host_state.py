@@ -15,8 +15,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_dire
     AmbiguousAgentAliasError,
 )
 from meiva_meta_harness.browser_http.external_mcp import EventHub, SubscriptionTarget, WebhookEvent
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 
 from ...birth import ManagedBirthService
 from ...config import AgentConfig, ManagedBirthFacts

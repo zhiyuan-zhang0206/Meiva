@@ -14,11 +14,11 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     bridge_home,
     record_free_home,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import (
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import (
     LegacyAgentAliases,
     index_legacy_aliases,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.trust import PeerContractError
+from meiva_meta_harness.domain.peer_contract.trust import PeerContractError
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 from .config import AgentConfig, HostConfig

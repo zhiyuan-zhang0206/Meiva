@@ -40,6 +40,10 @@ from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
 )
 from meiva_meta_harness.agent_host.invocation.agent_message_wire import AgentMessagePacket
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_host,
+    record_hosts,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
@@ -77,13 +81,6 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     read_delivery_interrupt,
 )
 from meiva_meta_harness.browser_http.external_mcp import EventHub
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
-    AGENT,
-    CLUSTER,
-    OTHER_AGENT,
-)
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_host, record_hosts
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     CROSS_CHILD_ONE as _CHILD_ONE,
 )
@@ -105,6 +102,12 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OperationKeyConflictError,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
+from meiva_meta_harness.domain.peer_contract.tests.ids import (
+    AGENT,
+    CLUSTER,
+    OTHER_AGENT,
+)
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
 from meiva_meta_harness.fleet.agents.agent_call_wire import AGENT_CALL, AgentCall
 from meiva_meta_harness.fleet.agents.agent_calls import AgentPeerCalls

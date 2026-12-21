@@ -7,8 +7,10 @@ from typing import TypedDict
 import httpx
 from pydantic import TypeAdapter
 
-from meiva_meta_harness.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
+from meiva_meta_harness.agent_host.invocation.host_authority.authority_store import (
+    AgentAuthorityStore,
+)
+from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
     OTHER_AGENT,

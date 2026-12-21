@@ -47,7 +47,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     read_projected_turn_for_inbox,
     write_projected_turn,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 from ..host_runtime.tests.host_fixture import (

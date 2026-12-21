@@ -19,6 +19,9 @@ from pydantic import JsonValue, TypeAdapter
 
 from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
 from base.host.env.port_lease import lease_ports
+from meiva_meta_harness.agent_host.invocation.host_authority.authority_store import (
+    AgentAuthorityStore,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     RouteConfig,
@@ -36,8 +39,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import
     replace_documents,
     upsert_rows,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
+from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
     OTHER_AGENT,

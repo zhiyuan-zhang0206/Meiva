@@ -8,4 +8,4 @@ exports = ["configured_machine.py", "listener_plan.py", "port_preflight.py", "te
 
 [uses]
 "port_preflight.py" = ["listener_plan.py"]
-"tests" = ["configured_machine.py"]
+"tests" = ["configured_machine.py", "listener_plan.py", "port_preflight.py"]

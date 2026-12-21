@@ -33,8 +33,8 @@ from meiva_meta_harness.agent_host.invocation.host_schedules.store import (
     NewSchedule,
     insert_schedule,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.domain.inbox.host_write import OperationKey, OriginPrincipal
+from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.host_deploy import read_active_agent_ids
 
 EXPECTED_HOST_TABLES = frozenset(

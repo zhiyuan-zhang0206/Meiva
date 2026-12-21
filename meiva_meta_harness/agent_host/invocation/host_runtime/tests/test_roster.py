@@ -10,6 +10,12 @@ from pydantic import JsonValue, TypeAdapter
 from base.api_contracts.agent_contract import Harness
 from base.db.sqlite.schema import ensure_database
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
+from meiva_meta_harness.agent_host.invocation.host_authority.authority_store import (
+    AgentAuthorityStore,
+)
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_hosts,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
@@ -23,12 +29,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_labe
     ShownLabels,
     birth_displays,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.authority import AuthorityState
-from meiva_meta_harness.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_hosts
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
+from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 

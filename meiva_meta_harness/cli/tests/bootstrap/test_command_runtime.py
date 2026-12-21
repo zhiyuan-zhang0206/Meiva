@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from base.api_contracts.machine_identity import MachineIdentityReader, MachineNameMissing
 from base.cluster.configured_machine import ConfiguredMachineIdentity
 from base.host.proc import run_bounded
 from base.paths import repo_root
@@ -12,7 +13,6 @@ from meiva_meta_harness.cli.database.host_node import HostNodeSource
 from meiva_meta_harness.cli.database.runtime import CommandRuntime
 from meiva_meta_harness.cli.database.tests.command_inputs import command_machine as command_machine
 from meiva_meta_harness.cli.database.tests.command_inputs import command_runtime as command_runtime
-from meiva_meta_harness.cluster.machine import MachineIdentityReader, MachineNameMissing
 from meiva_meta_harness.host.permissions_helper.client import helper_for
 
 

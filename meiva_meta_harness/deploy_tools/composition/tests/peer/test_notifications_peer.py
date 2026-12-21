@@ -21,6 +21,9 @@ from base.api_contracts.harness.values import QuestionType, TextQuestion
 from base.daemon.health import start_health_server, stop_health_server
 from base.native_process.loaded_commit import LoadedCommit
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
@@ -50,13 +53,12 @@ from meiva_meta_harness.browser_http.notification_wire import (
     unread_tag,
 )
 from meiva_meta_harness.browser_http.server import local_route_caller
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
+from meiva_meta_harness.domain.inbox.host_write import OperationKey, OriginPrincipal
+from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
     OTHER_AGENT,
 )
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
-from meiva_meta_harness.domain.inbox.host_write import OperationKey, OriginPrincipal
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
 from meiva_meta_harness.domain.to_user.delivery.timeline_row import latest_publication_seq
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange

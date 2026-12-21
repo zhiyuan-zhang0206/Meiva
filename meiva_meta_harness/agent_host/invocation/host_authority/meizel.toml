@@ -1,0 +1,4 @@
+exports = ["authority_store.py", "hosting.py", "tests"]
+
+[uses]
+"tests" = ["authority_store.py", "hosting.py"]

@@ -10,15 +10,15 @@ from pydantic import UUID7, BaseModel, ConfigDict, Field, ValidationError
 from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery, delivery_argument
 from base.api_contracts.identity import parse_agent_uuid
 from base.api_contracts.runtime_event import MAX_SEQ
-from meiva_meta_harness.cluster.authority.peer_contract.trust import (
-    PeerContractError,
-    body_digest,
-    canonical_json,
-)
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
+)
+from meiva_meta_harness.domain.peer_contract.trust import (
+    PeerContractError,
+    body_digest,
+    canonical_json,
 )
 
 INBOX_ACCEPT = "inbox.accept"

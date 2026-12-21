@@ -14,6 +14,9 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.host.peer_capability import InterruptAgentResult, SpawnAgentQuery
 from base.clock.tests.fakes import system_clock
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_host,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.service import (
     ExternalCaller,
 )
@@ -25,9 +28,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.session
     FixtureSession,
     FixtureSessionDriver,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_host
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     PeerNodeFixture,
     capability_bridge,
@@ -40,6 +40,8 @@ from meiva_meta_harness.deploy_tools.composition.tests.managed.test_external_mcp
 )
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 
 _OBJ = TypeAdapter(dict[str, object])
 _ROWS = TypeAdapter(list[dict[str, object]])

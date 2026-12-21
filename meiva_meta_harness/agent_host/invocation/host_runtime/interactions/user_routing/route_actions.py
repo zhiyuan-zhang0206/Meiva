@@ -26,8 +26,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view 
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
 from meiva_meta_harness.browser_http.contracts.commands import CommandsResponse
 from meiva_meta_harness.browser_http.contracts.receipts import QuestionAnswerReceipt
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.inbox.host_write import OperationKey, OriginPrincipal
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 
 from ...capabilities.user.capability import FilesAction, user_payload

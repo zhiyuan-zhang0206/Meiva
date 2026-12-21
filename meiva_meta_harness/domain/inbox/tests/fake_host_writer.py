@@ -3,7 +3,6 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 
-from meiva_meta_harness.cluster.authority.peer_contract.authority import AuthorityStatus
 from meiva_meta_harness.domain.inbox.host_write import (
     DeliveryReceipt,
     DeliveryResult,
@@ -13,6 +12,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     decide_inbound,
     require_inbound_authority,
 )
+from meiva_meta_harness.domain.peer_contract.authority import AuthorityStatus
 
 __all__ = ["FakeHostInboxWriter"]
 

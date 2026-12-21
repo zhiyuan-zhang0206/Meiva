@@ -52,6 +52,9 @@ from meiva_meta_harness.agent_host.invocation.external.meiva_harness import (
 from meiva_meta_harness.agent_host.invocation.external.meiva_harness_config import (
     MeivaHarnessConfig,
 )
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalNode,
@@ -67,14 +70,13 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.meiva_harness i
 )
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import combined_input_key
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 
 _MODEL = "claude-haiku-4-5-20251001"
 _FAST = "meiva_harness.tests.fake_model:make_model"

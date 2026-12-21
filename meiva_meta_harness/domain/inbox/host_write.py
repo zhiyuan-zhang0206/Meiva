@@ -14,7 +14,7 @@ from base.api_contracts.conversation.inbox_delivery import DEFAULT_INBOX_DELIVER
 from base.api_contracts.identity import parse_agent_uuid
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.cluster.authority.peer_contract.authority import AuthorityStatus
+from meiva_meta_harness.domain.peer_contract.authority import AuthorityStatus
 
 __all__ = [
     "DeliveryReceipt",

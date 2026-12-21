@@ -20,6 +20,9 @@ from base.clock.tests.fakes import system_clock
 from base.host.env.agent_slices import AgentSlices
 from meiva.support.context import HostedContext
 from meiva_meta_harness.agent_host.invocation.external.host_input import ExternalInputComposer
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalNode,
@@ -32,18 +35,17 @@ from meiva_meta_harness.agent_host.invocation.provider.session_open import (
     open_host_codex_session,
     provider_instructions,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
-    AGENT,
-    CLUSTER,
-    OTHER_AGENT,
-)
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact
+from meiva_meta_harness.domain.peer_contract.tests.ids import (
+    AGENT,
+    CLUSTER,
+    OTHER_AGENT,
+)
 from meiva_meta_harness.domain.to_user.steps.host_store import write_agent_steps
 
 _T0 = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)

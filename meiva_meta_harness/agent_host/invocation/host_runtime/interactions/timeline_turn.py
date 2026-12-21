@@ -43,9 +43,9 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurn,
     ProjectedTurnStatus,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.inbox.host_write import EXTERNAL_MCP_PRINCIPAL, OriginPrincipal
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.upload_delivery.host_attachments import inbound_attachments
 
 from ..capabilities.user.contracts import (

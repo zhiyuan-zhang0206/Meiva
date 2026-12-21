@@ -23,6 +23,10 @@ from meiva_meta_harness.agent_host.invocation.external.host_projection_reads imp
     ProjectedTimelineEntry,
     ProjectionReader,
 )
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_host,
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer import (
     send_external_message,
@@ -50,17 +54,16 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.timeline
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import write_label
 from meiva_meta_harness.agent_host.invocation.inbound_result import HostDeliverReply
 from meiva_meta_harness.browser_http.external_mcp import EventHub
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
-    AGENT,
-    CLUSTER,
-    OTHER_AGENT,
-)
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_host, record_local
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
+)
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
+from meiva_meta_harness.domain.peer_contract.tests.ids import (
+    AGENT,
+    CLUSTER,
+    OTHER_AGENT,
 )
 from meiva_meta_harness.fleet.agents.host_deliver import (
     HOST_DELIVER_PATH,

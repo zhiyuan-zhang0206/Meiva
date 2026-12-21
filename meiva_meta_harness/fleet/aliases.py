@@ -14,7 +14,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import (
     AgentNumberStore,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.trust import (
+from meiva_meta_harness.domain.peer_contract.trust import (
     AgentNumberConflictError,
     PeerContractError,
 )

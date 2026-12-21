@@ -5,8 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from uuid import UUID
 
-from meiva_meta_harness.cluster.authority.hosting import Hosting, read_hosting
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_hosts
+from meiva_meta_harness.agent_host.invocation.host_authority.hosting import Hosting, read_hosting
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_hosts,
+)
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
 _LOCAL = UUID("0190a000-0000-7000-8000-0000000000a1")

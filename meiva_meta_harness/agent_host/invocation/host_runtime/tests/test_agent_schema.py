@@ -21,7 +21,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     read_delivery_batches,
     record_delivery_batch,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 from .host_fixture import fixture_host, submit_chat

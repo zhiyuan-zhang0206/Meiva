@@ -59,8 +59,6 @@ from meiva_meta_harness.browser_http.contracts.receipts import (
 )
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
-from meiva_meta_harness.cluster.authority.peer_contract.authority import AuthorityState
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.inbox.host_write import (
     DeliveryResult,
     InboundRequest,
@@ -74,6 +72,8 @@ from meiva_meta_harness.domain.incarnation.prior_messages import (
     PriorChatCursorStaleError,
     PriorChatPageUnavailableError,
 )
+from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 from meiva_meta_harness.domain.upload_delivery.host_attachments import AttachmentConflictError
 

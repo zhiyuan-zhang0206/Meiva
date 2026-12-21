@@ -29,7 +29,6 @@ from meiva.support.host_sdk import (
 from meiva.support.sessions.backend import PtySessionBackend, get_shell_backend
 from meiva.support.sessions.pty.paths import service_socket_path
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
-from meiva_meta_harness.cluster import session_name
 from meiva_meta_harness.domain.inbox import sqlite_store
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -39,6 +38,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
     decide_inbound,
 )
+from meiva_meta_harness.host.env.names import session_name
 from meiva_meta_harness.storage.schemas.shells import SHELLS_DB
 
 _log = logging.getLogger(__name__)

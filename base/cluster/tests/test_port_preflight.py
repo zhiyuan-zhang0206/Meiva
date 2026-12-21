@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import socket
+from typing import cast
 
 import pytest
 
@@ -108,11 +109,18 @@ def test_strict_listeners_raises_when_sightings_disagree() -> None:
         listener_plan.reconcile_strict_listeners(6433, connections, lsof_pids)
 
 
+def _bound_port(sock: socket.socket) -> int:
+    addr = cast(tuple[object, ...], sock.getsockname())
+    port = addr[1]
+    assert isinstance(port, int)
+    return port
+
+
 def test_real_socket_listener_discovery() -> None:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
         server.bind(("127.0.0.1", 0))
         server.listen(1)
-        port = server.getsockname()[1]
+        port = _bound_port(server)
         assert port_preflight.strict_listeners_on(port) == [os.getpid()]
         assert "127.0.0.1" in port_preflight.listener_addrs(port)
 
@@ -149,7 +157,7 @@ def test_a_listener_on_another_loopback_address_does_not_overlap() -> None:
     with socket.socket() as neighbour:
         neighbour.bind(("127.0.0.2", 0))
         neighbour.listen()
-        port = neighbour.getsockname()[1]
+        port = _bound_port(neighbour)
         assert port_preflight.listeners_at(listener_plan.TcpBind("127.0.0.1", port)) == []
         assert port_preflight.listeners_at(listener_plan.TcpBind("127.0.0.2", port)) == [
             (listener_plan.TcpBind("127.0.0.2", port), os.getpid())
@@ -163,7 +171,7 @@ def test_ipv6_wildcard_observes_the_kernels_ipv4_overlap(ipv6_only: int) -> None
         wildcard.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, ipv6_only)
         wildcard.bind(("::", 0))
         wildcard.listen()
-        port = wildcard.getsockname()[1]
+        port = _bound_port(wildcard)
         matches = port_preflight.listeners_at(listener_plan.TcpBind("127.0.0.1", port))
         assert matches == ([] if ipv6_only else [(listener_plan.TcpBind("::", port), os.getpid())])
 

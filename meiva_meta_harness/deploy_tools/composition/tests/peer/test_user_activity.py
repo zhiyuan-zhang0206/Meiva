@@ -14,6 +14,9 @@ from pydantic import TypeAdapter, ValidationError
 from base.api_contracts.agent_contract import Harness
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from meiva.support.host_sdk import AllocateShellSession, SpawnAgent
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
     ManagedBirthService,
@@ -44,15 +47,14 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     WorkerIdentity,
     managed_worker,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from meiva_meta_harness.cluster.authority.peer_contract.trust import AgentNumbering
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     birth_fixture,
     birth_writer,
     capability_bridge,
     fixture_registry,
 )
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
+from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
 
 _BIRTH_AGENT = UUID("0190a000-0000-7000-8000-000000000003")

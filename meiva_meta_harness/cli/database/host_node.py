@@ -16,9 +16,9 @@ from pathlib import Path
 
 from pydantic import TypeAdapter, ValidationError
 
+from base.api_contracts.machine_identity import MachineNameMissing
 from base.cluster.configured_machine import MachineFields
 from base.paths.host_home import host_home
-from meiva_meta_harness.cluster.machine import MachineNameMissing
 from meiva_meta_harness.host.host_bootstrap import host_config_path
 
 __all__ = ["HostNodeFields", "HostNodeSource"]

@@ -20,6 +20,9 @@ from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
     AgentHome,
     AgentMessageDelivery,
 )
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedule_engine import (
     HostScheduleDatabases,
@@ -31,14 +34,13 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import (
     ScriptLaunch,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules.plan import ScheduleTrigger
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
+from meiva_meta_harness.domain.inbox.host_write import OperationKey
+from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
+from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
     OTHER_AGENT,
 )
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
-from meiva_meta_harness.domain.inbox.host_write import OperationKey
-from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
 from meiva_meta_harness.fleet.agents.agent_message_http import (
     AGENT_MESSAGE_PEER_PATH,
     MAX_AGENT_MESSAGE_PACKET_BYTES,

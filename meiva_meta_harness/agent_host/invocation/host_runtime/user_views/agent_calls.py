@@ -24,7 +24,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_call
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.turn_calls import (
     TurnCancelPort,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.authority import AuthorityState
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     NotCurrentHostError,
@@ -32,6 +31,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
     PrincipalNotAuthorizedError,
 )
+from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
 
 type AgentOperation = Snapshot | ReadStatus | LastMessage | Interrupt
 type AgentOperationResult = TurnSnapshot | StatusResult | LastMessageResult | InterruptResult

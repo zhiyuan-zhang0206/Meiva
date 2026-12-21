@@ -13,15 +13,15 @@ from meiva_meta_harness.agent_host.invocation.agent_message_wire import (
     decode_agent_message,
     encode_agent_message,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.trust import (
-    AgentNumberConflictError,
-    PeerContractError,
-)
 from meiva_meta_harness.domain.inbox.host_write import (
     NotCurrentHostError,
     NotHomeError,
     OperationKeyConflictError,
     PrincipalNotAuthorizedError,
+)
+from meiva_meta_harness.domain.peer_contract.trust import (
+    AgentNumberConflictError,
+    PeerContractError,
 )
 from meiva_meta_harness.host.net.peer_exchange import (
     NOT_HOME_STATUS,

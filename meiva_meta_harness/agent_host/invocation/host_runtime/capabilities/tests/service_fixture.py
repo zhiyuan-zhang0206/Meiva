@@ -33,6 +33,9 @@ from meiva.support.host_sdk import (
     ReadAgentStatus,
     SpawnAgent,
 )
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_hosts,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
@@ -78,7 +81,6 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import (
     ScriptLaunch,
 )
 from meiva_meta_harness.agent_host.invocation.inbound_result import HostDeliverReply
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_hosts
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest, OperationKey
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import inline_publications_before
 from meiva_meta_harness.host.net.read_snapshot import PeerRead

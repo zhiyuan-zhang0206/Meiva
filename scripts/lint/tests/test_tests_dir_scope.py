@@ -146,7 +146,7 @@ _BREAKS_EVERY_AST_RULE = """\
 import sys
 from typing import TYPE_CHECKING
 
-from meiva_meta_harness.cluster.machine import machine_role
+from base.api_contracts.machine_identity import machine_role
 
 if TYPE_CHECKING:
     import decimal

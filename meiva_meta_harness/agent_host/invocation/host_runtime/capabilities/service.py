@@ -73,13 +73,13 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_dire
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules import HostScheduleEngine, ScheduleRow
 from meiva_meta_harness.agent_host.invocation.host_schedules.store import format_instant
-from meiva_meta_harness.cluster.authority.peer_contract.trust import body_digest, canonical_json
 from meiva_meta_harness.domain.inbox.host_write import (
     NotCurrentHostError,
     OperationKey,
     OperationKeyConflictError,
     PrincipalNotAuthorizedError,
 )
+from meiva_meta_harness.domain.peer_contract.trust import body_digest, canonical_json
 
 from ..config import ManagedBirthFacts
 from .callers import AgentCaller, CapabilityRouting, ExternalCaller

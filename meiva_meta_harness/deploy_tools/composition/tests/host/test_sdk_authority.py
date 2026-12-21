@@ -21,6 +21,10 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_host,
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
@@ -48,22 +52,21 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat 
     ConversationStreams,
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import (
-    LegacyAgentAliases,
-    LegacyAliasEntry,
-    index_legacy_aliases,
-)
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
-    AGENT,
-    CLUSTER,
-    OTHER_AGENT,
-)
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_host, record_local
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import capability_bridge
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
+)
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import (
+    LegacyAgentAliases,
+    LegacyAliasEntry,
+    index_legacy_aliases,
+)
+from meiva_meta_harness.domain.peer_contract.tests.ids import (
+    AGENT,
+    CLUSTER,
+    OTHER_AGENT,
 )
 from meiva_meta_harness.fleet.agents.agent_calls import AgentPeerCalls
 from meiva_meta_harness.host.net.peer_exchange import HostQuiesceReply, PeerErrorReply

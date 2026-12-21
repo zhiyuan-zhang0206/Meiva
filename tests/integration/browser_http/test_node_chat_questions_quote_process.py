@@ -19,7 +19,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurnResult,
     result_turn_key,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,

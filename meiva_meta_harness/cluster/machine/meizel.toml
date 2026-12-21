@@ -1,8 +1,0 @@
-exports = ["tests"]
-
-[uses]
-"__init__.py" = ["gateway_access.py"]
-"tests" = ["__init__.py"]
-
-[purity]
-"gateway_access.py" = "strict"

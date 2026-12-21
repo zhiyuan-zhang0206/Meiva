@@ -24,7 +24,7 @@ def is_loopback_host(host: str) -> bool:
     A loopback address is only reachable from the same box, so a *remote* node
     that advertises one is misconfigured: the dialer would hit itself instead of
     the peer. `cli/start_intent.py` and the machine-registration path
-    (`meiva_meta_harness.cluster.machines.register_self`) use this to refuse a loopback reachable
+    (`base.api_contracts.machine_identitys.register_self`) use this to refuse a loopback reachable
     address for a host the gateway must reach over the network.
     """
     h = host.strip().lower().removeprefix("[").removesuffix("]")

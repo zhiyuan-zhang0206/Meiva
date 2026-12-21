@@ -31,10 +31,10 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from base.api_contracts.machine_identity import MachineIdentityReader, MachineNameMissing
 from base.host.system.hostport import Host
 from meiva_meta_harness.cli.commands.firewall.plans.firewall_report import converge_summary_lines
 from meiva_meta_harness.cli.commands.host_render.spec import ConvergeCtx
-from meiva_meta_harness.cluster.machine import MachineIdentityReader, MachineNameMissing
 from meiva_meta_harness.host.system import macos_firewall as fw
 from meiva_meta_harness.host.system.macos_firewall import (
     FirewallAudit,

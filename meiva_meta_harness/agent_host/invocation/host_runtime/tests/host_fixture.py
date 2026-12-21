@@ -12,6 +12,9 @@ from base.clock import Clock
 from base.clock.tests.fakes import system_clock
 from base.lm.pricing import PriceBook
 from meiva_meta_harness.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalNode,
@@ -30,14 +33,13 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection imp
     RecordProfile,
     write_projection,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact, read_inbound_fact
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 
 
 def register_harness_process(

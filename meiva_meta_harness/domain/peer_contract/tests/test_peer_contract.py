@@ -3,8 +3,8 @@ from __future__ import annotations
 import pytest
 
 from base.api_contracts.runtime_event import MAX_SEQ
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import CLUSTER
-from meiva_meta_harness.cluster.authority.peer_contract.trust import (
+from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
+from meiva_meta_harness.domain.peer_contract.trust import (
     AgentNumbering,
     PeerContractError,
     body_digest,

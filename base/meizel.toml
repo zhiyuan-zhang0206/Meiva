@@ -3,7 +3,7 @@ exports = ["agents", "api_contracts", "clock", "cluster", "daemon", "db", "embed
 [uses]
 "agents" = ["api_contracts", "clock", "host", "lm", "native_process", "packages"]
 "api_contracts" = ["host"]
-"cluster" = ["api_contracts", "host"]
+"cluster" = ["api_contracts", "host", "log", "paths"]
 "daemon" = ["clock", "cluster", "host", "log", "native_process"]
 "db" = ["host"]
 "embeddings" = ["api_contracts", "cluster", "host"]

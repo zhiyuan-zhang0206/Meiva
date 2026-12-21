@@ -1,4 +1,4 @@
-# meiva:link meiva_meta_harness/cluster/docs/peer-contract.md
+# meiva:link meiva_meta_harness/domain/peer_contract/docs/peer-contract.md
 
 from __future__ import annotations
 

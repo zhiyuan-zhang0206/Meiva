@@ -1,8 +1,8 @@
 import pytest
 
+from base.api_contracts.machine_identity import MachineNameMissing
 from base.cluster.configured_machine import ConfiguredMachineIdentity
 from base.cluster.tests.machine_identity import TestMachineConfig
-from meiva_meta_harness.cluster.machine import MachineNameMissing
 
 
 def test_construction_does_not_read_configuration() -> None:
@@ -50,14 +50,14 @@ def test_role_never_requires_name_and_delivery_owners_are_independent() -> None:
 
 def test_owner_reset_observes_repaired_fields_without_resetting_another() -> None:
     config = TestMachineConfig()
-    config.view.general.machine_name = "before"
-    config.view.general.machine_description = "first"
+    config.machine_name = "before"
+    config.machine_description = "first"
     machine = ConfiguredMachineIdentity(config)
     other = ConfiguredMachineIdentity(config)
     assert machine.name() == other.name() == "before"
     assert machine.description() == "first"
-    config.view.general.machine_name = "after"
-    config.view.general.machine_description = "second"
+    config.machine_name = "after"
+    config.machine_description = "second"
     assert machine.name() == "before"
     machine.reset()
     assert machine.name() == "after"

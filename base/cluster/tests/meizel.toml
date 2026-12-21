@@ -1,1 +1,7 @@
 exports = ["machine_identity.py"]
+
+[uses]
+"conftest.py" = ["machine_identity.py"]
+"test_machine.py" = ["faults.py", "machine_identity.py"]
+"test_owned_machine.py" = ["machine_identity.py"]
+"test_port_preflight.py" = ["machine_identity.py"]

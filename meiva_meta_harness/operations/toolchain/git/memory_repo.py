@@ -6,10 +6,10 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from base.api_contracts.machine_identity import MachineIdentityReader
 from base.host.boundary.process import stderr_text, stdout_text
 from base.host.env.lifecycle import child_environment, run_bounded
 from base.host.env.process_lifecycle import ProcessKind
-from meiva_meta_harness.cluster.machine import MachineIdentityReader
 from meiva_meta_harness.host.git.gitenv import git_env
 
 _DEFAULT_GITIGNORE = """\

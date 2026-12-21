@@ -45,6 +45,10 @@ from meiva.support.host_sdk import (
 )
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_host,
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalNode,
@@ -88,16 +92,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.harness_restart
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import complete_codex
 from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import ProcessSDKRegistration
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import (
-    LegacyAliasEntry,
-    index_legacy_aliases,
-)
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
-    AGENT,
-    CLUSTER,
-    OTHER_AGENT,
-)
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_host, record_local
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import capability_bridge
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -105,6 +99,15 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import (
+    LegacyAliasEntry,
+    index_legacy_aliases,
+)
+from meiva_meta_harness.domain.peer_contract.tests.ids import (
+    AGENT,
+    CLUSTER,
+    OTHER_AGENT,
+)
 from meiva_meta_harness.fleet.agents.agent_calls import AgentPeerCalls
 
 _NOW = datetime(2026, 12, 17, tzinfo=UTC)

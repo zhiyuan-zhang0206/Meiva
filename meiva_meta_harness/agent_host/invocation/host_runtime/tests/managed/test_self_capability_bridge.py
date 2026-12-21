@@ -10,7 +10,7 @@ from pydantic import TypeAdapter
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 
 from .test_cross_host_inbox_wake import client_call, inbound, make_bridge, oauth_token
 

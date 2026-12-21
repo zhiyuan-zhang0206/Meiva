@@ -12,11 +12,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from base.api_contracts.machine_identity import MachineIdentityReader, MachineRole, MachineRoles
 from base.clock import Clock, Timers
 from base.host.system.hostport import Host
 from base.paths.scratch import ScratchSpace
 from meiva_meta_harness.cli.database.runtime import OsRandom, Terminal, UserSession
-from meiva_meta_harness.cluster.machine import MachineIdentityReader, MachineRole, MachineRoles
 from meiva_meta_harness.host.permissions_helper.client import HelperFactory
 
 ALL_ROLES: frozenset[MachineRole] = frozenset({"gateway", "agent-runner", "observability-station"})

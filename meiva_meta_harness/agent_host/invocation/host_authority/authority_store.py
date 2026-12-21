@@ -1,12 +1,12 @@
-# meiva:link meiva_meta_harness/cluster/docs/peer-contract.md
+# meiva:link meiva_meta_harness/domain/peer_contract/docs/peer-contract.md
 
 from dataclasses import dataclass
 from sqlite3 import Connection
 from uuid import UUID
 
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.cluster.authority.peer_contract.authority import AuthorityState
-from meiva_meta_harness.cluster.authority.peer_contract.trust import PeerContractError
+from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
+from meiva_meta_harness.domain.peer_contract.trust import PeerContractError
 
 __all__ = ["AgentAuthorityStore"]
 

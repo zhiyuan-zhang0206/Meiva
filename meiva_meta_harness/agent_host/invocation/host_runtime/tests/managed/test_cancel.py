@@ -26,13 +26,13 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_sessio
     Terminal,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.stop_note import stage_stop_note
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact, read_inbound_facts
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 
 from ..host_fixture import fixture_host, submit_chat
 

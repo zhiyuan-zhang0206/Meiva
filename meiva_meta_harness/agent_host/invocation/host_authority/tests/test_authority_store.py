@@ -6,17 +6,19 @@ from pathlib import Path
 
 import pytest
 
-from meiva_meta_harness.cluster.authority.peer_contract.authority import (
+from meiva_meta_harness.agent_host.invocation.host_authority.authority_store import (
+    AgentAuthorityStore,
+)
+from meiva_meta_harness.domain.peer_contract.authority import (
     AuthorityState,
     AuthorityStatus,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.authority_store import AgentAuthorityStore
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
+from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
     OTHER_AGENT,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.trust import PeerContractError
+from meiva_meta_harness.domain.peer_contract.trust import PeerContractError
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 

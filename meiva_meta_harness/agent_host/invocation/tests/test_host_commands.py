@@ -20,6 +20,9 @@ from meiva_meta_harness.agent_host.invocation.external.host_commands import (
     list_host_commands,
 )
 from meiva_meta_harness.agent_host.invocation.external.host_input import ExternalInputComposer
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalNode,
@@ -27,14 +30,13 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     is_compact_composer_command,
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import CLUSTER
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
 from meiva_meta_harness.domain.inbox.host_write import (
     DeliveryReceipt,
     OperationKey,
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact
+from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 
 _CODEX_AGENT = UUID("01967d00-0000-7000-8000-0000000000a2")
 

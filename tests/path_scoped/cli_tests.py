@@ -21,6 +21,5 @@ from meiva_meta_harness.pty_sessions.tests.client.pty_reaper import pty_reaper a
 @pytest.fixture(autouse=True)
 def _cli_orchestration_guards(
     guard_health_port_gate: None,
-    homes_get_their_own_ports: None,
 ) -> None:
     """Protect the same CLI effects as the package-local CLI test owner."""

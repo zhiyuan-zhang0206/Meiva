@@ -45,7 +45,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.turn_calls
     CallSource,
     TurnCancelPort,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.trust import PeerContractError
 from meiva_meta_harness.domain.inbox.host_write import (
     EXTERNAL_MCP_PRINCIPAL,
     NotCurrentHostError,
@@ -55,6 +54,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
     PrincipalNotAuthorizedError,
 )
+from meiva_meta_harness.domain.peer_contract.trust import PeerContractError
 from meiva_meta_harness.fleet.agents.agent_call_wire import (
     AGENT_CALL,
     AGENT_CALL_NODE,

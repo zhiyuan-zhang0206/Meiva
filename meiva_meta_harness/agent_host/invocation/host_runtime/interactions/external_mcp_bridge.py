@@ -39,8 +39,8 @@ from meiva_meta_harness.browser_http.external_mcp import (
     McpService,
     create_external_mcp_router,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 
 from ..birth import ManagedBirthService
 from ..capabilities.bindings import mcp_tools

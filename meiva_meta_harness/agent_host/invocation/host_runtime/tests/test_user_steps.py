@@ -23,6 +23,9 @@ from base.daemon.health import RouteHandler
 from base.db.sqlite.schema import ensure_database
 from base.host.env.processes import ProcessHomes
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
@@ -40,9 +43,8 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import (
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules.contracts import HostSchedulesSnapshot
 from meiva_meta_harness.agent_host.invocation.host_schedules.plan import ScheduleTrigger
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import CLUSTER
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
+from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
 _T0 = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)

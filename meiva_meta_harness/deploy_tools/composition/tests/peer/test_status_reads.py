@@ -24,6 +24,9 @@ from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
 )
 from meiva_meta_harness.agent_host.invocation.agent_message_wire import AgentMessagePacket
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_hosts,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
@@ -39,12 +42,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_d
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
     AttachedRunStatusReader,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
+from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
     OTHER_AGENT,
 )
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_hosts
 from meiva_meta_harness.fleet.agents.agent_call_wire import AGENT_CALL
 from meiva_meta_harness.fleet.agents.agent_calls import AgentPeerCalls
 from meiva_meta_harness.fleet.agents.agent_message_http import (

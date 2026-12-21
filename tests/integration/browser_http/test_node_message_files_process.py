@@ -8,7 +8,7 @@ import httpx
 from pydantic import BaseModel
 
 from base.agents.to_user.models import WorkspaceFileResponse
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, OTHER_AGENT
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from meiva_meta_harness.domain.to_user.host_workspace import WorkspaceFileChunk
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,

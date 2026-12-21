@@ -31,9 +31,9 @@ from meiva_meta_harness.browser_http.notification_wire import (
     question_tag,
     unread_tag,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.authority import AuthorityState
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
+from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAlias
 from meiva_meta_harness.domain.to_user.delivery.preview import unread_preview
 from meiva_meta_harness.domain.to_user.delivery.read_state import read_state
 from meiva_meta_harness.domain.to_user.delivery.timeline_row import latest_publication_seq

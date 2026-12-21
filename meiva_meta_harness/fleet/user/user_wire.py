@@ -8,7 +8,7 @@ from base.api_contracts.conversation.live_chat import (
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.contracts import RosterFocus
 from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
 from meiva_meta_harness.browser_http.notification_wire import Notification, NotificationSnapshot
-from meiva_meta_harness.cluster.authority.peer_contract.trust import canonical_json
+from meiva_meta_harness.domain.peer_contract.trust import canonical_json
 
 USER_PEER_PATH = "/host-local/user-peer"
 USER_DIRECTORY_PATH = "/host-local/user-peer-directory"

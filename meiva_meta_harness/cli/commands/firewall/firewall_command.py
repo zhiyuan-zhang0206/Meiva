@@ -20,6 +20,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from base.api_contracts.machine_identity import MachineIdentityReader
 from base.host.system.hostport import Host
 from meiva_meta_harness.cli.commands.firewall.firewall import (
     audit_this_host,
@@ -31,7 +32,6 @@ from meiva_meta_harness.cli.commands.firewall.plans.firewall_report import (
     status_tail_lines,
     sync_summary_lines,
 )
-from meiva_meta_harness.cluster.machine import MachineIdentityReader
 from meiva_meta_harness.host.system import macos_firewall as fw
 
 

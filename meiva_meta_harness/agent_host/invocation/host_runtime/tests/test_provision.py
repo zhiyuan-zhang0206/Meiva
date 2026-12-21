@@ -13,8 +13,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     MeivaHarnessProfile,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.provision import provision
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAliasEntry
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAliasEntry
+from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
     OTHER_AGENT,

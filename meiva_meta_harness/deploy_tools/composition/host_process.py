@@ -148,8 +148,8 @@ from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
 from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.browser_http.notification_wire import NotificationSnapshot
 from meiva_meta_harness.browser_http.server import BrowserListenerConfig, maybe_start_browser_server
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.fleet.activity import activity_peer_route, pull_activity
 from meiva_meta_harness.fleet.agents.agent_calls import AgentPeerCalls
 from meiva_meta_harness.fleet.agents.agent_message_http import unconfigured_exchange
@@ -835,5 +835,6 @@ def _host_status(
         partial(
             balances.refresh_loop,
             should_skip=None if bound is None else bound.should_skip_probe,
+            initial_delay_s=0.0 if bound is None else bound.initial_probe_delay_s(),
         ),
     )

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from mcp import ClientSession, types
 
+from base.api_contracts.machine_identity import MachineFacts, MachineNameMissing
 from base.clock import Clock, Timers
 from base.clock.system_zone import system_clock
 from base.daemon.shutdown import shutdown_event
@@ -27,7 +28,6 @@ from base.native_process.loaded_commit import LoadedCommit
 from base.paths import chrome_mcp_socket, ensure_mcp_socket_parent
 from base.paths.home import user_home
 from base.telemetry.process_logging import init_gateway_process
-from meiva_meta_harness.cluster.machine import MachineFacts, MachineNameMissing
 from meiva_meta_harness.desktop.browser import page_lifecycle
 from meiva_meta_harness.desktop.browser.mcp_upstream import (
     DeathReason,

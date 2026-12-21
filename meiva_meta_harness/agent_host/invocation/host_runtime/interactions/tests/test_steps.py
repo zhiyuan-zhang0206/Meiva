@@ -10,11 +10,14 @@ from pydantic import ValidationError
 
 from base.api_contracts.conversation.user_delivery import StepItemIn
 from meiva.support.host_sdk import SetSteps
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_host,
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.steps import HostSteps
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import CLUSTER
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_host, record_local
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
+from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 
 _T0 = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
 _T1 = _T0 + timedelta(minutes=2)

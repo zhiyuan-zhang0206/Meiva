@@ -17,8 +17,6 @@ from base.api_contracts.conversation.inbox_delivery import (
 )
 from base.api_contracts.identity import parse_agent_uuid
 from base.host.boundary.untyped import object_of, object_sequence
-from meiva_meta_harness.cluster.authority.peer_contract.authority import AuthorityStatus
-from meiva_meta_harness.cluster.authority.peer_contract.trust import PeerContractError
 from meiva_meta_harness.domain.inbox.host_write import (
     DeliveryReceipt,
     InboundRequest,
@@ -31,6 +29,8 @@ from meiva_meta_harness.domain.inbox.host_write import (
     machine_schedule_principal,
     request_digest,
 )
+from meiva_meta_harness.domain.peer_contract.authority import AuthorityStatus
+from meiva_meta_harness.domain.peer_contract.trust import PeerContractError
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 

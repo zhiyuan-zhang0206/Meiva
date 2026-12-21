@@ -13,6 +13,9 @@ from uuid import UUID
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeEvent, BridgeStatus
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
@@ -34,12 +37,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk_socket i
     serve_host_sdk,
 )
 from meiva_meta_harness.browser_http.external_mcp import EventHub
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import (
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import (
     LegacyAliasEntry,
     index_legacy_aliases,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 
 
 class _Wake:

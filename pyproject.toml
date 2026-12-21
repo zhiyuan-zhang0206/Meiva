@@ -569,6 +569,9 @@ root = "meiva_meta_harness/agent_host/history/tests"
 root = "meiva_meta_harness/agent_host/history/transcript_timeline/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/agent_host/invocation/host_authority/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -629,18 +632,6 @@ root = "meiva_meta_harness/cli/startup/tests"
 root = "meiva_meta_harness/cli/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/cluster/authority/peer_contract/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/cluster/authority/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/cluster/machine/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_meta_harness/cluster/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/deploy_tools/composition/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -684,6 +675,9 @@ root = "meiva_meta_harness/domain/inbox/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/domain/model/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/domain/peer_contract/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/domain/questions/tests"

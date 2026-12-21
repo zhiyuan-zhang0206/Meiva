@@ -1,7 +1,7 @@
-exports = ["birth", "inbox", "incarnation", "model", "to_user", "upload_delivery"]
+exports = ["birth", "inbox", "incarnation", "model", "peer_contract", "to_user", "upload_delivery"]
 
 
 [uses]
 "birth" = ["model"]
-"inbox" = ["to_user"]
+"inbox" = ["peer_contract", "to_user"]
 "upload_delivery" = ["to_user"]

@@ -1,0 +1,11 @@
+exports = ["authority.py", "legacy_aliases.py", "tests", "trust.py"]
+
+[uses]
+"legacy_aliases.py" = ["trust.py"]
+"tests" = ["trust.py"]
+
+[purity]
+"__init__.py" = "strict"
+"authority.py" = "strict"
+"legacy_aliases.py" = "strict"
+"trust.py" = "strict"

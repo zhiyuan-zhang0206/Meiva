@@ -18,9 +18,9 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection imp
     RecordProfile,
     write_projection,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.domain.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 
 from ...capabilities.user.contracts import HarnessTransition
 from ...interactions.runtime_overrides import prepare_handoff

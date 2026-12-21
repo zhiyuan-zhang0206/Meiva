@@ -4,6 +4,7 @@ from typing import Any
 import pytest
 from markdown_it import MarkdownIt
 
+from base.api_contracts.machine_identity import MachineIdentityReader
 from base.clock.tests.fakes import system_clock
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices
@@ -16,7 +17,6 @@ from meiva.tests.fixtures.pin_agent import pin_agent, pin_no_identity
 from meiva_harness.input_composer.prompt.context_notes import FRAMEWORK_NOTES
 from meiva_harness.input_composer.prompt.system_prompt import build_system_prompt
 from meiva_harness.lm.providers.registry import build_model_catalog
-from meiva_meta_harness.cluster.machine import MachineIdentityReader
 
 
 def _slices(**pins: Any) -> AgentSlices:

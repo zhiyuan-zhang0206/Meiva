@@ -1,4 +1,4 @@
-# meiva:link meiva_meta_harness/cluster/docs/peer-contract.md
+# meiva:link meiva_meta_harness/domain/peer_contract/docs/peer-contract.md
 
 from dataclasses import dataclass
 from sqlite3 import Connection
@@ -6,8 +6,8 @@ from typing import Protocol
 from uuid import UUID
 
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from meiva_meta_harness.cluster.authority.peer_contract.trust import (
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
+from meiva_meta_harness.domain.peer_contract.trust import (
     AgentNumbering,
     PeerContractError,
     body_digest,

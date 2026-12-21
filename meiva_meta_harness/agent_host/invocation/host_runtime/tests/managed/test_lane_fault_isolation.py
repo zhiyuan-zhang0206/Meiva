@@ -21,12 +21,12 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_sessio
     RecordDrain,
     Terminal,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
 )
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 
 from ..host_fixture import fixture_host
 

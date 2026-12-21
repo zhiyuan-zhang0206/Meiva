@@ -21,6 +21,9 @@ from base.api_contracts.conversation.live_chat import (
     LiveUserAgent,
     WorkerObservation,
 )
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import (
     HostLocalAPI,
@@ -29,8 +32,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     UserActivity,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import CLUSTER
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
+from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
 from meiva_meta_harness.fleet.user.user_wire import USER_ROSTER_PATH

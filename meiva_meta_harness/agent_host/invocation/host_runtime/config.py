@@ -33,12 +33,12 @@ from base.api_contracts.identity import parse_agent_uuid
 from base.api_contracts.runtime_event import MAX_SEQ
 from meiva.support.credentials import relative_credentials_path
 from meiva_meta_harness.agent_host.invocation.host_local import ExternalHarnessHandoff
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import (
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import (
     LegacyAgentAlias,
     LegacyAliasEntry,
     index_legacy_aliases,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.trust import AgentNumbering
+from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.host_deploy import LocalDeployConfig
 
 from .host_json import host_json_document

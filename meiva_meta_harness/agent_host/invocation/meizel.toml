@@ -1,13 +1,14 @@
-exports = ["agent_message_delivery.py", "agent_message_wire.py", "directory_activity.py", "external", "harness_process_store.py", "host_local.py", "host_runtime", "host_schedules", "host_turn_projection.py", "inbound_result.py", "projected_turn.py", "provider", "settlement"]
+exports = ["agent_message_delivery.py", "agent_message_wire.py", "directory_activity.py", "external", "harness_process_store.py", "host_authority", "host_local.py", "host_runtime", "host_schedules", "host_turn_projection.py", "inbound_result.py", "projected_turn.py", "provider", "settlement"]
 
 [uses]
 "agent_message_delivery.py" = ["agent_message_wire.py", "host_local.py"]
 "external" = ["harness_process_store.py", "host_local.py", "host_turn_projection.py", "projected_turn.py", "provider", "settlement"]
-"host_runtime" = ["agent_message_delivery.py", "agent_message_wire.py", "directory_activity.py", "external", "harness_process_store.py", "host_local.py", "host_schedules", "host_turn_projection.py", "inbound_result.py", "projected_turn.py", "provider", "settlement"]
+"host_local.py" = ["host_authority"]
+"host_runtime" = ["agent_message_delivery.py", "agent_message_wire.py", "directory_activity.py", "external", "harness_process_store.py", "host_authority", "host_local.py", "host_schedules", "host_turn_projection.py", "inbound_result.py", "projected_turn.py", "provider", "settlement"]
 "host_turn_projection.py" = ["projected_turn.py", "settlement"]
 "provider" = ["host_local.py", "projected_turn.py"]
 "settlement" = ["directory_activity.py", "host_local.py", "projected_turn.py", "provider"]
-"tests" = ["external", "harness_process_store.py", "host_local.py", "host_runtime", "host_turn_projection.py", "projected_turn.py", "provider", "settlement"]
+"tests" = ["external", "harness_process_store.py", "host_authority", "host_local.py", "host_runtime", "host_turn_projection.py", "projected_turn.py", "provider", "settlement"]
 
 [purity]
 "__init__.py" = "strict"

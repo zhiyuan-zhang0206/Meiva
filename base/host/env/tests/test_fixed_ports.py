@@ -1,14 +1,10 @@
 from __future__ import annotations
 
-from typing import get_type_hints
-
 import pytest
 
 from base.host.env import port_lease
 from base.host.env.health_ports import DEFAULT_PORTS
 from base.host.env.port_table import FIXED_PORTS
-from meiva_meta_harness import cluster
-from meiva_meta_harness.cluster import ports as cluster_ports
 
 _PRIVATE_TEST_PORTS_START = 21000
 
@@ -28,7 +24,6 @@ def test_fixed_ports_carry_the_production_values() -> None:
 def test_the_watchdog_slots_no_daemon_binds_are_not_in_the_table(slot: str, port: int) -> None:
     assert slot not in FIXED_PORTS
     assert port not in FIXED_PORTS.values()
-    assert slot not in get_type_hints(cluster.ClusterPorts)
     assert slot not in DEFAULT_PORTS
 
 
@@ -50,14 +45,3 @@ def test_no_fixed_port_lands_in_the_lease_band() -> None:
     band = range(port_lease.BAND_FIRST, port_lease.BAND_LAST + 1)
     landed = {name: port for name, port in FIXED_PORTS.items() if port in band}
     assert not landed, f"fixed ports inside the lease band: {landed}"
-
-
-def test_the_recorded_ports_type_names_exactly_the_table() -> None:
-    assert set(get_type_hints(cluster.ClusterPorts)) == set(FIXED_PORTS)
-
-
-def test_a_new_home_records_the_table_as_its_own_copy() -> None:
-    ports = cluster_ports.new_home_ports()
-    assert ports == FIXED_PORTS
-    ports["gateway"] = 1
-    assert FIXED_PORTS["gateway"] == 8000

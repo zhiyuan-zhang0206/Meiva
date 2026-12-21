@@ -52,7 +52,7 @@ from meiva_meta_harness.browser_http.contracts.routes import (
 )
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.browser_http.contracts.user_capability import HostLocalAction, UserAction
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAlias
 from meiva_meta_harness.domain.upload_delivery.browser_submission import InboxSubmission
 from meiva_meta_harness.domain.upload_delivery.host_attachments import AttachmentChunk
 

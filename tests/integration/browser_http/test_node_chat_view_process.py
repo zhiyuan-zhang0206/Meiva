@@ -5,7 +5,7 @@ from pathlib import Path
 import httpx
 from pydantic import JsonValue, TypeAdapter
 
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.storage.schemas.turn_activity import USER_SENDS_DB
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,

@@ -16,7 +16,6 @@ from base.api_contracts.harness.values import (
 )
 from base.host.boundary.untyped import object_of, object_sequence
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
-from meiva_meta_harness.cluster.authority.peer_contract.trust import body_digest, canonical_json
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     NotCurrentHostError,
@@ -24,6 +23,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OperationKeyConflictError,
     OriginPrincipal,
 )
+from meiva_meta_harness.domain.peer_contract.trust import body_digest, canonical_json
 
 _MAX_OPEN = 32
 

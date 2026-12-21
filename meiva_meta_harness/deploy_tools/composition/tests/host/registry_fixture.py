@@ -18,12 +18,12 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import
     replace_documents,
     upsert_rows,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAliasEntry
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     birth_fixture,
     fixture_registry,
 )
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAliasEntry
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 
 _ALIASES = TypeAdapter(list[LegacyAliasEntry])
 

@@ -18,8 +18,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     ManagedBirthFacts,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.authority import AuthorityState
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
+from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 
 
 @dataclass(frozen=True, slots=True)

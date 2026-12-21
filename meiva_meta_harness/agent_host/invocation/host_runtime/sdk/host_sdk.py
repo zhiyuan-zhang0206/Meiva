@@ -35,14 +35,14 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_dire
 )
 from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from meiva_meta_harness.cluster.authority.peer_contract.trust import (
-    AgentNumberConflictError,
-)
 from meiva_meta_harness.domain.inbox.host_write import (
     NotCurrentHostError,
     OperationKeyConflictError,
     PrincipalNotAuthorizedError,
+)
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
+from meiva_meta_harness.domain.peer_contract.trust import (
+    AgentNumberConflictError,
 )
 
 from ..birth import ManagedBirthService

@@ -15,7 +15,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_dire
     AmbiguousAgentAliasError,
     DirectoryUnavailableError,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.trust import canonical_json
+from meiva_meta_harness.domain.peer_contract.trust import canonical_json
 
 from ...capabilities.user.contracts import JSONAnswer, user_json
 

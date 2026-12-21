@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -29,8 +30,59 @@ HOST_STATUS_PEER_PATH = "/host-local/status-peer"
 HOST_BALANCES_PEER_PATH = "/host-local/balances-peer"
 HOST_STATUS_PACKET_LIMIT = 2_048
 _BALANCES_REPLY_MAX = 32_768
+PROBE_RANK_STEP_S = 15.0
+PROBE_JITTER_MAX_S = 30.0
 type _Answer = tuple[int, bytes, str]
 _JSON = "application/json"
+
+
+def _ordered_probe_hosts(
+    node: str,
+    endpoints: frozenset[str],
+    preferred_probe_hosts: tuple[str, ...] = (),
+) -> tuple[str, ...]:
+    all_nodes = endpoints | {node}
+    listed = dict.fromkeys(host for host in preferred_probe_hosts if host in all_nodes)
+    rest = sorted(all_nodes - listed.keys())
+    return (*listed.keys(), *rest)
+
+
+def probe_rank(
+    node: str,
+    endpoints: frozenset[str],
+    preferred_probe_hosts: tuple[str, ...] = (),
+) -> int:
+    """Return 0-based probe priority rank: listed hosts first, then unlisted lexicographically."""
+    return _ordered_probe_hosts(node, endpoints, preferred_probe_hosts).index(node)
+
+
+def preferred_probe_nodes(
+    node: str,
+    endpoints: frozenset[str],
+    preferred_probe_hosts: tuple[str, ...] = (),
+) -> frozenset[str]:
+    """Return peer nodes ranked strictly ahead of `node`."""
+    ordered = _ordered_probe_hosts(node, endpoints, preferred_probe_hosts)
+    return frozenset(ordered[: ordered.index(node)])
+
+
+def deterministic_probe_jitter_s(node: str, *, max_s: float = PROBE_JITTER_MAX_S) -> float:
+    """Deterministic cold-start jitter in `[0, max_s)` derived from the node name."""
+    if max_s <= 0.0:
+        return 0.0
+    digest = hashlib.sha256(f"meiva.balance-probe-jitter/v1:{node}".encode()).digest()
+    fraction = int.from_bytes(digest[:8], "big") / float(1 << 64)
+    return fraction * max_s
+
+
+def initial_probe_delay_s(
+    rank: int,
+    *,
+    jitter_s: float = 0.0,
+    step_s: float = PROBE_RANK_STEP_S,
+) -> float:
+    """Cold-start delay before the first balance probe: `rank * step_s + jitter_s`."""
+    return max(0.0, rank * step_s + jitter_s)
 
 
 class HostStatusRequest(BaseModel):
@@ -51,6 +103,8 @@ class HostStatusPeer:
     clock: Callable[[], datetime]
     local_balances: Callable[[], tuple[SubscriptionBalance, ...]] = tuple
     harnesses: tuple[Harness, ...] = ()
+    preferred_probe_hosts: tuple[str, ...] = ()
+    cold_start_jitter_s: float = 0.0
 
     def routes(self) -> tuple[PeerRoute, ...]:
         return (
@@ -85,10 +139,16 @@ class HostStatusPeer:
             limit=_BALANCES_REPLY_MAX,
         )
 
+    def probe_rank(self) -> int:
+        return probe_rank(self.node, self.endpoints, self.preferred_probe_hosts)
+
+    def initial_probe_delay_s(self) -> float:
+        return initial_probe_delay_s(self.probe_rank(), jitter_s=self.cold_start_jitter_s)
+
     async def should_skip_probe(self, provider: SubscriptionProvider, account: str) -> bool:
         if provider == "claude":
             return False
-        preferred = frozenset(node for node in self.endpoints if node < self.node)
+        preferred = preferred_probe_nodes(self.node, self.endpoints, self.preferred_probe_hosts)
         if not preferred:
             return False
         snapshot = await self.balances(preferred)

@@ -19,7 +19,7 @@ from pathlib import Path
 from pydantic import TypeAdapter
 
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAliasEntry
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAliasEntry
 
 from ..config import (
     AgentConfig,

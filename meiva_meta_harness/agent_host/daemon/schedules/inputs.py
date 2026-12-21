@@ -3,8 +3,8 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from base.api_contracts.machine_identity import MachineIdentityReader
 from base.native_process.loaded_commit import LoadedCommit
-from meiva_meta_harness.cluster.machine import MachineIdentityReader
 
 __all__ = ["ScheduleInputs"]
 

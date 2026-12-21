@@ -44,9 +44,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view 
     read_chat_view,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules.store import read_schedules
-from meiva_meta_harness.cluster.authority.peer_contract.authority import AuthorityState
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
+from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 
 _STATUS_ORDER = {"running": 0, "error": 1, "scheduled": 2, "stopped": 3}
 

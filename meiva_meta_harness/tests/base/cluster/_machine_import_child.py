@@ -17,7 +17,7 @@ def machine_value_imports() -> None:
                 raise AssertionError("value imports must not load settings")
 
     sys.meta_path.insert(0, SettingsForbidden())
-    from meiva_meta_harness.cluster.machine import (
+    from base.api_contracts.machine_identity import (
         MachineFacts,
         MachineIdentityReader,
         MachineNameMissing,

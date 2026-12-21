@@ -1,6 +1,6 @@
 # meiva:note
 # Configuration-backed machine identity owner for composition roots.
-# meiva:link meiva_meta_harness/cluster/machine/docs/machine.md
+# meiva:link base/cluster/docs/machine.md
 
 from __future__ import annotations
 

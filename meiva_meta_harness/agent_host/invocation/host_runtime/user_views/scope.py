@@ -4,8 +4,8 @@ from uuid import UUID
 from base.api_contracts.host.agent_roster import RosterAgent
 from meiva_meta_harness.agent_host.invocation.host_local import HostScopeCheck
 from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
-from meiva_meta_harness.cluster.authority.peer_contract.authority import AuthorityState
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
+from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
 
 type JSONAnswer = tuple[int, bytes, str]
 type ReadAgentRows = Callable[[], Awaitable[tuple[RosterAgent, ...]]]

@@ -30,11 +30,11 @@ from meiva_meta_harness.browser_http.contracts.session import (
 )
 from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
 from meiva_meta_harness.browser_http.notification_wire import NotificationSnapshot
-from meiva_meta_harness.cluster.authority.peer_contract.trust import (
+from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
+from meiva_meta_harness.domain.peer_contract.trust import (
     PeerContractError,
     canonical_json,
 )
-from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.fleet.listener import PeerRoute
 from meiva_meta_harness.fleet.pull import PULL_TIMEOUT_S, pull

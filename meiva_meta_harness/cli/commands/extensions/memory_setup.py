@@ -28,10 +28,10 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from base.api_contracts.machine_identity import MachineIdentityReader
 from base.host.boundary.untyped import object_of
 from base.log import logger
 from meiva.support.packages.memory_config import MemoryConfig, read_memory_config
-from meiva_meta_harness.cluster.machine import MachineIdentityReader
 
 
 # meiva:note

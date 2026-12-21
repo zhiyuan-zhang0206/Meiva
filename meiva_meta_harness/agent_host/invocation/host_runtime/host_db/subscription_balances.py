@@ -190,25 +190,48 @@ class LocalSubscriptionBalances:
         return False
 
     async def refresh_loop(
-        self, stop: asyncio.Event, should_skip: _ProbeShouldSkip | None = None
+        self,
+        stop: asyncio.Event,
+        should_skip: _ProbeShouldSkip | None = None,
+        *,
+        initial_delay_s: float = 0.0,
     ) -> None:
         async with asyncio.TaskGroup() as tasks:
             if self.antigravity is not None:
                 _ = tasks.create_task(
                     self._refresh_until_stopped(
-                        stop, self._agy_probe, partial(self.refresh_antigravity_once, should_skip)
+                        stop,
+                        self._agy_probe,
+                        partial(self.refresh_antigravity_once, should_skip),
+                        initial_delay_s=initial_delay_s,
                     )
                 )
             if self.codex is not None:
                 _ = tasks.create_task(
                     self._refresh_until_stopped(
-                        stop, self._codex_probe, partial(self.refresh_codex_once, should_skip)
+                        stop,
+                        self._codex_probe,
+                        partial(self.refresh_codex_once, should_skip),
+                        initial_delay_s=initial_delay_s,
                     )
                 )
 
     async def _refresh_until_stopped(
-        self, stop: asyncio.Event, state: _ProbeState, refresh: Callable[[], Awaitable[bool]]
+        self,
+        stop: asyncio.Event,
+        state: _ProbeState,
+        refresh: Callable[[], Awaitable[bool]],
+        *,
+        initial_delay_s: float = 0.0,
     ) -> None:
+        if initial_delay_s > 0.0:
+            try:
+                _ = await asyncio.wait_for(stop.wait(), timeout=initial_delay_s)
+            except TimeoutError:
+                if stop.is_set():
+                    return
+            else:
+                return
         while not stop.is_set():
             _ = await refresh()
             try:

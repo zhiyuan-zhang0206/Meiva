@@ -19,6 +19,9 @@ from base.api_contracts.host.status import HostUsageRequest
 from base.daemon.health import RouteHandler
 from base.native_process.loaded_commit import LoadedCommit
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalBoot,
     HostLocalNode,
@@ -44,10 +47,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.host_statu
 )
 from meiva_meta_harness.agent_host.lifecycle.instance import take_instance_lock
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import AGENT, CLUSTER
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_local
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
+from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
 from meiva_meta_harness.fleet.config import FleetBootstrap, PeerConfig
 from meiva_meta_harness.fleet.host_status import HostStatusPeer

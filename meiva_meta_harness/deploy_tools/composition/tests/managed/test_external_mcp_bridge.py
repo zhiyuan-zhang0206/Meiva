@@ -22,6 +22,10 @@ from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.clock.tests.fakes import system_clock
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_hosts,
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     ManagedBirthService,
@@ -73,18 +77,17 @@ from meiva_meta_harness.browser_http.server import (
     build_browser_listener,
     build_browser_listener_app,
 )
-from meiva_meta_harness.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from meiva_meta_harness.cluster.authority.peer_contract.tests.ids import (
-    AGENT,
-    CLUSTER,
-    OTHER_AGENT,
-)
-from meiva_meta_harness.cluster.authority.peer_contract.trust import AgentNumbering
-from meiva_meta_harness.cluster.authority.tests.hosting_fixture import record_hosts, record_local
 from meiva_meta_harness.deploy_tools.composition.host_runtime import (
     apply_external_runtime_overrides,
 )
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal, machine_schedule_principal
+from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
+from meiva_meta_harness.domain.peer_contract.tests.ids import (
+    AGENT,
+    CLUSTER,
+    OTHER_AGENT,
+)
+from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import append_inline_publication
 
 _OBJ = TypeAdapter(dict[str, object])

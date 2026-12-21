@@ -209,7 +209,7 @@ def test_instrument_targets_does_not_evaluate_raising_dynamic_member() -> None:
     (CI / isolated $MEIVA_HOME / schedule runner). The walk resolves members statically, so
     it never force-evaluates them — otherwise install() crashes load_extensions in the
     child (rc=1)."""
-    import meiva_meta_harness.cluster.machine
+    import base.api_contracts.machine_identity
 
     machine = MachineFacts.of(name="", role=(), host="", description=None)
     prior = process_context.unbind_context()
@@ -218,7 +218,7 @@ def test_instrument_targets_does_not_evaluate_raising_dynamic_member() -> None:
     )
     try:
         # sanity: normal attribute access really does raise under this condition
-        with pytest.raises(meiva_meta_harness.cluster.machine.MachineNameMissing):
+        with pytest.raises(base.api_contracts.machine_identity.MachineNameMissing):
             _ = meiva.self.MACHINE_SPEC
 
         fqs = {fq for _parent, _attr, fq in metering.read_surface(meiva_module()).routines}

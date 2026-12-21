@@ -69,7 +69,7 @@ def _is_object_dict(value: object) -> TypeGuard[dict[str, object]]:
 
 # meiva:note
 # The band. 21000 is the documented start of the private range (`port_table` and
-# `meiva_meta_harness/cluster/tests/test_fixed_ports.py::_PRIVATE_TEST_PORTS_START`), above every
+# `base/host/env/tests/test_fixed_ports.py::_PRIVATE_TEST_PORTS_START`), above every
 # `FIXED_PORTS` entry (max 19531). 32767 is one below the lowest ephemeral range of
 # any supported platform: Linux starts at 32768 by default
 # (`net.ipv4.ip_local_port_range`) and macOS at 49152.
