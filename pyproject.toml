@@ -683,6 +683,9 @@ root = "meiva_meta_harness/domain/peer_contract/tests"
 root = "meiva_meta_harness/domain/questions/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "meiva_meta_harness/domain/timeline/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "meiva_meta_harness/domain/to_user/delivery/tests"
 
 [[tool.pyright.executionEnvironments]]

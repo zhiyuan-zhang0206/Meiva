@@ -1,0 +1,12 @@
+exports = ["v4_migration.py", "v4_migration_db.py", "v4_migration_types.py", "v4_store.py"]
+
+[uses]
+"v4_migration_mapping.py" = ["v4_migration_types.py"]
+"v4_migration_db.py" = ["v4_migration_mapping.py", "v4_migration_types.py"]
+"v4_migration.py" = ["v4_migration_db.py", "v4_migration_mapping.py", "v4_migration_types.py"]
+"tests" = ["v4_store.py"]
+
+[purity]
+"__init__.py" = "strict"
+"v4_migration_mapping.py" = "strict"
+"v4_migration_types.py" = "strict"

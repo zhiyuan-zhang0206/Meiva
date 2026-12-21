@@ -1,0 +1,640 @@
+"""Pure SQLite storage access for Timeline v4 (`timeline_meta` and `timeline_items`).
+
+Callers own the `sqlite3.Connection` and its transaction boundaries; write methods require
+`conn.in_transaction` and bump `timeline_meta.rev` atomically inside the caller's transaction.
+Reads scan only `timeline_meta` and `timeline_items` with zero joins.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass, field
+from typing import Literal, TypeGuard
+
+from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.timeline_v4 import (
+    DEFAULT_TIMELINE_PAGE_LIMIT,
+    MAX_REPLAY_CHANGES,
+    MAX_TIMELINE_PAGE_BYTES,
+    MAX_TIMELINE_PAGE_LIMIT,
+    TimelineBodyState,
+    TimelineItemKind,
+    TimelineItemMeta,
+    TimelineItemStatus,
+    TimelineItemV4,
+    TimelinePageV4,
+    can_transition_status,
+)
+from base.api_contracts.harness.values import AttachedRunStatus
+from base.host.boundary.untyped import object_of, object_sequence
+
+
+class InvalidStatusTransitionError(ValueError):
+    """Raised when an upsert attempts a forbidden terminal status regression."""
+
+
+class ItemConflictError(ValueError):
+    """Raised when an upsert tries to mutate immutable identity columns of an existing item."""
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineItemWrite:
+    """Validated input payload for inserting or upserting one `timeline_items` row."""
+
+    item_id: str
+    kind: TimelineItemKind
+    status: TimelineItemStatus
+    user_facing: bool
+    payload: str
+    turn_id: str | None = None
+    parent_item_id: str | None = None
+    note_type: str | None = None
+    note_harness: Harness | None = None
+    source: str | None = None
+    show_timestamp: bool = True
+    body_state: TimelineBodyState = TimelineBodyState.AVAILABLE
+    created_at: str | None = None
+    started_at: str | None = None
+    ended_at: str | None = None
+    inbox_id: int | None = None
+    source_key: str | None = None
+    meta: TimelineItemMeta = field(default_factory=TimelineItemMeta)
+
+
+@dataclass(frozen=True, slots=True)
+class TimelinePageResult:
+    """Internal cursor-sliced page result returned by `TimelineStoreV4.read_page`."""
+
+    head_seq: int
+    head_rev: int
+    items: tuple[TimelineItemV4, ...]
+    next_before_seq: int | None
+    next_after_seq: int | None
+
+    def to_wire(
+        self,
+        *,
+        active_turn_id: str | None,
+        run_status: AttachedRunStatus,
+        server_now: str,
+    ) -> TimelinePageV4:
+        return TimelinePageV4(
+            head_seq=str(self.head_seq),
+            head_rev=str(self.head_rev),
+            items=self.items,
+            next_before_seq=None if self.next_before_seq is None else str(self.next_before_seq),
+            next_after_seq=None if self.next_after_seq is None else str(self.next_after_seq),
+            active_turn_id=active_turn_id,
+            run_status=run_status,
+            server_now=server_now,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class TimelineChangesResult:
+    """Replay result returned by `TimelineStoreV4.read_changes_since`."""
+
+    head_seq: int
+    head_rev: int
+    items: tuple[TimelineItemV4, ...]
+    resync_reason: Literal["cursor_ahead", "cursor_behind"] | None
+
+
+def _require_write_transaction(conn: sqlite3.Connection) -> None:
+    if not conn.in_transaction:
+        raise RuntimeError("TimelineStoreV4 writes require an active transaction")
+
+
+def _next_rev(conn: sqlite3.Connection) -> int:
+    row = object_of(
+        conn.execute(
+            "INSERT INTO timeline_meta (singleton, rev) VALUES (1, 1) "
+            "ON CONFLICT(singleton) DO UPDATE SET rev = timeline_meta.rev + 1 "
+            "RETURNING rev"
+        ).fetchone
+    )
+    match row:
+        case (int() as rev,) if rev > 0:
+            return rev
+        case _:
+            raise RuntimeError("Invalid timeline_meta.rev row")
+
+
+def _optional_str(value: object, name: str) -> str | None:
+    if value is None or isinstance(value, str):
+        return value
+    raise TypeError(f"Expected str or None for {name}")
+
+
+def _optional_int(value: object, name: str) -> int | None:
+    if value is None or type(value) is int:
+        return value
+    raise TypeError(f"Expected int or None for {name}")
+
+
+def _is_row_tuple(value: object) -> TypeGuard[tuple[object, ...]]:
+    return isinstance(value, tuple)
+
+
+def _require_str(value: object, name: str) -> str:
+    if isinstance(value, str):
+        return value
+    raise TypeError(f"Expected str for {name}")
+
+
+def _require_int(value: object, name: str) -> int:
+    if type(value) is int:
+        return value
+    raise TypeError(f"Expected int for {name}")
+
+
+def _require_flag(value: object, name: str) -> bool:
+    if type(value) is int and value in (0, 1):
+        return bool(value)
+    raise TypeError(f"Expected 0 or 1 for {name}")
+
+
+def _optional_harness(value: object) -> Harness | None:
+    if value is None:
+        return None
+    return Harness(_require_str(value, "note_harness"))
+
+
+def _row_to_item(row: object) -> tuple[TimelineItemV4, str | None]:
+    if not _is_row_tuple(row) or len(row) != 20:
+        raise TypeError("Malformed timeline_items row")
+    (
+        seq,
+        rev,
+        item_id,
+        turn_id,
+        parent_item_id,
+        kind,
+        status,
+        note_type,
+        note_harness,
+        source,
+        user_facing,
+        show_timestamp,
+        payload,
+        body_state,
+        created_at,
+        started_at,
+        ended_at,
+        inbox_id,
+        meta_json,
+        source_key,
+    ) = row
+    item = TimelineItemV4(
+        seq=str(_require_int(seq, "seq")),
+        rev=str(_require_int(rev, "rev")),
+        item_id=_require_str(item_id, "item_id"),
+        turn_id=_optional_str(turn_id, "turn_id"),
+        parent_item_id=_optional_str(parent_item_id, "parent_item_id"),
+        kind=TimelineItemKind(_require_str(kind, "kind")),
+        status=TimelineItemStatus(_require_str(status, "status")),
+        note_type=_optional_str(note_type, "note_type"),
+        note_harness=_optional_harness(note_harness),
+        source=_optional_str(source, "source"),
+        user_facing=_require_flag(user_facing, "user_facing"),
+        show_timestamp=_require_flag(show_timestamp, "show_timestamp"),
+        payload=_require_str(payload, "payload"),
+        body_state=TimelineBodyState(_require_str(body_state, "body_state")),
+        created_at=_optional_str(created_at, "created_at"),
+        started_at=_optional_str(started_at, "started_at"),
+        ended_at=_optional_str(ended_at, "ended_at"),
+        inbox_id=_optional_int(inbox_id, "inbox_id"),
+        meta=TimelineItemMeta.model_validate_json(_require_str(meta_json, "meta_json")),
+    )
+    return item, _optional_str(source_key, "source_key")
+
+
+def _validate_write(item: TimelineItemWrite) -> str:
+    meta_json = item.meta.model_dump_json()
+    _ = TimelineItemV4(
+        seq="1",
+        rev="1",
+        item_id=item.item_id,
+        turn_id=item.turn_id,
+        parent_item_id=item.parent_item_id,
+        kind=item.kind,
+        status=item.status,
+        note_type=item.note_type,
+        note_harness=item.note_harness,
+        source=item.source,
+        user_facing=item.user_facing,
+        show_timestamp=item.show_timestamp,
+        payload=item.payload,
+        body_state=item.body_state,
+        created_at=item.created_at,
+        started_at=item.started_at,
+        ended_at=item.ended_at,
+        inbox_id=item.inbox_id,
+        meta=item.meta,
+    )
+    if item.source_key is not None and item.source_key == "":
+        raise ValueError("source_key must be non-empty when set")
+    return meta_json
+
+
+def _item_matches_write(
+    existing: TimelineItemV4, existing_source_key: str | None, item: TimelineItemWrite
+) -> bool:
+    return (
+        existing.turn_id,
+        existing.parent_item_id,
+        existing.kind,
+        existing.status,
+        existing.note_type,
+        existing.note_harness,
+        existing.source,
+        existing.user_facing,
+        existing.show_timestamp,
+        existing.payload,
+        existing.body_state,
+        existing.created_at,
+        existing.started_at,
+        existing.ended_at,
+        existing.inbox_id,
+        existing_source_key,
+        existing.meta,
+    ) == (
+        item.turn_id,
+        item.parent_item_id,
+        item.kind,
+        item.status,
+        item.note_type,
+        item.note_harness,
+        item.source,
+        item.user_facing,
+        item.show_timestamp,
+        item.payload,
+        item.body_state,
+        item.created_at,
+        item.started_at,
+        item.ended_at,
+        item.inbox_id,
+        item.source_key,
+        item.meta,
+    )
+
+
+def _trim_to_budget(
+    items: list[TimelineItemV4], max_bytes: int
+) -> tuple[list[TimelineItemV4], bool]:
+    kept: list[TimelineItemV4] = []
+    used = 0
+    for item in items:
+        size = len(item.model_dump_json().encode("utf-8"))
+        if kept and used + size > max_bytes:
+            return kept, True
+        kept.append(item)
+        used += size
+    return kept, False
+
+
+def _validate_page_args(
+    *, before_seq: int | None, after_seq: int | None, limit: int, max_bytes: int
+) -> None:
+    if before_seq is not None and after_seq is not None:
+        raise ValueError("before_seq and after_seq are mutually exclusive")
+    if before_seq is not None and before_seq <= 0:
+        raise ValueError("before_seq must be positive")
+    if after_seq is not None and after_seq < 0:
+        raise ValueError("after_seq must be non-negative")
+    if not 1 <= limit <= MAX_TIMELINE_PAGE_LIMIT:
+        raise ValueError(f"limit must be between 1 and {MAX_TIMELINE_PAGE_LIMIT}")
+    if max_bytes <= 0:
+        raise ValueError("max_bytes must be positive")
+
+
+def _read_after_page(
+    conn: sqlite3.Connection,
+    head_seq: int,
+    head_rev: int,
+    after_seq: int,
+    limit: int,
+    max_bytes: int,
+) -> TimelinePageResult:
+    raw_rows = object_sequence(
+        conn.execute(
+            "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
+            "note_harness, source, user_facing, show_timestamp, payload, body_state, "
+            "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
+            "FROM timeline_items WHERE seq > ? ORDER BY seq ASC LIMIT ?",
+            (after_seq, limit + 1),
+        ).fetchall()
+    )
+    parsed = [_row_to_item(row)[0] for row in raw_rows[:limit]]
+    kept, trimmed = _trim_to_budget(parsed, max_bytes)
+    next_after = int(kept[-1].seq) if kept and (len(raw_rows) > limit or trimmed) else None
+    return TimelinePageResult(head_seq, head_rev, tuple(kept), None, next_after)
+
+
+def _read_before_page(
+    conn: sqlite3.Connection,
+    head_seq: int,
+    head_rev: int,
+    before_seq: int | None,
+    limit: int,
+    max_bytes: int,
+) -> TimelinePageResult:
+    if before_seq is not None:
+        raw_rows = object_sequence(
+            conn.execute(
+                "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
+                "note_harness, source, user_facing, show_timestamp, payload, body_state, "
+                "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
+                "FROM timeline_items WHERE seq < ? ORDER BY seq DESC LIMIT ?",
+                (before_seq, limit + 1),
+            ).fetchall()
+        )
+    else:
+        raw_rows = object_sequence(
+            conn.execute(
+                "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
+                "note_harness, source, user_facing, show_timestamp, payload, body_state, "
+                "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
+                "FROM timeline_items ORDER BY seq DESC LIMIT ?",
+                (limit + 1,),
+            ).fetchall()
+        )
+    parsed_desc = [_row_to_item(row)[0] for row in raw_rows[:limit]]
+    kept_desc, trimmed = _trim_to_budget(parsed_desc, max_bytes)
+    kept_asc = list(reversed(kept_desc))
+    next_before = int(kept_asc[0].seq) if kept_asc and (len(raw_rows) > limit or trimmed) else None
+    return TimelinePageResult(head_seq, head_rev, tuple(kept_asc), next_before, None)
+
+
+class TimelineStoreV4:
+    """Stateless repository over the Timeline v4 tables on a caller-supplied connection."""
+
+    def head_cursor(self, conn: sqlite3.Connection) -> tuple[int, int]:
+        seq_row = object_of(
+            conn.execute("SELECT COALESCE(MAX(seq), 0) FROM timeline_items").fetchone
+        )
+        rev_row = object_of(
+            conn.execute("SELECT rev FROM timeline_meta WHERE singleton = 1").fetchone
+        )
+        match seq_row:
+            case (int() as s,) if s >= 0:
+                head_seq = s
+            case _:
+                raise RuntimeError("Malformed timeline_items head seq")
+        match rev_row:
+            case None:
+                head_rev = 0
+            case (int() as r,) if r >= 0:
+                head_rev = r
+            case _:
+                raise RuntimeError("Malformed timeline_meta head rev")
+        return head_seq, head_rev
+
+    def get_item(self, conn: sqlite3.Connection, item_id: str) -> TimelineItemV4 | None:
+        raw = object_of(
+            conn.execute(
+                "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
+                "note_harness, source, user_facing, show_timestamp, payload, body_state, "
+                "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
+                "FROM timeline_items WHERE item_id = ?",
+                (item_id,),
+            ).fetchone
+        )
+        if raw is None:
+            return None
+        item, _ = _row_to_item(raw)
+        return item
+
+    def append_item(self, conn: sqlite3.Connection, item: TimelineItemWrite) -> TimelineItemV4:
+        _require_write_transaction(conn)
+        meta_json = _validate_write(item)
+        rev = _next_rev(conn)
+        row = object_of(
+            conn.execute(
+                """
+                INSERT INTO timeline_items (
+                    rev, item_id, turn_id, parent_item_id, kind, status,
+                    note_type, note_harness, source, user_facing, show_timestamp,
+                    payload, body_state, created_at, started_at, ended_at,
+                    inbox_id, source_key, meta_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                RETURNING seq
+                """,
+                (
+                    rev,
+                    item.item_id,
+                    item.turn_id,
+                    item.parent_item_id,
+                    item.kind.value,
+                    item.status.value,
+                    item.note_type,
+                    None if item.note_harness is None else item.note_harness.value,
+                    item.source,
+                    int(item.user_facing),
+                    int(item.show_timestamp),
+                    item.payload,
+                    item.body_state.value,
+                    item.created_at,
+                    item.started_at,
+                    item.ended_at,
+                    item.inbox_id,
+                    item.source_key,
+                    meta_json,
+                ),
+            ).fetchone
+        )
+        match row:
+            case (int() as seq,) if seq > 0:
+                return TimelineItemV4(
+                    seq=str(seq),
+                    rev=str(rev),
+                    item_id=item.item_id,
+                    turn_id=item.turn_id,
+                    parent_item_id=item.parent_item_id,
+                    kind=item.kind,
+                    status=item.status,
+                    note_type=item.note_type,
+                    note_harness=item.note_harness,
+                    source=item.source,
+                    user_facing=item.user_facing,
+                    show_timestamp=item.show_timestamp,
+                    payload=item.payload,
+                    body_state=item.body_state,
+                    created_at=item.created_at,
+                    started_at=item.started_at,
+                    ended_at=item.ended_at,
+                    inbox_id=item.inbox_id,
+                    meta=item.meta,
+                )
+            case _:
+                raise RuntimeError("Malformed RETURNING seq from timeline_items insert")
+
+    def upsert_item(self, conn: sqlite3.Connection, item: TimelineItemWrite) -> TimelineItemV4:
+        _require_write_transaction(conn)
+        meta_json = _validate_write(item)
+        raw = object_of(
+            conn.execute(
+                "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
+                "note_harness, source, user_facing, show_timestamp, payload, body_state, "
+                "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
+                "FROM timeline_items WHERE item_id = ?",
+                (item.item_id,),
+            ).fetchone
+        )
+        if raw is None:
+            return self.append_item(conn, item)
+
+        existing, existing_source_key = _row_to_item(raw)
+        if existing.kind is not item.kind:
+            raise ItemConflictError(
+                f"Cannot change kind of {item.item_id!r} from {existing.kind.value} "
+                f"to {item.kind.value}"
+            )
+        if existing.inbox_id != item.inbox_id:
+            raise ItemConflictError(f"Cannot change inbox_id of {item.item_id!r}")
+        if existing_source_key != item.source_key:
+            raise ItemConflictError(f"Cannot change source_key of {item.item_id!r}")
+        if not can_transition_status(existing.status, item.status):
+            raise InvalidStatusTransitionError(
+                f"Forbidden transition for {item.item_id!r}: "
+                f"{existing.status.value} -> {item.status.value}"
+            )
+        if _item_matches_write(existing, existing_source_key, item):
+            return existing
+
+        rev = _next_rev(conn)
+        _ = conn.execute(
+            """
+            UPDATE timeline_items
+            SET rev = ?, turn_id = ?, parent_item_id = ?, status = ?,
+                note_type = ?, note_harness = ?, source = ?, user_facing = ?,
+                show_timestamp = ?, payload = ?, body_state = ?, created_at = ?,
+                started_at = ?, ended_at = ?, meta_json = ?
+            WHERE item_id = ?
+            """,
+            (
+                rev,
+                item.turn_id,
+                item.parent_item_id,
+                item.status.value,
+                item.note_type,
+                None if item.note_harness is None else item.note_harness.value,
+                item.source,
+                int(item.user_facing),
+                int(item.show_timestamp),
+                item.payload,
+                item.body_state.value,
+                item.created_at,
+                item.started_at,
+                item.ended_at,
+                meta_json,
+                item.item_id,
+            ),
+        )
+        return existing.model_copy(
+            update={
+                "rev": str(rev),
+                "turn_id": item.turn_id,
+                "parent_item_id": item.parent_item_id,
+                "status": item.status,
+                "note_type": item.note_type,
+                "note_harness": item.note_harness,
+                "source": item.source,
+                "user_facing": item.user_facing,
+                "show_timestamp": item.show_timestamp,
+                "payload": item.payload,
+                "body_state": item.body_state,
+                "created_at": item.created_at,
+                "started_at": item.started_at,
+                "ended_at": item.ended_at,
+                "meta": item.meta,
+            }
+        )
+
+    def read_page(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        before_seq: int | None = None,
+        after_seq: int | None = None,
+        limit: int = DEFAULT_TIMELINE_PAGE_LIMIT,
+        max_bytes: int = MAX_TIMELINE_PAGE_BYTES,
+    ) -> TimelinePageResult:
+        _validate_page_args(
+            before_seq=before_seq, after_seq=after_seq, limit=limit, max_bytes=max_bytes
+        )
+        head_seq, head_rev = self.head_cursor(conn)
+        if after_seq is not None:
+            return _read_after_page(conn, head_seq, head_rev, after_seq, limit, max_bytes)
+        return _read_before_page(conn, head_seq, head_rev, before_seq, limit, max_bytes)
+
+    def read_changes_since(
+        self,
+        conn: sqlite3.Connection,
+        after_rev: int,
+        *,
+        max_rows: int = MAX_REPLAY_CHANGES,
+    ) -> TimelineChangesResult:
+        if after_rev < 0:
+            raise ValueError("after_rev must be non-negative")
+        if not 1 <= max_rows <= MAX_REPLAY_CHANGES:
+            raise ValueError(f"max_rows must be between 1 and {MAX_REPLAY_CHANGES}")
+        head_seq, head_rev = self.head_cursor(conn)
+        if after_rev > head_rev:
+            return TimelineChangesResult(head_seq, head_rev, (), "cursor_ahead")
+        raw_rows = object_sequence(
+            conn.execute(
+                "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
+                "note_harness, source, user_facing, show_timestamp, payload, body_state, "
+                "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
+                "FROM timeline_items WHERE rev > ? ORDER BY rev ASC LIMIT ?",
+                (after_rev, max_rows + 1),
+            ).fetchall()
+        )
+        if len(raw_rows) > max_rows:
+            return TimelineChangesResult(head_seq, head_rev, (), "cursor_behind")
+        items = tuple(_row_to_item(row)[0] for row in raw_rows)
+        return TimelineChangesResult(head_seq, head_rev, items, None)
+
+    def latest_assistant_message(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        user_facing_only: bool = True,
+    ) -> TimelineItemV4 | None:
+        if user_facing_only:
+            raw = object_of(
+                conn.execute(
+                    "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
+                    "note_harness, source, user_facing, show_timestamp, payload, body_state, "
+                    "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
+                    "FROM timeline_items WHERE kind = 'assistant_message' AND user_facing = 1 "
+                    "ORDER BY seq DESC LIMIT 1"
+                ).fetchone
+            )
+        else:
+            raw = object_of(
+                conn.execute(
+                    "SELECT seq, rev, item_id, turn_id, parent_item_id, kind, status, note_type, "
+                    "note_harness, source, user_facing, show_timestamp, payload, body_state, "
+                    "created_at, started_at, ended_at, inbox_id, meta_json, source_key "
+                    "FROM timeline_items WHERE kind = 'assistant_message' "
+                    "ORDER BY seq DESC LIMIT 1"
+                ).fetchone
+            )
+        if raw is None:
+            return None
+        item, _ = _row_to_item(raw)
+        return item
+
+    def update_seen_seq(self, conn: sqlite3.Connection, seen_seq: int) -> None:
+        _require_write_transaction(conn)
+        head_seq, _ = self.head_cursor(conn)
+        if not 0 < seen_seq <= head_seq:
+            raise ValueError("seen_seq must be within 1..head_seq")
+        _ = conn.execute(
+            "INSERT INTO publication_read_state (singleton, seen_seq) VALUES (1, ?) "
+            "ON CONFLICT(singleton) DO UPDATE SET seen_seq = excluded.seen_seq "
+            "WHERE publication_read_state.seen_seq < excluded.seen_seq",
+            (seen_seq,),
+        )

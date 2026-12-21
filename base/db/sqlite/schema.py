@@ -107,14 +107,27 @@ def _verify_version(conn: Connection, database: Path, schema: SqliteSchema) -> N
         )
 
 
-def _user_version(conn: Connection, database: Path) -> int:
+def read_user_version(conn: Connection) -> int | None:
+    """Return a SQLite connection's integer `PRAGMA user_version`, or None if malformed."""
     match object_of(conn.execute("PRAGMA user_version").fetchone):
         case (int() as version,):
             return version
         case _:
-            raise SchemaVersionError(
-                f"{database}: PRAGMA user_version returned an invalid readback"
-            )
+            return None
+
+
+def set_user_version(conn: Connection, version: int) -> None:
+    """Set `PRAGMA user_version` to a positive integer schema version."""
+    if version < 1:
+        raise ValueError("SQLite schema version must be at least 1")
+    _ = conn.execute(f"PRAGMA user_version = {version}")
+
+
+def _user_version(conn: Connection, database: Path) -> int:
+    version = read_user_version(conn)
+    if version is None:
+        raise SchemaVersionError(f"{database}: PRAGMA user_version returned an invalid readback")
+    return version
 
 
 def _ddl_statements(ddl: str) -> tuple[str, ...]:

@@ -1,7 +1,8 @@
-exports = ["ask.py", "ask_user_port.py", "context_breakdown.py", "inbox_delivery.py", "live_chat.py", "live_cursor.py", "live_timeline.py", "open_question.py", "quote.py", "user_delivery.py"]
+exports = ["ask.py", "ask_user_port.py", "context_breakdown.py", "inbox_delivery.py", "live_chat.py", "live_cursor.py", "live_timeline.py", "open_question.py", "quote.py", "timeline_note_registry.py", "timeline_v4.py", "user_delivery.py"]
 
 [uses]
 "live_timeline.py" = ["inbox_delivery.py", "live_chat.py", "live_cursor.py", "quote.py"]
+"timeline_v4.py" = ["inbox_delivery.py", "quote.py", "timeline_note_registry.py"]
 
 [purity]
 "ask.py" = "strict"
@@ -10,3 +11,5 @@ exports = ["ask.py", "ask_user_port.py", "context_breakdown.py", "inbox_delivery
 "live_chat.py" = "strict"
 "live_cursor.py" = "strict"
 "open_question.py" = "strict"
+"timeline_note_registry.py" = "strict"
+"timeline_v4.py" = "strict"

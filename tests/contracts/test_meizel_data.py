@@ -91,7 +91,7 @@ def test_root_environment_regions_do_not_admit_independent_projects() -> None:
 # TypeScript file needs the compiler, which is why this test is in a file of the native lane.
 APPROVED_PATCH_SITES = {
     "meiva_meta_harness/cli/tests/bootstrap/child_main_dispatch.py": 2,
-    "tests/fixtures/guards.py": 5,
+    "tests/fixtures/guards.py": 4,
 }
 
 
