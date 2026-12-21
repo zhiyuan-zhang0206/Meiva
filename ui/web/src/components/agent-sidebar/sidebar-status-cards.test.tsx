@@ -72,10 +72,11 @@ describe("current Host Usage popover", () => {
     expect(screen.queryByText("$0.00")).toBeNull();
     fireEvent.click(retry);
     expect(await screen.findByText(/Observed on mini since/)).toBeTruthy();
-    const activeAgentsCard = screen.getByText("Active Agents").closest("div");
-    expect(activeAgentsCard?.textContent).toBe("Active Agents2");
-    expect(activeAgentsCard?.parentElement?.className).toContain("grid-cols-2");
-    expect(activeAgentsCard?.parentElement).toBe(screen.getByText("Tokens").closest("div")?.parentElement);
+    const agentsUsedCard = screen.getByText("Agents Used").closest("div");
+    expect(agentsUsedCard?.textContent).toBe("Agents Used2");
+    expect(agentsUsedCard?.parentElement?.className).toContain("grid-cols-2");
+    expect(agentsUsedCard?.parentElement).toBe(screen.getByText("Tokens").closest("div")?.parentElement);
+    expect(screen.queryByText("Active Agents")).toBeNull();
     expect(screen.queryByText("Agents with activity")).toBeNull();
     expect(screen.queryByText("Turns started")).toBeNull();
     expect(screen.queryByText("Turns completed")).toBeNull();
@@ -91,12 +92,12 @@ describe("current Host Usage popover", () => {
     expect(select.value).toBe("24");
     expect(Array.from(select.options).map(({ text }) => text)).toEqual(["5m", "1h", "6h", "24h", "3d", "7d", "30d"]);
     fireEvent.change(select, { target: { value: "6" } });
-    await waitFor(() => expect(screen.getByText("Active Agents").closest("div")?.textContent).toBe("Active Agents5"));
+    await waitFor(() => expect(screen.getByText("Agents Used").closest("div")?.textContent).toBe("Agents Used5"));
     fireEvent.keyDown(select, { key: "Escape" });
     await waitFor(() => expect(screen.queryByText("Usage")).toBeNull());
     openStatus();
     expect(await screen.findByText("Current Agent Host usage is unavailable.")).toBeTruthy();
-    expect(screen.queryByText("Active Agents")).toBeNull();
+    expect(screen.queryByText("Agents Used")).toBeNull();
     expect(usage.mock.calls.map(([hours]) => hours)).toEqual([24, 24, 6, 6]);
   });
 

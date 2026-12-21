@@ -42,7 +42,7 @@ import { SidebarIconButton } from "./icon-button";
 import { SubscriptionBalances } from "./subscription-balances";
 import { SETTINGS_TITLE, STATUS_PANEL_UPDATING } from "@/lib/shared-copy";
 
-const ACTIVE_AGENTS_LABEL = "Active Agents";
+const AGENTS_USED_LABEL = "Agents Used";
 
 export const STATUS_POPOVER_CLASS =
   "z-50 w-80 max-w-[calc(var(--visual-viewport-width,100vw)-1.5rem)] overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-md outline-none";
@@ -255,7 +255,7 @@ export function StatusCards({
           {providerCards.map(renderUsageCard)}
           {liveUsage && !windowMismatch
             ? renderUsageCard({
-                label: ACTIVE_AGENTS_LABEL,
+                label: AGENTS_USED_LABEL,
                 value: liveUsage.activity?.agents.toLocaleString() ?? "—",
                 testId: "status-host-activity",
               })

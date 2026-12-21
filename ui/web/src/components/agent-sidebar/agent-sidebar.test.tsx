@@ -62,7 +62,7 @@ it("routes the Shell, Bot count and Clock to their Inspector sections", () => {
   fireEvent.click(screen.getByRole("button", { name: "1 running shell" }));
   expect(useStore.getState().activeId).toBe(405);
   expect(inspect).toHaveBeenLastCalledWith(agent, "shells");
-  const bot = screen.getByRole("button", { name: "2 active sub-agents" });
+  const bot = screen.getByRole("button", { name: "2 active descendants" });
   expect(bot.textContent).toBe("2");
   fireEvent.click(bot);
   expect(inspect).toHaveBeenLastCalledWith(agent, "subagents");
@@ -118,7 +118,7 @@ it.each([false, true])("groups authorized agents by parent and sorts each branch
   const children = [...(parent?.querySelectorAll("[data-live-agent-alias]") ?? [])];
   expect(children.map((element) => element.getAttribute("data-live-agent-alias"))).toEqual(["6942", "2697", "405"]);
   expect(screen.getByRole("button", { name: "#305 · Studio" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "1 active sub-agent" }).closest("li")?.getAttribute("data-live-agent-alias")).toBe("405");
+  expect(screen.getByRole("button", { name: "1 active descendant" }).closest("li")?.getAttribute("data-live-agent-alias")).toBe("405");
   expect(screen.queryByText("#12")).toBeNull();
   expect(screen.queryByRole("button", { name: /open inspector for/i })).toBeNull();
   expect(screen.queryByRole("button", { name: /collapse #211/i })).toBeNull();
@@ -255,7 +255,7 @@ it("counts only active hidden subagents in live sidebar fallback badge to match 
     />,
   );
 
-  const bot = screen.getByRole("button", { name: "1 active sub-agent" });
+  const bot = screen.getByRole("button", { name: "1 active descendant" });
   expect(bot.textContent).toBe("1");
 });
 
@@ -272,7 +272,7 @@ it("renders hosted and external roster rows, skipping a malformed row", async ()
         kind: "external",
         harness: "external_mcp",
         node: "mac-mini",
-        status: "online",
+        status: "idling",
         capabilities: { submit: true, stop: false },
         last_seen_at: "2026-12-15T08:00:00Z",
         chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: null },
@@ -307,7 +307,8 @@ it("renders hosted and external roster rows, skipping a malformed row", async ()
     expect(screen.queryByRole("tooltip")).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(1));
     const card = screen.getByRole("tooltip");
-    expect(card.textContent).toContain("Online");
+    expect(card.textContent).toContain("Idle");
+    expect(card.textContent).not.toContain("Online");
     expect(card.textContent).toContain("External MCP");
     expect(card.textContent).toContain("mac-mini");
     expect(card.textContent).toContain("Unread update from the agent");
@@ -316,6 +317,83 @@ it("renders hosted and external roster rows, skipping a malformed row", async ()
     const dialog = within(screen.getByRole("dialog", { name: "Search agents" }));
     expect(dialog.getByRole("button", { name: "#9001 · Duet Lead" })).toBeTruthy();
     expect(dialog.queryByTestId("external-agent-badge")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("shows Active without WorkingRing when active && !working, Unavailable separately, and hidden-only Bot badge", async () => {
+  vi.useFakeTimers();
+  try {
+    const activeWaiting = "0190a000-0000-7000-8000-000000000501";
+    const visibleOnly = "0190a000-0000-7000-8000-000000000502";
+    const unreachable = "0190a000-0000-7000-8000-000000000503";
+    const { container } = wrap(
+      <AgentSidebar
+        {...handlers}
+        onInspectLiveActivity={vi.fn()}
+        liveAgents={[
+          {
+            agent: activeWaiting,
+            alias: "501",
+            label: "Waiting Lead",
+            harness: "codex",
+            node: "mac-mini",
+            status: "idling",
+            working: false,
+            active: true,
+            liveness: "active",
+            active_descendants_count: 4,
+            active_hidden_descendants_count: 1,
+            active_workers_count: 1,
+          },
+          {
+            agent: visibleOnly,
+            alias: "502",
+            label: "Visible Parent",
+            harness: "codex",
+            node: "mac-mini",
+            status: "idling",
+            working: false,
+            active: true,
+            liveness: "active",
+            active_descendants_count: 3,
+            active_hidden_descendants_count: 0,
+            active_workers_count: 3,
+          },
+          {
+            agent: unreachable,
+            alias: "503",
+            label: "Offline Host",
+            harness: "codex",
+            node: "air",
+            status: "idling",
+            working: false,
+            active: false,
+            liveness: "unavailable",
+          },
+        ]}
+      />,
+    );
+
+    expect(container.querySelectorAll("[data-testid=working-ring]")).toHaveLength(0);
+    const waitingRow = container.querySelector<HTMLElement>('li[data-live-agent-alias="501"]')!;
+    const bot = within(waitingRow).getByRole("button", { name: "1 active descendant" });
+    expect(bot.textContent).toBe("1");
+    const visibleOnlyRow = container.querySelector<HTMLElement>('li[data-live-agent-alias="502"]')!;
+    expect(within(visibleOnlyRow).queryByRole("button", { name: /active descendant/ })).toBeNull();
+
+    fireEvent.mouseEnter(within(waitingRow).getByRole("button", { name: "#501 · Waiting Lead" }));
+    await act(() => vi.advanceTimersByTimeAsync(400));
+    expect(screen.getByRole("tooltip").textContent).toContain("Active");
+    expect(screen.getByRole("tooltip").textContent).not.toContain("Working");
+    expect(screen.getByRole("tooltip").textContent).not.toContain("Online");
+    fireEvent.mouseLeave(within(waitingRow).getByRole("button", { name: "#501 · Waiting Lead" }));
+
+    const offlineRow = container.querySelector<HTMLElement>('li[data-live-agent-alias="503"]')!;
+    fireEvent.mouseEnter(within(offlineRow).getByRole("button", { name: "#503 · Offline Host" }));
+    await act(() => vi.advanceTimersByTimeAsync(400));
+    expect(screen.getByRole("tooltip").textContent).toContain("Unavailable");
   } finally {
     vi.useRealTimers();
   }

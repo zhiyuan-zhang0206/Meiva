@@ -6,6 +6,7 @@ export type AgentUuid = `${string}-${string}-${string}-${string}-${string}`;
 export type ConversationAddress = number | AgentUuid;
 export type AgentKind = NonNullable<Schemas["LiveRosterAgent"]["kind"]>;
 export type LiveAgentStatus = NonNullable<Schemas["LiveRosterAgent"]["status"]>;
+export type AgentLivenessState = Schemas["AgentLivenessState"];
 
 export type LiveChatViewState = Schemas["ChatViewState"];
 export type LiveChatViewChange = Schemas["ChatViewWrite"];
@@ -20,6 +21,9 @@ export interface LiveConversationLink extends Partial<LiveInspectorMetadata> {
   readonly label?: string | null;
   readonly kind?: AgentKind;
   readonly status?: LiveAgentStatus;
+  readonly working?: boolean;
+  readonly active?: boolean;
+  readonly liveness?: AgentLivenessState;
   readonly last_seen_at?: string | null;
   readonly parent?: Omit<Schemas["LiveAgentParent"], "agent"> & { readonly agent: AgentUuid };
   readonly chat_view?: LiveChatViewState | null;
@@ -48,6 +52,8 @@ export interface LiveInspectorMetadata {
   readonly spawned_at?: string;
   readonly active_schedules?: readonly LiveSchedule[];
   readonly active_workers_count?: number;
+  readonly active_descendants_count?: number;
+  readonly active_hidden_descendants_count?: number;
   readonly subagents?: readonly LiveSubagent[];
   readonly active_shells_count?: number;
   readonly shells?: readonly LiveShell[];

@@ -19,7 +19,7 @@ afterEach(() => {
 
 it.each([
   { harness: "codex", status: "idling", title: "Codex", kind: "cluster", stop: true },
-  { harness: "external_mcp", status: "online", title: "External MCP", kind: "external", stop: false },
+  { harness: "external_mcp", status: "idling", title: "External MCP", kind: "external", stop: false },
 ])("renders configuration from a $harness roster row", ({ harness, status, title, kind, stop }) => {
   const row = {
     agent: "0190a000-0000-7000-8000-000000000010", alias: null, node: "mini",
@@ -66,7 +66,7 @@ it("focuses current Subagents and renders background activity on idling hidden a
   fireEvent.click(screen.getByRole("button", { name: "1 running shell" }));
   expect(useStore.getState().activeId).toBe("0190a000-0000-7000-8000-000000000013");
   expect(inspect).toHaveBeenCalledWith("0190a000-0000-7000-8000-000000000013", "shells");
-  expect(screen.getByTitle("1 active sub-agent")).toBeTruthy();
+  expect(screen.getByTitle("1 active descendant")).toBeTruthy();
   const configuration = screen.getByText("Configuration").closest("section")!;
   expect(within(configuration).getByText("mini")).toBeTruthy();
   expect(within(configuration).getByText("Codex")).toBeTruthy();
@@ -120,13 +120,13 @@ it("renders harness-internal subagents and active shells in CurrentInspector", (
   expect(within(shellsRegion).getByText("Shell · Claude Code")).toBeTruthy();
   expect(within(shellsRegion).queryAllByRole("button")).toHaveLength(0);
 
-  const subagentsRegion = screen.getByRole("region", { name: "Sub-Agents" });
+  const subagentsRegion = screen.getByRole("region", { name: "Descendants" });
   expect(within(subagentsRegion).getByText("2")).toBeTruthy();
   expect(within(subagentsRegion).getByText("Codebase Researcher").closest("a, button")).toBeNull();
   expect(within(subagentsRegion).getByText("Antigravity session")).toBeTruthy();
   expect(within(subagentsRegion).getByText("Explore repo").closest("a, button")).toBeNull();
   expect(within(subagentsRegion).getByText("Claude Code session")).toBeTruthy();
-  expect(within(subagentsRegion).getByTitle("1 active sub-agent")).toBeTruthy();
+  expect(within(subagentsRegion).getByTitle("1 active descendant")).toBeTruthy();
 });
 
 it("navigates to live platform subagent UUID when alias is absent", () => {
@@ -212,12 +212,14 @@ it("shows the same visible descendants and nesting as the sidebar", () => {
   const hidden = "0190a000-0000-7000-8000-000000000102";
   const child = "0190a000-0000-7000-8000-000000000103";
   const grandchild = "0190a000-0000-7000-8000-000000000104";
+  const idleChild = "0190a000-0000-7000-8000-000000000105";
   const agents: readonly LiveConversationLink[] = [
     { agent: root, alias: "10" },
     { agent: hidden, alias: "20", parent: { agent: root },
       chat_view: { hidden: true, unread: false, seen_seq: "0", manual_unread_revision: null } },
-    { agent: child, alias: "30", parent: { agent: hidden } },
-    { agent: grandchild, alias: "40", parent: { agent: child } },
+    { agent: child, alias: "30", parent: { agent: hidden }, active: true, working: false, liveness: "active" },
+    { agent: grandchild, alias: "40", parent: { agent: child }, active: true, working: true, liveness: "working" },
+    { agent: idleChild, alias: "50", parent: { agent: root }, active: false, working: false, liveness: "idle" },
   ];
   useStore.getState().setActiveId(10);
   render(
@@ -231,12 +233,85 @@ it("shows the same visible descendants and nesting as the sidebar", () => {
   );
 
   const sidebar = within(screen.getByRole("list", { name: "Sidebar roster" }));
-  const inspector = within(screen.getByRole("region", { name: "Sub-Agents" }));
+  const inspector = within(screen.getByRole("region", { name: "Descendants" }));
+  expect(sidebar.getByRole("button", { name: "#50" })).toBeTruthy();
+  expect(inspector.queryByRole("button", { name: "#50" })).toBeNull();
+  expect(inspector.getByText("1")).toBeTruthy();
   for (const view of [sidebar, inspector]) {
     expect(view.queryByText("#20")).toBeNull();
     const branch = view.getByRole("button", { name: "#30" }).closest("li")!;
-    expect(within(branch).getByRole("button", { name: "#40" })).toBeTruthy();
+    expect(within(branch).getByRole("button", { name: "#40 Working" })).toBeTruthy();
   }
-  fireEvent.click(inspector.getByRole("button", { name: "#40" }));
+  fireEvent.click(inspector.getByRole("button", { name: "#40 Working" }));
   expect(useStore.getState().activeId).toBe(grandchild);
+});
+
+it("shows Active without WorkingRing on active-only ObservedSession and hides Descendants when all children are idle", () => {
+  const root = "0190a000-0000-7000-8000-000000000201";
+  const idleChild = "0190a000-0000-7000-8000-000000000202";
+  useStore.getState().setActiveId(201);
+  const { container, rerender } = render(
+    <LiveChatViewProvider value={{
+      loading: false,
+      agents: [
+        { agent: root, alias: "201" },
+        { agent: idleChild, alias: "202", parent: { agent: root }, active: false, working: false, liveness: "idle" },
+      ],
+    }}>
+      <CurrentInspector metadata={{ node: "mini", harness: "antigravity" }} />
+    </LiveChatViewProvider>,
+    { wallNow: () => Date.parse("2026-12-16T00:05:00Z") },
+  );
+  expect(screen.queryByRole("region", { name: "Descendants" })).toBeNull();
+
+  rerender(
+    <LiveChatViewProvider value={{
+      loading: false,
+      agents: [
+        { agent: root, alias: "201" },
+        { agent: idleChild, alias: "202", parent: { agent: root }, active: false, working: false, liveness: "idle" },
+      ],
+    }}>
+      <CurrentInspector
+        metadata={{
+          node: "mini",
+          harness: "antigravity",
+          subagents: [{
+            source: "harness",
+            agent: null,
+            external_id: "conv-waiting",
+            alias: null,
+            label: "Waiting Coordinator",
+            status: "running",
+            working: false,
+            active: true,
+            liveness: "active",
+            has_live_schedule: true,
+            has_live_background: true,
+            active_descendants_count: 2,
+            active_hidden_descendants_count: 2,
+            harness: "antigravity",
+            node: "mini",
+            model: null,
+            started_at: "2026-12-16T00:04:00Z",
+            last_active_at: "2026-12-16T00:04:00Z",
+            display_to_user: false,
+            active_shells_count: 0,
+            active_schedules_count: 0,
+            active_workers_count: 2,
+          }],
+        }}
+      />
+    </LiveChatViewProvider>,
+  );
+
+  const descendants = within(screen.getByRole("region", { name: "Descendants" }));
+  expect(descendants.getByText("1")).toBeTruthy();
+  expect(descendants.queryByRole("button", { name: "#202" })).toBeNull();
+  expect(descendants.getByText("Waiting Coordinator")).toBeTruthy();
+  expect(descendants.getByText("Antigravity session · Active")).toBeTruthy();
+  expect(descendants.getByTitle("Active background work")).toBeTruthy();
+  expect(descendants.getByTitle("Active schedule")).toBeTruthy();
+  expect(descendants.getByTitle("2 active descendants")).toBeTruthy();
+  expect(container.querySelectorAll("[data-testid=working-ring]")).toHaveLength(0);
 });

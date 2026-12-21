@@ -408,7 +408,7 @@ export interface components {
             capabilities: components["schemas"]["LiveOperations"];
             alias: string | null;
             label?: components["schemas"]["_DisplayText"] | null;
-            status?: ("running" | "idling" | "online") | null;
+            status?: ("running" | "idling") | null;
             chat_view?: components["schemas"]["ChatViewState"] | null;
             active_schedules?: components["schemas"]["ActiveSchedule"][] | null;
             host_model?: components["schemas"]["LiveHostModel"] | null;

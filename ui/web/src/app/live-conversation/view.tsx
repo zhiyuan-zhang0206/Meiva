@@ -42,7 +42,7 @@ export function useLiveConversation(
   const [nextBeforeSeq, setNextBeforeSeq] = useState<string | null>(null);
   const [headRev, setHeadRev] = useState<string | undefined>(undefined);
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
-  const [runStatus, setRunStatus] = useState<"running" | "idle" | "unavailable">("idle");
+  const [working, setWorking] = useState(false);
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState<number | undefined>(undefined);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [readerPull, setReaderPull] = useState(false);
@@ -61,7 +61,7 @@ export function useLiveConversation(
     setNextBeforeSeq(page.next_before_seq ?? null);
     setHeadRev(page.head_rev);
     setActiveTurnId(page.active_turn_id ?? null);
-    setRunStatus(page.run_status);
+    setWorking(page.working ?? (page.run_status === "running"));
     const serverMs = Date.parse(page.server_now);
     setServerClockOffsetMs(Number.isFinite(serverMs) ? serverMs - wallNow() : undefined);
     setLoadedScope(currentScope);
@@ -91,7 +91,7 @@ export function useLiveConversation(
     if (frame.type === "item_upsert") {
       setItemsById((prev) => applyItemUpsert(prev, frame));
       if (frame.item.status === "streaming" || frame.item.status === "pending") {
-        setRunStatus("running");
+        setWorking(true);
       }
       refreshRoster();
     } else if (frame.type === "item_delta") {
@@ -145,7 +145,7 @@ export function useLiveConversation(
   const suggestions = useMemo(() => latestSuggestions(ordered), [ordered]);
   const observedPublication = useMemo(() => latestAssistantSeq(ordered), [ordered]);
   const available = row !== undefined && loadedScope === scope && !loadFailed;
-  const hasActive = available && (runStatus === "running" || activeTurnId !== null || hasActiveItem(ordered));
+  const hasActive = available && (working || activeTurnId !== null || hasActiveItem(ordered));
   const stopUnconfirmed = stop.isError && stop.variables.grant.agent === agent;
   const unavailable = "This reply is unavailable.";
   const hasUnavailableReply = ordered.some(
@@ -212,7 +212,7 @@ export function useLiveConversation(
     items,
     suggestions,
     hasActiveWork: hasActive,
-    attachedRunning: available && runStatus === "running",
+    attachedRunning: available && working,
     activeTurnStartedAt: activeStartedAt,
     serverClockOffsetMs,
     pendingMessages,

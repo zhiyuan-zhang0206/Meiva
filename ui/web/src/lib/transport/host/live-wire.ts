@@ -67,6 +67,9 @@ function liveAgent(row: LiveRosterAgentWire): LiveChatAgent {
     ...row,
     kind: row.kind ?? undefined,
     status: row.status ?? undefined,
+    working: row.working ?? undefined,
+    active: row.active ?? undefined,
+    liveness: row.liveness ?? undefined,
     parent: row.parent ?? undefined,
     spawned_at: row.spawned_at ?? undefined,
     context_usage: row.context_usage ?? undefined,
@@ -75,6 +78,8 @@ function liveAgent(row: LiveRosterAgentWire): LiveChatAgent {
     active_schedules: row.active_schedules ?? undefined,
     shells: row.shells ?? undefined,
     active_workers_count: row.active_workers_count ?? undefined,
+    active_descendants_count: row.active_descendants_count ?? undefined,
+    active_hidden_descendants_count: row.active_hidden_descendants_count ?? undefined,
     subagents: row.subagents?.map((worker) => ({
       ...worker,
       source: worker.source ?? "platform",

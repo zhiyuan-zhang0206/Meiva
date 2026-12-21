@@ -4,11 +4,11 @@ import { SquareTerminal } from "lucide-react";
 import { useMemo } from "react";
 
 import { AgentHoverGroup, AgentRowPill, AgentRowWorkingSlot } from "@/components/agents/agent-row";
-import { LiveAgentTree, visibleAgentTree } from "@/components/agent-sidebar/live-tree";
+import { LiveAgentTree, visibleAgentTree, type LiveNode } from "@/components/agent-sidebar/live-tree";
 import { activeLiveSubagents, AGENT_ACTIVITIES, RowActivity } from "@/components/agents/row-activity";
 import { Section } from "@/components/inspector/inspector-section";
 import { WorkingRing } from "@/components/ui/working-ring";
-import { isAgentUuid, liveConversationAddress, type AgentUuid, type LiveConversationLink, type LiveShell, type LiveSubagent } from "@/lib/contracts/types";
+import { agentLivenessState, isAgentActive, isAgentUuid, isAgentWorking, liveConversationAddress, type AgentUuid, type LiveConversationLink, type LiveShell, type LiveSubagent } from "@/lib/contracts/types";
 import { useNow } from "@/lib/format/now/use-now";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { formatRelative, formatUptime } from "@/lib/format/time";
@@ -18,6 +18,16 @@ import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
 import { useStore, type InspectorActivitySection } from "@/lib/state/store";
 import { useLiveChatView, useWallNow } from "@/lib/transport/transport-context";
 import { SOURCE_HARNESS, STATUS_WORKING, harnessSessionScope } from "@/lib/shared-copy";
+
+function activeTreeNodes(nodes: readonly LiveNode[]): LiveNode[] {
+  return nodes
+    .filter((node) => isAgentActive(node.link))
+    .map((node) => ({ link: node.link, children: activeTreeNodes(node.children) }));
+}
+
+function hasTreeAgent(nodes: readonly LiveNode[], agent: AgentUuid): boolean {
+  return nodes.some((node) => node.link.agent === agent || hasTreeAgent(node.children, agent));
+}
 
 export function SubagentsSection({ workers: liveWorkers, onInspectActivity }: {
   workers?: readonly LiveSubagent[];
@@ -32,10 +42,10 @@ export function SubagentsSection({ workers: liveWorkers, onInspectActivity }: {
   const selectedAgent = isAgentUuid(activeId) ? activeId :
     continuation?.address === activeId ? continuation.agent :
       roster?.find((agent) => liveConversationAddress(agent) === activeId)?.agent;
-  const children = selectedAgent ? tree.nodes.get(selectedAgent)?.children ?? [] : [];
+  const children = selectedAgent ? activeTreeNodes(tree.nodes.get(selectedAgent)?.children ?? []) : [];
   const workers = activeLiveSubagents(liveWorkers)
-    .filter((worker) => !isAgentUuid(worker.agent) || !children.some(({ link }) => link.agent === worker.agent))
-    .toSorted((a, b) => Number(b.status === "running") - Number(a.status === "running"));
+    .filter((worker) => !isAgentUuid(worker.agent) || !hasTreeAgent(children, worker.agent))
+    .toSorted((a, b) => Number(isAgentWorking(b)) - Number(isAgentWorking(a)));
   if (!workers.length && !children.length) return null;
 
   const rosterByAgent = new Map(roster?.map((agent) => [agent.agent, agent]));
@@ -66,6 +76,9 @@ export function SubagentsSection({ workers: liveWorkers, onInspectActivity }: {
               alias: known?.alias ?? worker.alias,
               label: known?.label ?? worker.label,
               status: worker.status,
+              working: worker.working ?? known?.working,
+              active: worker.active ?? known?.active,
+              liveness: worker.liveness ?? known?.liveness,
               harness: worker.harness,
               node: worker.node,
               llm_model: known?.llm_model ?? worker.model ?? undefined,
@@ -75,6 +88,8 @@ export function SubagentsSection({ workers: liveWorkers, onInspectActivity }: {
               capabilities: known?.capabilities,
               active_shells_count: worker.active_shells_count,
               active_workers_count: worker.active_workers_count,
+              active_descendants_count: worker.active_descendants_count ?? known?.active_descendants_count,
+              active_hidden_descendants_count: worker.active_hidden_descendants_count ?? known?.active_hidden_descendants_count,
               active_schedules: known?.active_schedules,
             };
             return (
@@ -123,16 +138,26 @@ function ObservedSession({ worker }: { worker: LiveSubagent }) {
   const name = worker.label ?? "(unnamed)";
   const scope = harnessSessionScope(harnessDisplayName(worker.harness));
   const timestamp = worker.last_active_at ?? worker.started_at;
-  const working = worker.status === "running";
+  const working = isAgentWorking(worker);
+  const liveness = agentLivenessState(worker);
+  const showActiveCue = !working && liveness === "active";
   return (
     <li className="agent-row-item">
       <AgentRowPill depth={0} active={false}>
         <span className={cn(MIN_W_0, FLEX_1)} title={`${name} · ${scope}`}>
           <span className="block truncate">{name}</span>
-          <span className="block truncate text-[10.5px] text-muted-foreground">{scope}</span>
+          <span className="block truncate text-[10.5px] text-muted-foreground">
+            {showActiveCue ? `${scope} · Active` : scope}
+          </span>
           {working && <span className="sr-only">{STATUS_WORKING}</span>}
         </span>
-        <RowActivity agent={worker} />
+        <RowActivity agent={{
+          active_shells_count: worker.active_shells_count,
+          active_schedules_count: worker.active_schedules_count,
+          active_workers_count: worker.active_descendants_count ?? worker.active_workers_count,
+          has_live_background: worker.has_live_background,
+          has_live_schedule: worker.has_live_schedule,
+        }} />
         {timestamp && (
           <time dateTime={timestamp} title={timestamp} className="ml-1 shrink-0 text-[10.5px] text-muted-foreground">
             {formatRelative(timestamp, now)}

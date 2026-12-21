@@ -110,7 +110,7 @@ it("clears unread on external agents via unified chat_view and when switching co
     node: "mac-mini",
     harness: "external_mcp",
     kind: "external",
-    status: "online",
+    status: "idling",
     alias: "9001",
     chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: null },
     capabilities: {

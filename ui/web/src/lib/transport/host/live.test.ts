@@ -72,7 +72,7 @@ describe("live Chat transport", () => {
     "2026-12-15T08:00:00+24:00",
   ])("rejects a roster row with invalid last_seen_at %s", (last_seen_at) => {
     const external = {
-      ...live, kind: "external", harness: "external_mcp", status: "online",
+      ...live, kind: "external", harness: "external_mcp", status: "idling",
       agent: "0190a000-0000-7000-8000-00000045a122",
     } as const;
     const healthy = { ...external, last_seen_at: "2024-02-29T08:00:00+05:30" };
@@ -504,7 +504,7 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
     kind: "external",
     node: "mac-mini",
     harness: "external_mcp",
-    status: "online",
+    status: "idling",
     last_seen_at: "2026-12-15T08:00:00Z",
     chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: null },
     capabilities: {
@@ -547,6 +547,37 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
   }));
 
   expect(() => readLiveRoster({ agents: [{ ...external, kind: "unknown" }], unavailable_hosts: [] })).toThrow("Invalid live Chat");
+  expect(() => readLiveRoster({ agents: [{ ...external, status: "online" }], unavailable_hosts: [] })).toThrow("Invalid live Chat");
+});
+
+it("preserves canonical liveness and descendant fields on roster agents and subagents", () => {
+  const worker = {
+    source: "harness", agent: null, external_id: "conv-1", alias: null,
+    label: "Background worker", status: "idling", harness: "antigravity", node: "node-y",
+    model: null, started_at: "2026-12-13T09:00:00Z", last_active_at: "2026-12-13T09:00:00Z",
+    display_to_user: false, active_shells_count: 0, active_schedules_count: 0, active_workers_count: 2,
+    working: false, active: true, liveness: "active",
+    has_live_schedule: true, has_live_background: true,
+    active_descendants_count: 2, active_hidden_descendants_count: 2,
+  } as const;
+  const row = {
+    ...live,
+    status: "idling",
+    working: false,
+    active: true,
+    liveness: "active",
+    active_workers_count: 1,
+    active_descendants_count: 4,
+    active_hidden_descendants_count: 1,
+    subagents: [worker],
+  } as const;
+  const [parsed] = readLiveRoster({ agents: [row], unavailable_hosts: [] });
+  expect(parsed.working).toBe(false);
+  expect(parsed.active).toBe(true);
+  expect(parsed.liveness).toBe("active");
+  expect(parsed.active_descendants_count).toBe(4);
+  expect(parsed.active_hidden_descendants_count).toBe(1);
+  expect(parsed.subagents).toEqual([worker]);
 });
 
 it("parses live agent steps snapshots and rejects error snapshots", async () => {

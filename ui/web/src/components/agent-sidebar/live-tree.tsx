@@ -10,6 +10,7 @@ import { AGENT_ROW_SELECTION_CLASS, AgentHoverDetails, AgentRowPill, AgentRowWor
 import { activeLiveSubagents, RowActivity } from "@/components/agents/row-activity";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
+  isAgentWorking,
   liveConversationAddress,
   liveConversationLabel,
   type AgentUuid,
@@ -23,7 +24,7 @@ import { useStore } from "@/lib/state/store";
 import { useLiveChatView } from "@/lib/transport/transport-context";
 import { STATUS_MANUAL_UNREAD, STATUS_UNREAD, STATUS_WORKING, visibilityFailed } from "@/lib/shared-copy";
 
-interface LiveNode {
+export interface LiveNode {
   readonly link: LiveConversationLink;
   readonly children: LiveNode[];
 }
@@ -86,7 +87,7 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
   const label = liveConversationLabel(link);
   const { hoverOpen, onMouseEnter, onMouseLeave, dismissHover } = useAgentRowHover(link.agent, false);
   const view = link.chat_view;
-  const working = link.status === "running";
+  const working = isAgentWorking(link);
   const mayHide = view && link.capabilities?.set_chat_visibility;
   const mayMark = view && link.capabilities?.mark_chat_unread;
   const hasUnread = view?.unread ?? false;
@@ -134,7 +135,7 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                     <RowActivity agent={{
                       active_shells_count: link.active_shells_count ?? link.shells?.length,
                       active_schedules_count: link.active_schedules?.length,
-                      active_workers_count: link.active_workers_count ?? (link.subagents ? activeLiveSubagents(link.subagents).length : undefined),
+                      active_workers_count: link.active_hidden_descendants_count ?? link.active_workers_count ?? (link.subagents ? activeLiveSubagents(link.subagents).length : undefined),
                     }} onInspect={(section) => {
                       dismissHover();
                       onInspectActivity(address, link.agent, section);

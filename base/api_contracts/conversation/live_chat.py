@@ -308,7 +308,7 @@ class _LiveRosterAgent[RuntimeHarness, Status](_Wire):
         return self
 
 
-class LiveRosterAgent(_LiveRosterAgent[_RosterHarness, Literal["running", "idling", "online"]]):
+class LiveRosterAgent(_LiveRosterAgent[_RosterHarness, Literal["running", "idling"]]):
     """One visible hosted or external agent in the browser roster."""
 
 

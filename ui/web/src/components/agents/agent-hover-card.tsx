@@ -19,7 +19,7 @@ import {
 } from "react";
 
 import { modelLabel, reasoningEffortLabel } from "@/lib/contracts/models";
-import type { LiveAgentStatus, LiveConversationLink } from "@/lib/contracts/types";
+import { agentLivenessState, type AgentLivenessState, type LiveConversationLink } from "@/lib/contracts/types";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { formatRelative } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
@@ -208,27 +208,29 @@ function AgentHoverContent({ children }: { children: ReactNode }) {
   );
 }
 
-const LIVE_STATUS_LABELS: Record<LiveAgentStatus, string> = {
-  online: "Online",
-  running: "Working",
-  idling: "Idle",
+const LIVE_LIVENESS_LABELS: Record<AgentLivenessState, string> = {
+  working: "Working",
+  active: "Active",
+  idle: "Idle",
+  unavailable: "Unavailable",
 };
 
 export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConversationLink; displayLabel: string }) {
   const details = useContext(AgentHoverDetailsContext);
   const now = useWallDate();
   const activeTime = agent.last_seen_at ? formatRelative(agent.last_seen_at, now) : null;
+  const liveness = agentLivenessState(agent);
   return (
     <AgentHoverContent>
       <p className="font-mono text-xs font-semibold leading-snug break-words">
         {displayLabel}
       </p>
       <div className="mt-1.5 space-y-1 text-[11px]">
-        {(agent.status != null || Boolean(agent.harness && agent.node)) && (
+        {(liveness != null || Boolean(agent.harness && agent.node)) && (
           <p className={cn("items-center gap-1.5 text-muted-foreground", MIN_W_0, FLEX)}>
-            {agent.status && (
+            {liveness && (
               <>
-                <span className="text-popover-foreground">{LIVE_STATUS_LABELS[agent.status]}</span>
+                <span className="text-popover-foreground">{LIVE_LIVENESS_LABELS[liveness]}</span>
                 {Boolean(agent.harness ?? agent.node) && <span aria-hidden>·</span>}
               </>
             )}

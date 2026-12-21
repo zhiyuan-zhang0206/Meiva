@@ -250,4 +250,25 @@ describe("useLiveConversation v4 single-track flow", () => {
     await waitFor(() => expect(sentBodies).toHaveLength(2));
     expect(sentBodies[1]).toEqual({});
   });
+
+  it("does not show foreground Working spinner when page.working is false and liveness is active", async () => {
+    const scope = { roster: { agents: [row], unavailableHosts: [] } };
+    const client = createLiveChatClient(
+      () => scope,
+      (path) => {
+        if (path.includes("/questions")) return Promise.resolve({ open: [] });
+        if (path.includes("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
+        if (path.includes("/timeline?")) {
+          return Promise.resolve(v4Page([], { run_status: "running", working: false, liveness: "active" }));
+        }
+        return Promise.reject(new Error(`unexpected ${path}`));
+      },
+      (_path, signal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true })),
+    );
+
+    const { container } = renderHarness(client);
+    await waitFor(() => expect(screen.getByTestId("loading").textContent).toBe("false"));
+    expect(screen.getByTestId("run-status").textContent).toBe("idle");
+    expect(container.querySelectorAll("[data-testid=working-ring]")).toHaveLength(0);
+  });
 });
