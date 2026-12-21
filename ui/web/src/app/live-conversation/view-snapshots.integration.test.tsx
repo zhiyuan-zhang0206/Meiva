@@ -662,3 +662,115 @@ it("uses the roster run status for external and managed agents", async () => {
   await waitFor(() => expect(screen.getByTestId("has-continuation").textContent).toBe("true"));
   expect(screen.getByTestId("agent-view").getAttribute("data-status")).toBe("running");
 });
+
+it("commits agent rename optimistically at 0ms, resists stale roster polls, and rolls back on error", async () => {
+  let serverLabel: string | undefined = "Old Name";
+  const rosterQueue: Deferred<LiveChatAgent[]>[] = [];
+  let autoRoster = true;
+  const labelCalls: { body: Record<string, unknown>; reply: Deferred<unknown> }[] = [];
+  const scope = { roster: null };
+  const rowFor = (): LiveChatAgent => ({
+    ...makeAgent({ hidden: false, unread: false, seen_seq: "5", manual_unread_revision: null }),
+    label: serverLabel,
+  });
+
+  const client = createLiveChatClient(
+    () => scope,
+    (path, _signal, body) => {
+      if (path.startsWith("/api/chat/live/agents")) {
+        if (!autoRoster) {
+          const d = deferred<LiveChatAgent[]>();
+          rosterQueue.push(d);
+          return d.promise.then((rows) => ({ agents: rows, unavailable_hosts: [] }));
+        }
+        return Promise.resolve({ agents: [rowFor()], unavailable_hosts: [] });
+      }
+      if (path.endsWith("/label")) {
+        const reply = deferred<unknown>();
+        labelCalls.push({ body: body as Record<string, unknown>, reply });
+        return reply.promise;
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    },
+    (_path, signal) => new Promise<void>((resolve) => {
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    }),
+  );
+
+  const errors: unknown[] = [];
+  function RenameHarness() {
+    const live = useLiveChatView();
+    return (
+      <>
+        <AgentSidebar liveAgents={live?.agents} isLoading={false} />
+        <button
+          type="button"
+          onClick={() => {
+            void live?.setLabel?.(AGENT_ID, "New Name").catch((err: unknown) => errors.push(err));
+          }}
+        >
+          Rename to New
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            void live?.setLabel?.(AGENT_ID, "").catch((err: unknown) => errors.push(err));
+          }}
+        >
+          Clear label
+        </button>
+      </>
+    );
+  }
+
+  const { queryClient } = renderWithProviders(
+    <LiveChat client={client}>
+      <RenameHarness />
+    </LiveChat>,
+    { wallNow: Date.now },
+  );
+
+  await screen.findByRole("button", { name: "#42 · Old Name" });
+
+  // Hold an in-flight roster poll with the old label while renaming.
+  autoRoster = false;
+  void queryClient.invalidateQueries({ queryKey: ["live-chat", "roster"] });
+  await waitFor(() => expect(rosterQueue).toHaveLength(1));
+
+  fireEvent.click(screen.getByRole("button", { name: "Rename to New" }));
+  expect(screen.getByRole("button", { name: "#42 · New Name" })).toBeTruthy();
+  await waitFor(() => expect(labelCalls).toHaveLength(1));
+  expect(labelCalls[0].body).toEqual({ label: "New Name" });
+
+  // Stale poll returning "Old Name" does not snap the row back.
+  await act(async () => {
+    rosterQueue[0].resolve([rowFor()]);
+    await Promise.resolve();
+  });
+  expect(screen.getByRole("button", { name: "#42 · New Name" })).toBeTruthy();
+
+  serverLabel = "New Name";
+  await act(async () => {
+    labelCalls[0].reply.resolve({ agent: AGENT_ID, label: "New Name" });
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(rosterQueue).toHaveLength(2));
+  await act(async () => {
+    rosterQueue[1].resolve([rowFor()]);
+    await Promise.resolve();
+  });
+  expect(screen.getByRole("button", { name: "#42 · New Name" })).toBeTruthy();
+
+  // Clearing the label updates immediately and rolls back on failure.
+  fireEvent.click(screen.getByRole("button", { name: "Clear label" }));
+  expect(screen.getByRole("button", { name: "#42" })).toBeTruthy();
+  await waitFor(() => expect(labelCalls).toHaveLength(2));
+  expect(labelCalls[1].body).toEqual({ label: "" });
+
+  await act(async () => {
+    labelCalls[1].reply.reject(new ApiError(500, "Server error"));
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(errors).toHaveLength(1));
+  expect(screen.getByRole("button", { name: "#42 · New Name" })).toBeTruthy();
+});

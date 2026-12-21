@@ -2,7 +2,9 @@ exports = ["index.tsx"]
 
 [uses]
 "focus.integration.test.tsx" = ["index.tsx"]
-"index.tsx" = ["optimistic-view.ts", "read-state.ts", "view.tsx", "workspace-tabs.ts"]
+"index.tsx" = ["optimistic-label.ts", "optimistic-view.ts", "read-state.ts", "view.tsx", "workspace-tabs.ts"]
+"optimistic-label.test.ts" = ["optimistic-label.ts"]
+"optimistic-label.ts" = []
 "optimistic-view.test.ts" = ["optimistic-view.ts"]
 "optimistic-view.ts" = []
 "read-state.test.ts" = ["read-state.ts"]
@@ -18,6 +20,7 @@ exports = ["index.tsx"]
 "workspace-tabs.test.ts" = ["workspace-tabs.ts"]
 
 [purity]
+"optimistic-label.ts" = "strict"
 "optimistic-view.ts" = "strict"
 "timeline.ts" = "strict"
 "timeline-view-model.ts" = "strict"

@@ -78,6 +78,9 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
 from base.host.resource.reading import ResourceSample
 from meiva_harness.agent.observation.snapshot import OpenQuestion
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
+    LabelResult,
+)
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
 from meiva_meta_harness.browser_http.contracts.commands import CommandItem, CommandsResponse
 from meiva_meta_harness.browser_http.contracts.config import (
@@ -168,6 +171,7 @@ _RESPONSE_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     HarnessNoteDescriptor,
     ItemDeltaFrame,
     ItemUpsertFrame,
+    LabelResult,
     ResyncFrame,
     TimelineItemMeta,
     TimelineItemV4,

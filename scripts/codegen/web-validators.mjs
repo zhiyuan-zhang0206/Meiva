@@ -46,6 +46,7 @@ export const VALIDATORS = {
   validateInboxSubmission: { schema: 'InboxSubmission', rows: [], closed: true },
   validateQuestionSubmission: { schema: 'QuestionSubmission', rows: [], closed: true },
   validateLabelSubmission: { schema: 'LabelSubmission', rows: [], closed: true },
+  validateLabelResult: { schema: 'LabelResult', rows: [] },
   validateAgentInspectStatistics: { schema: 'AgentInspectStatistics', rows: [] },
   validateAgentCost: { schema: 'AgentCost', rows: [] },
   validateQuote: { schema: 'Quote', rows: [] },
@@ -68,6 +69,7 @@ export const VALIDATORS = {
   validateAttachmentDiscarded: { schema: 'AttachmentDiscarded', rows: [] },
 };
 const FORMATS = {
+  uuid: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
   uuid4: /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
   uuid7: /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
 };

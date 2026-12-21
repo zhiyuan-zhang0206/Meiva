@@ -10,6 +10,15 @@ import type { LiveChatAgent, LiveRosterSnapshot } from "@/lib/transport/host/liv
 import { LiveChatViewProvider, type HostCommandCatalog, type LiveContinuationView } from "@/lib/transport/transport-context";
 
 import {
+  addPendingLabel,
+  EMPTY_OPTIMISTIC_LABELS,
+  projectRosterLabels,
+  pruneSettledLabels,
+  removePendingLabel,
+  settlePendingLabel,
+  type OptimisticLabelState,
+} from "./optimistic-label";
+import {
   addPendingChatView,
   EMPTY_OPTIMISTIC_CHAT_VIEW,
   projectRosterAgents,
@@ -47,6 +56,7 @@ export function LiveChat({ children, client, attachmentDigest }: {
   const latestAgentsRef = useRef<readonly LiveChatAgent[]>(EMPTY_ROSTER);
   const clearDispatchedRef = useRef(new Map<AgentUuid, { revision: string; status: "pending" | "failed" }>());
   const [optimistic, setOptimistic] = useState<OptimisticChatViewState>(EMPTY_OPTIMISTIC_CHAT_VIEW);
+  const [optimisticLabels, setOptimisticLabels] = useState<OptimisticLabelState>(EMPTY_OPTIMISTIC_LABELS);
 
   const roster = useQuery({
     queryKey: rosterKey,
@@ -55,6 +65,7 @@ export function LiveChat({ children, client, attachmentDigest }: {
       const snapshot = await client.roster(signal, selected);
       signal.throwIfAborted();
       setOptimistic((prev) => pruneSettledRoster(prev, snapshot.agents, startedAtSeq));
+      setOptimisticLabels((prev) => pruneSettledLabels(prev, snapshot.agents, startedAtSeq));
       return { snapshot, startedAtSeq };
     },
     placeholderData: keepPreviousData,
@@ -106,8 +117,14 @@ export function LiveChat({ children, client, attachmentDigest }: {
   }, [optimistic.readingAgent, rawAgents, selected]);
 
   const agents = useMemo(
-    () => (isError ? EMPTY_ROSTER : projectRosterAgents(rawAgents, optimistic, activeReadingAgent, pollStartedAtSeq)),
-    [activeReadingAgent, isError, optimistic, pollStartedAtSeq, rawAgents],
+    () => (isError
+      ? EMPTY_ROSTER
+      : projectRosterLabels(
+        projectRosterAgents(rawAgents, optimistic, activeReadingAgent, pollStartedAtSeq),
+        optimisticLabels,
+        pollStartedAtSeq,
+      )),
+    [activeReadingAgent, isError, optimistic, optimisticLabels, pollStartedAtSeq, rawAgents],
   );
   const unavailableHosts = isError || isPlaceholderData
     ? NO_UNAVAILABLE_HOSTS : roster.data?.snapshot.unavailableHosts ?? NO_UNAVAILABLE_HOSTS;
@@ -206,6 +223,30 @@ export function LiveChat({ children, client, attachmentDigest }: {
       throw error;
     }
   }, [client, queryClient, rosterPrefixKey]);
+  const setLabel = useCallback(async (target: AgentUuid, label: string) => {
+    const row = latestAgentsRef.current.find((candidate) => candidate.agent === target);
+    if (!row) throw new Error("The agent is unavailable.");
+    const trimmed = label.trim();
+    const mutationId = ++mutationIdRef.current;
+    setOptimisticLabels((prev) => addPendingLabel(prev, {
+      id: mutationId,
+      agent: target,
+      label: trimmed.length > 0 ? trimmed : null,
+    }));
+    void queryClient.cancelQueries({ queryKey: rosterPrefixKey });
+    try {
+      const confirmed = await client.setLabel(row, trimmed);
+      const settledAtSeq = ++settledSeqRef.current;
+      setOptimisticLabels((prev) => settlePendingLabel(prev, mutationId, confirmed, settledAtSeq));
+      await queryClient.invalidateQueries({ queryKey: rosterKeyRef.current, exact: true });
+    } catch (error: unknown) {
+      setOptimisticLabels((prev) => removePendingLabel(prev, mutationId));
+      if (queryClient.getQueryData(rosterKeyRef.current) === undefined) {
+        void queryClient.invalidateQueries({ queryKey: rosterKeyRef.current, exact: true }, { cancelRefetch: false });
+      }
+      throw error;
+    }
+  }, [client, queryClient, rosterPrefixKey]);
   const onReadingTail = useLiveReadState(
     continuing,
     continuation.observedPublication,
@@ -214,7 +255,7 @@ export function LiveChat({ children, client, attachmentDigest }: {
     isManualClearAttempted,
   );
   const value = useMemo(() => ({
-    agents, updateView, beginReading, loading, unavailableHosts,
+    agents, updateView, setLabel, beginReading, loading, unavailableHosts,
     failure: failed ? { retry: () => { void refetch({ cancelRefetch: false }); }, retrying: isFetching } : undefined,
     continuation: selected === null || continuing === undefined ? undefined : {
       ...continuation, address: selected, agent: continuing.agent,
@@ -236,7 +277,7 @@ export function LiveChat({ children, client, attachmentDigest }: {
     },
   }), [
     attachmentUploads, beginReading, closeWorkspaceTab, hostCommands, continuation, files.active, files.tabs, agents, continuing, onReadingTail,
-    openWorkspaceFile, readActivity, readAttachment, readDocument, failed, isFetching, loading, refetch, selected, unavailableHosts, updateView, workspace,
+    openWorkspaceFile, readActivity, readAttachment, readDocument, failed, isFetching, loading, refetch, selected, setLabel, unavailableHosts, updateView, workspace,
   ]);
   return (
     <LiveChatViewProvider value={value}>

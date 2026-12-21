@@ -666,3 +666,105 @@ describe("Sidebar compactness and hover model/effort formatting", () => {
     }
   });
 });
+
+describe("Inline agent rename", () => {
+  it("opens from context menu even without view capabilities, uses a borderless zero-box input, and commits once on Enter", async () => {
+    const agent = "0190a000-0000-7000-8000-000000000091" as const;
+    const setLabel = vi.fn().mockResolvedValue(undefined);
+    const roster = [{ agent, alias: "91", label: "Studio" }] as const;
+
+    const { container } = wrap(
+      <LiveChatViewProvider value={{ agents: roster, setLabel, loading: false }}>
+        <AgentSidebar {...handlers} liveAgents={roster} />
+      </LiveChatViewProvider>,
+    );
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: "#91 · Studio" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+
+    const input = await screen.findByRole<HTMLInputElement>("textbox", { name: "Rename agent" });
+    expect(input.value).toBe("Studio");
+    expect(container.querySelector(".agent-row-pill-editing")).toBeTruthy();
+    expect(input.className).toContain("border-0");
+    expect(input.className).toContain("bg-transparent");
+    expect(input.className).toContain("p-0");
+    expect(input.className).toContain("m-0");
+    expect(input.className).toContain("outline-none");
+    expect(input.className).toContain("ring-0");
+    expect(input.className).toContain("h-4");
+    expect(input.className).toContain("[font:inherit]");
+    expect(input.className).toContain("[line-height:inherit]");
+    expect(input.getAttribute("autocorrect")).toBe("off");
+    expect(input.getAttribute("autocapitalize")).toBe("none");
+    expect(input.getAttribute("spellcheck")).toBe("false");
+    // Immutable alias prefix stays in place beside the input.
+    expect(input.previousElementSibling?.textContent).toBe("#91 · ");
+
+    // Focus moves into the input after Radix closes the context menu.
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(document.activeElement).toBe(input);
+
+    fireEvent.change(input, { target: { value: "  Lead Architect  " } });
+    // IME composition ignores Enter and Escape.
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+    expect(setLabel).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.blur(input);
+    expect(setLabel).toHaveBeenCalledTimes(1);
+    expect(setLabel).toHaveBeenCalledWith(agent, "Lead Architect");
+    expect(screen.queryByRole("textbox", { name: "Rename agent" })).toBeNull();
+  });
+
+  it("cancels on Escape, skips unchanged blur, rejects control characters, and toasts errors", async () => {
+    const agent = "0190a000-0000-7000-8000-000000000092" as const;
+    const setLabel = vi.fn().mockRejectedValue(new Error("boom"));
+    const roster = [{ agent, alias: "92", label: "Worker" }] as const;
+
+    wrap(
+      <LiveChatViewProvider value={{ agents: roster, setLabel, loading: false }}>
+        <AgentSidebar {...handlers} liveAgents={roster} />
+      </LiveChatViewProvider>,
+    );
+
+    // Double-click enters rename immediately and focuses the input.
+    fireEvent.doubleClick(screen.getByRole("button", { name: "#92 · Worker" }));
+    let input = screen.getByRole<HTMLInputElement>("textbox", { name: "Rename agent" });
+    expect(document.activeElement).toBe(input);
+
+    fireEvent.change(input, { target: { value: "Canceled" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.blur(input);
+    expect(setLabel).not.toHaveBeenCalled();
+
+    // Unchanged value on blur sends no request.
+    fireEvent.doubleClick(screen.getByRole("button", { name: "#92 · Worker" }));
+    input = screen.getByRole<HTMLInputElement>("textbox", { name: "Rename agent" });
+    fireEvent.change(input, { target: { value: "  Worker  " } });
+    fireEvent.blur(input);
+    expect(setLabel).not.toHaveBeenCalled();
+
+    // Control character is rejected client-side with a toast.
+    fireEvent.doubleClick(screen.getByRole("button", { name: "#92 · Worker" }));
+    input = screen.getByRole<HTMLInputElement>("textbox", { name: "Rename agent" });
+    fireEvent.change(input, { target: { value: "Bad\u0007Name" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(setLabel).not.toHaveBeenCalled();
+    expect(useStore.getState().toast).toContain("control characters");
+    fireEvent.keyDown(input, { key: "Escape" });
+
+    // Blur commit surfaces rejection toast.
+    fireEvent.doubleClick(screen.getByRole("button", { name: "#92 · Worker" }));
+    input = screen.getByRole<HTMLInputElement>("textbox", { name: "Rename agent" });
+    fireEvent.change(input, { target: { value: "Renamed" } });
+    fireEvent.blur(input);
+    expect(setLabel).toHaveBeenCalledWith(agent, "Renamed");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(useStore.getState().toast).toContain("Could not rename agent");
+  });
+});

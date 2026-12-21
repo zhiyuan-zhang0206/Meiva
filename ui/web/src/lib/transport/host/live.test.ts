@@ -708,3 +708,39 @@ it("rejects the retired allow_other question flag through the feed validator", (
     question: { type: "single_select", options: [{ id: "yes", label: "Yes" }], allow_other: true },
   }] })).toThrow("Invalid live questions.");
 });
+
+it("sets and validates agent labels via POST /api/agents/{agent}/label", async () => {
+  const base = `/api/agents/${live.agent}`;
+  let mode: "ok" | "clear" | "wrong-agent" | "missing-label" = "ok";
+  const { client, fetch } = await connected((path) => {
+    if (path === rosterPath) return Promise.resolve(Response.json({ agents: [live], unavailable_hosts: [] }));
+    if (path === `${base}/label`) {
+      if (mode === "ok") return Promise.resolve(Response.json({ agent: live.agent, label: "Reviewer" }));
+      if (mode === "clear") return Promise.resolve(Response.json({ agent: live.agent, label: null }));
+      if (mode === "wrong-agent") {
+        return Promise.resolve(Response.json({ agent: "0190a000-0000-7000-8000-00000045a122", label: "Reviewer" }));
+      }
+      return Promise.resolve(Response.json({ agent: live.agent }));
+    }
+    return Promise.resolve(new Response(null, { status: 404 }));
+  });
+
+  await expect(client.setLabel(live, "Reviewer")).rejects.toThrow("scope changed");
+  const [row] = (await client.roster(signalled)).agents;
+  expect(await client.setLabel(row, "Reviewer")).toBe("Reviewer");
+  expect(fetch.mock.calls.at(-1)?.[0]).toBe(`${base}/label`);
+  expect(fetch.mock.calls.at(-1)?.[1].method).toBe("POST");
+  expect(fetch.mock.calls.at(-1)?.[1].body).toBe(JSON.stringify({ label: "Reviewer" }));
+
+  mode = "clear";
+  expect(await client.setLabel(row, "")).toBeNull();
+  expect(fetch.mock.calls.at(-1)?.[1].body).toBe(JSON.stringify({ label: "" }));
+
+  await expect(client.setLabel(row, "a".repeat(257))).rejects.toMatchObject({ status: 422 });
+
+  mode = "wrong-agent";
+  await expect(client.setLabel(row, "Reviewer")).rejects.toMatchObject({ status: 502 });
+
+  mode = "missing-label";
+  await expect(client.setLabel(row, "Reviewer")).rejects.toMatchObject({ status: 502 });
+});

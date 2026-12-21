@@ -78,7 +78,7 @@ export function AgentRowWorkingSlot({ working }: { working: boolean }) {
 export const ATTENTION_BAR_CLASS =
   "pointer-events-none absolute right-[25px] top-1/2 -translate-y-1/2 h-3.5 w-[2.5px] rounded-full";
 
-export function AgentRowPill({ depth, active, children }: { depth: number; active: boolean; children: React.ReactNode }) {
+export function AgentRowPill({ depth, active, editing = false, children }: { depth: number; active: boolean; editing?: boolean; children: React.ReactNode }) {
   const visibleDepth = Math.min(depth, MAX_VISIBLE_DEPTH);
   return (
     <>
@@ -87,6 +87,7 @@ export function AgentRowPill({ depth, active, children }: { depth: number; activ
         className={cn(
           FLEX, "agent-row-pill w-full items-center pr-1.5 font-mono text-xs leading-4",
           active && "agent-row-pill-active bg-sidebar-accent text-sidebar-accent-foreground",
+          editing && "agent-row-pill-editing",
         )}
         style={{ paddingLeft: `min(${6 + visibleDepth * INDENT}px, 30%)` }}
       >

@@ -589,6 +589,17 @@
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.05);
 }
 
+.agent-row-pill-editing:not(.agent-row-pill-active) {
+  --agent-row-background: color-mix(in srgb, white 85%, var(--sidebar));
+  background-color: var(--agent-row-background);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03), 0 0 0 1px rgba(0, 0, 0, 0.06);
+}
+
+.dark .agent-row-pill-editing:not(.agent-row-pill-active) {
+  --agent-row-background: color-mix(in srgb, white 6%, var(--sidebar));
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
 /* meiva:note
    The working ring (components/ui/working-ring.tsx): a 15% track and a light that brightens over
    half a turn to a peak at its leading edge, masked to a 1.75px band so any box size keeps the

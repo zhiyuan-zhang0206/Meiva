@@ -343,6 +343,10 @@ export interface components {
             item: components["schemas"]["TimelineItemV4"];
             delta_seq?: number | null;
         };
+        LabelResult: {
+            agent: string;
+            label: string | null;
+        };
         LabelSubmission: {
             label: components["schemas"]["LabelText"];
         };

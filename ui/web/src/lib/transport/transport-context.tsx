@@ -130,6 +130,7 @@ interface LiveChatView extends LiveRosterState {
   readonly agents: readonly LiveConversationLink[];
   readonly continuation?: LiveContinuationView;
   readonly updateView?: (agent: AgentUuid, change: LiveChatViewChange) => Promise<void>;
+  readonly setLabel?: (agent: AgentUuid, label: string) => Promise<void>;
   readonly beginReading?: (agent: AgentUuid | null) => void;
 }
 

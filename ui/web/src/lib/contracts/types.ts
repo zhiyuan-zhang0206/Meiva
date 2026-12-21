@@ -29,6 +29,7 @@ export type CommandsResponseWire = Schemas["CommandsResponse"];
 export type InboxSubmissionWire = Schemas["InboxSubmission"];
 export type QuestionSubmissionWire = Schemas["QuestionSubmission"];
 export type LabelSubmissionWire = Schemas["LabelSubmission"];
+export type LabelResultWire = Schemas["LabelResult"];
 export type AgentRosterWire = Schemas["AgentRoster"];
 export type LiveHostModelWire = Schemas["LiveHostModel"];
 // Ajv leaves omitted worker fields absent. The view fills the Pydantic defaults.

@@ -7,6 +7,7 @@ import {
   AGENT_COMMANDS,
   AGENT_FILES,
   AGENT_INBOX,
+  AGENT_LABEL,
   AGENT_QUESTION_ANSWERS,
   AGENT_QUESTIONS,
   AGENT_STEPS,
@@ -18,7 +19,7 @@ import {
   COMMANDS,
   USER_SEND_OPERATION_PREFIX,
 } from "@/lib/contracts/constants-generated";
-import { isAgentUuid, type AgentInspectStatistics, type AgentStepsSnapshot, type AnswerQuestions, type ChatQuote, type ConversationAddress, type CommandItem, type HostQuoteInput, type InboxDelivery, type InboxSubmissionWire, type QuestionSubmissionWire, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
+import { isAgentUuid, type AgentInspectStatistics, type AgentStepsSnapshot, type AnswerQuestions, type ChatQuote, type ConversationAddress, type CommandItem, type HostQuoteInput, type InboxDelivery, type InboxSubmissionWire, type LabelSubmissionWire, type QuestionSubmissionWire, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 
 import { ApiError } from "../api-error";
 import { fillRoute, record } from "./wire-values";
@@ -26,7 +27,7 @@ import { readLiveQuestions, readQuestionsChanged } from "./live-question-wire";
 import { parseAgentStepsSnapshot } from "./live-steps-wire";
 import type { LiveChatFrame } from "./live-stream";
 import { attachmentFileBlob, readWorkspaceFile, readWorkspaceList, stageHostAttachment, workspaceFileBlob, type HostAttachmentUpload, type HostWorkspace } from "./host-files";
-import { validateAgentInspectStatistics, validateAttachmentDiscarded, validateCommandsResponse, validateQuestionAnswerReceipt, validateQuote } from "./wire-validators-generated.cjs";
+import { validateAgentInspectStatistics, validateAttachmentDiscarded, validateCommandsResponse, validateLabelResult, validateLabelSubmission, validateQuestionAnswerReceipt, validateQuote } from "./wire-validators-generated.cjs";
 import {
   checkLiveSubmission,
   readLiveCancellation,
@@ -273,6 +274,20 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       const reply = await request(resource(current, AGENT_VIEW), undefined, change);
       requireScope(session, row);
       return checkChatViewReceipt(reply, row);
+    },
+    async setLabel(row: LiveChatAgent, label: string): Promise<string | null> {
+      const session = authorize();
+      requireScope(session, row);
+      const body: LabelSubmissionWire = { label };
+      if (!validateLabelSubmission(body)) {
+        throw new ApiError(422, "Invalid agent label.");
+      }
+      const reply = await request(resource(row, AGENT_LABEL), undefined, body);
+      requireScope(session, row);
+      if (!validateLabelResult(reply) || reply.agent !== row.agent) {
+        throw new ApiError(502, "Invalid agent label receipt.");
+      }
+      return reply.label;
     },
     async stop(row: LiveChatAgent, turnId: string) {
       const current = requireGrant(row, "stop");
