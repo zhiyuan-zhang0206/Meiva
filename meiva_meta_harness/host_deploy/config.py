@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
 from urllib.parse import urlsplit
@@ -10,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from base.host.env.credential_contract import CREDENTIAL_NAMES
 from base.host.env.port_table import FIXED_PORTS
 from base.host.env.processes import NETWORK_PROXY_KEYS
+from base.host.net.predicates import admits_plaintext_peer
 from base.paths.home import home_from_env
 from meiva_meta_harness.host.net.browser_origins import parse_node_browser_origin
 
@@ -172,12 +174,56 @@ class MemorySearchSidecarConfig(SidecarDeployConfig):
 
     embedding_backend: Literal["gemini", "embeddinggemma"] = "embeddinggemma"
     data_dir: Path
+    bind_host: str = "127.0.0.1"
+    require_cluster_token: bool = False
+    cluster_token_file: Path | None = None
+    protected_peer_network: str | None = None
 
     @field_validator("data_dir")
     @classmethod
     def _validate_data_dir(cls, value: Path) -> Path:
         _ = _require_abs_path(value, field_name="memory-search data_dir")
         return value
+
+    @field_validator("bind_host")
+    @classmethod
+    def _validate_bind_host(cls, value: str) -> str:
+        text = _require_non_empty(value, field_name="memory-search bind_host")
+        _ = ip_address(text)
+        return text
+
+    @field_validator("protected_peer_network")
+    @classmethod
+    def _validate_protected_peer_network(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        text = _require_non_empty(value, field_name="memory-search protected_peer_network")
+        return str(ip_network(text, strict=False))
+
+    @model_validator(mode="after")
+    def _validate_shared_mode(self) -> Self:
+        address = ip_address(self.bind_host)
+        network = (
+            None
+            if self.protected_peer_network is None
+            else ip_network(self.protected_peer_network, strict=False)
+        )
+        if not admits_plaintext_peer(address, network):
+            raise ValueError(
+                "memory-search bind_host must be loopback or inside protected_peer_network"
+            )
+        effective = (
+            address.ipv4_mapped
+            if address.version == 6 and address.ipv4_mapped is not None
+            else address
+        )
+        if not effective.is_loopback and not self.require_cluster_token:
+            raise ValueError(
+                "non-loopback memory-search sidecar must set require_cluster_token=True"
+            )
+        if self.require_cluster_token and self.cluster_token_file is None:
+            raise ValueError("memory-search require_cluster_token requires cluster_token_file")
+        return self
 
 
 class SidecarsConfig(_Strict):

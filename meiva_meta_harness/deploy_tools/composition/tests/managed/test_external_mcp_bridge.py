@@ -514,8 +514,9 @@ async def test_bridge_memory_and_retired_subscription_tools(tmp_path: Path) -> N
 
     async with mcp_client(app) as client:
         await _init_session(client)
-        local_hits = await _call_rows(client, "memory_search", {"query": "parity"}, "results")
-        assert local_hits and local_hits[0]["path"] == "notes/alpha.md"
+        # Without a configured memory-search service, search skips cleanly (no keyword fallback).
+        skipped_hits = await _call_rows(client, "memory_search", {"query": "parity"}, "results")
+        assert skipped_hits == []
         read_res = await tool_call(client, "memory_read", {"path": "notes/alpha.md"})
         assert "Cluster parity" in str(read_res["content"])
         _ = await tool_call(client, "memory_read", {"path": "../secret.txt"}, expect_error=True)

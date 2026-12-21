@@ -12,6 +12,7 @@ from zipfile import BadZipFile
 import numpy as np
 from numpy.lib.npyio import NpzFile
 
+from base.api_contracts.memory_search import clean_memory_path
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.derived.memory_search.snapshot import (
     Row,
@@ -66,7 +67,14 @@ def _read_snapshot(data: NpzFile[np.generic], dim: int, fingerprint: str) -> Sna
         strict=True,
     )
     rows = tuple(
-        Row(str(pk), str(path), str(kind), int(array_number(idx)), array_number(mtime), str(hash_))
+        Row(
+            str(pk),
+            clean_memory_path(str(path)),
+            str(kind),
+            int(array_number(idx)),
+            array_number(mtime),
+            str(hash_),
+        )
         for (pk, path, kind), (idx, mtime, hash_) in zip(keys, values, strict=True)
     )
     embedders = array_items(data[_NPZ_EMBEDDERS])

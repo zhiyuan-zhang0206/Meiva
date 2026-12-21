@@ -39,6 +39,7 @@ class _Hit(BaseModel):
     kind: str
     chunk_idx: int
     score: float
+    content_hash: str
 
 
 class _Hits(BaseModel):
@@ -53,7 +54,13 @@ _META = TypeAdapter(dict[str, tuple[float, str, str]])
 def _hits_of(content: bytes) -> list[ChunkHit]:
     """The `/search` response body as `ChunkHit`s (the service's wire shape)."""
     return [
-        ChunkHit(path=hit.path, kind=hit.kind, chunk_idx=hit.chunk_idx, score=hit.score)
+        ChunkHit(
+            path=hit.path,
+            kind=hit.kind,
+            chunk_idx=hit.chunk_idx,
+            score=hit.score,
+            content_hash=hit.content_hash,
+        )
         for hit in _Hits.model_validate_json(content).hits
     ]
 

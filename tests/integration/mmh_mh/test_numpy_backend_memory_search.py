@@ -52,27 +52,27 @@ def backend(memory_search_uri: str) -> Iterator[NumPyBackend]:
 
 def test_write_read_roundtrip(backend: NumPyBackend) -> None:
     ones = np.ones(_DIM, dtype=np.float32)
-    backend.upsert("/a.md", 1.0, "ha", ones, kind="body", chunk_idx=0)
-    backend.upsert("/b.md", 2.0, "hb", -ones, kind="body", chunk_idx=0)
-    assert backend.all_meta() == {"/a.md": (1.0, "ha", _FP), "/b.md": (2.0, "hb", _FP)}
-    assert [hit.path for hit in backend.search_topk(ones, k=5)] == ["/a.md", "/b.md"]
-    backend.delete("/a.md")
-    assert backend.all_meta() == {"/b.md": (2.0, "hb", _FP)}
+    backend.upsert("a.md", 1.0, "ha", ones, kind="body", chunk_idx=0)
+    backend.upsert("b.md", 2.0, "hb", -ones, kind="body", chunk_idx=0)
+    assert backend.all_meta() == {"a.md": (1.0, "ha", _FP), "b.md": (2.0, "hb", _FP)}
+    assert [hit.path for hit in backend.search_topk(ones, k=5)] == ["a.md", "b.md"]
+    backend.delete("a.md")
+    assert backend.all_meta() == {"b.md": (2.0, "hb", _FP)}
 
 
 def test_upsert_many_roundtrip(backend: NumPyBackend) -> None:
     rows = [
-        ("/batch-a.md", 1.0, "ha", _vec(0), "body", 0),
-        ("/batch-b.md", 2.0, "hb", _vec(1), "body", 0),
+        ("batch-a.md", 1.0, "ha", _vec(0), "body", 0),
+        ("batch-b.md", 2.0, "hb", _vec(1), "body", 0),
     ]
     backend.upsert_many(rows)
     meta = backend.all_meta()
-    assert meta["/batch-a.md"] == (1.0, "ha", _FP)
-    assert meta["/batch-b.md"] == (2.0, "hb", _FP)
+    assert meta["batch-a.md"] == (1.0, "ha", _FP)
+    assert meta["batch-b.md"] == (2.0, "hb", _FP)
     results = backend.search_topk(_vec(0), k=1000)
-    assert {"/batch-a.md", "/batch-b.md"}.issubset(hit.path for hit in results)
-    backend.delete("/batch-a.md")
-    backend.delete("/batch-b.md")
+    assert {"batch-a.md", "batch-b.md"}.issubset(hit.path for hit in results)
+    backend.delete("batch-a.md")
+    backend.delete("batch-b.md")
 
 
 def test_upsert_many_uses_one_request_with_batch_timeout() -> None:
@@ -89,8 +89,8 @@ def test_upsert_many_uses_one_request_with_batch_timeout() -> None:
     try:
         backend.upsert_many(
             [
-                ("/a.md", 1.0, "ha", _vec(0), "body", 0),
-                ("/b.md", 2.0, "hb", _vec(1), "body", 0),
+                ("a.md", 1.0, "ha", _vec(0), "body", 0),
+                ("b.md", 2.0, "hb", _vec(1), "body", 0),
             ]
         )
     finally:
@@ -106,30 +106,30 @@ def test_readonly_upsert_many_connects_but_refuses_write(memory_search_uri: str)
     backend.connect()
     try:
         with pytest.raises(RuntimeError, match="read-only"):
-            backend.upsert_many([("/a.md", 1.0, "ha", _vec(0), "body", 0)])
+            backend.upsert_many([("a.md", 1.0, "ha", _vec(0), "body", 0)])
     finally:
         backend.close()
 
 
 def test_search_topk_async_matches_sync(backend: NumPyBackend) -> None:
     ones = np.ones(_DIM, dtype=np.float32)
-    backend.upsert("/a.md", 1.0, "ha", ones, kind="body", chunk_idx=0)
-    backend.upsert("/b.md", 2.0, "hb", -ones, kind="body", chunk_idx=0)
+    backend.upsert("a.md", 1.0, "ha", ones, kind="body", chunk_idx=0)
+    backend.upsert("b.md", 2.0, "hb", -ones, kind="body", chunk_idx=0)
     sync = backend.search_topk(ones, k=5)
     async_result = asyncio.run(backend.search_topk_async(ones, 5, timeout=5.0))
     assert async_result == sync
     assert [(hit.path, hit.kind, hit.chunk_idx) for hit in sync] == [
-        ("/a.md", "body", 0),
-        ("/b.md", "body", 0),
+        ("a.md", "body", 0),
+        ("b.md", "body", 0),
     ]
     assert sync[0].score == pytest.approx(1.0)
 
 
 def test_search_topk_chunks_per_path_roundtrips_sync_and_async(backend: NumPyBackend) -> None:
     axis = np.eye(_DIM, dtype=np.float32)
-    backend.upsert("/multi.md", 1.0, "hm", axis[0], kind="body", chunk_idx=0)
-    backend.upsert("/multi.md", 1.0, "hm", axis[1], kind="body", chunk_idx=1)
-    backend.upsert("/multi.md", 1.0, "hm", axis[2], kind="body", chunk_idx=2)
+    backend.upsert("multi.md", 1.0, "hm", axis[0], kind="body", chunk_idx=0)
+    backend.upsert("multi.md", 1.0, "hm", axis[1], kind="body", chunk_idx=1)
+    backend.upsert("multi.md", 1.0, "hm", axis[2], kind="body", chunk_idx=2)
     query = 1.0 * axis[0] + 0.8 * axis[1] + 0.1 * axis[2]
     try:
         sync = backend.search_topk(query, k=10, chunks_per_path=2)
@@ -137,10 +137,10 @@ def test_search_topk_chunks_per_path_roundtrips_sync_and_async(backend: NumPyBac
             backend.search_topk_async(query, 10, timeout=5.0, chunks_per_path=2)
         )
         assert async_hits == sync
-        multi_hits = [(h.kind, h.chunk_idx) for h in sync if h.path == "/multi.md"]
+        multi_hits = [(h.kind, h.chunk_idx) for h in sync if h.path == "multi.md"]
         assert multi_hits == [("body", 0), ("body", 1)]
     finally:
-        backend.delete("/multi.md")
+        backend.delete("multi.md")
 
 
 def test_each_backend_dials_the_uri_it_was_given(memory_search_uri: str, tmp_path: Path) -> None:
@@ -153,13 +153,13 @@ def test_each_backend_dials_the_uri_it_was_given(memory_search_uri: str, tmp_pat
         shared.connect()
         other.connect()
         try:
-            other.upsert("/only-other.md", 1.0, "h", ones, kind="body", chunk_idx=0)
-            assert "/only-other.md" in other.all_meta()
-            assert "/only-other.md" not in shared.all_meta()
+            other.upsert("only-other.md", 1.0, "h", ones, kind="body", chunk_idx=0)
+            assert "only-other.md" in other.all_meta()
+            assert "only-other.md" not in shared.all_meta()
             other_hits = asyncio.run(other.search_topk_async(ones, 5, timeout=5.0))
             shared_hits = asyncio.run(shared.search_topk_async(ones, 5, timeout=5.0))
-            assert [hit.path for hit in other_hits] == ["/only-other.md"]
-            assert "/only-other.md" not in [hit.path for hit in shared_hits]
+            assert [hit.path for hit in other_hits] == ["only-other.md"]
+            assert "only-other.md" not in [hit.path for hit in shared_hits]
         finally:
             shared.close()
             other.close()
@@ -197,6 +197,6 @@ def test_new_client_refuses_legacy_protocol_before_any_write() -> None:
             backend.connect()
         assert caught.value.response.status_code == 404
         with pytest.raises(RuntimeError, match="not connected"):
-            backend.upsert("/wrong.md", 1.0, "h", _vec(0))
+            backend.upsert("wrong.md", 1.0, "h", _vec(0))
         assert writes == []
         backend.close()

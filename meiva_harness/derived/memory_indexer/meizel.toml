@@ -1,15 +1,13 @@
-exports = ["backends", "config.py", "daemon.py", "embeddings", "patrol_status.py", "recall_regression.py", "rerank.py", "tests"]
+exports = ["backends", "config.py", "daemon.py", "embeddings", "patrol_status.py", "recall_regression.py", "tests"]
 
 [uses]
 "config.py" = ["backends", "patrol_plan.py"]
 "daemon.py" = ["backends", "config.py", "embeddings", "patrol_plan.py", "patrol_status.py"]
-"rerank.py" = ["rerank_plan.py"]
-"tests" = ["config.py", "daemon.py", "patrol_plan.py", "recall_regression.py", "rerank.py", "rerank_plan.py"]
+"tests" = ["config.py", "daemon.py", "patrol_plan.py", "recall_regression.py"]
 
 [purity]
 "__init__.py" = "strict"
 "patrol_plan.py" = "strict"
-"rerank_plan.py" = "strict"
 
 [roots]
 "daemon.py" = { kinds = ["argv", "clock", "home", "pid"], why = "Service process entry parses its explicit launch flags, reads its API keys from the credentials file named by --credentials-file and the home it runs under before composing its resources; it reads the wall clock for its patrol schedule; it reads its own pid once to claim its pidfile" }

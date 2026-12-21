@@ -22,8 +22,8 @@ class StoreBackend:
         reopened.store.load()
         return reopened
 
-    def rows(self, path: Path) -> set[tuple[str, int]]:
-        target = str(path.resolve())
+    def rows(self, path: Path | str) -> set[tuple[str, int]]:
+        target = path if isinstance(path, str) else path.name
         return {
             (row.kind, row.chunk_idx) for row in self.store._snapshot.rows if row.path == target
         }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import PurePosixPath
 from typing import Annotated, Literal, NamedTuple
 
@@ -19,19 +20,36 @@ MEMORY_SEARCH_MAX_EXCLUDE = 800
 every excluded note, and the search service answers at most 1000 notes per query, so this plus
 the largest `memory_rerank_candidates` (100) must stay within that."""
 
+MEMORY_SEARCH_MAX_K = 1000
+"""Most notes one memory search request may ask for."""
+
 MEMORY_SEARCH_MAX_PATH_CHARS = 1024
 """Longest memory-pool-relative path the index stores."""
 
 
+def memory_content_hash(text: str) -> str:
+    """SHA-256 hex digest of UTF-8 note text shared by the indexer and search clients."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def clean_memory_path(raw_path: str) -> str:
-    """The vault-relative path `memory_read` accepts, or a refusal."""
+    """The canonical vault-relative POSIX path accepted by memory read and index APIs."""
     cleaned = raw_path.strip()
-    if not cleaned or cleaned.startswith(("/", "~")) or "\\" in cleaned:
+    if (
+        not cleaned
+        or len(cleaned) > MEMORY_SEARCH_MAX_PATH_CHARS
+        or cleaned.startswith(("/", "~"))
+        or "\\" in cleaned
+        or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned)
+    ):
         raise ValueError("memory_read path must be a relative path inside the shared memory vault")
-    posix = PurePosixPath(cleaned)
+    segments = cleaned.split("/")
+    if any(seg in ("", ".", "..") for seg in segments):
+        raise ValueError("memory_read path must not traverse outside the shared memory vault")
+    posix = PurePosixPath(*segments)
     if posix.is_absolute() or ".." in posix.parts:
         raise ValueError("memory_read path must not traverse outside the shared memory vault")
-    return cleaned
+    return posix.as_posix()
 
 
 type RelativeMemoryPath = Annotated[str, Field(min_length=1), AfterValidator(clean_memory_path)]
@@ -87,18 +105,20 @@ _SEP = "\x1f"
 
 
 class ChunkHit(NamedTuple):
-    """The best-scoring chunk row of one file in a top-k search.
+    """One ranked chunk row returned by a top-k memory search.
 
-    path: the file path as stored in the index.
+    path: the vault-relative POSIX path stored in the index.
     kind: `KIND_DESC` or `KIND_BODY` — which row of the file scored best.
     chunk_idx: the row's index within its kind (always 0 for `KIND_DESC`).
     score: cosine similarity of the row to the query vector (higher is closer).
+    content_hash: SHA-256 hex digest of the indexed file text for client freshness checks.
     """
 
     path: str
     kind: str
     chunk_idx: int
     score: float
+    content_hash: str
 
 
 def pk_of(path: str, kind: str, chunk_idx: int) -> str:

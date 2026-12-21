@@ -1,38 +1,36 @@
 # meiva:note
-# Semantic recall for the host's `memory_search` capability. The memory-search service is a vector
-# store: it ranks rows against a query vector, not text. So the host embeds the query with the
-# same EmbeddingGemma server the indexer used (the index only answers inside that embedding
-# space), asks the service for the nearest chunks, and restores each hit's passage, title and
-# tags from the note file. Any unavailability (no embedding configuration, a dead server, an
-# index in another space, nothing readable) returns None so the caller falls back to the local
-# Markdown scan.
+# Client for the fleet-level `memory-search` service and the local Vault note reader.
+#
+# Searches issue a single-hop `POST /v1/search_text` call (no client-side query embedding and no
+# legacy `/search` fallback), over-fetching up to `k * 2` hits so stale or missing notes can be
+# dropped after verifying the local Vault file's SHA-256 `content_hash`. On timeout, missing
+# configuration, unreachability, non-200 status, or malformed responses, search skips cleanly and
+# returns `[]` with a structured warning — there is no silent fallback to local keyword scanning.
 
 from __future__ import annotations
 
-import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 import httpx
-from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from base.agents.prompt.memory_chunking import chunk_text
 from base.api_contracts.memory_search import (
-    EMBEDDING_SPACE_HEADER,
     INDEX_API_PREFIX,
+    MEMORY_SEARCH_MAX_K,
     clean_memory_path,
+    memory_content_hash,
 )
-from base.embeddings.client import EmbeddingGemmaConfig, EmbeddingGemmaProvider
-from base.embeddings.vectors import EmbeddingAPIError
-from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.embeddings.client import EmbeddingGemmaConfig
 from base.host.env.port_table import DEFAULT_MEMORY_SEARCH_URI
 from base.packages.docs.notes import parse_note
 
 _log = logging.getLogger(__name__)
-_RAW_JSON = TypeAdapter(object)
 
 _PASSAGE_CHARS = 1200
+DEFAULT_SEARCH_TIMEOUT_S = 3.0
 API_KEY_ENV = "MEIVA_EMBEDDINGGEMMA_API_KEY"
 
 
@@ -47,29 +45,28 @@ class EmbeddingLocator:
 class SemanticMemory:
     uri: str
     embedding: EmbeddingGemmaConfig
-    timeout_s: float = 3.0
+    timeout_s: float = DEFAULT_SEARCH_TIMEOUT_S
     transport: httpx.AsyncBaseTransport | None = None
+    cluster_token: str | None = field(default=None, repr=False)
 
 
 class _Hit(BaseModel):
     model_config = ConfigDict(frozen=True, extra="ignore")
 
     path: str
+    content_hash: str
     kind: str
     chunk_idx: int
     score: float
 
 
-class _Hits(BaseModel):
+class _SearchTextResponse(BaseModel):
     model_config = ConfigDict(frozen=True, extra="ignore")
 
     hits: tuple[_Hit, ...]
+    embedding_space: str
 
 
-# meiva:note
-# The embedding server locator the host's argv carries, or None when none of its flags is set.
-# The host parses the three flags at boot and passes the value to `semantic_memory` explicitly;
-# a partial triple fails fast instead of silently disabling semantic recall.
 def embedding_locator(
     *, endpoint: str | None, model: str | None, revision: str | None
 ) -> EmbeddingLocator | None:
@@ -86,16 +83,12 @@ def embedding_locator(
     return EmbeddingLocator(resolved_endpoint, resolved_model, resolved_revision)
 
 
-# meiva:note
-# The semantic recall target of this host, or None when the embedding server is not configured.
-# The service address is the host bootstrap's `memory_search_uri` or the local default port;
-# the locator is explicit launch data and the bearer token comes from the host credentials file,
-# so host and indexer agree on the vector space by construction.
 def semantic_memory(
     configured_uri: str | None,
     *,
     locator: EmbeddingLocator | None,
     api_key: str | None = None,
+    cluster_token: str | None = None,
 ) -> SemanticMemory | None:
     if locator is None:
         return None
@@ -105,127 +98,151 @@ def semantic_memory(
         _log.warning("Semantic memory search disabled: %s", exc)
         return None
     uri = configured_uri or DEFAULT_MEMORY_SEARCH_URI
-    return SemanticMemory(uri.rstrip("/"), embedding)
+    return SemanticMemory(uri.rstrip("/"), embedding, cluster_token=cluster_token)
 
 
-def _row(root: Path, hit: _Hit) -> dict[str, object] | None:
-    file = Path(hit.path).resolve()
-    if not file.is_relative_to(root):
-        return None
-    try:
-        content = file.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
-    passage = chunk_text(content, hit.kind, hit.chunk_idx)
-    if passage is None:
-        return None
-    rel = file.relative_to(root).as_posix()
-    note = parse_note(content, rel)
-    return {
-        "path": rel,
-        "title": note.title if note is not None else file.stem,
-        "description": (note.description or "") if note is not None else "",
-        "score": hit.score,
-        "snippet": passage[:_PASSAGE_CHARS].strip(),
-        "tags": list(note.tags) if note is not None else [],
-    }
-
-
-async def semantic_search(
-    memory: SemanticMemory, memory_root: Path | None, query: str, *, k: int
-) -> list[dict[str, object]] | None:
-    if memory_root is None or not query.strip():
-        return None
-    provider = EmbeddingGemmaProvider(
-        memory.embedding, timeout_s=memory.timeout_s, transport=memory.transport
+def _skip_warning(reason: str, **fields: object) -> None:
+    _log.warning(
+        "memory_search skipped (reason=%s)",
+        reason,
+        extra={"event": "memory_search_skipped", "reason": reason, **fields},
     )
+
+
+def _row(
+    root: Path, hit: _Hit, *, embedding_space: str
+) -> tuple[dict[str, object] | None, str | None]:
     try:
-        vector = await provider.embed_query_async(query)
-        async with httpx.AsyncClient(
-            timeout=memory.timeout_s, trust_env=False, transport=memory.transport
-        ) as client:
-            response = await client.post(
-                f"{memory.uri}{INDEX_API_PREFIX}/search",
-                json={"vector": vector.tolist(), "k": k},
-                headers={EMBEDDING_SPACE_HEADER: provider.fingerprint},
-            )
-        if response.status_code != 200:
-            _log.debug("Semantic memory search answered %s; using local scan", response.status_code)
-            return None
-        hits = _Hits.model_validate_json(response.content).hits
-    except (EmbeddingAPIError, httpx.HTTPError, OSError, ValueError, ValidationError) as exc:
-        _log.debug("Semantic memory search unavailable (%s); using local scan", type(exc).__name__)
-        return None
-    root = memory_root.resolve()
-    rows = [row for hit in hits if (row := _row(root, hit)) is not None]
-    return rows[:k] or None
-
-
-# meiva:note
-# The local Markdown scan and the legacy text-search service call, the fallbacks of semantic recall.
-def _extract_markdown_title(text: str, fallback: str) -> str:
-    for line in text.splitlines():
-        line_s = line.strip()
-        if line_s.startswith("# "):
-            return line_s[2:].strip() or fallback
-    return fallback
-
-
-def _extract_snippet(text: str, lower_text: str, stripped: str, terms: list[str]) -> str:
-    idx = lower_text.find(stripped)
-    if idx < 0:
-        idx = next((pos for term in terms if (pos := lower_text.find(term)) >= 0), -1)
-    if idx < 0:
-        return text[:240].strip()
-    return text[max(0, idx - 60) : min(len(text), idx + 180)].strip()
-
-
-def _score_memory_file(
-    root: Path, candidate: Path, stripped: str, terms: list[str]
-) -> tuple[float, str, dict[str, object]] | None:
+        rel = clean_memory_path(hit.path)
+    except ValueError:
+        return None, "invalid_path"
+    candidate = root / PurePosixPath(rel)
     if candidate.is_symlink():
-        return None
+        return None, "symlink"
     try:
         resolved = candidate.resolve(strict=True)
-        if not resolved.is_relative_to(root) or not resolved.is_file():
-            return None
-        rel_path = resolved.relative_to(root).as_posix()
-        text = resolved.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return None
-    lower_text, lower_path = text.lower(), rel_path.lower()
-    score = (5.0 if stripped in lower_text else 0.0) + (4.0 if stripped in lower_path else 0.0)
-    score += sum(
-        (2.0 if t in lower_text else 0.0) + (3.0 if t in lower_path else 0.0) for t in terms
+        return None, "missing"
+    if not resolved.is_relative_to(root) or not resolved.is_file():
+        return None, "outside_vault"
+    try:
+        content = resolved.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None, "unreadable"
+    if memory_content_hash(content) != hit.content_hash:
+        return None, "stale_hash"
+    passage = chunk_text(content, hit.kind, hit.chunk_idx)
+    if passage is None:
+        return None, "missing_chunk"
+    note = parse_note(content, rel)
+    return (
+        {
+            "path": rel,
+            "title": note.title if note is not None else resolved.stem,
+            "description": (note.description or "") if note is not None else "",
+            "score": hit.score,
+            "snippet": passage[:_PASSAGE_CHARS].strip(),
+            "tags": list(note.tags) if note is not None else [],
+            "content_hash": hit.content_hash,
+            "embedding_space": embedding_space,
+        },
+        None,
     )
-    if score <= 0.0:
+
+
+def _headers(cluster_token: str | None) -> dict[str, str]:
+    if cluster_token:
+        return {"Authorization": f"Bearer {cluster_token}"}
+    return {}
+
+
+async def _post_search_text(
+    url: str,
+    *,
+    query: str,
+    request_k: int,
+    headers: dict[str, str],
+    timeout_s: float,
+    http_client: httpx.AsyncClient | None,
+    transport: httpx.AsyncBaseTransport | None,
+) -> httpx.Response:
+    payload = {"query": query, "k": request_k}
+    if http_client is not None:
+        return await http_client.post(url, json=payload, headers=headers, timeout=timeout_s)
+    async with httpx.AsyncClient(timeout=timeout_s, trust_env=False, transport=transport) as client:
+        return await client.post(url, json=payload, headers=headers)
+
+
+def _resolve_target(
+    memory_search_uri: str | None,
+    semantic: SemanticMemory | None,
+    cluster_token: str | None,
+    timeout_s: float,
+) -> tuple[str | None, str | None, float, httpx.AsyncBaseTransport | None]:
+    if semantic is not None:
+        token = cluster_token if cluster_token is not None else semantic.cluster_token
+        return semantic.uri, token, semantic.timeout_s, semantic.transport
+    uri = memory_search_uri.rstrip("/") if memory_search_uri else None
+    return uri, cluster_token, timeout_s, None
+
+
+async def _fetch_search_text(
+    url: str,
+    *,
+    query: str,
+    request_k: int,
+    headers: dict[str, str],
+    timeout_s: float,
+    http_client: httpx.AsyncClient | None,
+    transport: httpx.AsyncBaseTransport | None,
+) -> _SearchTextResponse | None:
+    try:
+        resp = await _post_search_text(
+            url,
+            query=query,
+            request_k=request_k,
+            headers=headers,
+            timeout_s=timeout_s,
+            http_client=http_client,
+            transport=transport,
+        )
+    except httpx.TimeoutException:
+        _skip_warning("timeout", timeout_s=timeout_s)
         return None
-    hit: dict[str, object] = {
-        "path": rel_path,
-        "title": _extract_markdown_title(text, resolved.stem),
-        "score": score,
-        "snippet": _extract_snippet(text, lower_text, stripped, terms),
-    }
-    return (score, rel_path, hit)
+    except (httpx.HTTPError, OSError) as exc:
+        _skip_warning("unreachable", error=type(exc).__name__)
+        return None
+    if resp.status_code != 200:
+        _skip_warning("http_status", status_code=resp.status_code)
+        return None
+    try:
+        return _SearchTextResponse.model_validate_json(resp.content)
+    except (ValidationError, ValueError) as exc:
+        _skip_warning("invalid_response", error=type(exc).__name__)
+        return None
 
 
-def memory_search_local(
-    memory_root: Path | None, query: str, *, k: int = 5
+def _materialize_hits(
+    memory_root: Path, parsed: _SearchTextResponse, *, k: int
 ) -> list[dict[str, object]]:
-    if memory_root is None or not memory_root.is_dir():
-        return []
     root = memory_root.resolve()
-    stripped = query.strip().lower()
-    if not stripped:
-        return []
-    terms = [term for term in stripped.split() if term]
-    scored = [
-        item
-        for candidate in sorted(root.rglob("*.md"))
-        if (item := _score_memory_file(root, candidate, stripped, terms)) is not None
-    ]
-    scored.sort(key=lambda item: (-item[0], item[1]))
-    return [item[2] for item in scored[:k]]
+    rows: list[dict[str, object]] = []
+    dropped: dict[str, int] = {}
+    for hit in parsed.hits:
+        row, drop_reason = _row(root, hit, embedding_space=parsed.embedding_space)
+        if row is not None:
+            rows.append(row)
+            if len(rows) >= k:
+                break
+        elif drop_reason is not None:
+            dropped[drop_reason] = dropped.get(drop_reason, 0) + 1
+    if dropped:
+        _log.debug(
+            "memory_search dropped %d stale/invalid hit(s): %s",
+            sum(dropped.values()),
+            dropped,
+        )
+    return rows
 
 
 async def search_memory(
@@ -236,30 +253,32 @@ async def search_memory(
     k: int = 5,
     http_client: httpx.AsyncClient | None = None,
     semantic: SemanticMemory | None = None,
+    cluster_token: str | None = None,
+    timeout_s: float = DEFAULT_SEARCH_TIMEOUT_S,
 ) -> list[dict[str, object]]:
-    if semantic is not None:
-        ranked = await semantic_search(semantic, memory_root, query, k=k)
-        if ranked is not None:
-            return ranked
-    if memory_search_uri:
-        url = f"{memory_search_uri.rstrip('/')}/search"
-        try:
-            if http_client is not None:
-                resp = await http_client.post(url, json={"query": query, "k": k})
-            else:
-                async with httpx.AsyncClient(timeout=3.0, trust_env=False) as client:
-                    resp = await client.post(url, json={"query": query, "k": k})
-            if resp.status_code == 200:
-                parsed = _RAW_JSON.validate_json(resp.content)
-                if is_object_dict(parsed):
-                    raw_items = parsed.get("results")
-                    if raw_items is None:
-                        raw_items = parsed.get("hits")
-                    if is_object_list(raw_items):
-                        return [dict(entry) for entry in raw_items[:k] if is_object_dict(entry)]
-        except (httpx.HTTPError, OSError, ValueError) as exc:
-            _log.debug("Memory search service fallback to local scan: %s", type(exc).__name__)
-    return await asyncio.to_thread(memory_search_local, memory_root, query, k=k)
+    if not query.strip() or k <= 0:
+        return []
+    uri, effective_token, effective_timeout, transport = _resolve_target(
+        memory_search_uri, semantic, cluster_token, timeout_s
+    )
+    if uri is None:
+        _skip_warning("not_configured")
+        return []
+    if memory_root is None:
+        _skip_warning("no_vault_root")
+        return []
+    parsed = await _fetch_search_text(
+        f"{uri}{INDEX_API_PREFIX}/search_text",
+        query=query,
+        request_k=min(MEMORY_SEARCH_MAX_K, k * 2),
+        headers=_headers(effective_token),
+        timeout_s=effective_timeout,
+        http_client=http_client,
+        transport=transport,
+    )
+    if parsed is None:
+        return []
+    return _materialize_hits(memory_root, parsed, k=k)
 
 
 def read_memory_note(memory_root: Path | None, raw_path: str) -> dict[str, object]:

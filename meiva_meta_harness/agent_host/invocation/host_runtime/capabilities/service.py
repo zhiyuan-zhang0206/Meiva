@@ -14,9 +14,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
@@ -86,7 +87,7 @@ from .callers import AgentCaller, CapabilityRouting, ExternalCaller
 from .decisions import ScheduleSpec, schedule_target
 from .directory import DirectoryLabels, collect_agents_page
 from .lifecycle_capability import LifecycleAccess, LifecycleCapability, LifecycleOperations
-from .memory import SemanticMemory, read_memory_note, search_memory, semantic_search
+from .memory import DEFAULT_SEARCH_TIMEOUT_S, SemanticMemory, read_memory_note, search_memory
 from .peer import (
     HostSnapshot,
     PeerAccess,
@@ -116,6 +117,8 @@ from .user.capability import (
     UserOperations,
 )
 
+_log = logging.getLogger(__name__)
+
 
 class UnknownAgentError(LookupError):
     """A target alias does not resolve to one agent of the cluster."""
@@ -130,6 +133,8 @@ class MemoryAccess:
     search_uri: str | None = None
     semantic: SemanticMemory | None = None
     http_client: httpx.AsyncClient | None = None
+    cluster_token: str | None = field(default=None, repr=False)
+    timeout_s: float = DEFAULT_SEARCH_TIMEOUT_S
 
 
 class HostCapabilityService(LifecycleOperations, UserOperations):
@@ -709,11 +714,9 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         return await asyncio.to_thread(run)
 
     # meiva:note
-    # A search of the shared memory pool. `search` (an agent's own query) answers from the
-    # memory-search sidecar and falls back to the local Markdown scan; `recall` (the
-    # conversation as the query) answers only from semantic search, whose scores are similarity,
-    # so a recall threshold never meets the scan's unbounded term counts. Excluded pool paths
-    # are left out of the answer; `deadline_s` bounds the whole search.
+    # A single-hop search against the shared memory-search service (`POST /v1/search_text`).
+    # Excluded pool paths are left out of the answer; `deadline_s` bounds the whole search.
+    # Timeouts, unreachability, and errors skip cleanly and return `[]` with no keyword fallback.
     async def memory_search(
         self,
         query: str,
@@ -723,24 +726,29 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         exclude: Collection[str] = (),
         deadline_s: float | None = None,
     ) -> list[dict[str, object]]:
+        del purpose
         fetch = memory_fetch_count(k, exclude)
         memory = self._memory
-        if purpose == "recall":
-            if memory.semantic is None:
-                return []
-            search = semantic_search(memory.semantic, memory.root, query, k=fetch)
-        else:
-            search = search_memory(
-                memory.root,
-                memory.search_uri,
-                query,
-                k=fetch,
-                http_client=memory.http_client,
-                semantic=memory.semantic,
+        search = search_memory(
+            memory.root,
+            memory.search_uri,
+            query,
+            k=fetch,
+            http_client=memory.http_client,
+            semantic=memory.semantic,
+            cluster_token=memory.cluster_token,
+            timeout_s=memory.timeout_s,
+        )
+        try:
+            async with asyncio.timeout(deadline_s):
+                rows = await search
+        except TimeoutError:
+            _log.warning(
+                "memory_search skipped (reason=deadline_timeout)",
+                extra={"event": "memory_search_skipped", "reason": "deadline_timeout"},
             )
-        async with asyncio.timeout(deadline_s):
-            rows = await search
-        return [row for row in rows or () if row.get("path") not in exclude][:k]
+            return []
+        return [row for row in rows if row.get("path") not in exclude][:k]
 
     async def memory_read(self, path: str) -> dict[str, object]:
         return await asyncio.to_thread(read_memory_note, self._memory.root, path)

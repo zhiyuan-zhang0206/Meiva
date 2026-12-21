@@ -1,15 +1,16 @@
-"""Semantic recall for the host `memory_search` tool: embed, ask the vector service, restore passages."""
+"""Single-hop `POST /v1/search_text` client, freshness checks, and explicit skip on failure."""
 
 from __future__ import annotations
 
+import json
+import logging
 from pathlib import Path
 
 import httpx
 import pytest
-from pydantic import BaseModel
 
-from base.api_contracts.memory_search import EMBEDDING_SPACE_HEADER
-from base.embeddings.client import DIM, EmbeddingGemmaConfig, fingerprint_for_revision
+from base.api_contracts.memory_search import memory_content_hash
+from base.embeddings.client import EmbeddingGemmaConfig, fingerprint_for_revision
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.memory import (
     DEFAULT_MEMORY_SEARCH_URI,
     SemanticMemory,
@@ -22,6 +23,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostCon
 _REVISION = "a" * 40
 _MODEL = "gemma"
 _ENDPOINT = "http://127.0.0.1:9/v1/embeddings"
+_SPACE = fingerprint_for_revision(_REVISION)
 
 
 def _locator(**overrides: str | None):
@@ -31,46 +33,20 @@ def _locator(**overrides: str | None):
     )
 
 
-def _notes(tmp_path: Path) -> Path:
+def _notes(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     root = tmp_path / "memory"
     (root / "notes").mkdir(parents=True)
-    _ = (root / "notes" / "alpha.md").write_text(
+    alpha = (
         "---\ntitle: Alpha Note\ndescription: About vector recall\ntags: [recall, vectors]\n---\n"
-        "Body paragraph about embeddings.\n",
-        encoding="utf-8",
+        "Body paragraph about embeddings.\n"
     )
-    return root
-
-
-class _Embed(BaseModel):
-    input: list[str]
-
-
-def _service(root: Path, seen: list[httpx.Request], *, status: int = 200) -> httpx.MockTransport:
-    def handle(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        if request.url.path == "/v1/embeddings":
-            body = _Embed.model_validate_json(request.content)
-            vector = [1.0] + [0.0] * (DIM - 1)
-            data = [{"index": i, "embedding": vector} for i in range(len(body.input))]
-            return httpx.Response(200, json={"model": _MODEL, "data": data})
-        hits = [
-            {
-                "path": str(root / "notes" / "alpha.md"),
-                "kind": "desc",
-                "chunk_idx": 0,
-                "score": 0.83,
-            },
-            {"path": "/etc/passwd", "kind": "body", "chunk_idx": 0, "score": 0.5},
-        ]
-        return httpx.Response(status, json={"hits": hits})
-
-    return httpx.MockTransport(handle)
-
-
-def _semantic(transport: httpx.MockTransport) -> SemanticMemory:
-    config = EmbeddingGemmaConfig(_ENDPOINT, _MODEL, _REVISION)
-    return SemanticMemory("http://127.0.0.1:19531", config, transport=transport)
+    beta = "# Beta Note\nFresh replacement hit.\n"
+    _ = (root / "notes" / "alpha.md").write_text(alpha, encoding="utf-8")
+    _ = (root / "notes" / "beta.md").write_text(beta, encoding="utf-8")
+    return root, {
+        "notes/alpha.md": memory_content_hash(alpha),
+        "notes/beta.md": memory_content_hash(beta),
+    }
 
 
 def test_no_embedding_configuration_disables_semantic_recall() -> None:
@@ -107,47 +83,125 @@ def test_host_launch_environment_locator_and_host_json_uri_enable_semantic_recal
         host.memory_search_uri,
         locator=_locator(),
         api_key="secret-fixture",
+        cluster_token="t" * 40,
     )
     assert memory == SemanticMemory(
         "http://127.0.0.1:19531",
         EmbeddingGemmaConfig(_ENDPOINT, _MODEL, _REVISION, "secret-fixture"),
+        cluster_token="t" * 40,
     )
 
 
-async def test_semantic_hits_carry_passage_tags_and_score_inside_the_vault(tmp_path: Path) -> None:
-    root = _notes(tmp_path)
+async def test_search_text_single_hop_overfetches_and_refills_past_stale_and_escaping_hits(
+    tmp_path: Path,
+) -> None:
+    root, hashes = _notes(tmp_path)
     seen: list[httpx.Request] = []
-    rows = await search_memory(
-        root, None, "vector recall", k=3, semantic=_semantic(_service(root, seen))
-    )
+    token = "t" * 40
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        hits = [
+            {
+                "path": "/etc/passwd",
+                "content_hash": "bad",
+                "kind": "body",
+                "chunk_idx": 0,
+                "score": 0.99,
+            },
+            {
+                "path": "../secret.md",
+                "content_hash": "bad",
+                "kind": "body",
+                "chunk_idx": 0,
+                "score": 0.98,
+            },
+            {
+                "path": "notes/alpha.md",
+                "content_hash": "0" * 64,
+                "kind": "desc",
+                "chunk_idx": 0,
+                "score": 0.95,
+            },
+            {
+                "path": "notes/beta.md",
+                "content_hash": hashes["notes/beta.md"],
+                "kind": "body",
+                "chunk_idx": 0,
+                "score": 0.88,
+            },
+        ]
+        return httpx.Response(200, json={"hits": hits, "embedding_space": _SPACE})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        rows = await search_memory(
+            root,
+            "http://10.20.30.40:19531",
+            "vector recall",
+            k=1,
+            http_client=client,
+            cluster_token=token,
+        )
+    assert len(seen) == 1
+    req = seen[0]
+    assert str(req.url) == "http://10.20.30.40:19531/v1/search_text"
+    assert req.headers["Authorization"] == f"Bearer {token}"
+    assert json.loads(req.content) == {"query": "vector recall", "k": 2}
     assert len(rows) == 1
-    assert rows[0]["path"] == "notes/alpha.md"
-    assert rows[0]["title"] == "Alpha Note"
-    assert rows[0]["score"] == 0.83
-    assert rows[0]["tags"] == ["recall", "vectors"]
-    assert rows[0]["description"] == "About vector recall"
-    assert rows[0]["snippet"] == "About vector recall"
-    search = seen[-1]
-    assert search.url.path == "/v1/search"
-    assert search.headers[EMBEDDING_SPACE_HEADER] == fingerprint_for_revision(_REVISION)
+    assert rows[0]["path"] == "notes/beta.md"
+    assert rows[0]["content_hash"] == hashes["notes/beta.md"]
+    assert rows[0]["embedding_space"] == _SPACE
+    assert rows[0]["score"] == 0.88
 
 
-async def test_a_refusing_service_falls_back_to_the_local_markdown_scan(tmp_path: Path) -> None:
-    root = _notes(tmp_path)
-    rows = await search_memory(
-        root, None, "embeddings", k=3, semantic=_semantic(_service(root, [], status=409))
+@pytest.mark.parametrize("status", [401, 409, 500, 503])
+async def test_non_200_response_skips_without_local_keyword_fallback(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, status: int
+) -> None:
+    root, _ = _notes(tmp_path)
+
+    def handle(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json={"detail": "boom"})
+
+    with caplog.at_level(logging.WARNING):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            rows = await search_memory(
+                root, "http://127.0.0.1:19531", "embeddings", k=3, http_client=client
+            )
+    assert rows == []
+    assert any(
+        "memory_search skipped (reason=http_status)" in rec.message for rec in caplog.records
     )
-    assert [row["path"] for row in rows] == ["notes/alpha.md"]
-    assert "tags" not in rows[0]
 
 
-async def test_an_unreachable_service_falls_back_to_the_local_scan(tmp_path: Path) -> None:
-    root = _notes(tmp_path)
+async def test_timeout_and_unreachable_skip_without_local_keyword_fallback(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    root, _ = _notes(tmp_path)
+
+    def timeout(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out", request=request)
 
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused", request=request)
 
-    rows = await search_memory(
-        root, None, "embeddings", k=3, semantic=_semantic(httpx.MockTransport(refuse))
-    )
-    assert [row["path"] for row in rows] == ["notes/alpha.md"]
+    with caplog.at_level(logging.WARNING):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(timeout)) as client:
+            assert (
+                await search_memory(
+                    root, "http://127.0.0.1:19531", "embeddings", k=3, http_client=client
+                )
+                == []
+            )
+        async with httpx.AsyncClient(transport=httpx.MockTransport(refuse)) as client:
+            assert (
+                await search_memory(
+                    root, "http://127.0.0.1:19531", "embeddings", k=3, http_client=client
+                )
+                == []
+            )
+        assert await search_memory(root, None, "embeddings", k=3) == []
+    messages = [rec.message for rec in caplog.records]
+    assert any("reason=timeout" in m for m in messages)
+    assert any("reason=unreachable" in m for m in messages)
+    assert any("reason=not_configured" in m for m in messages)

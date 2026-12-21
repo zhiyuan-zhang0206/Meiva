@@ -165,7 +165,7 @@ def test_process_paths_indexes_desc_and_body_chunks(
         root=watched_root,
         config=MemoryIndexerConfig(),
     )
-    assert str(f.resolve()) in store_backend.all_meta()
+    assert f.name in store_backend.all_meta()
     kinds = sorted(store_backend.rows(f))
     assert kinds == [("body", i) for i in range(6)] + [("desc", 0)]
 
@@ -198,7 +198,7 @@ def test_process_paths_removes_stale_tail_when_file_shrinks(
         config=MemoryIndexerConfig(),
     )
     assert store_backend.rows(f) == {("desc", 0), ("body", 0), ("body", 1), ("body", 2)}
-    assert backend.all_meta()[str(f.resolve())][1] == content_hash(f.read_text())
+    assert backend.all_meta()[f.name][1] == content_hash(f.read_text())
 
 
 def test_process_paths_removes_desc_row_when_description_deleted(
@@ -230,7 +230,7 @@ def test_process_paths_removes_desc_row_when_description_deleted(
         config=MemoryIndexerConfig(),
     )
     assert store_backend.rows(f) == {("body", 0)}
-    assert backend.all_meta()[str(f.resolve())][1] == content_hash(f.read_text())
+    assert backend.all_meta()[f.name][1] == content_hash(f.read_text())
 
 
 def test_process_paths_removes_all_rows_when_file_becomes_empty(
@@ -295,7 +295,7 @@ def test_process_paths_calls_upsert_many_once_across_embed_batches(
 
     assert len(backend.calls) == 1
     assert len(backend.calls[0]) == 4
-    assert {row[0] for row in backend.calls[0]} == {str(first.resolve()), str(second.resolve())}
+    assert {row[0] for row in backend.calls[0]} == {first.name, second.name}
 
 
 def test_partial_embedding_failure_keeps_old_rows_intact(
@@ -383,5 +383,5 @@ def test_complete_file_still_commits_when_another_fails(
         )
 
     meta = backend.all_meta()
-    assert str(complete.resolve()) in meta
-    assert str(partial.resolve()) not in meta
+    assert complete.name in meta
+    assert partial.name not in meta

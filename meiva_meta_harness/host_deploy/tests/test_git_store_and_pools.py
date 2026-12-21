@@ -557,3 +557,51 @@ def test_node_modules_pool_installs_with_workspace_settings_and_patches(tmp_path
         )
         is False
     )
+
+
+def test_memory_search_shared_mode_plist_and_fail_closed_config(tmp_path: Path) -> None:
+    from pydantic import ValidationError
+
+    from meiva_meta_harness.host_deploy.config import MemorySearchSidecarConfig
+
+    token_file = (tmp_path / "host" / "cluster-peer.token").resolve()
+    base = _unit_context(tmp_path)
+    shared = MemorySearchSidecarConfig(
+        embedding_backend="embeddinggemma",
+        data_dir=(tmp_path / "memory-search").resolve(),
+        bind_host="10.20.30.40",
+        require_cluster_token=True,
+        cluster_token_file=token_file,
+        protected_peer_network="10.20.30.0/24",
+    )
+    deploy = base.deploy.model_copy(
+        update={"sidecars": base.deploy.sidecars.model_copy(update={"memory_search": shared})}
+    )
+    args = _module_args(
+        render_unit_content("memory-search", _unit_context(tmp_path, deploy=deploy))
+    )
+    assert args[args.index("--bind-host") + 1] == "10.20.30.40"
+    assert "--require-cluster-token" in args
+    assert args[args.index("--cluster-token-file") + 1] == str(token_file)
+    assert args[args.index("--protected-peer-network") + 1] == "10.20.30.0/24"
+    assert args[args.index("--embedding-endpoint") + 1] == "http://127.0.0.1:9379/v1/embeddings"
+    assert "--embedding-model" in args
+    assert "--embedding-revision" in args
+    assert "--credentials-file" in args
+
+    with pytest.raises(ValidationError):
+        _ = MemorySearchSidecarConfig(
+            data_dir=(tmp_path / "memory-search").resolve(),
+            bind_host="10.20.30.40",
+        )
+    with pytest.raises(ValidationError):
+        _ = MemorySearchSidecarConfig(
+            data_dir=(tmp_path / "memory-search").resolve(),
+            bind_host="10.20.30.40",
+            protected_peer_network="10.20.30.0/24",
+        )
+    with pytest.raises(ValidationError):
+        _ = MemorySearchSidecarConfig(
+            data_dir=(tmp_path / "memory-search").resolve(),
+            require_cluster_token=True,
+        )

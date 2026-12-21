@@ -104,6 +104,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     memory_root: Path | None = None
     memory_search_uri: str | None = None
     memory_semantic: SemanticMemory | None = None
+    memory_cluster_token: str | None = field(default=None, repr=False)
     send_schedule_message: Callable[[UUID, str, str], None] | None = None
     notify: Callable[[UUID], None] | None = None
     steps_notify: Callable[[UUID], None] | None = None
@@ -152,7 +153,12 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             engine=self.schedule_engine,
             default_timezone=self.default_timezone,
             routing=CapabilityRouting(self.resolve_target, self._cluster_alias_for),
-            memory=MemoryAccess(self.memory_root, self.memory_search_uri, self.memory_semantic),
+            memory=MemoryAccess(
+                self.memory_root,
+                self.memory_search_uri,
+                self.memory_semantic,
+                cluster_token=self.memory_cluster_token,
+            ),
             births=self.managed_births,
             provider_roster=self.provider_roster,
             directory_labels=DirectoryLabels(
@@ -280,6 +286,7 @@ def build_external_mcp_router(
     memory_root: Path | None = None,
     memory_search_uri: str | None = None,
     memory_semantic: SemanticMemory | None = None,
+    memory_cluster_token: str | None = None,
     send_schedule_message: Callable[[UUID, str, str], None] | None = None,
     steps_notify: Callable[[UUID], None] | None = None,
     hub: EventHub | None = None,
@@ -319,6 +326,7 @@ def build_external_mcp_router(
         memory_root=memory_root,
         memory_search_uri=memory_search_uri,
         memory_semantic=memory_semantic,
+        memory_cluster_token=memory_cluster_token,
         attached_run_status=attached_status,
         bridge_identity=bridge_identity,
         send_schedule_message=send_schedule_message,

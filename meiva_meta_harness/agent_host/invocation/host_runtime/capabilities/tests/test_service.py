@@ -188,35 +188,70 @@ def test_the_birth_chain_walks_recorded_parents_nearest_first(host: CapabilityHo
     assert host.service.born_chain(ROOT) == ()
 
 
-async def test_memory_search_excludes_paths_and_recall_needs_the_semantic_index(
+async def test_memory_search_excludes_paths_and_skips_when_unconfigured(
     tmp_path: Path,
 ) -> None:
+    from base.api_contracts.memory_search import memory_content_hash
+
     root = tmp_path / "memory"
     root.mkdir()
-    for name in ("alpha", "beta"):
-        _ = (root / f"{name}.md").write_text(f"# {name}\nshared memory note\n", encoding="utf-8")
-    host = capability_host(tmp_path, memory=MemoryAccess(root))
-    rows = await host.service.memory_search("shared memory", k=5, exclude=frozenset({"beta.md"}))
+    texts = {name: f"# {name}\nshared memory note\n" for name in ("alpha", "beta")}
+    for name, body in texts.items():
+        _ = (root / f"{name}.md").write_text(body, encoding="utf-8")
+    unconfigured = capability_host(tmp_path, memory=MemoryAccess(root))
+    assert await unconfigured.service.memory_search("shared memory", k=5) == []
+    assert await unconfigured.service.memory_search("shared memory", k=5, purpose="recall") == []
+
+    def answer(_request: httpx.Request) -> httpx.Response:
+        hits = [
+            {
+                "path": f"{name}.md",
+                "content_hash": memory_content_hash(texts[name]),
+                "kind": "body",
+                "chunk_idx": 0,
+                "score": score,
+            }
+            for name, score in (("beta", 0.95), ("alpha", 0.85))
+        ]
+        return httpx.Response(200, json={"hits": hits, "embedding_space": "fp"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+        host = capability_host(
+            tmp_path,
+            memory=MemoryAccess(root, "http://mem.local:19531", http_client=client),
+        )
+        rows = await host.service.memory_search(
+            "shared memory", k=5, exclude=frozenset({"beta.md"})
+        )
     assert [row["path"] for row in rows] == ["alpha.md"]
-    assert await host.service.memory_search("shared memory", k=5, purpose="recall") == []
 
 
-async def test_memory_search_asks_the_sidecar_text_search_before_scanning(tmp_path: Path) -> None:
+async def test_memory_search_calls_single_hop_search_text(tmp_path: Path) -> None:
+    from base.api_contracts.memory_search import memory_content_hash
+
     root = tmp_path / "memory"
-    root.mkdir()
+    (root / "notes").mkdir(parents=True)
+    body = "# Parity\nCluster parity note\n"
+    _ = (root / "notes" / "alpha.md").write_text(body, encoding="utf-8")
     asked: list[httpx.Request] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
         asked.append(request)
-        hit = {"path": "notes/alpha.md", "score": 0.9, "snippet": "Cluster parity"}
-        return httpx.Response(200, json={"results": [hit]})
+        hit = {
+            "path": "notes/alpha.md",
+            "content_hash": memory_content_hash(body),
+            "kind": "body",
+            "chunk_idx": 0,
+            "score": 0.9,
+        }
+        return httpx.Response(200, json={"hits": [hit], "embedding_space": "fp"})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
-        access = MemoryAccess(root, "http://mem.local:8290", http_client=client)
+        access = MemoryAccess(root, "http://mem.local:19531", http_client=client)
         host = capability_host(tmp_path, memory=access)
         rows = await host.service.memory_search("parity", k=3)
     assert [row["score"] for row in rows] == [0.9]
-    assert str(asked[0].url) == "http://mem.local:8290/search"
+    assert str(asked[0].url) == "http://mem.local:19531/v1/search_text"
 
 
 async def test_memory_read_returns_one_note_and_refuses_escaping_paths(tmp_path: Path) -> None:

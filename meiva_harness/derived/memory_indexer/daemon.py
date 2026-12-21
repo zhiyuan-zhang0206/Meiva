@@ -15,6 +15,7 @@ import httpx
 import numpy as np
 
 from base.agents.prompt.memory_chunking import chunk_rows
+from base.api_contracts.memory_search import clean_memory_path
 from base.clock import SYSTEM_TIMERS, Timers
 from base.daemon.endpoints import ServiceEndpoint
 from base.daemon.health import Liveness, start_health_server, stop_health_server
@@ -66,13 +67,46 @@ def _is_stale(
     return record is None or record[1] != hash_ or record[2] != provider.fingerprint
 
 
+def vault_rel_path(path: Path, root: Path) -> str:
+    """Return the canonical vault-relative POSIX key for `path`, or raise if it escapes `root`."""
+    resolved_root = root.resolve()
+    resolved = path.resolve()
+    if not resolved.is_relative_to(resolved_root):
+        raise ValueError(f"memory path escapes vault root: {path}")
+    return clean_memory_path(resolved.relative_to(resolved_root).as_posix())
+
+
+def _index_key(path: Path, root: Path) -> str | None:
+    resolved_root = root.resolve()
+    resolved = path.resolve()
+    if not resolved.is_relative_to(resolved_root):
+        return None
+    try:
+        return clean_memory_path(resolved.relative_to(resolved_root).as_posix())
+    except ValueError:
+        return None
+
+
 def dirty_paths(
-    disk: dict[Path, str], indexed: dict[str, tuple[float, str, str]], provider: EmbeddingProvider
+    disk: dict[Path, str],
+    indexed: dict[str, tuple[float, str, str]],
+    provider: EmbeddingProvider,
+    *,
+    root: Path,
 ) -> set[Path]:
-    dirty = {
-        path for path, hash_ in disk.items() if _is_stale(indexed.get(str(path)), hash_, provider)
-    }
-    dirty.update(Path(path) for path in set(indexed) - {str(path) for path in disk})
+    resolved_root = root.resolve()
+    disk_keys: dict[str, Path] = {}
+    dirty: set[Path] = set()
+    for path, hash_ in disk.items():
+        rel = vault_rel_path(path, resolved_root)
+        disk_keys[rel] = path
+        if _is_stale(indexed.get(rel), hash_, provider):
+            dirty.add(path)
+    for key in set(indexed) - set(disk_keys):
+        if key.startswith("/"):
+            dirty.add(Path(key))
+        else:
+            dirty.add((resolved_root / key).resolve())
     return dirty
 
 
@@ -97,13 +131,13 @@ def _endpoint_running(endpoint: ServiceEndpoint) -> bool:
 
 @dataclass
 class _EmbedProgress:
-    """Rows embedded so far and the files whose rows are all embedded."""
+    """Rows embedded so far and the vault-relative files whose rows are all embedded."""
 
-    embedded_files: list[Path]
+    embedded_files: list[str]
     upsert_rows: list[tuple[str, float, str, np.ndarray, str, int]] = field(
         default_factory=list[tuple[str, float, str, np.ndarray, str, int]]
     )
-    done_by_file: dict[Path, int] = field(default_factory=dict[Path, int])
+    done_by_file: dict[str, int] = field(default_factory=dict[str, int])
 
 
 def _classify_dirty(
@@ -113,18 +147,23 @@ def _classify_dirty(
     root: Path,
     *,
     config: MemoryIndexerConfig,
-) -> tuple[list[Path], list[tuple[Path, float, str, str]]]:
-    to_delete: list[Path] = []
-    to_embed: list[tuple[Path, float, str, str]] = []
+) -> tuple[list[str], list[tuple[str, float, str, str]]]:
+    resolved_root = root.resolve()
+    to_delete: list[str] = []
+    to_embed: list[tuple[str, float, str, str]] = []
     existing_meta = backend.all_meta()
     for p in paths:
+        rel = _index_key(p, resolved_root)
+        if rel is None:
+            _log.warning("[indexer] ignoring path outside vault root: %s", p)
+            continue
         if (
             not is_indexable(p, config=config)
             or not p.exists()
             or not p.is_file()
-            or not p.is_relative_to(root)
+            or p.is_symlink()
         ):
-            to_delete.append(p)
+            to_delete.append(rel)
             continue
         try:
             content = p.read_text(encoding="utf-8")
@@ -133,17 +172,17 @@ def _classify_dirty(
             continue
         mtime = p.stat().st_mtime
         hash_ = content_hash(content)
-        prev = existing_meta.get(str(p))
+        prev = existing_meta.get(rel)
         if prev is not None and prev[1] == hash_ and prev[2] == provider.fingerprint:
             continue  # content unchanged AND same provider space; mtime touch only
-        to_embed.append((p, mtime, hash_, content))
+        to_embed.append((rel, mtime, hash_, content))
     return to_delete, to_embed
 
 
 def _embed_batches(
     provider: EmbeddingProvider,
-    flat_rows: list[tuple[Path, float, str, str, int, str]],
-    total_by_file: dict[Path, int],
+    flat_rows: list[tuple[str, float, str, str, int, str]],
+    total_by_file: dict[str, int],
     progress: _EmbedProgress,
     liveness: Liveness,
     *,
@@ -156,14 +195,14 @@ def _embed_batches(
         # One external call per gap; commit calls beat separately below.
         liveness.beat()
         vectors = provider.embed_batch(texts)
-        for (path, mtime, hash_, kind, chunk_idx, _), vector in zip(
+        for (rel, mtime, hash_, kind, chunk_idx, _), vector in zip(
             batch, row_vectors(vectors), strict=True
         ):
-            progress.upsert_rows.append((str(path), mtime, hash_, vector, kind, chunk_idx))
-            done = progress.done_by_file.get(path, 0) + 1
-            progress.done_by_file[path] = done
-            if done == total_by_file[path] and path not in progress.embedded_files:
-                progress.embedded_files.append(path)
+            progress.upsert_rows.append((rel, mtime, hash_, vector, kind, chunk_idx))
+            done = progress.done_by_file.get(rel, 0) + 1
+            progress.done_by_file[rel] = done
+            if done == total_by_file[rel] and rel not in progress.embedded_files:
+                progress.embedded_files.append(rel)
 
 
 def process_paths(
@@ -178,17 +217,17 @@ def process_paths(
     liveness.beat()
     to_delete, to_embed = _classify_dirty(backend, paths, provider, root, config=config)
 
-    for p in to_delete:
+    for rel in to_delete:
         liveness.beat()
-        backend.delete(str(p))
-        _log.info("[indexer] deleted %s", p)
+        backend.delete(rel)
+        _log.info("[indexer] deleted %s", rel)
 
     # Flatten each dirty file into its chunk rows (desc + body chunks), one
     # file at a time so per-file completeness stays visible. A file whose
     # content hash is unchanged is skipped before this point, so a re-embed
     # only happens when the file actually changed.
-    rendered: list[tuple[Path, list[tuple[float, str, str, int, str]]]] = []
-    for path, mtime, hash_, content in sorted(to_embed, key=lambda t: str(t[0])):
+    rendered: list[tuple[str, list[tuple[float, str, str, int, str]]]] = []
+    for path, mtime, hash_, content in sorted(to_embed, key=lambda t: t[0]):
         rows = [
             (mtime, hash_, kind, chunk_idx, text) for kind, chunk_idx, text in chunk_rows(content)
         ]
@@ -228,17 +267,17 @@ def process_paths(
 def _commit_files(
     backend: MemorySearchBackend,
     upsert_rows: list[tuple[str, float, str, np.ndarray, str, int]],
-    embedded_files: list[Path],
-    rendered: list[tuple[Path, list[tuple[float, str, str, int, str]]]],
+    embedded_files: list[str],
+    rendered: list[tuple[str, list[tuple[float, str, str, int, str]]]],
     liveness: Liveness,
-) -> list[Path]:
+) -> list[str]:
     if not embedded_files:
         return []
     embedded = set(embedded_files)
-    committed_rows = [row for row in upsert_rows if Path(row[0]) in embedded]
-    limits_by_file = {path: _kind_limits(rows) for path, rows in rendered if path in embedded}
+    committed_rows = [row for row in upsert_rows if row[0] in embedded]
+    limits_by_file = {rel: _kind_limits(rows) for rel, rows in rendered if rel in embedded}
     liveness.beat()
-    backend.delete_stale_rows([(str(path), limits_by_file[path]) for path in embedded_files])
+    backend.delete_stale_rows([(rel, limits_by_file[rel]) for rel in embedded_files])
     liveness.beat()
     backend.upsert_many(committed_rows)
     return list(embedded_files)
@@ -276,7 +315,7 @@ def reconcile(
             len(indexed),
         )
         return False
-    dirty = dirty_paths(disk, indexed, provider)
+    dirty = dirty_paths(disk, indexed, provider, root=root)
     compared_at = time.monotonic()
     status.begin(len(dirty))
 

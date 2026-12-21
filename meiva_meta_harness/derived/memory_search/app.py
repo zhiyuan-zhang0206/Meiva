@@ -1,52 +1,60 @@
-"""The memory search HTTP API — FastAPI over the in-process MemoryStore.
+"""Exact-search HTTP service for the memory pool (vector store + single-hop query endpoint).
 
-Endpoints mirror the backend protocol one-to-one (upsert / upsert_batch /
-delete / meta / search), so `backends.numpy.NumPyBackend` is a thin HTTP client (the indexer daemon
-and the gateway talk to it over HTTP). Every mutation persists the npz before responding, so a kill
+The single-process owner of the in-memory matrix and its `vectors.npz`
+persistence file. Every mutation writes the full archive to a temp file and
+atomically renames it over the target before responding, so a kill
 -after-ack never loses a row.
 
-`GET /stats` is the one non-protocol endpoint: current chunk rows plus the
-duration of the most recent npz save — the ops surface for the memory-search
-row-growth monitoring. A lifespan background task samples the same two
-numbers every 60s and emits them as a `memory_search_stats` local log event.
+`GET /stats` reports current chunk rows plus the duration of the most recent
+npz save. A lifespan background task samples the same two numbers every 60s
+and emits them as a `memory_search_stats` local log event.
 
-Binds loopback only (the daemon passes host="127.0.0.1") — a strictly local
-service; no LAN port is opened.
+When configured as a fleet-level shared service (`cluster_token` set), all
+`/v1/*` and `/stats` routes require `Authorization: Bearer <cluster-token>`
+(HTTP 401 on missing/invalid). Write endpoints (`/v1/upsert*`, `/v1/delete*`)
+are always restricted to loopback clients (HTTP 403 otherwise).
 """
 
 import asyncio
 import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from ipaddress import ip_address
+from typing import Annotated, Protocol
 
 import numpy as np
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from base import telemetry
-from base.api_contracts.memory_search import EMBEDDING_SPACE_HEADER, INDEX_API_PREFIX
+from base.api_contracts.memory_search import (
+    EMBEDDING_SPACE_HEADER,
+    INDEX_API_PREFIX,
+    MEMORY_SEARCH_MAX_K,
+    RelativeMemoryPath,
+)
+from base.embeddings.vectors import EmbeddingAPIError
+from base.host.net.auth import verify_bearer
 from meiva_meta_harness.derived.memory_search.store import MemoryStore
 
 _log = logging.getLogger("meiva_meta_harness.derived.memory_search.app")
 
-# Loopback-only is the trust model, not a security boundary. Each app's
-# composition root supplies its embedding width so the wire models reject
-# oversized vectors before numpy allocates; the store also checks exact width.
-MAX_K = 1000
+MAX_K = MEMORY_SEARCH_MAX_K
 MAX_CHUNKS_PER_PATH = 10
 
-# One stats sample per minute — bounded row rate, same cadence as the
-# gateway's gauge flushers (agent_registry / auth401 / latency). A 60s
-# gauge is plenty for a growth curve that moves with note churn.
 _STATS_FLUSH_INTERVAL_S = 60.0
 
 
+class QueryEmbedder(Protocol):
+    async def embed_query_async(self, text: str) -> np.ndarray: ...
+
+
 class DeleteBody(BaseModel):
-    path: str
+    path: RelativeMemoryPath
 
 
 class DeleteStaleRow(BaseModel):
-    path: str
+    path: RelativeMemoryPath
     kind_limits: dict[str, int]
 
 
@@ -54,21 +62,25 @@ class DeleteStaleBatchBody(BaseModel):
     entries: list[DeleteStaleRow] = Field(min_length=1)
 
 
+def _require_loopback(request: Request) -> None:
+    client = request.client
+    if client is None:
+        raise HTTPException(status_code=403, detail="write endpoints require a loopback client")
+    try:
+        address = ip_address(client.host)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=403, detail="write endpoints require a loopback client"
+        ) from exc
+    effective = (
+        address.ipv4_mapped if address.version == 6 and address.ipv4_mapped is not None else address
+    )
+    if not effective.is_loopback:
+        raise HTTPException(status_code=403, detail="write endpoints require a loopback client")
+
+
 def emit_memory_search_stats(rows: int, last_save_seconds: float | None) -> None:
-    """Emit one `memory_search_stats` telemetry event carrying the store's
-    absolute state.
-
-    `rows` and `last_save_seconds` are state, never sums — the
-    `_METRIC_DISPOSITION` override records both as ObservableGauges
-    (`meiva_memory_search_stats_rows_ratio` /
-    `meiva_memory_search_stats_last_save_seconds`), so a flat store does not
-    accrue value the way Counters would. `last_save_seconds` is None until
-    the first save since boot; the field is omitted then (an absent optional
-    metric is not zero).
-
-    Exposed separately from the flusher so tests can drive it directly
-    (mirrors `services/upkeep/events_maintenance/registry_gauge.py:emit_max_agent_id`).
-    """
+    """Emit one `memory_search_stats` telemetry event carrying the store's absolute state."""
     attributes: dict[str, int | float] = {"rows": rows}
     if last_save_seconds is not None:
         attributes["last_save_seconds"] = last_save_seconds
@@ -88,13 +100,11 @@ async def _stats_flusher(store: MemoryStore) -> None:
 def _mount_mutations(
     app: APIRouter, store: MemoryStore, max_batch_rows: int, embedding_dim: int
 ) -> None:
-    """The four protocol write endpoints (upsert / upsert_batch / delete /
-    delete_stale_batch) — extracted so build_app stays a router, not a wall
-    of handlers. Each mutation persists the npz before responding."""
+    """Mount the four loopback-only protocol write endpoints on `app`."""
     writer_admission = asyncio.Lock()
 
     class UpsertBody(BaseModel):
-        path: str
+        path: RelativeMemoryPath
         mtime: float
         content_hash: str
         kind: str
@@ -133,22 +143,22 @@ def _mount_mutations(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {"status": "ok"}
 
-    @app.post("/upsert")
+    @app.post("/upsert", dependencies=[Depends(_require_loopback)])
     async def upsert(body: UpsertBody) -> dict[str, str]:
         return await commit_upserts([body])
 
-    @app.post("/upsert_batch")
+    @app.post("/upsert_batch", dependencies=[Depends(_require_loopback)])
     async def upsert_batch(body: UpsertBatchBody) -> dict[str, str]:
         check_batch(len(body.rows))
         return await commit_upserts(body.rows)
 
-    @app.post("/delete")
+    @app.post("/delete", dependencies=[Depends(_require_loopback)])
     async def delete(body: DeleteBody) -> dict[str, str]:
         async with writer_admission:
             await asyncio.to_thread(store.delete, body.path)
         return {"status": "ok"}
 
-    @app.post("/delete_stale_batch")
+    @app.post("/delete_stale_batch", dependencies=[Depends(_require_loopback)])
     async def delete_stale_batch(body: DeleteStaleBatchBody) -> dict[str, str]:
         """Persist tail cleanup for all supplied paths in one npz save."""
         check_batch(len(body.entries))
@@ -159,13 +169,93 @@ def _mount_mutations(
         return {"status": "ok"}
 
 
-def build_app(store: MemoryStore, max_batch_rows: int, *, embedding_dim: int) -> FastAPI:
-    """Serve committed snapshots while writers build and persist the next one."""
+def _mount_queries(
+    protocol: APIRouter,
+    text_search: APIRouter,
+    store: MemoryStore,
+    embedding_dim: int,
+    query_embedder: QueryEmbedder | None,
+) -> None:
+    """Mount `/v1/meta`, `/v1/search`, and single-hop `/v1/search_text`."""
 
     class SearchBody(BaseModel):
         vector: list[float] = Field(max_length=embedding_dim)
         k: int = Field(ge=1, le=MAX_K)
         chunks_per_path: int = Field(default=1, ge=1, le=MAX_CHUNKS_PER_PATH)
+
+    class SearchTextBody(BaseModel):
+        query: Annotated[str, Field(min_length=1, pattern=r"\S")]
+        k: int = Field(ge=1, le=MAX_K)
+        chunks_per_path: int = Field(default=1, ge=1, le=MAX_CHUNKS_PER_PATH)
+
+    @protocol.get("/meta")
+    def meta() -> dict[str, tuple[float, str, str]]:
+        """Per-path (mtime, content_hash, provider_fingerprint) — the reconcile key."""
+        return store.all_meta()
+
+    @protocol.post("/search")
+    def search(body: SearchBody) -> dict[str, list[dict[str, str | int | float]]]:
+        vector = np.asarray(body.vector, dtype=np.float32)
+        try:
+            hits = store.search_topk(vector, body.k, chunks_per_path=body.chunks_per_path)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"hits": [hit._asdict() for hit in hits]}
+
+    @text_search.post("/search_text")
+    async def search_text(
+        body: SearchTextBody,
+    ) -> dict[str, str | list[dict[str, str | int | float]]]:
+        if query_embedder is None:
+            raise HTTPException(
+                status_code=503,
+                detail="query embedder is not configured on this memory-search server",
+            )
+        try:
+            vector = await query_embedder.embed_query_async(body.query)
+        except EmbeddingAPIError as exc:
+            _log.warning("[memory_search] query embedding failed: %s", exc)
+            raise HTTPException(status_code=503, detail=f"query embedding failed: {exc}") from exc
+        try:
+            hits = store.search_topk(vector, body.k, chunks_per_path=body.chunks_per_path)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {
+            "hits": [hit._asdict() for hit in hits],
+            "embedding_space": store.fingerprint,
+        }
+
+
+def build_app(
+    store: MemoryStore,
+    max_batch_rows: int,
+    *,
+    embedding_dim: int,
+    cluster_token: str | None = None,
+    query_embedder: QueryEmbedder | None = None,
+) -> FastAPI:
+    """Serve committed snapshots while writers build and persist the next one."""
+
+    def require_cluster_auth(authorization: Annotated[str | None, Header()] = None) -> None:
+        if cluster_token is None:
+            return
+        if not verify_bearer(authorization, cluster_token):
+            raise HTTPException(status_code=401, detail="missing or invalid cluster bearer token")
+
+    async def require_space(request: Request) -> None:
+        try:
+            store.require_space(request.headers.get(EMBEDDING_SPACE_HEADER))
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    async def check_optional_space(request: Request) -> None:
+        header = request.headers.get(EMBEDDING_SPACE_HEADER)
+        if header is None:
+            return
+        try:
+            store.require_space(header)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
@@ -182,34 +272,21 @@ def build_app(store: MemoryStore, max_batch_rows: int, *, embedding_dim: int) ->
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.get("/stats")
+    @app.get("/stats", dependencies=[Depends(require_cluster_auth)])
     async def stats() -> dict[str, int | float | None]:
         rows, elapsed = store.stats()
         return {"rows": rows, "last_save_seconds": elapsed}
 
-    async def require_space(request: Request) -> None:
-        try:
-            store.require_space(request.headers.get(EMBEDDING_SPACE_HEADER))
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-    protocol = APIRouter(prefix=INDEX_API_PREFIX, dependencies=[Depends(require_space)])
+    protocol = APIRouter(
+        prefix=INDEX_API_PREFIX,
+        dependencies=[Depends(require_cluster_auth), Depends(require_space)],
+    )
+    text_search = APIRouter(
+        prefix=INDEX_API_PREFIX,
+        dependencies=[Depends(require_cluster_auth), Depends(check_optional_space)],
+    )
     _mount_mutations(protocol, store, max_batch_rows, embedding_dim)
-
-    @protocol.get("/meta")
-    def meta() -> dict[str, tuple[float, str, str]]:
-        """Per-path (mtime, content_hash, provider_fingerprint) — same shape
-        the backend protocol's `all_meta` returns (the reconcile key)."""
-        return store.all_meta()
-
-    @protocol.post("/search")
-    def search(body: SearchBody) -> dict[str, list[dict[str, str | int | float]]]:
-        vector = np.asarray(body.vector, dtype=np.float32)
-        try:
-            hits = store.search_topk(vector, body.k, chunks_per_path=body.chunks_per_path)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return {"hits": [hit._asdict() for hit in hits]}
-
+    _mount_queries(protocol, text_search, store, embedding_dim, query_embedder)
     app.include_router(protocol)
+    app.include_router(text_search)
     return app

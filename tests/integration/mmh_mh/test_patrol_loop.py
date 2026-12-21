@@ -120,7 +120,7 @@ async def test_a_changed_note_waits_for_the_next_patrol_without_a_file_event(
     )
 
     assert timers.passes == [(1.0, True), (101.0, True)]
-    assert list(store_backend.all_meta()) == [str(note.resolve())]
+    assert list(store_backend.all_meta()) == ["note.md"]
     assert status.pending == 0
 
 
@@ -185,7 +185,7 @@ async def test_health_lag_clears_once_a_retry_succeeds(
     assert index["consecutive_failures"] == 0
     assert index["over_limit"] is False
     assert index["last_success_at"] is not None
-    assert list(store_backend.all_meta()) == [str(note.resolve())]
+    assert list(store_backend.all_meta()) == ["note.md"]
 
 
 def test_over_limit_only_marks_and_keeps_the_lag_pending() -> None:
@@ -222,7 +222,10 @@ def test_patrol_compares_content_not_mtime(
 
     def stale() -> set[Path]:
         return daemon.dirty_paths(
-            daemon.scan_disk(tmp_path, config=config), store_backend.all_meta(), FakeProvider()
+            daemon.scan_disk(tmp_path, config=config),
+            store_backend.all_meta(),
+            FakeProvider(),
+            root=watched_root,
         )
 
     os.utime(note, (original_mtime + 3600, original_mtime + 3600))
@@ -249,7 +252,7 @@ def test_navigation_files_stay_out_of_the_index(
     config = MemoryIndexerConfig()
     assert set(daemon.scan_disk(tmp_path, config=config)) == {note.resolve()}
     store_backend.upsert(
-        str(index_file.resolve()),
+        "sub/index.md",
         1.0,
         "stale",
         np.zeros(DIM, dtype=np.float32),
@@ -257,7 +260,10 @@ def test_navigation_files_stay_out_of_the_index(
         chunk_idx=0,
     )
     dirty = daemon.dirty_paths(
-        daemon.scan_disk(tmp_path, config=config), store_backend.all_meta(), FakeProvider()
+        daemon.scan_disk(tmp_path, config=config),
+        store_backend.all_meta(),
+        FakeProvider(),
+        root=watched_root,
     )
     assert index_file.resolve() in dirty, "an existing row for a navigation file is pruned"
     assert (tmp_path / "MEMORY.md").resolve() not in dirty, "the scan never offers one"
@@ -288,7 +294,7 @@ def test_a_vanished_root_fails_the_pass_instead_of_emptying_the_index(
         config=MemoryIndexerConfig(),
     )
     indexed = store_backend.all_meta()
-    assert list(indexed) == [str(note.resolve())]
+    assert list(indexed) == ["note.md"]
     status = PatrolStatus(retry_limit=3)
 
     complete = daemon.reconcile(

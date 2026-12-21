@@ -26,6 +26,9 @@ def test_defaults_derive_from_home(tmp_path: Path) -> None:
     assert config.memory_search_data_dir == home / "memory-search"
     assert config.memory_search_pidfile == home / "run" / "memory_search.pid"
     assert config.memory_search_port == 19531
+    assert config.embedding_name == "embeddinggemma"
+    assert config.bind_host == "127.0.0.1"
+    assert config.require_cluster_token is False
 
 
 def test_explicit_values_win(tmp_path: Path) -> None:
@@ -60,7 +63,16 @@ def test_invalid_port_is_rejected(tmp_path: Path) -> None:
 def test_explicit_launch_serves_healthz_without_config_boot(tmp_path: Path) -> None:
     port = port_lease.lease_ports(1, rng=random.SystemRandom())[0]
     proc = subprocess.Popen(  # noqa: S603
-        [sys.executable, str(_CHILD), "--meiva-home", str(tmp_path), "--port", str(port)],
+        [
+            sys.executable,
+            str(_CHILD),
+            "--meiva-home",
+            str(tmp_path),
+            "--port",
+            str(port),
+            "--embedding-revision",
+            "a" * 40,
+        ],
         cwd=_REPO,
         env={**os.environ, "PYTHONPATH": str(_REPO)},
         stdout=subprocess.PIPE,
@@ -81,3 +93,72 @@ def test_explicit_launch_serves_healthz_without_config_boot(tmp_path: Path) -> N
     finally:
         proc.terminate()
         _ = proc.wait(timeout=30)
+
+
+def test_shared_mode_flags_and_fail_closed_validation(tmp_path: Path) -> None:
+    token_file = (tmp_path / "cluster.token").resolve()
+    rev = "a" * 40
+    cfg = parse_explicit_config(
+        [
+            "--meiva-home",
+            str(tmp_path),
+            "--bind-host",
+            "10.20.30.40",
+            "--protected-peer-network",
+            "10.20.30.0/24",
+            "--require-cluster-token",
+            "--cluster-token-file",
+            str(token_file),
+            "--embedding-endpoint",
+            "http://127.0.0.1:9379/v1/embeddings",
+            "--embedding-model",
+            "gemma",
+            "--embedding-revision",
+            rev,
+        ],
+        default_home=tmp_path,
+    )
+    assert cfg.bind_host == "10.20.30.40"
+    assert cfg.require_cluster_token is True
+    assert cfg.cluster_token_file == token_file
+
+    with pytest.raises(SystemExit):
+        _ = parse_explicit_config(
+            ["--meiva-home", str(tmp_path), "--bind-host", "10.20.30.40"],
+            default_home=tmp_path,
+        )
+    with pytest.raises(SystemExit):
+        _ = parse_explicit_config(
+            [
+                "--meiva-home",
+                str(tmp_path),
+                "--bind-host",
+                "10.20.30.40",
+                "--protected-peer-network",
+                "10.20.30.0/24",
+            ],
+            default_home=tmp_path,
+        )
+    with pytest.raises(SystemExit):
+        _ = parse_explicit_config(
+            [
+                "--meiva-home",
+                str(tmp_path),
+                "--require-cluster-token",
+            ],
+            default_home=tmp_path,
+        )
+    with pytest.raises(SystemExit):
+        _ = parse_explicit_config(
+            [
+                "--meiva-home",
+                str(tmp_path),
+                "--embedding-endpoint",
+                "http://10.20.30.40:9379/v1/embeddings",
+                "--embedding-model",
+                "gemma",
+                "--embedding-revision",
+                rev,
+            ],
+            default_home=tmp_path,
+        )

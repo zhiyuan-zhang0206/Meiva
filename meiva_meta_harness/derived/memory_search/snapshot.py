@@ -109,4 +109,4 @@ class Snapshot:
 
     def _hit(self, index: int, score: float) -> ChunkHit:
         row = self.rows[index]
-        return ChunkHit(row.path, row.kind, row.chunk_idx, score)
+        return ChunkHit(row.path, row.kind, row.chunk_idx, score, row.content_hash)

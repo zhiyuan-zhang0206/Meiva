@@ -142,8 +142,8 @@ def test_process_paths_embeds_new_files(
     )
     assert provider.embed_batch_count == 1
     meta = store_backend.all_meta()
-    assert str(f1.resolve()) in meta
-    assert str(f2.resolve()) in meta
+    assert "a.md" in meta
+    assert "b.md" in meta
 
 
 def test_process_paths_skips_unchanged_hash(
@@ -212,20 +212,18 @@ def test_process_paths_reembeds_on_provider_fingerprint_change(
     )
     assert switched.embed_batch_count == 1  # re-embedded despite unchanged hash
     meta = switched_backend.all_meta()
-    assert meta[str(f.resolve())][2] == "another-provider:dim=8"
+    assert meta["a.md"][2] == "another-provider:dim=8"
 
 
 def test_process_paths_deletes_missing_files(
     tmp_path: Path, store_backend: StoreBackend, *, watched_root: Path
 ) -> None:
     """Path enters dirty set but file not on disk — index row is deleted."""
-    ghost = str(
-        tmp_path / "ghost_nonexistent.md"
-    )  # under tmp_path, definitely does not exist (never written)
-    store_backend.upsert(ghost, 1.0, "h", _vec(0), kind="body", chunk_idx=0)
+    ghost_path = tmp_path / "ghost_nonexistent.md"
+    store_backend.upsert("ghost_nonexistent.md", 1.0, "h", _vec(0), kind="body", chunk_idx=0)
     daemon.process_paths(
         store_backend,
-        {Path(ghost)},
+        {ghost_path},
         FakeProvider(),
         Liveness(liveness_timeout()),
         root=watched_root,
@@ -247,7 +245,8 @@ def test_process_paths_deletes_foreign_paths_even_when_file_exists(
     foreign = foreign_dir / "note.md"  # exists on disk, outside watched root
     foreign.write_text("content")
 
-    store_backend.upsert(str(foreign), 1.0, "h", _vec(0), kind="body", chunk_idx=0)
+    with pytest.raises(ValueError, match="relative path"):
+        store_backend.upsert(str(foreign), 1.0, "h", _vec(0), kind="body", chunk_idx=0)
     daemon.process_paths(
         store_backend,
         {foreign},
@@ -259,17 +258,15 @@ def test_process_paths_deletes_foreign_paths_even_when_file_exists(
     assert store_backend.all_meta() == {}
 
 
-def test_reconcile_prunes_foreign_rows(tmp_path: Path, store_backend: StoreBackend) -> None:
+def test_reconcile_prunes_deleted_rows(tmp_path: Path, store_backend: StoreBackend) -> None:
     root = tmp_path / "watched"
     root.mkdir()
     watched = root / "a.md"
     watched.write_text("watched content")
-    foreign = tmp_path / "foreign.md"
-    foreign.write_text("foreign content")
 
     backend = store_backend
-    backend.upsert(str(watched.resolve()), 1.0, "h", _vec(0), kind="body", chunk_idx=0)
-    backend.upsert(str(foreign.resolve()), 1.0, "h", _vec(0), kind="body", chunk_idx=0)
+    backend.upsert("a.md", 1.0, "h", _vec(0), kind="body", chunk_idx=0)
+    backend.upsert("deleted.md", 1.0, "h", _vec(0), kind="body", chunk_idx=0)
 
     daemon.reconcile(
         backend,
@@ -280,8 +277,8 @@ def test_reconcile_prunes_foreign_rows(tmp_path: Path, store_backend: StoreBacke
         root=root,
     )
     meta = store_backend.all_meta()
-    assert str(foreign.resolve()) not in meta
-    assert str(watched.resolve()) in meta
+    assert "deleted.md" not in meta
+    assert "a.md" in meta
 
 
 def test_reconcile_reembeds_on_provider_switch(tmp_path: Path, store_backend: StoreBackend) -> None:
@@ -292,8 +289,8 @@ def test_reconcile_reembeds_on_provider_switch(tmp_path: Path, store_backend: St
 
     backend = store_backend
     watched_mtime = watched.stat().st_mtime
-    backend.upsert(str(watched.resolve()), watched_mtime, "h", _vec(0), kind="body", chunk_idx=0)
-    assert backend.all_meta() == {str(watched.resolve()): (watched_mtime, "h", FINGERPRINT)}
+    backend.upsert("a.md", watched_mtime, "h", _vec(0), kind="body", chunk_idx=0)
+    assert backend.all_meta() == {"a.md": (watched_mtime, "h", FINGERPRINT)}
 
     switched = FakeProvider(fingerprint="other:provider")
     switched_backend = store_backend.reopen("other:provider")
@@ -306,8 +303,8 @@ def test_reconcile_reembeds_on_provider_switch(tmp_path: Path, store_backend: St
         root=root,
     )
     meta = switched_backend.all_meta()
-    assert str(watched.resolve()) in meta
-    assert meta[str(watched.resolve())][2] == "other:provider"
+    assert "a.md" in meta
+    assert meta["a.md"][2] == "other:provider"
 
 
 class _RecordingBackend(MemorySearchBackend):
@@ -424,7 +421,7 @@ def test_process_paths_beats_per_embed_batch(tmp_path: Path, *, watched_root: Pa
     assert now > liveness_timeout()
     assert provider.embed_batch_count == 20
     assert liveness.is_alive()
-    assert set(backend.all_meta()) == {str(path) for path in paths}
+    assert set(backend.all_meta()) == {path.relative_to(watched_root).as_posix() for path in paths}
 
 
 @pytest.mark.parametrize("fail_last_batch", [False, True])
@@ -464,12 +461,14 @@ def test_process_paths_beats_during_commit(
             daemon.process_paths(
                 backend, paths, provider, liveness, root=watched_root, config=indexer_config
             )
-        assert set(backend.all_meta()) == {str(tmp_path / "a.md")}
+        assert set(backend.all_meta()) == {"a.md"}
     else:
         daemon.process_paths(
             backend, paths, provider, liveness, root=watched_root, config=indexer_config
         )
-        assert set(backend.all_meta()) == {str(path) for path in paths}
+        assert set(backend.all_meta()) == {
+            path.relative_to(watched_root).as_posix() for path in paths
+        }
     assert backend.calls == ["delete_stale_rows", "upsert_many"]
 
 
@@ -486,7 +485,10 @@ def test_process_paths_beats_per_delete(tmp_path: Path, *, watched_root: Path) -
 
     backend = _RecordingBackend(spend)
     paths = {tmp_path / f"deleted-{i}.md" for i in range(400)}
-    backend.rows = {(str(path), "body", 0): (0.0, "old", FINGERPRINT) for path in paths}
+    backend.rows = {
+        (path.resolve().relative_to(watched_root).as_posix(), "body", 0): (0.0, "old", FINGERPRINT)
+        for path in paths
+    }
     provider = FakeProvider()
     daemon.process_paths(
         backend, paths, provider, liveness, root=watched_root, config=MemoryIndexerConfig()
@@ -561,7 +563,7 @@ def test_cold_start_reconcile_beats_liveness_across_chunks(
     # meiva:note
     # Chunked by file: one embed call per chunk (2 rows per file), every file indexed once.
     assert provider.batch_sizes == [4, 4, 4, 2]
-    assert set(store_backend.all_meta()) == {str(note) for note in files}
+    assert set(store_backend.all_meta()) == {note.name for note in files}
     # The rebuild outlived the liveness ceiling (4 chunks ≥ 0.8s > 0.4s)...
     assert elapsed > 0.4
     # ...yet the beats between chunks kept /healthz from ever reading stale.

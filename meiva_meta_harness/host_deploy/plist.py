@@ -339,12 +339,36 @@ def _memory_search_args(context: UnitSpecContext, config: MemorySearchSidecarCon
         str(config.data_dir.resolve()),
         "--port",
         str(_memory_search_port(context)),
+        "--bind-host",
+        config.bind_host,
         "--embedding-backend",
         config.embedding_backend,
     ]
+    if config.require_cluster_token:
+        args.append("--require-cluster-token")
+    if config.cluster_token_file is not None:
+        token_path = (
+            config.cluster_token_file
+            if config.cluster_token_file.is_absolute()
+            else context.host_home / config.cluster_token_file
+        )
+        args += ["--cluster-token-file", str(token_path.resolve())]
+    if config.protected_peer_network is not None:
+        args += ["--protected-peer-network", config.protected_peer_network]
     if config.embedding_backend == "embeddinggemma":
         embedding = _embedding(context, what="memory-search embeddinggemma backend")
-        args += ["--embedding-revision", embedding.revision]
+        args += [
+            "--embedding-endpoint",
+            embedding.endpoint,
+            "--embedding-model",
+            embedding.model,
+            "--embedding-revision",
+            embedding.revision,
+        ]
+        if context.credentials_file is not None:
+            args += _credential_args(
+                context, "memory-search", key_env="MEIVA_EMBEDDINGGEMMA_API_KEY"
+            )
     return args
 
 

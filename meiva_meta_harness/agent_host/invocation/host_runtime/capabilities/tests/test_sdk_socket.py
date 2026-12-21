@@ -96,8 +96,35 @@ async def _serving(
 ) -> AsyncGenerator[tuple[Path, CapabilityHost]]:
     memory_root = tmp_path / "memory"
     memory_root.mkdir(parents=True, exist_ok=True)
-    _ = (memory_root / "ci.md").write_text("# CI\nhow the CI gate runs\n", encoding="utf-8")
-    host = capability_host(tmp_path, memory=MemoryAccess(memory_root), peer=peer)
+    import httpx
+
+    from base.api_contracts.memory_search import memory_content_hash
+
+    ci_body = "# CI\nhow the CI gate runs\n"
+    _ = (memory_root / "ci.md").write_text(ci_body, encoding="utf-8")
+    mem_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(
+            200,
+            json={
+                "hits": [
+                    {
+                        "path": "ci.md",
+                        "content_hash": memory_content_hash(ci_body),
+                        "kind": "body",
+                        "chunk_idx": 0,
+                        "score": 0.91,
+                    }
+                ],
+                "embedding_space": "test:fp",
+            },
+        )
+    )
+    mem_client = httpx.AsyncClient(transport=mem_transport)
+    host = capability_host(
+        tmp_path,
+        memory=MemoryAccess(memory_root, "http://127.0.0.1:19531", http_client=mem_client),
+        peer=peer,
+    )
     active: Callable[[], None] = (lambda: None) if require_active is None else require_active
     claim: Callable[[Connection], None] = (
         (lambda _conn: None) if authorize_source is None else authorize_source

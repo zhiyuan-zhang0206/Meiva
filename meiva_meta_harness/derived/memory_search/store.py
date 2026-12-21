@@ -11,7 +11,7 @@ from threading import Lock
 import numpy as np
 from numpy.typing import NDArray
 
-from base.api_contracts.memory_search import KIND_BODY, ChunkHit, pk_of
+from base.api_contracts.memory_search import KIND_BODY, ChunkHit, clean_memory_path, pk_of
 from meiva_meta_harness.derived.memory_search.cache import load_snapshot, save_snapshot, write_npz
 from meiva_meta_harness.derived.memory_search.snapshot import Row, Snapshot
 
@@ -76,8 +76,12 @@ class MemoryStore:
             vector = embedding.astype(np.float32).reshape(-1)
             if vector.shape != (self._dim,):
                 raise ValueError(f"embedding shape {vector.shape} != ({self._dim},)")
-            pk = pk_of(path, kind, chunk_idx)
-            updates[pk] = (Row(pk, path, kind, int(chunk_idx), float(mtime), content_hash), vector)
+            rel_path = clean_memory_path(path)
+            pk = pk_of(rel_path, kind, chunk_idx)
+            updates[pk] = (
+                Row(pk, rel_path, kind, int(chunk_idx), float(mtime), content_hash),
+                vector,
+            )
         if not updates:
             return
 
@@ -137,6 +141,10 @@ class MemoryStore:
     @property
     def saves(self) -> int:
         return self._snapshot.saves
+
+    @property
+    def fingerprint(self) -> str:
+        return self._snapshot.fingerprint
 
     def __len__(self) -> int:
         return len(self._snapshot.rows)
