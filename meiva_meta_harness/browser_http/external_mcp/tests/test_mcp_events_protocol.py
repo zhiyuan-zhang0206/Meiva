@@ -157,6 +157,9 @@ async def test_local_bridge_instructions_point_to_guide_and_environment() -> Non
         instructions = str(OBJ.validate_python(resp["result"])["instructions"])
         assert "claim_identity" in instructions
         assert "external-bridge" in instructions
+        assert "dedicated Meiva workspace" in instructions
+        assert "to_user.md" in instructions and "uploads/" in instructions
+        assert "separate from whatever local project repository" in instructions
         assert "get_inbox and ack_inbox are not exposed" in instructions
         assert "memory_search" in instructions and "memory_read" in instructions
 

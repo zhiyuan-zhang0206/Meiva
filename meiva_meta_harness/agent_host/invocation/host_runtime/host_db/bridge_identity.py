@@ -86,12 +86,16 @@ class BridgeIdentityStore:
     def _open(self, *, write: bool = False) -> AbstractContextManager[Connection]:
         return host_db_connection(self.host_db, read_only=not write, darwin=self.darwin)
 
-    def provision(self, request: ProvisionBridgeClient) -> BridgeClientCredentials:
-        agent = _agent(request.agent_uuid)
+    def require_provisioned(self, agent_uuid: str) -> UUID:
+        agent = _agent(agent_uuid)
         if agent not in self.provisioned:
             raise BridgeIdentityError(
                 403, "agent_unavailable", "Agent has no pre-provisioned Bridge home"
             )
+        return agent
+
+    def provision(self, request: ProvisionBridgeClient) -> BridgeClientCredentials:
+        agent = self.require_provisioned(request.agent_uuid)
         client_id = self.mint_secret()
         model_token, daemon_token = self.mint_secret(), self.mint_secret()
         with self.commit_gate, self._open(write=True) as conn:

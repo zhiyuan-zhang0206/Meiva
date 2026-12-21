@@ -157,6 +157,7 @@ class UserActivity:
     read_attached_in_conn: Callable[[UUID, Connection], AttachedRunStatus | None] | None = None
     has_bridge_binding: Callable[[UUID], bool] | None = None
     running_turn_id: Callable[[UUID], str | None] = field(kw_only=True)
+    has_workspace: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
     _worker_cache: dict[UUID, _WorkerCacheEntry] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
@@ -537,10 +538,7 @@ class UserActivity:
     ) -> LiveUserAgent:
         alias = None if self.aliases is None else self.aliases.by_agent.get(agent)
         node = self.writes.node.local_node
-        if record_free_home(conn):
-            capabilities = capabilities.model_copy(update={"stop": False, "attachments": None})
-        elif bridge_home(conn):
-            capabilities = capabilities.model_copy(update={"stop": False, "attachments": True})
+        capabilities = self._effective_capabilities(agent, conn, capabilities)
         attached = (
             None if self.read_attached_in_conn is None else self.read_attached_in_conn(agent, conn)
         )
@@ -567,6 +565,25 @@ class UserActivity:
             shells=platform_shells or None,
             active_shells_count=shell_count,
             has_live_background=shell_count > 0 if include_shells else None,
+        )
+
+    def _effective_capabilities(
+        self, agent: UUID, conn: Connection, capabilities: LiveOperations
+    ) -> LiveOperations:
+        if record_free_home(conn):
+            return capabilities.model_copy(
+                update={"stop": False, "attachments": None, "workspace_files": None}
+            )
+        if not bridge_home(conn):
+            return capabilities
+        workspace_files = (
+            True
+            if capabilities.workspace_files
+            and (self.has_workspace is None or self.has_workspace(agent))
+            else None
+        )
+        return capabilities.model_copy(
+            update={"stop": False, "attachments": True, "workspace_files": workspace_files}
         )
 
     def _context_reading(self, agent: UUID) -> LiveContextUsage | None:

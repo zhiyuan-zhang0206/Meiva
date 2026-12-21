@@ -1,12 +1,14 @@
 import logging
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from sqlite3 import Connection
+from types import MappingProxyType
 from typing import Literal
 from uuid import UUID
 
+from base.host.atomic_io import fsync_parent
 from meiva_meta_harness.agent_host.invocation.external.harness_process import HarnessProcessRecord
 from meiva_meta_harness.agent_host.invocation.harness_process_store import read_harness_process
 from meiva_meta_harness.agent_host.invocation.host_local import (
@@ -21,7 +23,7 @@ from meiva_meta_harness.domain.peer_contract.legacy_aliases import (
 from meiva_meta_harness.domain.peer_contract.trust import PeerContractError
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
-from .config import AgentConfig, HostConfig
+from .config import AgentConfig, HostConfig, reject_protected_state, require_external_directory
 from .history.resume import ResumeEvidenceError, verify_startup_session
 
 _log = logging.getLogger(__name__)
@@ -33,6 +35,7 @@ class ProvisionedHost:
     aliases: LegacyAgentAliases | None = None
     attached_agents: frozenset[UUID] = frozenset()
     record_free_agents: frozenset[UUID] = frozenset()
+    workspaces: Mapping[UUID, Path] = field(default_factory=dict[UUID, Path])
 
 
 def provision(
@@ -50,28 +53,80 @@ def provision(
     active: set[UUID] = set()
     attached: set[UUID] = set()
     record_free: set[UUID] = set()
+    workspaces: dict[UUID, Path] = {}
     for entry in config.agents:
         if entry.host_node != config.node:
             raise PeerContractError("a configured agent must be hosted on this node")
         _ = ensure_placement_directory(writes, entry.agent)
         if not entry.activate:
             continue
-        ownership = _open_local_placement(
+        other_workspaces = tuple(
+            other.workspace
+            for other in config.agents
+            if other.agent != entry.agent and not other.record_free
+        )
+        placed = _open_local_placement(
             writes,
             entry,
             config,
             aliases=aliases,
             home=home,
             user_home=user_home,
+            other_workspaces=other_workspaces,
             prepare_agent=prepare_agent,
         )
-        if ownership is not None:
-            active.add(entry.agent)
+        if placed is None:
+            continue
+        ownership, workspace = placed
+        active.add(entry.agent)
         if ownership == "attached":
             attached.add(entry.agent)
         if ownership == "record_free":
             record_free.add(entry.agent)
-    return ProvisionedHost(frozenset(active), aliases, frozenset(attached), frozenset(record_free))
+        if workspace is not None:
+            workspaces[entry.agent] = workspace
+    return ProvisionedHost(
+        frozenset(active),
+        aliases,
+        frozenset(attached),
+        frozenset(record_free),
+        MappingProxyType(workspaces),
+    )
+
+
+def ensure_bridge_workspace(
+    workspace: Path,
+    *,
+    home: Path,
+    other_workspaces: Iterable[Path] = (),
+) -> Path:
+    if not workspace.is_absolute():
+        raise ValueError(f"an existing absolute directory is required: {workspace}")
+    if workspace.is_symlink():
+        raise ValueError("Bridge Agent workspace must not be a symlink")
+    if workspace.exists() and not workspace.is_dir():
+        raise ValueError(f"Bridge Agent workspace is not a directory: {workspace}")
+    resolved_home = home.resolve()
+    candidate = workspace.resolve()
+    reject_protected_state(candidate, home=resolved_home)
+    _reject_overlapping_workspace(candidate, other_workspaces)
+    created = not workspace.exists()
+    if created:
+        workspace.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        workspace.mkdir(mode=0o700, exist_ok=True)
+    verified = require_external_directory(workspace, home=resolved_home)
+    _reject_overlapping_workspace(verified, other_workspaces)
+    if created:
+        verified.chmod(0o700)
+        fsync_parent(verified)
+    return verified
+
+
+def _reject_overlapping_workspace(candidate: Path, other_workspaces: Iterable[Path]) -> None:
+    for other in other_workspaces:
+        resolved_other = other.resolve()
+        if candidate.is_relative_to(resolved_other) or resolved_other.is_relative_to(candidate):
+            raise ValueError("Bridge Agent workspace overlaps another Agent workspace")
 
 
 def ensure_placement_directory(writes: HostLocalWrites, agent: UUID) -> Path:
@@ -115,8 +170,9 @@ def _open_local_placement(
     aliases: LegacyAgentAliases | None,
     home: Path,
     user_home: Path,
+    other_workspaces: tuple[Path, ...],
     prepare_agent: Callable[[AgentConfig], None] | None,
-) -> Literal["managed", "attached", "record_free"] | None:
+) -> tuple[Literal["managed", "attached", "record_free"], Path | None] | None:
     _ensure_existing_agent_db_path(writes, _agent_db_path(writes, entry.agent))
     try:
         _reap_harness_process(writes, entry.agent)
@@ -127,19 +183,20 @@ def _open_local_placement(
             exc,
         )
         return None
+    ownership: Literal["attached", "record_free"] | None = None
     with _agent_snapshot(writes, entry.agent) as conn:
         already_active = conn is not None
         try:
             _verify_local_alias(entry, aliases)
-            if ownership := _selected_client(conn, entry):
-                return ownership
-            verify_startup_session(
-                conn,
-                entry,
-                config,
-                home=home,
-                user_home=user_home,
-            )
+            ownership = _selected_client(conn, entry)
+            if ownership is None:
+                verify_startup_session(
+                    conn,
+                    entry,
+                    config,
+                    home=home,
+                    user_home=user_home,
+                )
         except ResumeEvidenceError as exc:
             _log.error(
                 "Agent %s stays inactive because its runtime resume was refused: %s",
@@ -147,6 +204,23 @@ def _open_local_placement(
                 exc,
             )
             return None
+    if ownership == "record_free":
+        return "record_free", None
+    if ownership == "attached":
+        try:
+            workspace = ensure_bridge_workspace(
+                entry.workspace,
+                home=home,
+                other_workspaces=other_workspaces,
+            )
+        except (OSError, RuntimeError, ValueError) as exc:
+            _log.error(
+                "Agent %s stays inactive because its Bridge workspace could not open: %s",
+                entry.agent,
+                exc,
+            )
+            return None
+        return "attached", workspace
     if prepare_agent is not None:
         try:
             prepare_agent(entry)
@@ -157,7 +231,7 @@ def _open_local_placement(
             return None
     if not already_active:
         writes.activate(entry.agent)
-    return "managed"
+    return "managed", None
 
 
 def _reap_harness_process(writes: HostLocalWrites, agent: UUID) -> None:

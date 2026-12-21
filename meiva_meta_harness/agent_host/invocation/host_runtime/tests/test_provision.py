@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+import stat
 from pathlib import Path
 
 import pytest
 
 from base.api_contracts.agent_contract import Harness
 from base.db.sqlite.schema import SchemaVersionError, SqliteSchema
+from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixture import (
+    record_local,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     HostConfig,
     MeivaHarnessProfile,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.provision import (
+    ensure_bridge_workspace,
     ensure_existing_agent_dbs,
     provision,
 )
@@ -171,3 +176,103 @@ def test_ensure_existing_agent_dbs_skips_missing_and_rejects_empty_v0(tmp_path: 
     with pytest.raises(SchemaVersionError, match="version 0, expected 5"):
         ensure_existing_agent_dbs(writes)
     assert empty_db.stat().st_size == 0
+
+
+def test_bridge_home_provisions_private_workspace_and_record_free_stays_without(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes = fixture_host(home)
+    bridge_ws = home / "workspaces" / str(AGENT)
+    record_free_ws = home / "workspaces" / str(OTHER_AGENT)
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    (home / str(OTHER_AGENT)).mkdir()
+    writes.activate(OTHER_AGENT)
+    record_local(writes.node.host_db, writes.node.local_node, OTHER_AGENT)
+    with writes.local_turn_transaction(OTHER_AGENT, write=True) as (conn, _):
+        _ = conn.execute("INSERT INTO host_record_free_client VALUES (1)")
+    config = HostConfig(
+        node="mini",
+        cluster=CLUSTER,
+        antigravity=Path("/usr/bin/false"),
+        agents=[
+            AgentConfig(
+                agent=AGENT,
+                host_node="mini",
+                workspace=bridge_ws,
+                activate=True,
+                harness=Harness.ANTIGRAVITY,
+            ),
+            AgentConfig(
+                agent=OTHER_AGENT,
+                host_node="mini",
+                workspace=record_free_ws,
+                activate=True,
+                harness=Harness.ANTIGRAVITY,
+                record_free=True,
+            ),
+        ],
+        port=1,
+    )
+    first = provision(writes, config, home=home, user_home=home)
+    assert first.local_agents == frozenset({AGENT, OTHER_AGENT})
+    assert first.attached_agents == frozenset({AGENT})
+    assert first.record_free_agents == frozenset({OTHER_AGENT})
+    assert dict(first.workspaces) == {AGENT: bridge_ws.resolve()}
+    assert bridge_ws.is_dir()
+    assert stat.S_IMODE(bridge_ws.stat().st_mode) == 0o700
+    assert not record_free_ws.exists()
+
+    second = provision(writes, config, home=home, user_home=home)
+    assert second.workspaces == first.workspaces
+
+
+@pytest.mark.parametrize("kind", ("symlink", "protected", "overlap"))
+def test_bridge_home_rejects_unsafe_workspace_and_stays_inactive(tmp_path: Path, kind: str) -> None:
+    home = tmp_path.resolve()
+    writes = fixture_host(home)
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    target = home / "real-target"
+    other_ws = home / "workspaces" / str(OTHER_AGENT)
+    if kind == "symlink":
+        target.mkdir(mode=0o700)
+        ws = home / "workspaces" / str(AGENT)
+        ws.parent.mkdir(mode=0o700)
+        ws.symlink_to(target)
+    elif kind == "protected":
+        ws = home / "state" / "bridge-ws"
+    else:
+        other_ws.mkdir(parents=True, mode=0o700)
+        ws = other_ws / "nested"
+    config = HostConfig(
+        node="mini",
+        cluster=CLUSTER,
+        antigravity=Path("/usr/bin/false"),
+        agents=[
+            AgentConfig(
+                agent=AGENT,
+                host_node="mini",
+                workspace=ws,
+                activate=True,
+                harness=Harness.ANTIGRAVITY,
+            ),
+            AgentConfig(
+                agent=OTHER_AGENT,
+                host_node="mini",
+                workspace=other_ws,
+                activate=False,
+                harness=Harness.ANTIGRAVITY,
+            ),
+        ],
+        port=1,
+    )
+    result = provision(writes, config, home=home, user_home=home)
+    assert AGENT not in result.local_agents
+    assert AGENT not in result.attached_agents
+    assert AGENT not in result.workspaces
+    if kind in ("protected", "overlap"):
+        assert not ws.exists()
+    with pytest.raises(ValueError):
+        _ = ensure_bridge_workspace(ws, home=home, other_workspaces=(other_ws,))

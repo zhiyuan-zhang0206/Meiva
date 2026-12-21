@@ -12,6 +12,7 @@ from base.api_contracts.external_bridge.wire import BridgeBinding
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import ensure_host_db
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_contracts import (
     BridgeClaim,
+    BridgeClaimResult,
     IssueBridgeGrant,
     ProvisionBridgeClient,
 )
@@ -147,3 +148,28 @@ def test_bridge_claim_rejects_missing_or_invalid_label(label: object) -> None:
         _ = BridgeClaim.model_validate(base)
     with pytest.raises(ValidationError):
         _ = BridgeClaim.model_validate({**base, "label": label})
+
+
+def test_bridge_identity_require_provisioned_and_claim_workspace_serialization(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path, [datetime(2026, 12, 20, tzinfo=UTC)])
+    assert store.require_provisioned(str(_AGENT)) == _AGENT
+    with pytest.raises(BridgeIdentityError) as bad_uuid:
+        _ = store.require_provisioned("not-a-uuid")
+    assert bad_uuid.value.status == 400
+    with pytest.raises(BridgeIdentityError) as unknown:
+        _ = store.require_provisioned("0190a000-0000-786b-88aa-ca6b53e72d3d")
+    assert unknown.value.status == 403
+    without_ws = BridgeClaimResult(
+        agent_uuid=_AGENT,
+        binding_id="a" * 32,
+        generation=1,
+        provider="antigravity",
+        native_session_id="native",
+        state="pending_bridge",
+    )
+    assert "workspace" not in without_ws.model_dump(mode="json")
+    ws = str(tmp_path / "ws")
+    with_ws = without_ws.model_copy(update={"workspace": ws})
+    assert with_ws.model_dump(mode="json")["workspace"] == ws

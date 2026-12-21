@@ -299,6 +299,9 @@ def build_external_mcp_router(
     read_active: Callable[[UUID], Awaitable[bool]] | None = None,
     lifecycle: LifecycleAccess | None = None,
     user: UserAccess | None = None,
+    workspaces: Mapping[UUID, Path] | None = None,
+    ensure_bridge_workspace: Callable[[UUID], Path] | None = None,
+    register_bridge_workspace: Callable[[UUID, Path], None] | None = None,
 ) -> tuple[HostExternalMcpBridge, APIRouter]:
     host_db_path = ensure_host_db(state_dir, darwin=darwin)
     hub = hub or EventHub(
@@ -375,6 +378,9 @@ def build_external_mcp_router(
                 service=service,
                 hub=hub,
                 notify=bridge._notify_snapshot,
+                workspaces=workspaces,
+                ensure_workspace=ensure_bridge_workspace,
+                register_workspace=register_bridge_workspace,
             )
         )
     return bridge, router

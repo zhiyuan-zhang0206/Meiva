@@ -263,7 +263,7 @@ async def test_bridge_home_claims_workspace_less_attachments_and_streams_chunks(
     multi_data = b"M" * (READ_BYTES + 1234)
     other_data = b"other-inbox-secret"
     multi_digest = _stage_bytes(writes, multi_chunk_id, "bundle.bin", multi_data)
-    _ = _stage_bytes(writes, other_file_id, "other.txt", other_data)
+    other_digest = _stage_bytes(writes, other_file_id, "other.txt", other_data)
 
     with pytest.raises(OSError, match="workspace is unavailable"):
         _ = await _send_attachment_message(
@@ -312,6 +312,10 @@ async def test_bridge_home_claims_workspace_less_attachments_and_streams_chunks(
         assert (
             await _read_all_chunks(client, first.inbox_id, multi_chunk_id, multi_digest)
             == multi_data
+        )
+        assert (
+            await _read_all_chunks(client, second.inbox_id, other_file_id, other_digest)
+            == other_data
         )
         assert (
             await _post(

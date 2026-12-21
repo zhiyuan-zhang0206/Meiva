@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import stat
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from itertools import count
@@ -50,6 +51,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.
     AttachedRunStatusReader,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.provision import (
+    ensure_bridge_workspace,
     ensure_placement_directory,
     provision,
 )
@@ -759,6 +761,8 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         bridge.writes.node.commit_gate,
         {AGENT: Harness.ANTIGRAVITY},
     )
+    bridge_ws = sub_tmp / "bridge-ws"
+    registered_workspaces: dict[UUID, Path] = {}
     b2, router = build_external_mcp_router(
         state_dir=sub_tmp / "host" / "state",
         local_node="mini",
@@ -778,6 +782,11 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         projection=bridge.projection,
         issuer_url=over.external_mcp_issuer_url,
         allow_fake_ip_webhooks=over.external_mcp_allow_fake_ip_webhooks,
+        workspaces=registered_workspaces,
+        ensure_bridge_workspace=lambda _agent: ensure_bridge_workspace(
+            bridge_ws, home=sub_tmp / "host"
+        ),
+        register_bridge_workspace=registered_workspaces.__setitem__,
     )
     assert b2.hub.allow_fake_ip_webhooks is True
     browser = build_browser_listener(
@@ -804,7 +813,12 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
     with bridge.writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
     async with app.router.lifespan_context(app), mcp_client(app) as client:
-        await _exercise_bridge_admission(client, bridge.writes)
+        await _exercise_bridge_admission(
+            client, bridge.writes, expected_workspace=bridge_ws.resolve()
+        )
+    assert bridge_ws.is_dir()
+    assert stat.S_IMODE(bridge_ws.stat().st_mode) == 0o700
+    assert registered_workspaces == {AGENT: bridge_ws.resolve()}
 
 
 async def _local_tool(
@@ -843,6 +857,8 @@ async def _claim_and_verify_label(
     model: dict[str, str],
     writes: HostLocalWrites,
     claim_grant: object,
+    *,
+    expected_workspace: Path,
 ) -> dict[str, object]:
     base_args: dict[str, object] = {
         "agent_uuid": str(AGENT),
@@ -864,6 +880,7 @@ async def _claim_and_verify_label(
     reply = await _local_tool(client, model, "claim_identity", args)
     claimed = _OBJ.validate_python(reply["structuredContent"])
     assert claimed.pop("state") == "pending_bridge"
+    assert claimed.pop("workspace") == str(expected_workspace)
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert read_label_override(conn) == LabelOverride("Bridged Reviewer")
     # Renaming the agent afterwards must survive an idempotent replay of the original claim.
@@ -875,7 +892,12 @@ async def _claim_and_verify_label(
     return claimed
 
 
-async def _exercise_bridge_admission(client: httpx.AsyncClient, writes: HostLocalWrites) -> None:
+async def _exercise_bridge_admission(
+    client: httpx.AsyncClient,
+    writes: HostLocalWrites,
+    *,
+    expected_workspace: Path,
+) -> None:
     credentials = await client.post("/bridge/admin/clients", json={"agent_uuid": str(AGENT)})
     assert credentials.status_code == 200, credentials.text
     registered = _OBJ.validate_python(credentials.json())
@@ -890,7 +912,9 @@ async def _exercise_bridge_admission(client: httpx.AsyncClient, writes: HostLoca
     assert grant.status_code == 200, grant.text
     secrets = _OBJ.validate_python(grant.json())
     model = await _local_headers(client, str(registered["model_token"]))
-    claimed = await _claim_and_verify_label(client, model, writes, secrets["claim_grant"])
+    claimed = await _claim_and_verify_label(
+        client, model, writes, secrets["claim_grant"], expected_workspace=expected_workspace
+    )
     for name in ("get_inbox", "ack_inbox"):
         rejected = await _local_tool(client, model, name, {})
         assert rejected["isError"] is True

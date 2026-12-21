@@ -9,6 +9,9 @@ from typing import TYPE_CHECKING, Never
 from uuid import UUID
 
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import HostLocalAPI
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.scope import local_host_scope
+from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
+from meiva_meta_harness.domain.to_user.host_workspace import HostWorkspaceRead
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -140,6 +143,7 @@ def _build_remote_host_relay(
     harness: Harness = Harness.CLAUDE_CODE,
     context_usage: Callable[[UUID], ContextUsage | None] | None = None,
     known_hosts: frozenset[str] = frozenset({"mini", "air"}),
+    has_workspace: Callable[[UUID], bool] | None = None,
 ) -> tuple[LocalRoutes, UserRelay]:
     writes_b = _build_node(tmp_path / "node-b", "mini", host_node="mini", known_hosts=known_hosts)
     prices = PriceBook(load_archive(), {})
@@ -218,6 +222,7 @@ def _build_remote_host_relay(
         lambda _: 0,
         context_usage=context_usage,
         running_turn_id=lambda _agent: None,
+        has_workspace=has_workspace,
     )
     return routes_b, UserRelay(
         HostLocalAPI(
@@ -782,14 +787,26 @@ async def test_user_compact_command_is_queued_for_an_external_agent(tmp_path: Pa
 
 
 @pytest.mark.parametrize(
-    ("table", "expected_attachments"),
-    [("host_bridge_home", True), ("host_record_free_client", None)],
-    ids=["bridge-home", "record-free-home"],
+    ("table", "has_ws", "expected_attachments", "expected_workspace_files"),
+    [
+        ("host_bridge_home", True, True, True),
+        ("host_bridge_home", False, True, None),
+        ("host_record_free_client", True, None, None),
+    ],
+    ids=["bridge-home-with-workspace", "bridge-home-without-workspace", "record-free-home"],
 )
 async def test_client_owned_activity_capabilities(
-    tmp_path: Path, table: str, expected_attachments: bool | None
+    tmp_path: Path,
+    table: str,
+    has_ws: bool,
+    expected_attachments: bool | None,
+    expected_workspace_files: bool | None,
 ) -> None:
-    routes, relay = _build_remote_host_relay(tmp_path, harness=Harness.ANTIGRAVITY)
+    routes, relay = _build_remote_host_relay(
+        tmp_path,
+        harness=Harness.ANTIGRAVITY,
+        has_workspace=lambda _agent: has_ws,
+    )
     with routes.writes.local_turn_transaction(_RELAY_AGENT, write=True) as (conn, _):
         sql = (
             "INSERT INTO host_bridge_home VALUES (1)"
@@ -805,3 +822,53 @@ async def test_client_owned_activity_capabilities(
     assert (row.agent, row.harness) == (_RELAY_AGENT, Harness.ANTIGRAVITY)
     assert row.capabilities.submit and not row.capabilities.stop
     assert row.capabilities.attachments is expected_attachments
+    assert row.capabilities.workspace_files is expected_workspace_files
+
+
+async def test_bridge_home_workspace_routes_serve_document_list_and_content(tmp_path: Path) -> None:
+    writes = _build_node(tmp_path / "node-b", "mini", host_node="mini")
+    workspace = tmp_path.resolve() / "bridge-ws"
+    workspace.mkdir(mode=0o700)
+    _ = (workspace / "to_user.md").write_text("# Shared Context\nhello bridge\n")
+    _ = (workspace / "notes.txt").write_text("bridge workspace note")
+    with writes.local_turn_transaction(_RELAY_AGENT, write=True) as (conn, _):
+        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+    routes = LocalRoutes(
+        writes,
+        _NoDelivery(),
+        {_RELAY_AGENT: Harness.ANTIGRAVITY},
+        OriginPrincipal(f"user:{writes.node.cluster_id}"),
+        projection=ProjectionReader(writes, now=lambda: _NOW),
+        workspaces={_RELAY_AGENT: workspace},
+        linked_files=LinkedFilePolicy(tmp_path.resolve(), (), False),
+    )
+    scope = local_host_scope("mini")
+    doc_status, doc_body, _ = await routes.apply_user(
+        "workspace_document",
+        _RELAY_AGENT,
+        f'{{"agent":"{_RELAY_AGENT}","kind":"to-user"}}'.encode(),
+        scope,
+    )
+    assert doc_status == 200
+    assert "hello bridge" in str(_JSON_OBJ.validate_json(doc_body)["content"])
+    list_status, list_body, _ = await routes.apply_user(
+        "workspace_files",
+        _RELAY_AGENT,
+        HostWorkspaceRead(agent=_RELAY_AGENT, mode="list").model_dump_json().encode(),
+        scope,
+    )
+    assert list_status == 200
+    entries = TypeAdapter(list[dict[str, object]]).validate_python(
+        _JSON_OBJ.validate_json(list_body)["entries"]
+    )
+    assert {str(entry["name"]) for entry in entries} == {"notes.txt", "to_user.md"}
+    read_status, read_body, _ = await routes.apply_user(
+        "workspace_files",
+        _RELAY_AGENT,
+        HostWorkspaceRead(agent=_RELAY_AGENT, mode="content", path="notes.txt")
+        .model_dump_json()
+        .encode(),
+        scope,
+    )
+    assert read_status == 200
+    assert _JSON_OBJ.validate_json(read_body)["content"] == "bridge workspace note"

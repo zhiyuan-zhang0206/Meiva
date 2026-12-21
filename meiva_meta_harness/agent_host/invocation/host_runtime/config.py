@@ -415,16 +415,20 @@ def require_directory(path: Path) -> Path:
     return path.resolve()
 
 
+def reject_protected_state(path: Path, *, home: Path, allow_parent_of_home: bool = False) -> None:
+    if any(
+        path.is_relative_to(home / name)
+        or (not allow_parent_of_home and (home / name).is_relative_to(path))
+        for name in _PROTECTED_STATE
+    ):
+        raise ValueError("workspace and provider files must be separate from authority state")
+
+
 def require_external_directory(
     path: Path, *, home: Path, allow_parent_of_home: bool = False
 ) -> Path:
     directory = require_directory(path)
-    if any(
-        directory.is_relative_to(home / name)
-        or (not allow_parent_of_home and (home / name).is_relative_to(directory))
-        for name in _PROTECTED_STATE
-    ):
-        raise ValueError("workspace and provider files must be separate from authority state")
+    reject_protected_state(directory, home=home, allow_parent_of_home=allow_parent_of_home)
     return directory
 
 

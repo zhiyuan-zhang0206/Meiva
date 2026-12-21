@@ -44,8 +44,13 @@ class BridgeClaim(BridgeWire):
     label: RequiredLabel
 
 
+def _unset(value: object) -> bool:
+    return value is None
+
+
 class BridgeClaimResult(BridgeBinding):
     state: BindingState
+    workspace: str | None = Field(default=None, exclude_if=_unset)
 
 
 class RevokeBridgeBinding(BridgeWire):

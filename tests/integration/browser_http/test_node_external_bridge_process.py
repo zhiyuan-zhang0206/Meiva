@@ -226,7 +226,9 @@ async def _local_call(
     return _OBJ.validate_python(result["structuredContent"])
 
 
-async def _provision(client: httpx.AsyncClient, bridge_home: Path) -> tuple[BridgeClaimResult, str]:
+async def _provision(
+    client: httpx.AsyncClient, bridge_home: Path, host_home: Path
+) -> tuple[BridgeClaimResult, str]:
     response = await client.post(BRIDGE_ADMIN_CLIENTS, json={"agent_uuid": _AGENT})
     _ = response.raise_for_status()
     creds = BridgeClientCredentials.model_validate_json(response.content)
@@ -248,6 +250,7 @@ async def _provision(client: httpx.AsyncClient, bridge_home: Path) -> tuple[Brid
     )
     binding = BridgeClaimResult.model_validate_json(json.dumps(claim))
     assert binding.state == "pending_bridge"
+    assert binding.workspace == str((host_home / "workspace").resolve())
     _ = (bridge_home / "token").write_text(creds.daemon_token)
     _ = (bridge_home / "pairing").write_text(grant.pairing)
     return binding, creds.model_token
@@ -290,7 +293,7 @@ async def test_standalone_bridge_delivers_and_projects_without_host_provider_io(
         httpx.AsyncClient(base_url=url, headers={"Authorization": f"Bearer {HOST_TOKEN}"}) as host,
     ):
         _ = await get_when(host, "/healthz", lambda response: response.status_code == 200)
-        binding, model_token = await _provision(host, bridge_home)
+        binding, model_token = await _provision(host, bridge_home, host_home)
         _register_endpoint(bridge_home, port, provider.ticket)
         start_bridge = partial(_start_bridge, bridge_home, url, record, binding)
         async with serve_fixture(bridge_home, "bridge.log", start_bridge):

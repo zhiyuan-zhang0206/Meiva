@@ -1,7 +1,8 @@
 """Wire the Local model, user administration and daemon to Host identity authority."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from pathlib import Path
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -53,6 +54,9 @@ def _admin_router(
     store: BridgeIdentityStore,
     gateway_digest: str,
     changed: Callable[[UUID], None],
+    *,
+    ensure_workspace: Callable[[UUID], Path] | None = None,
+    register_workspace: Callable[[UUID, Path], None] | None = None,
 ) -> APIRouter:
     async def require_user(request: Request) -> None:
         if not verify_bearer_digest(request.headers.get("authorization"), (gateway_digest,)):
@@ -64,9 +68,21 @@ def _admin_router(
     async def provision(body: ProvisionBridgeClient, response: Response) -> BridgeClientCredentials:
         response.headers["Cache-Control"] = "no-store"
         try:
-            return await asyncio.to_thread(store.provision, body)
+            agent: UUID | None = None
+            workspace: Path | None = None
+            if ensure_workspace is not None:
+                agent = await asyncio.to_thread(store.require_provisioned, body.agent_uuid)
+                workspace = await asyncio.to_thread(ensure_workspace, agent)
+            credentials = await asyncio.to_thread(store.provision, body)
         except BridgeIdentityError as exc:
             raise HTTPException(exc.status, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(503, str(exc)) from exc
+        if register_workspace is not None and agent is not None and workspace is not None:
+            register_workspace(agent, workspace)
+        return credentials
 
     @router.post(BRIDGE_ADMIN_GRANTS)
     async def grant(body: IssueBridgeGrant, response: Response) -> BridgeGrant:
@@ -93,6 +109,8 @@ def _local_router(
     backend: ClusterMcpBackend,
     capabilities: HostCapabilityService,
     bridge_service: HostBridgeProtocol,
+    *,
+    workspaces: Mapping[UUID, Path] | None = None,
 ) -> APIRouter:
     async def authenticate(authorization: str | None) -> LocalMcpPrincipal | None:
         scheme, _, token = (authorization or "").partition(" ")
@@ -121,13 +139,17 @@ def _local_router(
                 result.agent_uuid, keep=(result.binding_id, result.generation)
             )
             await capabilities.apply_claim_label(result.agent_uuid, request.label)
+        workspace = None if workspaces is None else workspaces.get(result.agent_uuid)
+        if workspace is not None:
+            return result.model_copy(update={"workspace": str(workspace)})
         return result
 
     claim_tool = McpTool.bind(
         "claim_identity",
         (
             "Claim this pre-provisioned Agent using a Host grant for the selected native session, "
-            "setting its required non-empty label."
+            "setting its required non-empty label and returning the binding and its Host-managed "
+            "workspace path when provisioned."
         ),
         BridgeClaim,
         BridgeClaimResult,
@@ -152,6 +174,9 @@ def bridge_routes(
     service: HostBridgeProtocol,
     hub: EventHub,
     notify: Callable[[UUID], None],
+    workspaces: Mapping[UUID, Path] | None = None,
+    ensure_workspace: Callable[[UUID], Path] | None = None,
+    register_workspace: Callable[[UUID, Path], None] | None = None,
 ) -> APIRouter:
     def changed(agent: UUID) -> None:
         service.clear_background(agent)
@@ -159,8 +184,18 @@ def bridge_routes(
         notify(agent)
 
     router = APIRouter()
-    router.include_router(_admin_router(store, gateway_digest, changed))
-    router.include_router(_local_router(store, backend, capabilities, service))
+    router.include_router(
+        _admin_router(
+            store,
+            gateway_digest,
+            changed,
+            ensure_workspace=ensure_workspace,
+            register_workspace=register_workspace,
+        )
+    )
+    router.include_router(
+        _local_router(store, backend, capabilities, service, workspaces=workspaces)
+    )
     router.include_router(create_bridge_router(service, hub))
     return router
 
