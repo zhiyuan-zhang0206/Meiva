@@ -200,3 +200,34 @@ it("starts advancing when a visible window gains focus and stops when it loses i
   });
   expect(write).toHaveBeenCalledTimes(2);
 });
+
+it("skips duplicate clear_chat_unread when selection already dispatched that revision", async () => {
+  const write = vi.fn().mockResolvedValue(undefined);
+  const viewing = viewingSource(true, true);
+  const isAttempted = vi.fn((agent: string, revision: string) => agent === row.agent && revision === "4");
+  const { result } = renderHook(
+    ({ agent, latest }) => useLiveReadState(agent, latest, write, viewing.source, isAttempted),
+    { initialProps: { agent: row, latest: "11" } },
+  );
+  act(() => result.current(true));
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+  expect(write).toHaveBeenCalledWith(row.agent, { action: "advance_chat_seen", up_to_seq: "11" });
+});
+
+it("does not retry failed clear_chat_unread or advance_chat_seen when row updates on rollback", async () => {
+  const write = vi.fn().mockRejectedValue(new Error("boom"));
+  const viewing = viewingSource(true, true);
+  const { result, rerender } = renderHook(
+    ({ agent, latest }) => useLiveReadState(agent, latest, write, viewing.source),
+    { initialProps: { agent: row, latest: "11" } },
+  );
+  act(() => result.current(true));
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+
+  // Simulate rollback creating a new row object reference with the same chat_view values.
+  rerender({ agent: { ...row, chat_view: { ...row.chat_view! } }, latest: "11" });
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(write).toHaveBeenCalledTimes(2);
+});

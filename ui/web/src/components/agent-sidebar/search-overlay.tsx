@@ -5,11 +5,11 @@ import { Search, X } from "lucide-react";
 import { useEffect } from "react";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { liveConversationAddress, liveConversationLabel, type ConversationAddress, type LiveConversationLink } from "@/lib/contracts/types";
+import { liveConversationLabel, type ConversationAddress, type LiveConversationLink } from "@/lib/contracts/types";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
-import { compareLiveAliases } from "./live-tree";
+import { compareLiveAliases, useSelectLiveRow } from "./live-tree";
 import { SEARCH_AGENTS } from "@/lib/shared-copy";
 
 const MAX_QUERY_LENGTH = 200;
@@ -30,6 +30,7 @@ export function SearchOverlay({
   onSelectLive?: (id: ConversationAddress) => void;
 }) {
   const showHidden = useStore((s) => s.showHiddenLiveAgents);
+  const selectLiveRow = useSelectLiveRow();
   const query = searchQuery.trim().slice(0, MAX_QUERY_LENGTH);
 
   // Esc closes the overlay.
@@ -103,7 +104,9 @@ export function SearchOverlay({
                 <button
                   type="button"
                   onClick={() => {
-                    onSelectLive?.(liveConversationAddress(agent));
+                    selectLiveRow(agent, (address) => {
+                      onSelectLive?.(address);
+                    });
                     onClose();
                   }}
                   className={cn("w-full items-center gap-2 px-3 py-2 text-left font-mono text-xs text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground", FLEX)}

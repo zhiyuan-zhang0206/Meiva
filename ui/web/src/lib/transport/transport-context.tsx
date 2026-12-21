@@ -63,6 +63,16 @@ export interface HostCommandCatalog {
   readonly load: (signal?: AbortSignal) => Promise<CommandItem[]>;
 }
 
+export interface QuestionSubmitFeedback {
+  readonly changed: boolean;
+  readonly error: string | null;
+  readonly retry?: { readonly intent: string; readonly key: string };
+}
+
+export function questionBatchIntent(agentId: string | number, body: AnswerQuestions): string {
+  return JSON.stringify({ agentId, body });
+}
+
 export interface LiveContinuationView {
   readonly address: ConversationAddress;
   readonly agent: AgentUuid;
@@ -91,9 +101,12 @@ export interface LiveContinuationView {
   readonly canStop: boolean;
   readonly pendingQuestions?: readonly QuestionDisplay[];
   readonly questionsFailed?: boolean;
+  readonly questionFeedback?: QuestionSubmitFeedback;
+  readonly inFlightQuestionIds?: readonly number[];
   readonly answerQuestions?: (
     body: AnswerQuestions, key: string,
   ) => Promise<{ kind: "settled" } | { kind: "changed"; open: QuestionDisplay[] }>;
+  readonly applyQuestions?: (open: QuestionDisplay[]) => void;
   readonly refreshQuestions?: () => Promise<void>;
   readonly steps?: AgentStepsSnapshot;
   readonly hasMoreOlder: boolean;
@@ -117,6 +130,7 @@ interface LiveChatView extends LiveRosterState {
   readonly agents: readonly LiveConversationLink[];
   readonly continuation?: LiveContinuationView;
   readonly updateView?: (agent: AgentUuid, change: LiveChatViewChange) => Promise<void>;
+  readonly beginReading?: (agent: AgentUuid | null) => void;
 }
 
 const LiveChatViewContext = createContext<LiveChatView | null>(null);

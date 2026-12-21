@@ -1,14 +1,24 @@
 "use client";
 
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { liveConversationLabel, type AgentUuid, type ConversationAddress, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 import { useStore } from "@/lib/state/store";
 import type { LiveChatClient } from "@/lib/transport/host/live";
-import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
+import type { LiveChatAgent, LiveRosterSnapshot } from "@/lib/transport/host/live-wire";
 import { LiveChatViewProvider, type HostCommandCatalog, type LiveContinuationView } from "@/lib/transport/transport-context";
 
+import {
+  addPendingChatView,
+  EMPTY_OPTIMISTIC_CHAT_VIEW,
+  projectRosterAgents,
+  pruneSettledRoster,
+  removePendingChatView,
+  setReadingAgent,
+  settlePendingChatView,
+  type OptimisticChatViewState,
+} from "./optimistic-view";
 import { useLiveReadState } from "./read-state";
 import { useLiveConversation } from "./view";
 import { useLiveWorkspaceTabs } from "./workspace-tabs";
@@ -29,10 +39,24 @@ export function LiveChat({ children, client, attachmentDigest }: {
   const queryClient = useQueryClient();
   const scope = useId();
   const selected = useStore((state) => state.activeId);
+  const rosterPrefixKey = useMemo(() => ["live-chat", "roster", scope] as const, [scope]);
   const rosterKey = useMemo(() => ["live-chat", "roster", scope, selected] as const, [scope, selected]);
+  const rosterKeyRef = useRef<readonly unknown[]>(rosterKey);
+  const mutationIdRef = useRef(0);
+  const settledSeqRef = useRef(0);
+  const latestAgentsRef = useRef<readonly LiveChatAgent[]>(EMPTY_ROSTER);
+  const clearDispatchedRef = useRef(new Map<AgentUuid, { revision: string; status: "pending" | "failed" }>());
+  const [optimistic, setOptimistic] = useState<OptimisticChatViewState>(EMPTY_OPTIMISTIC_CHAT_VIEW);
+
   const roster = useQuery({
     queryKey: rosterKey,
-    queryFn: ({ signal }) => client.roster(signal, selected),
+    queryFn: async ({ signal }): Promise<{ readonly snapshot: LiveRosterSnapshot; readonly startedAtSeq: number }> => {
+      const startedAtSeq = settledSeqRef.current;
+      const snapshot = await client.roster(signal, selected);
+      signal.throwIfAborted();
+      setOptimistic((prev) => pruneSettledRoster(prev, snapshot.agents, startedAtSeq));
+      return { snapshot, startedAtSeq };
+    },
     placeholderData: keepPreviousData,
     structuralSharing: false,
     gcTime: 0,
@@ -42,9 +66,51 @@ export function LiveChat({ children, client, attachmentDigest }: {
     retry: false,
   });
   const { isError, isFetching, isPending, isPlaceholderData, refetch } = roster;
-  const agents = isError ? EMPTY_ROSTER : roster.data?.agents ?? EMPTY_ROSTER;
+  const rawAgents = isError ? EMPTY_ROSTER : roster.data?.snapshot.agents ?? EMPTY_ROSTER;
+  const pollStartedAtSeq = roster.data?.startedAtSeq;
+
+  useLayoutEffect(() => {
+    rosterKeyRef.current = rosterKey;
+    latestAgentsRef.current = rawAgents;
+  }, [rawAgents, rosterKey]);
+
+  useEffect(() => {
+    const data = roster.data;
+    if (!data) return;
+    for (const row of data.snapshot.agents) {
+      const tracked = clearDispatchedRef.current.get(row.agent);
+      if (!tracked || !row.chat_view) continue;
+      if (
+        row.chat_view.manual_unread_revision === null ||
+        BigInt(row.chat_view.manual_unread_revision) > BigInt(tracked.revision)
+      ) {
+        clearDispatchedRef.current.delete(row.agent);
+      }
+    }
+  }, [roster.data]);
+
+  useEffect(() => {
+    for (const [agentId, tracked] of clearDispatchedRef.current) {
+      if (tracked.status !== "failed") continue;
+      const row = latestAgentsRef.current.find((candidate) => candidate.agent === agentId);
+      if (!row || selected === null || !rowMatches(row, selected)) {
+        clearDispatchedRef.current.delete(agentId);
+      }
+    }
+  }, [selected]);
+
+  const activeReadingAgent = useMemo(() => {
+    if (selected === null || optimistic.readingAgent === null) return null;
+    const row = rawAgents.find((candidate) => candidate.agent === optimistic.readingAgent);
+    return row && rowMatches(row, selected) ? optimistic.readingAgent : null;
+  }, [optimistic.readingAgent, rawAgents, selected]);
+
+  const agents = useMemo(
+    () => (isError ? EMPTY_ROSTER : projectRosterAgents(rawAgents, optimistic, activeReadingAgent, pollStartedAtSeq)),
+    [activeReadingAgent, isError, optimistic, pollStartedAtSeq, rawAgents],
+  );
   const unavailableHosts = isError || isPlaceholderData
-    ? NO_UNAVAILABLE_HOSTS : roster.data?.unavailableHosts ?? NO_UNAVAILABLE_HOSTS;
+    ? NO_UNAVAILABLE_HOSTS : roster.data?.snapshot.unavailableHosts ?? NO_UNAVAILABLE_HOSTS;
   const continuing = selected === null ? undefined : agents.find((row) => rowMatches(row, selected));
   const loading = isPending || (isPlaceholderData && selected !== null && continuing === undefined);
   const failed = isError;
@@ -91,19 +157,64 @@ export function LiveChat({ children, client, attachmentDigest }: {
     ? (id: string, signal: AbortSignal) => client.readAttachment(grant, id, signal)
     : undefined, [client, grant]);
   const invalidateRoster = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: rosterKey }, { cancelRefetch: false });
-  }, [queryClient, rosterKey]);
+    void queryClient.invalidateQueries({ queryKey: rosterKeyRef.current, exact: true }, { cancelRefetch: false });
+  }, [queryClient]);
   const continuation = useLiveConversation(grant, client, invalidateRoster);
-  const updateView = useCallback(async (agent: AgentUuid, change: LiveChatViewChange) => {
-    const currentAgents = queryClient.getQueryData<Awaited<ReturnType<LiveChatClient["roster"]>>>(rosterKey)?.agents ?? EMPTY_ROSTER;
-    const row = currentAgents.find((candidate) => candidate.agent === agent);
+  const beginReading = useCallback((target: AgentUuid | null) => {
+    setOptimistic((prev) => setReadingAgent(prev, target));
+  }, []);
+  const isManualClearAttempted = useCallback((target: AgentUuid, revision: string) => {
+    return clearDispatchedRef.current.get(target)?.revision === revision;
+  }, []);
+  const updateView = useCallback(async (target: AgentUuid, change: LiveChatViewChange) => {
+    const row = latestAgentsRef.current.find((candidate) => candidate.agent === target);
     if (!row) throw new Error("The Chat view is unavailable.");
-    await client.changeChatView(row, change);
-    await queryClient.invalidateQueries({ queryKey: rosterKey, exact: true });
-  }, [client, queryClient, rosterKey]);
-  const onReadingTail = useLiveReadState(continuing, continuation.observedPublication, updateView);
+    const mutationId = ++mutationIdRef.current;
+    if (change.action === "clear_chat_unread") {
+      clearDispatchedRef.current.set(target, { revision: change.observed_revision, status: "pending" });
+    }
+    setOptimistic((prev) => addPendingChatView(prev, { id: mutationId, agent: target, change }));
+    void queryClient.cancelQueries({ queryKey: rosterPrefixKey });
+    try {
+      const confirmed = await client.changeChatView(row, change);
+      const settledAtSeq = ++settledSeqRef.current;
+      if (change.action === "clear_chat_unread") {
+        const tracked = clearDispatchedRef.current.get(target);
+        if (tracked?.revision === change.observed_revision &&
+            (confirmed.manual_unread_revision === null ||
+              BigInt(confirmed.manual_unread_revision) > BigInt(change.observed_revision))) {
+          clearDispatchedRef.current.delete(target);
+        }
+      }
+      setOptimistic((prev) => settlePendingChatView(prev, mutationId, confirmed, settledAtSeq));
+      await queryClient.invalidateQueries({ queryKey: rosterKeyRef.current, exact: true });
+    } catch (error: unknown) {
+      if (change.action === "clear_chat_unread") {
+        const tracked = clearDispatchedRef.current.get(target);
+        if (tracked?.revision === change.observed_revision) {
+          clearDispatchedRef.current.set(target, { revision: change.observed_revision, status: "failed" });
+        }
+      }
+      setOptimistic((prev) => removePendingChatView(
+        prev,
+        mutationId,
+        change.action === "advance_chat_seen" ? target : undefined,
+      ));
+      if (queryClient.getQueryData(rosterKeyRef.current) === undefined) {
+        void queryClient.invalidateQueries({ queryKey: rosterKeyRef.current, exact: true }, { cancelRefetch: false });
+      }
+      throw error;
+    }
+  }, [client, queryClient, rosterPrefixKey]);
+  const onReadingTail = useLiveReadState(
+    continuing,
+    continuation.observedPublication,
+    updateView,
+    undefined,
+    isManualClearAttempted,
+  );
   const value = useMemo(() => ({
-    agents, updateView, loading, unavailableHosts,
+    agents, updateView, beginReading, loading, unavailableHosts,
     failure: failed ? { retry: () => { void refetch({ cancelRefetch: false }); }, retrying: isFetching } : undefined,
     continuation: selected === null || continuing === undefined ? undefined : {
       ...continuation, address: selected, agent: continuing.agent,
@@ -124,7 +235,7 @@ export function LiveChat({ children, client, attachmentDigest }: {
       readActivity,
     },
   }), [
-    attachmentUploads, closeWorkspaceTab, hostCommands, continuation, files.active, files.tabs, agents, continuing, onReadingTail,
+    attachmentUploads, beginReading, closeWorkspaceTab, hostCommands, continuation, files.active, files.tabs, agents, continuing, onReadingTail,
     openWorkspaceFile, readActivity, readAttachment, readDocument, failed, isFetching, loading, refetch, selected, unavailableHosts, updateView, workspace,
   ]);
   return (

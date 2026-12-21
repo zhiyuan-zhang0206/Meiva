@@ -4,12 +4,14 @@ import { USER_SEND_OPERATION_PREFIX } from "@/lib/contracts/constants-generated"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { isHostQuote, type AnswerQuestions, type ChatQuote } from "@/lib/contracts/types";
+import { errMsg } from "@/lib/contracts/errors";
+import { isHostQuote, type AnswerQuestions, type ChatQuote, type QuestionDisplay } from "@/lib/contracts/types";
 import { FLEX } from "@/lib/layout/layout";
+import { useStore } from "@/lib/state/store";
 import type { LiveChatClient, LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent, TimelinePageV4 } from "@/lib/transport/host/live-wire";
 import { ApiError } from "@/lib/transport/api";
-import { useWallNow } from "@/lib/transport/transport-context";
+import { questionBatchIntent, useWallNow, type QuestionSubmitFeedback } from "@/lib/transport/transport-context";
 
 import {
   applyItemDelta,
@@ -49,6 +51,8 @@ export function useLiveConversation(
   const [loadedScope, setLoadedScope] = useState<string | undefined>(undefined);
   const [loadFailed, setLoadFailed] = useState(false);
   const [snapshotEpoch, setSnapshotEpoch] = useState(0);
+  const [inFlightQuestions, setInFlightQuestions] = useState<ReadonlyMap<string, readonly number[]>>(() => new Map());
+  const [questionFeedbacks, setQuestionFeedbacks] = useState<ReadonlyMap<string, QuestionSubmitFeedback>>(() => new Map());
 
   const agent = row?.agent;
   const scope = row ? `${row.node}:${row.agent}:${row.harness}:${row.alias ?? ""}` : undefined;
@@ -124,6 +128,99 @@ export function useLiveConversation(
   const refreshQuestions = useCallback(async () => {
     await queryClient.refetchQueries({ queryKey: questionsKey, exact: true }, { cancelRefetch: false });
   }, [queryClient, questionsKey]);
+  const applyQuestions = useCallback((open: QuestionDisplay[]) => {
+    queryClient.setQueryData<QuestionDisplay[]>(questionsKey, open);
+  }, [queryClient, questionsKey]);
+  const inFlightQuestionIds = useMemo(
+    () => (scope ? inFlightQuestions.get(scope) : undefined),
+    [inFlightQuestions, scope],
+  );
+  const questionFeedback = useMemo(
+    () => (scope ? questionFeedbacks.get(scope) : undefined),
+    [questionFeedbacks, scope],
+  );
+  const pendingQuestions = useMemo(() => {
+    if (!questions.isFetchedAfterMount) return [];
+    const rows = questions.data ?? [];
+    if (!inFlightQuestionIds?.length) return rows;
+    const hidden = new Set(inFlightQuestionIds);
+    return rows.filter((q) => !hidden.has(q.id));
+  }, [inFlightQuestionIds, questions.data, questions.isFetchedAfterMount]);
+  const answerQuestions = useCallback(async (body: AnswerQuestions, operationKey: string) => {
+    if (!row || !scope) throw new Error("Missing live Chat grant.");
+    const targetRow = row;
+    const targetScope = scope;
+    const targetKey = questionsKey;
+    const submittedIds = body.expected_ids;
+    const submittedSet = new Set(submittedIds);
+    const intent = questionBatchIntent(targetRow.agent, body);
+    const previous = queryClient.getQueryData<QuestionDisplay[]>(targetKey);
+
+    setInFlightQuestions((prev) => {
+      const next = new Map(prev);
+      const merged = new Set([...(prev.get(targetScope) ?? []), ...submittedIds]);
+      next.set(targetScope, [...merged]);
+      return next;
+    });
+    setQuestionFeedbacks((prev) => {
+      if (!prev.has(targetScope)) return prev;
+      const next = new Map(prev);
+      next.delete(targetScope);
+      return next;
+    });
+    queryClient.setQueryData<QuestionDisplay[]>(targetKey, (current) =>
+      (current ?? []).filter((q) => !submittedSet.has(q.id)),
+    );
+    void queryClient.cancelQueries({ queryKey: targetKey, exact: true });
+
+    const clearInFlight = () => {
+      setInFlightQuestions((prev) => {
+        const current = prev.get(targetScope);
+        if (!current) return prev;
+        const remaining = current.filter((id) => !submittedSet.has(id));
+        const next = new Map(prev);
+        if (remaining.length > 0) next.set(targetScope, remaining);
+        else next.delete(targetScope);
+        return next;
+      });
+    };
+
+    try {
+      const result = await client.answerQuestions(targetRow, body, operationKey);
+      clearInFlight();
+      if (result.kind === "changed") {
+        queryClient.setQueryData<QuestionDisplay[]>(targetKey, result.open);
+        setQuestionFeedbacks((prev) => {
+          const next = new Map(prev);
+          next.set(targetScope, { changed: true, error: null });
+          return next;
+        });
+        return result;
+      }
+      useStore.getState().clearQuestionDrafts(targetRow.agent, submittedIds);
+      return result;
+    } catch (error: unknown) {
+      clearInFlight();
+      queryClient.setQueryData<QuestionDisplay[]>(targetKey, (current) => {
+        if (!previous) return current ?? [];
+        const byId = new Map<number, QuestionDisplay>((current ?? []).map((q) => [q.id, q]));
+        for (const q of previous) {
+          if (!byId.has(q.id)) byId.set(q.id, q);
+        }
+        return [...byId.values()].sort((a, b) => a.id - b.id);
+      });
+      setQuestionFeedbacks((prev) => {
+        const next = new Map(prev);
+        next.set(targetScope, {
+          changed: false,
+          error: `Submit failed: ${errMsg(error)}`,
+          retry: { intent, key: operationKey },
+        });
+        return next;
+      });
+      throw error;
+    }
+  }, [client, queryClient, questionsKey, row, scope]);
 
   const stop = useMutation({
     mutationFn: ({ grant, turnId }: { grant: LiveChatAgent; turnId: string }) => client.stop(grant, turnId),
@@ -226,12 +323,12 @@ export function useLiveConversation(
     readerLoadingOlder: readerPull && loadingOlder,
     loadOlder,
     submit,
-    pendingQuestions: questions.isFetchedAfterMount ? questions.data ?? [] : [],
+    pendingQuestions,
     questionsFailed: questions.isError,
-    answerQuestions: (body: AnswerQuestions, operationKey: string) => {
-      if (!row) throw new Error("Missing live Chat grant.");
-      return client.answerQuestions(row, body, operationKey);
-    },
+    questionFeedback,
+    inFlightQuestionIds,
+    answerQuestions,
+    applyQuestions,
     refreshQuestions,
     steps: stepsQuery.isError ? undefined : stepsQuery.data,
     stop: () => {

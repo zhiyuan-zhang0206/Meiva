@@ -8,9 +8,11 @@ import type { QuestionDisplay } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { useStore } from "@/lib/state/store";
+import type { QuestionSubmitFeedback } from "@/lib/transport/transport-context";
 
 export function QuestionPanel<T extends QuestionDisplay>({
   agentId, questions, failed, maxWidthCss, answer, onSettled, onChanged, answerable,
+  feedback, preservedDraftIds,
 }: {
   agentId: string | number;
   questions: readonly T[];
@@ -20,6 +22,8 @@ export function QuestionPanel<T extends QuestionDisplay>({
   answerable?: boolean;
   onSettled: (ids: number[]) => void | Promise<void>;
   onChanged: (open: T[]) => void;
+  feedback?: QuestionSubmitFeedback;
+  preservedDraftIds?: readonly number[];
 }) {
   const expanded = useStore((s) => !s.questionPanelCollapsed[agentId]);
   const toggleQuestionPanel = useStore((s) => s.toggleQuestionPanel);
@@ -50,6 +54,8 @@ export function QuestionPanel<T extends QuestionDisplay>({
                 answerable={answerable}
                 onSettled={onSettled}
                 onChanged={onChanged}
+                feedback={feedback}
+                preservedDraftIds={preservedDraftIds}
               />
             </div>
             <button

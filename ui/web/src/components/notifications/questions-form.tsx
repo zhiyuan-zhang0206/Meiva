@@ -15,6 +15,7 @@ import { newOperationKey } from "@/lib/transport/operation-key";
 
 import { EMPTY_DRAFT, type QuestionDraft } from "@/lib/state/question-drafts-plan";
 import { useStore } from "@/lib/state/store";
+import { questionBatchIntent, type QuestionSubmitFeedback } from "@/lib/transport/transport-context";
 
 import { QuestionForm, answerFromDraft } from "./question-form";
 
@@ -32,6 +33,7 @@ export type QuestionBatchAnswer<T extends QuestionDisplay> = (
 
 export function QuestionBatchForm<T extends QuestionDisplay>({
   agentId, questions, answer, expanded = true, onSettled, onChanged, className, answerable = true,
+  feedback, preservedDraftIds,
 }: {
   agentId: string | number;
   questions: readonly T[];
@@ -41,6 +43,8 @@ export function QuestionBatchForm<T extends QuestionDisplay>({
   onSettled: (ids: number[]) => void | Promise<void>;
   onChanged: (open: T[]) => void;
   className?: string;
+  feedback?: QuestionSubmitFeedback;
+  preservedDraftIds?: readonly number[];
 }) {
   const { formatAbsolute, formatShort } = useTimeFormat();
   const ordered = useMemo(() => [...questions].sort((a, b) => a.id - b.id), [questions]);
@@ -57,11 +61,14 @@ export function QuestionBatchForm<T extends QuestionDisplay>({
   const draftOf = (id: number): QuestionDraft => drafts?.[id] ?? EMPTY_DRAFT;
 
   // meiva:note
-  // A question that is no longer open leaves no draft behind.
+  // A question that is no longer open leaves no draft behind, except IDs still in flight.
   const openIds = useMemo(() => ordered.map((q) => q.id), [ordered]);
   useEffect(() => {
-    pruneQuestionDrafts(agentId, openIds);
-  }, [agentId, openIds, pruneQuestionDrafts]);
+    const keepIds = preservedDraftIds && preservedDraftIds.length > 0
+      ? [...openIds, ...preservedDraftIds]
+      : openIds;
+    pruneQuestionDrafts(agentId, keepIds);
+  }, [agentId, openIds, preservedDraftIds, pruneQuestionDrafts]);
 
   const index = Math.max(0, ordered.findIndex((q) => q.id === selectedId));
   const question = ordered.at(index);
@@ -92,8 +99,12 @@ export function QuestionBatchForm<T extends QuestionDisplay>({
     setError(null);
     setChanged(false);
     try {
-      const intent = JSON.stringify({ agentId, body });
-      if (attempt.current?.intent !== intent) attempt.current = { intent, key: newOperationKey() };
+      const intent = questionBatchIntent(agentId, body);
+      if (attempt.current?.intent !== intent) {
+        attempt.current = feedback?.retry?.intent === intent
+          ? feedback.retry
+          : { intent, key: newOperationKey() };
+      }
       const result = await answer(body, attempt.current.key);
       if (result.kind === "changed") {
         setChanged(true);
@@ -140,8 +151,8 @@ export function QuestionBatchForm<T extends QuestionDisplay>({
             onDraftChange={(nextDraft) => setQuestionDraft(agentId, question.id, nextDraft)}
           />
         </ScrollArea>
-        {changed && <p role="status" className="px-4 pb-2 text-xs text-muted-foreground">The questions changed. Review them and submit again.</p>}
-        {error && <p role="alert" className="px-4 pb-2 text-xs text-destructive">{error}</p>}
+        {(changed || feedback?.changed === true) && <p role="status" className="px-4 pb-2 text-xs text-muted-foreground">The questions changed. Review them and submit again.</p>}
+        {(error ?? feedback?.error) && <p role="alert" className="px-4 pb-2 text-xs text-destructive">{error ?? feedback?.error}</p>}
       </div>
       <div className={cn("min-h-11 items-center gap-2 py-1.5", expanded ? "pl-11 pr-1.5" : "pl-11 pr-4 justify-end", FLEX)}>
         <time

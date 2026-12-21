@@ -12,6 +12,7 @@ export function useLiveReadState(
   observedPublication: string | null,
   update: (agent: AgentUuid, change: LiveChatViewChange) => Promise<void>,
   viewingSource?: DocumentViewingSource,
+  isManualClearAttempted?: (agent: AgentUuid, revision: string) => boolean,
 ) {
   const viewing = useDocumentViewing(viewingSource);
   const scope = row && `${row.agent}:${row.node}`;
@@ -33,9 +34,10 @@ export function useLiveReadState(
     const active = attempt.current ??= { scope, entryRevision: revision, entered: false, cursor: "0" };
     if (!viewing || reading !== scope) return;
     if (!active.entered && row.capabilities.clear_chat_unread && revision !== null &&
-        active.entryRevision === revision) {
+        active.entryRevision === revision &&
+        !isManualClearAttempted?.(row.agent, revision)) {
       void update(row.agent, { action: "clear_chat_unread", observed_revision: revision }).catch(() => {
-        active.entered = false;
+        // Keep active.entered true so an optimistic rollback re-render cannot loop retries.
       });
     }
     active.entered = true;
@@ -44,10 +46,10 @@ export function useLiveReadState(
         BigInt(observedPublication) > BigInt(active.cursor)) {
       active.cursor = observedPublication;
       void update(row.agent, { action: "advance_chat_seen", up_to_seq: observedPublication }).catch(() => {
-        if (active.cursor === observedPublication) active.cursor = "0";
+        // Keep active.cursor at the failed seq so an optimistic rollback re-render cannot loop retries.
       });
     }
-  }, [observedPublication, reading, row, scope, update, viewing]);
+  }, [isManualClearAttempted, observedPublication, reading, row, scope, update, viewing]);
 
   return onReadingTail;
 }

@@ -427,8 +427,11 @@ function HomeContent({
                     agentId={resumed.agent}
                     questions={resumed.pendingQuestions ?? []} failed={resumed.questionsFailed === true}
                     maxWidthCss={contentColumnMaxWidth} answer={resumed.answerQuestions}
-                    onSettled={resumed.refreshQuestions} onChanged={resumed.refreshQuestions}
+                    onSettled={resumed.refreshQuestions}
+                    onChanged={resumed.applyQuestions ?? resumed.refreshQuestions}
                     answerable={resumed.canSend}
+                    feedback={resumed.questionFeedback}
+                    preservedDraftIds={resumed.inFlightQuestionIds}
                   />
                 )}
                 <Composer

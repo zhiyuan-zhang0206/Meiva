@@ -3,10 +3,14 @@ import { renderWithBrowser } from "@/test-support/render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 
+import { QuestionPanel } from "@/components/conversation/pending-questions";
 import { TimelineView } from "@/components/timeline";
+import type { PendingQuestion } from "@/lib/contracts/types";
+import { useStore } from "@/lib/state/store";
 import { createLiveChatClient, type LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent, TimelineItemV4, TimelinePageV4 } from "@/lib/transport/host/live-wire";
 import { WallClockProvider } from "@/lib/transport/transport-context";
+import { deferred, type Deferred } from "@/test-support/deferred";
 
 import { useLiveConversation } from "./view";
 
@@ -270,5 +274,127 @@ describe("useLiveConversation v4 single-track flow", () => {
     await waitFor(() => expect(screen.getByTestId("loading").textContent).toBe("false"));
     expect(screen.getByTestId("run-status").textContent).toBe("idle");
     expect(container.querySelectorAll("[data-testid=working-ring]")).toHaveLength(0);
+  });
+});
+
+describe("useLiveConversation optimistic question submission", () => {
+  function q(id: number): PendingQuestion {
+    return {
+      id,
+      title: `Question ${id}`,
+      content: null,
+      created_at: "2026-12-21T00:00:00Z",
+      question: { type: "text" },
+    };
+  }
+
+  function renderQuestionHarness(initialOpen: PendingQuestion[]) {
+    const scope = { roster: { agents: [row], unavailableHosts: [] } };
+    const answers: { body: unknown; reply: Deferred<unknown> }[] = [];
+    const client = createLiveChatClient(
+      () => scope,
+      (path, _signal, body) => {
+        if (path.endsWith("/questions")) return Promise.resolve({ open: initialOpen });
+        if (path.endsWith("/questions/answers")) {
+          const reply = deferred<unknown>();
+          answers.push({ body, reply });
+          return reply.promise;
+        }
+        if (path.includes("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
+        if (path.includes("/timeline?")) return Promise.resolve(v4Page([]));
+        return Promise.reject(new Error(`unexpected ${path}`));
+      },
+      (_path, signal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true })),
+    );
+
+    function QuestionHarness() {
+      const conv = useLiveConversation(row, client);
+      return (
+        <QuestionPanel
+          agentId={row.agent}
+          questions={conv.pendingQuestions}
+          failed={conv.questionsFailed}
+          answer={conv.answerQuestions}
+          onSettled={conv.refreshQuestions}
+          onChanged={conv.applyQuestions}
+          feedback={conv.questionFeedback}
+          preservedDraftIds={conv.inFlightQuestionIds}
+        />
+      );
+    }
+
+    useStore.setState({ questionDrafts: {}, questionPanelCollapsed: {} });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithBrowser(
+      <WallClockProvider wallNow={() => Date.parse("2026-12-21T00:00:05Z")}>
+        <QueryClientProvider client={qc}>
+          <QuestionHarness />
+        </QueryClientProvider>
+      </WallClockProvider>,
+    );
+    return { answers, qc };
+  }
+
+  it("dismisses at 0ms on submit, preserves drafts until settled, and clears drafts on settled", async () => {
+    const { answers } = renderQuestionHarness([q(1)]);
+    const input = await screen.findByRole<HTMLTextAreaElement>("textbox");
+    fireEvent.change(input, { target: { value: "Ship it" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+
+    expect(screen.queryByTestId("pending-questions")).toBeNull();
+    expect(useStore.getState().questionDrafts[AGENT]?.[1]?.text).toBe("Ship it");
+    await waitFor(() => expect(answers).toHaveLength(1));
+
+    await act(async () => {
+      const submitted = answers[0].body as { operation_key: string };
+      answers[0].reply.resolve({ agent: AGENT, operation_key: submitted.operation_key, inbox_id: 1 });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(useStore.getState().questionDrafts[AGENT]).toBeUndefined());
+  });
+
+  it("restores latest open questions with changed notice and preserves still-open drafts on questions_changed", async () => {
+    const { answers } = renderQuestionHarness([q(1), q(2)]);
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "keep me" } });
+    fireEvent.click(screen.getByRole("button", { name: "Next question" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "drop me" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+
+    expect(screen.queryByTestId("pending-questions")).toBeNull();
+    await waitFor(() => expect(answers).toHaveLength(1));
+
+    await act(async () => {
+      answers[0].reply.resolve({ code: "questions_changed", open: [q(1), q(3)] });
+      await Promise.resolve();
+    });
+
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "The questions changed. Review them and submit again.",
+    );
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("keep me");
+    expect(useStore.getState().questionDrafts[AGENT]?.[2]).toBeUndefined();
+  });
+
+  it("rolls back open questions, shows error, preserves drafts, and reuses the operation key on failure", async () => {
+    const { answers } = renderQuestionHarness([q(1)]);
+    fireEvent.change(await screen.findByRole("textbox"), { target: { value: "retry me" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+
+    expect(screen.queryByTestId("pending-questions")).toBeNull();
+    await waitFor(() => expect(answers).toHaveLength(1));
+    const firstKey = (answers[0].body as { operation_key: string }).operation_key;
+
+    await act(async () => {
+      answers[0].reply.reject(new TypeError("network down"));
+      await Promise.resolve();
+    });
+
+    expect((await screen.findByRole("alert")).textContent).toContain("Submit failed: network down");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("retry me");
+
+    fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    expect((answers[1].body as { operation_key: string }).operation_key).toBe(firstKey);
   });
 });

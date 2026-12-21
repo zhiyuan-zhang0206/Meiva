@@ -229,6 +229,59 @@ it("dispatches sidebar actions while still rendering the supplied roster snapsho
   expect(updateView).toHaveBeenNthCalledWith(4, agent, { action: "clear_chat_unread", observed_revision: "19" });
 });
 
+it("triggers clear_chat_unread immediately when clicking an unselected manually unread row while visible", () => {
+  const agent = "0190a000-0000-7000-8000-000000002103" as const;
+  const updateView = vi.fn().mockResolvedValue(undefined);
+  const roster = [{
+    agent,
+    alias: "2699",
+    chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: "21" },
+    capabilities: { clear_chat_unread: true },
+  }] as const;
+
+  wrap(
+    <LiveChatViewProvider value={{ agents: roster, updateView, loading: false }}>
+      <AgentSidebar {...handlers} liveAgents={roster} />
+    </LiveChatViewProvider>,
+    { activeId: null },
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "#2103" }));
+  expect(useStore.getState().activeId).toBe(2699);
+  expect(updateView).toHaveBeenCalledWith(agent, {
+    action: "clear_chat_unread",
+    observed_revision: "21",
+  });
+});
+
+it("does not clear unread when clicking a row while the document is hidden", () => {
+  const agent = "0190a000-0000-7000-8000-000000002104" as const;
+  const updateView = vi.fn().mockResolvedValue(undefined);
+  const beginReading = vi.fn();
+  const roster = [{
+    agent,
+    alias: "2700",
+    chat_view: { hidden: false, unread: true, seen_seq: "0", manual_unread_revision: "22" },
+    capabilities: { clear_chat_unread: true, advance_chat_seen: true },
+  }] as const;
+
+  const original = Object.getOwnPropertyDescriptor(document, "visibilityState");
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+  try {
+    wrap(
+      <LiveChatViewProvider value={{ agents: roster, updateView, beginReading, loading: false }}>
+        <AgentSidebar {...handlers} liveAgents={roster} />
+      </LiveChatViewProvider>,
+      { activeId: null },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "#2104" }));
+    expect(updateView).not.toHaveBeenCalled();
+    expect(beginReading).not.toHaveBeenCalled();
+  } finally {
+    if (original) Object.defineProperty(document, "visibilityState", original);
+  }
+});
+
 it("counts only active hidden subagents in live sidebar fallback badge to match Inspector", () => {
   const agent = "0190a000-0000-7000-8000-000000002102" as const;
   const inspect = vi.fn();

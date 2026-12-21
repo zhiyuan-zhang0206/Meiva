@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 
 import * as Popover from "@radix-ui/react-popover";
 import { Eye, EyeOff, Mail } from "lucide-react";
+import { useCallback } from "react";
 
 import { AGENT_ROW_SELECTION_CLASS, AgentHoverDetails, AgentRowPill, AgentRowWorkingSlot, ATTENTION_BAR_CLASS, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
 import { activeLiveSubagents, RowActivity } from "@/components/agents/row-activity";
@@ -74,12 +75,43 @@ export function LiveAgentTree({ rows, ...actions }: TreeActions & {
   return rows.map((node) => render(node, 0));
 }
 
+export function useSelectLiveRow() {
+  const live = useLiveChatView();
+  const updateView = live?.updateView;
+  const beginReading = live?.beginReading;
+  const showToast = useStore((s) => s.showToast);
+  return useCallback((
+    link: LiveConversationLink,
+    onSelect: (address: ConversationAddress, agent: AgentUuid) => void,
+  ) => {
+    onSelect(liveConversationAddress(link), link.agent);
+    if (typeof document === "undefined" || document.visibilityState !== "visible") return;
+    const view = link.chat_view;
+    if (view?.manual_unread_revision && link.capabilities?.clear_chat_unread) {
+      beginReading?.(link.capabilities.advance_chat_seen ? link.agent : null);
+      if (updateView) {
+        void updateView(link.agent, {
+          action: "clear_chat_unread",
+          observed_revision: view.manual_unread_revision,
+        }).catch(() => {
+          showToast("Could not clear the unread mark");
+        });
+      }
+    } else if (view?.unread && !view.manual_unread_revision && link.capabilities?.advance_chat_seen) {
+      beginReading?.(link.agent);
+    } else {
+      beginReading?.(null);
+    }
+  }, [beginReading, showToast, updateView]);
+}
+
 function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectActivity, hoverDetails }: TreeActions & {
   node: LiveNode;
   depth: number;
   renderChild: (node: LiveNode, depth: number) => React.ReactNode;
 }) {
   const updateView = useLiveChatView()?.updateView;
+  const selectLiveRow = useSelectLiveRow();
   const showToast = useStore((s) => s.showToast);
   const link = node.link;
   const address = liveConversationAddress(link);
@@ -117,10 +149,7 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                     aria-current={selected ? "true" : undefined}
                     onClick={() => {
                       dismissHover();
-                      onSelect(address, link.agent);
-                      if (selected && view?.manual_unread_revision && link.capabilities?.clear_chat_unread) {
-                        void change({ action: "clear_chat_unread", observed_revision: view.manual_unread_revision });
-                      }
+                      selectLiveRow(link, onSelect);
                     }}
                     onMouseEnter={onMouseEnter}
                     onMouseLeave={onMouseLeave}
