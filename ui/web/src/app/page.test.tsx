@@ -511,3 +511,72 @@ it("renders no composer dock bar when an agent has no active dock items", () => 
   wrap(<HomePageView {...props} selectedAddress={405} continuation={continuation} />);
   expect(screen.queryByTestId("composer-dock")).toBeNull();
 });
+
+it("unmounts the previous agent dock cleanly when switching agents and keeps status above the single dock", () => {
+  const props = homePageProps();
+  const agentA = makeContinuation({
+    address: 101,
+    agent: "0190a000-0000-7000-8000-000000000101",
+    label: "an agent",
+    status: null,
+    inspector: {
+      node: "fixture-node",
+      harness: "claude_code",
+      shells: [{
+        task_id: "shell-1",
+        kind: "shell",
+        source: "platform",
+        status: "running",
+        label: "dev server",
+        inspectable: true,
+      }],
+      subagents: [{
+        source: "harness",
+        external_id: "worker-1",
+        label: "Worker",
+        status: "running",
+        harness: "claude_code",
+        node: "fixture-node",
+        display_to_user: true,
+        active_shells_count: 0,
+        active_schedules_count: 0,
+        active_workers_count: 0,
+        working: true,
+      }],
+    },
+  });
+  const agentBBase = makeContinuation({
+    address: 202,
+    agent: "0190a000-0000-7000-8000-000000000202",
+    label: "an agent",
+    status: null,
+    steps: {
+      goal: "Ship bug fix",
+      steps: [
+        { title: "Verify fix", status: "in_progress", status_changed_at: "2026-12-21T09:00:00Z" },
+      ],
+      updated_at: "2026-12-21T09:00:00Z",
+      max_visible_items: 6,
+    },
+  });
+
+  const view = wrap(<HomePageView {...props} selectedAddress={101} continuation={agentA} />);
+  expect(screen.getAllByTestId("composer-dock")).toHaveLength(1);
+  expect(screen.getByTestId("dock-tab-running")).toBeTruthy();
+
+  view.rerender(<HomePageView {...props} selectedAddress={202} continuation={agentBBase} />);
+  expect(screen.getAllByTestId("composer-dock")).toHaveLength(1);
+  expect(screen.queryByTestId("dock-tab-running")).toBeNull();
+  expect(screen.getByTestId("dock-tab-steps")).toBeTruthy();
+
+  const agentBWithStatus = {
+    ...agentBBase,
+    status: <p role="alert">Could not confirm the send.</p>,
+  };
+  view.rerender(<HomePageView {...props} selectedAddress={202} continuation={agentBWithStatus} />);
+  const docks = screen.getAllByTestId("composer-dock");
+  expect(docks).toHaveLength(1);
+  expect(screen.queryByTestId("dock-tab-running")).toBeNull();
+  expect(screen.getByTestId("dock-tab-steps")).toBeTruthy();
+  expect(follows(screen.getByRole("alert"), docks[0])).toBe(true);
+});

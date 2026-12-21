@@ -57,7 +57,6 @@ export function useLiveConversation(
   const agent = row?.agent;
   const scope = row ? `${row.node}:${row.agent}:${row.harness}:${row.alias ?? ""}` : undefined;
   const canSend = row?.capabilities.submit === true;
-  const canStop = row?.capabilities.stop === true;
   const sendError = agent === undefined ? undefined : sendErrors.get(agent);
 
   const applySnapshot = useCallback((page: TimelinePageV4, currentScope: string) => {
@@ -243,6 +242,7 @@ export function useLiveConversation(
   const observedPublication = useMemo(() => latestAssistantSeq(ordered), [ordered]);
   const available = row !== undefined && loadedScope === scope && !loadFailed;
   const hasActive = available && (working || activeTurnId !== null || hasActiveItem(ordered));
+  const canStop = available && row.capabilities.stop && activeTurnId !== null;
   const stopUnconfirmed = stop.isError && stop.variables.grant.agent === agent;
 
   function setSendError(targetAgent: string, error?: string) {

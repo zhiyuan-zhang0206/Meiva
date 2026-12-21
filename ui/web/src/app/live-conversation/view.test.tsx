@@ -3,6 +3,7 @@ import { renderWithBrowser } from "@/test-support/render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 
+import { Composer } from "@/components/conversation/composer";
 import { UnifiedComposerDock } from "@/components/conversation/dock/unified-composer-dock";
 import { TimelineView } from "@/components/timeline";
 import { withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
@@ -339,6 +340,71 @@ describe("useLiveConversation v4 single-track flow", () => {
       "inbox:1",
       "inbox:55",
     ]);
+  });
+
+  it("derives canStop from active_turn_id and shows Send vs Stop in Composer", async () => {
+    const idleAgent: LiveChatAgent = { ...row, agent: "0190a000-0000-7000-8000-000000450111", alias: "111" };
+    const busyAgent: LiveChatAgent = { ...row, agent: "0190a000-0000-7000-8000-000000450222", alias: "222" };
+    const scope = { roster: { agents: [idleAgent, busyAgent], unavailableHosts: [] } };
+    const idlePageReply = deferred<TimelinePageV4>();
+    const client = createLiveChatClient(
+      () => scope,
+      (path) => {
+        if (path.includes("/questions")) return Promise.resolve({ open: [] });
+        if (path.includes("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
+        if (path.includes(busyAgent.agent) && path.includes("/timeline?")) {
+          return Promise.resolve(v4Page([], { active_turn_id: "turn-active", run_status: "running", working: true }));
+        }
+        if (path.includes(idleAgent.agent) && path.includes("/timeline?")) {
+          return idlePageReply.promise;
+        }
+        return Promise.reject(new Error(`unexpected ${path}`));
+      },
+      (_path, signal) => new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true })),
+    );
+
+    const diagnostics = { warn: () => undefined, error: () => undefined };
+    function StopHarness({ active }: { readonly active: LiveChatAgent }) {
+      const conv = useLiveConversation(active, client);
+      const mode = conv.canStop ? "busy" : conv.canSend ? "idle" : "disabled";
+      return (
+        <>
+          <div data-testid="can-stop">{String(conv.canStop)}</div>
+          <Composer
+            diagnostics={diagnostics}
+            mode={mode}
+            canSend={conv.canSend}
+            onSend={conv.submit}
+            onStop={conv.stop}
+          />
+        </>
+      );
+    }
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const renderView = (active: LiveChatAgent) => (
+      <WallClockProvider wallNow={() => Date.parse("2026-12-21T00:00:05Z")}>
+        <QueryClientProvider client={qc}>
+          <StopHarness active={active} />
+        </QueryClientProvider>
+      </WallClockProvider>
+    );
+
+    const { rerender } = renderWithBrowser(renderView(busyAgent));
+    await waitFor(() => expect(screen.getByTestId("can-stop").textContent).toBe("true"));
+    expect(screen.getByTestId("composer-send").getAttribute("aria-label")).toBe("Stop current turn");
+
+    // Switching to another agent whose snapshot is still loading must not expose the previous agent's active turn.
+    rerender(renderView(idleAgent));
+    expect(screen.getByTestId("can-stop").textContent).toBe("false");
+    expect(screen.getByTestId("composer-send").getAttribute("aria-label")).toBe("Send message");
+
+    await act(async () => {
+      idlePageReply.resolve(v4Page([], { active_turn_id: null, run_status: "idle", working: false }));
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("can-stop").textContent).toBe("false");
+    expect(screen.getByTestId("composer-send").getAttribute("aria-label")).toBe("Send message");
   });
 });
 

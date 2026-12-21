@@ -448,7 +448,7 @@ function HomeContent({
               {resumed?.status}
               {resumed && (
                 <UnifiedComposerDock
-                  key={resumed.agent}
+                  key={`dock:${resumed.agent}`}
                   agentId={resumed.agent}
                   maxWidthCss={contentColumnMaxWidth}
                   questions={resumed.pendingQuestions ?? NO_QUESTIONS}
@@ -469,7 +469,7 @@ function HomeContent({
                 />
               )}
               <Composer
-                key={resumed?.agent}
+                key={`composer:${resumed?.agent ?? "none"}`}
                 draftAddress={resumed?.agent}
                 diagnostics={diagnostics}
                 quoteAddress={resumed?.agent}
