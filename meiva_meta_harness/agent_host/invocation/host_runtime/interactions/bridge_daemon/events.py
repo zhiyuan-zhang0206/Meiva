@@ -1,7 +1,8 @@
 """Transactional Bridge event replay writing directly into Timeline v4 `timeline_items`."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from hashlib import sha256
 from itertools import pairwise
 from sqlite3 import Connection, IntegrityError
@@ -338,6 +339,41 @@ def _complete_inbox_in_context(
             raise ValueError("Malformed Bridge inbox ack row")
 
 
+def _parse_utc(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed.astimezone(UTC) if parsed.utcoffset() is not None else None
+
+
+def _non_negative_span(
+    started_at: str | None, ended_at: str | None
+) -> tuple[str | None, str | None]:
+    start = _parse_utc(started_at)
+    end = _parse_utc(ended_at)
+    if start is not None and end is not None and end < start:
+        return started_at, None
+    return started_at, ended_at
+
+
+def _preserve_item_timing(
+    conn: Connection, item_id: str, write: TimelineItemWrite
+) -> TimelineItemWrite:
+    existing = _STORE.get_item(conn, item_id)
+    if existing is None:
+        started_at, ended_at = _non_negative_span(write.started_at, write.ended_at)
+    else:
+        started_at = existing.started_at or write.started_at
+        ended_at = write.ended_at or existing.ended_at
+        started_at, ended_at = _non_negative_span(started_at, ended_at)
+    if started_at == write.started_at and ended_at == write.ended_at:
+        return write
+    return replace(write, started_at=started_at, ended_at=ended_at)
+
+
 def _apply_bridge_event(
     conn: Connection, binding: BridgeBinding, event: BridgeEvent
 ) -> TimelineItemV4 | None:
@@ -359,21 +395,17 @@ def _apply_bridge_event(
                 if item.item.activity_pending
                 else TimelineItemStatus.COMPLETED
             )
-            return _STORE.upsert_item(
-                conn,
-                timeline_item_write_from_item(
-                    item.item,
-                    item_id=item_id,
-                    turn_id=f"br:{binding.binding_id}:{item.provider_turn_id}",
-                    status=status,
-                    provider_turn_id=item.provider_turn_id,
-                    reply_mode=(
-                        "bridge"
-                        if item.item.kind == TimelineItemKind.ASSISTANT_MESSAGE.value
-                        else None
-                    ),
+            write = timeline_item_write_from_item(
+                item.item,
+                item_id=item_id,
+                turn_id=f"br:{binding.binding_id}:{item.provider_turn_id}",
+                status=status,
+                provider_turn_id=item.provider_turn_id,
+                reply_mode=(
+                    "bridge" if item.item.kind == TimelineItemKind.ASSISTANT_MESSAGE.value else None
                 ),
             )
+            return _STORE.upsert_item(conn, _preserve_item_timing(conn, item_id, write))
         case BridgeProjectionReset():
             return _STORE.upsert_item(
                 conn,

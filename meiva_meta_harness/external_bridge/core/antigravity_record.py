@@ -9,6 +9,7 @@ import stat as stat_mod
 from collections import defaultdict
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from io import BytesIO
 from os import stat_result
@@ -295,6 +296,48 @@ def _note_metadata(
     return None, None, draft.source
 
 
+def _iso_utc(stamp: datetime | None) -> str | None:
+    return stamp.astimezone(UTC).isoformat() if stamp is not None else None
+
+
+def _reasoning_timing(draft: TimelineDraft, row_stamp_raw: object) -> tuple[str | None, str | None]:
+    row_stamp = stamp_of(row_stamp_raw)
+    draft_stamp = stamp_of(draft.at)
+    if draft.reasoning_ms is not None and draft.reasoning_ms >= 0:
+        delta = timedelta(milliseconds=draft.reasoning_ms)
+        start = row_stamp
+        if start is None and draft_stamp is not None:
+            try:
+                start = draft_stamp - delta
+            except OverflowError:
+                start = None
+        end = draft_stamp
+        if end is None and start is not None:
+            try:
+                end = start + delta
+            except OverflowError:
+                end = None
+        if start is not None and end is not None and end < start:
+            end = None
+        return _iso_utc(start), _iso_utc(end)
+    return _iso_utc(row_stamp or draft_stamp), None
+
+
+def _work_timing(draft: TimelineDraft, source_row: FileRow | None) -> tuple[str | None, str | None]:
+    raw_created = source_row.row.get("created_at") if source_row is not None else None
+    if draft.kind is DraftKind.REASONING:
+        return _reasoning_timing(draft, raw_created)
+    if draft.kind is DraftKind.TOOL_CALL:
+        return _iso_utc(stamp_of(raw_created) or stamp_of(draft.at)), None
+    if draft.kind is DraftKind.TOOL_CALL_OUTPUT:
+        end = stamp_of(draft.at)
+        start = stamp_of(raw_created) or end
+        if start is not None and end is not None and end < start:
+            end = None
+        return _iso_utc(start), _iso_utc(end)
+    return None, None
+
+
 def _item(
     draft: TimelineDraft,
     *,
@@ -309,6 +352,7 @@ def _item(
     item_id = f"h{draft.order.seq}.{draft.order.sub}.{draft.slot}"
     note_type, note_harness, source = _note_metadata(draft, subagent_sender)
     payload = _payload(draft)
+    started_at, ended_at = _work_timing(draft, source_row)
     images, image_dimensions = (
         _user_input_media(source_row, media_root=media_root, text_bytes=len(payload.encode()))
         if draft.kind is DraftKind.USER_MESSAGE
@@ -325,6 +369,8 @@ def _item(
             note_harness=note_harness,
             payload=payload,
             created_at=draft.at,
+            started_at=started_at,
+            ended_at=ended_at,
             source=source,
             reply_mode="bridge" if draft.kind is DraftKind.ASSISTANT_MESSAGE else None,
             images=images,
@@ -356,16 +402,12 @@ def _render_projection(
         for row in block.rows
         if (sender := system_message_subagent(row)) is not None
     }
-    media_rows = {
-        row.offset: row
-        for row in block.rows
-        if row.row.get("type") == "USER_INPUT" and is_object_list(row.row.get("media"))
-    }
+    rows_by_offset = {row.offset: row for row in block.rows}
     projected = [
         _item(
             draft,
             subagent_sender=senders.get(draft.order.seq),
-            source_row=media_rows.get(draft.order.seq),
+            source_row=rows_by_offset.get(draft.order.seq),
             media_root=media_root,
         )
         for draft in projection.drafts

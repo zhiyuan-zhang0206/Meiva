@@ -865,3 +865,76 @@ async def test_attached_sender_publishes_background_deltas_and_clears_on_unavail
         ("running", True, ["sub-2"]),
         ("unavailable", None, []),
     ]
+
+
+def test_antigravity_record_projects_authoritative_work_item_timing(tmp_path: Path) -> None:
+    record = tmp_path / "transcript_full.jsonl"
+    rows: list[dict[str, object]] = [
+        {
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "created_at": "2026-12-21T18:00:05Z",
+            "content": "<USER_REQUEST>Check timing</USER_REQUEST>",
+        },
+        {
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "step_index": 1,
+            "created_at": "2026-12-21T18:00:06Z",
+            "thinking": "Analyzing logs",
+            "thinkingDuration": "4.5s",
+            "tool_calls": [
+                {"name": "run_command", "args": {"CommandLine": "echo hi"}},
+                {"name": "read_file", "args": {"Path": "fixture-a"}},
+                {"name": "bad_clock", "args": {"Path": "fixture-b"}},
+            ],
+        },
+        {
+            "type": "GENERIC",
+            "status": "DONE",
+            "step_index": 2,
+            "created_at": "2026-12-21T18:00:25Z",
+            "content": "Created At: 2026-12-22T02:00:25+08:00\nCompleted At: 2026-12-22T02:00:35+08:00\nhi",
+        },
+        {
+            "type": "GENERIC",
+            "status": "RUNNING",
+            "step_index": 3,
+            "created_at": "2026-12-21T18:00:36Z",
+            "content": "Running in background",
+        },
+        {
+            "type": "GENERIC",
+            "status": "DONE",
+            "step_index": 4,
+            "created_at": "2026-12-21T18:00:40Z",
+            "content": "Created At: 2026-12-22T02:00:40+08:00\nCompleted At: 2026-12-22T02:00:30+08:00\nskewed",
+        },
+        {
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "step_index": 5,
+            "created_at": "2026-12-21T18:00:50Z",
+            "thinking": "No duration field",
+            "content": "All done.",
+            "tool_calls": [],
+        },
+    ]
+    _ = record.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
+    reader = AntigravityRecord(record)
+    _, payloads, _ = reader.read(state.checkpoint())
+    items = [p.item for p in payloads if isinstance(p, BridgeProjection)]
+    summary = [(item.kind, item.started_at, item.ended_at) for item in items]
+    assert summary == [
+        ("user_message", None, None),
+        ("reasoning", "2026-12-21T18:00:06+00:00", "2026-12-21T18:00:10.500000+00:00"),
+        ("tool_call", "2026-12-21T18:00:06+00:00", None),
+        ("tool_call", "2026-12-21T18:00:06+00:00", None),
+        ("tool_call", "2026-12-21T18:00:06+00:00", None),
+        ("tool_call_output", "2026-12-21T18:00:25+00:00", "2026-12-21T18:00:35+00:00"),
+        ("tool_call_output", "2026-12-21T18:00:36+00:00", None),
+        ("tool_call_output", "2026-12-21T18:00:40+00:00", None),
+        ("reasoning", "2026-12-21T18:00:50+00:00", None),
+        ("assistant_message", None, None),
+    ]

@@ -235,3 +235,52 @@ it("keeps pending user_message items in the trailing tail without splitting runn
     "inbox:2",
   ]);
 });
+
+it("renders live Working for Xs and settled Worked for Xs for Bridge items with authoritative timing", () => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-21T18:00:16Z"));
+  const prompt = makeItem({
+    item_id: "inbox:321",
+    kind: "user_message",
+    source: "user",
+    payload: "Check timing",
+    status: "completed",
+  });
+  const reasoning = makeItem({
+    item_id: "br:abc:main:agy:1:h2.0.0",
+    kind: "reasoning",
+    payload: "Thinking",
+    status: "completed",
+    started_at: "2026-12-21T18:00:06+00:00",
+    ended_at: null,
+  });
+  const toolCall = makeItem({
+    item_id: "br:abc:main:agy:1:h2.2.0",
+    kind: "tool_call",
+    source: "run_command",
+    payload: '{"CommandLine":"ls"}',
+    status: "completed",
+    started_at: "2026-12-21T18:00:06+00:00",
+    ended_at: null,
+  });
+  const toolOutput = makeItem({
+    item_id: "br:abc:main:agy:1:h3.0.0",
+    kind: "tool_call_output",
+    payload: "ok",
+    status: "completed",
+    started_at: "2026-12-21T18:00:25+00:00",
+    ended_at: "2026-12-21T18:00:36+00:00",
+  });
+  const reply = makeItem({
+    item_id: "br:abc:main:agy:1:h4.1.0",
+    kind: "assistant_message",
+    payload: "Done.",
+    reply_mode: "bridge",
+    status: "completed",
+  });
+
+  const { rerender } = render(<TimelineView items={[prompt, reasoning, toolCall]} turnActive attachedRunning />);
+  expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 10s");
+
+  rerender(<TimelineView items={[prompt, reasoning, toolCall, toolOutput, reply]} turnActive={false} attachedRunning={false} />);
+  expect(screen.getByTestId("turn-toggle").textContent).toBe("Worked for 30s");
+});
