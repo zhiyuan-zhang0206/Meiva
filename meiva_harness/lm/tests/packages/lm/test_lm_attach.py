@@ -82,14 +82,14 @@ def test_blocks_interleave_each_caption_line_with_its_media(
 
     assert pack is not None
     # meiva:note
-    # The leading notice is one complete system note in its own block; the caption lines
+    # The leading notice is one complete `<attachment>` block; the caption lines
     # follow it outside the note, each directly before its media block. The tag pair never
     # adds or moves a block.
     # meiva:link meiva_harness/agent/messages/docs/message-format.md
     assert [b.get("type") for b in pack.blocks] == ["text", "text", "image_url", "text"]
     assert pack.blocks[0] == {
         "type": "text",
-        "text": "<system_note>\nFiles attached during this turn: (from MMH)\n</system_note>",
+        "text": "<attachment>\nFiles attached during this turn:\n</attachment>",
     }
     line1 = pack.blocks[1]["text"]
     assert isinstance(line1, str) and line1.startswith("- [1] example.png (image/png,")
@@ -382,10 +382,10 @@ def test_empty_and_all_skipped_entries_preserve_the_text_notice(
 
     assert pack is not None
     # meiva:note
-    # The notice block keeps its complete system note; the skipped entry's caption follows.
+    # The notice block keeps its complete `<attachment>` envelope; the skipped entry's caption follows.
     # meiva:link meiva_harness/agent/messages/docs/message-format.md
     assert [b.get("type") for b in pack.blocks] == ["text", "text"]
-    assert pack.text.startswith("<system_note>\nFiles attached during this turn:")
+    assert pack.text.startswith("<attachment>\nFiles attached during this turn:\n</attachment>")
     assert pack.text.endswith("cannot receive image")
     assert pack.delivered == []
     assert pack.skipped == [(str(image_path.resolve()), "your model cannot receive image")]

@@ -40,7 +40,7 @@ from meiva.support.context import MeivaContext
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.graph.hooks.compact import auto_compact_will_fire
 from meiva_harness.agent.hooks import Hook
-from meiva_harness.agent.messages import NoteTag, system_note_message
+from meiva_harness.agent.messages import NoteTag, harness_note_message
 from meiva_harness.agent.state import CapabilitiesState
 from meiva_harness.input_composer.prompt.live import skill_view
 from meiva_harness.lm.catalog import require_model_catalog
@@ -119,7 +119,7 @@ class _NewlyInstalledSkillsHook(Hook):
         now = runtime.context.require_clock().now()
         return {
             "messages": [
-                system_note_message(
+                harness_note_message(
                     content=new_skills_note_text(drift.added),
                     tag=NoteTag.NEW_SKILLS,
                     picked_up_at=now,

@@ -5,7 +5,7 @@ from __future__ import annotations
 from langchain_core.messages import AIMessage, HumanMessage
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.lm.system_note import wrap_system_note
+from base.lm.prompt_tags import CONTEXT_SUMMARY_TAG
 from meiva_harness.agent.messages import COMPACT_SUMMARY_HEADER
 from meiva_harness.history.closing_request import ClosingRequest
 
@@ -43,8 +43,9 @@ def closing_request_of(response: AIMessage, instruction: HumanMessage) -> Closin
 
 
 # meiva:note
-# The whole summary travels as one system note, so the model reads where it ends; the
-# header inside it stays the classifier's one invariant.
+# The whole summary travels inside a `<context-summary>` envelope so the model reads where it
+# ends without conflating MH compaction with MMH `<system_note>` events; the header inside it
+# stays the classifier's one invariant.
 # meiva:link meiva_harness/agent/messages/docs/message-format.md
 def compose_summary_message(summary: str, *, inputs: TimestampPolicy) -> str:
     """The header + the summary, as the single text injected on the agent's
@@ -55,4 +56,4 @@ def compose_summary_message(summary: str, *, inputs: TimestampPolicy) -> str:
     (base/api_contracts/conversation/context_breakdown.py) keys on it too."""
     # meiva:note
     # Keep the classifier heading first; the optional stamp belongs to the summary body.
-    return wrap_system_note(f"{COMPACT_SUMMARY_HEADER}\n\n{inputs.prefix()}{summary}")
+    return CONTEXT_SUMMARY_TAG.wrap(f"{COMPACT_SUMMARY_HEADER}\n\n{inputs.prefix()}{summary}")

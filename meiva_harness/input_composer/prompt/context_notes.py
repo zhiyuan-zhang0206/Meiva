@@ -31,7 +31,7 @@ from base.packages.skills.tree import Skill, identifier, target
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import ContextNote, ExtensionRegistry
 from meiva.support.to_user.document import read_document
-from meiva_harness.input_composer.message import system_note_message
+from meiva_harness.input_composer.message import harness_note_message
 
 from .live import (
     effective_sdk_disable,
@@ -110,7 +110,7 @@ def exec_timeout_note(ctx: MeivaContext) -> HumanMessage | None:
     if _established_agent_id(ctx, "exec-timeout") is None:
         return None
     now = ctx.require_clock().now()
-    return system_note_message(
+    return harness_note_message(
         content=exec_timeout_text(ctx.require_agent().sandbox.exec_timeout_seconds),
         tag=NoteTag.EXEC_TIMEOUT,
         picked_up_at=now,
@@ -125,7 +125,7 @@ def timezone_note(ctx: MeivaContext) -> HumanMessage | None:
         return None
     inputs = ctx.timestamp_policy()
     now = inputs.require_now()
-    return system_note_message(
+    return harness_note_message(
         content=timezone_text(inputs.timezone, now.astimezone(ZoneInfo(inputs.timezone))),
         tag=NoteTag.TIMEZONE,
         picked_up_at=now,
@@ -174,7 +174,7 @@ def sdk_expand_note(ctx: MeivaContext) -> HumanMessage | None:
     if not skipped:
         return None
     now = ctx.require_clock().now()
-    return system_note_message(
+    return harness_note_message(
         content=sdk_expand_skipped_text(skipped),
         tag=NoteTag.SDK_EXPAND,
         picked_up_at=now,
@@ -246,7 +246,7 @@ def agent_id_note(ctx: MeivaContext) -> HumanMessage | None:
     )
     now = ctx.require_clock().now()
     prompt = ctx.meiva_harness_host_prompt
-    return system_note_message(
+    return harness_note_message(
         content=agent_id_text(
             (prompt.agent_uuid if prompt is not None else None) or aid,
             label=label,
@@ -307,7 +307,7 @@ def _skill_bodies_note(
     if rendered is None:
         return None
     sections, _injected = rendered
-    return system_note_message(
+    return harness_note_message(
         content=framing + "\n\n" + "\n\n---\n\n".join(sections),
         tag=NoteTag.PRELOADED_SKILLS,
         picked_up_at=created_at,

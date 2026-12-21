@@ -13,7 +13,7 @@ from meiva_builtins.features.memory.preparation.indexes import (
     read_personal_memory_index,
     read_shared_memory_index,
 )
-from meiva_harness.agent.messages import NoteTag, system_note_message
+from meiva_harness.agent.messages import NoteTag, harness_note_message
 
 
 # meiva:note
@@ -40,7 +40,7 @@ def memory_index_note(ctx: MeivaContext) -> HumanMessage | None:
     if text is None:
         return None
     now = ctx.require_clock().now()
-    return system_note_message(
+    return harness_note_message(
         content=f"{shared_index_framing(shared)}\n\n{text}",
         tag=NoteTag.MEMORY,
         picked_up_at=now,
@@ -87,7 +87,7 @@ def per_agent_memory_note(ctx: MeivaContext) -> HumanMessage | None:
         index.over_cap,
     )
     now = ctx.require_clock().now()
-    return system_note_message(
+    return harness_note_message(
         content=f"{personal_index_framing(mem_dir)}\n\n{index.body}{index.maintenance_suffix}",
         tag=NoteTag.AGENT_MEMORY,
         picked_up_at=now,

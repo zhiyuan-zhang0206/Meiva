@@ -56,7 +56,7 @@ from base.host.env.agent_slices import AgentSlices
 from base.lm.decision_types import Decision, DecisionError, DecisionInputTooLargeError, YesNo
 from base.lm.provider_keys import ProviderKeys
 from base.log import logger
-from meiva_harness.input_composer.message import system_note_message
+from meiva_harness.input_composer.message import harness_note_message
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.decision.call import check_decision_size, decide
 
@@ -85,7 +85,7 @@ def render_note(
     profile: InputProfile = INPUT_PROFILES[DEFAULT_HARNESS],
 ) -> HumanMessage:
     """The system-styled note naming `candidates`, one index line each."""
-    return system_note_message(
+    return harness_note_message(
         content=skill_note_text(
             candidates, file_tool=profile.file_tool, skill_inspection=profile.skill_inspection
         ),

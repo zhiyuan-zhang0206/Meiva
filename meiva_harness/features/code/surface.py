@@ -56,7 +56,7 @@ def _process_context_file(
     from meiva.sdk_surface import process_context
     from meiva.sdk_surface import settings as sdk_settings
     from meiva_harness.agent.graph.exec.output import overflow_dir, truncate_both_ends
-    from meiva_harness.agent.messages import NoteTag, system_note_message
+    from meiva_harness.agent.messages import NoteTag, harness_note_message
 
     ctx_file_str = str(ctx_file)
     if ctx_file_str in injected:
@@ -116,7 +116,7 @@ def _process_context_file(
     update_state(
         {
             "messages": [
-                system_note_message(
+                harness_note_message(
                     content=note_body,
                     heading=f"Project {ctx_file.name} from {ctx_file_str}",
                     tag=NoteTag.CONTEXT,

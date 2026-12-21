@@ -1,7 +1,9 @@
 # meiva:note
-# The tags that frame a system note in the text the model reads. MMH uses a pair of tags
-# to enclose non-chat input, including peer messages and structured replies. The open and
-# close tags are on their own lines. MH compaction summaries use the same syntax.
+# The `<system_note>` tags reserved strictly for Meiva Meta-Harness (MMH) cross-agent and
+# platform messages delivered into underlying harnesses (peer messages, structured replies,
+# schedules, lifecycle notes, and platform context). The open and close tags are on their
+# own lines. Harness-internal prompt envelopes (`<attachment>`, `<background-task-notification>`,
+# `<context-summary>`, `<harness-reminder>`, `<harness-notice>`) live in `base/lm/prompt_tags.py`.
 #
 # Both halves are built here and nowhere else, so they cannot drift apart: `wrap_system_note`
 # for a standalone note, and `SYSTEM_NOTE_LEAD` / `SYSTEM_NOTE_TRAIL` for a producer that has
@@ -9,9 +11,8 @@
 # `unwrap_system_note` is the reader's inverse.
 #
 # This leaf lives in the LLM layer because that is the layer both sides of the message stack
-# already reach: `meiva_harness.lm.attach` packs a note's content blocks and `base.agents.messages`
-# builds the notes themselves. The agent layer importing the LLM layer is the one legal
-# direction; the reverse would be a cycle.
+# already reach. The agent layer importing the LLM layer is the one legal direction; the reverse
+# would be a cycle.
 # meiva:link meiva_harness/agent/messages/docs/message-format.md
 from __future__ import annotations
 

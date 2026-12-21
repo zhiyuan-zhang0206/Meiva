@@ -8,6 +8,7 @@ from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.note import render_note
 from base.api_contracts.harness.arp.jsonl import OpeningNote
 from base.api_contracts.harness.values import NoteTag
+from base.lm.prompt_tags import HARNESS_NOTICE_TAG, HARNESS_REMINDER_TAG, XmlTag
 from meiva_harness.messages.kwargs import MeivaMsgType
 
 
@@ -109,6 +110,72 @@ def system_note_message(
             heading=heading,
         )
     )
+
+
+def _harness_heading(
+    tag: NoteTag,
+    inputs: TimestampPolicy,
+    when: datetime,
+    heading: str | None,
+) -> str:
+    stamp = inputs.prefix(when)
+    if heading is not None:
+        return f"{stamp}{heading}"
+    topic = (
+        "Reply visibility correction"
+        if tag is NoteTag.REPLY_VISIBILITY
+        else tag.value.replace("_", " ").capitalize()
+    )
+    return f"{topic} {stamp}".rstrip()
+
+
+def _wrap_harness_note(envelope: XmlTag, body: str, note: OpeningNote) -> HumanMessage:
+    return opening_note_message(
+        OpeningNote(
+            text=envelope.wrap(body),
+            tag=note.tag,
+            picked_up_at=note.picked_up_at,
+            created_at=note.created_at,
+        )
+    )
+
+
+def harness_note_message(
+    *,
+    content: str,
+    inputs: TimestampPolicy,
+    tag: NoteTag,
+    picked_up_at: datetime,
+    created_at: datetime | None = None,
+    heading: str | None = None,
+) -> HumanMessage:
+    """A Meiva Harness internal notice wrapped in `<harness-notice>`.
+
+    Omits `from MMH` attribution while keeping `meiva_msg_type='system_note'` and
+    `meiva_note_tag` unchanged for timeline compatibility.
+    """
+    head = _harness_heading(tag, inputs, created_at or picked_up_at, heading)
+    meta = OpeningNote(text="", tag=tag, picked_up_at=picked_up_at, created_at=created_at)
+    return _wrap_harness_note(HARNESS_NOTICE_TAG, f"{head}:\n\n{content}", meta)
+
+
+def harness_reminder_message(
+    *,
+    content: str,
+    inputs: TimestampPolicy,
+    tag: NoteTag,
+    picked_up_at: datetime,
+    created_at: datetime | None = None,
+    heading: str | None = None,
+) -> HumanMessage:
+    """A Meiva Harness internal reminder wrapped in `<harness-reminder>`.
+
+    Omits `from MMH` attribution while keeping `meiva_msg_type='system_note'` and
+    `meiva_note_tag` unchanged for timeline compatibility.
+    """
+    head = _harness_heading(tag, inputs, created_at or picked_up_at, heading)
+    meta = OpeningNote(text="", tag=tag, picked_up_at=picked_up_at, created_at=created_at)
+    return _wrap_harness_note(HARNESS_REMINDER_TAG, f"{head}:\n\n{content}", meta)
 
 
 def opening_note_message(note: OpeningNote) -> HumanMessage:

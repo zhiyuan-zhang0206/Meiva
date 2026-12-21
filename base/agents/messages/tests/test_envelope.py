@@ -50,6 +50,10 @@ def _note(body: str) -> str:
     return f"<system_note>\n{body}\n</system_note>"
 
 
+def _bg_note(body: str) -> str:
+    return f"<background-task-notification>\n{body}\n</background-task-notification>"
+
+
 class TestUserSource:
     """`source='user'` —— the human user (the UI). Wraps as a bare "[ts]" header."""
 
@@ -165,13 +169,13 @@ class TestWatcherPrefix:
     scheduled fire or its exit notice), N is the watcher's session id."""
 
     def test_watcher_wrap_includes_id(self) -> None:
-        assert wrap_inbound("disk 90%", "watcher:42", inputs=_ENVELOPE_INPUTS) == _note(
+        assert wrap_inbound("disk 90%", "watcher:42", inputs=_ENVELOPE_INPUTS) == _bg_note(
             f"Watcher notice from MMH watcher #42 {_TS}:\n\ndisk 90%"
         )
 
     def test_watcher_wrap_multiline(self) -> None:
         content = "line 1\nline 2"
-        assert wrap_inbound(content, "watcher:7", inputs=_ENVELOPE_INPUTS) == _note(
+        assert wrap_inbound(content, "watcher:7", inputs=_ENVELOPE_INPUTS) == _bg_note(
             f"Watcher notice from MMH watcher #7 {_TS}:\n\n{content}"
         )
 
@@ -203,7 +207,7 @@ class TestWatcherPrefix:
         validate_source("shell:5")  # no raise
         assert wrap_inbound(
             "build exited with code 0", "shell:5", inputs=_ENVELOPE_INPUTS
-        ) == _note(f"Shell notice from MMH shell session #5 {_TS}:\n\nbuild exited with code 0")
+        ) == _bg_note(f"Shell notice from MMH shell session #5 {_TS}:\n\nbuild exited with code 0")
 
     def test_shell_rejects_non_int(self) -> None:
         import pytest
@@ -256,7 +260,7 @@ class TestMessageTimestampsOff:
         )
 
     def test_watcher_no_timestamp(self) -> None:
-        assert wrap_inbound("hi", "watcher:7", inputs=_NO_TIMESTAMPS_INPUTS) == _note(
+        assert wrap_inbound("hi", "watcher:7", inputs=_NO_TIMESTAMPS_INPUTS) == _bg_note(
             "Watcher notice from MMH watcher #7:\n\nhi"
         )
 
@@ -463,3 +467,19 @@ def test_every_writable_source_has_a_real_category(source: str) -> None:
     else:
         assert sender_class(source) in {"agent", "automation", "system"}
         assert sender_class(source) != "user"
+
+
+def test_harness_prompt_tags_wrap_and_unwrap_without_system_note() -> None:
+    from base.lm.prompt_tags import HARNESS_XML_TAGS, unwrap_harness_tag
+
+    names = [tag.name for tag in HARNESS_XML_TAGS]
+    assert all("system_note" not in name and "system-note" not in name for name in names)
+    for tag in HARNESS_XML_TAGS:
+        wrapped = tag.wrap("line one\n<system_note>literal</system_note>")
+        assert wrapped.startswith(f"<{tag.name}>\n")
+        assert wrapped.endswith(f"\n</{tag.name}>")
+        assert unwrap_harness_tag(wrapped) == "line one\n<system_note>literal</system_note>"
+    assert unwrap_harness_tag("<system_note>\nkeep\n</system_note>") == (
+        "<system_note>\nkeep\n</system_note>"
+    )
+    assert unwrap_harness_tag("plain text") == "plain text"

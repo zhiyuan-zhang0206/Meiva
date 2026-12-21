@@ -38,7 +38,7 @@ from base.log import logger
 from meiva.support.context import MeivaContext
 from meiva.support.host_sdk import HostSDKError, host_sdk_client
 from meiva_harness.agent.graph.recall.memory_note import SearchHit, qualifying, render_note_text
-from meiva_harness.agent.messages import NoteTag, system_note_message
+from meiva_harness.agent.messages import NoteTag, harness_note_message
 from meiva_harness.agent.preparation.recall.memory import memory_request
 from meiva_harness.input_composer.recall.conversation_query import build_conversation_query
 
@@ -168,7 +168,7 @@ async def passive_memory_recall(
         context.require_clock(), timestamps_enabled=agent.read("general", "message_timestamps")
     )
     now = inputs.require_now()
-    note = system_note_message(
+    note = harness_note_message(
         content=render_note_text(picked),
         tag=NoteTag.MEMORY,
         picked_up_at=now,

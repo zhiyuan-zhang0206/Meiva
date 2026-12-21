@@ -44,7 +44,13 @@ from meiva_harness.agent.messages.tail import (
     tail_has_recallable_inbound,
     tail_has_skill_recall_inbound,
 )
-from meiva_harness.input_composer.message import InboundTimes, inbound_message, system_note_message
+from meiva_harness.input_composer.message import (
+    InboundTimes,
+    harness_note_message,
+    harness_reminder_message,
+    inbound_message,
+    system_note_message,
+)
 from meiva_harness.messages.kwargs import COMPACT_SUMMARY_HEADER as COMPACT_SUMMARY_HEADER
 from meiva_harness.messages.kwargs import ExecStatus, MeivaMsgType, read_meiva_kwargs
 
@@ -56,6 +62,8 @@ __all__ = [
     "NoteTag",
     "attach_message",
     "exec_output_message",
+    "harness_note_message",
+    "harness_reminder_message",
     "has_conversation",
     "inbound_message",
     "last_agent_inbound_text",

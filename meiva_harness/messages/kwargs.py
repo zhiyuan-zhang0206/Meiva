@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import TYPE_CHECKING, TypedDict, TypeGuard
 
-from base.lm.system_note import SYSTEM_NOTE_LEAD
+from base.lm.prompt_tags import CONTEXT_SUMMARY_TAG
 from meiva_harness.lm.content import message_addl_kwargs
 
 if TYPE_CHECKING:
@@ -97,7 +97,7 @@ def message_read_time(msg: BaseMessage) -> str | None:
 
 
 # meiva:note
-# COMPACT_SUMMARY_HEADER opens every replacement compact summary, inside the system note `compose_summary_message` wraps it in, and is the read side's classifier for the untagged summary HumanMessage; it is also the standing "a compaction just happened" signal, without which an agent re-reads a /compact order in the summary's verbatim tail and runs it again every turn. The string lives in the leaf message-contract module so gateway and insights callers import it without meiva_harness.agent.graph.
+# COMPACT_SUMMARY_HEADER opens every replacement compact summary, inside the `<context-summary>` envelope `compose_summary_message` wraps it in, and is the read side's classifier for the untagged summary HumanMessage; it is also the standing "a compaction just happened" signal, without which an agent re-reads a /compact order in the summary's verbatim tail and runs it again every turn. The string lives in the leaf message-contract module so gateway and insights callers import it without meiva_harness.agent.graph.
 # meiva:link base/agents/messages/docs/metadata-contracts.md
 COMPACT_SUMMARY_HEADER = (
     "Your context was just compacted. The following is the summary of your own prior context:"
@@ -106,6 +106,6 @@ COMPACT_SUMMARY_HEADER = (
 
 def is_compact_summary_text(text: str) -> bool:
     # meiva:note
-    # Whether the text is a replacement compact summary: the note that opens it.
+    # Whether the text is a replacement compact summary: the `<context-summary>` opening and header.
     # meiva:link base/agents/messages/docs/metadata-contracts.md
-    return text.removeprefix(SYSTEM_NOTE_LEAD).startswith(COMPACT_SUMMARY_HEADER)
+    return text.removeprefix(CONTEXT_SUMMARY_TAG.lead).startswith(COMPACT_SUMMARY_HEADER)

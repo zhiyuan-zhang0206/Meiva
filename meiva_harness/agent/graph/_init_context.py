@@ -12,7 +12,7 @@ from base.agents.prompt.skill_selection import indexed_skill_identifiers
 from base.log import logger
 from meiva.support.context import MeivaContext, agent_id_from_config
 from meiva_harness.agent import state as _state
-from meiva_harness.agent.messages import NoteTag, system_note_message
+from meiva_harness.agent.messages import NoteTag, harness_note_message
 from meiva_harness.agent.nodes import INIT_CONTEXT, NodeName
 from meiva_harness.agent.preparation.question_context import read_agent_open_questions
 from meiva_harness.agent.state import CapabilitiesState, ContextReset
@@ -41,7 +41,7 @@ async def _open_questions_note(
         return []
     now = ctx.require_clock().now()
     return [
-        system_note_message(
+        harness_note_message(
             content=text,
             tag=NoteTag.CONTEXT,
             picked_up_at=now,

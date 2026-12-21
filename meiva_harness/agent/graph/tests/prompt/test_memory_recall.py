@@ -190,9 +190,9 @@ async def test_renders_path_score_description_and_matched_passage(
     )
     stamp = _clock().format_timestamp(created) + " " if timestamps_enabled else ""
     suffix = f" {stamp.strip()}" if stamp else ""
-    assert content.startswith(f"<system_note>\nMemory from MMH{suffix}:\n\n")
+    assert content.startswith(f"<harness-notice>\nMemory{suffix}:\n\n")
     if not timestamps_enabled:
-        assert not content.startswith("<system_note>\n[")
+        assert not content.startswith("<harness-notice>\n[")
     assert "- a.md (score 0.83): deploy runbook\n  > restart the gateway" in content
     assert "- sub/b.md (score 0.81): gateway ports\n  > line one\n  >\n  > line three" in content
     assert content.index("a.md") < content.index("sub/b.md")

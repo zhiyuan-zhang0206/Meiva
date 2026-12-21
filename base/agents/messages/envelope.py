@@ -8,8 +8,8 @@
 # | agent:<alias or UUID>         | Peer agent                          | System note |
 # | external_agent:<subject>[:I] | Caller without a managed identity   | System note |
 # | schedule:N                   | MMH schedule                        | System note |
-# | watcher:N                    | Watcher session                     | System note |
-# | shell:N                      | Background shell session            | System note |
+# | watcher:N                    | Watcher session                     | Background task notification |
+# | shell:N                      | Background shell session            | Background task notification |
 # | system / system:<subtype>     | MMH lifecycle or context notice     | System note |
 # | NoteTag.REPLY_VISIBILITY     | MMH reply-visibility correction     | System note |
 #
@@ -27,6 +27,7 @@ from uuid import UUID
 from base.agents.messages.inbound import InboundPeer
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.host.caller_identity import CallerIdentity, is_caller_source
+from base.lm.prompt_tags import BACKGROUND_TASK_TAG
 from base.lm.system_note import SYSTEM_NOTE_LEAD, SYSTEM_NOTE_TRAIL
 
 __all__ = [
@@ -48,6 +49,15 @@ _ID_SOURCE_LABELS = {
     "shell": "Shell notice from MMH shell session",
     "schedule": "Schedule fire from MMH schedule",
 }
+_BACKGROUND_TASK_NAMESPACES = frozenset({"watcher", "shell"})
+
+
+def _envelope_lead_trail(source: str) -> tuple[str, str]:
+    if source == "user":
+        return "", ""
+    if source.partition(":")[0] in _BACKGROUND_TASK_NAMESPACES:
+        return BACKGROUND_TASK_TAG.lead, BACKGROUND_TASK_TAG.trail
+    return SYSTEM_NOTE_LEAD, SYSTEM_NOTE_TRAIL
 
 
 def _check_id(value: str, source: str) -> None:
@@ -135,13 +145,15 @@ def inbound_head(
     stamp = inputs.prefix(created_at).rstrip()
     if source == "user":
         return f"{stamp}\n\n" if stamp else ""
+    lead, _ = _envelope_lead_trail(source)
     label = _note_label(source, peer or InboundPeer())
     suffix = f" {stamp}" if stamp else ""
-    return f"{SYSTEM_NOTE_LEAD}{label}{suffix}:\n\n"
+    return f"{lead}{label}{suffix}:\n\n"
 
 
 def inbound_tail(source: str) -> str:
-    return "" if source == "user" else SYSTEM_NOTE_TRAIL
+    _, trail = _envelope_lead_trail(source)
+    return trail
 
 
 def wrap_inbound(
@@ -164,6 +176,7 @@ def wrap_inbound(
 def inbound_body(text: str, *, source: str, body_start: int) -> str:
     """Read the original body by offset and remove the envelope's closing line."""
     body = text[body_start:]
-    if body_start >= len(SYSTEM_NOTE_LEAD) and text.startswith(SYSTEM_NOTE_LEAD):
-        return body.removesuffix(inbound_tail(source))
+    lead, trail = _envelope_lead_trail(source)
+    if lead and body_start >= len(lead) and text.startswith(lead):
+        return body.removesuffix(trail)
     return body

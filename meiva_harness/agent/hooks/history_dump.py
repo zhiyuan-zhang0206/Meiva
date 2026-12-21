@@ -44,7 +44,7 @@ from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.host.env.agent_slices import HistoryDump
 from base.host.private_storage import open_private_file
 from base.log import logger
-from meiva_harness.agent.messages import NoteTag, system_note_message
+from meiva_harness.agent.messages import NoteTag, harness_note_message
 from meiva_harness.input_composer.prompt.history_dump_hint import DUMP_DIRNAME
 
 from .dump_name import dump_filename
@@ -127,7 +127,7 @@ def history_dump_note(path: Path, *, inputs: TimestampPolicy, created_at: dateti
     context (``context_reset.tail``), never into the pre-compact ``messages``
     channel — see the module docstring for the adjacency rationale.
     """
-    return system_note_message(
+    return harness_note_message(
         inputs=inputs,
         content=(
             f"Your pre-compact conversation history was dumped to {path} "

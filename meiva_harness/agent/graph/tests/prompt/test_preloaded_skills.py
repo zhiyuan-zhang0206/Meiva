@@ -152,7 +152,7 @@ def test_note_carries_full_body_and_tag(tmp_path: Path) -> None:
     assert note is not None
     assert isinstance(note.content, str)  # pyright: ignore[reportUnknownMemberType]
     content = note.content
-    assert content.startswith("<system_note>\nPreloaded skills from MMH:\n\nPreloaded skills")
+    assert content.startswith("<harness-notice>\nPreloaded skills:\n\nPreloaded skills")
     assert note.additional_kwargs["meiva_note_tag"] == NoteTag.PRELOADED_SKILLS.value  # pyright: ignore[reportUnknownMemberType]
     # The access-path heading + the full SKILL.md body (frontmatter included, as
     # meiva.help renders a skill) are both present.

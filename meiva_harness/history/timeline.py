@@ -26,6 +26,7 @@ from base.api_contracts.harness.values import NoteTag
 from base.api_contracts.harness.values import TimelineItem as TimelineItem
 from base.api_contracts.runtime_event import SdkCall
 from base.host.boundary.json_values import is_object_dict
+from base.lm.prompt_tags import HARNESS_XML_TAGS
 from base.lm.system_note import unwrap_system_note
 from meiva_harness.history.meiva_harness_source import (
     AiSourceBlock,
@@ -81,19 +82,28 @@ _NO_TIMESTAMP_NOTE_TAGS = frozenset(
 MessageContent = str | list[str | dict[str, object]]
 
 
+def _unwrap_envelope(text: str) -> str:
+    # Remove one outer harness XML envelope or MMH `<system_note>` wrapper; leave inner literals intact.
+    for tag in HARNESS_XML_TAGS:
+        unwrapped = tag.unwrap(text)
+        if unwrapped is not None:
+            return unwrapped
+    return unwrap_system_note(text)
+
+
 def _inbound_text(content: MessageContent) -> str:
     # meiva:note
     # A message's text blocks joined, each rendered as its own text: a block that is one
-    # complete system note loses its envelope, because the framing is not content the card
-    # shows. The attach notice and a system-sourced inbound's body are the two such blocks.
+    # complete envelope (an attach notice, background-task notification, or MMH system note)
+    # loses its outer framing, because the framing is not content the card shows.
     # meiva:link meiva_harness/agent/messages/docs/message-format.md
     from meiva_harness.lm.reasoning import content_blocks
 
     if isinstance(content, str):
-        return unwrap_system_note(content)
+        return _unwrap_envelope(content)
     if isinstance(content, list):
         return "\n".join(
-            unwrap_system_note(text)
+            _unwrap_envelope(text)
             for b in content_blocks(content)
             if isinstance(b, dict)
             and b.get("type") == "text"
@@ -376,7 +386,7 @@ def _system_note_item(
         item_id=f"{msg_idx}.0",
         kind="system_marker",
         source=note_tag,
-        payload=unwrap_system_note(content),
+        payload=_unwrap_envelope(content),
         created_at=created_at,
         inbound_id=None,
         show_timestamp=note_tag not in _NO_TIMESTAMP_NOTE_TAGS,
@@ -397,7 +407,7 @@ def _compact_item(
         item_id=f"{msg_idx}.0",
         kind=kind,
         source=None,
-        payload=f"{label}{ts}:\n\n{unwrap_system_note(content)}",
+        payload=f"{label}{ts}:\n\n{_unwrap_envelope(content)}",
         created_at=created_at,
         inbound_id=None,
     )
@@ -409,7 +419,7 @@ def _fallback_human_item(msg_idx: int, content: str, created_at: str | None) -> 
         item_id=f"{msg_idx}.0",
         kind="system_marker",
         source=None,
-        payload=unwrap_system_note(content),
+        payload=_unwrap_envelope(content),
         created_at=created_at,
         inbound_id=None,
     )

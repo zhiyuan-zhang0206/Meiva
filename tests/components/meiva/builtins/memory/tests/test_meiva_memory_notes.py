@@ -274,13 +274,13 @@ def _write_index(agent_id: int, text: str) -> None:
 
 
 def _per_agent_text(machine: MachineIdentityReader, *, cap: int | None = None) -> str:
-    from base.lm.system_note import unwrap_system_note
+    from base.lm.prompt_tags import unwrap_harness_tag
     from meiva_harness.features.memory import notes
 
     pins = {} if cap is None else {"memory_per_agent_index_max_lines": cap}
     note = notes.per_agent_memory_note(_context(machine, 17, **pins))
     assert note is not None
-    return unwrap_system_note(note.text)
+    return unwrap_harness_tag(note.text)
 
 
 def test_the_over_cap_index_keeps_the_full_body_and_gets_the_nudge(

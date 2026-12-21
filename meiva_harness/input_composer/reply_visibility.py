@@ -18,7 +18,7 @@ from meiva_harness.lm.content import message_content
 from meiva_harness.lm.reasoning import to_canonical_reasoning
 from meiva_harness.messages.kwargs import read_meiva_kwargs
 
-from .message import system_note_message
+from .message import harness_reminder_message
 
 
 def has_invalid_reply_visibility(message: AIMessage) -> bool:
@@ -40,7 +40,7 @@ def has_invalid_reply_visibility(message: AIMessage) -> bool:
 
 
 def reply_visibility_note(now: datetime, *, inputs: TimestampPolicy) -> HumanMessage:
-    return system_note_message(
+    return harness_reminder_message(
         inputs=inputs,
         content=REPLY_VISIBILITY_CORRECTION,
         tag=NoteTag.REPLY_VISIBILITY,

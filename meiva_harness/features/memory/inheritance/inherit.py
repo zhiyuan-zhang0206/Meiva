@@ -9,7 +9,7 @@ from base.log import logger
 from base.paths import workspace_path
 from meiva.support.context import MeivaContext
 from meiva.support.host_sdk import HostSDKError, host_sdk_client
-from meiva_harness.agent.messages import NoteTag, system_note_message
+from meiva_harness.agent.messages import NoteTag, harness_note_message
 
 from .inherited_blocks import (
     Ancestor,
@@ -134,7 +134,7 @@ def inherited_memory_note(ctx: MeivaContext) -> HumanMessage | None:
         len(content),
     )
     now = ctx.require_clock().now()
-    return system_note_message(
+    return harness_note_message(
         content=content,
         tag=NoteTag.INHERITED_MEMORY,
         picked_up_at=now,

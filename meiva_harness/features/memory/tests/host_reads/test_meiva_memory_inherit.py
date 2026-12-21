@@ -268,7 +268,7 @@ def test_direct_parent_inherit_md_is_injected_and_personal_notes_stay_private(
     )
     suffix = f" {stamp.strip()}" if stamp else ""
     assert content.startswith(
-        f"<system_note>\nInherited memory from MMH{suffix}:\n\nMemory your ancestors chose to share"
+        f"<harness-notice>\nInherited memory{suffix}:\n\nMemory your ancestors chose to share"
     )
     assert "verify facts that conflict with current evidence" in content
     assert (

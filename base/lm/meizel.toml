@@ -1,4 +1,4 @@
-exports = ["attach", "catalog", "decision_types.py", "harness", "pricing", "provider_keys.py", "system_note.py", "usage"]
+exports = ["attach", "catalog", "decision_types.py", "harness", "pricing", "prompt_tags.py", "provider_keys.py", "system_note.py", "usage"]
 
 [uses]
 "harness" = ["system_note.py"]
@@ -7,5 +7,6 @@ exports = ["attach", "catalog", "decision_types.py", "harness", "pricing", "prov
 [purity]
 "__init__.py" = "strict"
 "decision_types.py" = "strict"
+"prompt_tags.py" = "strict"
 "provider_keys.py" = "strict"
 "system_note.py" = "strict"

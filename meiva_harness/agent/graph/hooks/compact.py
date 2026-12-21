@@ -18,7 +18,7 @@ from base.agents.prompt.question_render import reminder_text
 from base.agents.to_user.models import DOCUMENT_FILENAME
 from base.api_contracts.harness.values import OpenQuestion
 from base.host.env.agent_slices import AgentSlices
-from base.lm.system_note import wrap_system_note
+from base.lm.prompt_tags import HARNESS_NOTICE_TAG
 from base.log import logger
 from meiva.support.context import MeivaContext, agent_id_from_config
 from meiva.support.context.extensions import ExtensionRegistry, activation
@@ -36,7 +36,7 @@ from meiva_harness.agent.hooks.compact_anchor import (
 )
 from meiva_harness.agent.hooks.history_dump import dump_history, history_dump_note
 from meiva_harness.agent.llm.errors import FatalLLMStreamError, FatalProviderError
-from meiva_harness.agent.messages import NoteTag, system_note_message
+from meiva_harness.agent.messages import NoteTag, harness_note_message, harness_reminder_message
 from meiva_harness.agent.nodes import CLAIM, INIT_CONTEXT, NodeName
 from meiva_harness.agent.preparation.prompt.compaction import compact_contract
 from meiva_harness.agent.preparation.question_context import read_agent_open_questions
@@ -87,11 +87,11 @@ def compaction_failure(exc: Exception) -> bool:
 
 
 # meiva:note
-# The system note that tells an agent its compaction did not happen and why, so the failure is part of the history and the timeline rather than a live event only. The history is untouched.
+# The harness notice that tells an agent its compaction did not happen and why, so the failure is part of the history and the timeline rather than a live event only. The history is untouched.
 def compact_failure_note(ctx: MeivaContext, reason: str) -> HumanMessage:
     clock = ctx.require_clock()
     now = clock.now()
-    return system_note_message(
+    return harness_note_message(
         content=(
             f"Compaction failed ({reason}). The history was not changed. "
             "Request compaction again after the cause is resolved."
@@ -167,11 +167,11 @@ async def generate_summary(
         raise ValueError("conversation is empty, nothing to compress")
 
     # meiva:note
-    # The checkpoint instruction and the contract it points at are one system note, so the
-    # model reads where the order ends.
+    # The checkpoint instruction and the contract it points at are one `<harness-notice>`, so
+    # the model reads where the order ends without conflating it with MMH `<system_note>`.
     # meiva:link meiva_harness/agent/messages/docs/message-format.md
     instruction = HumanMessage(
-        content=wrap_system_note(
+        content=HARNESS_NOTICE_TAG.wrap(
             f"{inputs.prefix()}{COMPACTION_INSTRUCTION}\nmeiva.self.compact contract:\n"
             f"{compact_contract(read_compact_doc())}"
         )
@@ -528,7 +528,7 @@ def compact_reminder_update(
         event="compact_reminder",
         body=f"injecting wind-down note, tokens≈{_context_occupancy(state.messages)}",
     )
-    note = system_note_message(
+    note = harness_reminder_message(
         content=_reminder_content(
             agent, catalog=catalog, extensions=extensions, open_questions=open_questions
         ),

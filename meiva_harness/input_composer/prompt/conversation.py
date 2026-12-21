@@ -10,10 +10,12 @@ _VISIBILITY_SYNTAX = (
 
 _INBOUND_MESSAGES = (
     "Meiva Meta-Harness (MMH) delivers both free human chat and system notes in the user role. "
-    "Free human chat may begin with a timestamp. A system note is enclosed by "
+    "Free human chat may begin with a timestamp. An MMH system note is enclosed by "
     "<system_note> and </system_note>; its first line identifies what it is and who sent it. "
-    "Peer messages, question replies, schedule fires, and MMH context use this envelope. "
-    "Identify peers by their UUID, alias, and label."
+    "Peer messages, question replies, schedule fires, and MMH platform context use this envelope. "
+    "Background shell and watcher completions use <background-task-notification>. "
+    "Harness-internal messages use <attachment>, <context-summary>, <harness-reminder>, "
+    "and <harness-notice>. Identify peers by their UUID, alias, and label."
 )
 
 _USER_ATTENTION = (

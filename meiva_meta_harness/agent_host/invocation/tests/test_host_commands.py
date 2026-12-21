@@ -271,6 +271,10 @@ async def test_hosted_harness_receives_an_mmh_envelope(
     stamp = "[2026-12-18 Fri 09:00:00]"
     if heading is None:
         assert prompt.text == f"{stamp}\n\nInbound body"
+    elif principal.startswith("watcher:") or key.startswith("shell-bg-complete:"):
+        assert prompt.text == (
+            f"<background-task-notification>\n{heading} {stamp}:\n\nInbound body\n</background-task-notification>"
+        )
     else:
         assert prompt.text == (f"<system_note>\n{heading} {stamp}:\n\nInbound body\n</system_note>")
 

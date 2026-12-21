@@ -101,14 +101,16 @@ def get_injected_context_notes(state_update: dict[str, object]) -> list[dict[str
             and kw.get("meiva_note_tag") == NoteTag.CONTEXT.value
         ):
             # meiva:note
-            # system_note_message wraps the content in the system-note envelope.
+            # harness_note_message wraps the content in the `<harness-notice>` envelope.
             # meiva:link meiva_harness/agent/messages/docs/message-format.md
             content = msg.content
             assert isinstance(content, str)
-            assert content.startswith("<system_note>\n") and content.endswith("\n</system_note>")
-            head, _, body = content[len("<system_note>\n") : -len("\n</system_note>")].partition(
-                "\n\n"
+            assert content.startswith("<harness-notice>\n") and content.endswith(
+                "\n</harness-notice>"
             )
+            head, _, body = content[
+                len("<harness-notice>\n") : -len("\n</harness-notice>")
+            ].partition("\n\n")
             notes.append({"prefix": head, "content": body})
     return notes
 

@@ -311,6 +311,11 @@ def test_mh_receives_both_formats_in_the_human_role(source: str, heading: str | 
     stamp = "[2026-06-30 Tue 12:00:00]"
     if heading is None:
         assert message.content == f"{stamp}\n\n{content}"
+    elif source.startswith(("watcher:", "shell:")):
+        assert (
+            message.content
+            == f"<background-task-notification>\n{heading} {stamp}:\n\n{content}\n</background-task-notification>"
+        )
     else:
         assert message.content == f"<system_note>\n{heading} {stamp}:\n\n{content}\n</system_note>"
 

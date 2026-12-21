@@ -192,3 +192,19 @@ def test_literal_system_note_in_human_body_is_not_a_model_envelope() -> None:
         },
     )
     assert build_timeline_items([message], inputs=TimestampPolicy.off())[0][0].payload == body
+
+
+def test_timeline_unwraps_single_outer_harness_xml_envelope() -> None:
+    from base.lm.prompt_tags import HARNESS_XML_TAGS
+
+    for tag in HARNESS_XML_TAGS:
+        inner = "Notice:\n\n<system_note>\nliteral inner\n</system_note>"
+        message = HumanMessage(
+            content=tag.wrap(inner),
+            additional_kwargs={
+                "meiva_msg_type": MeivaMsgType.SYSTEM_NOTE.value,
+                "meiva_note_tag": NoteTag.CONTEXT.value,
+            },
+        )
+        items, _ = build_timeline_items([message], inputs=TimestampPolicy.off())
+        assert items[0].payload == inner

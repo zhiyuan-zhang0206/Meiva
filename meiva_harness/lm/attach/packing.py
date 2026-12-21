@@ -25,7 +25,7 @@ from base.lm.attach.constants import (
     ATTACH_MEDIA_MIME,
     media_type_for_mime,
 )
-from base.lm.system_note import wrap_system_note
+from base.lm.prompt_tags import ATTACHMENT_TAG
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.catalog.provider_contract import AttachPolicy
 
@@ -147,7 +147,7 @@ class _PackingState:
 
     def __init__(self) -> None:
         self.media_blocks = _new_media_blocks()
-        self.caption_lines: list[str] = [wrap_system_note(f"{_ATTACH_NOTICE} (from MMH)")]
+        self.caption_lines: list[str] = [ATTACHMENT_TAG.wrap(_ATTACH_NOTICE)]
         self.line_blocks = _new_media_blocks()
         self.delivered_flags = _new_delivered_flags()
         self.delivered = _new_delivered_paths()

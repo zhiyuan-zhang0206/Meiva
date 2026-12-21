@@ -73,7 +73,7 @@ async def test_compact_reminder_fires_in_band(
     assert note.additional_kwargs["meiva_msg_type"] == "system_note"
     assert note.additional_kwargs["meiva_note_tag"] == "compact_reminder"
     assert note.text.startswith(
-        f"<system_note>\nCompact reminder from MMH:\n\n{_p.COMPACT_REMINDER_NOTE}"
+        f"<harness-reminder>\nCompact reminder:\n\n{_p.COMPACT_REMINDER_NOTE}"
     )
     compact = result["compact"]
     assert isinstance(compact, CompactState)
@@ -224,7 +224,7 @@ async def test_compact_contract_reaches_request_without_resident_self(
     assert request[0] is head
     from inspect import cleandoc
 
-    assert request[-1].text.startswith(f"<system_note>\n{COMPACTION_INSTRUCTION}")
+    assert request[-1].text.startswith(f"<harness-notice>\n{COMPACTION_INSTRUCTION}")
     assert cleandoc(contract) in request[-1].text
     for section in COMPACT_SECTIONS:
         assert section in request[-1].text, f"section {section!r} missing from compaction request"

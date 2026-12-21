@@ -228,7 +228,9 @@ def test_has_conversation_true_for_a_post_compact_summary() -> None:
             picked_up_at=_PICKED_UP_AT,
             inputs=TimestampPolicy.off(),
         ),
-        HumanMessage(content="<system_note>\nYour context was just compacted. ...\n</system_note>"),
+        HumanMessage(
+            content="<context-summary>\nYour context was just compacted. ...\n</context-summary>"
+        ),
     ]
     assert has_conversation(msgs) is True
 
