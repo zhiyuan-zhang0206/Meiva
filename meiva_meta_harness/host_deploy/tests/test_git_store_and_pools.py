@@ -134,6 +134,30 @@ def test_parentless_release_bundles_full_delta_fetch_worktree_and_diff(tmp_path:
     )
 
 
+def test_diff_release_paths_returns_none_when_target_ref_missing(tmp_path: Path) -> None:
+    repo, first, _ = _source(tmp_path)
+    ctl, host = tmp_path / "ctl", tmp_path / "host"
+    a = git_store.stage_controller_git_bundles(
+        repo,
+        ctl,
+        release_id="rel-prev",
+        commit_sha=first,
+        release_record=_record(first),
+        base_release_id=None,
+        out_dir=tmp_path / "out",
+        run=_run,
+    )
+    _ = git_store.fetch_and_materialize_worktree(
+        host, bundle_path=a.full.path, release_id="rel-prev", run=_run
+    )
+    assert (
+        git_store.diff_release_paths(
+            host, previous_release_id="rel-prev", release_id="rel-archive-only", run=_run
+        )
+        is None
+    )
+
+
 def _web_release(root: Path, name: str, page: str) -> Path:
     web = root / name / "ui" / "web"
     web.mkdir(parents=True)

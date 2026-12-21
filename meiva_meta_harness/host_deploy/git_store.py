@@ -185,9 +185,10 @@ def diff_release_paths(
     if previous_release_id is None or not (repo / "HEAD").is_file():
         return None
     previous = release_ref(previous_release_id)
-    if not _has_ref(run, repo, previous):
+    target = release_ref(release_id)
+    if not _has_ref(run, repo, previous) or not _has_ref(run, repo, target):
         return None
-    out = _git(run, repo, ["diff", "--name-only", previous, release_ref(release_id)])
+    out = _git(run, repo, ["diff", "--name-only", previous, target])
     return tuple(line for line in out.splitlines() if line)
 
 
