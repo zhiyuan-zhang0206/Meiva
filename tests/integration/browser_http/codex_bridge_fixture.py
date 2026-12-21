@@ -17,6 +17,7 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.timeline_v4 import TimelineItemV4
 from base.api_contracts.external_bridge.wire import (
     BRIDGE_ACK,
     BRIDGE_EVENTS,
@@ -191,6 +192,18 @@ class HostFixture:
             for item in page.items
             if item.item_id.startswith(f"br:{scope.binding_id}:")
         ]
+
+    def inbox_item(self, inbox_id: int) -> tuple[TimelineItemV4, str | None]:
+        with self.host.writes.local_turn_transaction(ROOT, write=False) as (conn, _):
+            item = TimelineStoreV4().get_item_by_inbox_id(conn, inbox_id)
+            assert item is not None
+            raw = object_of(
+                conn.execute(
+                    "SELECT source_key FROM timeline_items WHERE inbox_id = ?", (inbox_id,)
+                ).fetchone
+            )
+            (source_key,) = TypeAdapter(tuple[str | None]).validate_python(raw, strict=True)
+            return item, source_key
 
     def acks(self) -> list[tuple[int, str, str]]:
         with self.host.writes.local_turn_transaction(ROOT, write=False) as (conn, _):

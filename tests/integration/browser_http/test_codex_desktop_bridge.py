@@ -9,7 +9,8 @@ import httpx
 import pytest
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.external_bridge.wire import BridgeArp, BridgeBinding
+from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus
+from base.api_contracts.external_bridge.wire import BridgeArp, BridgeBinding, BridgeProjection
 from base.api_contracts.harness.arp.events import (
     InputInContext,
     InputReceived,
@@ -42,6 +43,34 @@ async def _driver(sender: CodexSender) -> AsyncGenerator[CodexDriver]:
 
 def _arp(host: HostFixture) -> list[object]:
     return [row.payload.event for row in host.wire.events if isinstance(row.payload, BridgeArp)]
+
+
+def _wire_user_sources(host: HostFixture) -> list[tuple[str, str | None]]:
+    return [
+        (row.payload.provider_turn_id, row.payload.item.source)
+        for row in host.wire.events
+        if isinstance(row.payload, BridgeProjection) and row.payload.item.kind == "user_message"
+    ]
+
+
+def _assert_reconciled_user(
+    host: HostFixture, binding: BridgeBinding, inbox_id: int, turn_id: str, item_id: str
+) -> str:
+    item, source_key = host.inbox_item(inbox_id)
+    assert (
+        item.item_id,
+        item.status,
+        item.source,
+        item.meta.provider_turn_id,
+        source_key,
+    ) == (
+        f"inbox:{inbox_id}",
+        TimelineItemStatus.COMPLETED,
+        "user",
+        turn_id,
+        f"br:{binding.binding_id}:{turn_id}:{item_id}",
+    )
+    return item.payload
 
 
 async def test_explicit_claim_and_peer_ownership_precede_subscription(tmp_path: Path) -> None:
@@ -93,8 +122,11 @@ async def test_idle_start_streams_and_acks_one_bridge_turn(tmp_path: Path) -> No
         assert host.acks() == [(inbox, "codex", key)]
         assert host.wire.ack_calls == 1
         rows = host.projections(binding)
-        assert len(rows) == 2 and {row.provider_turn_id for row in rows} == {"turn-1"}
-        assert rows[0].item.source == "bridge" and "BRIDGE-START-1" in rows[0].item.payload
+        assert [(row.provider_turn_id, row.item.kind) for row in rows] == [
+            ("turn-1", "assistant_message")
+        ]
+        assert "BRIDGE-START-1" in _assert_reconciled_user(host, binding, inbox, "turn-1", "item-1")
+        assert _wire_user_sources(host) == [("turn-1", "bridge")]
         arp = _arp(host)
         assert [type(event) for event in arp] == [
             InputReceived,
@@ -134,10 +166,9 @@ async def test_busy_queue_and_explicit_steer_preserve_native_origin(tmp_path: Pa
             ]
             assert [
                 (row.provider_turn_id, row.item.source) for row in host.projections(binding)
-            ] == [
-                (turn, "native"),
-                (turn, "bridge"),
-            ]
+            ] == [(turn, "native")]
+            _ = _assert_reconciled_user(host, binding, steer, turn, "item-2")
+            assert _wire_user_sources(host) == [(turn, "native"), (turn, "bridge")]
             await fake.finish("Desktop turn completed")
             _ = await fake.start()
             await fake.finish("Unknown native origin")
@@ -202,17 +233,21 @@ async def test_disconnect_replays_only_tail_and_dropped_host_ack_is_idempotent(
         async with _driver(sender) as driver:
             await sender.cycle(driver)
         rows = host.projections(binding)
-        assert len(rows) == 6 and {row.provider_turn_id for row in rows} == {
+        assert len(rows) == 5 and {row.provider_turn_id for row in rows} == {
             "turn-2",
             "turn-3",
             "turn-4",
         }
         assert any(row.item.payload == "DESKTOP-OFFLINE-1" for row in rows)
-        assert [
-            row.item.source
-            for row in rows
-            if row.provider_turn_id == "turn-3" and row.item.kind == "user_message"
-        ] == ["bridge"]
+        assert all(
+            (row.provider_turn_id, row.item.kind) != ("turn-3", "user_message") for row in rows
+        )
+        _ = _assert_reconciled_user(host, binding, inbox, "turn-3", "item-1")
+        assert _wire_user_sources(host) == [
+            ("turn-2", "native"),
+            ("turn-3", "bridge"),
+            ("turn-4", "native"),
+        ]
         (key,) = fake.requested_keys
         assert host.acks() == [(inbox, "codex", key)]
         assert host.wire.ack_calls == 1
