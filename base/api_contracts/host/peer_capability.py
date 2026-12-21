@@ -12,6 +12,7 @@ from base.api_contracts.harness.values import AgentRunStatus
 from base.api_contracts.host.agent_roster import AgentDirectoryRow
 from base.api_contracts.host.caller_identity import CallerAgent
 from base.api_contracts.runtime_event import LegacyAgentAlias
+from base.api_contracts.web.submissions import RequiredLabel as SpawnLabel
 
 
 def _clean_target(value: LegacyAgentAlias | str) -> LegacyAgentAlias | str:
@@ -32,7 +33,6 @@ def _agent_harness(value: object) -> object:
 type AgentTarget = Annotated[LegacyAgentAlias | str, AfterValidator(_clean_target)]
 type AgentHarness = Annotated[Harness, BeforeValidator(_agent_harness)]
 type SpawnPrompt = Annotated[str, Field(min_length=1, max_length=16_384)]
-type SpawnLabel = Annotated[str, Field(min_length=1, max_length=256)]
 type SpawnModel = Annotated[str, Field(pattern=r"\S")]
 
 
@@ -77,7 +77,7 @@ class SpawnAgentQuery(_Strict):
     model: SpawnModel
     harness: AgentHarness | None = None
     prompt: SpawnPrompt | None = None
-    label: SpawnLabel | None = None
+    label: SpawnLabel
     reasoning_effort: str | None = None
     machine: str | None = None
     display_to_user: bool = False

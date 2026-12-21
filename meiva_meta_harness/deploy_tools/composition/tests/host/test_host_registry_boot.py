@@ -274,6 +274,7 @@ def _stage_bridge(
             native_session_id="fixture-cascade",
             claim_grant=grant.claim_grant,
             operation_key="fixture-claim",
+            label="Bridge Worker",
         ),
     )
     binding = BridgeBinding.model_validate(claim.model_dump(exclude={"state"}))

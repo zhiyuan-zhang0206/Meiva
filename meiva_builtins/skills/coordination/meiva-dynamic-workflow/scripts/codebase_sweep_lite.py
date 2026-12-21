@@ -74,7 +74,7 @@ def _draft_text(path: Path) -> str:
     return optional_str_field(draft, "report") or json.dumps(draft, ensure_ascii=False)
 
 
-def spawn(prompt: str) -> int:
+def spawn(prompt: str, *, label: str) -> int:
     return meiva.agents.spawn(
         config_overlay={
             "harness": "meiva",
@@ -82,6 +82,7 @@ def spawn(prompt: str) -> int:
             "reasoning_effort": "max",
         },
         prompt=prompt,
+        label=label,
     )
 
 
@@ -190,6 +191,7 @@ Return JSON written to {hf(1, role)}:
 }}
 After writing, message no one — the file IS the handoff.
 """,
+            label=f"w1-{role}",
         )
         log(f"  [{role}] spawned #{wid} — {desc}")
 
@@ -250,6 +252,7 @@ Return JSON written to {hf(2, role)}:
 }}
 After writing, message no one — the file IS the handoff.
 """,
+                label=f"w2-{role}",
             )
             log(f"  [{role}] spawned #{wid} — {len(subset)} findings")
 
@@ -283,6 +286,7 @@ Generate a Markdown report:
 Write to {hf(3, "draft")}, wrapped in JSON: {{"report":"markdown..."}}
 After writing, message no one — the file IS the handoff.
 """,
+        label="w3-report-writer",
     )
     log(f"  [report-writer] spawned #{wid}")
 
@@ -327,6 +331,7 @@ Return JSON written to {hf(4, role)}:
 {{"role":"{role}","critiques":[{{"target":"...","issue":"...","suggestion":"..."}}]}}
 After writing, message no one — the file IS the handoff.
 """,
+            label=f"w4-{role}",
         )
         log(f"  [{role}] spawned #{wid}")
 
@@ -359,6 +364,7 @@ Write a Markdown (.md) report in your workspace and share a normal Markdown link
 
 After completion, message no one.
 """,
+        label="w5-publisher",
     )
     log(f"  [publisher] spawned #{wid}")
 

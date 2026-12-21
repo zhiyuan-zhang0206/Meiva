@@ -61,6 +61,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.session
     FixtureSession,
     FixtureSessionDriver,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
+    LabelOverride,
+    read_label_override,
+    write_label,
+)
 from meiva_meta_harness.browser_http.contracts.routes import (
     BROWSER_ROUTES,
     WEB_PROXY,
@@ -608,9 +613,16 @@ async def _assert_invalid_operation_arguments(client: httpx.AsyncClient, schedul
         ("send_message", {"caller": str(AGENT), "to": 405, "content": "hi", "extra": True}),
         ("send_message", {"caller": "", "to": 405, "content": "hi"}),
         ("spawn_agent", {"caller": str(AGENT)}),
-        ("spawn_agent", {"caller": str(AGENT), "model": "   "}),
-        ("spawn_agent", {"caller": str(AGENT), "model": "m", "harness": "bogus"}),
-        ("spawn_agent", {"caller": str(AGENT), "model": "m", "extra": True}),
+        ("spawn_agent", {"caller": str(AGENT), "model": "m"}),
+        ("spawn_agent", {"caller": str(AGENT), "model": "m", "label": None}),
+        ("spawn_agent", {"caller": str(AGENT), "model": "m", "label": ""}),
+        ("spawn_agent", {"caller": str(AGENT), "model": "m", "label": "   "}),
+        ("spawn_agent", {"caller": str(AGENT), "model": "   ", "label": "worker"}),
+        (
+            "spawn_agent",
+            {"caller": str(AGENT), "model": "m", "label": "worker", "harness": "bogus"},
+        ),
+        ("spawn_agent", {"caller": str(AGENT), "model": "m", "label": "worker", "extra": True}),
         ("interrupt_agent", {}),
         ("interrupt_agent", {"agent": 405, "extra": True}),
         ("interrupt_agent", {"agent": 405, "message": 1}),
@@ -793,7 +805,7 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
     with bridge.writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
     async with app.router.lifespan_context(app), mcp_client(app) as client:
-        await _exercise_bridge_admission(client)
+        await _exercise_bridge_admission(client, bridge.writes)
 
 
 async def _local_tool(
@@ -827,7 +839,44 @@ async def _local_headers(client: httpx.AsyncClient, token: str) -> dict[str, str
     return {**model, "Mcp-Session-Id": reply.headers["mcp-session-id"]}
 
 
-async def _exercise_bridge_admission(client: httpx.AsyncClient) -> None:
+async def _claim_and_verify_label(
+    client: httpx.AsyncClient,
+    model: dict[str, str],
+    writes: HostLocalWrites,
+    claim_grant: object,
+) -> dict[str, object]:
+    base_args: dict[str, object] = {
+        "agent_uuid": str(AGENT),
+        "provider": "antigravity",
+        "native_session_id": "explicit-selection",
+        "operation_key": "route-test",
+        "claim_grant": claim_grant,
+    }
+    for bad_args in (
+        base_args,
+        {**base_args, "label": None},
+        {**base_args, "label": ""},
+        {**base_args, "label": "   "},
+        {**base_args, "label": "bad\nlabel"},
+    ):
+        rejected_claim = await _local_tool(client, model, "claim_identity", bad_args)
+        assert rejected_claim["isError"] is True, (bad_args, rejected_claim)
+    args = {**base_args, "label": "  Bridged Reviewer  "}
+    reply = await _local_tool(client, model, "claim_identity", args)
+    claimed = _OBJ.validate_python(reply["structuredContent"])
+    assert claimed.pop("state") == "pending_bridge"
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert read_label_override(conn) == LabelOverride("Bridged Reviewer")
+    # Renaming the agent afterwards must survive an idempotent replay of the original claim.
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = write_label(conn, "Renamed Later")
+    assert (await _local_tool(client, model, "claim_identity", args)) == reply
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert read_label_override(conn) == LabelOverride("Renamed Later")
+    return claimed
+
+
+async def _exercise_bridge_admission(client: httpx.AsyncClient, writes: HostLocalWrites) -> None:
     credentials = await client.post("/bridge/admin/clients", json={"agent_uuid": str(AGENT)})
     assert credentials.status_code == 200, credentials.text
     registered = _OBJ.validate_python(credentials.json())
@@ -842,17 +891,7 @@ async def _exercise_bridge_admission(client: httpx.AsyncClient) -> None:
     assert grant.status_code == 200, grant.text
     secrets = _OBJ.validate_python(grant.json())
     model = await _local_headers(client, str(registered["model_token"]))
-    args = {
-        "agent_uuid": str(AGENT),
-        "provider": "antigravity",
-        "native_session_id": "explicit-selection",
-        "operation_key": "route-test",
-        "claim_grant": secrets["claim_grant"],
-    }
-    reply = await _local_tool(client, model, "claim_identity", args)
-    claimed = _OBJ.validate_python(reply["structuredContent"])
-    assert claimed.pop("state") == "pending_bridge"
-    assert (await _local_tool(client, model, "claim_identity", args)) == reply
+    claimed = await _claim_and_verify_label(client, model, writes, secrets["claim_grant"])
     for name in ("get_inbox", "ack_inbox"):
         rejected = await _local_tool(client, model, name, {})
         assert rejected["isError"] is True

@@ -196,6 +196,12 @@ class BridgeIdentityStore:
             )
 
     def claim(self, client: str, request: BridgeClaim) -> BridgeClaimResult:
+        result, _ = self.claim_with_status(client, request)
+        return result
+
+    def claim_with_status(
+        self, client: str, request: BridgeClaim
+    ) -> tuple[BridgeClaimResult, bool]:
         agent = str(_agent(request.agent_uuid))
         digest = _token_digest(request.claim_grant)
         with self.commit_gate, self._open(write=True) as conn:
@@ -205,10 +211,10 @@ class BridgeIdentityStore:
                 )
             result = self._replay(conn, client, request, digest)
             if result is not None:
-                return result
+                return result, False
             self._require_unbound(conn, agent, request.provider, request.native_session_id)
             verifier = self._grant_verifier(conn, client, request, digest)
-            return self._insert_binding(conn, client, request, digest, verifier)
+            return self._insert_binding(conn, client, request, digest, verifier), True
 
     @staticmethod
     def _replay(

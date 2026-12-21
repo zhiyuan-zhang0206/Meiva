@@ -5,6 +5,7 @@ from threading import Lock
 from uuid import UUID
 
 import pytest
+from pydantic import ValidationError
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.external_bridge.wire import BridgeBinding
@@ -42,13 +43,16 @@ def _issue(client_id: str, session: str) -> IssueBridgeGrant:
     )
 
 
-def _request(session: str, grant: str, key: str = "operation") -> BridgeClaim:
+def _request(
+    session: str, grant: str, key: str = "operation", label: str = "Bridge"
+) -> BridgeClaim:
     return BridgeClaim(
         agent_uuid=str(_AGENT),
         provider=Harness.ANTIGRAVITY,
         native_session_id=session,
         claim_grant=grant,
         operation_key=key,
+        label=label,
     )
 
 
@@ -64,9 +68,12 @@ def test_claim_replay_confirm_revoke_and_regrant(tmp_path: Path) -> None:
     credentials = store.provision(ProvisionBridgeClient(agent_uuid=str(_AGENT)))
     grant = store.issue(_issue(credentials.client_id, "native-a"))
     request = _request("native-a", grant.claim_grant)
-    first = store.claim(credentials.client_id, request)
+    first, created = store.claim_with_status(credentials.client_id, request)
+    assert created is True
     assert first.state == "pending_bridge"
-    assert store.claim(credentials.client_id, request) == first
+    replay, replay_created = store.claim_with_status(credentials.client_id, request)
+    assert replay == first
+    assert replay_created is False
     assert store.active_binding(_AGENT) is None
     with pytest.raises(BridgeIdentityError, match="Revoke"):
         _ = store.issue(_issue(credentials.client_id, "native-b"))
@@ -117,8 +124,26 @@ def test_grant_scope_expiry_and_credential_separation(tmp_path: Path) -> None:
         _ = store.claim(model.client_id, _request("native", grant.claim_grant))
 
     refreshed = store.issue(_issue(model.client_id, "native"))
-    pending = store.claim(model.client_id, _request("native", refreshed.claim_grant))
-    with pytest.raises(BridgeIdentityError) as unpaired:
-        _activate(store, pending, model.daemon_token, grant.pairing)
-    assert unpaired.value.status == 403
+    unpaired = store.claim(model.client_id, _request("native", refreshed.claim_grant))
+    with pytest.raises(BridgeIdentityError) as unpaired_err:
+        _activate(store, unpaired, model.daemon_token, grant.pairing)
+    assert unpaired_err.value.status == 403
     assert store.active_binding(_AGENT) is None
+
+
+@pytest.mark.parametrize(
+    "label",
+    [None, "", "   ", "bad\nlabel", "x" * 257],
+)
+def test_bridge_claim_rejects_missing_or_invalid_label(label: object) -> None:
+    base: dict[str, object] = {
+        "agent_uuid": str(_AGENT),
+        "provider": Harness.ANTIGRAVITY,
+        "native_session_id": "native",
+        "claim_grant": "grant",
+        "operation_key": "op",
+    }
+    with pytest.raises(ValidationError):
+        _ = BridgeClaim.model_validate(base)
+    with pytest.raises(ValidationError):
+        _ = BridgeClaim.model_validate({**base, "label": label})

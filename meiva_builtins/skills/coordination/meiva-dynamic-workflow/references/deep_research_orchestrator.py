@@ -74,6 +74,7 @@ def spawn(prompt: str, label: str, wave: int, role: str) -> int:
             "reasoning_effort": "max",
         },
         prompt=prompt,
+        label=label,
     )
     registry[wid] = {"wave": wave, "role": role, "label": label}
     return wid

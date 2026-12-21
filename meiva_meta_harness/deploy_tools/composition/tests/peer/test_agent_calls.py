@@ -383,7 +383,9 @@ async def test_a_node_call_reaches_a_remote_agent_without_borrowing_a_local_one(
 ) -> None:
     async with _two_node_cluster(tmp_path) as (mini, air):
         air.known.add(EXTERNAL_MCP_PRINCIPAL)
-        request = SpawnAgent(prompt="External task", model="child-model", machine="air")
+        request = SpawnAgent(
+            prompt="External task", label="External Worker", model="child-model", machine="air"
+        )
         alias = await mini.calls.spawn_remote_external(_EXTERNAL_SPAWNER, "air", request)
         duplicate = await mini.calls.spawn_remote_external(_EXTERNAL_SPAWNER, "air", request)
         assert duplicate != alias
@@ -422,6 +424,7 @@ async def test_cross_machine_spawn_bidirectional_messaging(tmp_path: Path) -> No
             "air",
             SpawnAgent(
                 prompt="Initial task",
+                label="Child Worker",
                 model="child-model",
                 machine="air",
             ),
@@ -526,7 +529,10 @@ async def test_host_sdk_enforces_local_and_target_permits_and_unknown_machine(
         with sdk.register_harness_process(AGENT, mini.home, os.getpid(), disabled=()):
             with pytest.raises(HostSDKError, match="invalid_request"):
                 _ = await asyncio.to_thread(
-                    client.spawn, SpawnAgent(model="child-model", machine="no-such-machine")
+                    client.spawn,
+                    SpawnAgent(
+                        model="child-model", label="Child Worker", machine="no-such-machine"
+                    ),
                 )
             mini.now_box[0] = mini.now_box[0] + timedelta(days=5)
             air.now_box[0] = air.now_box[0] + timedelta(days=5)
@@ -534,6 +540,7 @@ async def test_host_sdk_enforces_local_and_target_permits_and_unknown_machine(
                 client.spawn,
                 SpawnAgent(
                     model="child-model",
+                    label="Child Worker",
                     machine="AIR",
                     prompt="Hello via SDK",
                 ),

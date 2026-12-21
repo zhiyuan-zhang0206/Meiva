@@ -112,11 +112,19 @@ def _local_router(
     async def claim(request: BridgeClaim, context: McpToolContext) -> BridgeClaimResult:
         if context.local_principal is None:
             raise PermissionError("Claim identity requires a Local model principal")
-        return await asyncio.to_thread(store.claim, context.local_principal.client_id, request)
+        result, created = await asyncio.to_thread(
+            store.claim_with_status, context.local_principal.client_id, request
+        )
+        if created:
+            await capabilities.apply_claim_label(result.agent_uuid, request.label)
+        return result
 
     claim_tool = McpTool.bind(
         "claim_identity",
-        "Claim this pre-provisioned Agent using a Host grant for the selected native session.",
+        (
+            "Claim this pre-provisioned Agent using a Host grant for the selected native session, "
+            "setting its required non-empty label."
+        ),
         BridgeClaim,
         BridgeClaimResult,
         claim,

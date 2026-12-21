@@ -95,7 +95,7 @@ def provider_instructions(
             (tools.may_send, 'meiva.agents.send_message(agent_id, "update", operation_key=key)'),
             (
                 tools.may_spawn,
-                'meiva.agents.spawn("task", config_overlay={"llm_model": model})',
+                'meiva.agents.spawn("task", config_overlay={"llm_model": model}, label="worker")',
             ),
             (tools.may_ask, 'meiva.ui.ask([{"title": "Which option?"}], operation_key=key)'),
             (tools.may_close_question, "meiva.ui.close_question(question_id)"),

@@ -232,6 +232,7 @@ async def _provision(client: httpx.AsyncClient, bridge_home: Path) -> tuple[Brid
             **native,
             "claim_grant": grant.claim_grant,
             "operation_key": "process-test-claim",
+            "label": "Process Bridge",
         },
     )
     binding = BridgeClaimResult.model_validate_json(json.dumps(claim))

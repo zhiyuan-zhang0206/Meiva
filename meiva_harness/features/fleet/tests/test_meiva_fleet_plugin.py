@@ -213,6 +213,7 @@ def test_fleet_spawn_reaches_the_host_with_its_child_profile(load_activity_plugi
                     "reasoning_effort": "medium",
                 },
                 prompt="one goal",
+                label="worker",
             )
             == 42
         )
@@ -221,7 +222,7 @@ def test_fleet_spawn_reaches_the_host_with_its_child_profile(load_activity_plugi
     assert (sent.model, sent.reasoning_effort, sent.label) == (
         "gpt-6.2-sol",
         "medium",
-        None,
+        "worker",
     )
     assert "idempotency_key" not in inspect.signature(meiva.agents.spawn).parameters
 
@@ -229,7 +230,7 @@ def test_fleet_spawn_reaches_the_host_with_its_child_profile(load_activity_plugi
 def test_fleet_spawn_refuses_obsolete_keywords(load_activity_plugin: None) -> None:
     with bound_host(_spawned) as host:
         assert "require_idempotency" not in inspect.signature(meiva.agents.spawn).parameters
-        obsolete: dict[str, Any] = {"require_idempotency": True}
+        obsolete: dict[str, Any] = {"require_idempotency": True, "label": "worker"}
         with pytest.raises(TypeError, match="require_idempotency"):
             meiva.agents.spawn(**obsolete)
     assert host.requests == []

@@ -20,8 +20,16 @@ async def test_peer_tool_strict_schemas_reject_invalid_arguments_unit() -> None:
                 {"caller": "u-405", "to": 405, "content": "hi", "delivery": "later"},
             ),
             ("send_message", {"caller": "u-405", "to": 405, "content": "hi", "extra": True}),
-            ("spawn_agent", {"caller": "u-405", "model": "m", "harness": "bogus"}),
-            ("spawn_agent", {"caller": "u-405", "model": "m", "extra": True}),
+            ("spawn_agent", {"caller": "u-405", "model": "m"}),
+            ("spawn_agent", {"caller": "u-405", "model": "m", "label": None}),
+            ("spawn_agent", {"caller": "u-405", "model": "m", "label": ""}),
+            ("spawn_agent", {"caller": "u-405", "model": "m", "label": "   "}),
+            ("spawn_agent", {"caller": "u-405", "model": "m", "label": "a\nb"}),
+            (
+                "spawn_agent",
+                {"caller": "u-405", "model": "m", "label": "worker", "harness": "bogus"},
+            ),
+            ("spawn_agent", {"caller": "u-405", "model": "m", "label": "worker", "extra": True}),
             ("interrupt_agent", {}),
             ("interrupt_agent", {"agent": 405, "message": 1}),
             ("interrupt_agent", {"agent": 405, "extra": True}),
@@ -64,7 +72,7 @@ async def test_peer_tool_results_use_the_strict_contract_shapes_unit() -> None:
             client,
             2,
             "spawn_agent",
-            {"caller": fixture_agent_uuid(1), "model": "gemini-4-hydrogen"},
+            {"caller": fixture_agent_uuid(1), "model": "gemini-4-hydrogen", "label": "worker"},
             session_hdrs,
         )
         assert OBJ.validate_python(spawned["structuredContent"]) == {

@@ -493,10 +493,12 @@ async def test_the_socket_sends_spawns_and_interrupts_through_the_capability_ser
     ):
         client = HostSDKClient(path)
         await asyncio.to_thread(client.send, 405, "hello", operation_key="sdk-send")
-        local_alias = await asyncio.to_thread(client.spawn, SpawnAgent(model="m", prompt="go"))
+        local_alias = await asyncio.to_thread(
+            client.spawn, SpawnAgent(model="m", prompt="go", label="local-worker")
+        )
         remote_alias = await asyncio.to_thread(
             client.spawn,
-            SpawnAgent(model="m", machine="air"),
+            SpawnAgent(model="m", label="remote-worker", machine="air"),
         )
         interrupted = await asyncio.to_thread(
             client.interrupt, 405, "stop", operation_key="sdk-interrupt"
@@ -570,7 +572,7 @@ async def test_peer_effects_refuse_disabled_grants_and_schedule_processes(
 ) -> None:
     calls: tuple[tuple[str, _ClientCall], ...] = (
         ("agents.send_message", lambda client: client.send(405, "hi", operation_key="k")),
-        ("agents.spawn", lambda client: client.spawn(SpawnAgent(model="m"))),
+        ("agents.spawn", lambda client: client.spawn(SpawnAgent(model="m", label="worker"))),
         ("agents.interrupt", lambda client: client.interrupt(405, "stop")),
     )
     for grant, call in calls:
@@ -587,7 +589,7 @@ async def test_peer_effects_refuse_disabled_grants_and_schedule_processes(
     caller = ScheduleProcessCaller(process, process.process, lambda: None)
     for request in (
         SendToAgent(target=405, operation_key="k", content="hi"),
-        SpawnAgent(model="m"),
+        SpawnAgent(model="m", label="worker"),
         InterruptAgent(target=405, message="stop"),
     ):
         assert await sdk_routes.dispatch(host.service, caller, request) == HostSDKRefusal(
@@ -612,7 +614,7 @@ async def test_peer_effects_refuse_unknown_and_ambiguous_aliases_and_bad_machine
             _ = await asyncio.to_thread(client.interrupt, 999, "stop")
         with pytest.raises(HostSDKError, match="invalid_request"):
             _ = await asyncio.to_thread(
-                client.spawn, SpawnAgent(model="m", machine="no-such-machine")
+                client.spawn, SpawnAgent(model="m", label="worker", machine="no-such-machine")
             )
         host.agents.ambiguous.add(405)
         with pytest.raises(HostSDKError, match="ambiguous"):
@@ -630,13 +632,15 @@ async def test_peer_effects_report_unavailable_without_their_service_handles(
         with pytest.raises(HostSDKError, match="unavailable"):
             _ = await asyncio.to_thread(client.send, 405, "hi", operation_key="k")
         with pytest.raises(HostSDKError, match="unavailable"):
-            _ = await asyncio.to_thread(client.spawn, SpawnAgent(model="m", machine="air"))
+            _ = await asyncio.to_thread(
+                client.spawn, SpawnAgent(model="m", label="worker", machine="air")
+            )
         with pytest.raises(HostSDKError, match="unavailable"):
             _ = await asyncio.to_thread(client.interrupt, 405, "stop")
     async with _serving(tmp_path / "no-births") as (path, _host):
         client = HostSDKClient(path)
         with pytest.raises(HostSDKError, match="unauthorized"):
-            _ = await asyncio.to_thread(client.spawn, SpawnAgent(model="m"))
+            _ = await asyncio.to_thread(client.spawn, SpawnAgent(model="m", label="worker"))
 
 
 class _InternalLookupDelivery(RecordedDelivery):
@@ -686,13 +690,13 @@ async def test_peer_effect_claims_scope_and_active_checks_gate_the_call(tmp_path
     await _refused_client_call(
         tmp_path,
         "local-scope",
-        lambda client: client.spawn(SpawnAgent(model="m")),
+        lambda client: client.spawn(SpawnAgent(model="m", label="worker")),
         spawn_scope=_refusing_scope,
     )
     await _refused_client_call(
         tmp_path,
         "remote-scope",
-        lambda client: client.spawn(SpawnAgent(model="m", machine="air")),
+        lambda client: client.spawn(SpawnAgent(model="m", label="worker", machine="air")),
         spawn_scope=_refusing_scope,
     )
     births = RecordedBirths(
@@ -707,7 +711,9 @@ async def test_peer_effect_claims_scope_and_active_checks_gate_the_call(tmp_path
     async with _serving(tmp_path / "remote-denied", peer=denied_remote) as (path, _host):
         client = HostSDKClient(path)
         with pytest.raises(HostSDKError, match="unauthorized"):
-            _ = await asyncio.to_thread(client.spawn, SpawnAgent(model="m", machine="air"))
+            _ = await asyncio.to_thread(
+                client.spawn, SpawnAgent(model="m", label="worker", machine="air")
+            )
     active_calls: tuple[tuple[str, _ClientCall], ...] = (
         ("send-active", lambda client: client.send(405, "hi", operation_key="k")),
         ("interrupt-active", lambda client: client.interrupt(405, "stop")),
@@ -736,7 +742,7 @@ async def test_peer_effect_claims_scope_and_active_checks_gate_the_call(tmp_path
     ) as (path, _host):
         client = HostSDKClient(path)
         with pytest.raises(HostSDKError, match="unauthorized"):
-            _ = await asyncio.to_thread(client.spawn, SpawnAgent(model="m"))
+            _ = await asyncio.to_thread(client.spawn, SpawnAgent(model="m", label="worker"))
 
 
 async def test_self_rows_enforce_agent_grants_and_refuse_schedule_processes(

@@ -48,16 +48,40 @@ class TestAgentsEntries:
             config_overlay={"llm_model": "deepseek-flash", "reasoning_effort": "max"},
             prompt=("hello",),  # pyright: ignore[reportArgumentType]
             machine="test-machine",
+            label="  worker  ",
         )
         assert result == 42
         assert host_requests == [
             SpawnAgent(
                 prompt="hello",
+                label="worker",
                 model="deepseek-flash",
                 reasoning_effort="max",
                 machine="test-machine",
             )
         ]
+
+    @pytest.mark.parametrize(
+        ("kwargs", "exc"),
+        [
+            pytest.param({}, TypeError, id="missing-label"),
+            pytest.param({"label": None}, TypeError, id="none-label"),
+            pytest.param({"label": ""}, ValueError, id="empty-label"),
+            pytest.param({"label": "   "}, ValueError, id="whitespace-label"),
+            pytest.param({"label": "bad\nlabel"}, ValueError, id="control-char-label"),
+            pytest.param({"label": "x" * 257}, ValueError, id="too-long-label"),
+        ],
+    )
+    def test_spawn_requires_non_empty_valid_label(
+        self, host_requests: list[HostSDKRequest], kwargs: dict[str, object], exc: type[Exception]
+    ) -> None:
+        with pytest.raises(exc):
+            cast("Any", agents.spawn)(
+                prompt="goal",
+                config_overlay={"llm_model": "deepseek-flash"},
+                **kwargs,
+            )
+        assert host_requests == []
 
     @pytest.mark.parametrize(
         "prompt",
@@ -72,6 +96,7 @@ class TestAgentsEntries:
         with pytest.raises(TypeError, match="prompt must be a string"):
             agents.spawn(
                 prompt=prompt,  # pyright: ignore[reportArgumentType]
+                label="worker",
             )
         assert host_requests == []
 
@@ -143,6 +168,8 @@ def test_a_process_without_a_host_connection_is_refused(sdk_environment: MeivaCo
         with pytest.raises(
             RuntimeError, match=r"meiva\.agents\.spawn requires an active node host"
         ):
-            agents.spawn(prompt="goal", config_overlay={"llm_model": "deepseek-flash"})
+            agents.spawn(
+                prompt="goal", config_overlay={"llm_model": "deepseek-flash"}, label="worker"
+            )
     finally:
         process_context.bind_context(sdk_environment)

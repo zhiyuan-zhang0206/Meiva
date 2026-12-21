@@ -129,7 +129,7 @@ class SpawnAgent(_Wire):
     sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
     action: Literal["spawn"] = "spawn"
     prompt: SpawnPrompt | None = None
-    label: SpawnLabel | None = None
+    label: SpawnLabel
     harness: Harness | None = None
     model: SpawnModel
     reasoning_effort: str | None = None

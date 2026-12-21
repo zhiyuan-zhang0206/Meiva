@@ -49,7 +49,7 @@ def _agent_call(client: HostSDKClient, action: str) -> str:
         case "last":
             return str(agents.get_last_message(42).text)
         case "spawn-without-model":
-            return str(agents.spawn(config_overlay={"harness": "codex"}))
+            return str(agents.spawn(config_overlay={"harness": "codex"}, label="worker"))
         case _:
             return str(agents.interrupt(42, "fixture reason"))
 
@@ -87,7 +87,9 @@ def main() -> None:
                 reply = "accepted"
             elif action == "spawn-flexible":
                 reply = str(
-                    client.spawn(SpawnAgent(model="gpt-6.3-astra", reasoning_effort="xhigh"))
+                    client.spawn(
+                        SpawnAgent(model="gpt-6.3-astra", reasoning_effort="xhigh", label="worker")
+                    )
                 )
             elif action == "set_steps":
                 reply = _set_steps(client)

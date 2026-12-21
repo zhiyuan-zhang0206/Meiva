@@ -537,7 +537,7 @@ def _require_spawn_text(request: SpawnAgent) -> None:
     if (
         not request.model.strip()
         or (request.prompt is not None and not request.prompt.strip())
-        or (request.label is not None and not request.label.strip())
+        or not request.label.strip()
     ):
         raise ValueError("Child birth has invalid model, prompt, or label")
 

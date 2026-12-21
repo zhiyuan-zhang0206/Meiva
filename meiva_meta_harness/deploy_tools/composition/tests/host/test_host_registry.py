@@ -298,7 +298,9 @@ async def test_managed_birth_writes_only_host_db(
         asyncio.Event(),
     )
     parent = config.agents[0].agent
-    alias = await birth.create_child(parent, SpawnAgent(model="child-model"), nullcontext)
+    alias = await birth.create_child(
+        parent, SpawnAgent(model="child-model", label="child"), nullcontext
+    )
     (child,) = registered
     assert request.config.read_bytes() == bootstrap
     assert not (request.home / "state" / "births").exists()
@@ -350,7 +352,9 @@ async def test_managed_birth_commits_registry_and_number_together(
         _ = upsert_rows(conn, (blocker,), recorded_at=registry.recorded_at())
     parent = config.agents[0].agent
     with pytest.raises(RegistryConflictError, match="registered as a remote route"):
-        _ = await birth.create_child(parent, SpawnAgent(model="child-model"), nullcontext)
+        _ = await birth.create_child(
+            parent, SpawnAgent(model="child-model", label="child"), nullcontext
+        )
     assert not (tmp_path / "child-workspaces" / str(_CHILD)).exists()
     assert not registered
     with HOST_DB.read(registry.database, timeout_s=2) as conn:
@@ -364,7 +368,9 @@ async def test_managed_birth_commits_registry_and_number_together(
     with registry.write() as conn:
         _ = conn.execute("DELETE FROM host_agent_registry WHERE agent_uuid = ?", (str(_CHILD),))
 
-    alias = await birth.create_child(parent, SpawnAgent(model="child-model"), nullcontext)
+    alias = await birth.create_child(
+        parent, SpawnAgent(model="child-model", label="child"), nullcontext
+    )
     assert alias == 101
     (child,) = registered
     assert child.agent == _CHILD

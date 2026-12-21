@@ -3,6 +3,7 @@ from typing import Annotated
 from pydantic import UUID7, BaseModel, ConfigDict, Field
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.web.submissions import RequiredLabel
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_call_contracts import (
     Interrupt,
     InterruptResult,
@@ -50,7 +51,7 @@ class RemoteSpawnCall(_Wire):
     nonce: Token
     parent_alias: LegacyAgentAlias | None = None
     prompt: Annotated[str, Field(min_length=1, max_length=16_384)] | None = None
-    label: Annotated[str, Field(min_length=1, max_length=256)] | None = None
+    label: RequiredLabel
     harness: Harness | None = None
     model: Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
     reasoning_effort: Annotated[str, Field(min_length=1, max_length=64)] | None = None

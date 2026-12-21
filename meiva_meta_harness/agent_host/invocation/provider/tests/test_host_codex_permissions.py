@@ -169,7 +169,7 @@ assert meiva.agents.get_status(43).status == 'idling'
 assert meiva.agents.get_last_message(43).text == 'last'
 for _ in range(2):
     meiva.agents.send_message(43, 'hello', operation_key='send')
-    assert meiva.agents.spawn('task', config_overlay={'llm_model': 'approved'}) == 44
+    assert meiva.agents.spawn('task', config_overlay={'llm_model': 'approved'}, label='worker') == 44
     assert meiva.agents.interrupt(43, 'reason', operation_key='interrupt')
     assert meiva.ui.ask([{'title': 'Which option?'}], operation_key='ask') == [1]
 meiva.ui.close_question(1)

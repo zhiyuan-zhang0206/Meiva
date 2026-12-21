@@ -157,7 +157,7 @@ async def test_bridge_peer_effects_admit_only_matching_known_callers(tmp_path: P
                 "send_message",
                 {"to": 405, "content": "must not deliver", "operation_key": "bad-send"},
             ),
-            ("spawn_agent", {"model": "must-not-spawn"}),
+            ("spawn_agent", {"model": "must-not-spawn", "label": "worker"}),
         ):
             disagreed = await tool_call(
                 client,
@@ -245,6 +245,7 @@ async def test_bridge_peer_effects_reach_a_remote_host_through_peer_calls(
         query = SpawnAgentQuery(
             caller=str(AGENT),
             model="child-model",
+            label="Remote Worker",
             machine="air",
             prompt="remote work",
         )

@@ -405,43 +405,48 @@ def _birth_selection_config(
         (
             True,
             Harness.ANTIGRAVITY,
-            SpawnAgent(model="child-model"),
+            SpawnAgent(model="child-model", label="worker"),
             (Harness.ANTIGRAVITY, "child-model", None),
         ),
         (
             True,
             Harness.CLAUDE_CODE,
-            SpawnAgent(model="gemini-4-hydrogen"),
+            SpawnAgent(model="gemini-4-hydrogen", label="worker"),
             (Harness.ANTIGRAVITY, "gemini-4-hydrogen", None),
         ),
         (
             True,
             Harness.ANTIGRAVITY,
-            SpawnAgent(harness=Harness.CODEX, model="gpt-6.3-astra", reasoning_effort="xhigh"),
+            SpawnAgent(
+                harness=Harness.CODEX,
+                model="gpt-6.3-astra",
+                reasoning_effort="xhigh",
+                label="worker",
+            ),
             (Harness.CODEX, "gpt-6.3-astra", "xhigh"),
         ),
         (
             True,
             Harness.CODEX,
-            SpawnAgent(model="gpt-6.3-astra"),
+            SpawnAgent(model="gpt-6.3-astra", label="worker"),
             (Harness.CODEX, "gpt-6.3-astra", None),
         ),
         (
             True,
             Harness.CODEX,
-            SpawnAgent(model="claude-sonnet-4-6"),
+            SpawnAgent(model="claude-sonnet-4-6", label="worker"),
             (Harness.CLAUDE_CODE, "claude-sonnet-4-6", None),
         ),
         (
             True,
             Harness.CLAUDE_CODE,
-            SpawnAgent(model="child-model"),
+            SpawnAgent(model="child-model", label="worker"),
             (Harness.CLAUDE_CODE, "child-model", None),
         ),
         (
             False,
             Harness.CLAUDE_CODE,
-            SpawnAgent(harness=Harness.ANTIGRAVITY, model="gemini-4-hydrogen"),
+            SpawnAgent(harness=Harness.ANTIGRAVITY, model="gemini-4-hydrogen", label="worker"),
             None,
         ),
     ],
@@ -480,7 +485,7 @@ async def test_birth_selection_allows_all_configured_harnesses_without_permits(
         register,
         asyncio.Event(),
     )
-    assert not birth.permits_spawn(UUID(int=5), SpawnAgent(model="child-model"))
+    assert not birth.permits_spawn(UUID(int=5), SpawnAgent(model="child-model", label="worker"))
     if expected is None:
         assert not birth.permits_spawn(parent.agent, spawn)
         with pytest.raises(ValueError):
@@ -499,7 +504,7 @@ async def test_birth_selection_allows_all_configured_harnesses_without_permits(
     )
     assert reloaded is not None
     assert reloaded.config.agents[-1] == child
-    assert birth.permits_spawn(child.agent, SpawnAgent(model="gemini-4-hydrogen"))
+    assert birth.permits_spawn(child.agent, SpawnAgent(model="gemini-4-hydrogen", label="worker"))
 
 
 async def test_birth_supports_grandchild_and_external_caller(
@@ -538,16 +543,16 @@ async def test_birth_supports_grandchild_and_external_caller(
     )
     _ = await birth.create_child(
         parent.agent,
-        SpawnAgent(model="claude-sonnet-4-6"),
+        SpawnAgent(model="claude-sonnet-4-6", label="worker"),
         nullcontext,
     )
     first_entry = registered[0]
     _ = await birth.create_child(
         first_entry.agent,
-        SpawnAgent(model="gemini-4-hydrogen"),
+        SpawnAgent(model="gemini-4-hydrogen", label="worker"),
         nullcontext,
     )
-    external_spawn = SpawnAgent(harness=Harness.CODEX, model="gpt-6.3-astra")
+    external_spawn = SpawnAgent(harness=Harness.CODEX, model="gpt-6.3-astra", label="worker")
     external_one = await birth.create_external_child(external_spawn, spawner=_EXTERNAL_A)
     external_dup = await birth.create_external_child(external_spawn, spawner=_EXTERNAL_A)
     external_other = await birth.create_external_child(external_spawn, spawner=_EXTERNAL_B)

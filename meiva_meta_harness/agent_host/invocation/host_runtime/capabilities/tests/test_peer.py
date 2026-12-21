@@ -431,13 +431,13 @@ async def test_sdk_spawn_uses_the_live_scope_for_local_and_remote_children(
     claims: list[object] = []
     host = capability_host(tmp_path / "local", peer=RecordedPeer(births=births, calls=calls))
     caller = _agent_caller(ROOT, claim=claims.append, scope_events=scope_events)
-    local = SpawnAgent(model="m")
+    local = SpawnAgent(model="m", label="local-worker")
     alias = await host.service.spawn_agent(local, caller)
     assert alias == 501
     assert births.children == [(ROOT, local)]
     assert scope_events == ["enter", "exit"]
 
-    remote = SpawnAgent(model="m", machine="air")
+    remote = SpawnAgent(model="m", label="remote-worker", machine="air")
     alias = await host.service.spawn_agent(remote, caller)
     assert alias == 601
     assert births.remote_authorized == [(ROOT, remote)]
@@ -496,7 +496,7 @@ async def test_external_spawn_remote_result_uuid_and_refusals(tmp_path: Path) ->
     births.lookup_aliases[601] = child_uuid
     caller = ExternalCaller(str(ROOT))
     host = capability_host(tmp_path / "remote", peer=RecordedPeer(births=births, calls=calls))
-    query = SpawnAgentQuery(caller=str(ROOT), model="m", machine="air")
+    query = SpawnAgentQuery(caller=str(ROOT), model="m", label="remote-worker", machine="air")
     result = await host.service.spawn_agent(query, caller)
     assert result == SpawnAgentResult(
         alias=601,

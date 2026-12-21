@@ -41,6 +41,7 @@ from base.api_contracts.host.self_capability import (
     SetStepsQuery,
     StepsResult,
 )
+from base.api_contracts.web.submissions import REQUIRED_LABEL_ADAPTER
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import write_label
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError, OperationKey
@@ -164,6 +165,18 @@ class SelfCapability:
             authorize(client, agent)
 
         return check
+
+    async def apply_claim_label(self, agent: UUID, label: str) -> None:
+        checked = REQUIRED_LABEL_ADAPTER.validate_python(label)
+
+        def update() -> None:
+            with self._access.writes.local_turn_transaction(agent, write=True) as (conn, state):
+                if not state.writable:
+                    raise NotCurrentHostError("Labels require the current writable Home")
+                _ = write_label(conn, checked)
+
+        await asyncio.to_thread(update)
+        self._notify(agent)
 
     async def set_label(self, query: SetLabelQuery, caller: ExternalCaller) -> SetLabelResult:
         caller_uuid = self._caller(caller)

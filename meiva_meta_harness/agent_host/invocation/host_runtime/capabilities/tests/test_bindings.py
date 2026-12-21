@@ -196,7 +196,7 @@ def test_peer_rows_use_agent_grants_and_schedule_rows_the_process_principal() ->
             "agents.send_message",
             False,
         ),
-        ("spawn_agent", SpawnAgent(model="m"), "agents.spawn", False),
+        ("spawn_agent", SpawnAgent(model="m", label="worker"), "agents.spawn", False),
         (
             "interrupt_agent",
             InterruptAgent(target=ROOT, message="stop"),
@@ -747,11 +747,13 @@ def test_mcp_create_query_accepts_alias_text_uuid_and_optional_caller() -> None:
         {
             "caller": "u-1",
             "model": "m",
+            "label": "  worker  ",
             "harness": "codex",
             "display_to_user": True,
         }
     )
     assert spawned.harness is Harness.CODEX
+    assert spawned.label == "worker"
     interrupted = InterruptAgentQuery.model_validate({"agent": 405, "message": "  "})
     assert interrupted.message == "  "
 
@@ -908,12 +910,20 @@ def test_sdk_peer_read_requests_keep_their_wire_shape() -> None:
             {"action": "send", "target": 405, "operation_key": "k", "content": "x", "extra": True},
         ),
         (SpawnAgent, {"action": "spawn"}),
-        (SpawnAgent, {"action": "spawn", "model": "   "}),
-        (SpawnAgent, {"action": "spawn", "model": "m", "harness": "bogus"}),
-        (SpawnAgent, {"action": "spawn", "model": "m", "prompt": ""}),
+        (SpawnAgent, {"action": "spawn", "model": "   ", "label": "worker"}),
+        (SpawnAgent, {"action": "spawn", "model": "m"}),
+        (SpawnAgent, {"action": "spawn", "model": "m", "label": None}),
+        (SpawnAgent, {"action": "spawn", "model": "m", "label": ""}),
+        (SpawnAgent, {"action": "spawn", "model": "m", "label": "   "}),
+        (SpawnAgent, {"action": "spawn", "model": "m", "label": "a\nb"}),
         (SpawnAgent, {"action": "spawn", "model": "m", "label": "x" * 257}),
-        (SpawnAgent, {"action": "spawn", "model": "m", "display_to_user": "false"}),
-        (SpawnAgent, {"action": "spawn", "model": "m", "extra": True}),
+        (SpawnAgent, {"action": "spawn", "model": "m", "label": "worker", "harness": "bogus"}),
+        (SpawnAgent, {"action": "spawn", "model": "m", "label": "worker", "prompt": ""}),
+        (
+            SpawnAgent,
+            {"action": "spawn", "model": "m", "label": "worker", "display_to_user": "false"},
+        ),
+        (SpawnAgent, {"action": "spawn", "model": "m", "label": "worker", "extra": True}),
         (InterruptAgent, {"action": "agent_interrupt", "target": 405}),
         (InterruptAgent, {"action": "agent_interrupt", "target": 405, "message": "   "}),
         (InterruptAgent, {"action": "agent_interrupt", "target": True, "message": "stop"}),
@@ -932,7 +942,7 @@ def test_sdk_peer_effect_requests_fail_fast_on_invalid_wire_arguments(
 
 def test_sdk_peer_effect_requests_keep_their_wire_shape() -> None:
     send = SendToAgent(target=405, operation_key="op-1", content="hi")
-    spawn = SpawnAgent(model="m", harness=Harness.CODEX)
+    spawn = SpawnAgent(model="m", label="worker", harness=Harness.CODEX)
     interrupt = InterruptAgent(target=405, message="stop")
     assert send.model_dump(mode="json") == {
         "action": "send",
@@ -944,7 +954,7 @@ def test_sdk_peer_effect_requests_keep_their_wire_shape() -> None:
     assert spawn.model_dump(mode="json") == {
         "action": "spawn",
         "prompt": None,
-        "label": None,
+        "label": "worker",
         "harness": "codex",
         "model": "m",
         "reasoning_effort": None,

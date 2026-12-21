@@ -490,7 +490,7 @@ async def test_a_schedule_process_cannot_use_agent_or_schedule_features_even_wit
             b'{"action":"agent_last_message","target":42}',
             b'{"action":"agent_interrupt","target":42,"message":"stop"}',
             b'{"action":"send","target":42,"operation_key":"k","content":"hi"}',
-            b'{"action":"spawn","model":"m"}',
+            b'{"action":"spawn","model":"m","label":"worker"}',
             b'{"action":"shell_list"}',
             b'{"action":"read_schedules"}',
             b'{"action":"read_schedule","schedule_id":1}',

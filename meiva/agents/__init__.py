@@ -26,6 +26,7 @@ from base.api_contracts.identity import (
     parse_agent_uuid,
     try_parse_agent_alias,
 )
+from base.api_contracts.web.submissions import REQUIRED_LABEL_ADAPTER
 from meiva.agents import schedule_capability
 from meiva.sdk_surface import attachment_transport, process_context
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
@@ -88,8 +89,8 @@ def spawn(
     prompt: str | None = None,
     machine: str | None = None,
     config_overlay: dict[str, object] | None = None,
-    label: str | None = None,
     *,
+    label: str,
     display_to_user: bool = False,
 ) -> int:
     """Start a new agent; does not block.
@@ -99,9 +100,9 @@ def spawn(
     second agent, which the user removes.
 
     `prompt` is the first message — make it self-contained; omit it to leave the agent idling.
-    `label` names the new agent's role, which peers and the fleet view show; omit it to let the
-    system name the agent. `display_to_user` controls whether the new agent appears in the user's
-    sidebar; it defaults to False. `machine` defaults to yours.
+    `label` is required and must be a non-empty, printable name (up to 256 characters) for the new
+    agent's role, which peers and the fleet view show. `display_to_user` controls whether the new
+    agent appears in the user's sidebar; it defaults to False. `machine` defaults to yours.
     `config_overlay` must supply `llm_model` and may supply `reasoning_effort` and `harness`
     ("meiva", "claude_code", "codex" or "antigravity", default the parent's); any other key is
     refused. Choose the model under shared memory's
@@ -121,13 +122,13 @@ def spawn_impl(
     prompt: str | None,
     machine: str | None,
     config: dict[str, object] | None,
-    label: str | None,
+    label: str,
     display_to_user: bool,
 ) -> int:
     prompt = coerce_str(prompt, "prompt", allow_none=True)
     machine = coerce_str(machine, "machine", allow_none=True)
     config = coerce_typed(config, "config", dict, allow_none=True)
-    label = coerce_str(label, "label", allow_none=True)
+    label = REQUIRED_LABEL_ADAPTER.validate_python(coerce_str(label, "label"))
     display_to_user = coerce_typed(display_to_user, "display_to_user", bool)
     from meiva.support.model.overlay_columns import require_spawn_model, split_overlay_columns
 

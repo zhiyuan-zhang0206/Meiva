@@ -147,6 +147,7 @@ class HostFixture:
                         **_NATIVE,
                         "claim_grant": grant.claim_grant,
                         "operation_key": "codex-test-claim",
+                        "label": "Codex Bridge",
                     },
                 },
             },

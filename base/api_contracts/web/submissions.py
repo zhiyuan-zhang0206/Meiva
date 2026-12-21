@@ -1,9 +1,17 @@
 """JSON request bodies accepted at the browser edge."""
 
-from typing import Annotated, Self
+from typing import Annotated, Final, Self
 from uuid import UUID
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictStr, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StrictStr,
+    TypeAdapter,
+    model_validator,
+)
 
 from base.api_contracts.conversation.ask import AnswerQuestions
 from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery
@@ -24,6 +32,15 @@ def _checked(value: object) -> object:
 type LabelText = Annotated[
     str, Field(strict=True, max_length=MAX_LABEL_LENGTH), BeforeValidator(_checked)
 ]
+
+# A non-empty label required at agent creation and identity claim boundaries.
+type RequiredLabel = Annotated[
+    str,
+    Field(strict=True, min_length=1, max_length=MAX_LABEL_LENGTH, pattern=r"\S"),
+    BeforeValidator(_checked),
+]
+
+REQUIRED_LABEL_ADAPTER: Final[TypeAdapter[RequiredLabel]] = TypeAdapter(RequiredLabel)
 
 
 class BrowserInboxBody[Quote, Attachments: tuple[UUID, ...]](BaseModel):

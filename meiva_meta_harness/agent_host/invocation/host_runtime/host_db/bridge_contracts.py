@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.external_bridge.wire import BindingId, BridgeBinding, BridgeWire, NativeKey
+from base.api_contracts.web.submissions import RequiredLabel
 
 type BindingState = Literal["pending_bridge", "active", "revoked"]
 type Identifier = Annotated[str, StringConstraints(min_length=1, max_length=256)]
@@ -40,6 +41,7 @@ class BridgeClaim(BridgeWire):
     native_session_id: NativeKey
     claim_grant: Identifier = Field(repr=False)
     operation_key: Identifier
+    label: RequiredLabel
 
 
 class BridgeClaimResult(BridgeBinding):

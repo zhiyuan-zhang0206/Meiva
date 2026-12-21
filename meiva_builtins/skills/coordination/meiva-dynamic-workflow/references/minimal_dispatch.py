@@ -144,6 +144,7 @@ def run(handoff: Path, tasks: list[dict[str, str]]) -> dict:
                 "to the responsible peer instead of making partial output look complete. "
                 "Choose whether to idle or end yourself after delivery based on follow-up needs."
             ),
+            label=task_id,
         )
         state[task_id] = {"input_hash": digest, "phase": "assigned", "agent_id": int(peer_id)}
         _save(state_path, state)
