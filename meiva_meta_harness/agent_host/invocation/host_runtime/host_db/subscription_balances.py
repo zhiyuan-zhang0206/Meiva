@@ -2,9 +2,12 @@
 
 import asyncio
 import json
+import os
+import re
 import subprocess
 import threading
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Generator, Mapping
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -50,6 +53,7 @@ _AGY_WINDOWS: dict[str, tuple[Literal["session", "weekly"], int]] = {
     "5h": ("session", 300),
     "weekly": ("weekly", 10080),
 }
+_AGY_AUTH_EMAIL_RE = re.compile(r"\bapplyAuthResult:\s+email=[ \t]*([^\s,]+)")
 
 type _ProbeShouldSkip = Callable[[SubscriptionProvider, str], Awaitable[bool]]
 
@@ -77,6 +81,7 @@ class LocalSubscriptionBalances:
     antigravity: tuple[Path, Path] | None = None
     codex: tuple[Path, Path] | None = None
     claude: Path | None = None
+    probe_log_dir: Path | None = None
     environ: Mapping[str, str] = field(default_factory=dict[str, str])
     _claude_lock: threading.Lock = field(
         default_factory=threading.Lock, init=False, repr=False, compare=False
@@ -105,7 +110,7 @@ class LocalSubscriptionBalances:
                 self._fallback_account(provider),
                 stored,
                 now,
-                allow_provider_identity=enabled and provider != "antigravity",
+                allow_provider_identity=enabled,
             )
             if reading.observed_at is not None or (
                 provider in self.aliases and (provider == "antigravity" or not enabled)
@@ -243,12 +248,26 @@ class LocalSubscriptionBalances:
         now = self.clock()
         stored = await asyncio.to_thread(self.read_stored)
         reading = self._cached_reading(
-            "antigravity", self._fallback_account("antigravity"), stored, now
+            "antigravity",
+            self._fallback_account("antigravity"),
+            stored,
+            now,
+            allow_provider_identity=True,
         )
-        if await self._can_defer(reading, self._agy_probe, should_skip):
+        if reading.is_recent_at(now):
             return False
-        windows = await asyncio.to_thread(self._probe_antigravity_cli)
-        return await self._store_probe(reading.provider, reading.account, windows, self._agy_probe)
+        # Re-probe once a host's own id-* sample reaches _FRESHNESS so a non-preferred host
+        # notices a local account switch instead of deferring forever under a stale identity.
+        can_defer = not reading.account.startswith("id-") or reading.is_fresh_at(now)
+        if can_defer and await self._can_defer(reading, self._agy_probe, should_skip):
+            return False
+        windows, detected_account = await asyncio.to_thread(self._probe_antigravity_cli)
+        if not windows:
+            self._agy_probe.retry_at = self.clock() + _PROVIDER_COOLDOWN
+            return False
+        account = detected_account or self._fallback_account("antigravity")
+        _ = await asyncio.to_thread(self._select_account, "antigravity", account)
+        return await self._store_probe("antigravity", account, windows, self._agy_probe)
 
     async def _refresh_codex(
         self, executable: Path, user_home: Path, should_skip: _ProbeShouldSkip | None
@@ -319,35 +338,45 @@ class LocalSubscriptionBalances:
             homes=ProcessHomes.from_environment(self.environ, user_home=user_home),
         )
 
-    def _probe_antigravity_cli(self) -> tuple[SubscriptionWindow, ...]:
+    def _probe_antigravity_cli(self) -> tuple[tuple[SubscriptionWindow, ...], str | None]:
         if self.antigravity is None:
-            return ()
+            return (), None
         executable, user_home = self.antigravity
+        log_context = (
+            nullcontext(None)
+            if self.probe_log_dir is None
+            else _private_probe_log(self.probe_log_dir)
+        )
         try:
-            proc = run_bounded(
-                ProcessKind.EXTERNAL_PROBE,
-                antigravity_usage_command(executable),
-                ANTIGRAVITY_CLI_TIMEOUT_S,
-                harness=Harness.ANTIGRAVITY.value,
-                capture_output=True,
-                text=True,
-                env=self._probe_environment(Harness.ANTIGRAVITY, user_home),
-            )
+            with log_context as log_file:
+                proc = run_bounded(
+                    ProcessKind.EXTERNAL_PROBE,
+                    antigravity_usage_command(executable, log_file=log_file),
+                    ANTIGRAVITY_CLI_TIMEOUT_S,
+                    harness=Harness.ANTIGRAVITY.value,
+                    capture_output=True,
+                    text=True,
+                    env=self._probe_environment(Harness.ANTIGRAVITY, user_home),
+                )
+                if proc.returncode != 0:
+                    logger.warning(
+                        "Antigravity balance probe exited with status {}", proc.returncode
+                    )
+                    return (), None
+                windows = parse_antigravity_usage_json(proc.stdout)
+                if not windows:
+                    logger.warning("Antigravity balance probe returned no usable quota windows")
+                    return (), None
+                account = None if log_file is None else _read_antigravity_log_account(log_file)
+                return windows, account
         except subprocess.TimeoutExpired:
             logger.warning(
                 "Antigravity balance probe timed out after {:.1f}s", ANTIGRAVITY_CLI_TIMEOUT_S
             )
-            return ()
+            return (), None
         except (OSError, subprocess.SubprocessError) as error:
             logger.warning("Antigravity balance probe failed ({})", type(error).__name__)
-            return ()
-        if proc.returncode != 0:
-            logger.warning("Antigravity balance probe exited with status {}", proc.returncode)
-            return ()
-        windows = parse_antigravity_usage_json(proc.stdout)
-        if not windows:
-            logger.warning("Antigravity balance probe returned no usable quota windows")
-        return windows
+            return (), None
 
     async def observe_claude(self, event: RateLimitObserved) -> None:
         try:
@@ -500,6 +529,39 @@ def _parse_agy_group(entry: object) -> list[SubscriptionWindow]:
     if group is None or not is_object_list(buckets):
         return []
     return [w for b in buckets if (w := _parse_agy_bucket(b, group)) is not None]
+
+
+@contextmanager
+def _private_probe_log(log_dir: Path) -> Generator[Path]:
+    log_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    log_file = log_dir / "agy-usage.log"
+    log_file.unlink(missing_ok=True)
+    fd = os.open(log_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    os.close(fd)
+    try:
+        yield log_file
+    finally:
+        log_file.unlink(missing_ok=True)
+
+
+def parse_antigravity_auth_email(raw: str) -> str | None:
+    matches = list(_AGY_AUTH_EMAIL_RE.finditer(raw))
+    if not matches:
+        return None
+    email = matches[-1].group(1).strip()
+    local, sep, domain = email.partition("@")
+    if not sep or not local or not domain or "@" in domain:
+        return None
+    return email
+
+
+def _read_antigravity_log_account(log_path: Path) -> str | None:
+    try:
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    email = parse_antigravity_auth_email(text)
+    return None if email is None else subscription_account_key(email, kind="email")
 
 
 def parse_antigravity_usage_json(raw: str) -> tuple[SubscriptionWindow, ...]:

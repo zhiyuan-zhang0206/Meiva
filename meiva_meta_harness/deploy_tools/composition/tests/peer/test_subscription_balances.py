@@ -72,6 +72,7 @@ def _local_balances(
         antigravity=antigravity,
         codex=codex,
         claude=claude,
+        probe_log_dir=home / "run",
         environ={} if environ is None else environ,
     )
 

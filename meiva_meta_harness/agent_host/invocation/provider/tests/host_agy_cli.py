@@ -333,9 +333,21 @@ def _usage() -> None:
     _ = sys.stdout.flush()
 
 
+def _is_usage_invocation(argv: list[str]) -> bool:
+    base = antigravity_usage_command(Path(argv[0]))
+    if tuple(argv) == base:
+        return True
+    return (
+        len(argv) == len(base) + 2
+        and tuple(argv[: len(base)]) == base
+        and argv[-2] == "--log-file"
+        and bool(argv[-1])
+    )
+
+
 def main() -> None:
     home = Path(os.environ["HOME"])
-    if tuple(sys.argv) == antigravity_usage_command(Path(sys.argv[0])):
+    if _is_usage_invocation(sys.argv):
         _usage()
         return
     expected = ["acp"]

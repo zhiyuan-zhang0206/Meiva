@@ -7,7 +7,7 @@ from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
-from base.paths import repo_root
+from base.paths import repo_root, run_dir
 from meiva_meta_harness.agent_host.invocation.external.harness_skills import HarnessSkills
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalBoot,
@@ -176,6 +176,7 @@ async def prepare_host(
         antigravity=None if config.antigravity is None else (config.antigravity, process.user_home),
         codex=None if config.codex is None else (config.codex, process.user_home),
         claude=config.claude,
+        probe_log_dir=run_dir(home),
         environ=process.environ,
     )
     provisioned, harness_configs, make_settings = await _provision_harnesses(
