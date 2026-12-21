@@ -250,6 +250,12 @@
      touch-action:none and jumps scrollTop on track press even at opacity:0,
      hijacking right-edge thumb swipes. Keep it purely visual on touch while
      preserving desktop mouse hover-to-reveal and thumb dragging. */
+  /* An overlay scrollbar track with no overflowing thumb has nothing to drag;
+     never let its invisible box steal hover, cursor, or click events from
+     controls beneath it (e.g., the right-panel tab strip). */
+  [data-slot="scroll-area-scrollbar"]:not(:has([data-slot="scroll-area-thumb"])) {
+    pointer-events: none;
+  }
   @media (pointer: coarse) {
     [data-slot="scroll-area-scrollbar"] {
       pointer-events: none;
@@ -623,7 +629,7 @@
 [data-mac-titlebar] [data-window-sidebar-header] h1 svg {
   max-width: 100%;
   height: auto;
-  width: 5.5rem;
+  width: 4.5rem;
 }
 [data-mac-titlebar] [data-window-sidebar-header] > div {
   gap: 2px;

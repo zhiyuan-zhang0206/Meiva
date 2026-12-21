@@ -898,10 +898,10 @@ describe("TimelineView header scrolling scope", () => {
     ]} /></div>);
     fireEvent.click(container.querySelector('[data-quote-exclude] button')!);
     expect(screen.getByTestId("turn-toggle").getAttribute("aria-expanded")).toBe("true");
-    expect(layout.rowTop("2.4")).toBe(164);
+    expect(layout.rowTop("2.4")).toBe(BAR_HEIGHT_PX + 12 + BAR_STICKY_TOP_GAP_PX + 100);
     headerHeight = 76;
     layout.resize();
-    expect(layout.rowTop("2.4")).toBe(140);
+    expect(layout.rowTop("2.4")).toBe(BAR_HEIGHT_PX + 12 + BAR_STICKY_TOP_GAP_PX + 76);
   });
 
   it("collapses an expanded work block at the current reading position", () => {

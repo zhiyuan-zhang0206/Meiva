@@ -14,8 +14,8 @@ export function fileName(path: string): string {
   return path.split("/").filter(Boolean).pop() ?? path;
 }
 
-const tabClass = (active: boolean) => cn(
-  "group h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[11px]",
+const tabFrameClass = (active: boolean) => cn(
+  "group h-7 shrink-0 items-center rounded-md text-[11px]",
   active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
   FLEX,
 );
@@ -24,8 +24,8 @@ export function ClosableFileTab({ selected, name, path, onSelect, onClose }: {
   selected: boolean; name: string; path: string; onSelect: () => void; onClose: () => void;
 }) {
   return (
-    <div className={cn(tabClass(selected), "pr-0")}>
-      <button type="button" role="tab" aria-selected={selected} onClick={onSelect} className={cn("items-center self-stretch", MIN_W_0, FLEX)}>
+    <div className={tabFrameClass(selected)}>
+      <button type="button" role="tab" aria-selected={selected} onClick={onSelect} className={cn("h-full cursor-pointer items-center rounded-l-md pl-2 pr-1", MIN_W_0, FLEX)}>
         <span className="max-w-40 truncate" title={path}>{name}</span>
       </button>
       <SidebarIconButton label={`Close ${name}`} onClick={onClose}>
@@ -37,8 +37,13 @@ export function ClosableFileTab({ selected, name, path, onSelect, onClose }: {
 
 export function ContextTabs({ children }: { children: ReactNode }) {
   return (
-    <ScrollArea className={MIN_W_0} showVerticalScrollbar={false} showHorizontalScrollbar>
-      <div role="tablist" aria-label={FILES_SHARED_CONTEXT} className={cn("w-max items-center gap-0.5", FLEX)}>
+    <ScrollArea
+      className={MIN_W_0}
+      scrollbarClassName="data-[orientation=horizontal]:h-1 data-[orientation=horizontal]:p-0 data-[orientation=horizontal]:border-t-0"
+      showVerticalScrollbar={false}
+      showHorizontalScrollbar
+    >
+      <div role="tablist" aria-label={FILES_SHARED_CONTEXT} className={cn("w-max items-center gap-0.5 py-1", FLEX)}>
         {children}
       </div>
     </ScrollArea>
@@ -51,7 +56,7 @@ export function ContextTab({ selected, onSelect, children }: {
   children: ReactNode;
 }) {
   return (
-    <button type="button" role="tab" aria-selected={selected} onClick={onSelect} className={tabClass(selected)}>
+    <button type="button" role="tab" aria-selected={selected} onClick={onSelect} className={cn(tabFrameClass(selected), "cursor-pointer px-2")}>
       <span className="whitespace-nowrap">{children}</span>
     </button>
   );

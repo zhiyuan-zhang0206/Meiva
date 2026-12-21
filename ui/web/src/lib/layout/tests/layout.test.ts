@@ -14,12 +14,12 @@ import {
 } from "../layout";
 
 describe("home title bars", () => {
-  it("uses the compact 44px bar with 8px of timeline clearance and sticky turn mask", () => {
-    expect(BAR_HEIGHT_PX).toBe(44);
-    expect(BAR_HEIGHT_CLASS).toBe("h-11");
+  it("uses the compact 36px bar with 8px of timeline clearance and sticky turn mask", () => {
+    expect(BAR_HEIGHT_PX).toBe(36);
+    expect(BAR_HEIGHT_CLASS).toBe("h-9");
     expect(BAR_STICKY_TOP_GAP_PX).toBe(8);
-    expect(BAR_CLEAR_TOP_PADDING_CLASS).toBe("pt-[52px]");
-    expect(BAR_STICKY_TOP_CLASS).toBe("top-[52px]");
+    expect(BAR_CLEAR_TOP_PADDING_CLASS).toBe("pt-[44px]");
+    expect(BAR_STICKY_TOP_CLASS).toBe("top-[44px]");
     expect(BAR_STICKY_TOP_MASK_CLASS).toContain("before:-top-2");
     expect(BAR_STICKY_TOP_MASK_CLASS).toContain("before:h-2");
     expect(BAR_STICKY_TOP_MASK_CLASS).toContain("before:bg-background");

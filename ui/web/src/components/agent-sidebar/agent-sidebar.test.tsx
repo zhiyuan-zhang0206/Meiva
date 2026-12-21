@@ -464,6 +464,15 @@ describe("DesktopSidebar", () => {
     expect(aside.style.width).toBe("");
   });
 
+  it("uses the shared bar height without vertical padding and scales the wordmark", () => {
+    wrap(<AgentSidebar {...handlers} liveAgents={[]} />);
+    const header = screen.getByText("Meiva").closest("header")!;
+    expect(header.classList).toContain("h-9");
+    expect(header.classList).not.toContain("py-2");
+    const logo = header.querySelector("h1 svg")!;
+    expect(logo.classList).toContain("h-[18px]");
+  });
+
   it("attaches the sidebar header to the native title bar and detaches on unmount", () => {
     const hostWindow = window as unknown as { __MEIVA_APP__?: { attachTitlebar?: (header: HTMLElement) => () => void } };
     const detach = vi.fn();

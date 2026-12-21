@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowLeft, ScanSearch } from "lucide-react";
-import { FLEX, FLEX_1, FLEX_COL, ICON_SIZE_CLASS, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
+import { BAR_HEIGHT_CLASS, FLEX, FLEX_1, FLEX_COL, ICON_SIZE_CLASS, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 
 import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
@@ -152,7 +152,7 @@ function ContextFrame({ mobile, inspecting, onClose, onInspect, children }: {
       )}
       aria-label="To user"
     >
-      {mobile && <header ref={attachNativeTitlebar} data-window-leading-header className={cn("h-11 shrink-0 items-center justify-between border-b px-3 text-xs", FLEX)}>
+      {mobile && <header ref={attachNativeTitlebar} data-window-leading-header className={cn("shrink-0 items-center justify-between border-b px-3 text-xs", BAR_HEIGHT_CLASS, FLEX)}>
         <SidebarIconButton label="Back to messages" onClick={onClose} className={cn("items-center gap-2", FLEX)}>
           <ArrowLeft aria-hidden className={ICON_SIZE_CLASS} />Back to messages
         </SidebarIconButton>

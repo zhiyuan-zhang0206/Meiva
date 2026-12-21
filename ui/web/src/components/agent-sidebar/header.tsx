@@ -24,7 +24,7 @@ export function SidebarHeader({
       ref={attachNativeTitlebar}
       data-window-sidebar-header
       className={cn(
-        "relative items-center justify-between gap-1.5 px-2.5 py-2",
+        "relative items-center justify-between gap-1.5 px-2.5",
         BAR_DIVIDER_CLASS,
         BAR_HEIGHT_CLASS,
         FLEX
@@ -36,7 +36,7 @@ export function SidebarHeader({
           xmlns="http://www.w3.org/2000/svg"
           viewBox="0 0 2376 600"
           aria-hidden="true"
-          className="h-6 w-auto shrink-0 text-[#3B3B3B] dark:text-[#E2E4E8]"
+          className="h-[18px] w-auto shrink-0 text-[#3B3B3B] dark:text-[#E2E4E8]"
           fill="currentColor"
         >
           <g>

@@ -49,7 +49,7 @@ export function HeaderBar({ label, onUnhide, onOpenSidebar, pinnedRight, childre
         // same treatment as the search button. The bar no longer reserves a
         // row; the timeline scrolls beneath it.
         "absolute inset-x-0 top-0 z-20 bg-background/80 backdrop-blur-md",
-        "px-4 py-2 font-mono text-sm text-muted-foreground",
+        "px-4 font-mono text-sm text-muted-foreground",
         BAR_DIVIDER_CLASS,
         BAR_HEIGHT_CLASS,
       )}

@@ -120,7 +120,7 @@ describe("TurnBlock component", () => {
     expect(toggle.className).not.toContain("w-[calc(100%+0.5rem)]");
     expect(header.getAttribute("data-expanded")).toBe("true");
     expect(header.classList).toContain("sticky");
-    expect(header.classList).toContain("top-[52px]");
+    expect(header.classList).toContain("top-[44px]");
     expect(header.classList).toContain("pt-0.5");
     expect(header.classList).toContain("pb-2.5");
     expect(header.classList).not.toContain("py-2.5");
