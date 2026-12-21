@@ -244,10 +244,6 @@ export function useLiveConversation(
   const available = row !== undefined && loadedScope === scope && !loadFailed;
   const hasActive = available && (working || activeTurnId !== null || hasActiveItem(ordered));
   const stopUnconfirmed = stop.isError && stop.variables.grant.agent === agent;
-  const unavailable = "This reply is unavailable.";
-  const hasUnavailableReply = ordered.some(
-    ({ item }) => item.kind === "assistant_message" && item.body_state === "unavailable",
-  );
 
   function setSendError(targetAgent: string, error?: string) {
     setSendErrors((current) => {
@@ -338,9 +334,8 @@ export function useLiveConversation(
       <>
         {loadFailed && <p role="alert" className="px-4 pt-2 text-sm text-destructive">The conversation is unavailable.</p>}
         {stepsQuery.isError && <p role="alert" className="px-4 pt-2 text-sm text-destructive">Agent steps are unavailable.</p>}
-        {(hasUnavailableReply || sendError !== undefined || stopUnconfirmed) && (
+        {(sendError !== undefined || stopUnconfirmed) && (
           <div className="px-4 py-1 text-sm text-muted-foreground">
-            {hasUnavailableReply && <p>{unavailable}</p>}
             {stopUnconfirmed && <p role="alert">The stop request could not be confirmed. You can retry it.</p>}
             {sendError !== undefined && agent !== undefined && (
               <div className={`${FLEX} items-start gap-2`}>
