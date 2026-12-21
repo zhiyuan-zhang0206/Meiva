@@ -99,14 +99,25 @@ class _App:
         if path.endswith("/GetConversationMetadata"):
             assert body == {"conversationId": _CASCADE}
             return 200, {"trajectoryId": "fixture-trajectory"}
-        if path.endswith("/GetCascadeTrajectory"):
-            assert body == {"cascadeId": _CASCADE}
+        if path.endswith("/GetAllCascadeTrajectories"):
             return 200, {
-                "status": "CASCADE_RUN_STATUS_IDLE",
-                "numTotalSteps": len(self.sent),
-                "trajectory": {
-                    "steps": [{"userInput": {"clientMessageId": key}} for key in self.sent]
-                },
+                "trajectorySummaries": {
+                    _CASCADE: {
+                        "status": "CASCADE_RUN_STATUS_IDLE",
+                        "stepCount": len(self.sent),
+                    }
+                }
+            }
+        if path.endswith("/GetCascadeTrajectorySteps"):
+            assert body["cascadeId"] == _CASCADE
+            raw_offset = body.get("stepOffset")
+            offset = (
+                raw_offset
+                if isinstance(raw_offset, int) and not isinstance(raw_offset, bool)
+                else 0
+            )
+            return 200, {
+                "steps": [{"userInput": {"clientMessageId": key}} for key in self.sent[offset:]]
             }
         assert path.endswith("/SendUserCascadeMessage")
         key = body["clientMessageId"]

@@ -167,6 +167,13 @@ def parse_trajectory(payload: Mapping[str, object]) -> Trajectory:
     return Trajectory(status=status, num_steps=total, steps=steps)
 
 
+def parse_trajectory_steps(payload: Mapping[str, object]) -> tuple[TrajectoryStep, ...]:
+    raw_steps = payload.get("steps", [])
+    if not is_object_list(raw_steps):
+        raise AgyInterfaceError("GetCascadeTrajectorySteps returned invalid steps")
+    return tuple(_step(index, entry) for index, entry in enumerate(_listed(raw_steps)))
+
+
 def _listed(value: object) -> list[object]:
     return value if is_object_list(value) else []
 

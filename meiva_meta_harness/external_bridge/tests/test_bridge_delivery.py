@@ -348,26 +348,42 @@ def test_native_projection_tags_typed_system_notes(tmp_path: Path) -> None:
     assert notes[0].payload == "status:Subagent finished task"
 
 
+def _summary_and_tail_response(
+    request: httpx.Request,
+    *,
+    status: str,
+    fail_tail: bool,
+    calls: list[str],
+) -> httpx.Response:
+    method = request.url.path.rsplit("/", 1)[-1]
+    calls.append(method)
+    if method == "GetAllCascadeTrajectories":
+        return httpx.Response(
+            200,
+            json={"trajectorySummaries": {"cascade-example": {"status": status, "stepCount": 1}}},
+        )
+    if method == "GetCascadeTrajectorySteps":
+        if fail_tail:
+            # Simulate an oversized tail response beyond the response limit.
+            return httpx.Response(200, content=b"x" * (32 * 1024 * 1024 + 1))
+        step = {
+            "type": "CORTEX_STEP_TYPE_USER_INPUT",
+            "status": "CORTEX_STEP_STATUS_DONE",
+            "userInput": {"clientMessageId": "msg-1"},
+        }
+        return httpx.Response(200, json={"steps": [step]})
+    raise AssertionError(f"Unexpected RPC method {method}")
+
+
 async def test_session_observe_tracks_active_subagents_and_degrades_gracefully() -> None:
     server = AntigravityServer("127.0.0.1:4101", "fixture-csrf")
     trajectory_status = "CASCADE_RUN_STATUS_IDLE"
+    fail_tail_steps = False
+    calls: list[str] = []
 
-    def handle(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={
-                "status": trajectory_status,
-                "numTotalSteps": 1,
-                "trajectory": {
-                    "steps": [
-                        {
-                            "type": "CORTEX_STEP_TYPE_USER_INPUT",
-                            "status": "CORTEX_STEP_STATUS_DONE",
-                            "userInput": {"clientMessageId": "msg-1"},
-                        }
-                    ]
-                },
-            },
+    def handle(request: httpx.Request) -> httpx.Response:
+        return _summary_and_tail_response(
+            request, status=trajectory_status, fail_tail=fail_tail_steps, calls=calls
         )
 
     async def connect() -> AntigravityServer:
@@ -416,6 +432,172 @@ async def test_session_observe_tracks_active_subagents_and_degrades_gracefully()
         assert list_calls == 4
 
         # Live main trajectory skips subagent query completely
+        fail_list = False
         trajectory_status = "CASCADE_RUN_STATUS_RUNNING"
         assert await session.observe() == ("running", frozenset({"msg-1"}))
         assert list_calls == 4
+
+        # Never calls full GetCascadeTrajectory
+        assert "GetCascadeTrajectory" not in calls
+
+
+async def test_session_observe_degrades_only_client_ids_on_oversized_tail() -> None:
+    server = AntigravityServer("127.0.0.1:4103", "fixture-csrf")
+    calls: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        return _summary_and_tail_response(
+            request, status="CASCADE_RUN_STATUS_IDLE", fail_tail=True, calls=calls
+        )
+
+    async def connect() -> AntigravityServer:
+        return server
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+        session = AntigravitySession("cascade-example", http, connect, server=server)
+        assert await session.observe() == ("idle", frozenset())
+        assert session.server is server
+    assert calls == ["GetAllCascadeTrajectories", "GetCascadeTrajectorySteps"]
+
+
+async def test_session_observe_reads_subagents_from_summaries_without_full_trajectory() -> None:
+    server = AntigravityServer("127.0.0.1:4102", "fixture-csrf")
+    calls: list[str] = []
+    child_status = "CASCADE_RUN_STATUS_RUNNING"
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        method = request.url.path.rsplit("/", 1)[-1]
+        calls.append(method)
+        assert method == "GetAllCascadeTrajectories"
+        return httpx.Response(
+            200,
+            json={
+                "trajectorySummaries": {
+                    "cascade-example": {"status": "CASCADE_RUN_STATUS_IDLE"},
+                    "child-1": {
+                        "status": child_status,
+                        "killed": False,
+                        "trajectoryMetadata": {"parentConversationId": "cascade-example"},
+                    },
+                }
+            },
+        )
+
+    async def connect() -> AntigravityServer:
+        return server
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+        session = AntigravitySession("cascade-example", http, connect, server=server)
+        assert await session.observe() == ("running", frozenset())
+        child_status = "CASCADE_RUN_STATUS_IDLE"
+        assert await session.observe() == ("idle", frozenset())
+    assert calls == ["GetAllCascadeTrajectories", "GetAllCascadeTrajectories"]
+
+
+def test_antigravity_record_warms_multi_block_checkpoint_in_one_read(tmp_path: Path) -> None:
+    record = tmp_path / "record.jsonl"
+    row_tpl = (
+        '{{"type":"PLANNER_RESPONSE","status":"DONE","content":"msg-{idx:05d} {pad}",'
+        '"tool_calls":[],"created_at":"2026-12-20T08:00:00Z"}}\n'
+    )
+    pad = "a" * 4000
+    chunk = "".join(row_tpl.format(idx=i, pad=pad) for i in range(180))
+    _ = record.write_text(chunk)
+    checkpoint_offset = record.stat().st_size
+    assert checkpoint_offset > 600_000
+
+    first_reader = AntigravityRecord(record)
+    state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
+    saved_point, _, _ = first_reader.read(state.checkpoint())
+    while first_reader.offset < checkpoint_offset:
+        saved_point, _, _ = first_reader.read(saved_point)
+    assert saved_point.offset == checkpoint_offset
+
+    # Append a new row past the checkpoint and restart with a fresh reader.
+    tail = (
+        '{"type":"PLANNER_RESPONSE","status":"DONE","content":"after-warmup",'
+        '"tool_calls":[],"created_at":"2026-12-20T08:01:00Z"}\n'
+    )
+    with record.open("a") as stream:
+        _ = stream.write(tail)
+
+    restarted = AntigravityRecord(record)
+    next_point, payloads, _ = restarted.read(saved_point)
+    assert restarted.offset == record.stat().st_size
+    assert next_point.offset == record.stat().st_size
+    items = [p.item for p in payloads if isinstance(p, BridgeProjection)]
+    assert [item.payload for item in items] == ["after-warmup"]
+
+
+def _write_media_fixture(tmp_path: Path) -> tuple[Path, Path, Path, Path, Path]:
+    import os
+    from io import BytesIO
+
+    from PIL import Image
+
+    brain = tmp_path / "00000000-0000-4000-a000-00000000f027"
+    uploads = brain / ".user_uploaded"
+    logs = brain / ".system_generated" / "logs"
+    uploads.mkdir(parents=True)
+    logs.mkdir(parents=True)
+
+    small_png = uploads / "uploaded_small.png"
+    buf = BytesIO()
+    Image.new("RGB", (64, 32), (10, 120, 200)).save(buf, format="PNG")
+    _ = small_png.write_bytes(buf.getvalue())
+
+    large_png = uploads / "uploaded_large.png"
+    noise = Image.frombytes("RGB", (640, 480), os.urandom(640 * 480 * 3))
+    large_buf = BytesIO()
+    noise.save(large_buf, format="PNG")
+    assert len(large_buf.getvalue()) > 200 * 1024
+    _ = large_png.write_bytes(large_buf.getvalue())
+
+    outside = tmp_path / "outside.png"
+    _ = outside.write_bytes(buf.getvalue())
+    return logs / "transcript_full.jsonl", small_png, large_png, uploads / "missing.jpg", outside
+
+
+def test_antigravity_user_input_projects_media_and_degrades_when_missing(tmp_path: Path) -> None:
+    record, small_png, large_png, missing, outside = _write_media_fixture(tmp_path)
+    rows = [
+        {
+            "step_index": 1,
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "created_at": "2026-12-21T08:30:51Z",
+            "content": "<USER_REQUEST>\nCheck screenshot\n</USER_REQUEST>",
+            "media": [
+                {"mime_type": "image/png", "uri": str(small_png)},
+                {"mime_type": "image/jpeg", "uri": str(missing)},
+                {"mime_type": "image/png", "uri": str(outside)},
+            ],
+        },
+        {
+            "step_index": 2,
+            "source": "USER_EXPLICIT",
+            "type": "USER_INPUT",
+            "status": "DONE",
+            "created_at": "2026-12-21T08:31:00Z",
+            "content": "<USER_REQUEST>\nLarge screenshot\n</USER_REQUEST>",
+            "media": [{"mime_type": "image/png", "uri": str(large_png)}],
+        },
+    ]
+    _ = record.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
+    _, payloads, _ = AntigravityRecord(record).read(state.checkpoint())
+    first, second = (
+        p.item
+        for p in payloads
+        if isinstance(p, BridgeProjection) and p.item.kind == "user_message"
+    )
+    assert first.payload == "Check screenshot"
+    assert first.images is not None and first.images[0].startswith("data:image/png;base64,")
+    assert len(first.images) == 1
+    assert first.image_dimensions is not None and first.image_dimensions[0] is not None
+    assert (first.image_dimensions[0].width, first.image_dimensions[0].height) == (64, 32)
+    assert second.payload == "Large screenshot"
+    assert second.images is not None and second.images[0].startswith("data:image/webp;base64,")
+    assert len(second.images) == 1 and len(second.images[0]) <= 220 * 1024
+    assert second.image_dimensions is not None and second.image_dimensions[0] is not None

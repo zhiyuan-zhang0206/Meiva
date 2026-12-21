@@ -32,8 +32,10 @@ from base.lm.harness.antigravity.trajectory import (
     AgyInterfaceError,
     DescendantSnapshot,
     Trajectory,
+    TrajectoryStep,
     direct_child_descendants,
     parse_trajectory,
+    parse_trajectory_steps,
     trajectory_summaries,
 )
 
@@ -422,6 +424,10 @@ def _parse_trajectory_bytes(content: bytes) -> Trajectory:
     return parse_trajectory(_rpc_object("GetCascadeTrajectory", content))
 
 
+def _parse_trajectory_steps_bytes(content: bytes) -> tuple[TrajectoryStep, ...]:
+    return parse_trajectory_steps(_rpc_object("GetCascadeTrajectorySteps", content))
+
+
 def _parse_summaries_bytes(content: bytes) -> dict[str, object]:
     return trajectory_summaries(_rpc_object("GetAllCascadeTrajectories", content))
 
@@ -447,6 +453,26 @@ async def read_trajectory(
         max_bytes=max_bytes,
     )
     return await asyncio.to_thread(_parse_trajectory_bytes, raw)
+
+
+async def read_trajectory_steps(
+    server: AntigravityServer,
+    conversation_id: str,
+    *,
+    step_offset: int,
+    timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
+    client: httpx.AsyncClient | None = None,
+    max_bytes: int | None = None,
+) -> tuple[TrajectoryStep, ...]:
+    raw = await _post_rpc_bytes(
+        "GetCascadeTrajectorySteps",
+        {"cascadeId": conversation_id, "stepOffset": max(0, step_offset)},
+        server=server,
+        timeout=timeout,
+        client=client,
+        max_bytes=max_bytes,
+    )
+    return await asyncio.to_thread(_parse_trajectory_steps_bytes, raw)
 
 
 async def read_trajectory_summaries(

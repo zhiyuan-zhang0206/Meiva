@@ -2,23 +2,39 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 
 import httpx
 
 from base.api_contracts.harness.values import AttachedRunStatus
+from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.antigravity.rpc import (
     AgySubagentInfo,
     AntigravityServer,
     HttpAgyConversationPort,
-    read_trajectory,
+    read_trajectory_steps,
+    read_trajectory_summaries,
 )
-from base.lm.harness.antigravity.trajectory import UnknownRunStatusError
+from base.lm.harness.antigravity.trajectory import (
+    RunStatus,
+    TrajectoryStep,
+    UnknownRunStatusError,
+    direct_child_descendants,
+    live_step_status,
+)
 
 _log = logging.getLogger(__name__)
 _STATUS_TIMEOUT = 3.0
 _MAX_STATUS_BYTES = 32 * 1024 * 1024
+_TAIL_STEP_WINDOW = 100
+
+
+def _step_count(summary: Mapping[str, object]) -> int:
+    raw = summary.get("stepCount", 0)
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        return 0
+    return raw
 
 
 @dataclass(slots=True)
@@ -31,29 +47,49 @@ class AntigravitySession:
         Callable[[AntigravityServer, str], Awaitable[tuple[AgySubagentInfo, ...]]] | None
     ) = None
 
-    async def _has_active_subagents(self, server: AntigravityServer) -> bool:
+    async def _has_active_subagents(
+        self, server: AntigravityServer, summaries: Mapping[str, object]
+    ) -> bool:
+        if self.list_subagents is None:
+            snapshot = direct_child_descendants(summaries, self.cascade)
+            return bool(snapshot.active_direct) or any(
+                count > 0 for count in snapshot.active_descendants.values()
+            )
         try:
             async with asyncio.timeout(_STATUS_TIMEOUT):
-                if self.list_subagents is not None:
-                    subagents = await self.list_subagents(server, self.cascade)
-                else:
-                    port = HttpAgyConversationPort(
-                        server=server, http_client=self.http, timeout_s=_STATUS_TIMEOUT
-                    )
-                    subagents = await port.list_subagents(self.cascade)
+                subagents = await self.list_subagents(server, self.cascade)
         except (OSError, RuntimeError, TimeoutError, ValueError, httpx.HTTPError) as error:
             _log.debug("Antigravity subagent status unavailable (%s)", type(error).__name__)
             return False
         return any(sub.running or sub.active_workers_count > 0 for sub in subagents)
 
+    async def _read_tail_steps(
+        self, server: AntigravityServer, step_count: int
+    ) -> tuple[TrajectoryStep, ...]:
+        if step_count <= 0:
+            return ()
+        try:
+            async with asyncio.timeout(_STATUS_TIMEOUT):
+                return await read_trajectory_steps(
+                    server,
+                    self.cascade,
+                    step_offset=max(0, step_count - _TAIL_STEP_WINDOW),
+                    timeout=_STATUS_TIMEOUT,
+                    client=self.http,
+                    max_bytes=_MAX_STATUS_BYTES,
+                )
+        except (OSError, RuntimeError, TimeoutError, ValueError, httpx.HTTPError) as error:
+            _log.debug("Antigravity tail step probe unavailable (%s)", type(error).__name__)
+            return ()
+
     async def observe(self) -> tuple[AttachedRunStatus, frozenset[str]]:
         try:
             if self.server is None:
                 self.server = await self.connect()
+            server = self.server
             async with asyncio.timeout(_STATUS_TIMEOUT):
-                trajectory = await read_trajectory(
-                    self.server,
-                    self.cascade,
+                summaries = await read_trajectory_summaries(
+                    server,
                     timeout=_STATUS_TIMEOUT,
                     client=self.http,
                     max_bytes=_MAX_STATUS_BYTES,
@@ -64,9 +100,29 @@ class AntigravitySession:
             self.server = None
             _log.debug("Antigravity status unavailable (%s)", type(error).__name__)
             return "unavailable", frozenset()
-        running = trajectory.is_live() or await self._has_active_subagents(self.server)
+        summary = summaries.get(self.cascade)
+        if not is_object_dict(summary):
+            _log.debug("Antigravity cascade %s absent from trajectory summaries", self.cascade)
+            return "unavailable", frozenset()
+        raw_status = summary.get("status")
+        if RunStatus.summary_is_active(raw_status):
+            main_running = True
+        else:
+            main_running = (
+                RunStatus.from_wire(raw_status, source="GetAllCascadeTrajectories")
+                is RunStatus.RUNNING
+            )
+        tail_steps = await self._read_tail_steps(server, _step_count(summary))
+        client_ids = frozenset(
+            step.client_message_id for step in tail_steps if step.client_message_id
+        )
+        running = (
+            main_running
+            or any(live_step_status(step.status) for step in tail_steps)
+            or await self._has_active_subagents(server, summaries)
+        )
         status: AttachedRunStatus = "running" if running else "idle"
-        return status, frozenset(trajectory.client_message_ids())
+        return status, client_ids
 
     async def send(self, text: str, key: str) -> None:
         if self.server is None:
