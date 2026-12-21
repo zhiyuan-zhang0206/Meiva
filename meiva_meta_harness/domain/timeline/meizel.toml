@@ -1,15 +1,10 @@
-exports = ["mapping.py", "v4_migration.py", "v4_migration_db.py", "v4_migration_types.py", "v4_store.py", "visibility.py"]
+exports = ["mapping.py", "v4_store.py", "visibility.py"]
 
 [uses]
 "mapping.py" = ["v4_store.py"]
 "v4_store.py" = ["visibility.py"]
-"v4_migration_mapping.py" = ["v4_migration_types.py"]
-"v4_migration_db.py" = ["v4_migration_mapping.py", "v4_migration_types.py", "visibility.py"]
-"v4_migration.py" = ["v4_migration_db.py", "v4_migration_mapping.py", "v4_migration_types.py"]
-"tests" = ["v4_migration.py", "v4_migration_mapping.py", "v4_migration_types.py", "v4_store.py", "visibility.py"]
+"tests" = ["v4_store.py", "visibility.py"]
 
 [purity]
 "__init__.py" = "strict"
-"v4_migration_mapping.py" = "strict"
-"v4_migration_types.py" = "strict"
 "visibility.py" = "strict"
