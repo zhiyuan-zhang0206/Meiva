@@ -127,6 +127,7 @@ class AgySession(SessionOperations):
                 force_fresh=fresh,
             ),
             descendant_refresh_interval=config.subagent_descendant_refresh_seconds,
+            can_refresh=lambda: self._live_transport() is not None,
         )
         self._compactions = CompactionWatcher()
         self._compact = None

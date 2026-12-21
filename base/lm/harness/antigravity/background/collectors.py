@@ -18,6 +18,7 @@ from base.lm.harness.antigravity.background.subagents import (
     SUBAGENT_SILENCE_SECONDS,
     BackgroundSubagents,
 )
+from base.lm.harness.antigravity.trajectory import DescendantSnapshot
 from base.lm.harness.session import BackgroundItem
 
 _SEEN_NOTICES_LIMIT = 256
@@ -102,12 +103,18 @@ class BackgroundState:
 
     def reconcile_subagent_descendants(
         self,
-        counts: Mapping[str, int],
+        snapshot: DescendantSnapshot | Mapping[str, int],
         active_direct: Collection[str] = (),
         *,
         now: float,
+        child_label: Callable[[str], str | None] | None = None,
     ) -> BackgroundState:
-        subagents = self.subagents.reconcile_descendants(counts, active_direct, now=now)
+        subagents = self.subagents.reconcile_descendants(
+            snapshot,
+            active_direct,
+            now=now,
+            child_label=child_label,
+        )
         return self if subagents is self.subagents else replace(self, subagents=subagents)
 
     def observe_notice(

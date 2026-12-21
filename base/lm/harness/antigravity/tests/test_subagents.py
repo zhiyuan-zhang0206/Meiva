@@ -21,7 +21,13 @@ from base.api_contracts.harness.arp.events import (
 )
 from base.clock.tests.fakes import clock_over
 from base.clock.tests.manual_timers import ManualTimers
-from base.lm.harness.antigravity.background import BackgroundSubagents
+from base.lm.harness.antigravity.background import (
+    BackgroundState,
+    BackgroundSubagents,
+    Schedules,
+)
+from base.lm.harness.antigravity.background.tracker import BackgroundTracker
+from base.lm.harness.antigravity.rpc import extract_subagents_from_summaries
 from base.lm.harness.antigravity.subagents import (
     Child,
     addressed_child,
@@ -34,7 +40,11 @@ from base.lm.harness.antigravity.tests.support import (
     trajectory_summary,
     write_summaries,
 )
-from base.lm.harness.antigravity.trajectory import direct_child_descendants
+from base.lm.harness.antigravity.trajectory import (
+    DescendantSnapshot,
+    descendant_cascade_ids,
+    direct_child_descendants,
+)
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 
@@ -318,7 +328,9 @@ def test_direct_child_descendants_rolls_up_active_subtree_and_skips_killed() -> 
         "gc-b-idle": trajectory_summary("child-b", running=False),
     }
     snap = direct_child_descendants(summaries, "parent")
-    assert snap.active_descendants == {"child-a": 3, "child-b": 0}
+    # gc-idle is transitively active via ggc-1, so child-a has 4 active descendants:
+    # gc-1, gc-2 (WAITING_FOR_DEPENDENTS), gc-idle, and ggc-1.
+    assert snap.active_descendants == {"child-a": 4, "child-b": 0}
     assert snap.active_direct == frozenset({"child-b"})
 
 
@@ -452,3 +464,205 @@ async def test_session_rolls_up_grandchildren_without_flattening_or_opening_tran
             assert opened == []
     finally:
         await harness.stop()
+
+
+def _cyclic_liveness_summaries() -> dict[str, object]:
+    return {
+        "c-run": trajectory_summary("parent", running=True),
+        "c-step": trajectory_summary("parent", running=False),
+        "c-sched": trajectory_summary("parent", running=False),
+        "c-bg": trajectory_summary("parent", running=False),
+        "c-wait-empty": {
+            "status": "CASCADE_RUN_STATUS_WAITING_FOR_DEPENDENTS",
+            "killed": False,
+            "trajectoryMetadata": {"parentConversationId": "parent"},
+        },
+        "c-wait-parent": {
+            "status": "CASCADE_RUN_STATUS_WAITING_FOR_DEPENDENTS",
+            "killed": False,
+            "trajectoryMetadata": {"parentConversationId": "parent"},
+        },
+        "gc-under-wait": trajectory_summary("c-wait-parent", running=False),
+        "c-idle": trajectory_summary("parent", running=False),
+        "c-killed": trajectory_summary("parent", killed=True, running=True),
+        "gc-killed": trajectory_summary("c-killed", running=True),
+        "c-cycle-a": trajectory_summary("parent", running=False),
+        "c-cycle-b": trajectory_summary("c-cycle-a", running=False),
+        "parent": trajectory_summary("c-cycle-b", running=True),
+    }
+
+
+def test_descendant_cascade_ids_handles_cycles_and_skips_killed() -> None:
+    summaries = _cyclic_liveness_summaries()
+    descendants = descendant_cascade_ids(summaries, "parent")
+    assert "parent" not in descendants
+    assert "c-killed" not in descendants
+    assert "gc-killed" not in descendants
+    assert {"c-run", "c-step", "c-sched", "c-bg", "gc-under-wait", "c-cycle-b"} <= set(descendants)
+
+
+def test_liveness_graph_distinguishes_direct_axes() -> None:
+    summaries = _cyclic_liveness_summaries()
+    graph = DescendantSnapshot.liveness_graph(
+        summaries,
+        "parent",
+        extra_working={"c-step"},
+        extra_schedules={"c-sched", "gc-under-wait"},
+        extra_backgrounds={"c-bg"},
+    )
+    expected = {
+        "c-run": (True, True, 0),
+        "c-step": (True, True, 0),
+        "c-sched": (False, True, 0),
+        "c-bg": (False, True, 0),
+        "c-wait-empty": (False, True, 0),
+        "c-wait-parent": (False, True, 1),
+        "c-idle": (False, False, 0),
+    }
+    assert {
+        key: (graph[key].working, graph[key].active, graph[key].active_descendants_count)
+        for key in expected
+    } == expected
+
+
+def test_extract_subagents_distinguishes_direct_axes() -> None:
+    summaries = _cyclic_liveness_summaries()
+    subs = {
+        sub.external_id: sub
+        for sub in extract_subagents_from_summaries(
+            summaries,
+            "parent",
+            extra_working={"c-step"},
+            extra_schedules={"c-sched", "gc-under-wait"},
+            extra_backgrounds={"c-bg"},
+        )
+    }
+    # Active grandchild explains c-wait-parent; no spurious has_live_background flag.
+    expected = {
+        "c-run": (True, False, False, 0, 0),
+        "c-step": (True, False, False, 0, 0),
+        "c-sched": (False, True, False, 0, 0),
+        "c-bg": (False, False, True, 0, 0),
+        "c-wait-empty": (False, False, True, 0, 0),
+        "c-wait-parent": (False, False, False, 1, 1),
+    }
+    assert {
+        cid: (
+            sub.working,
+            sub.has_live_schedule,
+            sub.has_live_background,
+            sub.active_descendants_count,
+            sub.active_workers_count,
+        )
+        for cid, sub in subs.items()
+    } == expected
+
+
+def test_background_subagents_reconcile_snapshot_flags() -> None:
+    now = 1_794_329_400.0
+    summaries: dict[str, object] = {
+        "c-run": trajectory_summary("parent", running=True),
+        "c-sched": trajectory_summary("parent", running=False),
+        "c-bg": trajectory_summary("parent", running=False),
+        "c-parent": trajectory_summary("parent", running=False),
+        "gc-live": trajectory_summary("c-parent", running=True),
+    }
+    snap = direct_child_descendants(
+        summaries,
+        "parent",
+        extra_schedules={"c-sched"},
+        extra_backgrounds={"c-bg"},
+    )
+    work = BackgroundSubagents(silence_seconds=300.0).reconcile_descendants(snap, now=now)
+    by_id = {item.item_id: item for item in work.pending_at(now)}
+    assert set(by_id) == {"c-run", "c-sched", "c-bg", "c-parent"}
+    assert by_id["c-run"].working is True
+    assert by_id["c-sched"].working is False and by_id["c-sched"].has_live_schedule is True
+    assert by_id["c-bg"].working is False and by_id["c-bg"].has_live_background is True
+    assert by_id["c-parent"].working is False
+    assert by_id["c-parent"].active_descendants_count == 1
+    assert by_id["c-parent"].active_workers_count == 1
+
+
+async def test_tracker_keeps_refreshing_after_children_clear_and_catches_spontaneous_wake() -> None:
+    from base.clock import Clock, ClockConfig
+
+    timers = ManualTimers()
+    clock = Clock(ClockConfig("UTC", "UTC"), timers=timers, now=timers.now)
+    tasks: list[asyncio.Task[None]] = []
+    fetches = 0
+    snapshot = DescendantSnapshot(active_descendants={}, active_direct=frozenset())
+
+    async def fake_fetch(_force_fresh: bool) -> DescendantSnapshot:
+        nonlocal fetches
+        fetches += 1
+        return snapshot
+
+    tracker = BackgroundTracker(
+        BackgroundState.configured(subagent_silence_seconds=300.0),
+        clock=clock,
+        child_label=lambda cid: f"Role-{cid}",
+        spawn=lambda coro: (t := asyncio.create_task(coro), tasks.append(t), t)[2],
+        fetch_descendants=fake_fetch,
+        descendant_refresh_interval=5.0,
+    )
+
+    _ = tracker.tick(foreground_active=False)
+    _ = await asyncio.gather(*tasks)
+    tasks.clear()
+    assert fetches == 1
+    assert tracker.pending() == ()
+
+    # After interval passes with zero tracked children, tracker keeps polling and picks up
+    # a spontaneously woken descendant with accurate direct liveness flags.
+    snapshot = DescendantSnapshot(
+        active_descendants={"woken": 0},
+        active_direct=frozenset({"woken"}),
+        schedule_direct=frozenset({"woken"}),
+    )
+    timers.advance(10.0)
+    _ = tracker.tick(foreground_active=False)
+    _ = await asyncio.gather(*tasks)
+    tasks.clear()
+    assert fetches == 2
+    [item] = tracker.pending()
+    assert item.item_id == "woken"
+    assert item.working is False
+    assert item.has_live_schedule is True
+    assert item.active_descendants_count == 0
+
+
+def test_schedules_kill_removes_detached_timer_and_reply_finished_clears_armed_timer() -> None:
+    sched = Schedules()
+    sched = sched.observe_tool(
+        ToolUse("t1", "u1", "schedule", {"DurationSeconds": 120, "Prompt": "wake me"}),
+        now=100.0,
+        mono=100.0,
+    )
+    sched = sched.observe_tool(
+        ToolResult(
+            "t1",
+            "u1",
+            is_error=False,
+            content="Tool is running as a background task with task id: conv/task-1",
+        ),
+        now=101.0,
+        mono=101.0,
+    )
+    assert sched.timers
+    armed_cleared = sched.reply_finished("conv/task-1", "wake me", now=102.0)
+    assert not armed_cleared.timers
+
+    detached = sched.finish_turn("t1", now=102.0, monotonic_now=102.0, cancelled=False)
+    assert len(detached.pending_at(103.0)) == 1
+    killed = detached.observe_tool(
+        ToolUse("t2", "k1", "manage_task", {"Action": "kill", "TaskId": "conv/task-1"}),
+        now=104.0,
+        mono=104.0,
+    )
+    killed = killed.observe_tool(
+        ToolResult("t2", "k1", is_error=False, content='Task "conv/task-1" cancelled.'),
+        now=104.0,
+        mono=104.0,
+    )
+    assert not killed.pending_at(105.0)

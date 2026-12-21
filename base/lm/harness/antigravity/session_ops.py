@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from base.api_contracts.harness.arp.events import ArpEvent, ContextCompacted, ToolResult, ToolUse
@@ -11,6 +11,7 @@ from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.foreground import PromptTurn
 from base.lm.harness.antigravity.mapping import NativeReply, OutputProjection
 from base.lm.harness.antigravity.subagent_files import IdleReplies, SubagentReader
+from base.lm.harness.antigravity.trajectory import DescendantSnapshot
 from base.lm.harness.antigravity.transcript import ParseState, parse_row
 from base.lm.harness.antigravity.transcript.input_store import observe_inputs
 from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
@@ -233,11 +234,11 @@ async def fetch_descendants(
     *,
     max_age: float,
     force_fresh: bool,
-) -> tuple[Mapping[str, int], frozenset[str]] | None:
+) -> DescendantSnapshot | None:
     transport = live_transport()
     if transport is None:
         return None
     snap = await transport.descendant_snapshot(max_age=0.0 if force_fresh else max_age)
     if live_transport() is not transport:
         return None
-    return snap.active_descendants, snap.active_direct
+    return snap

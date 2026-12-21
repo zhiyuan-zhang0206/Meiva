@@ -6,7 +6,8 @@ import logging
 import math
 import os
 import stat as stat_mod
-from collections.abc import Callable, Sequence
+from collections import defaultdict
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from io import BytesIO
@@ -396,6 +397,203 @@ def _tool_event(entry: AnyEntry) -> ToolUse | ArpToolResult | None:
     return None
 
 
+def _step_background_row(
+    background: BackgroundState,
+    row: FileRow,
+    row_entries: Sequence[AnyEntry],
+    *,
+    ts: float,
+    on_background: Callable[[BackgroundState, float], None] | None,
+) -> BackgroundState:
+    row_type, row_status = row.row.get("type"), row.row.get("status")
+    if row_type == "USER_INPUT" and row_status == "DONE":
+        background = background.with_schedules(
+            background.schedules.on_input(
+                "", monotonic_now=ts, prior_timers=background.schedules.timer_ids
+            )
+        )
+    for entry in row_entries:
+        event = _tool_event(entry)
+        if event is None:
+            continue
+        background, _, _ = background.observe_tool(event, now=ts, mono=ts)
+        if on_background is not None:
+            on_background(background, ts)
+    if (
+        row_type == "PLANNER_RESPONSE"
+        and row_status == "DONE"
+        and row.row.get("tool_calls", []) == []
+    ):
+        background = background.with_schedules(
+            background.schedules.finish_turn("", now=ts, monotonic_now=ts, cancelled=False)
+        )
+    if row_type == "SYSTEM_MESSAGE" and row_status == "DONE":
+        notice = BackgroundNotice.from_record(dict(row.row), row.offset)
+        if notice is not None:
+            background = background.with_schedules(
+                background.schedules.on_wakeup("", monotonic_now=ts)
+            )
+            background, _, _ = background.observe_notice(
+                notice.sender,
+                notice.prompt,
+                now=ts,
+                row_index=row.offset,
+                timer_prompt=notice.prompt,
+            )
+            if on_background is not None:
+                on_background(background, ts)
+    return background
+
+
+def _advance_background_rows(
+    background: BackgroundState,
+    rows: Sequence[FileRow],
+    entries: Sequence[AnyEntry],
+    *,
+    fallback_ts: float,
+    on_background: Callable[[BackgroundState, float], None] | None = None,
+) -> tuple[BackgroundState, float]:
+    by_row: dict[int, list[AnyEntry]] = defaultdict(list)
+    for entry in entries:
+        by_row[entry.order.seq].append(entry)
+    last_ts = fallback_ts
+    for row in rows:
+        ts = _row_epoch(row.row.get("created_at"), fallback_ts)
+        last_ts = max(last_ts, ts)
+        background = _step_background_row(
+            background, row, by_row.get(row.offset, ()), ts=ts, on_background=on_background
+        )
+    return background, last_ts
+
+
+def _read_block_at(path: Path, offset: int, bound: int) -> Block:
+    record = RecordFile(path)
+    width = min(BLOCK_BYTES, bound - offset)
+    block = record.rows_forward(offset, width)
+    if block.end == offset and bound > offset + width:
+        block = record.rows_forward(offset, min(MAX_BLOCK_BYTES, bound - offset))
+    if block.end == offset and bound - offset >= MAX_BLOCK_BYTES:
+        raise RecordReadBudgetError("An Antigravity transcript row exceeds the read limit")
+    return block
+
+
+@dataclass(slots=True)
+class _DescendantTranscriptState:
+    file_id: str
+    size: int
+    mtime_ns: int
+    offset: int
+    parser: EntryParser
+    background: BackgroundState
+    last_row_ts: float
+
+
+@dataclass(slots=True)
+class DescendantTranscriptTracker:
+    """Incrementally track schedules and detached commands in descendant transcripts."""
+
+    _entries: dict[str, _DescendantTranscriptState] = field(default_factory=dict, init=False)
+
+    def clear(self) -> None:
+        self._entries.clear()
+
+    def prune(self, keep_ids: Collection[str]) -> None:
+        keep = set(keep_ids)
+        if not keep:
+            self._entries.clear()
+            return
+        stale = [cid for cid in self._entries if cid not in keep]
+        for cid in stale:
+            del self._entries[cid]
+
+    def probe(self, cascade_id: str, path: Path, *, now: float | None = None) -> tuple[bool, bool]:
+        try:
+            info = path.stat()
+        except OSError:
+            _ = self._entries.pop(cascade_id, None)
+            return False, False
+        file_id = _file_id(info)
+        cached = self._entries.get(cascade_id)
+        if (
+            cached is not None
+            and cached.file_id == file_id
+            and cached.size == info.st_size
+            and cached.mtime_ns == info.st_mtime_ns
+        ):
+            return self._flags(cached, now=now)
+        state = self._sync(cascade_id, path, info, file_id, cached, now=now)
+        if state is None:
+            return self._flags(cached, now=now) if cached is not None else (False, False)
+        self._entries[cascade_id] = state
+        return self._flags(state, now=now)
+
+    def _sync(
+        self,
+        cascade_id: str,
+        path: Path,
+        info: stat_result,
+        file_id: str,
+        cached: _DescendantTranscriptState | None,
+        *,
+        now: float | None,
+    ) -> _DescendantTranscriptState | None:
+        same_append = (
+            cached is not None
+            and cached.file_id == file_id
+            and info.st_size > cached.size
+            and info.st_size >= cached.offset
+        )
+        if same_append and cached is not None:
+            offset = cached.offset
+            parser = cached.parser
+            background = cached.background
+            last_row_ts = cached.last_row_ts
+        else:
+            offset = 0
+            parser = EntryParser(UnreadRows())
+            background = _new_background_state()
+            last_row_ts = 0.0
+        fallback = now if now is not None else last_row_ts
+        try:
+            while offset < info.st_size:
+                block = _read_block_at(path, offset, info.st_size)
+                if block.end == offset:
+                    break
+                entries = parser.entries(block.rows)
+                background, last_row_ts = _advance_background_rows(
+                    background,
+                    block.rows,
+                    entries,
+                    fallback_ts=fallback if last_row_ts == 0.0 else last_row_ts,
+                )
+                offset = block.end
+        except (OSError, RecordReadBudgetError, ValueError) as error:
+            _log.debug(
+                "Descendant transcript scan failed for %s (%s)", cascade_id, type(error).__name__
+            )
+            return None
+        return _DescendantTranscriptState(
+            file_id=file_id,
+            size=info.st_size,
+            mtime_ns=info.st_mtime_ns,
+            offset=offset,
+            parser=parser,
+            background=background,
+            last_row_ts=last_row_ts,
+        )
+
+    @staticmethod
+    def _flags(state: _DescendantTranscriptState, *, now: float | None) -> tuple[bool, bool]:
+        eval_now = now if now is not None else state.last_row_ts
+        schedules = state.background.schedules
+        has_schedule = bool(schedules.pending_at(eval_now)) or any(
+            timer.armed and timer.due_monotonic + schedules.reply_wait_seconds > eval_now
+            for timer in schedules.timers
+        )
+        has_background = bool(state.background.commands.pending_at(eval_now))
+        return has_schedule, has_background
+
+
 @dataclass(slots=True)
 class AntigravityRecord:
     path: Path
@@ -428,36 +626,19 @@ class AntigravityRecord:
         self._command_starts.clear()
         self._last_row_ts = 0.0
 
-    def _record_command_starts(self, ts: float) -> None:
-        for cmd in self.background.commands.commands:
+    def _record_command_starts(self, background: BackgroundState, ts: float) -> None:
+        for cmd in background.commands.commands:
             _ = self._command_starts.setdefault(cmd.task_id, ts)
-
-    def _observe_notices(self, rows: Sequence[FileRow], row_times: dict[int, float]) -> None:
-        for row in rows:
-            if row.row.get("type") != "SYSTEM_MESSAGE" or row.row.get("status") != "DONE":
-                continue
-            notice = BackgroundNotice.from_record(dict(row.row), row.offset)
-            if notice is None:
-                continue
-            ts = row_times[row.offset]
-            self.background, _, _ = self.background.observe_notice(
-                notice.sender, notice.prompt, now=ts, row_index=row.offset
-            )
-            self._record_command_starts(ts)
 
     def _observe_background(self, rows: Sequence[FileRow], entries: Sequence[AnyEntry]) -> None:
         fallback = self.clock() if self.clock is not None else self._last_row_ts
-        row_times = {row.offset: _row_epoch(row.row.get("created_at"), fallback) for row in rows}
-        if row_times:
-            self._last_row_ts = max(self._last_row_ts, *row_times.values())
-        for entry in entries:
-            event = _tool_event(entry)
-            if event is None:
-                continue
-            ts = row_times.get(entry.order.seq, fallback)
-            self.background, _, _ = self.background.observe_tool(event, now=ts, mono=ts)
-            self._record_command_starts(ts)
-        self._observe_notices(rows, row_times)
+        self.background, self._last_row_ts = _advance_background_rows(
+            self.background,
+            rows,
+            entries,
+            fallback_ts=fallback,
+            on_background=self._record_command_starts,
+        )
         active_ids = {cmd.task_id for cmd in self.background.commands.commands}
         if len(self._command_starts) != len(active_ids):
             self._command_starts = {
@@ -480,10 +661,21 @@ class AntigravityRecord:
                     item_id=sched.item_id,
                     started_at=_finite_epoch(sched.started_at),
                     scheduled_at=_finite_epoch(sched.scheduled_at),
+                    working=sched.working,
+                    has_live_schedule=sched.has_live_schedule,
+                    has_live_background=sched.has_live_background,
+                    active_descendants_count=max(0, sched.active_descendants_count),
                 )
             )
         for sub in active_subagents:
-            if not (sub.running or sub.active_workers_count > 0):
+            desc_count = max(0, sub.active_descendants_count, sub.active_workers_count)
+            if not (
+                sub.running
+                or sub.working
+                or sub.has_live_schedule
+                or sub.has_live_background
+                or desc_count > 0
+            ):
                 continue
             started = stamp_of(sub.started_at) if sub.started_at else None
             items.append(
@@ -493,7 +685,11 @@ class AntigravityRecord:
                     until=None,
                     item_id=sub.external_id,
                     started_at=started.timestamp() if started is not None else None,
-                    active_workers_count=max(0, sub.active_workers_count),
+                    active_workers_count=desc_count,
+                    working=sub.working,
+                    has_live_schedule=sub.has_live_schedule,
+                    has_live_background=sub.has_live_background,
+                    active_descendants_count=desc_count,
                 )
             )
         for cmd in self.background.commands.pending_at(now):
@@ -504,19 +700,16 @@ class AntigravityRecord:
                     until=_finite_epoch(cmd.until),
                     item_id=cmd.item_id,
                     started_at=self._command_starts.get(cmd.item_id) if cmd.item_id else None,
+                    working=cmd.working,
+                    has_live_schedule=cmd.has_live_schedule,
+                    has_live_background=cmd.has_live_background,
+                    active_descendants_count=max(0, cmd.active_descendants_count),
                 )
             )
         return tuple(items[:MAX_BRIDGE_BACKGROUND_ITEMS])
 
     def _block(self, bound: int) -> Block:
-        record = RecordFile(self.path)
-        width = min(BLOCK_BYTES, bound - self.offset)
-        block = record.rows_forward(self.offset, width)
-        if block.end == self.offset and bound > self.offset + width:
-            block = record.rows_forward(self.offset, min(MAX_BLOCK_BYTES, bound - self.offset))
-        if block.end == self.offset and bound - self.offset >= MAX_BLOCK_BYTES:
-            raise RecordReadBudgetError("An Antigravity transcript row exceeds the read limit")
-        return block
+        return _read_block_at(self.path, self.offset, bound)
 
     def _needs_reset(self, before: stat_result, point: Checkpoint) -> bool:
         return bool(point.file_id) and (

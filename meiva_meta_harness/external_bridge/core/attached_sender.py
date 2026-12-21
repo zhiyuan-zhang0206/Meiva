@@ -133,7 +133,10 @@ class AttachedSender:
         resync = self._resync_status or (hinted is not None and hinted != point.seq)
         self._resync_status = False
         if status != next_point.status or items != self._last_background or resync:
-            payloads.append(BridgeStatus(status=status, background_items=list(items)))
+            working: bool | None = None if status == "unavailable" else status == "running"
+            payloads.append(
+                BridgeStatus(status=status, working=working, background_items=list(items))
+            )
             next_point = replace(next_point, status=status)
             self._last_background = items
         if payloads or openings or next_point != point:

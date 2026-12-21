@@ -5,12 +5,13 @@ from collections.abc import Awaitable, Callable, Collection, Coroutine, Mapping
 
 from base.api_contracts.harness.arp.events import ToolResult, ToolUse
 from base.lm.harness.antigravity.background.collectors import BackgroundState
+from base.lm.harness.antigravity.trajectory import DescendantSnapshot
 from base.lm.harness.base_session import SessionClock
 from base.lm.harness.session import BackgroundItem
 from base.log import logger
 
 type DescendantFetcher = Callable[
-    [bool], Awaitable[tuple[Mapping[str, int], Collection[str]] | None]
+    [bool], Awaitable[DescendantSnapshot | tuple[Mapping[str, int], Collection[str]] | None]
 ]
 type TaskSpawner = Callable[[Coroutine[object, object, None]], asyncio.Task[None]]
 
@@ -29,6 +30,7 @@ class BackgroundTracker:
         spawn: TaskSpawner | None = None,
         fetch_descendants: DescendantFetcher | None = None,
         descendant_refresh_interval: float = 5.0,
+        can_refresh: Callable[[], bool] | None = None,
     ) -> None:
         self._state = state
         self._clock = clock
@@ -36,6 +38,7 @@ class BackgroundTracker:
         self._spawn = spawn
         self._fetch_descendants = fetch_descendants
         self._descendant_refresh_interval = descendant_refresh_interval
+        self._can_refresh = can_refresh
         self._descendant_task: asyncio.Task[None] | None = None
         self._last_descendant_refresh: float | None = None
         self._unchanged_descendant_refreshes = 0
@@ -166,11 +169,18 @@ class BackgroundTracker:
             self.maybe_refresh_descendants()
 
     def reconcile_descendants(
-        self, counts: Mapping[str, int], active_direct: Collection[str] = ()
+        self,
+        snapshot: DescendantSnapshot | Mapping[str, int],
+        active_direct: Collection[str] = (),
     ) -> None:
         now = self._now()
         before = self._state
-        self._state = before.reconcile_subagent_descendants(counts, active_direct, now=now)
+        self._state = before.reconcile_subagent_descendants(
+            snapshot,
+            active_direct,
+            now=now,
+            child_label=self._child_label,
+        )
         if self._state is not before:
             self._unchanged_descendant_refreshes = 0
             self._updated()
@@ -189,10 +199,11 @@ class BackgroundTracker:
     def maybe_refresh_descendants(self) -> None:
         if self._spawn is None or self._fetch_descendants is None:
             return
-        now = self._now()
-        has_active = self._state.subagents.has_active(now)
-        if not has_active and not self._verify_descendants:
+        if self._can_refresh is not None and not self._can_refresh():
             return
+        # Keep refreshing even after tracked direct children clear/expire so spontaneously
+        # woken descendants are observed while the language_server remains connected; unchanged
+        # refreshes still back off exponentially via _descendant_interval().
         if self._descendant_task is not None and not self._descendant_task.done():
             return
         mono = self._mono()
@@ -218,6 +229,9 @@ class BackgroundTracker:
             if self._descendant_task is asyncio.current_task():
                 self._descendant_task = None
         if result is None:
+            return
+        if isinstance(result, DescendantSnapshot):
+            self.reconcile_descendants(result)
             return
         counts, active_direct = result
         self.reconcile_descendants(counts, active_direct)

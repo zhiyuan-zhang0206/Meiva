@@ -2,6 +2,7 @@ exports = ["codex_driver.py", "codex_sender.py", "codex_socket.py", "codex_state
 
 [uses]
 "antigravity_record.py" = ["state.py"]
+"antigravity_session.py" = ["antigravity_record.py"]
 "attached_sender.py" = ["antigravity_record.py", "bridge_client.py", "state.py"]
 "codex_driver.py" = ["codex_projection.py", "codex_state.py"]
 "codex_projection.py" = ["codex_state.py"]

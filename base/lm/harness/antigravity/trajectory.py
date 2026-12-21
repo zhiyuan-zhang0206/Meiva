@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
+from base.api_contracts.agent_liveness import (
+    DerivedLiveness,
+    NodeActivityFacts,
+    derive_liveness_graph,
+)
 from base.host.boundary.json_values import is_object_dict, is_object_list
 
 
@@ -41,6 +46,14 @@ class RunStatus(StrEnum):
             isinstance(raw_status, str) and raw_status.strip().upper() in _ACTIVE_SUMMARY_STATUSES
         )
 
+    @staticmethod
+    def summary_is_running(summary: object) -> bool:
+        return _normalized_summary_status(summary) in _RUNNING_SUMMARY_STATUSES
+
+    @staticmethod
+    def summary_is_waiting_for_dependents(summary: object) -> bool:
+        return _normalized_summary_status(summary) in _WAITING_SUMMARY_STATUSES
+
 
 _STATUS = {
     "CASCADE_RUN_STATUS_RUNNING": RunStatus.RUNNING,
@@ -53,20 +66,47 @@ _LIVE_STEP_STATUSES = frozenset(
         "CORTEX_STEP_STATUS_GENERATING",
     }
 )
-_ACTIVE_SUMMARY_STATUSES = frozenset(
+_RUNNING_SUMMARY_STATUSES = frozenset(
     {
         "CASCADE_RUN_STATUS_RUNNING",
-        "CASCADE_RUN_STATUS_WAITING_FOR_DEPENDENTS",
         "RUNNING",
+    }
+)
+_WAITING_SUMMARY_STATUSES = frozenset(
+    {
+        "CASCADE_RUN_STATUS_WAITING_FOR_DEPENDENTS",
         "WAITING_FOR_DEPENDENTS",
     }
 )
+_ACTIVE_SUMMARY_STATUSES = _RUNNING_SUMMARY_STATUSES | _WAITING_SUMMARY_STATUSES
 
 
 @dataclass(frozen=True, slots=True)
 class DescendantSnapshot:
     active_descendants: Mapping[str, int]
     active_direct: frozenset[str]
+    working_direct: frozenset[str] = frozenset()
+    schedule_direct: frozenset[str] = frozenset()
+    background_direct: frozenset[str] = frozenset()
+
+    @staticmethod
+    def liveness_graph(
+        summaries: Mapping[str, object],
+        parent: str,
+        *,
+        extra_working: Collection[str] = (),
+        extra_schedules: Collection[str] = (),
+        extra_backgrounds: Collection[str] = (),
+    ) -> dict[str, DerivedLiveness]:
+        """Compute recursive liveness across all non-killed descendants below ``parent``."""
+        _, _, derived = _solve_descendant_liveness(
+            summaries,
+            parent,
+            extra_working=extra_working,
+            extra_schedules=extra_schedules,
+            extra_backgrounds=extra_backgrounds,
+        )
+        return derived
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,39 +148,116 @@ def _parent_id(summary: object) -> str | None:
     return owner if isinstance(owner, str) and owner else None
 
 
-def _is_active_summary(summary: object) -> bool:
+def _normalized_summary_status(summary: object) -> str:
     if not is_object_dict(summary):
-        return False
-    return RunStatus.summary_is_active(summary.get("status"))
+        return ""
+    raw = summary.get("status")
+    return raw.strip().upper() if isinstance(raw, str) else ""
 
 
-def direct_child_descendants(summaries: Mapping[str, object], parent: str) -> DescendantSnapshot:
+def _children_index(summaries: Mapping[str, object]) -> dict[str, list[str]]:
     children: dict[str, list[str]] = defaultdict(list)
     for candidate, summary in summaries.items():
         if candidate and (owner := _parent_id(summary)) is not None:
             children[owner].append(candidate)
-    counts: dict[str, int] = {}
-    active_direct: set[str] = set()
-    for direct in children[parent]:
-        if direct == parent:
+    return children
+
+
+def _descendant_ids_from_children(
+    children: Mapping[str, list[str]], parent: str
+) -> tuple[str, ...]:
+    seen: set[str] = {parent}
+    queue: deque[str] = deque(children.get(parent, ()))
+    descendants: list[str] = []
+    while queue:
+        candidate = queue.popleft()
+        if candidate in seen:
             continue
-        if _is_active_summary(summaries.get(direct)):
-            active_direct.add(direct)
-        seen = {parent, direct}
-        queue = deque(children[direct])
-        active_count = 0
-        while queue:
-            descendant = queue.popleft()
-            if descendant in seen:
-                continue
-            seen.add(descendant)
-            if _is_active_summary(summaries.get(descendant)):
-                active_count += 1
-            queue.extend(children[descendant])
-        counts[direct] = active_count
+        seen.add(candidate)
+        descendants.append(candidate)
+        queue.extend(children.get(candidate, ()))
+    return tuple(descendants)
+
+
+def descendant_cascade_ids(summaries: Mapping[str, object], parent: str) -> tuple[str, ...]:
+    """Return all non-killed descendant cascade IDs below ``parent`` in BFS order."""
+    return _descendant_ids_from_children(_children_index(summaries), parent)
+
+
+def _solve_descendant_liveness(
+    summaries: Mapping[str, object],
+    parent: str,
+    *,
+    extra_working: Collection[str] = (),
+    extra_schedules: Collection[str] = (),
+    extra_backgrounds: Collection[str] = (),
+) -> tuple[
+    tuple[str, ...],
+    dict[str, NodeActivityFacts[str]],
+    dict[str, DerivedLiveness],
+]:
+    children = _children_index(summaries)
+    direct = tuple(dict.fromkeys(cid for cid in children.get(parent, ()) if cid != parent))
+    descendants = _descendant_ids_from_children(children, parent)
+    descendant_set = set(descendants)
+    working_set = set(extra_working)
+    schedule_set = set(extra_schedules)
+    background_set = set(extra_backgrounds)
+    nodes: dict[str, NodeActivityFacts[str]] = {
+        cid: NodeActivityFacts(
+            agent_id=cid,
+            reachable=True,
+            working=RunStatus.summary_is_running(summaries.get(cid)) or cid in working_set,
+            has_live_schedule=cid in schedule_set,
+            has_live_background=cid in background_set,
+            visible_to_user=False,
+            children=tuple(child for child in children.get(cid, ()) if child in descendant_set),
+        )
+        for cid in descendants
+    }
+    derived = derive_liveness_graph(nodes)
+    # WAITING_FOR_DEPENDENTS denotes live dependent work even when no child, schedule, or
+    # background command was observed separately; mark only otherwise-inactive waiting nodes
+    # so ancestors never inherit a spurious has_live_background flag alongside real descendants.
+    waiting_fallback = [
+        cid
+        for cid in descendants
+        if not derived[cid].active
+        and RunStatus.summary_is_waiting_for_dependents(summaries.get(cid))
+    ]
+    if waiting_fallback:
+        for cid in waiting_fallback:
+            nodes[cid] = replace(nodes[cid], has_live_background=True)
+        derived = derive_liveness_graph(nodes)
+    return direct, nodes, derived
+
+
+def direct_child_descendants(
+    summaries: Mapping[str, object],
+    parent: str,
+    *,
+    extra_working: Collection[str] = (),
+    extra_schedules: Collection[str] = (),
+    extra_backgrounds: Collection[str] = (),
+) -> DescendantSnapshot:
+    direct, nodes, derived = _solve_descendant_liveness(
+        summaries,
+        parent,
+        extra_working=extra_working,
+        extra_schedules=extra_schedules,
+        extra_backgrounds=extra_backgrounds,
+    )
+    counts = {cid: derived[cid].active_descendants_count for cid in direct}
+    working_direct = frozenset(cid for cid in direct if derived[cid].working)
+    schedule_direct = frozenset(cid for cid in direct if nodes[cid].has_live_schedule)
+    background_direct = frozenset(cid for cid in direct if nodes[cid].has_live_background)
+    active_direct = working_direct | schedule_direct | background_direct
     return DescendantSnapshot(
         active_descendants=counts,
-        active_direct=frozenset(active_direct),
+        active_direct=active_direct,
+        working_direct=working_direct,
+        schedule_direct=schedule_direct,
+        background_direct=background_direct,
     )
 
 

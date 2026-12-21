@@ -9,6 +9,7 @@ from base.api_contracts.harness.arp.events import ToolResult, ToolUse
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_sequence
 from base.lm.harness.antigravity.subagents import INVOKE_SUBAGENT, Child, parse_child
+from base.lm.harness.antigravity.trajectory import DescendantSnapshot
 from base.lm.harness.session import BackgroundItem, BackgroundKind, describe
 
 MANAGE_SUBAGENTS = "manage_subagents"
@@ -31,6 +32,40 @@ class TrackedSubagent:
     until: float
     active_workers_count: int = 0
     awaiting_descendants: bool = False
+    working: bool = False
+    has_live_schedule: bool = False
+    has_live_background: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _ChildSignals:
+    desc_count: int
+    is_direct_active: bool
+    is_working: bool
+    has_schedule: bool
+    has_background: bool
+
+
+def _resolve_reconcile_inputs(
+    snapshot: DescendantSnapshot | Mapping[str, int],
+    active_direct: Collection[str],
+) -> tuple[Mapping[str, int], set[str], set[str], set[str], set[str], list[str]]:
+    if isinstance(snapshot, DescendantSnapshot):
+        counts = snapshot.active_descendants
+        active_set = set(snapshot.active_direct) | set(active_direct)
+        working_set = set(snapshot.working_direct)
+        schedule_set = set(snapshot.schedule_direct)
+        background_set = set(snapshot.background_direct)
+        candidates = list(
+            dict.fromkeys(
+                (*counts.keys(), *active_set, *working_set, *schedule_set, *background_set)
+            )
+        )
+        return counts, active_set, working_set, schedule_set, background_set, candidates
+    counts = snapshot
+    active_set = set(active_direct)
+    candidates = list(dict.fromkeys((*counts.keys(), *active_set)))
+    return counts, active_set, set(active_set), set(), set(), candidates
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,59 +147,115 @@ class BackgroundSubagents:
             )
             updated = replace(existing, active=True, until=until, awaiting_descendants=True)
             return self if updated == existing else self._upsert(updated)
-        return self._upsert(replace(existing, active=False, until=0.0, awaiting_descendants=False))
+        return self._upsert(
+            replace(
+                existing,
+                active=False,
+                until=0.0,
+                awaiting_descendants=False,
+                working=False,
+                has_live_schedule=False,
+                has_live_background=False,
+            )
+        )
+
+    def _reconcile_entry(
+        self,
+        entry: TrackedSubagent,
+        signals: _ChildSignals,
+        *,
+        now: float,
+    ) -> TrackedSubagent:
+        if signals.desc_count > 0 or signals.is_direct_active:
+            until = (
+                now + self.silence_seconds
+                if not entry.active
+                else (
+                    max(entry.until, now + self.silence_seconds)
+                    if entry.until <= now + self.silence_seconds / 2
+                    else entry.until
+                )
+            )
+            return replace(
+                entry,
+                active=True,
+                until=until,
+                active_workers_count=signals.desc_count,
+                awaiting_descendants=True if not entry.active else entry.awaiting_descendants,
+                working=signals.is_working,
+                has_live_schedule=signals.has_schedule,
+                has_live_background=signals.has_background,
+            )
+        if entry.awaiting_descendants:
+            return replace(
+                entry,
+                active=False,
+                until=0.0,
+                active_workers_count=0,
+                awaiting_descendants=False,
+                working=False,
+                has_live_schedule=False,
+                has_live_background=False,
+            )
+        return replace(
+            entry,
+            active_workers_count=0,
+            working=False,
+            has_live_schedule=False,
+            has_live_background=False,
+        )
 
     def reconcile_descendants(
         self,
-        counts: Mapping[str, int],
+        snapshot: DescendantSnapshot | Mapping[str, int],
         active_direct: Collection[str] = (),
         *,
         now: float,
+        child_label: Callable[[str], str | None] | None = None,
     ) -> BackgroundSubagents:
-        if not self.entries:
-            return self
-        updated: list[TrackedSubagent] = []
-        for entry in self.entries:
-            cid = entry.conversation_id
-            desc_count = max(0, counts.get(cid, 0))
-            if desc_count > 0:
-                if not entry.active:
-                    updated.append(
-                        replace(
-                            entry,
-                            active=True,
-                            until=now + self.silence_seconds,
-                            active_workers_count=desc_count,
-                            awaiting_descendants=True,
-                        )
-                    )
-                elif (
-                    entry.active_workers_count != desc_count
-                    or entry.until <= now + self.silence_seconds / 2
-                ):
-                    updated.append(
-                        replace(
-                            entry,
-                            until=max(entry.until, now + self.silence_seconds),
-                            active_workers_count=desc_count,
-                        )
-                    )
-                else:
-                    updated.append(entry)
-            elif entry.awaiting_descendants and cid not in active_direct:
-                updated.append(
-                    replace(
-                        entry,
-                        active=False,
-                        until=0.0,
-                        active_workers_count=0,
-                        awaiting_descendants=False,
-                    )
+        counts, active_set, working_set, schedule_set, background_set, candidates = (
+            _resolve_reconcile_inputs(snapshot, active_direct)
+        )
+
+        def signals_for(cid: str) -> _ChildSignals:
+            is_working = cid in working_set
+            has_schedule = cid in schedule_set
+            has_background = cid in background_set
+            return _ChildSignals(
+                desc_count=max(0, counts.get(cid, 0)),
+                is_direct_active=(
+                    cid in active_set or is_working or has_schedule or has_background
+                ),
+                is_working=is_working,
+                has_schedule=has_schedule,
+                has_background=has_background,
+            )
+
+        known_ids = {entry.conversation_id for entry in self.entries}
+        updated = [
+            self._reconcile_entry(entry, signals_for(entry.conversation_id), now=now)
+            for entry in self.entries
+        ]
+        for cid in candidates:
+            if not cid or cid in known_ids or cid in self.killed_ids:
+                continue
+            signals = signals_for(cid)
+            if not (signals.is_direct_active or signals.desc_count > 0):
+                continue
+            role = child_label(cid) if child_label is not None else None
+            updated.append(
+                TrackedSubagent(
+                    conversation_id=cid,
+                    label=_format_subagent_label(role, cid),
+                    active=True,
+                    until=now + self.silence_seconds,
+                    active_workers_count=signals.desc_count,
+                    awaiting_descendants=True,
+                    working=signals.is_working,
+                    has_live_schedule=signals.has_schedule,
+                    has_live_background=signals.has_background,
                 )
-            elif entry.active_workers_count != 0:
-                updated.append(replace(entry, active_workers_count=0))
-            else:
-                updated.append(entry)
+            )
         ordered = tuple(updated)
         return self if ordered == self.entries else replace(self, entries=ordered)
 
@@ -183,6 +274,9 @@ class BackgroundSubagents:
                         until=0.0,
                         active_workers_count=0,
                         awaiting_descendants=False,
+                        working=False,
+                        has_live_schedule=False,
+                        has_live_background=False,
                     )
                 )
                 changed = True
@@ -198,6 +292,10 @@ class BackgroundSubagents:
                 until=entry.until,
                 item_id=entry.conversation_id,
                 active_workers_count=entry.active_workers_count,
+                working=entry.working,
+                has_live_schedule=entry.has_live_schedule,
+                has_live_background=entry.has_live_background,
+                active_descendants_count=entry.active_workers_count,
             )
             for entry in self.entries
             if entry.active and entry.until > now
@@ -233,6 +331,7 @@ class BackgroundSubagents:
                 label=label,
                 active=True,
                 until=now + self.silence_seconds,
+                working=True,
             )
         )
 
@@ -254,6 +353,7 @@ class BackgroundSubagents:
                     active=True,
                     until=now + self.silence_seconds,
                     awaiting_descendants=False,
+                    working=True,
                 )
             )
         role = child_label(recipient) if child_label is not None else None
@@ -263,6 +363,7 @@ class BackgroundSubagents:
                 label=_format_subagent_label(role, recipient),
                 active=True,
                 until=now + self.silence_seconds,
+                working=True,
             )
         )
 
@@ -323,27 +424,9 @@ class BackgroundSubagents:
         cid = raw.get("conversationId")
         if not isinstance(cid, str) or not cid or cid in seen or cid in self.killed_ids:
             return None
-        state_val = raw.get("state")
-        is_active = (
-            isinstance(state_val, str) and state_val.strip().lower() in _ACTIVE_SUBAGENT_STATES
-        )
         existing = existing_map.get(cid)
         label = _resolve_list_label(raw, cid, existing, child_label)
-        desc_count = existing.active_workers_count if existing is not None else 0
-        effective_active = is_active or desc_count > 0
-        awaiting = (
-            False
-            if is_active
-            else (existing.awaiting_descendants if existing is not None else False)
-        )
-        return TrackedSubagent(
-            conversation_id=cid,
-            label=label,
-            active=effective_active,
-            until=now + self.silence_seconds if effective_active else 0.0,
-            active_workers_count=desc_count,
-            awaiting_descendants=awaiting,
-        )
+        return _build_list_entry(cid, label, raw.get("state"), existing, now, self.silence_seconds)
 
     def _by_id(self, conversation_id: str) -> TrackedSubagent | None:
         return next(
@@ -366,6 +449,36 @@ class BackgroundSubagents:
         if len(kept) == len(self.entries) and killed == self.killed_ids:
             return self
         return replace(self, entries=kept, killed_ids=killed)
+
+
+def _build_list_entry(
+    cid: str,
+    label: str,
+    state_val: object,
+    existing: TrackedSubagent | None,
+    now: float,
+    silence_seconds: float,
+) -> TrackedSubagent:
+    state_norm = state_val.strip().lower() if isinstance(state_val, str) else ""
+    is_active = state_norm in _ACTIVE_SUBAGENT_STATES
+    desc_count = existing.active_workers_count if existing is not None else 0
+    has_schedule = existing.has_live_schedule if (is_active and existing is not None) else False
+    has_background = existing.has_live_background if (is_active and existing is not None) else False
+    if state_norm == "waiting_for_dependents" and desc_count == 0 and not has_schedule:
+        has_background = True
+    effective_active = is_active or desc_count > 0
+    awaiting = False if is_active else (existing.awaiting_descendants if existing else False)
+    return TrackedSubagent(
+        conversation_id=cid,
+        label=label,
+        active=effective_active,
+        until=now + silence_seconds if effective_active else 0.0,
+        active_workers_count=desc_count,
+        awaiting_descendants=awaiting,
+        working=state_norm == "running",
+        has_live_schedule=has_schedule,
+        has_live_background=has_background,
+    )
 
 
 def _strip_stamps(content: str) -> str:

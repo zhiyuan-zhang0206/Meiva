@@ -6,7 +6,7 @@ import json
 import logging
 import urllib.error
 import urllib.request
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from functools import partial
@@ -569,16 +569,31 @@ def extract_subagents_from_summaries(
     session_id: str,
     *,
     app_data_dir: Path | None = None,
+    extra_working: Collection[str] = (),
+    extra_schedules: Collection[str] = (),
+    extra_backgrounds: Collection[str] = (),
 ) -> tuple[AgySubagentInfo, ...]:
-    snapshot = direct_child_descendants(summaries, session_id)
+    snapshot = direct_child_descendants(
+        summaries,
+        session_id,
+        extra_working=extra_working,
+        extra_schedules=extra_schedules,
+        extra_backgrounds=extra_backgrounds,
+    )
     results: list[AgySubagentInfo] = []
     for child_id, active_descendants in snapshot.active_descendants.items():
+        is_working = child_id in snapshot.working_direct
+        has_schedule = child_id in snapshot.schedule_direct
+        has_background = child_id in snapshot.background_direct
+        is_direct_active = child_id in snapshot.active_direct
+        if not (is_direct_active or active_descendants > 0):
+            continue
         raw_summary = summaries.get(child_id)
         summary_map = raw_summary if is_object_dict(raw_summary) else {}
         results.append(
             AgySubagentInfo(
                 external_id=child_id,
-                running=child_id in snapshot.active_direct,
+                running=is_direct_active,
                 label=_resolve_subagent_label(
                     summary_map,
                     child_id,
@@ -588,6 +603,10 @@ def extract_subagents_from_summaries(
                 started_at=non_empty_str(summary_map.get("createdTime")),
                 last_active_at=non_empty_str(summary_map.get("lastModifiedTime")),
                 active_workers_count=active_descendants,
+                working=is_working,
+                has_live_schedule=has_schedule,
+                has_live_background=has_background,
+                active_descendants_count=active_descendants,
             )
         )
     return tuple(results)

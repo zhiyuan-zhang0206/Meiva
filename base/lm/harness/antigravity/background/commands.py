@@ -155,6 +155,7 @@ class BackgroundCommands:
                 cmd.description,
                 until=cmd.until,
                 item_id=cmd.task_id,
+                has_live_background=True,
             )
             for cmd in self.commands
             if cmd.until > now

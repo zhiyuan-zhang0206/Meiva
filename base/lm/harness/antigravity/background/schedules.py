@@ -148,6 +148,11 @@ class Schedules:
                 task_id=task_id,
                 monotonic_now=monotonic_now,
             )
+            # Keep params for async timers (returned with a task_id) so finish_turn can detach
+            # them into background_timers; blocking timers without task_id drop params on return.
+            if task_id is not None and any(t.tool_use_id == tool_use_id for t in timers):
+                calls[tool_use_id] = params
+                remaining = replace(remaining, calls=tuple(calls.items()))
             return replace(remaining, timers=timers)
         until = now + self.max_timer_seconds
         item = BackgroundItem(
@@ -226,8 +231,10 @@ class Schedules:
                 if timer.tool_use_id in calls
             )
         )
+        returned_ids = {timer.tool_id for timer in detached if timer.task_id is not None}
         return replace(
             self,
+            calls=_drop_calls(self.calls, returned_ids),
             timers=tuple(t for t in self.timers if t.turn_id != turn_id),
             background_timers=(*self.background_timers, *detached),
             pending_kills=tuple(k for k in self.pending_kills if k.turn_id != turn_id),
@@ -285,6 +292,8 @@ class Schedules:
         for timer in pending:
             if timer.task_id == sender:
                 return self._remove_detached({timer.tool_id})
+        if (cleared := self._clear_armed_timer(sender)) is not None:
+            return cleared
         if (seen := self._consume_expired_reply(sender, prompt, pending, now=now)) is not None:
             return seen
         candidates = tuple(
@@ -295,6 +304,16 @@ class Schedules:
             and (timer in self.replies or timer.due <= now)
         )
         return self._remove_detached({candidates[0].tool_id}) if len(candidates) == 1 else self
+
+    def _clear_armed_timer(self, sender: str) -> Schedules | None:
+        cleared_ids = {timer.tool_use_id for timer in self.timers if timer.task_id == sender}
+        if not cleared_ids:
+            return None
+        return replace(
+            self,
+            calls=_drop_calls(self.calls, cleared_ids),
+            timers=tuple(t for t in self.timers if t.tool_use_id not in cleared_ids),
+        )
 
     def _consume_expired_reply(
         self, sender: str, prompt: str, pending: tuple[_DetachedTimer, ...], *, now: float
@@ -354,19 +373,24 @@ class Schedules:
 
     def pending_at(self, now: float) -> tuple[BackgroundItem, ...]:
         items = (*self.items, *(timer.work for timer in (*self.replies, *self.background_timers)))
-        return tuple(item for item in items if item.pending_at(now))
+        return tuple(
+            replace(item, has_live_schedule=True) for item in items if item.pending_at(now)
+        )
 
     def _finish_kill(self, kill: _PendingKill, *, is_error: bool) -> Schedules:
         rest_kills = tuple(k for k in self.pending_kills if k.tool_use_id != kill.tool_use_id)
         if is_error:
             return replace(self, pending_kills=rest_kills)
-        timers = tuple(t for t in self.timers if not _kill_matches(t, kill))
-        items = (
-            tuple(item for item in self.items if item.item_id != kill.task_id)
-            if kill.task_id is not None
-            else self.items
+        killed_ids = {t.tool_use_id for t in self.timers if _kill_matches(t, kill)}
+        return replace(
+            self,
+            calls=_drop_calls(self.calls, killed_ids),
+            pending_kills=rest_kills,
+            timers=tuple(t for t in self.timers if t.tool_use_id not in killed_ids),
+            items=_without_item_id(self.items, kill.task_id),
+            background_timers=_without_task_id(self.background_timers, kill.task_id),
+            replies=_without_task_id(self.replies, kill.task_id),
         )
-        return replace(self, pending_kills=rest_kills, timers=timers, items=items)
 
     def _prune_on_activity(
         self,
@@ -472,6 +496,24 @@ def _task_id_param(params: Mapping[str, object]) -> str | None:
         if key.lower() == "taskid" and isinstance(value, str) and value.strip():
             return value.strip()
     return None
+
+
+def _drop_calls(
+    calls: tuple[tuple[str, Mapping[str, object]], ...], drop_ids: set[str]
+) -> tuple[tuple[str, Mapping[str, object]], ...]:
+    return tuple((tid, p) for tid, p in calls if tid not in drop_ids) if drop_ids else calls
+
+
+def _without_item_id(
+    items: tuple[BackgroundItem, ...], task_id: str | None
+) -> tuple[BackgroundItem, ...]:
+    return items if task_id is None else tuple(item for item in items if item.item_id != task_id)
+
+
+def _without_task_id(
+    timers: tuple[_DetachedTimer, ...], task_id: str | None
+) -> tuple[_DetachedTimer, ...]:
+    return timers if task_id is None else tuple(t for t in timers if t.task_id != task_id)
 
 
 def _extract_task_id(content: str) -> str | None:

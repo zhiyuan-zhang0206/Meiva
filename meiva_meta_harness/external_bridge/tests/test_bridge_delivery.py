@@ -410,19 +410,27 @@ async def test_session_observe_tracks_active_subagents_and_degrades_gracefully()
             list_subagents=list_subagents,
         )
 
-        # Idle main trajectory + idle subagent -> idle
-        subagents = (AgySubagentInfo(external_id="c1", running=False),)
-        assert await session.observe() == ("idle", frozenset({"msg-1"}))
-        assert list_calls == 1
-
-        # Idle main trajectory + active direct subagent -> running
-        subagents = (AgySubagentInfo(external_id="c1", running=True),)
-        assert await session.observe() == ("running", frozenset({"msg-1"}))
-        assert list_calls == 2
-
-        # Idle main trajectory + active descendant workers -> running
-        subagents = (AgySubagentInfo(external_id="c1", running=False, active_workers_count=2),)
-        assert await session.observe() == ("running", frozenset({"msg-1"}))
+        # Idle main trajectory with idle/active/descendant subagents keeps parent status idle.
+        for case, expected_ids, expected_desc in (
+            ((AgySubagentInfo(external_id="c1", running=False),), [], []),
+            ((AgySubagentInfo(external_id="c1", running=True, working=True),), ["c1"], [0]),
+            (
+                (
+                    AgySubagentInfo(
+                        external_id="c1",
+                        running=False,
+                        active_workers_count=2,
+                        active_descendants_count=2,
+                    ),
+                ),
+                ["c1"],
+                [2],
+            ),
+        ):
+            subagents = case
+            assert await session.observe() == ("idle", frozenset({"msg-1"}))
+            assert [s.external_id for s in session.last_subagents] == expected_ids
+            assert [s.active_descendants_count for s in session.last_subagents] == expected_desc
         assert list_calls == 3
 
         # Subagent query error degrades cleanly to idle while keeping server handle
@@ -488,9 +496,11 @@ async def test_session_observe_reads_subagents_from_summaries_without_full_traje
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
         session = AntigravitySession("cascade-example", http, connect, server=server)
-        assert await session.observe() == ("running", frozenset())
+        assert await session.observe() == ("idle", frozenset())
+        assert [(s.external_id, s.working) for s in session.last_subagents] == [("child-1", True)]
         child_status = "CASCADE_RUN_STATUS_IDLE"
         assert await session.observe() == ("idle", frozenset())
+        assert session.last_subagents == ()
     assert calls == ["GetAllCascadeTrajectories", "GetAllCascadeTrajectories"]
 
 
@@ -759,6 +769,9 @@ def test_antigravity_record_recovers_background_items_during_warmup_and_live(
         ("agent", "sub-1", 2),
         ("command", "cascade-example/task-2", 0),
     ]
+    assert items[0].has_live_schedule is True and items[0].working is False
+    assert items[1].active_descendants_count == 2
+    assert items[2].has_live_background is True and items[2].working is False
     # Live daemon keeps until=None even after >24h; started_at matches its launch row.
     assert items[2].until is None
     assert items[2].started_at == datetime(2026, 12, 19, 0, 0, 1, tzinfo=UTC).timestamp()
@@ -844,10 +857,11 @@ async def test_attached_sender_publishes_background_deltas_and_clears_on_unavail
         if isinstance(event.payload, BridgeStatus)
     ]
     assert [
-        (s.status, [item.item_id for item in (s.background_items or ())]) for s in statuses
+        (s.status, s.working, [item.item_id for item in (s.background_items or ())])
+        for s in statuses
     ] == [
-        ("running", ["sub-1"]),
-        ("running", []),
-        ("running", ["sub-2"]),
-        ("unavailable", []),
+        ("running", True, ["sub-1"]),
+        ("running", True, []),
+        ("running", True, ["sub-2"]),
+        ("unavailable", None, []),
     ]

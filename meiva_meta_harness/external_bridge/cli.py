@@ -208,7 +208,14 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
                 return await _app_server(args, ctx)
 
             server = await wait_for_antigravity_server(connect)
-            session = AntigravitySession(args.session_id, http, connect, server=server)
+            session = AntigravitySession(
+                args.session_id,
+                http,
+                connect,
+                server=server,
+                record_root=record.parents[3],
+                clock=clock,
+            )
             await AttachedSender(
                 bridge,
                 state,

@@ -15,6 +15,10 @@ class AgySubagentInfo:
     started_at: str | None = None
     last_active_at: str | None = None
     active_workers_count: int = 0
+    working: bool = False
+    has_live_schedule: bool = False
+    has_live_background: bool = False
+    active_descendants_count: int = 0
 
 
 @dataclass(frozen=True, slots=True)
