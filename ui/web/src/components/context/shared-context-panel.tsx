@@ -22,10 +22,10 @@ import type { LiveContinuationView } from "@/lib/transport/transport-context";
 import { FILES_SHARED_CONTEXT } from "@/lib/shared-copy";
 
 // meiva:note
-// The right panel is a file viewer: one bar of tabs and
-// controls aligned with the conversation's header, then the file picker — a path bar in the side
-// panel, a tree on the left once the viewer fills the page — then the file on show, or the
-// inspector while that mode is on.
+// The right panel is an Antigravity-style file viewer: one bar of tabs and controls aligned with
+// the conversation's header, a unified address/info bar beneath it, then the file preview on the
+// left with a persistent workspace file tree on the right (in both side-panel and maximized modes,
+// collapsing to a right-side drawer on mobile when viewing a file).
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
 export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, onOpenSidebar, inspecting, onDocument, onInspect, focusSection, onSectionFocused, onInspectSubagentActivity }: {
   metadata: LiveInspectorMetadata;
@@ -40,6 +40,8 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   const maximized = useWorkspaceFileStore((state) => state.maximized) && !mobile;
   const userScope = `${conversation.agent}:${metadata.node}`;
   const [browsingScopes, setBrowsingScopes] = useState<ReadonlySet<string>>(() => new Set());
+  const [treeCollapsed, setTreeCollapsed] = useState(false);
+  const [mobileTreeOpen, setMobileTreeOpen] = useState(false);
   const browsing = browsingScopes.has(userScope);
   const setBrowsing = (value: boolean) => {
     setBrowsingScopes((previous) => {
@@ -56,7 +58,12 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   const sharedContextAvailable = workspace !== undefined || conversation.readDocument !== undefined;
   const effectiveInspecting = inspecting || !sharedContextAvailable;
   const showFiles = currentFile === undefined && browsing;
-  const showTree = !effectiveInspecting && (maximized || showFiles);
+  const treeAvailable = Boolean(workspace && openWorkspace && !effectiveInspecting && (showFiles || currentFile !== undefined || maximized));
+  const treeVisible = treeAvailable && (mobile ? (showFiles || mobileTreeOpen) : !treeCollapsed);
+  const toggleTree = () => {
+    if (mobile) setMobileTreeOpen((open) => !open);
+    else setTreeCollapsed((collapsed) => !collapsed);
+  };
   const showDocument = () => {
     setBrowsing(false);
     openWorkspace?.(undefined);
@@ -76,6 +83,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
   const sourceItemId = `host-doc:${conversation.agent}:0:${kind}`;
   // Preserve browsing intent per agent scope so closing the last file tab opened from Files returns to Files.
   const choose: NonNullable<typeof openWorkspace> = (path, lines, source, via) => {
+    if (mobile && path) setMobileTreeOpen(false);
     openWorkspace?.(path, lines, source, via);
   };
   return (
@@ -107,26 +115,71 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
           </ContextTabs>
         )}
       />
-      {!effectiveInspecting && !maximized && !showFiles && (workspace && openWorkspace ? (
-        <HostWorkspacePathBar key={JSON.stringify([userScope, currentFile?.path, kind])}
-          workspace={workspace} scope={userScope} file={currentFile}
-          documentModifiedAt={document?.modified_at} choose={choose} />
+      {!effectiveInspecting && (workspace && openWorkspace ? (
+        <HostWorkspacePathBar
+          key={JSON.stringify([userScope, currentFile?.path, currentFile?.sourceItemId, showFiles, kind])}
+          workspace={workspace}
+          scope={userScope}
+          file={currentFile}
+          browsingRoot={showFiles}
+          documentModifiedAt={document?.modified_at}
+          choose={choose}
+          treeVisible={treeVisible}
+          onToggleTree={treeAvailable && !(mobile && showFiles) ? toggleTree : undefined}
+        />
       ) : <FixedDocumentPath documentModifiedAt={document?.modified_at} />)}
-      <div className={cn(MIN_H_0, MIN_W_0, FLEX_1, FLEX)}>
-        {workspace && openWorkspace && (
-          <div hidden={!showTree} className={cn(showTree && FLEX, MIN_H_0)}>
-            <HostFileTree workspace={workspace} scope={userScope} visible={showTree} selected={currentFile?.path} choose={choose} />
-          </div>
+      <div className={cn("relative", MIN_H_0, MIN_W_0, FLEX_1, FLEX)}>
+        {effectiveInspecting ? (
+          <CurrentInspector metadata={metadata} focusSection={focusSection} onSectionFocused={onSectionFocused} onInspectSubagentActivity={onInspectSubagentActivity} />
+        ) : (
+          <>
+            {!(mobile && showFiles) && (
+              <div className={cn(MIN_W_0, MIN_H_0, FLEX_1, FLEX, FLEX_COL)}>
+                {currentFile && workspace && openWorkspace ? <WorkspaceFileView
+                  key={JSON.stringify([userScope, currentFile])} target={currentFile}
+                  user={{ workspace, scope: userScope, choose }} />
+                  : showFiles ? (
+                    <div
+                      data-testid="files-empty-state"
+                      className={cn("items-center justify-center px-8 py-20 text-center text-[13px] text-muted-foreground", FLEX, FLEX_1)}
+                    >
+                      Select a file to preview
+                    </div>
+                  ) : <ToUserDocumentView key={documentKey} document={document}
+                    failure={failure} pending={docQuery.isPending || docQuery.isFetching} onViewportMount={trackReadingPosition}
+                    user={workspace && openWorkspace ? { workspace, scope: userScope, base: "", sourceItemId, replyReference: true } : undefined}
+                    onOpenFile={(path, lines) => choose(path, lines, sourceItemId)} />}
+              </div>
+            )}
+            {mobile && mobileTreeOpen && !showFiles && treeAvailable && (
+              <button
+                type="button"
+                aria-label="Close file tree"
+                onClick={() => setMobileTreeOpen(false)}
+                className="absolute inset-0 z-20 bg-background/60"
+              />
+            )}
+          </>
         )}
-        {effectiveInspecting ? <CurrentInspector metadata={metadata} focusSection={focusSection} onSectionFocused={onSectionFocused} onInspectSubagentActivity={onInspectSubagentActivity} /> : (
-          <div className={cn(MIN_W_0, MIN_H_0, FLEX_1, FLEX, FLEX_COL)}>
-            {currentFile && workspace && openWorkspace ? <WorkspaceFileView
-              key={JSON.stringify([userScope, currentFile])} target={currentFile}
-              user={{ workspace, scope: userScope, choose }} />
-              : !showFiles && <ToUserDocumentView key={documentKey} document={document}
-                failure={failure} pending={docQuery.isPending || docQuery.isFetching} onViewportMount={trackReadingPosition}
-                user={workspace && openWorkspace ? { workspace, scope: userScope, base: "", sourceItemId, replyReference: true } : undefined}
-                onOpenFile={(path, lines) => choose(path, lines, sourceItemId)} />}
+        {workspace && openWorkspace && (
+          <div
+            hidden={!treeVisible}
+            className={cn(
+              treeVisible && FLEX,
+              MIN_H_0,
+              mobile
+                ? (showFiles ? "w-full" : "absolute inset-y-0 right-0 z-30 w-64 max-w-[85%] bg-background shadow-lg")
+                : "w-52 max-w-[45%] shrink-0 lg:w-56",
+            )}
+          >
+            <HostFileTree
+              workspace={workspace}
+              scope={userScope}
+              visible={treeVisible}
+              selected={currentFile?.path}
+              choose={choose}
+              className={cn("w-full", mobile && showFiles && "border-l-0")}
+            />
           </div>
         )}
       </div>

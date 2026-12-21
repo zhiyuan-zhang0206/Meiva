@@ -1,11 +1,13 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, FolderTree } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 
+import { SIDEBAR_ICON_CLASS, SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
+import { useHostFileSave, useHostFileUrl } from "@/lib/context/host-file-url";
 import { encodeFile } from "@/lib/context/reference-url";
 import type { HostWorkspace } from "@/lib/transport/host/host-files";
 import type { LiveWorkspaceFile } from "@/lib/transport/transport-context";
@@ -18,7 +20,9 @@ import { FILES_EMPTY_FOLDER, FILES_PATH, LOADING, UNREADABLE_FILE, filesTruncate
 // meiva:note
 // One height whether the bar shows the path or edits it, so clicking it does not move the file below
 // below; its rule is the panel's divider, inset at both ends like every other.
-const BAR_CLASS = cn("relative h-8 shrink-0 items-center px-2", BAR_DIVIDER_CLASS, FLEX);
+const BAR_CLASS = cn("@container relative h-8 shrink-0 items-center px-2", BAR_DIVIDER_CLASS, FLEX);
+
+type PathMenuState = { kind: "folder"; path: string } | { kind: "hidden" } | null;
 // meiva:note
 // One folder's entries under a segment, like an address bar's drop-down: a folder opens in place
 // (with a way back up), a file opens as a tab.
@@ -88,24 +92,25 @@ export function FixedDocumentPath({ documentModifiedAt }: { documentModifiedAt: 
 }
 
 // meiva:note
-// The side panel's address bar. Its root is the workspace the file lies
-// in, else the home directory (`~`), else the machine's root (`/`), each shown by its path, and the
-// path reads as one (`/`, not arrows, between its parts: rule. Each folder
-// drops down its entries (the last, the file's neighbours); clicking the bar's empty end turns it
-// into a text field holding the path, where Enter opens what was typed (a folder opens its
-// drop-down, a file opens as a tab) and Escape gives up. The full-page viewer shows the tree on the
-// left instead.
+// Unified address and file info bar for both the side panel and maximized view. The breadcrumb
+// middle-truncates deep ancestor directories behind an interactive ellipsis while keeping the
+// leading segment, parent folder, and complete trailing filename visible (with the full path in a
+// tooltip). The right side hosts file metadata, the monochrome download icon, and the tree toggle.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function HostWorkspacePathBar({ workspace, scope, file, documentModifiedAt, choose }: {
+export function HostWorkspacePathBar({ workspace, scope, file, browsingRoot = false, documentModifiedAt, choose, treeVisible, onToggleTree }: {
   workspace: HostWorkspace;
   scope: string;
   file?: LiveWorkspaceFile;
+  browsingRoot?: boolean;
   documentModifiedAt?: string | null;
   choose: (path: string, lineRange?: string, sourceItemId?: string, via?: readonly string[]) => void;
+  treeVisible?: boolean;
+  onToggleTree?: () => void;
 }) {
   const now = useWallDate();
   const [editing, setEditing] = useState<string | null>(null);
-  const [folder, setFolder] = useState<string | null>(null);
+  const [menu, setMenu] = useState<PathMenuState>(null);
+  const [downloadRequested, setDownloadRequested] = useState(false);
   const bar = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const navigation = useRef<AbortController | null>(null);
@@ -118,10 +123,10 @@ export function HostWorkspacePathBar({ workspace, scope, file, documentModifiedA
     }
   }, [isEditing]);
   useEffect(() => {
-    if (folder === null) return;
+    if (menu === null) return;
     const close = (event: MouseEvent | KeyboardEvent) => {
       if (event instanceof KeyboardEvent ? event.key === "Escape" :
-        event.target instanceof Node && !bar.current?.contains(event.target)) setFolder(null);
+        event.target instanceof Node && !bar.current?.contains(event.target)) setMenu(null);
     };
     document.addEventListener("mousedown", close);
     document.addEventListener("keydown", close);
@@ -129,7 +134,7 @@ export function HostWorkspacePathBar({ workspace, scope, file, documentModifiedA
       document.removeEventListener("mousedown", close);
       document.removeEventListener("keydown", close);
     };
-  }, [folder]);
+  }, [menu]);
 
   const content = useQuery({
     queryKey: ["workspace-file", scope, file?.path, ...(file?.sourceItemId ? [file.sourceItemId, file.via] : [])],
@@ -144,17 +149,64 @@ export function HostWorkspacePathBar({ workspace, scope, file, documentModifiedA
   });
   const data = content.isError || (file?.sourceItemId && content.isFetching && !content.isFetchedAfterMount)
     ? undefined : content.data;
+  const downloadFile = useHostFileUrl(
+    scope,
+    JSON.stringify([file?.path, file?.sourceItemId, file?.via, data?.modified_at]),
+    file && data && downloadRequested
+      ? (signal) => workspace.file(file.path, signal, file.sourceItemId, file.via)
+      : undefined,
+  );
+  const save = useHostFileSave(downloadFile.url);
+  const rawUrl = downloadFile.url ?? undefined;
+  const downloadPending = downloadRequested && !rawUrl && !downloadFile.error;
+  function requestDownload() {
+    save.wait();
+    if (downloadFile.error) void downloadFile.retry();
+    else setDownloadRequested(true);
+  }
+
   const canonical = data?.path;
   const writablePath = file?.path ?? "to_user.md";
   const inside = data?.root.kind === "workspace" && canonical !== undefined
     ? data.root.path ? canonical.slice(data.root.path.length + 1) : canonical
     : undefined;
-  const parts = (inside ?? canonical ?? writablePath.split("#", 1)[0]).split("/").filter(Boolean);
+  const rawPath = browsingRoot && !file ? "" : (inside ?? canonical ?? writablePath.split("#", 1)[0]);
+  const parts = rawPath.split("/").filter(Boolean);
+  const dirs = parts.slice(0, -1);
+  const leaf = parts.at(-1);
+  const fullPath = parts.join("/");
+  const hiddenDirs = dirs.length > 2 ? dirs.slice(1, -1) : [];
   const canBrowse = !file || inside !== undefined || !file.sourceItemId;
-  const updated = file ? data?.modified_at : documentModifiedAt;
+  const updated = file ? data?.modified_at : browsingRoot ? undefined : documentModifiedAt;
+  const toggleFolder = (path: string) => setMenu((current) => (
+    current?.kind === "folder" && current.path === path ? null : { kind: "folder", path }
+  ));
+
+  function renderDirSegment(name: string, path: string) {
+    return (
+      <Fragment key={path}>
+        <span aria-hidden className="shrink-0">/</span>
+        {canBrowse ? (
+          <button
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={menu?.kind === "folder" && menu.path === path}
+            title={name}
+            className={cn(MIN_W_0, "truncate rounded px-0.5 hover:bg-accent")}
+            onClick={() => toggleFolder(path)}
+          >
+            {name}
+          </button>
+        ) : (
+          <span className={cn(MIN_W_0, "truncate")} title={name}>{name}</span>
+        )}
+      </Fragment>
+    );
+  }
+
   async function go(value: string) {
     setEditing(null);
-    setFolder(null);
+    setMenu(null);
     if (file?.sourceItemId && (value === writablePath || (canonical && value === encodeFile(canonical)))) {
       choose(writablePath, file.lineRange, file.sourceItemId, file.via);
       return;
@@ -169,11 +221,13 @@ export function HostWorkspacePathBar({ workspace, scope, file, documentModifiedA
     navigation.current = request;
     try {
       const listing = await workspace.list(value === "." ? "" : value, request.signal);
-      if (!request.signal.aborted) setFolder(listing.path);
+      if (!request.signal.aborted) setMenu({ kind: "folder", path: listing.path });
     } catch {
       if (!request.signal.aborted) choose(value);
     }
   }
+
+  const downloadLabel = downloadFile.error ? "Retry download" : "Download file";
 
   return (
     <div ref={bar} data-testid="path-bar" className={cn(BAR_CLASS, "font-mono text-[11px] text-muted-foreground", MIN_W_0)}>
@@ -190,30 +244,126 @@ export function HostWorkspacePathBar({ workspace, scope, file, documentModifiedA
       ) : (
         <>
           <div className={cn("items-center", OVERFLOW_HIDDEN, FLEX, FLEX_1, MIN_W_0)}>
-            <button type="button" aria-haspopup="menu" aria-expanded={folder === ""} onClick={() => setFolder(folder === "" ? null : "")}
-              className="shrink-0 rounded px-0.5 hover:bg-accent">Workspace</button>
-            {parts.slice(0, -1).map((name, index) => {
-              const path = parts.slice(0, index + 1).join("/");
-              return <Fragment key={path}>
-                <span aria-hidden>/</span>
-                {canBrowse ? <button type="button" aria-haspopup="menu" aria-expanded={folder === path} title={name}
-                  className={cn(MIN_W_0, "truncate rounded px-0.5 hover:bg-accent")}
-                  onClick={() => setFolder(folder === path ? null : path)}>{name}</button>
-                  : <span className={cn(MIN_W_0, "truncate")} title={name}>{name}</span>}
-              </Fragment>;
-            })}
-            <span aria-hidden>/</span>
-            <span className="max-w-[55%] truncate px-0.5 text-foreground" title={parts.at(-1)}>{parts.at(-1)}</span>
+            <div data-testid="path-prefix" title={fullPath || "Workspace"} className={cn("shrink items-center", OVERFLOW_HIDDEN, FLEX, MIN_W_0)}>
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={menu?.kind === "folder" && menu.path === ""}
+                onClick={() => toggleFolder("")}
+                className="shrink-0 rounded px-0.5 hover:bg-accent"
+              >
+                Workspace
+              </button>
+              {dirs.length <= 2 ? (
+                dirs.map((name, index) => renderDirSegment(name, dirs.slice(0, index + 1).join("/")))
+              ) : (
+                <>
+                  {renderDirSegment(dirs[0], dirs[0])}
+                  <span aria-hidden className="shrink-0">/</span>
+                  {canBrowse ? (
+                    <button
+                      type="button"
+                      data-testid="path-ellipsis"
+                      aria-haspopup="menu"
+                      aria-expanded={menu?.kind === "hidden"}
+                      aria-label="Show hidden folders"
+                      title={hiddenDirs.join("/")}
+                      onClick={() => setMenu((current) => (current?.kind === "hidden" ? null : { kind: "hidden" }))}
+                      className="shrink-0 rounded px-1 hover:bg-accent"
+                    >
+                      …
+                    </button>
+                  ) : (
+                    <span data-testid="path-ellipsis" className="shrink-0 px-1" title={hiddenDirs.join("/")}>…</span>
+                  )}
+                  {renderDirSegment(dirs[dirs.length - 1], dirs.join("/"))}
+                </>
+              )}
+              <span aria-hidden className="shrink-0">/</span>
+            </div>
+            {leaf && (
+              <span
+                data-testid="path-leaf"
+                className="shrink-0 whitespace-nowrap px-0.5 text-foreground"
+                title={fullPath}
+              >
+                {leaf}
+              </span>
+            )}
             {file?.lineRange && <span data-testid="file-line-range-badge" className="shrink-0 rounded bg-primary/20 px-1.5 text-[10px] text-primary">#L{file.lineRange}</span>}
-            <button type="button" aria-label={"Edit the path"} onClick={() => setEditing(canonical ? encodeFile(canonical) : writablePath)}
-              className={cn("h-5 min-w-5 cursor-text self-stretch", FLEX_1)} />
+            <button
+              type="button"
+              aria-label="Edit the path"
+              onClick={() => setEditing(canonical ? encodeFile(canonical) : browsingRoot && !file ? "" : writablePath)}
+              className={cn("h-5 min-w-4 cursor-text self-stretch", FLEX_1)}
+            />
           </div>
-          {data && <span className="shrink-0 pl-2 font-sans text-[10px]">{formatFileSize(data.size)}</span>}
-          {updated && <span className="shrink-0 pl-2 font-sans text-[10px]">{`Updated ${formatRelative(updated, now)}`}</span>}
+          <div className={cn("shrink-0 items-center gap-1 pl-2", FLEX)}>
+            {data && <span className="hidden whitespace-nowrap font-sans text-[10px] @[340px]:inline">{formatFileSize(data.size)}</span>}
+            {updated && <span className="hidden whitespace-nowrap font-sans text-[10px] @[460px]:inline">{`Updated ${formatRelative(updated, now)}`}</span>}
+            {file && data && (
+              rawUrl ? (
+                <a
+                  ref={(anchor) => save.connect(anchor)}
+                  href={rawUrl}
+                  download={data.name}
+                  aria-label="Download file"
+                  title="Download file"
+                  data-testid="file-download-button"
+                  className={cn(SIDEBAR_ICON_CLASS, "p-1")}
+                >
+                  <Download aria-hidden className="size-3.5" />
+                </a>
+              ) : (
+                <SidebarIconButton
+                  label={downloadLabel}
+                  title={downloadLabel}
+                  testid="file-download-button"
+                  disabled={downloadPending}
+                  onClick={requestDownload}
+                  className="p-1"
+                >
+                  {downloadPending ? <Spinner className="size-3.5" label={LOADING} /> : <Download aria-hidden className="size-3.5" />}
+                </SidebarIconButton>
+              )
+            )}
+            {onToggleTree && (
+              <SidebarIconButton
+                label={treeVisible ? "Hide file tree" : "Show file tree"}
+                title={treeVisible ? "Hide file tree" : "Show file tree"}
+                aria-pressed={treeVisible}
+                testid="file-tree-toggle"
+                onClick={onToggleTree}
+                className={cn("p-1", treeVisible && "text-foreground")}
+              >
+                <FolderTree aria-hidden className="size-3.5" />
+              </SidebarIconButton>
+            )}
+          </div>
         </>
       )}
-      {folder !== null && <FolderMenu key={folder} start={folder}
-        workspace={workspace} scope={scope} choose={choose} onClose={() => setFolder(null)} />}
+      {menu?.kind === "hidden" && (
+        <div data-testid="path-hidden-menu" role="menu" className="absolute left-0 top-full z-40 mt-1 w-64 rounded-lg border border-border bg-background py-1 font-sans shadow-lg">
+          {hiddenDirs.map((name, index) => {
+            const path = dirs.slice(0, index + 2).join("/");
+            return (
+              <button
+                key={path}
+                type="button"
+                role="menuitem"
+                title={path}
+                onClick={() => setMenu({ kind: "folder", path })}
+                className={cn("w-full items-center justify-between gap-2 px-3 py-1 text-left text-[12px] hover:bg-accent", FLEX)}
+              >
+                <span className={cn("truncate", MIN_W_0)}>{name}</span>
+                <ChevronRight aria-hidden className="size-3 shrink-0 opacity-50" />
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {menu?.kind === "folder" && <FolderMenu key={menu.path} start={menu.path}
+        workspace={workspace} scope={scope} choose={choose} onClose={() => setMenu(null)} />}
     </div>
   );
 }

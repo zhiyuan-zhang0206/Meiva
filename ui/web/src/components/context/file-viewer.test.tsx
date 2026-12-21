@@ -46,7 +46,7 @@ describe("panel bar", () => {
     expect(events).toEqual(["close:notes.md", "select:shared", "maximize", "inspect", "collapse"]);
   });
 
-  it("keeps the full visible tab box interactive and keeps the horizontal scrollbar in the bottom gutter", () => {
+  it("keeps the full visible tab box interactive without a tall horizontal scrollbar", () => {
     renderWithBrowser(
       <PanelBarChrome mobile={false} inspecting={false} maximized={false}
         tabs={tabs(vi.fn(), vi.fn())}
@@ -73,10 +73,53 @@ describe("panel bar", () => {
 
     const tablist = screen.getByRole("tablist");
     expect(tablist.classList).toContain("py-1");
-    const scrollbar = bar.querySelector('[data-slot="scroll-area-scrollbar"][data-orientation="horizontal"]');
-    expect(scrollbar?.className).toContain("data-[orientation=horizontal]:h-1");
-    expect(scrollbar?.className).toContain("data-[orientation=horizontal]:p-0");
-    expect(scrollbar?.className).toContain("data-[orientation=horizontal]:border-t-0");
+    expect(bar.querySelector('[data-slot="scroll-area-scrollbar"]')).toBeNull();
+    const scroller = screen.getByTestId("context-tabs-scroller");
+    expect(scroller.className).toContain("overflow-x-auto");
+    expect(scroller.className).toContain("[scrollbar-width:none]");
+    expect(scroller.className).toContain("[&::-webkit-scrollbar]:hidden");
+
+    Object.defineProperty(scroller, "scrollWidth", { value: 600, configurable: true });
+    Object.defineProperty(scroller, "clientWidth", { value: 200, configurable: true });
+    scroller.scrollLeft = 0;
+    const wheel = new WheelEvent("wheel", { deltaY: 48, cancelable: true });
+    scroller.dispatchEvent(wheel);
+    expect(scroller.scrollLeft).toBe(48);
+    expect(wheel.defaultPrevented).toBe(true);
+  });
+
+  it("scrolls the active tab into view when mounted or switched", () => {
+    const scrollIntoView = vi.fn();
+    const originalDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      value: scrollIntoView,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const renderTabs = (active: "shared" | "main.py" | "notes.md") => (
+        <ContextTabs>
+          <ContextTab selected={active === "shared"} onSelect={vi.fn()}>Shared context</ContextTab>
+          <ClosableFileTab selected={active === "main.py"} name="main.py" path="/w/src/main.py" onSelect={vi.fn()} onClose={vi.fn()} />
+          <ClosableFileTab selected={active === "notes.md"} name="notes.md" path="/w/notes.md" onSelect={vi.fn()} onClose={vi.fn()} />
+        </ContextTabs>
+      );
+      const { rerender } = renderWithBrowser(renderTabs("notes.md"));
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByRole("tab", { name: "notes.md" }));
+      expect(scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest", inline: "nearest" });
+
+      scrollIntoView.mockClear();
+      rerender(renderTabs("shared"));
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByRole("tab", { name: "Shared context" }));
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(HTMLElement.prototype, "scrollIntoView", originalDescriptor);
+      } else {
+        Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+      }
+    }
   });
 
   it("attaches the desktop panel bar to the native title bar, never the mobile one", () => {

@@ -149,7 +149,14 @@ it("opens a reply file from Inspector and remembers it when toggling Inspector",
     agent, address: agent, label: "Fixture",
     inspector: { node: "fixture-node", harness: "claude_code" },
     workspace: {
-      list: vi.fn(), file: vi.fn(),
+      list: () => Promise.resolve({
+        path: "",
+        root: { kind: "workspace", path: "", agent_id: null },
+        parent: null,
+        truncated: false,
+        entries: [],
+      }),
+      file: vi.fn(),
       content: () => Promise.resolve({
         root: { kind: "machine", path: "/", agent_id: null },
         path: "/tmp/report.md", name: "report.md", extension: ".md", content: "# Open report",

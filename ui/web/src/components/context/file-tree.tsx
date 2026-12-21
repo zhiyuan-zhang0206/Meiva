@@ -50,7 +50,7 @@ function TreeFolder({ scope, path, depth }: {
       {listing.data.entries.map((entry) => {
         const isDir = entry.kind === "dir";
         const expanded = open.has(entry.path);
-        const selected = !isDir && scope.selected?.split("#", 1)[0] === encodeFile(entry.path);
+        const selected = !isDir && scope.selected?.replace(/^\.\//, "").split("#", 1)[0] === encodeFile(entry.path);
         return (
           <li key={entry.path} role="treeitem" aria-expanded={isDir ? expanded : undefined} aria-selected={selected}>
             <button
@@ -94,17 +94,18 @@ function TreeFolder({ scope, path, depth }: {
   );
 }
 
-export function HostFileTree({ workspace, scope, selected, choose, visible = true }: {
+export function HostFileTree({ workspace, scope, selected, choose, visible = true, className }: {
   workspace: HostWorkspace;
   scope: string;
   visible?: boolean;
   selected?: string;
   choose: (path: string) => void;
+  className?: string;
 }) {
   return (
-    <nav data-testid="file-tree" aria-label={FILES_PATH} className={cn("w-56 max-w-full shrink-0 border-r", MIN_H_0, FLEX, FLEX_COL)}>
+    <nav data-testid="file-tree" aria-label={FILES_PATH} className={cn("w-56 max-w-full shrink-0 border-l border-border", className, MIN_H_0, FLEX, FLEX_COL)}>
       <ScrollArea className={cn(FLEX_1, MIN_H_0)}>
-        <div className="py-1">
+        <div className="py-1.5">
           <TreeFolder key={scope} scope={{ workspace, key: scope, selected, choose, visible }} path={undefined} depth={0} />
         </div>
       </ScrollArea>

@@ -1,5 +1,5 @@
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, type RenderOptions, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, type RenderOptions, screen, waitFor } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
 import { useState, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -261,8 +261,10 @@ it("opens Host document references, keeps tree folders and file tabs, and restor
 
   act(() => useWorkspaceFileStore.getState().setMaximized(true));
   expect(screen.getByRole("tree")).toBeTruthy();
+  expect(screen.getByTestId("path-bar")).toBeTruthy();
   expect(screen.getByRole("button", { name: "a.md" })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "Shared notes" })).toBeTruthy();
+  expect(follows(screen.getByRole("heading", { name: "Shared notes" }), screen.getByTestId("file-tree"))).toBe(true);
 });
 
 it.each([false, true])("renders CurrentInspector directly without shared-context toggle when workspace and readDocument are unavailable (mobile=%s)", (mobile) => {
@@ -431,4 +433,110 @@ it("keeps Files return state isolated per agent across agent switches", async ()
   expect(screen.getByRole("tab", { name: "image.png", selected: true })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Close image.png" }));
   expect(screen.getByRole("tab", { name: "Files", selected: true })).toBeTruthy();
+});
+
+it("keeps the workspace file tree on the right while previewing a file on the left and supports collapsing", async () => {
+  const modified_at = "2026-12-13T08:00:00Z";
+  const root = { kind: "workspace", path: "", agent_id: null } as const;
+  const deepPath = "packages/frontend/components/context/shared-context-panel.tsx";
+  const loadFile = vi.fn(() => Promise.resolve(new Blob(["export {}"], { type: "text/plain" })));
+  const workspace: NonNullable<LiveContinuationView["workspace"]> = {
+    list: (path) => Promise.resolve({
+      path: path ?? "",
+      root,
+      parent: path ? "" : null,
+      truncated: false,
+      entries: path === "packages"
+        ? [{ path: "packages/frontend", name: "frontend", kind: "dir", size: null, modified_at }]
+        : [{ path: deepPath, name: "shared-context-panel.tsx", kind: "file", size: 42, modified_at }],
+    }),
+    content: () => Promise.resolve({
+      path: deepPath,
+      root,
+      name: "shared-context-panel.tsx",
+      extension: ".tsx",
+      size: 42,
+      binary: false,
+      content: "export const ok = true;\n",
+      modified_at,
+    }),
+    file: loadFile,
+  };
+  function DeepPanel({ mobile = false }: { mobile?: boolean }) {
+    const [active, setActive] = useState<LiveContinuationView["workspaceFile"]>();
+    const [tabs, setTabs] = useState<NonNullable<LiveContinuationView["workspaceTabs"]>>([]);
+    return (
+      <CurrentSharedContextPanel
+        metadata={{ node: "mini", harness: "codex" }}
+        conversation={{
+          agent: AGENT,
+          workspace,
+          readDocument: emptyDocument,
+          workspaceFile: active,
+          workspaceTabs: tabs,
+          openWorkspaceFile: (path, lineRange, sourceItemId, via) => {
+            const next = path ? { path, lineRange, sourceItemId, via } : undefined;
+            setActive(next);
+            if (next) setTabs((old) => [...old.filter((tab) => tab.path !== next.path), next]);
+          },
+          closeWorkspaceTab: (file) => {
+            setTabs((old) => old.filter((tab) => tab !== file));
+            setActive(undefined);
+          },
+        }}
+        mobile={mobile}
+        inspecting={false}
+        onDocument={vi.fn()}
+        onClose={vi.fn()}
+        onInspect={vi.fn()}
+      />
+    );
+  }
+  const { rerender } = renderPanel(<DeepPanel />);
+  fireEvent.click(screen.getByRole("tab", { name: "Files" }));
+  expect(screen.getByTestId("files-empty-state").textContent).toBe("Select a file to preview");
+  expect(follows(screen.getByTestId("files-empty-state"), screen.getByTestId("file-tree"))).toBe(true);
+  expect(screen.getByTestId("file-tree").className).toContain("border-l");
+
+  fireEvent.click(await screen.findByRole("button", { name: "shared-context-panel.tsx" }));
+  const preview = await screen.findByTestId("workspace-file-view");
+  const tree = screen.getByTestId("file-tree");
+  expect(tree.parentElement?.hasAttribute("hidden")).toBe(false);
+  expect(follows(preview, tree)).toBe(true);
+
+  const leaf = await screen.findByTestId("path-leaf");
+  expect(leaf.textContent).toBe("shared-context-panel.tsx");
+  expect(leaf.getAttribute("title")).toBe(deepPath);
+  expect(leaf.className).toContain("shrink-0");
+  expect(leaf.className).toContain("whitespace-nowrap");
+
+  const ellipsis = screen.getByTestId("path-ellipsis");
+  expect(ellipsis.getAttribute("title")).toBe("frontend/components");
+  fireEvent.click(ellipsis);
+  expect(await screen.findByTestId("path-hidden-menu")).toBeTruthy();
+  expect(screen.getByRole("menuitem", { name: "frontend" })).toBeTruthy();
+  expect(screen.getByRole("menuitem", { name: "components" })).toBeTruthy();
+  fireEvent.keyDown(document, { key: "Escape" });
+
+  expect(screen.queryByText("Download file")).toBeNull();
+  const downloadButton = screen.getByTestId("file-download-button");
+  expect(screen.getByTestId("path-bar").contains(downloadButton)).toBe(true);
+  expect(downloadButton.getAttribute("aria-label")).toBe("Download file");
+  fireEvent.click(downloadButton);
+  expect(loadFile).toHaveBeenCalledTimes(1);
+  await waitFor(() => {
+    expect(screen.getByTestId("file-download-button").tagName).toBe("A");
+  });
+
+  fireEvent.click(screen.getByTestId("file-tree-toggle"));
+  expect(screen.getByTestId("file-tree").parentElement?.hasAttribute("hidden")).toBe(true);
+  fireEvent.click(screen.getByTestId("file-tree-toggle"));
+  expect(screen.getByTestId("file-tree").parentElement?.hasAttribute("hidden")).toBe(false);
+
+  rerender(<DeepPanel mobile />);
+  expect(screen.getByTestId("file-tree").parentElement?.hasAttribute("hidden")).toBe(true);
+  fireEvent.click(screen.getByTestId("file-tree-toggle"));
+  expect(screen.getByTestId("file-tree").parentElement?.hasAttribute("hidden")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Close file tree" }));
+  expect(screen.getByTestId("file-tree").parentElement?.hasAttribute("hidden")).toBe(true);
 });

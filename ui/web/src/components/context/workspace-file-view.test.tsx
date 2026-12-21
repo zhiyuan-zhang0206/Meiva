@@ -139,6 +139,7 @@ describe("WorkspaceFileView", () => {
     });
 
     expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+    expect(screen.queryByText("Download file")).toBeNull();
   });
 
   it("renders video files in the video player from the node's file", async () => {
@@ -161,5 +162,15 @@ describe("WorkspaceFileView", () => {
     const code = await screen.findByTestId("workspace-code-content");
     expect(code.textContent).toContain("<h1>Interactive Report</h1>");
     expect(container.querySelector("iframe")).toBeNull();
+    expect(screen.queryByText("Download file")).toBeNull();
+  });
+
+  it("omits any bottom Download file text link for binary files", async () => {
+    show("archive/bundle.bin", () => Promise.resolve(response({
+      path: "archive/bundle.bin", name: "bundle.bin", extension: ".bin", content: "", size: 2048, binary: true,
+    })));
+
+    expect(await screen.findByText("Binary file (2.0 KB)")).toBeTruthy();
+    expect(screen.queryByText("Download file")).toBeNull();
   });
 });

@@ -1,12 +1,11 @@
 "use client";
 
 import { Maximize2, Minimize2, PanelLeft, PanelRight, ScanSearch, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 import { attachNativeTitlebar } from "@/components/app/bridge";
 import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { cn } from "@/lib/format/utils";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { COLUMN_TITLE_BAR_CLASS, FLEX, ICON_SIZE_CLASS, MIN_W_0 } from "@/lib/layout/layout";
 import { FILES_SHARED_CONTEXT, HIDE_SHARED_CONTEXT } from "@/lib/shared-copy";
 
@@ -20,12 +19,32 @@ const tabFrameClass = (active: boolean) => cn(
   FLEX,
 );
 
+function scrollTabIntoView(element: HTMLElement | null) {
+  if (element && typeof element.scrollIntoView === "function") {
+    element.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+}
+
 export function ClosableFileTab({ selected, name, path, onSelect, onClose }: {
   selected: boolean; name: string; path: string; onSelect: () => void; onClose: () => void;
 }) {
+  const tabRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (selected) scrollTabIntoView(tabRef.current);
+  }, [selected]);
   return (
     <div className={tabFrameClass(selected)}>
-      <button type="button" role="tab" aria-selected={selected} onClick={onSelect} className={cn("h-full cursor-pointer items-center rounded-l-md pl-2 pr-1", MIN_W_0, FLEX)}>
+      <button
+        ref={tabRef}
+        type="button"
+        role="tab"
+        aria-selected={selected}
+        onClick={() => {
+          if (selected) scrollTabIntoView(tabRef.current);
+          onSelect();
+        }}
+        className={cn("h-full cursor-pointer scroll-mr-8 items-center rounded-l-md pl-2 pr-1", MIN_W_0, FLEX)}
+      >
         <span className="max-w-40 truncate" title={path}>{name}</span>
       </button>
       <SidebarIconButton label={`Close ${name}`} onClick={onClose}>
@@ -36,17 +55,33 @@ export function ClosableFileTab({ selected, name, path, onSelect, onClose }: {
 }
 
 export function ContextTabs({ children }: { children: ReactNode }) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const handleWheel = (event: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth) return;
+      if (event.deltaY !== 0 && Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+        el.scrollLeft += event.deltaY;
+        event.preventDefault();
+      }
+    };
+    el.addEventListener("wheel", handleWheel, { passive: false });
+    return () => el.removeEventListener("wheel", handleWheel);
+  }, []);
   return (
-    <ScrollArea
-      className={MIN_W_0}
-      scrollbarClassName="data-[orientation=horizontal]:h-1 data-[orientation=horizontal]:p-0 data-[orientation=horizontal]:border-t-0"
-      showVerticalScrollbar={false}
-      showHorizontalScrollbar
+    <div
+      ref={scrollerRef}
+      data-testid="context-tabs-scroller"
+      className={cn(
+        "overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+        MIN_W_0,
+      )}
     >
       <div role="tablist" aria-label={FILES_SHARED_CONTEXT} className={cn("w-max items-center gap-0.5 py-1", FLEX)}>
         {children}
       </div>
-    </ScrollArea>
+    </div>
   );
 }
 
@@ -55,8 +90,22 @@ export function ContextTab({ selected, onSelect, children }: {
   onSelect: () => void;
   children: ReactNode;
 }) {
+  const tabRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (selected) scrollTabIntoView(tabRef.current);
+  }, [selected]);
   return (
-    <button type="button" role="tab" aria-selected={selected} onClick={onSelect} className={cn(tabFrameClass(selected), "cursor-pointer px-2")}>
+    <button
+      ref={tabRef}
+      type="button"
+      role="tab"
+      aria-selected={selected}
+      onClick={() => {
+        if (selected) scrollTabIntoView(tabRef.current);
+        onSelect();
+      }}
+      className={cn(tabFrameClass(selected), "cursor-pointer px-2")}
+    >
       <span className="whitespace-nowrap">{children}</span>
     </button>
   );

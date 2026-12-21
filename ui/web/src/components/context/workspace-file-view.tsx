@@ -5,7 +5,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Highlight, type PrismTheme } from "prism-react-renderer";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 import { CopyButton } from "@/components/content/copy-button";
 import { isAudioExtension, isImageExtension, isVideoExtension, parseLineRange } from "@/components/content/file-path-utils";
@@ -17,7 +17,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn, formatFileSize } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
 import type { LiveWorkspaceFile } from "@/lib/transport/transport-context";
-import { useHostFileSave, useHostFileUrl } from "@/lib/context/host-file-url";
+import { useHostFileUrl } from "@/lib/context/host-file-url";
 import type { HostWorkspace } from "@/lib/transport/host/live";
 import { LOADING } from "@/lib/shared-copy";
 
@@ -133,16 +133,9 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
   const isAudio = isAudioExtension(ext);
   const isPdf = ext === ".pdf";
   const binary = data?.binary === true || isImage || isVideo || isAudio || isPdf;
-  const [download, setDownload] = useState(false);
   const preview = useHostFileUrl(user.scope, JSON.stringify([requestPath, sourceItemId, via, data?.modified_at]),
-    data && (binary || download) ?
+    data && binary ?
       (signal) => user.workspace.file(requestPath, signal, sourceItemId, via) : undefined);
-  const save = useHostFileSave(preview.url);
-  function requestDownload() {
-    save.wait();
-    if (preview.error) void preview.retry();
-    else setDownload(true);
-  }
   const rawUrl = preview.url ?? undefined;
 
   const language = EXTENSION_LANGUAGE_MAP[ext] || "text";
@@ -267,11 +260,6 @@ export function WorkspaceFileView({ target, user }: WorkspaceFileViewProps) {
           </div>
         )}
       </ScrollArea>
-      {data && (rawUrl ? (
-        <a ref={(anchor) => save.connect(anchor)} className="px-5 pb-2 text-xs underline" href={rawUrl} download={data.name}>{"Download file"}</a>
-      ) : (
-        <button className="px-5 pb-2 text-left text-xs underline" type="button" onClick={requestDownload}>{"Download file"}</button>
-      ))}
     </section>
   );
 }
