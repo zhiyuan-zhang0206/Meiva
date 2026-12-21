@@ -11,12 +11,24 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 
 import { ApiError } from "../transport/api";
 import { useApi } from "../transport/transport-context";
+
+// Bounded retry backoff while /api/auth/check fails transiently (for example
+// while the host process restarts during a fleet update and the proxy returns
+// 500/502/503/504 or the fetch rejects).
+const CHECK_AUTH_RETRY_DELAYS_MS = [500, 1000, 1500, 2000] as const;
+
+function isTransientAuthCheckError(error: unknown): boolean {
+  if (error instanceof DOMException && error.name === "AbortError") return false;
+  if (error instanceof ApiError) return error.retryable;
+  return true;
+}
 
 // meiva:note
 // A request that learns the session is gone (a 401 from the host) reports it here, and the
@@ -43,6 +55,7 @@ type LoginResult = "ok" | "invalid-credentials" | "rate-limited" | "network-erro
 
 interface AuthState {
   status: AuthStatus;
+  reconnecting: boolean;
   login: (password: string) => Promise<LoginResult>;
   logout: () => Promise<void>;
 }
@@ -52,34 +65,78 @@ const AuthContext = createContext<AuthState | null>(null);
 export function AuthProvider({ children, onSessionEnd }: { children: ReactNode; onSessionEnd?: () => void }) {
   const client = useApi();
   const [status, setStatus] = useState<AuthStatus>("loading");
+  const [reconnecting, setReconnecting] = useState(false);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sessionEpochRef = useRef(0);
+
+  const clearRetryTimer = useCallback(() => {
+    if (retryTimerRef.current !== null) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     setSessionInvalidHandler(() => {
+      sessionEpochRef.current += 1;
+      clearRetryTimer();
+      setReconnecting(false);
       onSessionEnd?.();
       setStatus("unauthenticated");
     });
     return () => setSessionInvalidHandler(null);
-  }, [onSessionEnd]);
+  }, [clearRetryTimer, onSessionEnd]);
 
-  // Check auth on mount.
+  // Check auth on mount. Transient failures (host restart / proxy 5xx / network
+  // reject) keep status at "loading" and retry with backoff instead of treating
+  // the session as logged out and redirecting to /login.
   useEffect(() => {
     let cancelled = false;
-    client.checkAuth()
-      .then((res) => {
-        if (!cancelled) setStatus(res.authenticated ? "authenticated" : "unauthenticated");
-      })
-      .catch(() => {
-        if (!cancelled) setStatus("unauthenticated");
-      });
+    let attempt = 0;
+    const epoch = sessionEpochRef.current;
+
+    const runCheck = () => {
+      client.checkAuth()
+        .then((res) => {
+          if (cancelled || sessionEpochRef.current !== epoch) return;
+          setReconnecting(false);
+          setStatus(res.authenticated ? "authenticated" : "unauthenticated");
+        })
+        .catch((error: unknown) => {
+          if (cancelled || sessionEpochRef.current !== epoch) return;
+          if (!isTransientAuthCheckError(error)) {
+            setReconnecting(false);
+            if (!(error instanceof DOMException && error.name === "AbortError")) {
+              setStatus("unauthenticated");
+            }
+            return;
+          }
+          setReconnecting(true);
+          const delay = CHECK_AUTH_RETRY_DELAYS_MS[
+            Math.min(attempt, CHECK_AUTH_RETRY_DELAYS_MS.length - 1)
+          ];
+          attempt += 1;
+          retryTimerRef.current = setTimeout(() => {
+            retryTimerRef.current = null;
+            runCheck();
+          }, delay);
+        });
+    };
+
+    runCheck();
     return () => {
       cancelled = true;
+      clearRetryTimer();
     };
-  }, [client]);
+  }, [client, clearRetryTimer]);
 
   const login = useCallback(
     async (password: string): Promise<LoginResult> => {
       try {
         await client.login(password);
+        sessionEpochRef.current += 1;
+        clearRetryTimer();
+        setReconnecting(false);
         setStatus("authenticated");
         return "ok";
       } catch (e) {
@@ -99,20 +156,23 @@ export function AuthProvider({ children, onSessionEnd }: { children: ReactNode; 
         return "network-error";
       }
     },
-    [client],
+    [clearRetryTimer, client],
   );
 
   const logout = useCallback(async () => {
+    sessionEpochRef.current += 1;
+    clearRetryTimer();
+    setReconnecting(false);
     try {
       await client.logout();
     } finally {
       onSessionEnd?.();
       setStatus("unauthenticated");
     }
-  }, [client, onSessionEnd]);
+  }, [clearRetryTimer, client, onSessionEnd]);
 
   return (
-    <AuthContext.Provider value={{ status, login, logout }}>
+    <AuthContext.Provider value={{ status, reconnecting, login, logout }}>
       {children}
     </AuthContext.Provider>
   );

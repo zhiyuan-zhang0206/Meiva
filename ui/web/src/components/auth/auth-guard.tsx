@@ -8,7 +8,7 @@
 import { useEffect, type ReactNode } from "react";
 
 import { useAuth } from "@/lib/auth/auth-context";
-import { FLEX, FLEX_1, MIN_H_0 } from "@/lib/layout/layout";
+import { FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 import { Spinner } from "@/components/ui/spinner";
 import { useBrowser } from "@/lib/browser/browser-provider";
@@ -16,7 +16,7 @@ import { conversationLoginParameter } from "@/lib/browser/navigation/navigation"
 import { useNavigation } from "@/lib/browser/navigation/navigation-provider";
 
 export function AuthGuard({ children }: { children: ReactNode }) {
-  const { status } = useAuth();
+  const { status, reconnecting } = useAuth();
   const navigation = useNavigation();
   const browser = useBrowser();
 
@@ -37,8 +37,13 @@ export function AuthGuard({ children }: { children: ReactNode }) {
   // Show nothing while checking auth (avoids flash of unprotected content)
   if (status === "loading") {
     return (
-      <div className={cn("items-center justify-center", FLEX, FLEX_1, MIN_H_0)}>
+      <div className={cn("items-center justify-center gap-3", FLEX_COL, FLEX_1, MIN_H_0)}>
         <Spinner className="size-6 text-primary" />
+        {reconnecting && (
+          <p className="text-sm text-muted-foreground" role="status">
+            Reconnecting to host…
+          </p>
+        )}
       </div>
     );
   }

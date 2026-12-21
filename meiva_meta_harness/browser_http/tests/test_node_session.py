@@ -4,9 +4,12 @@ from random import SystemRandom
 
 import httpx
 import pytest
-from fastapi import APIRouter, Depends, FastAPI
+from fastapi import APIRouter, Depends, FastAPI, Response
+from starlette.types import ASGIApp
 
 from base.host.net.auth import new_session_id
+from meiva_meta_harness.browser_http.app import create_browser_app
+from meiva_meta_harness.browser_http.contracts.user_capability import HostLocalAction
 from meiva_meta_harness.browser_http.session import NodeSessions
 from meiva_meta_harness.storage.schemas.browser_sessions import BROWSER_SESSIONS_DB
 
@@ -212,3 +215,59 @@ async def test_cross_origin_notification_poll_is_refused_without_a_cors_wildcard
             },
         )
         assert same_origin.status_code == 200
+
+
+async def test_session_cookie_survives_app_restart_and_fails_on_token_rotation(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "node-browser-sessions.sqlite3"
+    wall = [1_800_000_000.0]
+
+    async def call_host(_action: HostLocalAction, _payload: dict[str, object]) -> Response:
+        return Response(b'{"commands":[]}', status_code=200, media_type="application/json")
+
+    def build_app(*, bearer: str, commit_sha: str, monotonic_s: float) -> ASGIApp:
+        return create_browser_app(
+            call_host,
+            gateway_token_digest=sha256(bearer.encode()).hexdigest(),
+            monotonic=lambda: monotonic_s,
+            wall_clock=lambda: wall[0],
+            mint_session=lambda: new_session_id(SystemRandom()),
+            browser_origins=(_FIRST,),
+            session_db_path=db_path,
+            commit_sha=commit_sha,
+        )
+
+    before_restart = build_app(bearer=_BEARER, commit_sha="1111111111", monotonic_s=500.0)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=before_restart), base_url=_FIRST
+    ) as browser:
+        login = await browser.post(f"{_AUTH}/login", headers=_headers(_FIRST, bearer=_BEARER))
+        assert login.status_code == 200
+        cookie = login.headers["set-cookie"].split(";", 1)[0]
+
+    # Simulate a release update / process restart: fresh ASGI app, new release SHA, reset monotonic.
+    wall[0] += 15.0
+    after_restart = build_app(bearer=_BEARER, commit_sha="2222222222", monotonic_s=1.0)
+    headers = {**_headers(_FIRST), "Cookie": cookie}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=after_restart), base_url=_FIRST
+    ) as browser:
+        check = await browser.get(f"{_AUTH}/check", headers=headers)
+        assert check.status_code == 200
+        assert check.json() == {"authenticated": True}
+        assert check.headers["x-meiva-release"] == "rel-2222222222"
+        protected = await browser.get("/api/commands", headers=headers)
+        assert protected.status_code == 200
+
+    # Rotating meiva.token invalidates persisted sessions (fail-closed).
+    after_rotation = build_app(
+        bearer="rotated-fixture-bearer", commit_sha="3333333333", monotonic_s=1.0
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=after_rotation), base_url=_FIRST
+    ) as browser:
+        check = await browser.get(f"{_AUTH}/check", headers=headers)
+        assert check.status_code == 200
+        assert check.json() == {"authenticated": False}
+        assert (await browser.get("/api/commands", headers=headers)).status_code == 401

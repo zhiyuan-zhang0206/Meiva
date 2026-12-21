@@ -42,6 +42,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
 });
 
 describe("AuthProvider mount check", () => {
@@ -49,19 +50,91 @@ describe("AuthProvider mount check", () => {
     checkAuth.mockResolvedValue({ authenticated: true });
     const { result } = renderHook(() => useAuth(), { wrapper });
     expect(result.current.status).toBe("loading");
+    expect(result.current.reconnecting).toBe(false);
     await waitFor(() => expect(result.current.status).toBe("authenticated"));
+    expect(result.current.reconnecting).toBe(false);
   });
 
   it("resolves to unauthenticated when checkAuth says so", async () => {
     checkAuth.mockResolvedValue({ authenticated: false });
     const { result } = renderHook(() => useAuth(), { wrapper });
     await waitFor(() => expect(result.current.status).toBe("unauthenticated"));
+    expect(result.current.reconnecting).toBe(false);
   });
 
-  it("resolves to unauthenticated when checkAuth rejects", async () => {
-    checkAuth.mockRejectedValue(new Error("network"));
+  it("fails closed on non-retryable 401/403 from checkAuth", async () => {
+    checkAuth.mockRejectedValue(new ApiError(401, "HTTP 401: unauthorized"));
     const { result } = renderHook(() => useAuth(), { wrapper });
     await waitFor(() => expect(result.current.status).toBe("unauthenticated"));
+    expect(result.current.reconnecting).toBe(false);
+    expect(checkAuth).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps loading and retries when checkAuth hits a transient network error", async () => {
+    vi.useFakeTimers();
+    checkAuth
+      .mockRejectedValueOnce(new Error("network"))
+      .mockRejectedValueOnce(new ApiError(500, "HTTP 500: ECONNREFUSED"))
+      .mockResolvedValueOnce({ authenticated: true });
+    const { result } = renderHook(() => useAuth(), { wrapper });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.status).toBe("loading");
+    expect(result.current.reconnecting).toBe(true);
+    expect(checkAuth).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(result.current.status).toBe("loading");
+    expect(result.current.reconnecting).toBe(true);
+    expect(checkAuth).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(result.current.status).toBe("authenticated");
+    expect(result.current.reconnecting).toBe(false);
+    expect(checkAuth).toHaveBeenCalledTimes(3);
+  });
+
+  it("resolves to unauthenticated after recovery if the host says the session is gone", async () => {
+    vi.useFakeTimers();
+    checkAuth
+      .mockRejectedValueOnce(new ApiError(503, "HTTP 503: restarting"))
+      .mockResolvedValueOnce({ authenticated: false });
+    const { result } = renderHook(() => useAuth(), { wrapper });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.status).toBe("loading");
+    expect(result.current.reconnecting).toBe(true);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(result.current.status).toBe("unauthenticated");
+    expect(result.current.reconnecting).toBe(false);
+  });
+
+  it("stops retrying when unmounted during transient outage", async () => {
+    vi.useFakeTimers();
+    checkAuth.mockRejectedValue(new ApiError(502, "HTTP 502: Bad Gateway"));
+    const { unmount } = renderHook(() => useAuth(), { wrapper });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(checkAuth).toHaveBeenCalledTimes(1);
+
+    unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(checkAuth).toHaveBeenCalledTimes(1);
   });
 });
 

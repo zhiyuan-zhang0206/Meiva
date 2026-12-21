@@ -6,14 +6,15 @@
 // that one call with the status it wants, so every branch runs through the provider the app mounts
 // instead of a replaced module, and the address comes from the navigation port.
 
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AuthProvider } from "@/lib/auth/auth-context";
 import { BrowserProvider } from "@/lib/browser/browser-provider";
 import { fakeBrowser } from "@/lib/browser/testing";
 import { NavigationProvider } from "@/lib/browser/navigation/navigation-provider";
 import { fakeNavigation } from "@/lib/browser/navigation/testing";
+import { ApiError } from "@/lib/transport/api";
 import { ApiTestProvider, resetTransport, transport } from "@/lib/transport/tests/fake-api";
 
 import { AuthGuard } from "./auth-guard";
@@ -49,7 +50,10 @@ beforeEach(() => {
   navigation.moveTo("/");
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe("AuthGuard", () => {
   it("shows a spinner while loading and does not redirect", () => {
@@ -92,5 +96,26 @@ describe("AuthGuard", () => {
     transport.checkAuth.mockResolvedValue({ authenticated: true });
     renderGuard(guard("login"));
     expect(await screen.findByTestId("child")).toBeTruthy();
+  });
+
+  it("shows reconnecting without redirecting during a transient restart error", async () => {
+    vi.useFakeTimers();
+    transport.checkAuth
+      .mockRejectedValueOnce(new ApiError(500, "HTTP 500: ECONNREFUSED"))
+      .mockResolvedValueOnce({ authenticated: true });
+    renderGuard(guard("app"));
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByText(/Reconnecting to host/)).toBeTruthy();
+    expect(screen.queryByTestId("child")).toBeNull();
+    expect(navigation.moves).toEqual([]);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(screen.getByTestId("child")).toBeTruthy();
+    expect(navigation.moves).toEqual([]);
   });
 });
