@@ -219,7 +219,7 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
             await AttachedSender(
                 bridge,
                 state,
-                AntigravityRecord(record, clock=clock),
+                AntigravityRecord(record, session_id=args.session_id, clock=clock),
                 session.send,
                 session.observe,
                 active_subagents=lambda: session.last_subagents,

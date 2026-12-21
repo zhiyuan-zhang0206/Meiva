@@ -23,6 +23,7 @@ from base.api_contracts.external_bridge.wire import (
     BridgeProjection,
     BridgeProjectionReset,
     BridgeStatus,
+    BridgeUsage,
     strip_staged_attachment_notice,
 )
 from base.api_contracts.harness.arp.commands import IMAGE_MIME_TYPES
@@ -30,6 +31,10 @@ from base.api_contracts.harness.arp.events import InputInContext, is_droppable
 from base.api_contracts.harness.values import AttachedRunStatus, AttachmentInfo
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.harness.session import BackgroundItem, BackgroundKind
+from base.lm.pricing import PriceBook
+from base.lm.pricing.archive import load_archive
+from meiva_meta_harness.agent_host.invocation.provider.usage_record import price_usage_row
+from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import upsert_usage_rows
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError
 from meiva_meta_harness.domain.timeline.mapping import timeline_item_write_from_item
 from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
@@ -111,6 +116,10 @@ class BridgeBackgroundStore:
         return tuple(item for item in stored[2] if item.pending_at(now))
 
 
+def default_bridge_prices() -> PriceBook:
+    return PriceBook(load_archive(), {})
+
+
 def latest_applied_status(events: Sequence[BridgeEvent], before_seq: int) -> BridgeStatus | None:
     return next(
         (
@@ -120,6 +129,23 @@ def latest_applied_status(events: Sequence[BridgeEvent], before_seq: int) -> Bri
         ),
         None,
     )
+
+
+def latest_applied_model(
+    events: Sequence[BridgeEvent], before_seq: int
+) -> tuple[str | None, str | None] | None:
+    """Return the latest `(model, reasoning_effort)` update after `before_seq`, if any."""
+    updated: tuple[str | None, str | None] | None = None
+    for event in events:
+        if event.seq <= before_seq or not isinstance(event.payload, BridgeStatus):
+            continue
+        status = event.payload
+        if status.model is not None:
+            updated = (status.model, status.reasoning_effort)
+        elif status.reasoning_effort is not None:
+            prev_model = updated[0] if updated is not None else None
+            updated = (prev_model, status.reasoning_effort)
+    return updated
 
 
 def event_watermark(conn: Connection, binding: BridgeBinding) -> int:
@@ -375,7 +401,7 @@ def _preserve_item_timing(
 
 
 def _apply_bridge_event(
-    conn: Connection, binding: BridgeBinding, event: BridgeEvent
+    conn: Connection, binding: BridgeBinding, event: BridgeEvent, *, prices: PriceBook
 ) -> TimelineItemV4 | None:
     key = (binding.binding_id, binding.generation)
     match event.payload:
@@ -431,10 +457,35 @@ def _apply_bridge_event(
                 (*key, projected),
             )
             return None
+        case BridgeUsage() as usage:
+            row = price_usage_row(
+                call_id=usage.call_id,
+                turn_inbox_id=0,
+                occurred_at=datetime.fromisoformat(usage.occurred_at),
+                source=binding.provider,
+                raw_model=usage.model,
+                calls=1,
+                tokens_in=usage.input_tokens,
+                tokens_out=usage.output_tokens,
+                tokens_reasoning=usage.reasoning_tokens,
+                cache_read=usage.cache_read_tokens,
+                cache_write_5m=usage.cache_write_5m,
+                cache_write_1h=usage.cache_write_1h,
+                cache_write_30m=usage.cache_write_30m,
+                prices=prices,
+                has_tokens=usage.has_tokens,
+            )
+            _ = upsert_usage_rows(conn, (row,))
+            return None
 
 
 def _insert_event(
-    conn: Connection, binding: BridgeBinding, event: BridgeEvent, digest: bytes
+    conn: Connection,
+    binding: BridgeBinding,
+    event: BridgeEvent,
+    digest: bytes,
+    *,
+    prices: PriceBook,
 ) -> TimelineItemV4 | None:
     payload = event.payload
     arp = (
@@ -449,7 +500,7 @@ def _insert_event(
         """,
         (binding.binding_id, binding.generation, event.seq, event.event_id, digest, arp),
     )
-    return _apply_bridge_event(conn, binding, event)
+    return _apply_bridge_event(conn, binding, event, prices=prices)
 
 
 def _stored_event(conn: Connection, binding: BridgeBinding, seq: int) -> object:
@@ -463,7 +514,13 @@ def _stored_event(conn: Connection, binding: BridgeBinding, seq: int) -> object:
 
 
 def _append(
-    conn: Connection, binding: BridgeBinding, event: BridgeEvent, watermark: int, committed: int
+    conn: Connection,
+    binding: BridgeBinding,
+    event: BridgeEvent,
+    watermark: int,
+    committed: int,
+    *,
+    prices: PriceBook,
 ) -> tuple[int, TimelineItemV4 | None]:
     if (event.binding_id, event.generation) != (binding.binding_id, binding.generation):
         raise BridgeRequestError(
@@ -490,7 +547,7 @@ def _append(
             )
         return watermark, None
     try:
-        upserted = _insert_event(conn, binding, event, digest)
+        upserted = _insert_event(conn, binding, event, digest, prices=prices)
     except (IntegrityError, ValueError) as error:
         raise BridgeRequestError(
             409,
@@ -502,14 +559,22 @@ def _append(
 
 
 def append_events(
-    conn: Connection, binding: BridgeBinding, events: list[BridgeEvent]
+    conn: Connection,
+    binding: BridgeBinding,
+    events: list[BridgeEvent],
+    *,
+    prices: PriceBook | None = None,
 ) -> tuple[int, bool]:
-    watermark, changed, _ = append_events_with_items(conn, binding, events)
+    watermark, changed, _ = append_events_with_items(conn, binding, events, prices=prices)
     return watermark, changed
 
 
 def append_events_with_items(
-    conn: Connection, binding: BridgeBinding, events: list[BridgeEvent]
+    conn: Connection,
+    binding: BridgeBinding,
+    events: list[BridgeEvent],
+    *,
+    prices: PriceBook | None = None,
 ) -> tuple[int, bool, tuple[TimelineItemV4, ...]]:
     committed = watermark = event_watermark(conn, binding)
     for previous, current in pairwise(events):
@@ -520,9 +585,10 @@ def append_events_with_items(
                 "Bridge batch is not contiguous; resume after the watermark",
                 watermark=committed,
             )
+    book = default_bridge_prices() if prices is None else prices
     upserted: list[TimelineItemV4] = []
     for event in events:
-        watermark, item = _append(conn, binding, event, watermark, committed)
+        watermark, item = _append(conn, binding, event, watermark, committed, prices=book)
         if item is not None:
             upserted.append(item)
     return watermark, watermark != committed, tuple(upserted)

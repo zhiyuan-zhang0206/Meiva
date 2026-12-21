@@ -310,7 +310,7 @@ async def _assert_sender_emits_five_items(
         sender = AttachedSender(
             bridge,
             state,
-            AntigravityRecord(tmp_path / "record.jsonl"),
+            AntigravityRecord(tmp_path / "record.jsonl", session_id=_BINDING.native_session_id),
             noop_send,
             noop_observe,
             active_subagents=lambda: session.last_subagents,

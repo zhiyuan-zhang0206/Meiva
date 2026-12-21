@@ -15,6 +15,7 @@ from base.api_contracts.external_bridge.wire import (
     AdmissionReceipt,
     BridgeBackgroundItem,
     BridgeInboxItem,
+    BridgePayload,
     BridgeStatus,
 )
 from base.api_contracts.harness.values import AttachedRunStatus
@@ -23,7 +24,7 @@ from base.lm.harness.antigravity.rpc import AgySubagentInfo, AntigravityMedia
 from .antigravity_record import AntigravityRecord
 from .bridge_attachments import combine_prompt_and_notice, stage_bridge_attachments
 from .bridge_client import BridgeClient, EventConflictError
-from .state import BridgeState
+from .state import BridgeState, Checkpoint
 
 _log = logging.getLogger(__name__)
 _EVENT_BATCH = 25
@@ -49,6 +50,7 @@ class AttachedSender:
     send_media: Callable[[str, str, Sequence[AntigravityMedia]], Awaitable[None]] | None = None
     _hint_watermark: int | None = field(default=None, init=False)
     _last_background: tuple[BridgeBackgroundItem, ...] | None = field(default=None, init=False)
+    _last_model: tuple[str | None, str | None] | None = field(default=None, init=False)
     _resync_status: bool = field(default=False, init=False)
 
     def _native_key(self, item: BridgeInboxItem) -> str:
@@ -144,20 +146,22 @@ class AttachedSender:
                 self.state.rebase(error.watermark)
                 self.record.reset()
                 self._last_background = None
+                self._last_model = None
                 return
             if not events[-1].seq <= watermark <= self.state.checkpoint().seq:
                 raise ValueError("Host returned a watermark outside the Bridge outbox")
             self.state.release(watermark)
             events = self.state.pending(_EVENT_BATCH)
 
-    async def publish_projection(self, status: AttachedRunStatus) -> None:
-        await self._flush_events()
-        point = self.state.checkpoint()
-        try:
-            next_point, payloads, openings = await asyncio.to_thread(self.record.read, point)
-        except FileNotFoundError:
-            next_point, payloads, openings = point, [], []
-        hinted, self._hint_watermark = self._hint_watermark, None
+    def _append_status_if_changed(
+        self,
+        status: AttachedRunStatus,
+        point_seq: int,
+        next_point: Checkpoint,
+        payloads: list[BridgePayload],
+        *,
+        hinted: int | None,
+    ) -> Checkpoint:
         subagents = self.active_subagents() if self.active_subagents is not None else ()
         items = (
             ()
@@ -167,15 +171,37 @@ class AttachedSender:
                 active_subagents=subagents,
             )
         )
-        resync = self._resync_status or (hinted is not None and hinted != point.seq)
+        resync = self._resync_status or (hinted is not None and hinted != point_seq)
         self._resync_status = False
-        if status != next_point.status or items != self._last_background or resync:
+        model_pair = (self.record.last_model, self.record.last_effort)
+        model_changed = model_pair not in (self._last_model, (None, None))
+        if status != next_point.status or items != self._last_background or model_changed or resync:
             working: bool | None = None if status == "unavailable" else status == "running"
             payloads.append(
-                BridgeStatus(status=status, working=working, background_items=list(items))
+                BridgeStatus(
+                    status=status,
+                    working=working,
+                    background_items=list(items),
+                    model=self.record.last_model,
+                    reasoning_effort=self.record.last_effort,
+                )
             )
             next_point = replace(next_point, status=status)
             self._last_background = items
+            self._last_model = model_pair
+        return next_point
+
+    async def publish_projection(self, status: AttachedRunStatus) -> None:
+        await self._flush_events()
+        point = self.state.checkpoint()
+        try:
+            next_point, payloads, openings = await asyncio.to_thread(self.record.read, point)
+        except FileNotFoundError:
+            next_point, payloads, openings = point, [], []
+        hinted, self._hint_watermark = self._hint_watermark, None
+        next_point = self._append_status_if_changed(
+            status, point.seq, next_point, payloads, hinted=hinted
+        )
         if payloads or openings or next_point != point:
             self.state.stage(next_point, payloads, openings)
         await self._flush_events()

@@ -1,11 +1,17 @@
 """Exact private database schema for one Bridge binding generation."""
 
+from sqlite3 import Connection
 from typing import Final
 
 from base.db.sqlite.schema import SqliteSchema
 
+
+def _add_usage_offset(conn: Connection) -> None:
+    _ = conn.execute("ALTER TABLE checkpoint ADD COLUMN usage_offset INTEGER NOT NULL DEFAULT 0")
+
+
 BRIDGE_DB: Final[SqliteSchema] = SqliteSchema(
-    version=1,
+    version=2,
     ddl="""
 CREATE TABLE checkpoint (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -13,7 +19,8 @@ CREATE TABLE checkpoint (
     file_id TEXT NOT NULL,
     anchor TEXT NOT NULL,
     seq INTEGER NOT NULL,
-    status TEXT NOT NULL
+    status TEXT NOT NULL,
+    usage_offset INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 
 CREATE TABLE event_outbox (
@@ -29,11 +36,12 @@ CREATE TABLE attempts (
     in_context INTEGER NOT NULL DEFAULT 0 CHECK (in_context IN (0, 1))
 ) STRICT;
 """,
+    migrations=((1, 2, _add_usage_offset),),
 )
 
 
 CODEX_BRIDGE_DB: Final[SqliteSchema] = SqliteSchema(
-    version=1,
+    version=2,
     ddl=BRIDGE_DB.ddl
     + """
 CREATE TABLE codex_inputs (
@@ -50,4 +58,5 @@ CREATE TABLE codex_turns (
     projection TEXT NOT NULL
 ) STRICT;
 """,
+    migrations=((1, 2, _add_usage_offset),),
 )

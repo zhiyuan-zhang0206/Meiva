@@ -1,4 +1,4 @@
-exports = ["mapping.py", "reconciliation", "rpc.py", "session.py", "session_ops.py", "tests", "trajectory.py", "transcript", "transport.py"]
+exports = ["config.py", "mapping.py", "reconciliation", "rpc.py", "session.py", "session_ops.py", "tests", "trajectory.py", "transcript", "transport.py"]
 
 [uses]
 "__init__.py" = ["background", "config.py", "rpc.py", "session.py", "transport.py"]

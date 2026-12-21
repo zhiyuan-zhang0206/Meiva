@@ -246,7 +246,7 @@ async def test_attached_sender_delivers_images_natively_and_files_as_staged_noti
         sender = AttachedSender(
             _client(_BINDING, http),
             state,
-            AntigravityRecord(state_dir / "record.jsonl"),
+            AntigravityRecord(state_dir / "record.jsonl", session_id=_BINDING.native_session_id),
             send,
             observe,
             send_media=send_with_media,
@@ -290,7 +290,7 @@ async def test_attached_sender_does_not_record_attempt_when_download_fails(tmp_p
         sender = AttachedSender(
             _client(_BINDING, http),
             state,
-            AntigravityRecord(tmp_path / "record.jsonl"),
+            AntigravityRecord(tmp_path / "record.jsonl", session_id=_BINDING.native_session_id),
             send,
             observe,
         )

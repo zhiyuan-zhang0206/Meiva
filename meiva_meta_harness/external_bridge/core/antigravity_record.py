@@ -22,6 +22,7 @@ from base.api_contracts.external_bridge.wire import (
     BridgePayload,
     BridgeProjection,
     BridgeProjectionReset,
+    BridgeUsage,
 )
 from base.api_contracts.harness.arp.events import HarnessCause, ToolUse
 from base.api_contracts.harness.arp.events import ToolResult as ArpToolResult
@@ -30,6 +31,7 @@ from base.api_contracts.runtime_event import ImageDimensions
 from base.host.boundary.image_probe import verified_image_dimensions
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.antigravity import BackgroundState
+from base.lm.harness.antigravity.config import split_antigravity_model_effort
 from base.lm.harness.antigravity.mapping import BackgroundNotice
 from base.lm.harness.antigravity.rpc import AgySubagentInfo
 from base.lm.harness.antigravity.transcript.window import (
@@ -636,9 +638,27 @@ class DescendantTranscriptTracker:
         return has_schedule, has_background
 
 
+def _usage_occurred_at(raw_created: object, fallback_ts: float) -> str:
+    parsed = stamp_of(raw_created)
+    if parsed is not None:
+        return parsed.astimezone(UTC).isoformat()
+    if math.isfinite(fallback_ts) and fallback_ts > 0:
+        return datetime.fromtimestamp(fallback_ts, tz=UTC).isoformat()
+    raise ValueError("PLANNER_RESPONSE row with token usage is missing a timestamp")
+
+
+def _nonneg_int_or_zero(value: object) -> int:
+    return value if type(value) is int and value > 0 else 0
+
+
+def _opt_nonneg_int(value: object) -> int | None:
+    return value if type(value) is int and value >= 0 else None
+
+
 @dataclass(slots=True)
 class AntigravityRecord:
     path: Path
+    session_id: str
     media_root: Path | None = None
     clock: Callable[[], float] | None = None
     offset: int = field(default=0, init=False)
@@ -647,6 +667,13 @@ class AntigravityRecord:
     background: BackgroundState = field(default_factory=_new_background_state, init=False)
     _command_starts: dict[str, float] = field(default_factory=dict, init=False)
     _last_row_ts: float = field(default=0.0, init=False)
+    last_raw_model: str | None = field(default=None, init=False)
+    last_model: str | None = field(default=None, init=False)
+    last_effort: str | None = field(default=None, init=False)
+
+    def __post_init__(self) -> None:
+        if not self.session_id.strip():
+            raise ValueError("AntigravityRecord requires a non-empty session_id")
 
     def _effective_media_root(self) -> Path | None:
         if self.media_root is not None:
@@ -667,6 +694,56 @@ class AntigravityRecord:
         self.background = _new_background_state()
         self._command_starts.clear()
         self._last_row_ts = 0.0
+        self.last_raw_model = None
+        self.last_model = None
+        self.last_effort = None
+
+    def _observe_planner_rows(
+        self, rows: Sequence[FileRow], *, emit_usage_from: int
+    ) -> list[BridgeUsage]:
+        emitted: list[BridgeUsage] = []
+        fallback = self.clock() if self.clock is not None else self._last_row_ts
+        for row in rows:
+            data = row.row
+            if data.get("type") != "PLANNER_RESPONSE" or data.get("status") != "DONE":
+                continue
+            raw_model_obj = data.get("model")
+            raw_model = (
+                raw_model_obj.strip()
+                if isinstance(raw_model_obj, str) and raw_model_obj.strip()
+                else None
+            )
+            if raw_model is not None:
+                self.last_raw_model = raw_model
+                base_model, effort = split_antigravity_model_effort(raw_model)
+                self.last_model = base_model
+                self.last_effort = effort
+            if row.offset < emit_usage_from:
+                continue
+            if (
+                type(data.get("input_tokens")) is not int
+                or type(data.get("output_tokens")) is not int
+            ):
+                continue
+            cache_read = _opt_nonneg_int(data.get("cache_read_tokens"))
+            input_tokens = _nonneg_int_or_zero(data.get("input_tokens")) + (cache_read or 0)
+            output_tokens = _nonneg_int_or_zero(data.get("output_tokens"))
+            reasoning_tokens = _nonneg_int_or_zero(data.get("thinking_tokens"))
+            emitted.append(
+                BridgeUsage(
+                    call_id=f"agy:{self.session_id}:{row.offset}",
+                    occurred_at=_usage_occurred_at(
+                        data.get("created_at"), self._last_row_ts or fallback
+                    ),
+                    model=raw_model or self.last_raw_model,
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                    cache_read_tokens=cache_read,
+                    reasoning_tokens=reasoning_tokens,
+                    has_tokens=True,
+                )
+            )
+        return emitted
 
     def _record_command_starts(self, background: BackgroundState, ts: float) -> None:
         for cmd in background.commands.commands:
@@ -768,8 +845,10 @@ class AntigravityRecord:
         payloads: list[BridgePayload] = []
         if self._needs_reset(before, point):
             self.reset()
-            point = replace(point, offset=0)
+            point = replace(point, offset=0, usage_offset=0)
             payloads.append(BridgeProjectionReset())
+        if point.usage_offset < 0 or point.usage_offset > point.offset:
+            raise ValueError("Bridge usage checkpoint is outside the transcript checkpoint")
         # Advance locally through already-checkpointed bytes in one pass instead of one tick per block.
         while self.offset < point.offset:
             block = self._block(point.offset)
@@ -783,6 +862,9 @@ class AntigravityRecord:
                 return point, [], []
             entries = self.parser.entries(block.rows)
             self._observe_background(block.rows, entries)
+            payloads.extend(
+                self._observe_planner_rows(block.rows, emit_usage_from=point.usage_offset)
+            )
             _ = self.projector.feed(entries, release_held=block.end == point.offset)
             self.offset = block.end
         bound = before.st_size
@@ -793,10 +875,22 @@ class AntigravityRecord:
             return point if not payloads else replace(point, file_id="", anchor=""), payloads, []
         entries = self.parser.entries(block.rows)
         self._observe_background(block.rows, entries)
+        usage_payloads = self._observe_planner_rows(block.rows, emit_usage_from=point.usage_offset)
         projection = self.projector.feed(entries, release_held=block.end == bound)
         self.offset = block.end
         projected, openings = _render_projection(
             block, projection, media_root=self._effective_media_root()
         )
+        payloads.extend(usage_payloads)
         payloads.extend(projected)
-        return replace(point, offset=block.end, file_id=file_id, anchor=anchor), payloads, openings
+        return (
+            replace(
+                point,
+                offset=block.end,
+                file_id=file_id,
+                anchor=anchor,
+                usage_offset=block.end,
+            ),
+            payloads,
+            openings,
+        )

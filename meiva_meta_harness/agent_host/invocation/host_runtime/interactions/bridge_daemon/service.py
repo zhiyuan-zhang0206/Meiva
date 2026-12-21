@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from sqlite3 import Connection
 from uuid import UUID
 
@@ -20,6 +20,7 @@ from base.api_contracts.external_bridge.wire import (
     BridgePull,
     BridgeWatermark,
 )
+from base.lm.pricing import PriceBook
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, SenderLookup
 from meiva_meta_harness.browser_http.bridge.protocol import BridgeCredentials, BridgeRequestError
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
@@ -27,7 +28,9 @@ from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 from .events import (
     BridgeBackgroundStore,
     append_events_with_items,
+    default_bridge_prices,
     event_watermark,
+    latest_applied_model,
     latest_applied_status,
     projected_status_from_bridge,
 )
@@ -43,6 +46,8 @@ class HostBridgeProtocol:
     notify: Callable[[UUID], None] | None = None
     publish_item: Callable[[UUID, TimelineItemV4], None] | None = None
     background: BridgeBackgroundStore | None = None
+    prices: PriceBook = field(default_factory=default_bridge_prices)
+    on_model_observed: Callable[[UUID, str | None, str | None], bool] | None = None
 
     def clear_background(self, agent: UUID, *, keep: tuple[str, int] | None = None) -> None:
         if self.background is not None:
@@ -91,10 +96,14 @@ class HostBridgeProtocol:
         return result
 
     async def events(self, body: BridgeEvents, credentials: BridgeCredentials) -> BridgeWatermark:
-        def write() -> tuple[int, bool, tuple[TimelineItemV4, ...]]:
+        def write() -> tuple[
+            int, bool, tuple[TimelineItemV4, ...], tuple[str | None, str | None] | None
+        ]:
             with self._transaction(body, credentials, write=True) as conn:
                 before = event_watermark(conn, body)
-                watermark, changed, items = append_events_with_items(conn, body, body.events)
+                watermark, changed, items = append_events_with_items(
+                    conn, body, body.events, prices=self.prices
+                )
                 if (
                     self.background is not None
                     and (latest_status := latest_applied_status(body.events, before)) is not None
@@ -104,13 +113,19 @@ class HostBridgeProtocol:
                         projected_status_from_bridge(latest_status),
                         latest_status.background_items,
                     )
-                return watermark, changed, items
+                observed_model = latest_applied_model(body.events, before)
+                return watermark, changed, items, observed_model
 
-        watermark, changed, items = await asyncio.to_thread(write)
+        watermark, changed, items, observed_model = await asyncio.to_thread(write)
+        model_changed = False
+        if observed_model is not None and self.on_model_observed is not None:
+            model_changed = await asyncio.to_thread(
+                self.on_model_observed, body.agent_uuid, observed_model[0], observed_model[1]
+            )
         if self.publish_item is not None:
             for item in items:
                 self.publish_item(body.agent_uuid, item)
-        if changed and self.notify is not None:
+        if (changed or model_changed) and self.notify is not None:
             self.notify(body.agent_uuid)
         return BridgeWatermark(watermark=watermark)
 

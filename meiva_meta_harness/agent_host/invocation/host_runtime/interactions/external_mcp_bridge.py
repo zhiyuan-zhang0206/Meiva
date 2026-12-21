@@ -18,6 +18,7 @@ from fastapi import APIRouter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.host.self_capability import INBOX_MESSAGE_EVENT_TYPE
+from base.lm.pricing import PriceBook
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.peer import PeerDelivery
@@ -58,7 +59,7 @@ from ..host_db import (
     host_db_connection,
 )
 from ..host_db.bridge_identity import BridgeIdentityStore
-from .bridge_daemon.events import BridgeBackgroundStore
+from .bridge_daemon.events import BridgeBackgroundStore, default_bridge_prices
 from .bridge_daemon.service import HostBridgeProtocol
 from .mcp_ops.attached_status import AttachedRunStatusReader
 from .mcp_ops.bridge_routes import bridge_routes, daemon_credentials
@@ -295,6 +296,8 @@ def build_external_mcp_router(
     hub: EventHub | None = None,
     bridge_identity: BridgeIdentityStore | None = None,
     bridge_background: BridgeBackgroundStore | None = None,
+    bridge_prices: PriceBook | None = None,
+    on_bridge_model: Callable[[UUID, str | None, str | None], bool] | None = None,
     attached_status: AttachedRunStatusReader,
     read_active: Callable[[UUID], Awaitable[bool]] | None = None,
     lifecycle: LifecycleAccess | None = None,
@@ -368,6 +371,8 @@ def build_external_mcp_router(
             sender_lookup=bridge._sender,
             notify=bridge._notify_snapshot,
             background=bridge_background,
+            prices=default_bridge_prices() if bridge_prices is None else bridge_prices,
+            on_model_observed=on_bridge_model,
         )
         router.include_router(
             bridge_routes(

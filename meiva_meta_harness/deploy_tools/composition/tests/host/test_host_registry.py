@@ -9,6 +9,7 @@ from uuid import UUID
 import pytest
 from pydantic import TypeAdapter
 
+from base.api_contracts.agent_contract import Harness
 from meiva.support.host_sdk import SpawnAgent
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
@@ -24,7 +25,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     read_config,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.provision import provision
-from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import route_row
+from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
+    HostRegistry,
+    route_row,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.seed import seed_registry
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import (
     RegistryConflictError,
@@ -379,3 +383,54 @@ async def test_managed_birth_commits_registry_and_number_together(
         assert conn.execute(
             "SELECT next_ordinal FROM host_agent_number_head WHERE singleton = 1"
         ).fetchone() == (1,)
+
+
+def test_host_registry_update_model_persists_columns_and_entry_json(tmp_path: Path) -> None:
+    agent = _CHILD
+    entry = AgentConfig(
+        agent=agent,
+        host_node="mini",
+        workspace=tmp_path / "ws",
+        activate=True,
+        harness=Harness.ANTIGRAVITY,
+        model=None,
+        reasoning_effort=None,
+    )
+    registry = HostRegistry(tmp_path, darwin=False, now=lambda: datetime(2026, 12, 21, tzinfo=UTC))
+    registry.seed(source_sha256="seed", agents=(entry,))
+
+    assert registry.update_model(agent, model="gemini-4-neon", reasoning_effort="high") == (
+        True,
+        "gemini-4-neon",
+        "high",
+    )
+    assert registry.update_model(agent, model="gemini-4-neon", reasoning_effort="high") == (
+        False,
+        "gemini-4-neon",
+        "high",
+    )
+    row_adapter = TypeAdapter(tuple[str | None, str | None, str])
+    with HOST_DB.read(registry.database, timeout_s=2) as conn:
+        raw_row: object = conn.execute(
+            "SELECT model, reasoning_effort, entry_json FROM host_agent_registry WHERE agent_uuid = ?",
+            (str(agent),),
+        ).fetchone()
+    model, effort, entry_json = row_adapter.validate_python(raw_row, strict=True)
+    assert (model, effort) == ("gemini-4-neon", "high")
+    reloaded = AgentConfig.model_validate_json(entry_json)
+    assert (reloaded.model, reloaded.reasoning_effort) == ("gemini-4-neon", "high")
+
+    assert registry.update_model(agent, model="gemini-pro-orchestrator", reasoning_effort=None) == (
+        True,
+        "gemini-pro-orchestrator",
+        None,
+    )
+    with HOST_DB.read(registry.database, timeout_s=2) as conn:
+        raw_row = conn.execute(
+            "SELECT model, reasoning_effort, entry_json FROM host_agent_registry WHERE agent_uuid = ?",
+            (str(agent),),
+        ).fetchone()
+    model, effort, entry_json = row_adapter.validate_python(raw_row, strict=True)
+    assert (model, effort) == ("gemini-pro-orchestrator", None)
+    reloaded = AgentConfig.model_validate_json(entry_json)
+    assert (reloaded.model, reloaded.reasoning_effort) == ("gemini-pro-orchestrator", None)

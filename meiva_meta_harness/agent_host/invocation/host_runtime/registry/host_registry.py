@@ -156,6 +156,44 @@ class HostRegistry:
             bodies = entries_of_kind(conn, "managed")
         return tuple(AgentConfig.model_validate_json(body) for body in bodies)
 
+    def update_model(
+        self,
+        agent: UUID,
+        *,
+        model: str | None,
+        reasoning_effort: str | None,
+    ) -> tuple[bool, str | None, str | None] | None:
+        """Persist observed model and effort onto a local Agent registry row.
+
+        Returns `(persisted, effective_model, effective_effort)`, or `None` when no
+        local (`configured` or `managed`) registry row exists for `agent`.
+        """
+        if model is None and reasoning_effort is None:
+            return None
+        if not self.database.is_file():
+            return None
+        with self.write() as conn:
+            found = stored_entry(conn, str(agent))
+            if found is None:
+                return None
+            kind, body = found
+            if kind == "route":
+                return None
+            entry = AgentConfig.model_validate_json(body)
+            target_model = model if model is not None else entry.model
+            target_effort = reasoning_effort
+            if (entry.model, entry.reasoning_effort) == (target_model, target_effort):
+                return False, entry.model, entry.reasoning_effort
+            updated = AgentConfig.model_validate(
+                {
+                    **entry.model_dump(exclude_unset=True),
+                    "model": target_model,
+                    "reasoning_effort": target_effort,
+                }
+            )
+            _ = upsert_rows(conn, (agent_row(updated, kind),), recorded_at=self.recorded_at())
+            return True, updated.model, updated.reasoning_effort
+
 
 def _agent_kind(kind: RegistryKind) -> AgentKind:
     if kind == "route":

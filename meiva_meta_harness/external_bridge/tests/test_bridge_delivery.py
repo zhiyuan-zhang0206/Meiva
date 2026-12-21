@@ -120,7 +120,13 @@ def _sender(root: Path, http: httpx.AsyncClient) -> Generator[AttachedSender]:
         return "idle", frozenset()
 
     state = open_state(root / "state.db", _BINDING, darwin=False)
-    yield AttachedSender(bridge, state, AntigravityRecord(root / "record.jsonl"), send, observe)
+    yield AttachedSender(
+        bridge,
+        state,
+        AntigravityRecord(root / "record.jsonl", session_id=_BINDING.native_session_id),
+        send,
+        observe,
+    )
 
 
 async def test_lost_host_ack_retries_exactly_after_restart(tmp_path: Path) -> None:
@@ -181,7 +187,7 @@ def test_native_projection_waits_for_complete_rows_and_resets_on_replacement(
     tmp_path: Path,
 ) -> None:
     record = tmp_path / "record.jsonl"
-    projection = AntigravityRecord(record)
+    projection = AntigravityRecord(record, session_id=_BINDING.native_session_id)
     row = (
         '{"type":"PLANNER_RESPONSE","status":"DONE","content":"Selected native reply",'
         '"tool_calls":[],"created_at":"2026-12-20T08:00:00Z"}'
@@ -310,7 +316,9 @@ def test_native_projection_includes_subagent_calls_and_outputs(tmp_path: Path) -
         "\n".join(json.dumps(row) for row in _subagent_record_rows(child_id)) + "\n"
     )
     state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
-    _, payloads, _ = AntigravityRecord(record).read(state.checkpoint())
+    _, payloads, _ = AntigravityRecord(record, session_id=_BINDING.native_session_id).read(
+        state.checkpoint()
+    )
     items = [p.item for p in payloads if isinstance(p, BridgeProjection)]
 
     calls = [item for item in items if item.kind == "tool_call"]
@@ -334,7 +342,9 @@ def test_native_projection_tags_typed_system_notes(tmp_path: Path) -> None:
         "\n".join(json.dumps(row) for row in _subagent_record_rows(child_id)) + "\n"
     )
     state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
-    _, payloads, _ = AntigravityRecord(record).read(state.checkpoint())
+    _, payloads, _ = AntigravityRecord(record, session_id=_BINDING.native_session_id).read(
+        state.checkpoint()
+    )
     notes = [
         p.item for p in payloads if isinstance(p, BridgeProjection) and p.item.kind == "system_note"
     ]
@@ -516,7 +526,7 @@ def test_antigravity_record_warms_multi_block_checkpoint_in_one_read(tmp_path: P
     checkpoint_offset = record.stat().st_size
     assert checkpoint_offset > 600_000
 
-    first_reader = AntigravityRecord(record)
+    first_reader = AntigravityRecord(record, session_id=_BINDING.native_session_id)
     state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
     saved_point, _, _ = first_reader.read(state.checkpoint())
     while first_reader.offset < checkpoint_offset:
@@ -531,7 +541,7 @@ def test_antigravity_record_warms_multi_block_checkpoint_in_one_read(tmp_path: P
     with record.open("a") as stream:
         _ = stream.write(tail)
 
-    restarted = AntigravityRecord(record)
+    restarted = AntigravityRecord(record, session_id=_BINDING.native_session_id)
     next_point, payloads, _ = restarted.read(saved_point)
     assert restarted.offset == record.stat().st_size
     assert next_point.offset == record.stat().st_size
@@ -596,7 +606,9 @@ def test_antigravity_user_input_projects_media_and_degrades_when_missing(tmp_pat
     ]
     _ = record.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
     state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
-    _, payloads, _ = AntigravityRecord(record).read(state.checkpoint())
+    _, payloads, _ = AntigravityRecord(record, session_id=_BINDING.native_session_id).read(
+        state.checkpoint()
+    )
     first, second = (
         p.item
         for p in payloads
@@ -749,7 +761,7 @@ def test_antigravity_record_recovers_background_items_during_warmup_and_live(
     _ = record.write_text("\n".join(json.dumps(r) for r in _background_record_rows()) + "\n")
     now = datetime(2026, 12, 21, 9, 0, tzinfo=UTC).timestamp()
 
-    first = AntigravityRecord(record)
+    first = AntigravityRecord(record, session_id=_BINDING.native_session_id)
     state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
     point, _, _ = first.read(state.checkpoint())
     active_sub = AgySubagentInfo(
@@ -761,7 +773,7 @@ def test_antigravity_record_recovers_background_items_during_warmup_and_live(
     )
     idle_sub = AgySubagentInfo(external_id="sub-2", running=False, label="Done")
 
-    restarted = AntigravityRecord(record)
+    restarted = AntigravityRecord(record, session_id=_BINDING.native_session_id)
     _, _, _ = restarted.read(point)
     items = restarted.background_items(now=now, active_subagents=(active_sub, idle_sub))
     assert [(item.kind, item.item_id, item.active_workers_count) for item in items] == [
@@ -922,7 +934,7 @@ def test_antigravity_record_projects_authoritative_work_item_timing(tmp_path: Pa
     ]
     _ = record.write_text("".join(json.dumps(row) + "\n" for row in rows))
     state = open_state(tmp_path / "bridge.db", _BINDING, darwin=False)
-    reader = AntigravityRecord(record)
+    reader = AntigravityRecord(record, session_id=_BINDING.native_session_id)
     _, payloads, _ = reader.read(state.checkpoint())
     items = [p.item for p in payloads if isinstance(p, BridgeProjection)]
     summary = [(item.kind, item.started_at, item.ended_at) for item in items]

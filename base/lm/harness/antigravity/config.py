@@ -19,6 +19,23 @@ from base.lm.harness.antigravity.background import (
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md
 DEFAULT_MODEL = "gemini-4-neon-high"
 MINIMUM_ACP_VERSION = (1, 5, 14)
+ANTIGRAVITY_EFFORT_ORDER: tuple[str, ...] = (
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra",
+)
+ANTIGRAVITY_UNCONDITIONAL_EFFORT_LEVELS: tuple[str, ...] = (
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+)
+_CLI_MODEL_EFFORT_LEVELS: tuple[str, ...] = ("low", "medium", "high", "xhigh")
 
 
 def agent_version(initialized: dict[str, object]) -> str | None:
@@ -46,11 +63,23 @@ def require_steering_version(initialized: dict[str, object]) -> None:
         )
 
 
+def split_antigravity_model_effort(
+    cli_id: str,
+    *,
+    levels: tuple[str, ...] = ANTIGRAVITY_UNCONDITIONAL_EFFORT_LEVELS,
+) -> tuple[str, str | None]:
+    for level in levels:
+        suffix = f"-{level}"
+        if cli_id.endswith(suffix) and len(cli_id) > len(suffix):
+            return cli_id[: -len(suffix)], level
+    return cli_id, None
+
+
 def resolve_antigravity_cli_model(model: str, reasoning_effort: str | None = None) -> str:
     if not reasoning_effort:
         return model
-    base, _, effort = model.rpartition("-")
-    return f"{base if effort in {'low', 'medium', 'high', 'xhigh'} else model}-{reasoning_effort}"
+    base, effort = split_antigravity_model_effort(model, levels=_CLI_MODEL_EFFORT_LEVELS)
+    return f"{base if effort is not None else model}-{reasoning_effort}"
 
 
 # meiva:note

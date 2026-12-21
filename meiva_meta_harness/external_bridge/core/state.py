@@ -29,6 +29,7 @@ class Checkpoint:
     anchor: str
     seq: int
     status: str
+    usage_offset: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,20 +55,22 @@ class BridgeState:
         with self._read() as conn:
             row = object_of(
                 conn.execute(
-                    "SELECT offset, file_id, anchor, seq, status FROM checkpoint WHERE singleton = 1"
+                    "SELECT offset, file_id, anchor, seq, status, usage_offset "
+                    "FROM checkpoint WHERE singleton = 1"
                 ).fetchone
             )
         match row:
             case None:
-                return Checkpoint(0, "", "", 0, "")
+                return Checkpoint(0, "", "", 0, "", 0)
             case (
                 int() as offset,
                 str() as file_id,
                 str() as anchor,
                 int() as seq,
                 str() as status,
+                int() as usage_offset,
             ):
-                return Checkpoint(offset, file_id, anchor, seq, status)
+                return Checkpoint(offset, file_id, anchor, seq, status, usage_offset)
             case _:
                 raise ValueError("Malformed Bridge checkpoint")
 
@@ -88,11 +91,19 @@ class BridgeState:
                 "INSERT INTO event_outbox VALUES (?, ?)", (seq, event.model_dump_json())
             )
         _ = conn.execute(
-            "INSERT INTO checkpoint VALUES (1, ?, ?, ?, ?, ?) "
+            "INSERT INTO checkpoint VALUES (1, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(singleton) DO UPDATE SET offset = excluded.offset, "
             "file_id = excluded.file_id, anchor = excluded.anchor, "
-            "seq = excluded.seq, status = excluded.status",
-            (point.offset, point.file_id, point.anchor, seq, point.status),
+            "seq = excluded.seq, status = excluded.status, "
+            "usage_offset = excluded.usage_offset",
+            (
+                point.offset,
+                point.file_id,
+                point.anchor,
+                seq,
+                point.status,
+                point.usage_offset,
+            ),
         )
 
     def stage(
@@ -149,7 +160,7 @@ class BridgeState:
     def rebase(self, watermark: int) -> None:
         with self._write() as conn:
             _ = conn.execute("DELETE FROM event_outbox")
-            self._stage(conn, Checkpoint(0, "", "", watermark, ""), [BridgeProjectionReset()])
+            self._stage(conn, Checkpoint(0, "", "", watermark, "", 0), [BridgeProjectionReset()])
 
     def attempt(self, operation_id: str) -> tuple[str, bool] | None:
         with self._read() as conn:

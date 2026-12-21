@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.live_chat import LiveHostModel
 from base.api_contracts.host.host_capability_wire import RESTART_REQUEST_LIMIT
 from base.daemon.health import RouteHandler, start_health_server, stop_health_server
 from base.lm.harness.session import BackgroundItem
@@ -93,6 +94,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.provision import (
     ensure_bridge_workspace,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.quiesce import QuiesceGate, quiesce_route
+from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
+    HostRegistry,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.routes import (
     HostCommands,
     LocalRoutes,
@@ -142,6 +146,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat 
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     UserActivity,
+    WorkerIdentity,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules import (
     HostScheduleEngine,
@@ -421,6 +426,38 @@ def _bind_external_services(
     harness.standing_context = standing_context(harness.store.entries, bridge, shared_memory)
 
 
+def _bridge_model_persister(
+    registry: HostRegistry,
+    models: dict[UUID, LiveHostModel],
+    workers: dict[UUID, WorkerIdentity],
+) -> Callable[[UUID, str | None, str | None], bool]:
+    def persist(agent: UUID, model: str | None, reasoning_effort: str | None) -> bool:
+        if model is None and reasoning_effort is None:
+            return False
+        current = models.get(agent)
+        persisted = False
+        updated = registry.update_model(agent, model=model, reasoning_effort=reasoning_effort)
+        if updated is not None:
+            persisted, next_model, next_effort = updated
+        else:
+            next_model = (
+                model if model is not None else (None if current is None else current.model)
+            )
+            next_effort = reasoning_effort
+        mem_changed = False
+        if next_model is not None and next_model.strip() and len(next_model) <= 256:
+            live = LiveHostModel(model=next_model, reasoning_effort=next_effort)
+            if current != live:
+                models[agent] = live
+                mem_changed = True
+            if (worker := workers.get(agent)) is not None and worker.model != next_model:
+                workers[agent] = replace(worker, model=next_model)
+                mem_changed = True
+        return persisted or mem_changed
+
+    return persist
+
+
 def _peer_host_deliver(peer: PeerWorker | None) -> HostDeliverFn | None:
     if peer is None or peer.host_deliver is None:
         return None
@@ -552,6 +589,12 @@ async def _run_live_services(
             hub=clients.signals.hub,
             bridge_identity=clients.identity,
             bridge_background=bridge_background,
+            bridge_prices=usage.usage_ledger.prices,
+            on_bridge_model=_bridge_model_persister(
+                HostRegistry(home, darwin=process.darwin, now=process.clock.now),
+                harness.models,
+                worker_identities,
+            ),
             writes=writes,
             provider_roster=provider_roster,
             aliases=provisioned.aliases,

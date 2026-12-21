@@ -1,12 +1,14 @@
 """Shared contracts for the independently authenticated Bridge transport."""
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import UUID7, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import UUID7, BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.harness.arp.events import TaggedArpEvent
+from base.api_contracts.harness.model.reasoning_effort import EFFORT_VOCAB
 from base.api_contracts.harness.values import (
     MAX_UPLOAD_BYTES,
     AttachedRunStatus,
@@ -170,10 +172,49 @@ class BridgeStatus(BridgeWire):
     background_items: (
         Annotated[list[BridgeBackgroundItem], Field(max_length=MAX_BRIDGE_BACKGROUND_ITEMS)] | None
     ) = None
+    model: Annotated[str, StringConstraints(min_length=1, max_length=256, pattern=r"\S")] | None = (
+        Field(default=None, exclude_if=_unset)
+    )
+    reasoning_effort: (
+        Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"\S")] | None
+    ) = Field(default=None, exclude_if=_unset)
+
+    @field_validator("reasoning_effort")
+    @classmethod
+    def _validate_reasoning_effort(cls, value: str | None) -> str | None:
+        if value is not None and value not in EFFORT_VOCAB:
+            raise ValueError(f"Unknown reasoning effort: {value!r}")
+        return value
+
+
+class BridgeUsage(BridgeWire):
+    kind: Literal["usage"] = "usage"
+    call_id: NativeKey
+    occurred_at: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"\S")]
+    model: Annotated[str, StringConstraints(min_length=1, max_length=256, pattern=r"\S")] | None = (
+        None
+    )
+    input_tokens: Annotated[int, Field(ge=0)]
+    output_tokens: Annotated[int, Field(ge=0)]
+    cache_read_tokens: Annotated[int, Field(ge=0)] | None = None
+    cache_write_5m: Annotated[int, Field(ge=0)] = 0
+    cache_write_1h: Annotated[int, Field(ge=0)] = 0
+    cache_write_30m: Annotated[int, Field(ge=0)] = 0
+    reasoning_tokens: Annotated[int, Field(ge=0)] = 0
+    has_tokens: bool = True
+
+    @field_validator("occurred_at")
+    @classmethod
+    def _validate_occurred_at(cls, value: str) -> str:
+        parsed = datetime.fromisoformat(value)
+        if parsed.tzinfo is None:
+            raise ValueError("Bridge usage occurred_at must include a timezone offset")
+        return value
 
 
 type BridgePayload = Annotated[
-    BridgeArp | BridgeProjection | BridgeProjectionReset | BridgeStatus, Field(discriminator="kind")
+    BridgeArp | BridgeProjection | BridgeProjectionReset | BridgeStatus | BridgeUsage,
+    Field(discriminator="kind"),
 ]
 
 

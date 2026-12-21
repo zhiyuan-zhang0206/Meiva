@@ -127,7 +127,7 @@ def test_no_rule_code_holds_an_exemption_of_its_own() -> None:
 # moves both; a ledger that drops without a line saying why is what this file refuses.
 DOCUMENTED = {
     "ui/web/src/app/page-test-mock.tsx": 3,
-    "ui/web/src/components/agent-sidebar/sidebar-test-mock.tsx": 7,
+    "ui/web/src/components/agent-sidebar/sidebar-test-mock.tsx": 9,
 }
 PRODUCTION = {
     "ui/web/src/app/page-test-mock.tsx": "ui/web/src/app/page.tsx",

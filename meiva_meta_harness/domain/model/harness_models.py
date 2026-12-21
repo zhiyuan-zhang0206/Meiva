@@ -8,12 +8,16 @@ from base.agents.model.model_id import normalize_model_id
 from base.api_contracts.agent_contract import (
     ProbedHarnessModel,
 )
+from base.lm.harness.antigravity.config import (
+    ANTIGRAVITY_EFFORT_ORDER,
+    ANTIGRAVITY_UNCONDITIONAL_EFFORT_LEVELS,
+    split_antigravity_model_effort,
+)
 
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _AGY_MODEL_TOKEN_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
-_AGY_EFFORT_ORDER = ("minimal", "low", "medium", "high", "xhigh", "max", "ultra")
-_AGY_EFFORT_RANK = {level: index for index, level in enumerate(_AGY_EFFORT_ORDER)}
-_UNCONDITIONAL_EFFORT_SUFFIXES = frozenset({"minimal", "low", "medium", "high", "xhigh"})
+_AGY_EFFORT_RANK = {level: index for index, level in enumerate(ANTIGRAVITY_EFFORT_ORDER)}
+_UNCONDITIONAL_EFFORT_SUFFIXES = frozenset(ANTIGRAVITY_UNCONDITIONAL_EFFORT_LEVELS)
 
 
 class CatalogProbeResult(NamedTuple):
@@ -292,11 +296,7 @@ def _extract_agy_cli_id(line: str) -> str | None:
 
 
 def _split_agy_effort_suffix(cli_id: str) -> tuple[str, str | None]:
-    for level in _AGY_EFFORT_ORDER:
-        suffix = f"-{level}"
-        if cli_id.endswith(suffix) and len(cli_id) > len(suffix):
-            return cli_id[: -len(suffix)], level
-    return cli_id, None
+    return split_antigravity_model_effort(cli_id, levels=ANTIGRAVITY_EFFORT_ORDER)
 
 
 # meiva:note
