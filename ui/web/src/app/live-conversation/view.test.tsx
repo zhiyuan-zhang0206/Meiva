@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { Composer } from "@/components/conversation/composer";
 import { UnifiedComposerDock } from "@/components/conversation/dock/unified-composer-dock";
@@ -11,11 +11,14 @@ import type { AgentStepsSnapshot, PendingQuestion } from "@/lib/contracts/types"
 import { useStore } from "@/lib/state/store";
 import { createLiveChatClient, type LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent, TimelineItemV4, TimelinePageV4 } from "@/lib/transport/host/live-wire";
-import { WallClockProvider } from "@/lib/transport/transport-context";
+import { FakePage } from "@/lib/transport/tests/fake-page";
+import { PageProvider, WallClockProvider } from "@/lib/transport/transport-context";
 import { deferred, type Deferred } from "@/test-support/deferred";
+import { fakePagePort } from "@/test-support/page";
 
 import { useLiveConversation } from "./view";
 
+const port = fakePagePort();
 const AGENT = "0190a000-0000-7000-8000-00000045a121";
 const row: LiveChatAgent = {
   agent: AGENT,
@@ -85,14 +88,17 @@ function Harness({
 function renderHarness(
   client: ReturnType<typeof createLiveChatClient>,
   onReady?: (conv: ReturnType<typeof useLiveConversation>) => void,
+  page = new FakePage(),
 ) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderWithBrowser(
-    <WallClockProvider wallNow={() => Date.parse("2026-12-21T00:00:05Z")}>
-      <QueryClientProvider client={qc}>
-        <Harness client={client} onReady={onReady} />
-      </QueryClientProvider>
-    </WallClockProvider>,
+    <PageProvider page={fakePagePort(page)}>
+      <WallClockProvider wallNow={() => Date.parse("2026-12-21T00:00:05Z")}>
+        <QueryClientProvider client={qc}>
+          <Harness client={client} onReady={onReady} />
+        </QueryClientProvider>
+      </WallClockProvider>
+    </PageProvider>,
   );
 }
 
@@ -349,11 +355,13 @@ describe("useLiveConversation v4 single-track flow", () => {
     let state: ReturnType<typeof useLiveConversation> | undefined;
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     renderWithBrowser(
-      <WallClockProvider wallNow={() => Date.parse("2026-12-21T00:00:05Z")}>
-        <QueryClientProvider client={qc}>
-          <Harness client={client} onReady={(next) => { state = next; }} />
-        </QueryClientProvider>
-      </WallClockProvider>,
+      <PageProvider page={port}>
+        <WallClockProvider wallNow={() => Date.parse("2026-12-21T00:00:05Z")}>
+          <QueryClientProvider client={qc}>
+            <Harness client={client} onReady={(next) => { state = next; }} />
+          </QueryClientProvider>
+        </WallClockProvider>
+      </PageProvider>,
     );
     await waitFor(() => expect(emitFrame).toBeDefined());
     await waitFor(() => expect([state?.hasActiveWork, state?.canStop]).toEqual([false, false]));
@@ -494,11 +502,13 @@ describe("useLiveConversation v4 single-track flow", () => {
 
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const renderView = (active: LiveChatAgent) => (
-      <WallClockProvider wallNow={() => Date.parse("2026-12-21T00:00:05Z")}>
-        <QueryClientProvider client={qc}>
-          <StopHarness active={active} />
-        </QueryClientProvider>
-      </WallClockProvider>
+      <PageProvider page={port}>
+        <WallClockProvider wallNow={() => Date.parse("2026-12-21T00:00:05Z")}>
+          <QueryClientProvider client={qc}>
+            <StopHarness active={active} />
+          </QueryClientProvider>
+        </WallClockProvider>
+      </PageProvider>
     );
 
     const { rerender } = renderWithBrowser(renderView(busyAgent));
@@ -549,23 +559,20 @@ function resumableHost() {
 }
 
 describe("useLiveConversation in a page that was hidden", () => {
-  const show = (state: DocumentVisibilityState) => {
-    vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
-    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
-  };
   const question: PendingQuestion = {
     id: 7, title: "Ship it?", content: null, created_at: "2026-12-21T00:00:00Z", question: { type: "text" },
   };
   const reply = v4Item({ item_id: "a1", seq: "2", rev: "2", kind: "assistant_message", payload: "42" });
-  afterEach(() => { vi.restoreAllMocks(); });
 
   async function mount() {
     const source = resumableHost();
+    const page = new FakePage();
     let conv: ReturnType<typeof useLiveConversation> | undefined;
-    renderHarness(source.client, (next) => { conv = next; });
+    renderHarness(source.client, (next) => { conv = next; }, page);
     await waitFor(() => expect(source.streaming()).toBe(true));
     return {
       ...source,
+      show: (visible: boolean) => act(() => page.show(visible)),
       shown: () => ({
         rows: conv?.items.map((item) => item.payload),
         working: conv?.hasActiveWork,
@@ -577,12 +584,12 @@ describe("useLiveConversation in a page that was hidden", () => {
 
   it("shows the reply and no Working after a turn that started and ended meanwhile", async () => {
     const view = await mount();
-    show("hidden");
+    view.show(false);
     expect(view.streaming()).toBe(false);
     view.host.turn = "turn-1";
     view.host.rows.push(reply);
     view.host.turn = null;
-    show("visible");
+    view.show(true);
     await waitFor(() => expect(view.shown()).toEqual({ rows: ["6*7?", "42"], working: false, stop: false, questions: [] }));
     expect(view.host.pages).toBe(1);
   });
@@ -593,29 +600,29 @@ describe("useLiveConversation in a page that was hidden", () => {
     view.host.open = [question];
     act(view.sendState);
     await waitFor(() => expect(view.shown()).toEqual({ rows: ["6*7?"], working: true, stop: true, questions: [7] }));
-    show("hidden");
+    view.show(false);
     view.host.turn = null;
     view.host.open = [];
     view.host.rows.push(reply);
-    show("visible");
+    view.show(true);
     await waitFor(() => expect(view.shown()).toEqual({ rows: ["6*7?", "42"], working: false, stop: false, questions: [] }));
   });
 
   it("shows a question asked meanwhile, and none that was also answered meanwhile", async () => {
     const view = await mount();
-    show("hidden");
+    view.show(false);
     view.host.turn = "turn-1";
     view.host.open = [question];
-    show("visible");
+    view.show(true);
     await waitFor(() => expect(view.shown()).toEqual({ rows: ["6*7?"], working: true, stop: true, questions: [7] }));
     view.host.open = [];
     act(view.sendState);
     await waitFor(() => expect(view.shown().questions).toEqual([]));
 
-    show("hidden");
+    view.show(false);
     view.host.open = [{ ...question, id: 8 }];
     view.host.open = [];
-    show("visible");
+    view.show(true);
     await waitFor(() => expect(view.streaming()).toBe(true));
     expect(view.shown()).toEqual({ rows: ["6*7?"], working: true, stop: true, questions: [] });
   });
@@ -670,11 +677,13 @@ describe("useLiveConversation optimistic question submission", () => {
     useStore.setState({ questionDrafts: {}, questionPanelCollapsed: {} });
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     renderWithBrowser(
-      <WallClockProvider wallNow={() => Date.parse("2026-12-21T00:00:05Z")}>
-        <QueryClientProvider client={qc}>
-          <QuestionHarness />
-        </QueryClientProvider>
-      </WallClockProvider>,
+      <PageProvider page={port}>
+        <WallClockProvider wallNow={() => Date.parse("2026-12-21T00:00:05Z")}>
+          <QueryClientProvider client={qc}>
+            <QuestionHarness />
+          </QueryClientProvider>
+        </WallClockProvider>
+      </PageProvider>,
     );
     return { answers, qc };
   }
@@ -780,11 +789,13 @@ describe("useLiveConversation optimistic question submission", () => {
     useStore.setState({ questionDrafts: {}, questionPanelCollapsed: {} });
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 5 * 60_000 } } });
     const renderView = (active: LiveChatAgent) => (
-      <WallClockProvider wallNow={() => Date.parse("2026-12-21T00:00:05Z")}>
-        <QueryClientProvider client={qc}>
-          <SwitchHarness active={active} />
-        </QueryClientProvider>
-      </WallClockProvider>
+      <PageProvider page={port}>
+        <WallClockProvider wallNow={() => Date.parse("2026-12-21T00:00:05Z")}>
+          <QueryClientProvider client={qc}>
+            <SwitchHarness active={active} />
+          </QueryClientProvider>
+        </WallClockProvider>
+      </PageProvider>
     );
 
     const { rerender } = renderWithBrowser(renderView(agentA));

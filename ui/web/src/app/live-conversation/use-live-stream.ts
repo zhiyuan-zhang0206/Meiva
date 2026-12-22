@@ -1,14 +1,16 @@
 import { useEffect, useRef } from "react";
 
-import { useDocumentVisible } from "@/lib/layout/use-document-viewing";
 import type { LiveChatClient, LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
+import { usePageVisible } from "@/lib/transport/page-visible";
+import type { PageHandle } from "@/lib/transport/transport";
 
 const BACKOFF_MS = [1000, 2000, 4000, 8000, 15_000, 30_000];
 
 export function useLiveStream(
   row: LiveChatAgent | undefined,
   client: LiveChatClient,
+  page: PageHandle,
   afterRev: string | undefined,
   onFrame: (frame: LiveChatFrame) => void,
   onResync: () => void,
@@ -22,7 +24,7 @@ export function useLiveStream(
   const lastRevRef = useRef<string | undefined>(afterRev);
   // Over HTTP/1.1 a browser opens six connections per site, for all its tabs together. A stream
   // holds one, so a tab nobody sees gives its own back and catches up when it is shown again.
-  const visible = useDocumentVisible();
+  const visible = usePageVisible(page);
 
   useEffect(() => {
     lastRevRef.current = afterRev;

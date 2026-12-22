@@ -15,9 +15,11 @@ import type { ComponentType, ReactElement, ReactNode } from "react";
 
 import { BrowserProvider } from "@/lib/browser/browser-provider";
 import { fakeBrowser, type FakeBrowser } from "@/lib/browser/testing";
-import { WallClockProvider } from "@/lib/transport/transport-context";
+import { PageProvider, WallClockProvider } from "@/lib/transport/transport-context";
 
 import { ApiTestProvider } from "@/lib/transport/tests/fake-api";
+
+import { fakePagePort } from "./page";
 
 type Wrapper = ComponentType<{ children: ReactNode }>;
 
@@ -75,7 +77,7 @@ export interface ProvidersRenderOptions extends Omit<RenderOptions, "wrapper"> {
 
 // meiva:note
 // The full test door: the same providers the app's composition root mounts -- browser,
-// transport, wall clock and the query cache -- so a surface that reads host data is rendered
+// page, transport, wall clock and the query cache -- so a surface that reads host data is rendered
 // with fakes and values instead of a replaced module. `browser` is built once here (a new fake per render would change the provider's identity
 // every render) and returned, so a test can read what the component asked the page to do.
 export function renderWithProviders(
@@ -93,6 +95,7 @@ export function renderWithProviders(
     new QueryClient({
       defaultOptions: { queries: { retry: false, retryDelay: 0 }, mutations: { retry: false } },
     });
+  const page = fakePagePort();
   const Outer = wrapper;
   function Wrapper({ children }: { children: ReactNode }): ReactElement {
     const inner =
@@ -100,9 +103,11 @@ export function renderWithProviders(
     const cached = <QueryClientProvider client={qc}>{inner}</QueryClientProvider>;
     return (
       <BrowserProvider browser={browser}>
-        <ApiTestProvider>
-          {wallNow === undefined ? cached : <WallClockProvider wallNow={wallNow}>{cached}</WallClockProvider>}
-        </ApiTestProvider>
+        <PageProvider page={page}>
+          <ApiTestProvider>
+            {wallNow === undefined ? cached : <WallClockProvider wallNow={wallNow}>{cached}</WallClockProvider>}
+          </ApiTestProvider>
+        </PageProvider>
       </BrowserProvider>
     );
   }

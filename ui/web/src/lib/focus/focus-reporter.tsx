@@ -7,6 +7,7 @@ import { ATTENTION_HEARTBEAT_MS } from "../contracts/constants-generated";
 import { newOperationKey } from "../transport/operation-key";
 import { useApi, usePage, useWallNow } from "../transport/transport-context";
 import type { PageHandle } from "../transport/transport";
+import { usePageVisible } from "../transport/page-visible";
 import { attendedAgent, IDLE_CHECK_MS, INPUT_EVENTS, isIdle } from "./focus-plan";
 
 export function FocusReporter({ presentedAgentId }: { presentedAgentId: number | null }) {
@@ -57,17 +58,6 @@ export function FocusReporter({ presentedAgentId }: { presentedAgentId: number |
   }, [api, clientId, page]);
 
   return null;
-}
-
-function usePageVisible(page: PageHandle): boolean {
-  const [visible, setVisible] = useState(() => page.visibilityState === "visible");
-  useEffect(() => {
-    const sync = () => setVisible(page.visibilityState === "visible");
-    page.addEventListener("visibilitychange", sync);
-    sync();
-    return () => page.removeEventListener("visibilitychange", sync);
-  }, [page]);
-  return visible;
 }
 
 function useIdle(page: PageHandle): boolean {

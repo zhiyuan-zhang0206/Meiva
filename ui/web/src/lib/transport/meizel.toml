@@ -1,4 +1,4 @@
-exports = ["api.ts", "deploy-state.ts", "host", "operation-key.ts", "system-transport.ts", "tests", "transport-context.tsx", "transport.ts"]
+exports = ["api.ts", "deploy-state.ts", "host", "operation-key.ts", "page-visible.ts", "system-transport.ts", "tests", "transport-context.tsx", "transport.ts"]
 
 [uses]
 "api.ts" = ["api-error.ts", "host"]
@@ -7,6 +7,7 @@ exports = ["api.ts", "deploy-state.ts", "host", "operation-key.ts", "system-tran
 "host" = ["api-error.ts", "deploy-state.ts", "transport.ts"]
 "operation-key.test.ts" = ["operation-key.ts", "transport.ts"]
 "operation-key.ts" = ["system-transport.ts", "transport.ts"]
+"page-visible.ts" = ["transport.ts"]
 "system-transport.test.ts" = ["operation-key.ts", "system-transport.ts"]
 "system-transport.ts" = ["transport.ts"]
 "tests" = ["api.ts", "host", "transport-context.tsx"]

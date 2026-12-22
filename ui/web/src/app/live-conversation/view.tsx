@@ -10,7 +10,7 @@ import { CONVERSATION_RETENTION_MS } from "@/lib/layout/switch-budget";
 import { useStore } from "@/lib/state/store";
 import type { LiveChatClient, LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
-import { questionBatchIntent, useWallNow, type QuestionSubmitFeedback } from "@/lib/transport/transport-context";
+import { questionBatchIntent, usePage, useWallNow, type QuestionSubmitFeedback } from "@/lib/transport/transport-context";
 
 import { questionsQueryKey, refreshStaleQuestionsSteps, stepsQueryKey } from "./questions-steps";
 import { orderedTimelineItems } from "./timeline/timeline";
@@ -39,6 +39,7 @@ export function useLiveConversation(
   refreshRoster: () => void = () => undefined,
 ) {
   const wallNow = useWallNow();
+  const { page } = usePage();
   const queryClient = useQueryClient();
   const [olderRequest, setOlderRequest] = useState<{ scope: string; cursor: string; reader: boolean }>();
   const [inFlightQuestions, setInFlightQuestions] = useState<ReadonlyMap<string, readonly number[]>>(() => new Map());
@@ -105,6 +106,7 @@ export function useLiveConversation(
   useLiveStream(
     cached ? row : undefined,
     client,
+    page,
     cached?.headRev,
     handleFrame,
     resyncSnapshot,

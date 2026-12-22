@@ -1,1 +1,4 @@
 exports = ["browser.ts", "deferred.ts", "enter-key.ts", "page.ts", "render.tsx"]
+
+[uses]
+"render.tsx" = ["page.ts"]

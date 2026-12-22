@@ -1,8 +1,9 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { createLiveChatClient, type LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
+import { FakePage } from "@/lib/transport/tests/fake-page";
 
 import { useLiveStream } from "./use-live-stream";
 
@@ -13,11 +14,6 @@ const row: LiveChatAgent = {
   alias: "1",
   capabilities: { stop: true },
 };
-
-function showDocument(state: DocumentVisibilityState) {
-  vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
-  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
-}
 
 // Every stream stays open until the page closes it.
 function openStreams() {
@@ -43,20 +39,19 @@ const upsert = (rev: string): LiveChatFrame => ({
   },
 });
 
-afterEach(() => { vi.restoreAllMocks(); });
-
 it("closes the stream while the page is hidden and resumes from the last received revision", () => {
+  const page = new FakePage();
   const { client, streams, open } = openStreams();
   const onFrame = vi.fn();
-  renderHook(() => useLiveStream(row, client, "3", onFrame, () => undefined));
+  renderHook(() => useLiveStream(row, client, page, "3", onFrame, () => undefined));
   expect(open()).toHaveLength(1);
   act(() => { streams[0].emit(upsert("7")); });
 
-  showDocument("hidden");
+  act(() => page.show(false));
   expect(open()).toHaveLength(0);
 
-  showDocument("visible");
-  showDocument("visible");
+  act(() => page.show(true));
+  act(() => page.show(true));
   expect(streams).toHaveLength(2);
   expect(open()).toHaveLength(1);
   expect(streams[1].url).toContain("after_rev=7");
@@ -65,18 +60,19 @@ it("closes the stream while the page is hidden and resumes from the last receive
 });
 
 it("holds one stream at most while tabs are switched back and forth quickly", async () => {
+  const page = new FakePage();
   const { client, streams, open } = openStreams();
-  const { unmount } = renderHook(() => useLiveStream(row, client, "3", () => undefined, () => undefined));
+  const { unmount } = renderHook(() => useLiveStream(row, client, page, "3", () => undefined, () => undefined));
   for (let turn = 1; turn <= 20; turn += 1) {
-    showDocument("hidden");
+    act(() => page.show(false));
     expect(open()).toHaveLength(0);
-    showDocument("visible");
+    act(() => page.show(true));
     expect(open()).toHaveLength(1);
   }
   // Both events in one render, before React has reacted to the first.
   act(() => {
-    showDocument("hidden");
-    showDocument("visible");
+    page.show(false);
+    page.show(true);
   });
   await act(() => Promise.resolve());
   expect(open()).toHaveLength(1);
@@ -86,18 +82,19 @@ it("holds one stream at most while tabs are switched back and forth quickly", as
 });
 
 it("does not reconnect a failed stream while the page is hidden", async () => {
+  const page = new FakePage();
   vi.useFakeTimers();
   try {
     const scope = { roster: { agents: [row], unavailableHosts: [] } };
     const connect = vi.fn(() => Promise.reject(new Error("offline")));
     const client = createLiveChatClient(() => scope, () => Promise.reject(new Error("unexpected request")), connect);
-    renderHook(() => useLiveStream(row, client, "3", () => undefined, () => undefined));
+    renderHook(() => useLiveStream(row, client, page, "3", () => undefined, () => undefined));
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(connect).toHaveBeenCalledOnce();
-    showDocument("hidden");
+    act(() => page.show(false));
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(connect).toHaveBeenCalledOnce();
-    showDocument("visible");
+    act(() => page.show(true));
     expect(connect).toHaveBeenCalledTimes(2);
   } finally {
     vi.useRealTimers();
@@ -105,15 +102,17 @@ it("does not reconnect a failed stream while the page is hidden", async () => {
 });
 
 it("opens no stream in a tab that was opened in the background", () => {
+  const page = new FakePage();
   const { client, streams } = openStreams();
-  showDocument("hidden");
-  renderHook(() => useLiveStream(row, client, "3", () => undefined, () => undefined));
+  act(() => page.show(false));
+  renderHook(() => useLiveStream(row, client, page, "3", () => undefined, () => undefined));
   expect(streams).toHaveLength(0);
-  showDocument("visible");
+  act(() => page.show(true));
   expect(streams).toHaveLength(1);
 });
 
 it("opens stream with after_rev, advances lastRevRef on item_upsert, and triggers onResync", async () => {
+  const page = new FakePage();
   const seenUrls: string[] = [];
   const emitted: LiveChatFrame[] = [];
   const onResync = vi.fn();
@@ -149,7 +148,7 @@ it("opens stream with after_rev, advances lastRevRef on item_upsert, and trigger
     },
   );
 
-  renderHook(() => useLiveStream(row, client, "3", (frame) => emitted.push(frame), onResync));
+  renderHook(() => useLiveStream(row, client, page, "3", (frame) => emitted.push(frame), onResync));
   await waitFor(() => expect(onResync).toHaveBeenCalledOnce());
   expect(seenUrls[0]).toContain("after_rev=3");
   expect(emitted).toHaveLength(1);
@@ -157,6 +156,7 @@ it("opens stream with after_rev, advances lastRevRef on item_upsert, and trigger
 });
 
 it("does not open a stream before afterRev is loaded", () => {
+  const page = new FakePage();
   const streamSpy = vi.fn();
   const scope = { roster: { agents: [row], unavailableHosts: [] } };
   const client = createLiveChatClient(
@@ -164,6 +164,6 @@ it("does not open a stream before afterRev is loaded", () => {
     () => Promise.reject(new Error("unexpected request")),
     streamSpy,
   );
-  renderHook(() => useLiveStream(row, client, undefined, () => undefined, () => undefined));
+  renderHook(() => useLiveStream(row, client, page, undefined, () => undefined, () => undefined));
   expect(streamSpy).not.toHaveBeenCalled();
 });

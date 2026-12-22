@@ -7,6 +7,7 @@ import type { AttentionFocusIn } from "../contracts/types";
 import { ATTENTION_HEARTBEAT_MS } from "../contracts/constants-generated";
 import { useStore } from "../state/store";
 import { transport } from "@/lib/transport/tests/fake-api";
+import { FakePage } from "@/lib/transport/tests/fake-page";
 
 import type { Api } from "../transport/api";
 import { ApiProvider, PageProvider, WallClockProvider } from "../transport/transport-context";
@@ -17,26 +18,6 @@ let posts: (number | null)[];
 let keepalivePosts: { agentId: number | null; keepalive?: boolean }[];
 let browser: FakeBrowser;
 let page: FakePage;
-
-// meiva:note
-// A page whose visibility and focus the test flips by hand.
-class FakePage extends EventTarget {
-  visibilityState: DocumentVisibilityState = "visible";
-  readonly defaultView = new EventTarget();
-  private focused = true;
-
-  hasFocus(): boolean { return this.focused; }
-
-  focus(focused: boolean): void {
-    this.focused = focused;
-    this.defaultView.dispatchEvent(new Event(focused ? "focus" : "blur"));
-  }
-
-  show(visible: boolean): void {
-    this.visibilityState = visible ? "visible" : "hidden";
-    this.dispatchEvent(new Event("visibilitychange"));
-  }
-}
 
 function mount() {
   const api: Api = {

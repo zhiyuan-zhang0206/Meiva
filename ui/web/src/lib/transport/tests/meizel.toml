@@ -1,1 +1,1 @@
-exports = ["fake-api.tsx", "wall-clock-render.tsx"]
+exports = ["fake-api.tsx", "fake-page.ts", "wall-clock-render.tsx"]

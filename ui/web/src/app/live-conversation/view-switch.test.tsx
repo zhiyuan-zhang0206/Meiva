@@ -4,8 +4,9 @@ import { describe, expect, it } from "vitest";
 
 import { createLiveChatClient, type LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent, TimelineItemV4, TimelinePageV4 } from "@/lib/transport/host/live-wire";
-import { WallClockProvider } from "@/lib/transport/transport-context";
+import { PageProvider, WallClockProvider } from "@/lib/transport/transport-context";
 import { deferred, type Deferred } from "@/test-support/deferred";
+import { fakePagePort } from "@/test-support/page";
 import { renderWithBrowser } from "@/test-support/render";
 
 import { useLiveConversation } from "./view";
@@ -93,12 +94,15 @@ function mount() {
       </>
     );
   }
+  const port = fakePagePort();
   const view = (active: LiveChatAgent) => (
-    <WallClockProvider wallNow={() => Date.parse("2026-12-21T00:00:05Z")}>
-      <QueryClientProvider client={queryClient}>
-        <Harness active={active} />
-      </QueryClientProvider>
-    </WallClockProvider>
+    <PageProvider page={port}>
+      <WallClockProvider wallNow={() => Date.parse("2026-12-21T00:00:05Z")}>
+        <QueryClientProvider client={queryClient}>
+          <Harness active={active} />
+        </QueryClientProvider>
+      </WallClockProvider>
+    </PageProvider>
   );
   const { rerender } = renderWithBrowser(view(agentA));
   const readsOf = (agent: LiveChatAgent) => reads.filter((read) => read.path.includes(agent.agent));
