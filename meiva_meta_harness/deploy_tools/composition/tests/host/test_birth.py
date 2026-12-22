@@ -1,11 +1,13 @@
 import asyncio
 import json
 import os
-from collections.abc import Callable
-from contextlib import nullcontext
-from dataclasses import dataclass
+import threading
+from collections.abc import Callable, Generator
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Lock
 from typing import cast
 from uuid import UUID
 
@@ -544,6 +546,70 @@ async def test_managed_birth_service_distinguishes_unauthorized_from_unavailable
         _ = empty_birth.authorize_remote_spawn(empty_parent.agent, spawn)
     with pytest.raises(RuntimeError, match="no local child birth harnesses are configured"):
         _ = await empty_birth.create_external_child(spawn, spawner=empty_parent.agent)
+
+
+# The host's gate waits forever, so a held gate freezes the event loop and the test with it. This
+# one gives up instead: a deadlock is a `TimeoutError` at the coroutine that would have frozen.
+class _BoundedGate:
+    def __init__(self) -> None:
+        self._lock = Lock()
+
+    def __enter__(self) -> None:
+        if not self._lock.acquire(timeout=1.5):
+            raise TimeoutError("the commit gate is held by a birth that waits for this event loop")
+
+    def __exit__(self, *_exc: object) -> None:
+        self._lock.release()
+
+
+async def test_a_birth_never_holds_the_commit_gate_across_the_event_loop(tmp_path: Path) -> None:
+    numbering = AgentNumbering("a" * 64, 100, (("mini", 0),))
+    request, state, parent = _managed_birth_state(tmp_path, numbering=numbering)
+    opened = birth_writer(request, state.config)
+    writes = replace(opened, node=replace(opened.node, commit_gate=_BoundedGate()))
+    provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
+    loop = asyncio.get_running_loop()
+    in_scope = asyncio.Event()
+    contending = threading.Event()
+
+    @contextmanager
+    def caller_scope() -> Generator[None]:
+        with writes.local_turn_transaction(parent.agent, write=False):
+            _ = loop.call_soon_threadsafe(in_scope.set)
+            yield
+
+    # The birth allocates its Agent inside the scope, so it cannot finish before the contender runs.
+    def allocate() -> UUID:
+        assert contending.wait(timeout=5)
+        return _BIRTH_AGENT
+
+    async def noop_register(_entry: AgentConfig) -> None:
+        return None
+
+    async def contend_on_the_loop() -> None:
+        _ = await in_scope.wait()
+        contending.set()
+        with writes.local_turn_transaction(parent.agent, write=False):
+            pass
+
+    birth = ManagedBirthService(
+        state,
+        writes,
+        provisioned.aliases,
+        lambda: datetime(2026, 12, 22, tzinfo=UTC),
+        allocate,
+        noop_register,
+        asyncio.Event(),
+    )
+    spawn = SpawnAgent(harness=Harness.CODEX, model="child-model", label="worker")
+    async with asyncio.TaskGroup() as tasks:
+        child = tasks.create_task(birth.create_child(parent.agent, spawn, caller_scope))
+        _ = tasks.create_task(contend_on_the_loop())
+
+    (born,) = state.registry.managed_children()
+    assert born.agent == _BIRTH_AGENT
+    assert born.managed_birth is not None
+    assert born.managed_birth.alias == child.result()
 
 
 @dataclass(frozen=True, slots=True)

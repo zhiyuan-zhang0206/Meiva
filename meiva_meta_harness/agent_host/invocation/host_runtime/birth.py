@@ -291,6 +291,11 @@ def prepare_managed_birth(
     return ManagedBirthState(combined, profiles, registry)
 
 
+# meiva:note
+# A caller scope holds the host's commit gate, a plain `threading.Lock`, from its entry to its
+# exit. Enter it, do the work and leave it inside one worker-thread call. Held across an `await`
+# on the event loop, it deadlocks the host: the next coroutine that takes the gate blocks the
+# loop, and only the loop can resume the holder.
 type BirthCallerScope = Callable[[], AbstractContextManager[None]]
 
 
@@ -577,18 +582,23 @@ class ManagedBirthService:
                 raise result
             return result
 
+    def _birth_in_scope(
+        self, prepare: Callable[[], PreparedBirth], scope: BirthCallerScope
+    ) -> tuple[AgentConfig, int]:
+        with scope():
+            prepared = prepare()
+            try:
+                return self._commit_prepared(prepared)
+            except BaseException:
+                _discard_birth_workspace(prepared.workspace)
+                raise
+
     async def _commit_prepared_birth(
         self,
         prepare: Callable[[], PreparedBirth],
         scope: BirthCallerScope,
     ) -> tuple[AgentConfig, int]:
-        with scope():
-            prepared = await asyncio.to_thread(prepare)
-            try:
-                entry, alias = await asyncio.to_thread(self._commit_prepared, prepared)
-            except BaseException:
-                _ = await asyncio.to_thread(_discard_birth_workspace, prepared.workspace)
-                raise
+        entry, alias = await asyncio.to_thread(self._birth_in_scope, prepare, scope)
         if entry.agent not in self._entries:
             await self._register(entry)
             self._entries[entry.agent] = entry
