@@ -193,12 +193,16 @@ def test_owners_and_readers_pass(path: str, source: str) -> None:
         ("memory_search/app.py", "meiva_meta_harness.derived.memory_search.store", False),
         ("memory_search/app.py", "meiva_meta_harness.derived.memory_search.cache", True),
         ("memory_search/store.py", "base.api_contracts.memory_search", False),
-        ("memory_search/store.py", "meiva_harness.derived.memory_indexer.backends.base", True),
-        ("memory_search/store.py", "meiva_harness.derived.memory_indexer.backends.numpy", True),
-        ("memory_search/daemon.py", "base.embeddings.gemini", False),
-        ("memory_indexer/embeddings/factory.py", "base.embeddings.vectors", False),
+        ("memory_search/store.py", "meiva_meta_harness.derived.memory_indexer.backends.base", True),
         (
-            "memory_indexer/embeddings/factory.py",
+            "memory_search/store.py",
+            "meiva_meta_harness.derived.memory_indexer.backends.numpy",
+            True,
+        ),
+        ("memory_search/daemon.py", "base.embeddings.gemini", False),
+        ("memory_indexer/embeddings/gemini.py", "base.embeddings.vectors", False),
+        (
+            "memory_indexer/embeddings/gemini.py",
             "meiva_meta_harness.derived.memory_search.store",
             True,
         ),
@@ -210,20 +214,18 @@ def test_derived_service_uses_are_enforced_by_meizel(
     init = run_bounded(["git", "init", "--quiet", str(tmp_path)], timeout=10, capture_output=True)
     assert init.returncode == 0, init.stderr
     mmh = "meiva_meta_harness/derived/"
-    mh = "meiva_harness/derived/"
     checkout = pytestconfig.rootpath
-    paths = [path for path in tracked_files(checkout) if path.startswith((mmh, mh, "base/"))]
+    paths = [path for path in tracked_files(checkout) if path.startswith((mmh, "base/"))]
     manifests = (
         "meizel.toml",
         "base/meizel.toml",
-        "meiva_harness/meizel.toml",
         "meiva_meta_harness/meizel.toml",
     )
     for rel in (*manifests, *(path for path in paths if path.endswith("/meizel.toml"))):
         file = tmp_path / rel
         file.parent.mkdir(parents=True, exist_ok=True)
         _ = file.write_bytes((checkout / rel).read_bytes())
-    source = (mh if src.startswith("memory_indexer/") else mmh) + src
+    source = mmh + src
     mutant = tmp_path / source
     _ = mutant.write_text(f"import {target}\n", encoding="utf-8")
     result = analyze(Universe(GitRepo(tmp_path), [*manifests, *paths]), changed={source}, jobs=1)

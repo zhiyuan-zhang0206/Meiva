@@ -19,7 +19,7 @@ from base.db.sqlite.schema import SchemaVersionError
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Meiva Harness")
     command = parser.add_mutually_exclusive_group(required=True)
-    parser.epilog = "Subcommands: session --spec ABS, memory-indexer [options]"
+    parser.epilog = "Subcommands: session --spec ABS"
     _ = command.add_argument(
         "--records", action="store_true", help="Read committed record evidence"
     )
@@ -96,11 +96,6 @@ def _one_shot(command: str) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else argv
-    if arguments[:1] == ["memory-indexer"]:
-        from meiva_harness.derived.memory_indexer.daemon import main as indexer_main
-
-        indexer_main(arguments[1:])
-        return 0
     parser = _parser()
     if arguments[:1] == ["session"]:
         session = argparse.ArgumentParser(prog="meiva-harness session")

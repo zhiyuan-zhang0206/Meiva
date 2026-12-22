@@ -1,4 +1,4 @@
-"""Placement of Host services and the Meiva Harness memory indexer."""
+"""Placement of Host services."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ from pathlib import Path
 __all__ = ["build", "unit_of"]
 
 _MMH = "meiva_meta_harness"
-_MH = "meiva_harness"
 _MMH_SERVICES = frozenset(
     {
         "agent_host",
@@ -22,13 +21,10 @@ _MMH_SERVICES = frozenset(
 )
 _GROUPS = frozenset({"derived", "desktop", "entrypoints"})
 _EXTERNAL_MCP = f"{_MMH}.browser_http.external_mcp"
-_INDEXER = f"{_MH}.derived.memory_indexer"
 
 
 def unit_of(parts: list[str]) -> str:
     """Return the service containing a module, or its application package."""
-    if parts[:3] == [_MH, "derived", "memory_indexer"]:
-        return _INDEXER
     if parts[:3] == [_MMH, "browser_http", "external_mcp"]:
         return _EXTERNAL_MCP
     if parts[0] == _MMH and len(parts) > 1 and parts[1] in _MMH_SERVICES:
@@ -38,7 +34,7 @@ def unit_of(parts: list[str]) -> str:
 
 
 def build(repo: Path) -> set[str]:
-    """Enumerate the physically present service units in the two packages."""
+    """Enumerate the physically present service units in the Host package."""
     units: set[str] = set()
     for service in _MMH_SERVICES:
         directory = repo / _MMH / service
@@ -54,6 +50,4 @@ def build(repo: Path) -> set[str]:
                 units.add(f"{_MMH}.{service}.{path.stem}")
     if (repo / _MMH / "browser_http" / "external_mcp").is_dir():
         units.add(_EXTERNAL_MCP)
-    if (repo / _MH / "derived" / "memory_indexer").is_dir():
-        units.add(_INDEXER)
     return units

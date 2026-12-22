@@ -270,7 +270,6 @@ class _Harness:
         sha: str,
         config: RootConfig,
         _run: object,
-        _uid: int,
     ) -> Path | None:
         self.events.append(f"stage:harness:{sha}")
         if self.stage_entered is not None:
@@ -632,7 +631,6 @@ def test_stage_requires_disk_headroom_and_keeps_the_uploaded_archive(
             include_bridges=False,
             config=harness.config,
             run_subprocess=harness.effects.run_subprocess,
-            uid=_UID,
             steps=harness.effects.stage_steps,
             disk_free_bytes=disk_free,
         )

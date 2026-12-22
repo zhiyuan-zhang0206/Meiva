@@ -1,11 +1,10 @@
-exports = ["__init__.py", "agent", "cli.py", "derived", "features", "history", "input_composer", "lm", "messages", "process.py", "record_wire.py", "runtime.py", "sdk", "storage", "tests"]
+exports = ["__init__.py", "agent", "cli.py", "features", "history", "input_composer", "lm", "messages", "process.py", "record_wire.py", "runtime.py", "sdk", "storage", "tests"]
 
 [uses]
 "__main__.py" = ["cli.py"]
 "agent" = ["context", "history", "input_composer", "lm", "messages", "storage"]
-"cli.py" = ["derived", "process.py", "prompt_wire.py", "record_wire.py", "sdk"]
+"cli.py" = ["process.py", "prompt_wire.py", "record_wire.py", "sdk"]
 "context" = ["history", "messages"]
-"derived" = ["lm"]
 "features" = ["agent", "input_composer", "lm", "messages", "sdk"]
 "history" = ["lm", "messages"]
 "input_composer" = ["history", "lm", "messages"]

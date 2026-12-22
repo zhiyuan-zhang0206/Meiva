@@ -1,8 +1,7 @@
-exports = ["context", "credentials.py", "host_sdk.py", "indexer_launch.py", "lifecycle.py", "model", "notes", "packages", "sdk", "sessions", "tests", "to_user", "turn_progress.py", "turn_resources.py"]
+exports = ["context", "credentials.py", "host_sdk.py", "lifecycle.py", "model", "notes", "packages", "sdk", "sessions", "tests", "to_user", "turn_progress.py", "turn_resources.py"]
 
 
 [uses]
 "context" = ["sdk", "turn_progress.py", "turn_resources.py"]
-"indexer_launch.py" = ["credentials.py"]
 "notes" = ["packages"]
 "tests" = ["host_sdk.py", "turn_resources.py"]

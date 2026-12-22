@@ -3,7 +3,7 @@
 #
 # One protocol (`EmbeddingProvider`), implemented by Gemini Embedding 2
 # (`gemini-embedding-2`, 3072d). The indexer daemon takes its document-batch
-# provider from `meiva_harness.derived.memory_indexer.embeddings.gemini`;
+# provider from `meiva_meta_harness.derived.memory_indexer.embeddings.gemini`;
 # `memory-search` uses `base.embeddings.gemini.GeminiQueryEmbedder` directly
 # for its async `POST /v1/search_text` query path.
 #
@@ -12,7 +12,7 @@
 # `fingerprint` identifies the semantic space uniquely — a provider switch
 # changes the space even at the same dim, so the indexer records the
 # fingerprint per index row and re-embeds any row whose fingerprint differs
-# (see `meiva_harness.derived.memory_indexer.daemon` and `backends.base`). Storage
+# (see `meiva_meta_harness.derived.memory_indexer.daemon` and `backends.base`). Storage
 # backends receive `dim` + `fingerprint` at construction via
 # the indexer at startup, never by importing provider
 # constants.

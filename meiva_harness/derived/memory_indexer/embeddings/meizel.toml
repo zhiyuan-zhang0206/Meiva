@@ -1,8 +1,0 @@
-exports = ["factory.py", "gemini.py", "tests"]
-
-[uses]
-"factory.py" = ["gemini.py"]
-"tests" = ["factory.py", "gemini.py"]
-
-[purity]
-"__init__.py" = "strict"

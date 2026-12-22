@@ -1,0 +1,7 @@
+exports = ["gemini.py", "tests"]
+
+[uses]
+"tests" = ["gemini.py"]
+
+[purity]
+"__init__.py" = "strict"

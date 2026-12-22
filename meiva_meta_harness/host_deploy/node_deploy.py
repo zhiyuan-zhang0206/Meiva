@@ -148,6 +148,29 @@ def run_backend_preflight(
         raise RuntimeError(f"Release preflight failed (exit={code}): {output.strip()}")
 
 
+def run_harness_preflight(
+    candidate: Path,
+    sha: str,
+    *,
+    homes: ProcessHomes,
+    config: LocalDeployConfig,
+    run_subprocess: SubprocessRunner,
+) -> None:
+    """Start the installed Meiva Harness once and require it to report the release's own commit."""
+    code, output = run_subprocess(
+        [str(candidate), "--version"],
+        process_environment(
+            ProcessKind.DEPLOY_CHILD,
+            environ={**os.environ, **config.env, "PATH": config.extra_path},
+            homes=homes,
+        ),
+        cwd=candidate.parents[1],
+        operation=DeployOperation.PREFLIGHT,
+    )
+    if code or output.strip() != f"Meiva Harness ARP 2 ({sha})":
+        raise ValueError(f"MH version preflight failed: {output.strip()}")
+
+
 def host_plist_path(layout: HostLayout, release_id: str) -> Path:
     """Where prepare leaves the host plist the staged release derived; activation installs it."""
     return layout.deploy_runs_dir / f"{release_id}.host.plist"

@@ -165,7 +165,6 @@ def _stage_response(
             include_bridges=include_bridges,
             config=config,
             run_subprocess=effects.run_subprocess,
-            uid=effects.uid,
             steps=effects.stage_steps,
         )
     except ValueError as exc:

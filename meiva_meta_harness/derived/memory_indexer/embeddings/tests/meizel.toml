@@ -1,0 +1,5 @@
+exports = ["test_embeddings.py"]
+
+[uses]
+"embeddings" = ["test_embeddings.py"]
+"test_explicit_inputs.py" = ["test_embeddings.py"]

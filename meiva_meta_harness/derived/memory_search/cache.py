@@ -1,4 +1,4 @@
-# meiva:link meiva_harness/docs/memory_indexer/memory_indexer.md
+# meiva:link meiva_meta_harness/docs/services/gateway_side/memory_indexer/memory_indexer.md
 
 from __future__ import annotations
 

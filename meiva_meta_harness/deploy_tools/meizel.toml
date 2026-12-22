@@ -7,5 +7,5 @@ exports = ["__init__.py", "cli.py", "composition", "contracts.py", "deploy_repor
 
 [roots]
 "__main__.py" = { kinds = ["argv"], why = "the `__main__` guard reads argv[1:] once and hands it to main" }
-"cli.py" = { kinds = ["argv", "environ", "home", "pid", "platform"], why = "deployment command reads its arguments and environment, resolves account and Host homes, and chooses the local supervisor" }
+"cli.py" = { kinds = ["argv", "environ", "home", "pid"], why = "deployment command reads its arguments and environment and resolves account and Host homes" }
 "node_deploy.py" = { kinds = ["clock", "environ", "home", "pid", "platform"], why = "host deployer helpers read UTC timestamps for release IDs and timeouts, resolve default home paths, choose the platform supervisor, and run detached activation/launchctl commands" }

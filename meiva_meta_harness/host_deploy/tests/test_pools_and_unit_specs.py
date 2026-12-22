@@ -22,7 +22,6 @@ from meiva_meta_harness.host_deploy.plist import (
     UnitSpecContext,
     discover_installed_services,
     make_unit_context,
-    memory_indexer_command,
     render_unit_content,
     render_unit_spec,
     sidecar_plist_label,
@@ -277,7 +276,7 @@ def test_machine_sidecar_specs_always_carry_machine_name(tmp_path: Path, kind: s
         _ = render_unit_content(kind, _unit_context(tmp_path, node="  "))
 
 
-@pytest.mark.parametrize("kind", ["memory-search"])
+@pytest.mark.parametrize("kind", ["memory-indexer", "memory-search"])
 def test_credential_sidecar_specs_render_key_switch_from_file(tmp_path: Path, kind: str) -> None:
     context = _unit_context(tmp_path)
     assert context.credentials_file is not None
@@ -289,15 +288,9 @@ def test_credential_sidecar_specs_render_key_switch_from_file(tmp_path: Path, ki
     assert "--credentials-file" in no_key_args and "--require-api-key" not in no_key_args
 
 
-def test_memory_indexer_requires_credentials_file_and_gemini_key(tmp_path: Path) -> None:
-    context = _unit_context(tmp_path, keys=("GEMINI_API_KEY",))
-    command = memory_indexer_command(context, tmp_path / "meiva-harness")
-    assert "--require-api-key" in command
-    assert "--embedding-backend" not in command
+def test_memory_indexer_requires_a_credentials_file(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="credentials_file"):
-        _ = memory_indexer_command(
-            _unit_context(tmp_path, credentials=False), tmp_path / "meiva-harness"
-        )
+        _ = render_unit_content("memory-indexer", _unit_context(tmp_path, credentials=False))
 
 
 def test_the_unit_spec_table_covers_every_sidecar_and_installs_a_spec(tmp_path: Path) -> None:
@@ -498,16 +491,14 @@ def test_memory_search_shared_mode_plist_and_fail_closed_config(tmp_path: Path) 
 
 
 def test_memory_indexer_shared_mode_plist_uses_loopback_and_token_file(tmp_path: Path) -> None:
-    from meiva_meta_harness.host_deploy.plist import render_memory_indexer
-
     base, shared_ctx, token_file = _shared_memory_context(tmp_path)
-    indexer_unit = render_memory_indexer(shared_ctx, tmp_path / "meiva-harness", uid=501)
-    indexer_args = _plist_arguments(indexer_unit.content)
+    indexer_plist = render_unit_content("memory-indexer", shared_ctx)
+    indexer_args = _module_args(indexer_plist)
     assert indexer_args[indexer_args.index("--token-file") + 1] == str(token_file)
     assert indexer_args[indexer_args.index("--search-uri") + 1] == "http://127.0.0.1:19531"
     assert indexer_args[indexer_args.index("--credentials-file") + 1] == str(
         shared_ctx.credentials_file
     )
     assert "--require-api-key" in indexer_args
-    assert "fixture-secret" not in _plist_env(indexer_unit.content).values()
-    assert "--token-file" not in memory_indexer_command(base, tmp_path / "meiva-harness")
+    assert "fixture-secret" not in _plist_env(indexer_plist).values()
+    assert "--token-file" not in _module_args(render_unit_content("memory-indexer", base))

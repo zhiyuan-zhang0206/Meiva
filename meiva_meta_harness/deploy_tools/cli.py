@@ -4,7 +4,6 @@ import argparse
 import json
 import os
 import sys
-import time
 from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
@@ -255,23 +254,14 @@ def main(argv: Sequence[str]) -> int:
     _ = parser.parse_args(list(argv), namespace=args)
 
     if args.command == "harness":
-        from base.native_process.os_platform import Platform
-        from meiva_meta_harness.host_deploy import default_run_subprocess, select_deployment
+        from meiva_meta_harness.host_deploy import default_run_subprocess
 
-        platform = Platform.current().system
         result = install_harness(
             source=args.source,
             sha=args.harness_sha,
             host_home=args.home,
             user_home=resolved_user_home,
-            uid=os.geteuid(),
             run=default_run_subprocess,
-            indexer_backend=lambda: select_deployment(
-                platform=platform,
-                run_subprocess=default_run_subprocess,
-                sleep=time.sleep,
-                monotonic=time.monotonic,
-            ),
         )
         _ = sys.stdout.write(f"{result}\n")
         return 0

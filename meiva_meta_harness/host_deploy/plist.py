@@ -38,13 +38,14 @@ def host_plist_label(node_name: str) -> str:
 SIDECAR_MODULES: Final[dict[str, str]] = {
     "browser": "meiva_meta_harness.desktop.browser.daemon",
     "computer-mcp": "meiva_meta_harness.desktop.computer.mcp_daemon",
+    "memory-indexer": "meiva_meta_harness.derived.memory_indexer.daemon",
     "memory-search": "meiva_meta_harness.derived.memory_search.daemon",
     "pty-sessions": "meiva_meta_harness.pty_sessions.daemon",
 }
 
 
 def sidecar_plist_label(node_name: str, kind: str) -> str:
-    if kind != "memory-indexer" and kind not in SIDECAR_MODULES:
+    if kind not in SIDECAR_MODULES:
         raise ValueError(f"Unknown sidecar kind: {kind}")
     return f"meiva.host.{validate_node_name(node_name)}.sidecar.{kind}"
 
@@ -318,40 +319,15 @@ def _sidecar_args(context: UnitSpecContext, kind: str) -> list[str]:
         return ["--machine-name", node]
     if kind == "pty-sessions":
         return []
+    if kind == "memory-indexer":
+        if not isinstance(config, MemoryIndexerSidecarConfig):
+            raise TypeError("memory-indexer sidecar requires its typed deploy config")
+        return _memory_indexer_args(context, config)
     if kind == "memory-search":
         if not isinstance(config, MemorySearchSidecarConfig):
             raise TypeError("memory-search sidecar requires its typed deploy config")
         return _memory_search_args(context, config)
     raise ValueError(f"Unknown sidecar kind: {kind}")
-
-
-def memory_indexer_command(context: UnitSpecContext, executable: Path) -> tuple[str, ...]:
-    config = context.deploy.sidecars.memory_indexer
-    if config is None:
-        raise ValueError("The memory indexer requires its deploy configuration")
-    return (str(executable), "memory-indexer", *_memory_indexer_args(context, config))
-
-
-def render_memory_indexer(context: UnitSpecContext, executable: Path, *, uid: int) -> UnitSpec:
-    kind = SidecarKind("memory-indexer")
-    label = sidecar_plist_label(context.node, kind.value)
-    logs = context.host_home / "logs"
-    content = render_unit_plist(
-        label=label,
-        program_arguments=memory_indexer_command(context, executable),
-        working_directory=executable.parents[2],
-        stdout_path=logs / "sidecar-memory-indexer.out.log",
-        stderr_path=logs / "sidecar-memory-indexer.err.log",
-        environment=memory_indexer_environment(context),
-        lifecycle=unit_lifecycle(ProcessKind.SIDECAR, sidecar=kind),
-    )
-    return UnitSpec(
-        ServiceRef(label, uid), context.agents_dir / f"{label}.plist", content, mode=0o600
-    )
-
-
-def memory_indexer_environment(context: UnitSpecContext) -> dict[str, str]:
-    return _process_env(context, ProcessKind.SIDECAR, sidecar=SidecarKind("memory-indexer"))
 
 
 def _sidecar_launch(context: UnitSpecContext, kind: str, module: str) -> UnitLaunch:

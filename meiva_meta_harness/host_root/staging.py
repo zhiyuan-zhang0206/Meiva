@@ -6,7 +6,6 @@ import shutil
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from pydantic import TypeAdapter
 
@@ -14,7 +13,6 @@ from base.host.env.process_lifecycle import DeployOperation
 from base.host.env.processes import ProcessHomes
 from base.native_process.loaded_commit import RELEASE_RECORD, read_release_record
 from base.paths import harness_root
-from meiva.support.credentials import read_host_credentials
 from meiva_meta_harness.host_deploy import (
     DiskFreeLookup,
     GitSha,
@@ -27,12 +25,9 @@ from meiva_meta_harness.host_deploy import (
     host_plist_path,
     install_unit_venv,
     install_web_output,
-    make_unit_context,
-    memory_indexer_command,
-    memory_indexer_environment,
     read_symlink_target,
-    render_memory_indexer,
     run_backend_preflight,
+    run_harness_preflight,
     run_host_preflight,
     safe_extract_tar_gz,
     validate_release_id,
@@ -46,7 +41,7 @@ from .config import RootConfig
 
 _SHA_ADAPTER: TypeAdapter[str] = TypeAdapter(GitSha)
 
-HarnessStageFn = Callable[[Path, str, RootConfig, SubprocessRunner, int], Path | None]
+HarnessStageFn = Callable[[Path, str, RootConfig, SubprocessRunner], Path | None]
 WebPoolStageFn = Callable[[Path, RootConfig, SubprocessRunner], None]
 HostStageFn = Callable[[Path, str, str, RootConfig, SubprocessRunner], Path]
 BridgeStageFn = Callable[[Path, str, str, RootConfig, SubprocessRunner], tuple[str, ...]]
@@ -94,87 +89,11 @@ def _validate_archive_sha(source_root: Path, expected_sha: str) -> None:
         raise ValueError(f"Release archive commit {record.commit} != {expected_sha}")
 
 
-def _validate_indexer_candidate(
-    config: RootConfig,
-    candidate: Path,
-    *,
-    run: SubprocessRunner,
-    uid: int,
-) -> None:
-    if config.deploy.sidecars.memory_indexer is None:
-        return
-    credentials = read_host_credentials(
-        config.host_home,
-        None
-        if config.credentials_file is None
-        else config.credentials_file.relative_to(config.host_home),
-        uid=uid,
-    )
-    context = make_unit_context(
-        host_home=config.host_home,
-        user_home=config.user_home,
-        config_path=config.config_path,
-        node=config.node,
-        deploy=config.deploy,
-        agents_dir=config.agents_dir,
-        credentials_file=config.credentials_file,
-        credentials=credentials,
-        memory_search_uri=config.memory_search_uri,
-    )
-    executable, command, *args = memory_indexer_command(context, candidate)
-    code, output = run(
-        [executable, command, "--check-config", *args],
-        memory_indexer_environment(context),
-        cwd=config.host_home,
-        operation=DeployOperation.PREFLIGHT,
-    )
-    if code:
-        raise ValueError(f"Memory indexer configuration rejected: {output.strip()}")
-    selected = harness_root(config.meiva_home) / "current" / "bin" / "meiva-harness"
-    unit = render_memory_indexer(context, selected, uid=uid)
-    with TemporaryDirectory(dir=candidate.parent) as scratch:
-        path = Path(scratch) / unit.path.name
-        _ = path.write_bytes(unit.content)
-        code, output = run(
-            ["plutil", "-lint", str(path)], None, operation=DeployOperation.PREFLIGHT
-        )
-    if code:
-        raise ValueError(f"Memory indexer plist rejected: {output.strip()}")
-
-
-def _check_harness_version(
-    candidate: Path,
-    sha: str,
-    config: RootConfig,
-    *,
-    run: SubprocessRunner,
-) -> None:
-    context = make_unit_context(
-        host_home=config.host_home,
-        user_home=config.user_home,
-        config_path=config.config_path,
-        node=config.node,
-        deploy=config.deploy,
-        agents_dir=config.agents_dir,
-        credentials_file=config.credentials_file,
-        memory_search_uri=config.memory_search_uri,
-    )
-    code, output = run(
-        [str(candidate), "--version"],
-        memory_indexer_environment(context),
-        cwd=candidate.parents[1],
-        operation=DeployOperation.PREFLIGHT,
-    )
-    if code or output.strip() != f"Meiva Harness ARP 2 ({sha})":
-        raise ValueError(f"MH version preflight failed: {output.strip()}")
-
-
 def _default_stage_harness(
     source_root: Path,
     sha: str,
     config: RootConfig,
     run: SubprocessRunner,
-    uid: int,
 ) -> Path | None:
     if config.meiva_harness_executable is None:
         return None
@@ -200,8 +119,7 @@ def _default_stage_harness(
                 expected_sha=sha,
             )
             atomic_symlink(candidate, Path("../.venv/bin/meiva-harness"))
-        _check_harness_version(candidate, sha, config, run=run)
-        _validate_indexer_candidate(config, candidate, run=run, uid=uid)
+        run_harness_preflight(candidate, sha, homes=homes, config=config.deploy, run_subprocess=run)
     except Exception:
         if created:
             shutil.rmtree(release, ignore_errors=True)
@@ -369,7 +287,6 @@ def stage_release(
     include_bridges: bool,
     config: RootConfig,
     run_subprocess: SubprocessRunner,
-    uid: int,
     steps: StageSteps | None = None,
     disk_free_bytes: DiskFreeLookup = default_disk_free_bytes,
 ) -> StageOutcome:
@@ -392,7 +309,7 @@ def stage_release(
     try:
         source_root = extract_release_archive(archive_path, extract_dir)
         _validate_archive_sha(source_root, validated_sha)
-        _ = active_steps.stage_harness(source_root, validated_sha, config, run_subprocess, uid)
+        _ = active_steps.stage_harness(source_root, validated_sha, config, run_subprocess)
         active_steps.stage_web_pools(source_root, config, run_subprocess)
         _ = active_steps.stage_host(
             source_root, validated_id, validated_sha, config, run_subprocess

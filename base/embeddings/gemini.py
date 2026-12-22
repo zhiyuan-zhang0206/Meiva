@@ -1,6 +1,6 @@
 # meiva:note
 # Gemini Embedding 2 REST protocol — shared by `memory-indexer` (batch document
-# indexing with billing) and `memory-search` (single-hop async query embedding).
+# indexing) and `memory-search` (single-hop async query embedding).
 #
 # Deliberately does NOT use the `google-genai` SDK: importing it eagerly pulls
 # an MCP + ASGI + aiohttp stack (~50 MB resident) for what is a single HTTPS

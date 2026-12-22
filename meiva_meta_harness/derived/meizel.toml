@@ -1,1 +1,1 @@
-exports = ["memory_search"]
+exports = ["memory_indexer", "memory_search"]

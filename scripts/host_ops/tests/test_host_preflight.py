@@ -15,7 +15,7 @@ from pydantic import TypeAdapter
 
 from meiva_meta_harness.deploy_tools.plist import run_host_preflight
 from meiva_meta_harness.host_deploy import LocalDeployConfig
-from meiva_meta_harness.host_deploy.plist import memory_indexer_command, render_unit_content
+from meiva_meta_harness.host_deploy.plist import render_unit_content
 
 _HOST = "meiva.host.mini"
 _OBJ = TypeAdapter(dict[str, object])
@@ -143,7 +143,7 @@ def test_host_preflight_requires_credentials_file_and_renders_conditional_switch
 
     _credentials(home, text="GEMINI_API_KEY=secret\n")
     report = run_host_preflight(home, out, user_home=user_home, uid=os.geteuid())
-    assert report["units"] == ["host", "memory-search"]
+    assert report["units"] == ["host", "memory-indexer", "memory-search"]
 
 
 def test_host_preflight_rejects_missing_sidecar_values_and_interpreter(tmp_path: Path) -> None:
@@ -241,11 +241,11 @@ def test_web_and_desktop_unit_argv_parse_with_the_real_daemons(tmp_path: Path) -
 def test_rendered_memory_units_share_search_coordinates(tmp_path: Path) -> None:
     import argparse
 
-    from meiva.support.indexer_launch import parse_explicit_launch
     from meiva_meta_harness.agent_host.invocation.host_runtime.config import read_bootstrap_config
     from meiva_meta_harness.agent_host.invocation.host_runtime.serve.launch_args import (
         build_arg_parser,
     )
+    from meiva_meta_harness.derived.memory_indexer.cli import parse_explicit_launch
     from meiva_meta_harness.derived.memory_search.cli import parse_explicit_config
 
     context = _render_context(tmp_path)
@@ -253,7 +253,7 @@ def test_rendered_memory_units_share_search_coordinates(tmp_path: Path) -> None:
     parsed_host = build_arg_parser(exit_on_error=False).parse_args(host_args[2:])
     _write_config(context.host_home, context.deploy, memory_search_uri=context.memory_search_uri)
     host_config = read_bootstrap_config(parsed_host.config, home=parsed_host.home)
-    indexer = memory_indexer_command(context, tmp_path / "meiva-harness")[2:]
+    indexer = _module_arguments_for_test(render_unit_content("memory-indexer", context))
     parsed_indexer = parse_explicit_launch(
         indexer, default_home=context.meiva_home, uid=os.geteuid()
     )
@@ -271,7 +271,9 @@ def test_rendered_memory_units_share_search_coordinates(tmp_path: Path) -> None:
         _ = parse_explicit_config(["--port", "0"], default_home=context.meiva_home)
 
 
-@pytest.mark.parametrize("kind", ("host", "pty-sessions", "computer-mcp", "memory-search"))
+@pytest.mark.parametrize(
+    "kind", ("host", "pty-sessions", "computer-mcp", "memory-indexer", "memory-search")
+)
 def test_unit_environment_separates_the_three_homes(tmp_path: Path, kind: str) -> None:
     context = _render_context(tmp_path)
     doc = _OBJ.validate_python(plistlib.loads(render_unit_content(kind, context)))

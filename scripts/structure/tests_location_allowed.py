@@ -167,13 +167,13 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "drives the Host process, its SQLite schedule store and the live browser roster endpoint",
     ),
-    "tests/integration/mmh_mh/test_connect_backend.py": (
+    "tests/integration/mmh_services/test_connect_backend.py": (
         "integration",
-        "connects the MH memory indexer to the MMH search service",
+        "connects the memory indexer service to the memory search service",
     ),
-    "tests/integration/mmh_mh/test_daemon_shutdown_bound.py": (
+    "tests/integration/mmh_services/test_daemon_shutdown_bound.py": (
         "integration",
-        "runs fresh MH and MMH sidecar processes to prove bounded teardown",
+        "runs fresh memory indexer and memory search processes to prove bounded teardown",
     ),
     "tests/integration/mmh_mh/test_logging_entry.py": (
         "contract",
@@ -183,17 +183,17 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "loads a built-in skill and uses the installed SDK to drive its Host dispatch protocol",
     ),
-    "tests/integration/mmh_mh/test_numpy_backend_memory_search.py": (
+    "tests/integration/mmh_services/test_numpy_backend_memory_search.py": (
         "integration",
-        "exercises the MH NumPy backend over HTTP against the MMH search service",
+        "exercises the memory indexer NumPy backend over HTTP against the memory search service",
     ),
-    "tests/integration/mmh_mh/test_reconcile_embed_error_truncates_and_returns_false.py": (
+    "tests/integration/mmh_services/test_reconcile_embed_error_truncates_and_returns_false.py": (
         "integration",
-        "checks MH indexer failure against the MMH search service and store fixtures",
+        "checks indexer failure against the memory search store fixtures",
     ),
-    "tests/integration/mmh_mh/test_service_entries_httpx_import.py": (
+    "tests/integration/mmh_services/test_service_entries_httpx_import.py": (
         "contract",
-        "checks dependency availability in fresh MH and MMH service entrypoint processes",
+        "checks dependency availability in fresh service entrypoint processes",
     ),
     "tests/integration/test_secondary_schemas.py": (
         "contract",
