@@ -803,3 +803,31 @@ class TimelineStoreV4:
                 "ended_at": new_ended,
             }
         )
+
+    def interrupt_streaming(
+        self, conn: sqlite3.Connection, *, running_turn: str | None
+    ) -> tuple[TimelineItemV4, ...]:
+        """Close every open item that is not part of `running_turn`.
+
+        Its end was never seen, so `ended_at` stays as it is."""
+        _require_write_transaction(conn)
+        # The first condition is the one of `idx_timeline_items_active`.
+        rows = object_sequence(
+            conn.execute(
+                f"SELECT {_SELECT_COLUMNS} FROM timeline_items "  # noqa: S608
+                "WHERE status IN ('pending', 'streaming') AND status = 'streaming' "
+                "AND turn_id IS NOT ? ORDER BY seq",
+                (running_turn,),
+            ).fetchall()
+        )
+        closed: list[TimelineItemV4] = []
+        for row in rows:
+            item, _ = _row_to_item(row)
+            rev = _next_rev(conn)
+            status = TimelineItemStatus.INTERRUPTED
+            _ = conn.execute(
+                "UPDATE timeline_items SET rev = ?, status = ? WHERE item_id = ?",
+                (rev, status.value, item.item_id),
+            )
+            closed.append(item.model_copy(update={"rev": str(rev), "status": status}))
+        return tuple(closed)

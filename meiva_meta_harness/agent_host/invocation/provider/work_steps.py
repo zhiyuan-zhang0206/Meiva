@@ -52,6 +52,7 @@ class ProviderWorkSteps:
     clock: Callable[[], datetime] = field(default=utc_now)
     _started_at: dict[str, str] = field(default_factory=dict, init=False)
     _ended_at: dict[str, str] = field(default_factory=dict, init=False)
+    _written_at: dict[str, str] = field(default_factory=dict, init=False)
     _items: dict[str, TimelineItem] = field(default_factory=dict, init=False)
     _ordinals: dict[str, int] = field(default_factory=dict, init=False)
     _next_ordinal: int = field(default=0, init=False)
@@ -148,14 +149,14 @@ class ProviderWorkSteps:
             if item.kind in kinds and item.activity_pending:
                 _ = await self._settle(item_id)
 
-    async def _settle(self, item_id: str) -> bool:
+    async def _settle(self, item_id: str, *, ended_at: str | None = None) -> bool:
         item = self._items.get(item_id)
         if item is None or not item.activity_pending:
             return False
         settled = item.model_copy(update={"activity_pending": None})
+        self._thinking_since = now = self.clock().astimezone(UTC).isoformat()
         if item.kind != "assistant_message":
-            ended_at = self.clock().astimezone(UTC).isoformat()
-            self._ended_at[item_id] = self._thinking_since = ended_at
+            self._ended_at[item_id] = ended_at = ended_at or now
             settled = settled.model_copy(update={"ended_at": ended_at})
         self._items[item_id] = settled
         if self._confirmed or item_id in self._proven:
@@ -222,13 +223,16 @@ class ProviderWorkSteps:
         proven = event.record_input_key is not None and bool(event.block)
         key = (event.block if proven else None) or event.tool_use_id
         self._tool_keys[event.tool_use_id] = key
-        self._thinking_since = None
         await self._save(DraftKind.TOOL_CALL, key, "", tool=event, pending=True, proven=proven)
+        # The call is written now. What follows, its own run included, starts here.
+        self._written_at[key] = self._thinking_since = self.clock().astimezone(UTC).isoformat()
 
     async def _finish_tool(self, event: ToolResult, key: str) -> None:
         call = work_item_id(DraftKind.TOOL_CALL, key)
-        if not await self._settle(call):
+        if not await self._settle(call, ended_at=self._written_at.get(key)):
             return
+        output = work_item_id(DraftKind.TOOL_CALL_OUTPUT, key)
+        self._started_at[output] = self._written_at[key]
         proven = call in self._proven
         await self._save(
             DraftKind.TOOL_CALL_OUTPUT,
@@ -292,11 +296,8 @@ class ProviderWorkSteps:
             return {"created_at": stamp, "activity_pending": True if open_text else None}
         now = self.clock().astimezone(UTC).isoformat()
         if item_id not in self._started_at:
-            if kind == DraftKind.REASONING:
-                self._started_at[item_id] = self._thinking_since or now
-                self._thinking_since = None
-            else:
-                self._started_at[item_id] = now
+            self._started_at[item_id] = self._thinking_since or now
+            self._thinking_since = None
         if not pending and item_id not in self._ended_at:
             self._ended_at[item_id] = now
             self._thinking_since = now

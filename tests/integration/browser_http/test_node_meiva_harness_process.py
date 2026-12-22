@@ -2,14 +2,23 @@
 
 import sys
 from collections import Counter
+from contextlib import suppress
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 
 import httpx
+import psutil
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from meiva_harness.tests.fake_model import BEFORE_COMPACTION, COMPACT_SUMMARY, COMPACTED_AWAY
+from meiva_harness.tests.fake_model import (
+    BEFORE_COMPACTION,
+    COMPACT_SUMMARY,
+    COMPACTED_AWAY,
+    KILLED_MARK,
+    KILLED_STEP,
+)
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from tests.integration.browser_http.node_fixture import (
@@ -97,6 +106,24 @@ def _assert_one_row_per_step(rows: list[dict[str, JsonValue]], turns: int) -> No
     assert notes and set(notes.values()) == {1}
 
 
+def _span(row: dict[str, JsonValue]) -> tuple[datetime, datetime]:
+    return datetime.fromisoformat(str(row["started_at"])), datetime.fromisoformat(
+        str(row["ended_at"])
+    )
+
+
+def _assert_final_steps(rows: list[dict[str, JsonValue]]) -> None:
+    """Each call shows its code and the time it took to write; its output, the time it ran."""
+    calls = [row for row in rows if row["kind"] == "tool_call"]
+    outputs = [row for row in rows if row["kind"] == "tool_call_output"]
+    assert calls and len(calls) == len(outputs)
+    for call, output in zip(calls, outputs, strict=True):
+        assert (call["status"], output["status"]) == ("completed", "completed")
+        assert not str(call["payload"]).startswith("{")
+        (written_from, written), (ran_from, ran) = _span(call), _span(output)
+        assert written_from <= written <= ran_from < ran
+
+
 async def test_each_step_has_one_row_and_a_peer_reads_the_hidden_reply(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     port, browser_port = lease_fixture_ports(2)
@@ -120,16 +147,22 @@ async def test_each_step_has_one_row_and_a_peer_reads_the_hidden_reply(tmp_path:
             assert sent.status_code == 200, sent.text
             rows = _rows(await get_when(client, timeline, partial(_projected, replies=turn)))
             _assert_one_row_per_step(rows, turn)
+        _assert_final_steps(rows)
         outputs = [str(row["payload"]) for row in rows if row["kind"] == "tool_call_output"]
         assert "worked 42" in outputs[0]
         assert "Handed to the delegator" in outputs[1]
 
 
-@pytest.mark.parametrize("model", ["make_self_compacting_model", "make_auto_compacted_model"])
-async def test_a_compaction_adds_its_summary_and_keeps_the_history_it_replaced(
-    tmp_path: Path, model: str
-) -> None:
-    home = tmp_path.resolve()
+def _assert_compacted_step(rows: list[dict[str, JsonValue]], sdk_calls: JsonValue) -> None:
+    """The compaction removed the messages of the only step, so no record names it."""
+    _assert_final_steps(rows)
+    (call,) = [row for row in rows if row["kind"] == "tool_call"]
+    assert _OBJECT.validate_python(call["meta"])["sdk_calls"] == sdk_calls
+
+
+async def _rows_after_each_turn(
+    home: Path, model: str, prompts: tuple[str, ...]
+) -> list[list[dict[str, JsonValue]]]:
     port, browser_port = lease_fixture_ports(2)
     config = _configure_meiva(home, port, f"meiva_harness.tests.fake_model:{model}")
     base = f"http://127.0.0.1:{browser_port}/api/agents/{AGENT}"
@@ -144,13 +177,28 @@ async def test_a_compaction_adds_its_summary_and_keeps_the_history_it_replaced(
         ) as client,
     ):
         _ = await get_when(client, timeline, lambda response: response.status_code == 200)
-        for turn, prompt in enumerate((COMPACTED_AWAY, "Work", "Go on"), start=1):
+        for turn, prompt in enumerate(prompts, start=1):
             sent = await client.post(
                 f"{base}/inbox", json={"operation_key": user_key(prompt), "content": prompt}
             )
             assert sent.status_code == 200, sent.text
             turns.append(_rows(await get_when(client, timeline, partial(_projected, replies=turn))))
-    before, compacted, after = turns
+    return turns
+
+
+@pytest.mark.parametrize(
+    ("model", "sdk_calls"),
+    [
+        ("make_self_compacting_model", [{"method": "self.compact", "count": 1}]),
+        ("make_auto_compacted_model", []),
+    ],
+)
+async def test_a_compaction_adds_its_summary_and_keeps_the_history_it_replaced(
+    tmp_path: Path, model: str, sdk_calls: JsonValue
+) -> None:
+    before, compacted, after = await _rows_after_each_turn(
+        tmp_path.resolve(), model, (COMPACTED_AWAY, "Work", "Go on")
+    )
     assert [row["payload"] for row in before if row["kind"] != "system_note"] == [
         COMPACTED_AWAY,
         BEFORE_COMPACTION,
@@ -172,9 +220,61 @@ async def test_a_compaction_adds_its_summary_and_keeps_the_history_it_replaced(
         "user_message",
         "assistant_message",
     ]
+    _assert_compacted_step(after, sdk_calls)
     (summary,) = [row for row in after if row["note_type"] == "compact_summary"]
     assert COMPACT_SUMMARY in str(summary["payload"])
     assert len({str(row["item_id"]) for row in after}) == len(after)
+
+
+def _kill_with_children(pid: int) -> None:
+    host = psutil.Process(pid)
+    for process in (host, *host.children(recursive=True)):
+        with suppress(psutil.NoSuchProcess):
+            process.kill()
+
+
+async def test_a_step_that_a_kill_cut_off_is_closed_when_the_host_returns(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    port, browser_port = lease_fixture_ports(2)
+    config = _configure_meiva(home, port, "meiva_harness.tests.fake_model:make_killed_step_model")
+    base = f"http://127.0.0.1:{browser_port}/api/agents/{AGENT}"
+    timeline = f"{base}/timeline?limit=256"
+    start = partial(start_host, home, config, browser_port=browser_port)
+
+    def call_statuses(response: httpx.Response) -> list[JsonValue]:
+        if response.status_code != 200:
+            return []
+        return [row["status"] for row in _rows(response) if row["kind"] == "tool_call"]
+
+    async with httpx.AsyncClient(
+        trust_env=False, timeout=10, headers={"Authorization": f"Bearer {HOST_TOKEN}"}
+    ) as client:
+        async with serve_fixture(home, "host.log", start) as host:
+            _ = await get_when(client, timeline, lambda response: response.status_code == 200)
+            sent = await client.post(
+                f"{base}/inbox", json={"operation_key": user_key("Work"), "content": "Work"}
+            )
+            assert sent.status_code == 200, sent.text
+            _ = await get_when(
+                client,
+                timeline,
+                lambda page: call_statuses(page) == ["streaming"] and any(home.rglob(KILLED_MARK)),
+            )
+            _kill_with_children(host.pid)
+            _ = await host.wait()
+        async with serve_fixture(home, "host-again.log", start):
+            closed = await get_when(
+                client, timeline, lambda page: call_statuses(page) == ["interrupted"]
+            )
+            assert not [row for row in _rows(closed) if row["status"] == "streaming"]
+            (call,) = [row for row in _rows(closed) if row["kind"] == "tool_call"]
+            assert (call["payload"], call["ended_at"]) == (KILLED_STEP, None)
+            sent = await client.post(
+                f"{base}/inbox", json={"operation_key": user_key("Go on"), "content": "Go on"}
+            )
+            assert sent.status_code == 200, sent.text
+            after = await get_when(client, timeline, partial(_projected, replies=1))
+            assert call_statuses(after) == ["interrupted", "completed"]
 
 
 async def test_a_missing_model_credential_is_named_at_creation_and_in_the_timeline(

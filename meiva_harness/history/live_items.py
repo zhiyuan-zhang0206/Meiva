@@ -18,7 +18,7 @@ from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.harness.values import TimelineItem, work_item_id
 from meiva_harness.history.meiva_harness_source import meiva_harness_message_identity
 from meiva_harness.history.timeline import build_timeline_items
-from meiva_harness.messages.kwargs import MeivaMsgType, read_meiva_kwargs
+from meiva_harness.messages.kwargs import MeivaMsgType, message_read_time, read_meiva_kwargs
 
 type BlockKind = Literal["reply", "reasoning"]
 
@@ -43,7 +43,6 @@ def record_items(messages: Sequence[BaseMessage]) -> list[TimelineItem]:
         messages, inputs=TimestampPolicy.off(), sealed_positions=range(len(messages))
     )
     seen: Counter[tuple[int, str]] = Counter()
-    calls: dict[str, TimelineItem] = {}
     for item in items:
         position, block = _coordinates(item.item_id)
         message = messages[position]
@@ -52,15 +51,12 @@ def record_items(messages: Sequence[BaseMessage]) -> list[TimelineItem]:
         if item.kind == "reasoning":
             ended_at = read_meiva_kwargs(message).get("meiva_block_ended_at", {}).get(str(block))
             _set_span(item, ended_at)
+        elif item.kind == "tool_call":
+            _set_written_span(item, messages, position, block)
         elif item.kind == "tool_call_output":
             _set_span(item, item.created_at)
-            if key is not None and (call := calls.get(key)) is not None:
-                call.started_at, call.ended_at = item.started_at, item.ended_at
-        if key is None:
-            continue
-        if item.kind == "tool_call":
-            calls[key] = item
-        item.item_id = work_item_id(item.kind, key)
+        if key is not None:
+            item.item_id = work_item_id(item.kind, key)
     return items
 
 
@@ -121,3 +117,18 @@ def _set_span(item: TimelineItem, ended_at: str | None) -> None:
     end = datetime.fromisoformat(ended_at)
     item.started_at = (end - timedelta(milliseconds=item.measured_duration_ms)).isoformat()
     item.ended_at = end.isoformat()
+
+
+def _set_written_span(
+    item: TimelineItem, messages: Sequence[BaseMessage], position: int, block: int
+) -> None:
+    """A tool call is written from the end of what came before it until it is complete.
+
+    The time it runs belongs to its output."""
+    ends = read_meiva_kwargs(messages[position]).get("meiva_block_ended_at", {})
+    item.ended_at = ends.get(str(block), item.created_at)
+    earlier = [end for index, end in ends.items() if int(index) < block]
+    if earlier:
+        item.started_at = max(earlier)
+    elif position:
+        item.started_at = message_read_time(messages[position - 1])

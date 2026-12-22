@@ -10,26 +10,38 @@ from base.api_contracts.harness.arp.events import (
     TextBlockCompleted,
     TextDelta,
     TimelineItemAdded,
-    ToolResult,
-    ToolUse,
 )
+from base.api_contracts.harness.values import work_item_id
 from base.host.boundary.json_values import is_object_dict
-from meiva_harness.history.live_items import BlockKind, block_key, call_key, new_notes
+from meiva_harness.history.live_items import (
+    BlockKind,
+    block_key,
+    call_key,
+    new_notes,
+    record_items,
+)
 from meiva_harness.lm.reasoning import to_canonical_reasoning
 
 
 class MessageEvents:
+    """Text streams as deltas. A finished thought, call or output is sent as the record's own item.
+
+    A compaction removes the messages a step was made from, so the record of the turn may never
+    name that step: what is sent here is then what the timeline keeps."""
+
     def __init__(self, turn_id: str, send: Callable[[ArpEvent], None]) -> None:
         self._turn_id = turn_id
         self._send = send
         self._blocks: dict[str, dict[tuple[BlockKind, int | str], str]] = {}
-        self._calls: dict[str, str] = {}
+        self._calls: dict[str, tuple[str, tuple[BaseMessage, ...]]] = {}
+        self._context: tuple[BaseMessage, ...] = ()
         self._opened = False
 
     def observe_context(self, messages: Sequence[BaseMessage]) -> None:
         """Send the notes that `messages`, the next model call's input, adds to the turn."""
         for item in new_notes(messages, turn_opens=not self._opened):
             self._send(TimelineItemAdded(self._turn_id, item))
+        self._context = tuple(messages[-1:])
         self._opened = True
 
     def observe(self, message_id: str, message: AIMessageChunk | AIMessage | ToolMessage) -> None:
@@ -39,17 +51,7 @@ class MessageEvents:
             case AIMessage():
                 self._finish(message_id, message)
             case ToolMessage():
-                key = self._calls.get(message.tool_call_id)
-                if key is None:
-                    return
-                self._send(
-                    ToolResult(
-                        turn_id=self._turn_id,
-                        tool_use_id=key,
-                        is_error=message.status == "error",
-                        content=message.text,
-                    )
-                )
+                self._output(message)
 
     def _chunk(self, message_id: str, message: AIMessageChunk) -> None:
         content = to_canonical_reasoning(message.content)
@@ -85,16 +87,27 @@ class MessageEvents:
         self._send(delta(self._turn_id, text, block=block))
 
     def _finish(self, message_id: str, message: AIMessage) -> None:
-        for (kind, _), block in self._blocks.pop(message_id, {}).items():
+        source = (*self._context, message)
+        items = {item.item_id: item for item in record_items(source)}
+        blocks = self._blocks.pop(message_id, {}).items()
+        for (kind, _), block in blocks:
+            if (thought := items.get(work_item_id("reasoning", block))) is not None:
+                self._send(TimelineItemAdded(self._turn_id, thought))
             self._send(TextBlockCompleted(self._turn_id, block, kind))
         for call in message.tool_calls:
-            if call["id"] is not None:
-                key = self._calls[call["id"]] = call_key(message_id, call["id"])
-                self._send(
-                    ToolUse(
-                        turn_id=self._turn_id,
-                        tool_use_id=key,
-                        name=call["name"],
-                        tool_input=call["args"],
-                    )
-                )
+            if call["id"] is None:
+                continue
+            key = call_key(message_id, call["id"])
+            self._calls[call["id"]] = key, source
+            running = items[work_item_id("tool_call", key)].model_copy(
+                update={"activity_pending": True, "ended_at": None}
+            )
+            self._send(TimelineItemAdded(self._turn_id, running))
+
+    def _output(self, message: ToolMessage) -> None:
+        if message.tool_call_id not in self._calls:
+            return
+        key, source = self._calls.pop(message.tool_call_id)
+        items = {item.item_id: item for item in record_items((*source, message))}
+        for kind in ("tool_call", "tool_call_output"):
+            self._send(TimelineItemAdded(self._turn_id, items[work_item_id(kind, key)]))

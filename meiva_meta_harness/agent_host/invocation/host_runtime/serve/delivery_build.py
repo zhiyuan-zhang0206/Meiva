@@ -191,5 +191,6 @@ def host_delivery(
 
     async def startup(agent: UUID) -> None:
         service.park(agent, await drivers.startup(agent))
+        service.close_left_open(agent)
 
     return service, provider_roster, quiesce, startup

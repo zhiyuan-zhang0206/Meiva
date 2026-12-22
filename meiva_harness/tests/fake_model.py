@@ -313,3 +313,21 @@ def make_identity_probe_model(model: str, *, agent_id: UUID | None = None) -> Sc
         usage_metadata={"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
     )
     return ScriptedHarnessModel(responses=[call, _response("Meiva harness reply")])
+
+
+# meiva:note
+# The first run of the step never ends, so a test can kill it. Any later run ends at once.
+KILLED_MARK = "step-was-started"
+KILLED_STEP = f"""import pathlib, time
+seen = pathlib.Path("{KILLED_MARK}")
+if not seen.exists():
+    seen.write_text("")
+    time.sleep(600)
+print("finished")"""
+
+
+def make_killed_step_model(model: str, *, agent_id: UUID | None = None) -> ScriptedHarnessModel:
+    _ = model, agent_id
+    return ScriptedHarnessModel(
+        responses=[_code_step("call_killed", KILLED_STEP), _response("Finished after the kill")]
+    )

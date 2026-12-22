@@ -29,7 +29,7 @@ from base.api_contracts.harness.arp.events import (
     SessionFailed,
     SessionStarted,
     TextDelta,
-    ToolResult,
+    TimelineItemAdded,
     TurnCompleted,
     TurnStarted,
 )
@@ -307,8 +307,10 @@ async def test_executed_code_sees_every_sdk_member_that_works(
     try:
         async with aclosing(session.events()) as events:
             await _deliver(factory, session, offer)
-            result = await _wait_for(events, ToolResult)
-            assert f"SDK:{present}\n" in str(result.content)
+            result = await _wait_for(events, TimelineItemAdded)
+            while result.item.kind != "tool_call_output":
+                result = await _wait_for(events, TimelineItemAdded)
+            assert f"SDK:{present}\n" in result.item.payload
             _ = await _wait_for(events, TurnCompleted)
     finally:
         await session.close()

@@ -378,8 +378,6 @@ async def _llm_node_impl(
         )
     final_msg = assemble_final_message(chunks, catalog=require_model_catalog(ctx.require_catalog()))
     final_msg.id = message_id
-    if ctx.observe_message is not None:
-        ctx.observe_message(message_id, final_msg)
 
     text = final_msg.text
     if text:
@@ -394,6 +392,8 @@ async def _llm_node_impl(
         catalog=require_model_catalog(ctx.require_catalog()),
         now=ctx.require_clock().now(),
     )
+    if ctx.observe_message is not None:
+        ctx.observe_message(message_id, final_msg)
 
     notes = _dropped_thinking_notes(state.messages, final_msg, ctx)
     if not final_msg.tool_calls:

@@ -157,3 +157,19 @@ async def test_text_whose_block_never_closed_is_saved_as_received(
             lambda: viewer.stored()["assistant_message"] == (_COMPLETED, _HIDDEN),
             "The unfinished text was not saved",
         )
+
+
+@pytest.mark.parametrize("end", [_fault, GapSession.push_eof])
+async def test_a_call_without_a_result_is_closed_when_its_turn_ends(
+    tmp_path: Path, end: Callable[[GapSession], None]
+) -> None:
+    viewer = _Viewer(tmp_path.resolve(), Harness.MEIVA)
+    async with viewer.turn():
+        _next_step(viewer.session)
+        await wait_for(lambda: "tool_call" in viewer.stored(), "The call was not saved")
+        assert viewer.stored()["tool_call"][0] is _STREAMING
+        end(viewer.session)
+        await wait_for(
+            lambda: viewer.stored()["tool_call"][0] is TimelineItemStatus.INTERRUPTED,
+            "The call was left open",
+        )

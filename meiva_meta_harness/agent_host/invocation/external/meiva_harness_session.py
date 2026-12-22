@@ -30,8 +30,6 @@ from base.api_contracts.harness.arp.events import (
     TextBlockCompleted,
     TextDelta,
     TimelineItemAdded,
-    ToolResult,
-    ToolUse,
     TurnCompleted,
     TurnStarted,
     eof_reason,
@@ -224,14 +222,7 @@ class MeivaHarnessSession:
             case InputRejected(key=key) | InputLost(key=key):
                 self._check_offered(key)
                 del self._offered[key]
-            case (
-                TextDelta()
-                | ReasoningDelta()
-                | TextBlockCompleted()
-                | TimelineItemAdded()
-                | ToolUse()
-                | ToolResult()
-            ):
+            case TextDelta() | ReasoningDelta() | TextBlockCompleted() | TimelineItemAdded():
                 self._check_turn(event.turn_id)
             case TurnCompleted():
                 self._complete_turn(event)

@@ -190,6 +190,21 @@ class DeliveryService:
     def park(self, agent: UUID, inbox_ids: Sequence[int]) -> None:
         self._lane(agent).parked.update(inbox_ids)
 
+    def close_left_open(self, agent: UUID) -> None:
+        """Close the steps of a turn that ended, or was killed, before they did.
+
+        Only the running turn has open steps. A record read later can still complete them."""
+        active = self._active(agent)
+        with self._writes.local_turn_transaction(agent, write=True) as (conn, authority):
+            if not authority.writable or client_owned_home(conn):
+                return
+            closed = TimelineStoreV4().interrupt_streaming(
+                conn, running_turn=None if active is None else active.selection
+            )
+        if self._publish_item is not None:
+            for item in closed:
+                self._publish_item(agent, item)
+
     def _blocked(self, agent: UUID) -> bool:
         return bool(
             (self._block_new_claims is not None and self._block_new_claims())
@@ -589,6 +604,8 @@ class DeliveryService:
                     submitted=tuple(state.offered.values()),
                 )
                 state.apply_record(record)
+                if terminal is not None:
+                    self.close_left_open(agent)
                 if record.ambiguous:
                     affected = set(lost)
                     if terminal is not None:
@@ -759,6 +776,7 @@ class DeliveryService:
                 state.exited = state.tail_dirty = False
                 state.unreaped = False
                 self._finished(agent, state)
+                self.close_left_open(agent)
             finally:
                 state.closing = False
                 state.wake.set()

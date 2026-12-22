@@ -313,8 +313,9 @@ async def _assert_tool_lifecycle(
     ended = advance(timedelta(seconds=3))
     await work.observe(ToolResult("turn", "tool", False, "Done"), origin, admitted=True)
     assert recorded["tool_call"].started_at == started.isoformat()
-    assert recorded["tool_call"].ended_at == ended.isoformat()
+    # The call ends when it is written; the time it ran is its output's.
+    assert recorded["tool_call"].ended_at == started.isoformat()
     assert recorded["tool_call"].activity_pending is None
-    assert recorded["tool_call_output"].started_at == ended.isoformat()
+    assert recorded["tool_call_output"].started_at == started.isoformat()
     assert recorded["tool_call_output"].ended_at == ended.isoformat()
     assert recorded["tool_call_output"].activity_pending is None

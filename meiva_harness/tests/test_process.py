@@ -31,8 +31,6 @@ from base.api_contracts.harness.arp.events import (
     TextBlockCompleted,
     TextDelta,
     TimelineItemAdded,
-    ToolResult,
-    ToolUse,
     TurnCompleted,
     TurnOrigin,
     TurnStarted,
@@ -373,8 +371,6 @@ async def _read_real_frame(
                 ReasoningDelta,
                 ContextUsage,
                 TimelineItemAdded,
-                ToolUse,
-                ToolResult,
             ),
         ):
             return frame
