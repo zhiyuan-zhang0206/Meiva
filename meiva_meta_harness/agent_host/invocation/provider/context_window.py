@@ -1,5 +1,6 @@
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from enum import Enum
 from uuid import UUID
 
 from base.api_contracts.harness.arp.commands import SteerCommand
@@ -11,7 +12,9 @@ from base.lm.harness import (
     InputInContext,
     InputLost,
     InputRejected,
+    ToolUse,
     TurnCompleted,
+    TurnFaulted,
     TurnStarted,
 )
 from base.lm.system_note import context_window_key
@@ -37,10 +40,41 @@ class ContextUsageStore:
         _ = self._readings.pop(agent, None)
 
 
+# meiva:note
+# When a running turn is given its standing context again after a compaction. Codex takes steered
+# input before its next model call, so the compaction itself is the moment. Claude Code takes it only
+# when a tool returns: sent any earlier, a turn that answers without another tool call leaves the note
+# queued, the note then opens a turn of its own, and the Agent replies a second time. Whatever a turn
+# did not take, the next input carries.
+# meiva:link docs/decisions/agents/context/recall/2026-12-23-standing-context-inside-the-running-turn.md
+class RefreshPoint(Enum):
+    COMPACTION = "compaction"
+    TOOL_CALL = "tool_call"
+    NEXT_INPUT = "next_input"
+
+
 @dataclass(frozen=True, slots=True)
 class WindowRequest:
     render: WindowRenderer
     prefilled: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _Offer:
+    revision: int
+    boundary: int | None = None
+    refresh: bool = False
+
+
+# meiva:note
+# The running turn, and the input its record is known by: the first one the turn took. A provider
+# record recognizes a refresh note only by a key made from that input. A turn the harness began by
+# itself has no such input until one joins it, and its record needs none.
+@dataclass(frozen=True, slots=True)
+class _Running:
+    turn_id: str
+    generation: int
+    opening: str | None
 
 
 @dataclass(slots=True)
@@ -48,14 +82,13 @@ class ContextWindow:
     """Track live context delivery while the provider record can still be catching up."""
 
     resumed: bool = False
+    refresh_at: RefreshPoint = RefreshPoint.NEXT_INPUT
     revision: int = field(init=False, default=0)
     _delivered: int = field(init=False)
     _delivered_boundary: int | None = None
-    _offered: dict[str, tuple[int, int | None]] = field(
-        default_factory=dict[str, tuple[int, int | None]]
-    )
-    _active: tuple[str, WindowRenderer, ReadCompaction] | None = None
-    _target: tuple[str, int] | None = None
+    _offered: dict[str, _Offer] = field(default_factory=dict[str, _Offer])
+    _source: tuple[WindowRenderer, ReadCompaction] | None = None
+    _running: _Running | None = None
 
     def __post_init__(self) -> None:
         self._delivered = 0 if self.resumed else -1
@@ -69,7 +102,7 @@ class ContextWindow:
     def due(self) -> bool:
         """Whether the next input must carry the standing context."""
         return self.revision > self._delivered and not any(
-            self.revision == offered for offered, _ in self._offered.values()
+            offer.revision == self.revision for offer in self._offered.values()
         )
 
     async def check(self, read_compaction: ReadCompaction) -> int | None:
@@ -91,14 +124,14 @@ class ContextWindow:
         boundary: int | None,
         read_compaction: ReadCompaction,
     ) -> HarnessInput:
-        self._active = (entry.key, request.render, read_compaction)
+        self._source = (request.render, read_compaction)
         revision = self.revision
         if not self.due:
             return entry
         if not request.prefilled or revision:
             text = await request.render(revision)
             entry = entry.with_lead_text(lambda rest: f"{text}\n\n{rest}" if rest else text)
-        self._offered[entry.key] = (revision, boundary)
+        self._offered[entry.key] = _Offer(revision, boundary)
         return entry
 
     def withdraw(self, key: str) -> None:
@@ -108,59 +141,73 @@ class ContextWindow:
     def compacted(self) -> None:
         self.revision += 1
 
-    async def observe(self, event: ArpEvent, steer: Steer | None = None) -> None:
+    async def observe(self, event: ArpEvent, steer: Steer) -> None:
         if isinstance(event, ContextCompacted):
             self.compacted()
-            if steer is not None and self._target is not None and self._target[0] == event.turn_id:
-                await self._refresh(steer, self._target)
-            return
-
+        self._follow_turn(event)
         if isinstance(event, InputInContext):
             await self._accept(event.key)
         elif isinstance(event, (InputLost, InputRejected)):
-            _ = self._offered.pop(event.key, None)
+            self.withdraw(event.key)
+        if (running := self._refreshable(event)) is not None:
+            await self._refresh(steer, running)
 
-        self._observe_target(event)
+    def _refreshable(self, event: ArpEvent) -> _Running | None:
+        """The running turn, when this event is a moment it can take its context again."""
+        match self.refresh_at, event:
+            case RefreshPoint.COMPACTION, ContextCompacted(turn_id=turn):
+                pass
+            case (
+                RefreshPoint.COMPACTION | RefreshPoint.TOOL_CALL,
+                ToolUse(turn_id=turn, parent_tool_use_id=None),
+            ):
+                pass
+            case _:
+                return None
+        running = self._running
+        return running if running is not None and running.turn_id == turn and self.due else None
 
     async def _accept(self, key: str) -> None:
         offer = self._offered.pop(key, None)
-        if offer is None or offer[0] <= self._delivered:
+        if offer is None or offer.revision <= self._delivered:
             return
-        revision, boundary = offer
-        active = self._active
-        if active is not None and key != active[0]:
-            # A live steer can be accepted before its own note reaches the record.
-            boundary = await active[2]()
-        self._delivered = revision
+        boundary = offer.boundary
+        if offer.refresh and self._source is not None:
+            # A refresh can be accepted before its own note reaches the record.
+            boundary = await self._source[1]()
+        self._delivered = offer.revision
         if boundary is not None:
             self._delivered_boundary = boundary
 
-    def _observe_target(self, event: ArpEvent) -> None:
-        if self._active is None:
+    def _follow_turn(self, event: ArpEvent) -> None:
+        running = self._running
+        if isinstance(event, TurnStarted):
+            opening = next((key for key in event.keys if not self._is_refresh(key)), None)
+            self._running = _Running(event.turn_id, event.generation, opening)
+        elif running is None:
             return
-        key = self._active[0]
-        if (isinstance(event, TurnStarted) and key in event.keys) or (
-            isinstance(event, InputInContext) and key == event.key
-        ):
-            self._target = (event.turn_id, event.generation)
+        elif isinstance(event, (TurnCompleted, TurnFaulted)):
+            if event.turn_id == running.turn_id:
+                self._running = None
         elif (
-            isinstance(event, TurnCompleted)
-            and self._target is not None
-            and self._target[0] == event.turn_id
+            isinstance(event, InputInContext)
+            and running.opening is None
+            and event.turn_id == running.turn_id
+            and not self._is_refresh(event.key)
         ):
-            self._target = None
+            self._running = replace(running, opening=event.key)
 
-    async def _refresh(self, steer: Steer, target: tuple[str, int]) -> None:
-        active = self._active
-        if active is None:
+    def _is_refresh(self, key: str) -> bool:
+        offer = self._offered.get(key)
+        return offer is not None and offer.refresh
+
+    async def _refresh(self, steer: Steer, running: _Running) -> None:
+        if self._source is None:
             return
-        root_key, render, _ = active
         revision = self.revision
-        key = context_window_key(root_key, revision)
-        entry = HarnessInput.of(key, await render(revision))
-        if (
-            self._active is active
-            and self._target == target
-            and await steer(SteerCommand(entry, *target))
-        ):
-            self._offered[key] = (revision, None)
+        key = context_window_key(running.opening or running.turn_id, revision)
+        # Registered first, so an input prepared meanwhile does not carry the same context.
+        self._offered[key] = _Offer(revision, refresh=True)
+        entry = HarnessInput.of(key, await self._source[0](revision))
+        if not await steer(SteerCommand(entry, running.turn_id, running.generation)):
+            self.withdraw(key)

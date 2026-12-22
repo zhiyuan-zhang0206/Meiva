@@ -18,6 +18,7 @@ from base.lm.harness.codex import CodexConfig, JsonRpcError
 from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.codex.tests.fake_app_server import CODEX_PID, FakeAppServer
 from base.lm.harness.codex.tests.support import ScriptedProbe, turn_text
+from base.lm.system_note import context_window_key
 from meiva_meta_harness.agent_host.invocation.composer.tests.recall_fixture import (
     DecisionServer,
     write_credentials,
@@ -73,6 +74,7 @@ class _RolloutAppServer(FakeAppServer):
         self.inputs: dict[str, tuple[str, str]] = {}
         self.input_blocks: dict[str, list[dict[str, object]]] = {}
         self.started_turns: list[tuple[str, str, str]] = []
+        self.steered: list[tuple[str, dict[str, object]]] = []
 
     def _append(self, *rows: dict[str, object]) -> None:
         self.rollout.parent.mkdir(parents=True, exist_ok=True)
@@ -124,7 +126,32 @@ class _RolloutAppServer(FakeAppServer):
                 )
             )
             return result
-        return await super().request(method, params, timeout=timeout)
+        result = await super().request(method, params, timeout=timeout)
+        if method == "turn/steer":
+            self._note_steer(params)
+        return result
+
+    def _note_steer(self, params: Mapping[str, object]) -> None:
+        key, content = params.get("clientUserMessageId"), params.get("input")
+        if not isinstance(key, str) or not is_object_list(content):
+            raise AssertionError("Codex turn/steer received no input")
+        (block,) = content
+        if not is_object_dict(block):
+            raise AssertionError("Codex turn/steer received a malformed block")
+        self.steered.append((key, block))
+
+    def _user_row(
+        self, turn_id: str, key: str, blocks: list[dict[str, object]]
+    ) -> dict[str, object]:
+        return _row(
+            "event_msg",
+            type="item_completed",
+            started_at_ms=_MS,
+            completed_at_ms=_MS + 1,
+            turn_id=turn_id,
+            thread_id=self.thread_id,
+            item={"type": "UserMessage", "id": f"input-{key}", "client_id": key, "content": blocks},
+        )
 
     def record_completed(self, turn_id: str, answer: str) -> None:
         key, _prompt = self.inputs[turn_id]
@@ -157,20 +184,8 @@ class _RolloutAppServer(FakeAppServer):
                     "content_item_metadata": [{"provenance": {"type": "harness", "hook": False}}],
                 },
             ),
-            _row(
-                "event_msg",
-                type="item_completed",
-                started_at_ms=_MS,
-                completed_at_ms=_MS + 1,
-                turn_id=turn_id,
-                thread_id=self.thread_id,
-                item={
-                    "type": "UserMessage",
-                    "id": f"input-{turn_id}",
-                    "client_id": key,
-                    "content": self.input_blocks[turn_id],
-                },
-            ),
+            self._user_row(turn_id, key, self.input_blocks[turn_id]),
+            *(self._user_row(turn_id, steered, [block]) for steered, block in self.steered),
             _row(
                 "event_msg",
                 type="item_completed",
@@ -197,22 +212,23 @@ class _RolloutAppServer(FakeAppServer):
     def record_compaction(self) -> None:
         self._append(_row("compacted", message=""))
 
+    def complete_item(self, turn_id: str, **item: object) -> None:
+        self.emit(
+            "item/completed", {"threadId": self.thread_id, "turnId": turn_id, "item": dict(item)}
+        )
+
+    def take_input(self, turn_id: str, key: str) -> None:
+        self.complete_item(turn_id, type="userMessage", id=f"u-{key}", clientId=key)
+
+    def compact_turn(self, turn_id: str) -> None:
+        self.record_compaction()
+        self.complete_item(turn_id, type="contextCompaction", id="compaction")
+
     def complete_turn(self, turn_id: str, answer: str, *, flush: bool = True) -> None:
         if flush:
             self.record_completed(turn_id, answer)
-        key, _prompt = self.inputs[turn_id]
-        self.emit(
-            "item/completed",
-            {
-                "threadId": self.thread_id,
-                "turnId": turn_id,
-                "item": {
-                    "type": "userMessage",
-                    "id": f"u-{key}",
-                    "clientId": key,
-                },
-            },
-        )
+            self.steered.clear()
+        self.take_input(turn_id, self.inputs[turn_id][0])
         self.message(f"MEIVA_DISPLAY_TO_USER\n{answer}", turn_id=turn_id)
         self.complete(turn_id=turn_id)
 
@@ -350,6 +366,41 @@ async def test_codex_offers_a_skill_once_per_context_window(tmp_path: Path) -> N
         assert await exchange(4) == (False, False)
         asked = [any("skills.review`" in text for text in texts) for texts in decisions.questions]
         assert asked == [True, False, True, False]
+    finally:
+        stop.set()
+        wake.set()
+        delivery.cancel_for_shutdown()
+        await asyncio.wait_for(worker, 5)
+
+
+async def test_codex_gets_its_context_inside_the_turn_that_compacted(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    wake, stop = asyncio.Event(), asyncio.Event()
+    writes = delivery_writes(root, wake)
+    server = _RolloutAppServer(root / ".codex", _THREAD)
+    _reader, delivery = _codex_delivery(root, writes, system_clock(), server)
+    opening = accept(writes, "Start", InboxDelivery.STEER)
+    worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
+    try:
+        turn_id, opening_key, _prompt = await server.wait_turn(1)
+        joined = accept(writes, "Also this", InboxDelivery.STEER)
+        await wait_for(lambda: len(server.steered) == 1, "The second input did not join the turn")
+        server.take_input(turn_id, server.steered[0][0])
+
+        server.compact_turn(turn_id)
+        await wait_for(lambda: len(server.steered) == 2, "The compacted turn got no context")
+        key, block = server.steered[1]
+        assert key == context_window_key(opening_key, 1)
+        assert "Conversation timezone" in str(block["text"])
+        server.take_input(turn_id, key)
+
+        server.complete_turn(turn_id, "both done")
+        for inbox_id in (opening, joined):
+            _ = await wait_turn(writes, inbox_id, status=ProjectedTurnStatus.COMPLETED)
+        _ = accept(writes, "Next", InboxDelivery.STEER)
+        turn_id, _key, prompt = await server.wait_turn(2)
+        assert "Conversation timezone" not in prompt
+        server.complete_turn(turn_id, "next done")
     finally:
         stop.set()
         wake.set()

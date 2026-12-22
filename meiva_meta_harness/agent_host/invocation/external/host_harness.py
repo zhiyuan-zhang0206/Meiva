@@ -42,6 +42,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import RecordScan
 from meiva_meta_harness.agent_host.invocation.provider.context_window import (
     ContextUsageStore,
     ContextWindow,
+    RefreshPoint,
     WindowRequest,
 )
 from meiva_meta_harness.agent_host.invocation.provider.record_analysis import RecordAnalysisBatch
@@ -78,6 +79,13 @@ from .host_projection import (
 )
 
 # meiva:link base/lm/harness/docs/host-turn.md
+
+
+_REFRESH_AT = {
+    Harness.CLAUDE_CODE: RefreshPoint.TOOL_CALL,
+    Harness.CODEX: RefreshPoint.COMPACTION,
+    Harness.ANTIGRAVITY: RefreshPoint.NEXT_INPUT,
+}
 
 
 @dataclass(slots=True)
@@ -180,7 +188,7 @@ class HostHarnessAdapter:
             session,
             config,
             identity,
-            ContextWindow(resumed=resume is not None),
+            ContextWindow(resumed=resume is not None, refresh_at=_REFRESH_AT[config.harness]),
             registration,
             resume is None,
         )
@@ -390,7 +398,7 @@ class HostHarnessAdapter:
             context.initial = False
         if not (isinstance(event, ContextCompacted) and isinstance(session, AgySession)):
             delivered = context.window.delivered
-            await context.window.observe(event)
+            await context.window.observe(event, session.steer)
             if context.window.delivered != delivered:
                 self._recall_records.clear(agent)
         if isinstance(event, InputInContext | InputLost | InputRejected):

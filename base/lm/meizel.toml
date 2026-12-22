@@ -2,7 +2,6 @@ exports = ["attach", "decision", "decision_types.py", "harness", "pricing", "pro
 
 [uses]
 "decision" = ["decision_types.py", "pricing", "provider_keys.py"]
-"harness" = ["system_note.py"]
 "decision_types.py" = ["provider_keys.py"]
 
 [purity]
