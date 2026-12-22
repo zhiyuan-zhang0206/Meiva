@@ -1,8 +1,7 @@
-"""Open the explicitly selected daemon socket and upgrade the verified connection."""
+"""Find this machine's Codex App Servers and open a verified connection to one."""
 
 import asyncio
 import socket
-import stat as stat_mod
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,22 +13,33 @@ from base.lm.harness.codex.daemon_peer import DaemonPeer
 from base.lm.harness.codex.daemon_transport import DaemonConnection
 
 
-def discover_codex_daemon_socket(*, home_dir: Path, environ: Mapping[str, str]) -> Path:
-    """Locate the local Codex Desktop app-server control Unix socket."""
+def chatgpt_sockets_dir(state_dir: Path) -> Path:
+    """Where each running ChatGPT app that `meiva bridge chatgpt` connected keeps its socket."""
+    return state_dir / "chatgpt"
+
+
+@dataclass(frozen=True, slots=True)
+class CodexServer:
+    """Where one App Server listens, and whether it is the one that Codex CLI sessions share."""
+
+    path: Path
+    serves_cli: bool
+
+
+def codex_servers(
+    state_dir: Path, *, home_dir: Path, environ: Mapping[str, str]
+) -> tuple[CodexServer, ...]:
+    """This machine's App Servers: those of connected ChatGPT apps, then the Codex CLI's daemon."""
     raw_codex_home = environ.get("CODEX_HOME", "").strip()
     codex_root = Path(raw_codex_home) if raw_codex_home else home_dir / ".codex"
     if not codex_root.is_absolute():
         codex_root = home_dir / codex_root
-    candidate = codex_root / "app-server-control" / "app-server-control.sock"
-    try:
-        info = candidate.stat()
-    except OSError as error:
-        raise FileNotFoundError(
-            f"Codex daemon control socket not found at {candidate}; start the ChatGPT desktop app"
-        ) from error
-    if not stat_mod.S_ISSOCK(info.st_mode):
-        raise FileNotFoundError(f"Codex daemon control path is not a Unix socket: {candidate}")
-    return candidate
+    daemon = codex_root / "app-server-control" / "app-server-control.sock"
+    apps = sorted(chatgpt_sockets_dir(state_dir).glob("*.sock"))
+    return (
+        *(CodexServer(path, serves_cli=False) for path in apps),
+        CodexServer(daemon, serves_cli=True),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,7 +53,7 @@ class _WebSocket:
         try:
             await self.connection.send(data)
         except WebSocketException as error:
-            raise ConnectionError("Codex daemon socket closed while sending") from error
+            raise ConnectionError("Codex App Server socket closed while sending") from error
 
     async def close(self) -> None:
         await self.connection.close()
@@ -57,7 +67,7 @@ async def connect_codex_socket(
     make_socket: Callable[[], socket.socket],
 ) -> DaemonConnection:
     if not path.is_absolute():
-        raise ValueError("The Codex daemon socket path must be absolute")
+        raise ValueError("The Codex App Server socket path must be absolute")
     sock = make_socket()
     try:
         sock.settimeout(0)
@@ -65,13 +75,15 @@ async def connect_codex_socket(
             await asyncio.get_running_loop().sock_connect(sock, str(path))
             owner = peer(sock)
             if owner.uid != uid or owner.pid <= 0:
-                raise PermissionError("Codex daemon socket peer does not match the current user")
+                raise PermissionError(
+                    "Codex App Server socket peer does not match the current user"
+                )
             connection = await unix_connect(
                 sock=sock, compression=None, max_size=16 * 1024 * 1024, close_timeout=2
             )
     except (OSError, ValueError, TimeoutError, WebSocketException) as error:
         sock.close()
-        raise ConnectionError(f"Cannot connect to the selected Codex daemon: {error}") from error
+        raise ConnectionError(f"No Codex App Server answers on {path}: {error}") from error
     except asyncio.CancelledError:
         sock.close()
         raise

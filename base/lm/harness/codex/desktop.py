@@ -174,6 +174,7 @@ class DesktopSession:
     model: str | None = field(default=None, init=False)
     reasoning_effort: str | None = field(default=None, init=False)
     rollout_path: str | None = field(default=None, init=False)
+    source: str | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         _ = required_id(self.thread_id)
@@ -206,6 +207,7 @@ class DesktopSession:
             self.reasoning_effort = validated_reasoning_effort(response.get("reasoningEffort"))
         elif "reasoningEffort" in thread:
             self.reasoning_effort = validated_reasoning_effort(thread.get("reasoningEffort"))
+        self.source = as_text(thread.get("source"))
         raw_path = as_text(thread.get("path"))
         if raw_path and raw_path.strip():
             self.rollout_path = raw_path.strip()

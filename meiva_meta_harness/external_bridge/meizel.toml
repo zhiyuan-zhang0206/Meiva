@@ -1,4 +1,4 @@
-exports = ["cli.py", "core", "launch_agent.py"]
+exports = ["chatgpt_launch.py", "cli.py", "core", "launch_agent.py"]
 
 [uses]
 "__main__.py" = ["cli.py"]
@@ -6,7 +6,8 @@ exports = ["cli.py", "core", "launch_agent.py"]
 "claude_cli.py" = ["core"]
 "cli.py" = ["antigravity_cli.py", "claude_cli.py", "codex_cli.py", "core"]
 "codex_cli.py" = ["core"]
-"tests" = ["cli.py", "core", "launch_agent.py"]
+"tests" = ["chatgpt_codex.py", "chatgpt_launch.py", "cli.py", "core", "launch_agent.py"]
 
 [roots]
+"chatgpt_codex.py" = { kinds = ["argv", "pid"], why = "the ChatGPT app starts this program with its Codex arguments, and the process it starts becomes the App Server" }
 "__main__.py" = { kinds = ["argv", "clock", "environ", "home", "pid", "platform"], why = "the Bridge process captures its environment, user home, user id, platform and wall clock" }

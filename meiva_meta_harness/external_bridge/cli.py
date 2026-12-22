@@ -18,7 +18,7 @@ from meiva_meta_harness.external_bridge.antigravity_cli import AntigravityEndpoi
 from meiva_meta_harness.external_bridge.claude_cli import ClaudeEndpoint, run_claude
 from meiva_meta_harness.external_bridge.codex_cli import CodexEndpoint, run_codex
 from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
-from meiva_meta_harness.external_bridge.core.codex_socket import discover_codex_daemon_socket
+from meiva_meta_harness.external_bridge.core.codex_socket import codex_servers
 from meiva_meta_harness.external_bridge.core.follow import follow_bindings
 
 
@@ -73,10 +73,8 @@ async def _serve_session(
             claude = ClaudeEndpoint(ctx.home_dir, ctx.environ, ctx.darwin, ctx.clock)
             await run_claude(bridge, claude, state_dir)
         case Harness.CODEX:
-            discover = partial(
-                discover_codex_daemon_socket, home_dir=ctx.home_dir, environ=ctx.environ
-            )
-            codex = CodexEndpoint(ctx.uid, ctx.darwin, discover, ctx.clock)
+            servers = partial(codex_servers, state_dir, home_dir=ctx.home_dir, environ=ctx.environ)
+            codex = CodexEndpoint(ctx.uid, ctx.darwin, servers, ctx.clock)
             await run_codex(bridge, codex, state_dir)
         case Harness.ANTIGRAVITY:
             antigravity = AntigravityEndpoint(ctx.home_dir, ctx.darwin, ctx.clock)

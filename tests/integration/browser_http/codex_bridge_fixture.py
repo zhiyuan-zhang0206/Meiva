@@ -57,7 +57,10 @@ from meiva_meta_harness.domain.inbox.host_write import InboundRequest, Operation
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
 from meiva_meta_harness.external_bridge.core.codex_sender import CodexSender
-from meiva_meta_harness.external_bridge.core.codex_socket import connect_codex_socket
+from meiva_meta_harness.external_bridge.core.codex_socket import (
+    CodexServer,
+    connect_codex_socket,
+)
 from meiva_meta_harness.external_bridge.core.codex_state import open_codex_state
 
 _GATEWAY_BEARER = "test-user-bearer"
@@ -190,7 +193,7 @@ class HostFixture:
             self.peers.append(identity)
             return identity
 
-        def session(wake: asyncio.Event) -> DesktopSession:
+        def session(path: Path, wake: asyncio.Event) -> DesktopSession:
             connect = partial(
                 connect_codex_socket,
                 path,
@@ -201,7 +204,7 @@ class HostFixture:
             return DesktopSession(scope.native_session_id, DaemonAppServer(connect), wake)
 
         state = open_codex_state(self.directory / f"{scope.binding_id}.db", scope, darwin=False)
-        return CodexSender(bridge, state, session)
+        return CodexSender(bridge, state, lambda: (CodexServer(path, False),), session)
 
 
 def _ignore_change(_agent: UUID) -> None:

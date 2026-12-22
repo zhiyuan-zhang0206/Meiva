@@ -32,7 +32,8 @@ from tests.integration.browser_http.codex_bridge_fixture import HostFixture, hos
 
 @asynccontextmanager
 async def _driver(sender: CodexSender) -> AsyncGenerator[CodexDriver]:
-    driver = CodexDriver(sender.session(asyncio.Event()), sender.state)
+    (server,) = sender.servers()
+    driver = CodexDriver(sender.session(server.path, asyncio.Event()), sender.state)
     try:
         _ = await sender.bridge.pull(0)
         await driver.attach()

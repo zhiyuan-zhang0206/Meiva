@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import os
 import socket
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager, suppress
 from functools import partial
 from pathlib import Path
 from uuid import UUID
@@ -21,6 +23,7 @@ from base.api_contracts.external_bridge.wire import (
     BridgeEvents,
     BridgeInboxItem,
     BridgePage,
+    BridgeStatus,
 )
 from base.api_contracts.harness.arp.events import InputInContext, InputReceived
 from base.lm.harness.codex.daemon_peer import DaemonPeer
@@ -31,7 +34,10 @@ from base.lm.harness.codex.tests.fake_daemon import THREAD, FakeDaemon, daemon_s
 from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
 from meiva_meta_harness.external_bridge.core.codex_driver import CodexDriver
 from meiva_meta_harness.external_bridge.core.codex_sender import CodexSender
-from meiva_meta_harness.external_bridge.core.codex_socket import connect_codex_socket
+from meiva_meta_harness.external_bridge.core.codex_socket import (
+    CodexServer,
+    connect_codex_socket,
+)
 from meiva_meta_harness.external_bridge.core.codex_state import open_codex_state
 
 _BINDING = BridgeBinding(
@@ -49,6 +55,9 @@ class _UnitHost:
         self.acks: list[BridgeAck] = []
         self.events: list[object] = []
         self.watermark = 0
+
+    def statuses(self) -> list[str]:
+        return [event.status for event in self.events if isinstance(event, BridgeStatus)]
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         if request.url.path == BRIDGE_PULL:
@@ -95,8 +104,10 @@ async def test_codex_sender_holds_in_context_until_item_completed(tmp_path: Path
             BridgeHost("https://host.test/bridge/v1", lambda: "t", http), _BINDING
         )
         state = open_codex_state(tmp_path / "codex.db", _BINDING, darwin=False)
-        sender = CodexSender(bridge, state, lambda wake: _session(sock, wake), clock=lambda: 100.0)
-        driver = CodexDriver(sender.session(asyncio.Event()), state, clock=lambda: 100.0)
+        sender = CodexSender(
+            bridge, state, lambda: (CodexServer(sock, False),), _session, clock=lambda: 100.0
+        )
+        driver = CodexDriver(sender.session(sock, asyncio.Event()), state, clock=lambda: 100.0)
         await driver.attach()
         try:
             # Intercept item/completed so we confirm ACK emits InputReceived, NOT InputInContext.
@@ -127,8 +138,8 @@ async def test_codex_sender_stale_steer_and_uncertain_recovery(tmp_path: Path) -
             BridgeHost("https://host.test/bridge/v1", lambda: "t", http), _BINDING
         )
         state = open_codex_state(tmp_path / "codex-stale.db", _BINDING, darwin=False)
-        sender = CodexSender(bridge, state, lambda wake: _session(sock, wake))
-        driver = CodexDriver(sender.session(asyncio.Event()), state)
+        sender = CodexSender(bridge, state, lambda: (CodexServer(sock, False),), _session)
+        driver = CodexDriver(sender.session(sock, asyncio.Event()), state)
         await driver.attach()
         try:
             _ = await fake.start("human")
@@ -156,15 +167,15 @@ async def test_codex_sender_stale_steer_and_uncertain_recovery(tmp_path: Path) -
             BridgeHost("https://host.test/bridge/v1", lambda: "t", http), _BINDING
         )
         state = open_codex_state(tmp_path / "codex-drop.db", _BINDING, darwin=False)
-        sender = CodexSender(bridge, state, lambda wake: _session(sock, wake))
-        driver = CodexDriver(sender.session(asyncio.Event()), state)
+        sender = CodexSender(bridge, state, lambda: (CodexServer(sock, False),), _session)
+        driver = CodexDriver(sender.session(sock, asyncio.Event()), state)
         await driver.attach()
         try:
             with pytest.raises((TransportClosedError, JsonRpcError)):
                 await sender.cycle(driver)
         finally:
             await driver.session.close()
-        driver2 = CodexDriver(sender.session(asyncio.Event()), state)
+        driver2 = CodexDriver(sender.session(sock, asyncio.Event()), state)
         await driver2.attach()
         try:
             await sender.cycle(driver2)
@@ -172,3 +183,112 @@ async def test_codex_sender_stale_steer_and_uncertain_recovery(tmp_path: Path) -
             await driver2.session.close()
     assert len(drop_host.acks) == 1
     assert drop_host.acks[0].operation_id == "op-drop"
+
+
+_HELLO = BridgeInboxItem(
+    inbox_id=1, operation_id="op", content="Hello", delivery_mode=InboxDelivery.QUEUE
+)
+
+
+def _sender(
+    http: httpx.AsyncClient, directory: Path, servers: Callable[[], tuple[CodexServer, ...]]
+) -> CodexSender:
+    bridge = BridgeClient(BridgeHost("https://host.test/bridge/v1", lambda: "t", http), _BINDING)
+    state = open_codex_state(directory / "codex.db", _BINDING, darwin=False)
+    return CodexSender(bridge, state, servers, _session)
+
+
+@asynccontextmanager
+async def _serving(
+    sender: CodexSender, wake: asyncio.Event
+) -> AsyncGenerator[asyncio.Task[str | None]]:
+    serving = asyncio.create_task(sender.serve(wake))
+    try:
+        yield serving
+    finally:
+        _ = serving.cancel()
+        with suppress(asyncio.CancelledError):
+            _ = await serving
+
+
+def _started(fake: FakeDaemon) -> bool:
+    return any(method == "turn/start" for method, _ in fake.calls)
+
+
+async def _until(condition: Callable[[], bool]) -> None:
+    async with asyncio.timeout(5):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize(
+    ("source", "in_the_app", "in_the_daemon", "receives"),
+    [
+        ("cli", True, False, "app"),
+        ("vscode", False, True, "daemon"),
+        ("vscode", False, False, "app"),
+        ("cli", False, False, "daemon"),
+    ],
+)
+async def test_message_goes_where_the_thread_is_open_and_else_to_its_own_client(
+    tmp_path: Path, source: str, in_the_app: bool, in_the_daemon: bool, receives: str
+) -> None:
+    fakes = {
+        "app": FakeDaemon(loaded=in_the_app, source=source),
+        "daemon": FakeDaemon(loaded=in_the_daemon, source=source),
+    }
+    host = _UnitHost([_HELLO])
+    async with (
+        daemon_socket(fakes["app"]) as app,
+        daemon_socket(fakes["daemon"]) as daemon,
+        httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http,
+    ):
+        servers = (
+            CodexServer(tmp_path / "quit.sock", False),
+            CodexServer(app, False),
+            CodexServer(daemon, True),
+        )
+        sender = _sender(http, tmp_path, lambda: servers)
+        async with _serving(sender, asyncio.Event()):
+            await _until(lambda: len(host.acks) == 1)
+    assert [name for name, fake in fakes.items() if _started(fake)] == [receives]
+
+
+async def test_message_for_a_closed_app_thread_waits_until_the_app_runs(tmp_path: Path) -> None:
+    daemon_only = FakeDaemon(loaded=False)
+    host = _UnitHost([_HELLO])
+    async with (
+        daemon_socket(daemon_only) as daemon,
+        daemon_socket(FakeDaemon(loaded=False)) as app,
+        httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http,
+    ):
+        servers = [CodexServer(daemon, True)]
+        sender = _sender(http, tmp_path, lambda: tuple(servers))
+        wake = asyncio.Event()
+        async with _serving(sender, wake) as serving:
+            await _until(lambda: bool(host.statuses()))
+            servers.insert(0, CodexServer(app, False))
+            wake.set()
+            async with asyncio.timeout(5):
+                assert await serving is None
+        assert (host.statuses(), host.acks, _started(daemon_only)) == (["unavailable"], [], False)
+        async with _serving(sender, wake):
+            await _until(lambda: len(host.acks) == 1)
+    assert not _started(daemon_only)
+
+
+async def test_app_that_was_quit_is_reported_once_and_found_when_it_opens(tmp_path: Path) -> None:
+    host = _UnitHost([])
+    async with (
+        daemon_socket(FakeDaemon()) as app,
+        httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http,
+    ):
+        servers = [CodexServer(tmp_path / "quit.sock", False)]
+        sender = _sender(http, tmp_path, lambda: tuple(servers))
+        wake = asyncio.Event()
+        for _ in range(2):
+            assert "No Codex App Server answers" in str(await sender.serve(wake))
+        assert host.statuses() == ["unavailable"]
+        servers[:] = [CodexServer(app, False)]
+        async with _serving(sender, wake):
+            await _until(lambda: host.statuses() == ["unavailable", "idle"])

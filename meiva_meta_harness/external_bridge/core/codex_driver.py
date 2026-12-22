@@ -36,6 +36,7 @@ class CodexDriver:
     session: DesktopSession
     state: CodexState
     clock: Callable[[], float] | None = None
+    serves_cli: bool = False
     status: AttachedRunStatus = "unavailable"
     active_turn: str | None = None
     model: str | None = None
@@ -47,6 +48,15 @@ class CodexDriver:
     _rollout_usage: CodexRolloutUsage | None = field(default=None, init=False)
     _last_background: tuple[BridgeBackgroundItem, ...] | None = field(default=None, init=False)
     _last_model: tuple[str | None, str | None] | None = field(default=None, init=False)
+
+    @property
+    def owns_thread(self) -> bool:
+        """Whether this App Server belongs to the client that the thread was created in.
+
+        Codex keeps one writer per thread, so another App Server that loads a closed thread locks
+        its own client out of it.
+        """
+        return self.serves_cli == (self.session.source == "cli")
 
     def _now(self) -> float:
         return self.clock() if self.clock is not None else 0.0
@@ -210,6 +220,8 @@ class CodexDriver:
         model_pair = (self.model, self.reasoning_effort)
         model_changed = model_pair not in (self._last_model, (None, None))
         with self.state.edit() as edit:
+            if self.status == edit.point.status == "unavailable":
+                return
             if self.status != edit.point.status or items != self._last_background or model_changed:
                 edit.payloads.append(
                     BridgeStatus(

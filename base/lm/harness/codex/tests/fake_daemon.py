@@ -24,6 +24,7 @@ class FakeDaemon:
     subscribers: set[ServerConnection] = field(default_factory=set)
     active: str | None = None
     loaded: bool = True
+    source: str = "vscode"
     auto_finish: bool = True
     drop_reply: bool = False
     omit_key: bool = False
@@ -57,7 +58,7 @@ class FakeDaemon:
 
     def thread(self) -> JsonObject:
         status = "notLoaded" if not self.loaded else ("active" if self.active else "idle")
-        return {"id": THREAD, "status": {"type": status}, "turns": []}
+        return {"id": THREAD, "source": self.source, "status": {"type": status}, "turns": []}
 
     async def rpc(
         self, ws: ServerConnection, method: str, params: JsonObject, request_id: object

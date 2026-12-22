@@ -2,10 +2,11 @@
 
 import asyncio
 import logging
-from collections.abc import Callable
-from contextlib import aclosing
+from collections.abc import Callable, Sequence
+from contextlib import aclosing, suppress
 from dataclasses import dataclass
 from hashlib import sha256
+from pathlib import Path
 
 import httpx
 
@@ -22,17 +23,20 @@ from base.lm.harness.delivery import HarnessInput, InputBlock, TextBlock
 from .bridge_attachments import combine_prompt_and_notice, stage_bridge_attachments
 from .bridge_client import BridgeClient
 from .codex_driver import CodexDriver
+from .codex_socket import CodexServer
 from .codex_state import CodexState, NativeInput
 
 _log = logging.getLogger(__name__)
 _SWEEP_SECONDS = 3
+_BLOCKED = (DesktopAttachError, TransportClosedError, JsonRpcError, OSError)
 
 
 @dataclass(frozen=True, slots=True)
 class CodexSender:
     bridge: BridgeClient
     state: CodexState
-    session: Callable[[asyncio.Event], DesktopSession]
+    servers: Callable[[], tuple[CodexServer, ...]]
+    session: Callable[[Path, asyncio.Event], DesktopSession]
     clock: Callable[[], float] | None = None
 
     async def _flush(self) -> None:
@@ -127,6 +131,8 @@ class CodexSender:
         while True:
             page = await self.bridge.pull(cursor, limit=1)
             if page.items and not driver.session.subscribed:
+                if not driver.owns_thread:
+                    return
                 # A closed thread is loaded only here, for a message that needs it.
                 await driver.subscribe()
             for item in page.items:
@@ -162,38 +168,74 @@ class CodexSender:
                 wake.set()
             await asyncio.sleep(_SWEEP_SECONDS)
 
-    async def _serve(self, wake: asyncio.Event) -> None:
+    async def _attach(self, drivers: Sequence[CodexDriver]) -> CodexDriver:
+        """The App Server that has the thread open, else the one of the thread's own client."""
+        closed: list[CodexDriver] = []
+        failure: Exception | None = None
+        for driver in drivers:
+            try:
+                await driver.attach()
+            except _BLOCKED as error:
+                failure = failure or error
+                continue
+            if driver.session.subscribed:
+                return driver
+            closed.append(driver)
+        if not closed:
+            raise failure or DesktopAttachError("This machine has no Codex App Server socket")
+        driver = next((driver for driver in closed if driver.owns_thread), closed[0])
+        if not driver.owns_thread:
+            # Its history is readable here, but no message reaches it until its client runs.
+            driver.status = "unavailable"
+        return driver
+
+    async def serve(self, wake: asyncio.Event) -> str | None:
+        """Follow the thread until its App Server is gone, and return what blocks delivery."""
         # The Host proves the claim before opening any provider connection.
         _ = await self.bridge.pull(0)
-        driver = CodexDriver(self.session(wake), self.state, clock=self.clock)
-        try:
-            await driver.attach()
-            _log.info(
-                "Attached selected Codex thread via daemon PID %s", driver.session.transport.pid
+        servers = self.servers()
+        drivers = [
+            CodexDriver(
+                self.session(server.path, wake),
+                self.state,
+                clock=self.clock,
+                serves_cli=server.serves_cli,
             )
-            while True:
+            for server in servers
+        ]
+        driver = drivers[0]
+        try:
+            driver = await self._attach(drivers)
+            _log.info("Attached Codex thread via App Server PID %s", driver.session.transport.pid)
+            # A closed thread may be opened next on an App Server that starts later.
+            while driver.session.subscribed or self.servers() == servers:
                 wake.clear()
                 await self.cycle(driver)
-                try:
+                with suppress(TimeoutError):
                     _ = await asyncio.wait_for(wake.wait(), _SWEEP_SECONDS)
-                except TimeoutError:
-                    continue
-        except (DesktopAttachError, TransportClosedError, JsonRpcError, OSError) as error:
-            _log.warning("Codex Bridge blocked: %s", error)
+        except _BLOCKED as error:
             driver.status = "unavailable"
             driver.publish_status()
             await self._flush()
+            return str(error)
+        else:
+            return None
         finally:
-            await driver.session.close()
+            for opened in drivers:
+                await opened.session.close()
 
     async def run(self) -> None:
         wake = asyncio.Event()
+        blocked: str | None = None
         async with asyncio.TaskGroup() as tasks:
             watch = tasks.create_task(self._watch(wake))
             try:
                 while True:
                     try:
-                        await self._serve(wake)
+                        reason = await self.serve(wake)
+                        if reason not in (None, blocked):
+                            _log.warning("Codex Bridge blocked: %s", reason)
+                        blocked = reason
                     except httpx.HTTPStatusError as error:
                         if error.response.status_code not in {401, 403, 409}:
                             raise

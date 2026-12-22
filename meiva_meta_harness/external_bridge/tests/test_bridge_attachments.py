@@ -371,7 +371,9 @@ async def test_codex_sender_delivers_inline_images_and_staged_file_notices(tmp_p
 
     host_one = _AttachmentHost([img_only], blobs)
     async with httpx.AsyncClient(transport=httpx.MockTransport(host_one.handle)) as http:
-        sender = CodexSender(_client(_CODEX_BINDING, http), state, lambda _w: session)
+        sender = CodexSender(
+            _client(_CODEX_BINDING, http), state, tuple, lambda _path, _wake: session
+        )
         assert await sender._submit(driver, img_only) is True
     assert _turn_start_blocks(transport, 0) == [
         {"type": "image", "url": f"data:image/png;base64,{base64.b64encode(png).decode('ascii')}"}
@@ -380,7 +382,9 @@ async def test_codex_sender_delivers_inline_images_and_staged_file_notices(tmp_p
     driver.status = "idle"
     host_two = _AttachmentHost([combo], blobs)
     async with httpx.AsyncClient(transport=httpx.MockTransport(host_two.handle)) as http:
-        sender = CodexSender(_client(_CODEX_BINDING, http), state, lambda _w: session)
+        sender = CodexSender(
+            _client(_CODEX_BINDING, http), state, tuple, lambda _path, _wake: session
+        )
         assert await sender._submit(driver, combo) is True
     block_dicts = _turn_start_blocks(transport, 1)
     assert len(block_dicts) == 2
@@ -410,6 +414,8 @@ async def test_codex_sender_does_not_record_input_when_download_fails(tmp_path: 
     driver = CodexDriver(session, state)
     fail_host = _AttachmentHost([fail_item], {pdf_info.id: (pdf_info, b"hello")}, fail_read=True)
     async with httpx.AsyncClient(transport=httpx.MockTransport(fail_host.handle)) as http:
-        sender = CodexSender(_client(_CODEX_BINDING, http), state, lambda _w: session)
+        sender = CodexSender(
+            _client(_CODEX_BINDING, http), state, tuple, lambda _path, _wake: session
+        )
         assert await sender._submit(driver, fail_item) is False
     assert state.native_input("op-codex-fail") is None

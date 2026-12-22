@@ -8,8 +8,10 @@ import pytest
 
 from base.lm.harness.codex.daemon_peer import DaemonPeer
 from meiva_meta_harness.external_bridge.core.codex_socket import (
+    CodexServer,
+    chatgpt_sockets_dir,
+    codex_servers,
     connect_codex_socket,
-    discover_codex_daemon_socket,
 )
 
 
@@ -20,43 +22,25 @@ def _bind_unix_socket(path: Path) -> socket.socket:
     return sock
 
 
-def test_discover_codex_daemon_socket_resolves_symlink_and_codex_home(tmp_path: Path) -> None:
-    with TemporaryDirectory(prefix="cdx-") as short_dir:
-        real_sock = Path(short_dir) / "daemon.sock"
-        server = _bind_unix_socket(real_sock)
-        try:
-            default_link = tmp_path / ".codex" / "app-server-control" / "app-server-control.sock"
-            default_link.parent.mkdir(parents=True)
-            default_link.symlink_to(real_sock)
-            assert discover_codex_daemon_socket(home_dir=tmp_path, environ={}) == default_link
+def test_chatgpt_sockets_come_before_the_daemon_of_the_selected_codex_home(tmp_path: Path) -> None:
+    state_dir = tmp_path / "state"
+    daemon = Path("app-server-control") / "app-server-control.sock"
+    for environ, codex_home in (
+        ({}, tmp_path / ".codex"),
+        ({"CODEX_HOME": " "}, tmp_path / ".codex"),
+        ({"CODEX_HOME": "alt-codex"}, tmp_path / "alt-codex"),
+        ({"CODEX_HOME": str(tmp_path / "custom")}, tmp_path / "custom"),
+    ):
+        found = codex_servers(state_dir, home_dir=tmp_path, environ=environ)
+        assert found == (CodexServer(codex_home / daemon, True),)
 
-            custom_root = tmp_path / "alt-codex"
-            custom_link = custom_root / "app-server-control" / "app-server-control.sock"
-            custom_link.parent.mkdir(parents=True)
-            custom_link.symlink_to(real_sock)
-            assert (
-                discover_codex_daemon_socket(
-                    home_dir=tmp_path, environ={"CODEX_HOME": str(custom_root)}
-                )
-                == custom_link
-            )
-            assert (
-                discover_codex_daemon_socket(home_dir=tmp_path, environ={"CODEX_HOME": "alt-codex"})
-                == custom_link
-            )
-        finally:
-            server.close()
-
-
-def test_discover_codex_daemon_socket_fails_closed(tmp_path: Path) -> None:
-    with pytest.raises(FileNotFoundError, match="not found"):
-        _ = discover_codex_daemon_socket(home_dir=tmp_path, environ={})
-
-    plain = tmp_path / ".codex" / "app-server-control" / "app-server-control.sock"
-    plain.parent.mkdir(parents=True)
-    _ = plain.write_text("not a socket")
-    with pytest.raises(FileNotFoundError, match="not a Unix socket"):
-        _ = discover_codex_daemon_socket(home_dir=tmp_path, environ={})
+    app = chatgpt_sockets_dir(state_dir) / "4242.sock"
+    app.parent.mkdir(parents=True)
+    app.touch()
+    assert codex_servers(state_dir, home_dir=tmp_path, environ={}) == (
+        CodexServer(app, False),
+        CodexServer(tmp_path / ".codex" / daemon, True),
+    )
 
 
 async def test_connect_codex_socket_rejects_relative_and_mismatched_uid() -> None:
