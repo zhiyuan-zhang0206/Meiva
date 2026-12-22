@@ -1,4 +1,4 @@
-"""Wire a standalone Codex Desktop sender to its explicitly or auto-discovered endpoints."""
+"""Serve one claimed Codex thread through the desktop app's own daemon socket."""
 
 import asyncio
 import socket
@@ -20,27 +20,12 @@ from .core.codex_state import open_codex_state
 
 @dataclass(frozen=True, slots=True)
 class CodexEndpoint:
-    path: Path | None
     uid: int
     darwin: bool
-    discover: Callable[[], Path] | None = None
-    clock: Callable[[], float] | None = None
-
-    def __post_init__(self) -> None:
-        if self.path is not None and not self.path.is_absolute():
-            raise ValueError("The Codex daemon socket path must be absolute")
-        if self.path is None and self.discover is None:
-            raise ValueError(
-                "CodexEndpoint requires an explicit daemon socket path or discover callable"
-            )
+    discover: Callable[[], Path]
+    clock: Callable[[], float]
 
     def resolve_path(self) -> Path:
-        if self.path is not None:
-            return self.path
-        if self.discover is None:
-            raise ValueError(
-                "CodexEndpoint requires an explicit daemon socket path or discover callable"
-            )
         resolved = self.discover()
         if not resolved.is_absolute():
             raise ValueError("The Codex daemon socket path must be absolute")
@@ -69,7 +54,6 @@ async def run_codex(bridge: BridgeClient, endpoint: CodexEndpoint, state_dir: Pa
         )
 
     binding = bridge.binding
-    state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = state_dir / f"codex-{binding.binding_id}.{binding.generation}.db"
     with sender_lock(path.with_suffix(".lock")):
         state = open_codex_state(path, binding, darwin=endpoint.darwin)

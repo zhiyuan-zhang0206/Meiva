@@ -1,12 +1,12 @@
-exports = ["cli.py", "core"]
+exports = ["cli.py", "core", "launch_agent.py"]
 
 [uses]
 "__main__.py" = ["cli.py"]
+"antigravity_cli.py" = ["core"]
 "claude_cli.py" = ["core"]
-"cli.py" = ["claude_cli.py", "codex_cli.py", "core"]
+"cli.py" = ["antigravity_cli.py", "claude_cli.py", "codex_cli.py", "core"]
 "codex_cli.py" = ["core"]
-"tests" = ["cli.py", "core"]
-"tests/test_relaunch.py" = ["cli.py"]
+"tests" = ["cli.py", "core", "launch_agent.py"]
 
 [roots]
-"__main__.py" = { kinds = ["argv", "clock", "environ", "home", "pid", "platform"], why = "standalone sender captures user configuration, user home, wall clock and the toolchain interpreter for LaunchAgent installation" }
+"__main__.py" = { kinds = ["argv", "clock", "environ", "home", "pid", "platform"], why = "the Bridge process captures its environment, user home, user id, platform and wall clock" }

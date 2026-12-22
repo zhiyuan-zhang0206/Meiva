@@ -1,6 +1,6 @@
-"""Record-free MCP callers use the same writable home and question receipts as other agents."""
+"""The inbox an MCP caller reads and acknowledges itself."""
 
-from collections.abc import Generator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from sqlite3 import Connection
@@ -16,6 +16,7 @@ from base.host.boundary.untyped import object_sequence
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     SenderLookup,
+    bridge_home,
     inbound_content,
     inbound_peer_for,
     inbound_source,
@@ -36,17 +37,25 @@ def require_record_free(conn: Connection) -> None:
         raise PermissionError("The caller has no record-free home here")
 
 
+def require_bridge(conn: Connection) -> None:
+    if not bridge_home(conn):
+        raise PermissionError("The caller has no claimed session here")
+
+
 @dataclass(frozen=True, slots=True)
-class RecordFreeInbox:
+class ClientInbox:
+    """One kind of client-owned home; `require` refuses every other home."""
+
     writes: HostLocalWrites
     sender_lookup: SenderLookup
+    require: Callable[[Connection], None]
 
     @contextmanager
     def open(self, agent: UUID, *, write: bool) -> Generator[Connection]:
         with self.writes.local_turn_transaction(agent, write=write) as (conn, state):
             if not state.writable:
                 raise PermissionError("The client requires its writable home")
-            require_record_free(conn)
+            self.require(conn)
             yield conn
 
     def message(self, agent: UUID, inbox_id: int) -> dict[str, object]:

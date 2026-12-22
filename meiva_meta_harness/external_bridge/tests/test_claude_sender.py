@@ -23,7 +23,7 @@ from base.api_contracts.external_bridge.wire import (
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.frames import TransportClosedError
 from base.lm.harness.delivery import HarnessInput, TextBlock
-from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient
+from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
 from meiva_meta_harness.external_bridge.core.claude.runner import (
     ClaudeResumeOptions,
     build_resume_argv,
@@ -160,7 +160,7 @@ def _make_resume_stub(
         on_admitted: Callable[[], Awaitable[None]],
         _on_activity: Callable[[], None],
     ) -> None:
-        assert cwd == Path("/work/proj")
+        assert cwd == Path("/work/claude-proj")
         started_turns.append(harness_input)
         with transcript.open("a", encoding="utf-8") as fh:
             _ = fh.write(
@@ -211,6 +211,7 @@ async def test_claude_sender_holds_inbox_when_owned_and_delivers_when_unowned(
                 "type": "assistant",
                 "uuid": "a0",
                 "timestamp": "2026-12-21T19:00:00Z",
+                "cwd": "/work/claude-proj",
                 "effort": "high",
                 "message": {
                     "id": "m0",
@@ -236,7 +237,7 @@ async def test_claude_sender_holds_inbox_when_owned_and_delivers_when_unowned(
     state = open_state(tmp_path / "state.db", _BINDING, darwin=False)
     async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http:
         bridge = BridgeClient(
-            "https://bridge.example.test/bridge/v1", _BINDING, lambda: "tok", "pair", http
+            BridgeHost("https://bridge.example.test/bridge/v1", lambda: "tok", http), _BINDING
         )
         sender = ClaudeSender(
             bridge,
@@ -246,7 +247,6 @@ async def test_claude_sender_holds_inbox_when_owned_and_delivers_when_unowned(
             lambda: ClaudeResumeOptions(
                 cli_path=tmp_path / "claude", session_id=_SESSION_ID, environ={}
             ),
-            explicit_cwd=Path("/work/proj"),
             pid_alive=lambda _pid: owner_alive,
             run_turn=_make_resume_stub(transcript, started_turns),
         )
@@ -316,7 +316,7 @@ async def test_claude_sender_reconciles_uncertain_attempt_and_handles_conflict(
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http:
         bridge = BridgeClient(
-            "https://bridge.example.test/bridge/v1", _BINDING, lambda: "tok", "pair", http
+            BridgeHost("https://bridge.example.test/bridge/v1", lambda: "tok", http), _BINDING
         )
         sender = ClaudeSender(
             bridge,

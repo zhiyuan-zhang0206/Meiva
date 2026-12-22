@@ -2,10 +2,63 @@
 
 from __future__ import annotations
 
+from sqlite3 import Connection
 from typing import Final
 
 from base.db.sqlite.schema import SqliteSchema
 from meiva_meta_harness.storage.schemas.shared import AGENT_MESSAGE_OUTBOX_DDL, SCHEDULES_DDL
+
+_LOCAL_TOKENS_DDL: Final[str] = """
+CREATE TABLE local_mcp_tokens (
+    token_digest TEXT PRIMARY KEY
+) STRICT
+"""
+_BINDINGS_DDL: Final[str] = """
+CREATE TABLE bridge_bindings (
+    binding_id TEXT PRIMARY KEY CHECK (length(binding_id) = 32),
+    agent_uuid TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    native_session_id TEXT NOT NULL,
+    generation INTEGER NOT NULL CHECK (generation > 0),
+    state TEXT NOT NULL CHECK (state IN ('active', 'revoked')),
+    UNIQUE(agent_uuid, generation)
+) STRICT
+"""
+_BINDING_INDEXES: Final[tuple[str, ...]] = (
+    "CREATE UNIQUE INDEX bridge_bindings_current ON bridge_bindings(agent_uuid) "
+    "WHERE state <> 'revoked'",
+    "CREATE UNIQUE INDEX bridge_native_current ON bridge_bindings(provider, native_session_id) "
+    "WHERE state <> 'revoked'",
+)
+_BRIDGE_DDL: Final[str] = "".join(
+    f"{statement.strip()};\n" for statement in (_LOCAL_TOKENS_DDL, _BINDINGS_DDL, *_BINDING_INDEXES)
+)
+
+
+def _self_claimed_bindings(conn: Connection) -> None:
+    """Keep every binding and accepted model token; drop per-Agent clients, grants and pairing.
+
+    A binding keeps its ID and generation because the Bridge names its local state by them.
+    """
+    _ = conn.execute(_LOCAL_TOKENS_DDL)
+    _ = conn.execute(
+        "INSERT INTO local_mcp_tokens SELECT DISTINCT c.model_token_digest FROM bridge_clients c "
+        "JOIN bridge_bindings b ON b.client_id = c.client_id WHERE b.state <> 'revoked'"
+    )
+    _ = conn.execute("DROP INDEX bridge_bindings_current")
+    _ = conn.execute("DROP INDEX bridge_native_current")
+    _ = conn.execute("ALTER TABLE bridge_bindings RENAME TO bridge_bindings_v3")
+    _ = conn.execute(_BINDINGS_DDL)
+    _ = conn.execute(
+        "INSERT INTO bridge_bindings SELECT binding_id, agent_uuid, provider, native_session_id, "
+        "generation, CASE state WHEN 'revoked' THEN 'revoked' ELSE 'active' END "
+        "FROM bridge_bindings_v3"
+    )
+    for table in ("bridge_bindings_v3", "bridge_claim_grants", "bridge_clients"):
+        _ = conn.execute(f"DROP TABLE {table}")
+    for index in _BINDING_INDEXES:
+        _ = conn.execute(index)
+
 
 _DDL: Final[str] = f"""
 CREATE TABLE subscription_balances (
@@ -59,42 +112,7 @@ CREATE TABLE mcp_oauth_tokens (
     created_at TEXT NOT NULL
 ) STRICT;
 
-CREATE TABLE bridge_clients (
-    client_id TEXT PRIMARY KEY,
-    agent_uuid TEXT NOT NULL,
-    model_token_digest TEXT NOT NULL UNIQUE,
-    daemon_token_digest TEXT NOT NULL UNIQUE,
-    CHECK (model_token_digest <> daemon_token_digest)
-) STRICT;
-
-CREATE TABLE bridge_claim_grants (
-    grant_digest TEXT PRIMARY KEY,
-    client_id TEXT NOT NULL REFERENCES bridge_clients(client_id),
-    agent_uuid TEXT NOT NULL,
-    provider TEXT NOT NULL,
-    native_session_id TEXT NOT NULL,
-    pairing_verifier BLOB NOT NULL CHECK (length(pairing_verifier) = 32),
-    expires_at REAL NOT NULL
-) STRICT;
-
-CREATE TABLE bridge_bindings (
-    binding_id TEXT PRIMARY KEY CHECK (length(binding_id) = 32),
-    client_id TEXT NOT NULL REFERENCES bridge_clients(client_id),
-    agent_uuid TEXT NOT NULL,
-    provider TEXT NOT NULL,
-    native_session_id TEXT NOT NULL,
-    generation INTEGER NOT NULL CHECK (generation > 0),
-    pairing_verifier BLOB NOT NULL CHECK (length(pairing_verifier) = 32),
-    claim_digest TEXT UNIQUE REFERENCES bridge_claim_grants(grant_digest),
-    operation_key TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('pending_bridge', 'active', 'revoked')),
-    UNIQUE(client_id, operation_key),
-    UNIQUE(agent_uuid, generation)
-) STRICT;
-CREATE UNIQUE INDEX bridge_bindings_current ON bridge_bindings(agent_uuid) WHERE state <> 'revoked';
-CREATE UNIQUE INDEX bridge_native_current ON bridge_bindings(provider, native_session_id)
-    WHERE state <> 'revoked';
-
+{_BRIDGE_DDL}
 CREATE TABLE host_agent_registry (
     agent_uuid TEXT PRIMARY KEY,
     kind TEXT NOT NULL CHECK (kind IN ('configured', 'managed', 'route')),
@@ -175,4 +193,6 @@ CREATE TABLE mcp_inbox_observations (
 {AGENT_MESSAGE_OUTBOX_DDL}
 """
 
-HOST_DB: Final[SqliteSchema] = SqliteSchema(version=3, ddl=_DDL)
+HOST_DB: Final[SqliteSchema] = SqliteSchema(
+    version=4, ddl=_DDL, migrations=((3, 4, _self_claimed_bindings),)
+)

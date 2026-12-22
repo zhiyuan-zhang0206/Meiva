@@ -99,14 +99,9 @@ class BridgeBackgroundStore:
             _ = self._items.pop(binding.agent_uuid, None)
             return prev is not None
 
-    def clear(self, agent: UUID, *, keep: tuple[str, int] | None = None) -> None:
+    def clear(self, agent: UUID) -> None:
         with self._lock:
-            if keep is None:
-                _ = self._items.pop(agent, None)
-                return
-            stored = self._items.get(agent)
-            if stored is not None and (stored[0], stored[1]) != keep:
-                _ = self._items.pop(agent, None)
+            _ = self._items.pop(agent, None)
 
     def pending_for(self, agent: UUID, *, now: float) -> tuple[BackgroundItem, ...]:
         with self._lock:

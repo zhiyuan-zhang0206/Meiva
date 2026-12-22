@@ -38,6 +38,14 @@ def inbox_watermark(conn: Connection) -> int:
     return _read_maximum(conn, "SELECT COALESCE(MAX(id), 0) FROM host_inbox")
 
 
+def unread_count(conn: Connection) -> int:
+    return _read_maximum(
+        conn,
+        "SELECT count(*) FROM host_inbox AS i WHERE NOT EXISTS "
+        "(SELECT 1 FROM host_client_inbox_ack WHERE inbox_id = i.id)",
+    )
+
+
 def _read_maximum(conn: Connection, query: str, args: tuple[str, ...] = ()) -> int:
     match object_of(conn.execute(query, args).fetchone):
         case (int() as value,):
@@ -215,7 +223,8 @@ def acknowledge(conn: Connection, body: BridgeAck) -> BridgeAckResult:
     )
     prior = _existing_ack(conn, body.inbox_id)
     if prior is not None:
-        if prior != expected:
+        # A row without a binding is the session's own `ack_inbox`: it already has the message.
+        if prior not in (expected, (None, None, None, None, None)):
             raise BridgeRequestError(
                 409, "ack_conflict", "Bridge ACK differs from the stored receipt"
             )

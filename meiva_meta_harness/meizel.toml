@@ -3,7 +3,7 @@ exports = ["agent_host", "browser_http", "cli", "deploy_tools", "derived", "desk
 [uses]
 "agent_host" = ["browser_http", "desktop", "domain", "host", "host_deploy", "storage"]
 "browser_http" = ["domain", "host", "storage"]
-"cli" = ["agent_host", "browser_http", "desktop", "domain", "host", "host_deploy", "host_root", "operations", "pty_sessions"]
+"cli" = ["agent_host", "browser_http", "desktop", "domain", "external_bridge", "host", "host_deploy", "host_root", "operations", "pty_sessions"]
 "deploy_tools" = ["agent_host", "browser_http", "derived", "desktop", "domain", "entrypoints", "host", "host_deploy", "pty_sessions", "storage"]
 "deploy_tools/__main__.py" = ["fleet"]
 "deploy_tools/composition" = ["fleet"]

@@ -47,7 +47,6 @@ __all__ = [
     "AntigravityServer",
     "HttpAgyConversationPort",
     "antigravity_rpc",
-    "antigravity_server_from_environment",
     "discover_antigravity_server",
     "discover_process_antigravity_server",
     "extract_subagents_from_summaries",
@@ -196,12 +195,6 @@ def _probe_antigravity_server(candidate: AntigravityServer, timeout: float) -> b
         return True
     except (OSError, RuntimeError, ValueError):
         return False
-
-
-def antigravity_server_from_environment(environment: Mapping[str, str]) -> AntigravityServer | None:
-    address = (environment.get("ANTIGRAVITY_LS_ADDRESS") or "").strip()
-    token = (environment.get("ANTIGRAVITY_CSRF_TOKEN") or "").strip()
-    return AntigravityServer(address=address, csrf_token=token) if address and token else None
 
 
 def discover_antigravity_server(
@@ -625,38 +618,6 @@ class HttpAgyConversationPort(AgyConversationPort):
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     _cached_server: AntigravityServer | None = field(default=None, init=False)
     _discovery: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
-
-    @classmethod
-    def from_endpoint(
-        cls,
-        *,
-        ls_address: str | None = None,
-        csrf_token: str | None = None,
-        environ: Mapping[str, str] | None = None,
-        http_client: httpx.AsyncClient | None = None,
-        timeout_s: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
-        home_dir: Path | None = None,
-        app_data_dir: Path | None = None,
-    ) -> HttpAgyConversationPort:
-        env = environ or {}
-        if ls_address:
-            token = (csrf_token or env.get("ANTIGRAVITY_CSRF_TOKEN") or "").strip()
-            fixed = AntigravityServer(
-                address=ls_address.strip()
-                .removeprefix("http://")
-                .removeprefix("https://")
-                .rstrip("/"),
-                csrf_token=token,
-            )
-        else:
-            fixed = antigravity_server_from_environment(env)
-        return cls(
-            server=fixed,
-            http_client=http_client,
-            timeout_s=timeout_s,
-            home_dir=home_dir,
-            app_data_dir=app_data_dir,
-        )
 
     async def _resolve_server(self) -> AntigravityServer:
         if self.server is not None:

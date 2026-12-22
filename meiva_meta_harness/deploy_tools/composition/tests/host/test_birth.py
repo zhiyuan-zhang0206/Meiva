@@ -722,6 +722,7 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
             births=births,
             workers=worker_identities,
             workspaces=workspaces,
+            bridged=set(),
         )
         service = ManagedBirthService(
             state,
@@ -813,6 +814,7 @@ async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
             births=births,
             workers={},
             workspaces={parent.agent: parent.workspace},
+            bridged=set(),
         )
         service = ManagedBirthService(
             state,

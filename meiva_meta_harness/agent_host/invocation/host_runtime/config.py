@@ -400,7 +400,7 @@ def digest_local_token(token: str) -> str:
 def read_local_token(path: Path, *, home: Path) -> str:
     token = _read_private_file(path, home=home).decode("ascii").strip()
     if _TOKEN.fullmatch(token) is None:
-        raise ValueError("meiva.token must be 32 to 256 URL-safe characters")
+        raise ValueError(f"{path.name} must be 32 to 256 URL-safe characters")
     return token
 
 

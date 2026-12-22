@@ -18,8 +18,8 @@ from base.api_contracts.harness.values import (
 )
 from base.api_contracts.runtime_event import MAX_SEQ
 
-PAIRING_HEADER = "X-Meiva-Client-Pairing"
 INBOX_HINT = "inbox_hint"
+BRIDGE_BINDINGS = "/bridge/v1/bindings"
 BRIDGE_PULL = "/bridge/v1/inbox/pull"
 BRIDGE_ACK = "/bridge/v1/inbox/ack"
 BRIDGE_EVENTS = "/bridge/v1/events"
@@ -86,6 +86,12 @@ class BridgeBinding(BridgeWire):
     generation: PositiveSeq
     provider: Provider
     native_session_id: NativeKey
+
+
+class BridgeBindings(BridgeWire):
+    """Every session this Host has an Agent for; the Bridge serves exactly these."""
+
+    bindings: list[BridgeBinding]
 
 
 class BridgePull(BridgeBinding):
@@ -239,4 +245,5 @@ class BridgeHint(BridgeWire):
     binding_id: BindingId
     generation: PositiveSeq
     inbox_watermark: Watermark
+    unread: Annotated[int, Field(ge=0)]
     event_watermark: Watermark

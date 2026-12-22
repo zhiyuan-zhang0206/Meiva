@@ -14,7 +14,6 @@ from base.api_contracts.external_bridge.wire import (
     BRIDGE_EVENTS,
     BRIDGE_HINTS,
     BRIDGE_PULL,
-    PAIRING_HEADER,
     BridgeAck,
     BridgeBinding,
     BridgeEvents,
@@ -31,7 +30,7 @@ from base.lm.harness.antigravity.rpc import AgySubagentInfo, AntigravityServer
 from meiva_meta_harness.external_bridge.core.antigravity_record import AntigravityRecord
 from meiva_meta_harness.external_bridge.core.antigravity_session import AntigravitySession
 from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender
-from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient
+from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
 from meiva_meta_harness.external_bridge.core.state import open_state
 
 _BINDING = BridgeBinding(
@@ -61,7 +60,6 @@ class _Host:
         self.watermark = 0
 
     def handle(self, request: httpx.Request) -> httpx.Response:
-        assert request.headers[PAIRING_HEADER] == "fixture-pairing"
         assert request.headers["Authorization"] == "Bearer fixture-daemon"
         match request.url.path:
             case str(path) if path == BRIDGE_HINTS:
@@ -70,6 +68,7 @@ class _Host:
                     binding_id=_BINDING.binding_id,
                     generation=_BINDING.generation,
                     inbox_watermark=_ITEM.inbox_id,
+                    unread=1,
                     event_watermark=self.watermark,
                 )
                 return httpx.Response(200, text=f"data: {hint.model_dump_json()}\n\n")
@@ -104,11 +103,7 @@ class _Host:
 @contextmanager
 def _sender(root: Path, http: httpx.AsyncClient) -> Generator[AttachedSender]:
     bridge = BridgeClient(
-        "https://host.example/bridge/v1",
-        _BINDING,
-        lambda: "fixture-daemon",
-        "fixture-pairing",
-        http,
+        BridgeHost("https://host.example/bridge/v1", lambda: "fixture-daemon", http), _BINDING
     )
 
     async def send(text: str, key: str) -> None:

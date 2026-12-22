@@ -23,7 +23,7 @@ from base.lm.harness.antigravity.rpc import AntigravityServer
 from meiva_meta_harness.external_bridge.core.antigravity_record import AntigravityRecord
 from meiva_meta_harness.external_bridge.core.antigravity_session import AntigravitySession
 from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender
-from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient
+from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
 from meiva_meta_harness.external_bridge.core.state import open_state
 
 _BINDING = BridgeBinding(
@@ -304,7 +304,7 @@ async def _assert_sender_emits_five_items(
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as host_http:
         bridge = BridgeClient(
-            "https://host.example/bridge/v1", _BINDING, lambda: "tok", "pair", host_http
+            BridgeHost("https://host.example/bridge/v1", lambda: "tok", host_http), _BINDING
         )
         state = open_state(tmp_path / "state.db", _BINDING, darwin=False)
         sender = AttachedSender(

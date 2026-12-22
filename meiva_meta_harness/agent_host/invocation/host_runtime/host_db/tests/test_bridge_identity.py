@@ -1,4 +1,6 @@
-from datetime import UTC, datetime, timedelta
+import sqlite3
+from contextlib import closing
+from hashlib import sha256
 from itertools import count
 from pathlib import Path
 from threading import Lock
@@ -7,14 +9,14 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from base.api_contracts.agent_contract import Harness
 from base.api_contracts.external_bridge.wire import BridgeBinding
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import ensure_host_db
+from base.host.boundary.untyped import object_sequence
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import (
+    ensure_host_db,
+    host_db_connection,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_contracts import (
     BridgeClaim,
-    BridgeClaimResult,
-    IssueBridgeGrant,
-    ProvisionBridgeClient,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_identity import (
     BridgeIdentityError,
@@ -22,154 +24,177 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_identi
 )
 
 _AGENT = UUID("0190a000-0000-7000-8000-00000000f00b")
+_OTHER = UUID("0190a000-0000-7000-8000-00000000f00c")
+_SESSION = "00000000-0000-4000-b000-00000000f020"
+
+# The bridge tables of host.db version 3, before a session could claim its own identity.
+_V3 = """
+CREATE TABLE bridge_clients (
+    client_id TEXT PRIMARY KEY,
+    agent_uuid TEXT NOT NULL,
+    model_token_digest TEXT NOT NULL UNIQUE,
+    daemon_token_digest TEXT NOT NULL UNIQUE,
+    CHECK (model_token_digest <> daemon_token_digest)
+) STRICT;
+CREATE TABLE bridge_claim_grants (
+    grant_digest TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL REFERENCES bridge_clients(client_id),
+    agent_uuid TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    native_session_id TEXT NOT NULL,
+    pairing_verifier BLOB NOT NULL CHECK (length(pairing_verifier) = 32),
+    expires_at REAL NOT NULL
+) STRICT;
+CREATE TABLE bridge_bindings (
+    binding_id TEXT PRIMARY KEY CHECK (length(binding_id) = 32),
+    client_id TEXT NOT NULL REFERENCES bridge_clients(client_id),
+    agent_uuid TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    native_session_id TEXT NOT NULL,
+    generation INTEGER NOT NULL CHECK (generation > 0),
+    pairing_verifier BLOB NOT NULL CHECK (length(pairing_verifier) = 32),
+    claim_digest TEXT UNIQUE REFERENCES bridge_claim_grants(grant_digest),
+    operation_key TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('pending_bridge', 'active', 'revoked')),
+    UNIQUE(client_id, operation_key),
+    UNIQUE(agent_uuid, generation)
+) STRICT;
+CREATE UNIQUE INDEX bridge_bindings_current ON bridge_bindings(agent_uuid) WHERE state <> 'revoked';
+CREATE UNIQUE INDEX bridge_native_current ON bridge_bindings(provider, native_session_id)
+    WHERE state <> 'revoked';
+PRAGMA user_version = 3;
+"""
 
 
-def _store(tmp_path: Path, times: list[datetime]) -> BridgeIdentityStore:
+def _store(tmp_path: Path) -> BridgeIdentityStore:
     secrets = count()
     return BridgeIdentityStore(
-        ensure_host_db(tmp_path),
-        False,
-        lambda: times[-1],
-        lambda: f"fixture-credential-{next(secrets)}",
-        Lock(),
-        {_AGENT: Harness.ANTIGRAVITY},
+        ensure_host_db(tmp_path), False, lambda: f"fixture-{next(secrets)}", Lock()
     )
 
 
-def _issue(client_id: str, session: str) -> IssueBridgeGrant:
-    return IssueBridgeGrant(
-        client_id=client_id,
-        provider=Harness.ANTIGRAVITY,
-        native_session_id=session,
-    )
+def _claim(session: str = _SESSION) -> BridgeClaim:
+    return BridgeClaim(provider="claude_code", native_session_id=session, label="Bridge")
 
 
-def _request(
-    session: str, grant: str, key: str = "operation", label: str = "Bridge"
-) -> BridgeClaim:
-    return BridgeClaim(
-        agent_uuid=str(_AGENT),
-        provider=Harness.ANTIGRAVITY,
-        native_session_id=session,
-        claim_grant=grant,
-        operation_key=key,
-        label=label,
-    )
+def _bind(store: BridgeIdentityStore, agent: UUID, claim: BridgeClaim) -> BridgeBinding:
+    with host_db_connection(store.host_db) as conn:
+        store.bind(conn, agent, claim)
+    binding = store.active_binding(agent)
+    assert binding is not None
+    return binding
 
 
-def _activate(
-    store: BridgeIdentityStore, binding: BridgeBinding, daemon: str, pairing: str
-) -> None:
-    with store.commit_gate:
-        store.authorize(binding, store.daemon_principal(daemon), pairing)
+def test_a_session_holds_one_agent_until_it_is_revoked(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    assert store.claimed(_claim()) is None
+    with pytest.raises(PermissionError, match="claim_identity"):
+        store.require_active(_AGENT)
 
+    binding = _bind(store, _AGENT, _claim())
+    assert store.claimed(_claim()) == binding == store.active_binding(_AGENT)
+    store.require_active(_AGENT)
+    store.authorize(binding)
+    with pytest.raises(sqlite3.IntegrityError):
+        _ = _bind(store, _OTHER, _claim())
+    assert store.active_bindings() == [binding]
 
-def test_claim_replay_confirm_revoke_and_regrant(tmp_path: Path) -> None:
-    store = _store(tmp_path, [datetime(2026, 12, 20, tzinfo=UTC)])
-    credentials = store.provision(ProvisionBridgeClient(agent_uuid=str(_AGENT)))
-    grant = store.issue(_issue(credentials.client_id, "native-a"))
-    request = _request("native-a", grant.claim_grant)
-    first, created = store.claim_with_status(credentials.client_id, request)
-    assert created is True
-    assert first.state == "pending_bridge"
-    replay, replay_created = store.claim_with_status(credentials.client_id, request)
-    assert replay == first
-    assert replay_created is False
-    assert store.active_binding(_AGENT) is None
-    with pytest.raises(BridgeIdentityError, match="Revoke"):
-        _ = store.issue(_issue(credentials.client_id, "native-b"))
-
-    _activate(store, first, credentials.daemon_token, grant.pairing)
-    store.require_active(credentials.client_id, _AGENT)
-    current = store.claim(credentials.client_id, request)
-    assert current.binding_id == first.binding_id
-    assert current.generation == first.generation == 1
-    assert current.state == "active"
-
-    assert store.revoke(first.binding_id) == _AGENT
+    assert store.revoke(binding.binding_id) == _AGENT
+    assert (store.claimed(_claim()), store.active_bindings()) == (None, [])
     with pytest.raises(BridgeIdentityError) as revoked:
-        _activate(store, first, credentials.daemon_token, grant.pairing)
-    assert (revoked.value.status, revoked.value.code) == (409, "generation_mismatch")
-    assert store.claim(credentials.client_id, request).state == "revoked"
-    with pytest.raises(PermissionError):
-        store.require_active(credentials.client_id, _AGENT)
-
-    replacement = store.issue(_issue(credentials.client_id, "native-b"))
-    with pytest.raises(BridgeIdentityError, match="different claim"):
-        _ = store.claim(credentials.client_id, _request("native-b", replacement.claim_grant))
-    second = store.claim(
-        credentials.client_id,
-        _request("native-b", replacement.claim_grant, "operation-2"),
-    )
-    assert second.generation == 2
-    assert second.binding_id != first.binding_id
+        store.authorize(binding)
+    assert revoked.value.status == 403
+    again = _bind(store, _AGENT, _claim())
+    assert (again.generation, again.binding_id != binding.binding_id) == (2, True)
 
 
-def test_grant_scope_expiry_and_credential_separation(tmp_path: Path) -> None:
-    times = [datetime(2026, 12, 20, tzinfo=UTC)]
-    store = _store(tmp_path, times)
-    model = store.provision(ProvisionBridgeClient(agent_uuid=str(_AGENT)))
-    stranger = store.provision(ProvisionBridgeClient(agent_uuid=str(_AGENT)))
-    grant = store.issue(_issue(model.client_id, "native"))
-    assert store.local_principal(model.daemon_token) is None
-    assert store.local_principal(model.model_token) == (model.client_id, str(_AGENT))
-    with pytest.raises(BridgeIdentityError) as wrong_surface:
-        _ = store.daemon_principal(model.model_token)
-    assert wrong_surface.value.status == 401
-    with pytest.raises(BridgeIdentityError, match="invalid, expired or consumed"):
-        _ = store.claim(stranger.client_id, _request("native", grant.claim_grant))
-    with pytest.raises(BridgeIdentityError, match="invalid, expired or consumed"):
-        _ = store.claim(model.client_id, _request("other-session", grant.claim_grant))
-    times.append(times[-1] + timedelta(seconds=301))
-    with pytest.raises(BridgeIdentityError, match="invalid, expired or consumed"):
-        _ = store.claim(model.client_id, _request("native", grant.claim_grant))
+def test_a_stale_scope_is_refused(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    binding = _bind(store, _AGENT, _claim())
+    with pytest.raises(BridgeIdentityError) as stale:
+        store.authorize(binding.model_copy(update={"generation": 9}))
+    assert (stale.value.status, stale.value.code) == (409, "generation_mismatch")
+    with pytest.raises(BridgeIdentityError) as foreign:
+        store.authorize(binding.model_copy(update={"binding_id": "f" * 32}))
+    assert foreign.value.status == 403
 
-    refreshed = store.issue(_issue(model.client_id, "native"))
-    unpaired = store.claim(model.client_id, _request("native", refreshed.claim_grant))
-    with pytest.raises(BridgeIdentityError) as unpaired_err:
-        _activate(store, unpaired, model.daemon_token, grant.pairing)
-    assert unpaired_err.value.status == 403
-    assert store.active_binding(_AGENT) is None
+
+def test_only_an_accepted_token_is_admitted(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    with pytest.raises(BridgeIdentityError) as denied:
+        store.require_token("machine")
+    assert denied.value.status == 401
+    store.accept_token("machine")
+    store.accept_token("machine")
+    store.require_token("machine")
+    assert (store.admits("machine"), store.admits("other")) == (True, False)
 
 
 @pytest.mark.parametrize(
-    "label",
-    [None, "", "   ", "bad\nlabel", "x" * 257],
+    "bad",
+    [
+        {"label": ""},
+        {"label": "bad\nlabel"},
+        {"native_session_id": "current"},
+        {"native_session_id": _SESSION.upper()},
+        {"provider": "meiva"},
+        {"agent_uuid": str(_AGENT)},
+    ],
 )
-def test_bridge_claim_rejects_missing_or_invalid_label(label: object) -> None:
-    base: dict[str, object] = {
-        "agent_uuid": str(_AGENT),
-        "provider": Harness.ANTIGRAVITY,
-        "native_session_id": "native",
-        "claim_grant": "grant",
-        "operation_key": "op",
-    }
+def test_claim_rejects_what_does_not_name_a_session(bad: dict[str, str]) -> None:
     with pytest.raises(ValidationError):
-        _ = BridgeClaim.model_validate(base)
-    with pytest.raises(ValidationError):
-        _ = BridgeClaim.model_validate({**base, "label": label})
+        _ = BridgeClaim.model_validate({**_claim().model_dump(), **bad})
 
 
-def test_bridge_identity_require_provisioned_and_claim_workspace_serialization(
-    tmp_path: Path,
-) -> None:
-    store = _store(tmp_path, [datetime(2026, 12, 20, tzinfo=UTC)])
-    assert store.require_provisioned(str(_AGENT)) == _AGENT
-    with pytest.raises(BridgeIdentityError) as bad_uuid:
-        _ = store.require_provisioned("not-a-uuid")
-    assert bad_uuid.value.status == 400
-    with pytest.raises(BridgeIdentityError) as unknown:
-        _ = store.require_provisioned("0190a000-0000-786b-88aa-ca6b53e72d3d")
-    assert unknown.value.status == 403
-    without_ws = BridgeClaimResult(
-        agent_uuid=_AGENT,
-        binding_id="a" * 32,
-        generation=1,
-        provider="antigravity",
-        native_session_id="native",
-        state="pending_bridge",
+def _bridge_schema(database: Path) -> list[object]:
+    with closing(sqlite3.connect(database)) as conn:
+        return list(
+            object_sequence(
+                conn.execute(
+                    "SELECT name, replace(replace(sql, char(10), ''), ' ', '') FROM sqlite_schema "
+                    "WHERE tbl_name IN ('bridge_bindings', 'local_mcp_tokens') AND sql NOT NULL "
+                    "ORDER BY name"
+                ).fetchall()
+            )
+        )
+
+
+def test_version_3_keeps_live_bindings_and_their_model_tokens(tmp_path: Path) -> None:
+    state = tmp_path / "state"
+    state.mkdir()
+    live, retired, unused = (sha256(name.encode()).hexdigest() for name in ("live", "old", "idle"))
+    binding, gone = "a" * 32, "b" * 32
+    with closing(sqlite3.connect(state / "host.db")) as conn, conn:
+        _ = conn.executescript(_V3)
+        _ = conn.executemany(
+            "INSERT INTO bridge_clients VALUES (?, ?, ?, ?)",
+            [
+                ("live", str(_AGENT), live, "d1"),
+                ("retired", str(_OTHER), retired, "d2"),
+                ("unused", str(_OTHER), unused, "d3"),
+            ],
+        )
+        _ = conn.execute(
+            "INSERT INTO bridge_claim_grants VALUES ('g', 'live', ?, 'antigravity', ?, ?, 0)",
+            (str(_AGENT), _SESSION, b"p" * 32),
+        )
+        _ = conn.executemany(
+            "INSERT INTO bridge_bindings VALUES (?, ?, ?, 'antigravity', ?, 1, ?, ?, 'op', ?)",
+            [
+                (binding, "live", str(_AGENT), _SESSION, b"p" * 32, "g", "active"),
+                (gone, "retired", str(_OTHER), _SESSION, b"p" * 32, None, "revoked"),
+            ],
+        )
+
+    store = _store(state)
+    kept = store.active_binding(_AGENT)
+    assert kept is not None
+    assert (kept.binding_id, kept.generation, kept.provider, kept.native_session_id) == (
+        binding,
+        1,
+        "antigravity",
+        _SESSION,
     )
-    assert "workspace" not in without_ws.model_dump(mode="json")
-    ws = str(tmp_path / "ws")
-    with_ws = without_ws.model_copy(update={"workspace": ws})
-    assert with_ws.model_dump(mode="json")["workspace"] == ws
+    assert store.active_bindings() == [kept]
+    assert [store.admits(name) for name in ("live", "old", "idle")] == [True, False, False]
+    assert _bridge_schema(store.host_db) == _bridge_schema(ensure_host_db(tmp_path / "fresh"))

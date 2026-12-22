@@ -147,7 +147,7 @@ async def test_mcp_events_instructions_require_a_provisioned_caller() -> None:
 async def test_local_bridge_instructions_point_to_guide_and_environment() -> None:
     _app, _now, backend = make_unit_app()
     service = McpService(backend, tools=())
-    principal = LocalMcpPrincipal(client_id="client-1", agent_uuid=fixture_agent_uuid(1))
+    principal = LocalMcpPrincipal()
     for method in ("initialize", "server/discover"):
         resp = await service.handle_jsonrpc(
             {"jsonrpc": "2.0", "id": 1, "method": method, "params": {}},
@@ -159,8 +159,9 @@ async def test_local_bridge_instructions_point_to_guide_and_environment() -> Non
         assert "external-bridge" in instructions
         assert "dedicated Meiva workspace" in instructions
         assert "to_user.md" in instructions and "uploads/" in instructions
-        assert "separate from whatever local project repository" in instructions
-        assert "get_inbox and ack_inbox are not exposed" in instructions
+        assert "separate from the repository" in instructions
+        assert "meiva bridge wait" in instructions
+        assert "get_inbox" in instructions and "ack_inbox" in instructions
         assert "memory_search" in instructions and "memory_read" in instructions
 
 

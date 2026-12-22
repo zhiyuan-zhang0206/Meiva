@@ -62,14 +62,14 @@ from ..host_db.bridge_identity import BridgeIdentityStore
 from .bridge_daemon.events import BridgeBackgroundStore, default_bridge_prices
 from .bridge_daemon.service import HostBridgeProtocol
 from .mcp_ops.attached_status import AttachedRunStatusReader
-from .mcp_ops.bridge_routes import bridge_routes, daemon_credentials
+from .mcp_ops.bridge_routes import bridge_credentials, bridge_routes, session_claims
 from .mcp_ops.external_host_state import (
     HostScheduleSubscriptionMixin,
     configured_agent_maps,
     resolve_local_agent,
 )
 from .mcp_ops.external_oauth import HostOAuthMixin
-from .mcp_ops.record_free import RecordFreeInbox, require_record_free
+from .mcp_ops.record_free import ClientInbox, require_bridge, require_record_free
 from .questions import HostQuestions
 from .steps import HostSteps
 
@@ -142,7 +142,8 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             questions=HostQuestions(self.writes, self.clock),
             steps=HostSteps(self.writes, self.clock, self.steps_notify),
             record_free_check=require_record_free,
-            local_authorize=None
+            bridge_inbox=ClientInbox(self.writes, self._sender, require_bridge),
+            require_claimed=None
             if self.bridge_identity is None
             else self.bridge_identity.require_active,
             pull_observed=self.record_cloud_pull,
@@ -194,8 +195,8 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
         targets = await asyncio.to_thread(self.list_targets_for, agent_uuid)
         _ = await self.hub.publish("agent_reply", agent_uuid, payload, targets)
 
-    def _mailbox(self) -> RecordFreeInbox:
-        return RecordFreeInbox(self.writes, self._sender)
+    def _mailbox(self) -> ClientInbox:
+        return ClientInbox(self.writes, self._sender, require_record_free)
 
     def _sender(self, agent: UUID) -> tuple[str | None, int | None]:
         row = peer_row(
@@ -303,8 +304,6 @@ def build_external_mcp_router(
     lifecycle: LifecycleAccess | None = None,
     user: UserAccess | None = None,
     workspaces: Mapping[UUID, Path] | None = None,
-    ensure_bridge_workspace: Callable[[UUID], Path] | None = None,
-    register_bridge_workspace: Callable[[UUID, Path], None] | None = None,
 ) -> tuple[HostExternalMcpBridge, APIRouter]:
     host_db_path = ensure_host_db(state_dir, darwin=darwin)
     hub = hub or EventHub(
@@ -363,11 +362,12 @@ def build_external_mcp_router(
     )
     router = create_external_mcp_router(auth, mcp_service, hub)
     if bridge_identity is not None:
-        authenticate, authorize = daemon_credentials(bridge_identity)
+        authenticate, authorize = bridge_credentials(bridge_identity)
         service = HostBridgeProtocol(
             writes,
             authenticate,
             authorize,
+            bridge_identity.active_bindings,
             sender_lookup=bridge._sender,
             notify=bridge._notify_snapshot,
             background=bridge_background,
@@ -377,15 +377,19 @@ def build_external_mcp_router(
         router.include_router(
             bridge_routes(
                 bridge_identity,
+                claim=session_claims(
+                    bridge_identity,
+                    birth_service,
+                    alias_for=bridge._cluster_alias_for,
+                    workspaces={} if workspaces is None else workspaces,
+                    notify=bridge._notify_snapshot,
+                ),
                 backend=bridge,
                 capabilities=bridge.capabilities,
                 gateway_digest=gateway_token_digest,
                 service=service,
                 hub=hub,
                 notify=bridge._notify_snapshot,
-                workspaces=workspaces,
-                ensure_workspace=ensure_bridge_workspace,
-                register_workspace=register_bridge_workspace,
             )
         )
     return bridge, router

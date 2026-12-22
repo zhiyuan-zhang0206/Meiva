@@ -1,4 +1,4 @@
-exports = ["boot.py", "instance.py", "stdio.py"]
+exports = ["boot.py", "instance.py", "local_token.py", "stdio.py"]
 
 [uses]
 "tests" = ["instance.py", "stdio.py"]

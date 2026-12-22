@@ -1,4 +1,4 @@
-"""Outbound, generation-scoped daemon transport."""
+"""The Bridge's outbound HTTP to its Meiva Host."""
 
 import base64
 import contextlib
@@ -17,17 +17,18 @@ import httpx
 from base.api_contracts.external_bridge.wire import (
     BRIDGE_ACK,
     BRIDGE_ATTACHMENT_READ,
+    BRIDGE_BINDINGS,
     BRIDGE_EVENTS,
     BRIDGE_HINTS,
     BRIDGE_PULL,
     MAX_BRIDGE_BATCH,
-    PAIRING_HEADER,
     AdmissionReceipt,
     BridgeAck,
     BridgeAckResult,
     BridgeAttachmentRead,
     BridgeAttachmentWindow,
     BridgeBinding,
+    BridgeBindings,
     BridgeEvent,
     BridgeEvents,
     BridgeHint,
@@ -170,11 +171,11 @@ class EventConflictError(RuntimeError):
 
 
 @dataclass(frozen=True, slots=True)
-class BridgeClient:
+class BridgeHost:
+    """One Meiva Host and this machine's token for it, read again on every request."""
+
     url: str
-    binding: BridgeBinding
     token: Callable[[], str]
-    pairing: str = field(repr=False)
     http: httpx.AsyncClient
 
     def __post_init__(self) -> None:
@@ -190,22 +191,37 @@ class BridgeClient:
         ):
             raise ValueError("Bridge URL must be HTTPS (or loopback HTTP) at /bridge/v1")
 
-    def _url(self, path: str) -> str:
+    def endpoint(self, path: str) -> str:
         return self.url.rstrip("/").removesuffix("/bridge/v1") + path
 
-    def _headers(self) -> dict[str, str]:
-        return {
-            "Authorization": f"Bearer {self.token()}",
-            PAIRING_HEADER: self.pairing,
-            "Content-Type": "application/json",
-        }
+    def headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.token()}", "Content-Type": "application/json"}
+
+    async def bindings(self) -> list[BridgeBinding]:
+        """The sessions this machine's agents have claimed."""
+        response = await self.http.get(
+            self.endpoint(BRIDGE_BINDINGS), headers=self.headers(), timeout=15
+        )
+        _ = response.raise_for_status()
+        return BridgeBindings.model_validate_json(response.content).bindings
+
+
+@dataclass(frozen=True, slots=True)
+class BridgeClient:
+    """One claimed session's scope on its Host."""
+
+    host: BridgeHost
+    binding: BridgeBinding
 
     def _scope(self) -> dict[str, object]:
         return self.binding.model_dump(include=set(BridgeBinding.model_fields))
 
     async def _post(self, path: str, body: BridgeBinding) -> httpx.Response:
-        return await self.http.post(
-            self._url(path), headers=self._headers(), content=body.model_dump_json(), timeout=15
+        return await self.host.http.post(
+            self.host.endpoint(path),
+            headers=self.host.headers(),
+            content=body.model_dump_json(),
+            timeout=15,
         )
 
     async def pull(self, cursor: int, *, limit: int = MAX_BRIDGE_BATCH) -> BridgePage:
@@ -289,11 +305,11 @@ class BridgeClient:
 
     async def hints(self) -> AsyncGenerator[BridgeHint]:
         query = {key: str(value) for key, value in self._scope().items()}
-        async with self.http.stream(
+        async with self.host.http.stream(
             "GET",
-            self._url(BRIDGE_HINTS),
+            self.host.endpoint(BRIDGE_HINTS),
             params=query,
-            headers={**self._headers(), "Accept": "text/event-stream"},
+            headers={**self.host.headers(), "Accept": "text/event-stream"},
             timeout=35,
         ) as response:
             _ = response.raise_for_status()

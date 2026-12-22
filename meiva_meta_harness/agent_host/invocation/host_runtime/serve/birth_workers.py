@@ -49,6 +49,7 @@ class BirthWorkers:
     births: dict[UUID, ManagedBirthFacts]
     workers: dict[UUID, WorkerIdentity]
     workspaces: dict[UUID, Path]
+    bridged: set[UUID]
 
     def start_active(self, attached: frozenset[UUID]) -> None:
         for agent in self.active:
@@ -90,9 +91,14 @@ class BirthWorkers:
         facts = entry.managed_birth
         if facts is None:
             raise ValueError("New Agent has no permitted managed birth")
-        settings = await asyncio.to_thread(self.harness.prepare_birth, entry)
-        _ = await asyncio.to_thread(ensure_placement_directory, self.writes, entry.agent)
-        await asyncio.to_thread(self.writes.activate, entry.agent)
+        # A claimed session runs its own turns, so its Agent gets no provider launch settings and
+        # no inbox worker here, exactly as when the Host loads it at boot.
+        bridged = await asyncio.to_thread(self.writes.has_bridge_home, entry.agent)
+        settings = None
+        if not bridged:
+            settings = await asyncio.to_thread(self.harness.prepare_birth, entry)
+            _ = await asyncio.to_thread(ensure_placement_directory, self.writes, entry.agent)
+            await asyncio.to_thread(self.writes.activate, entry.agent)
         self.harness.register_birth(entry, settings)
         self.roster[entry.agent] = entry.harness
         self.births[entry.agent] = facts
@@ -101,7 +107,10 @@ class BirthWorkers:
             self.workers[entry.agent] = worker
         self.workspaces[entry.agent] = entry.workspace
         self.active.add(entry.agent)
-        self.start_managed(entry.agent)
+        if bridged:
+            self.bridged.add(entry.agent)
+        else:
+            self.start_managed(entry.agent)
         self.start_sender(entry.agent)
 
 

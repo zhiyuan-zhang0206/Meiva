@@ -41,7 +41,7 @@ class AgentCaller:
 class ExternalCaller:
     caller: str | None
     cloud_client_id: str | None = None
-    local_client_id: str | None = None
+    local: bool = False
 
 
 @dataclass(frozen=True, slots=True)

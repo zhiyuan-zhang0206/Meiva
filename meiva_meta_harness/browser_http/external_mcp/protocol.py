@@ -104,7 +104,7 @@ class _CallerContext:
 class McpToolContext:
     principal: str | None
     require_caller: Callable[[str], Awaitable[str]]
-    local_principal: LocalMcpPrincipal | None = None
+    local: bool = False
     cloud_principal: CloudMcpPrincipal | None = None
 
 
@@ -158,7 +158,7 @@ class McpService:
     allow_fake_ip_webhooks: bool = False
     resolve_host: Callable[[str], Sequence[str]] | None = None
 
-    require_active_local: Callable[[LocalMcpPrincipal], Awaitable[bool]] | None = None
+    require_claimed: Callable[[str], Awaitable[None]] | None = None
 
     def __post_init__(self) -> None:
         self._bound_tools = {}
@@ -178,6 +178,10 @@ class McpService:
             raise ValueError("Caller disagrees with the provisioned MCP Agent")
         if not await self.backend.caller_exists(caller):
             raise ValueError(f"Unknown caller UUID {caller!r}. {CALLER_IDENTITY_RECOVERY}")
+        if isinstance(ctx.surface_principal, LocalMcpPrincipal):
+            if self.require_claimed is None:
+                raise PermissionError("This surface has no claimed sessions")
+            await self.require_claimed(caller)
         return caller
 
     async def handle_jsonrpc(
@@ -222,23 +226,14 @@ class McpService:
             raise ValueError(f"Unknown tool: {name}")
         return tool
 
-    async def _tool_context(self, ctx: _CallerContext, name: str) -> McpToolContext:
-        local = (
-            ctx.surface_principal if isinstance(ctx.surface_principal, LocalMcpPrincipal) else None
-        )
+    def _tool_context(self, ctx: _CallerContext) -> McpToolContext:
         cloud = (
             ctx.surface_principal if isinstance(ctx.surface_principal, CloudMcpPrincipal) else None
         )
-        if (
-            local is not None
-            and name != "claim_identity"
-            and (self.require_active_local is None or not await self.require_active_local(local))
-        ):
-            raise PermissionError("The Local Bridged Agent requires an active binding")
         return McpToolContext(
             principal=ctx.surface_principal.client_id,
             require_caller=partial(self._verify_caller, ctx=ctx),
-            local_principal=local,
+            local=isinstance(ctx.surface_principal, LocalMcpPrincipal),
             cloud_principal=cloud,
         )
 
@@ -250,7 +245,7 @@ class McpService:
             return _rpc_error(rpc_id, -32602, "tools/call requires string tool name")
         try:
             tool = self._tool(name)
-            context = await self._tool_context(ctx, name)
+            context = self._tool_context(ctx)
             data = await tool.call(params.get("arguments", {}), context)
         except (
             TypeError,

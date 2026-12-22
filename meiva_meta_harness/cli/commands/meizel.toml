@@ -1,10 +1,11 @@
-exports = ["agents", "extensions", "firewall", "fleet.py", "harness.py", "host_lifecycle.py", "host_render", "management", "observability", "permissions.py", "root.py", "tests"]
+exports = ["agents", "bridge.py", "extensions", "firewall", "fleet.py", "harness.py", "host_lifecycle.py", "host_render", "management", "observability", "permissions.py", "root.py", "tests"]
 
 [uses]
+"bridge.py" = ["root.py"]
 "firewall" = ["host_render"]
 "host_lifecycle.py" = ["fleet.py"]
 "management" = ["agents"]
-"tests" = ["permissions.py"]
+"tests" = ["bridge.py", "permissions.py"]
 
 [purity]
 "__init__.py" = "strict"

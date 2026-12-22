@@ -42,7 +42,7 @@ from base.lm.harness.codex.desktop import DesktopSession
 from base.lm.harness.codex.frames import JsonObject
 from meiva_meta_harness.external_bridge.core.antigravity_record import AntigravityRecord
 from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender
-from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient
+from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
 from meiva_meta_harness.external_bridge.core.codex_driver import CodexDriver
 from meiva_meta_harness.external_bridge.core.codex_sender import CodexSender
 from meiva_meta_harness.external_bridge.core.codex_state import open_codex_state
@@ -119,7 +119,7 @@ class _AttachmentHost:
 
 
 def _client(binding: BridgeBinding, http: httpx.AsyncClient) -> BridgeClient:
-    return BridgeClient("https://host.example/bridge/v1", binding, lambda: "tok", "pair", http)
+    return BridgeClient(BridgeHost("https://host.example/bridge/v1", lambda: "tok", http), binding)
 
 
 async def test_bridge_client_read_attachment_streams_verifies_and_sets_perms(

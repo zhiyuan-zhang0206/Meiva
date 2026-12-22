@@ -89,10 +89,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.steps im
 from meiva_meta_harness.agent_host.invocation.host_runtime.notifications.snapshot import (
     HostNotifications,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.provision import (
-    ProvisionedHost,
-    ensure_bridge_workspace,
-)
+from meiva_meta_harness.agent_host.invocation.host_runtime.provision import ProvisionedHost
 from meiva_meta_harness.agent_host.invocation.host_runtime.quiesce import QuiesceGate, quiesce_route
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
@@ -239,12 +236,12 @@ def _combined_schedule_work(
 
 def _attached_displays(
     base_displays: Callable[[UUID], bool],
-    attached_agents: frozenset[UUID],
     clients: PreparedClients,
 ) -> Callable[[UUID], bool]:
     def displays(agent: UUID) -> bool:
         return base_displays(agent) and (
-            agent not in attached_agents or clients.identity.active_binding(agent) is not None
+            agent not in clients.signals.bridged_agents
+            or clients.identity.active_binding(agent) is not None
         )
 
     return displays
@@ -259,21 +256,6 @@ def _initial_workspaces(
         for entry in agents
         if entry.agent not in provisioned.record_free_agents
     }
-
-
-def _ensure_configured_bridge_workspace(
-    agents: list[AgentConfig],
-    agent: UUID,
-    *,
-    home: Path,
-) -> Path:
-    entry = next((item for item in agents if item.agent == agent), None)
-    if entry is None:
-        raise ValueError("Agent has no configured Bridge workspace")
-    others = tuple(
-        other.workspace for other in agents if other.agent != agent and not other.record_free
-    )
-    return ensure_bridge_workspace(entry.workspace, home=home, other_workspaces=others)
 
 
 def _steps_publisher(watch: ConversationStreams) -> Callable[[UUID], None]:
@@ -518,6 +500,7 @@ async def _run_live_services(
             usage.births,
             worker_identities,
             _initial_workspaces(config.agents, provisioned),
+            clients.signals.bridged_agents,
         )
         remote_aliases = RemoteAliases()
         birth_service = await start_birth_service(
@@ -526,9 +509,7 @@ async def _run_live_services(
         bridge_background, schedule_work = _combined_schedule_work(
             delivery_service, lambda: process.clock.now().timestamp()
         )
-        displays = _attached_displays(
-            birth_displays(config.agents, usage.births), provisioned.attached_agents, clients
-        )
+        displays = _attached_displays(birth_displays(config.agents, usage.births), clients)
         user_activity = UserActivity(
             writes,
             provider_roster,
@@ -642,10 +623,6 @@ async def _run_live_services(
             steps_notify=_steps_publisher(watch),
             lifecycle=lifecycle,
             workspaces=workers.workspaces,
-            ensure_bridge_workspace=partial(
-                _ensure_configured_bridge_workspace, config.agents, home=home
-            ),
-            register_bridge_workspace=workers.workspaces.__setitem__,
         )
         _bind_external_services(sdk, harness, mcp_bridge, memory_dir(home=process.homes.meiva_home))
         sdk.bind_schedules(engine)

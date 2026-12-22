@@ -740,6 +740,8 @@ LOCAL_MCP_TOOLS = frozenset(
         "memory_search",
         "memory_read",
         "set_label",
+        "get_inbox",
+        "ack_inbox",
         "display_to_user",
         "ask",
         "close_question",

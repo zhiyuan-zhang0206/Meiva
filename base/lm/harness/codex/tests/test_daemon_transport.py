@@ -5,7 +5,7 @@ import pytest
 from websockets.asyncio.client import unix_connect
 
 from base.lm.harness.codex.daemon_transport import DaemonAppServer, DaemonConnection
-from base.lm.harness.codex.desktop import DesktopAttachError, DesktopSession
+from base.lm.harness.codex.desktop import DesktopAttachError, DesktopSession, thread_status
 from base.lm.harness.codex.frames import JsonObject
 from base.lm.harness.codex.tests.fake_daemon import THREAD, FakeDaemon, daemon_socket
 
@@ -17,20 +17,26 @@ def _session(path: Path) -> DesktopSession:
     return DesktopSession(THREAD, DaemonAppServer(connect), asyncio.Event())
 
 
-async def test_disk_only_thread_never_resumes() -> None:
+async def test_attaching_leaves_a_closed_thread_closed_until_it_is_subscribed() -> None:
     daemon = FakeDaemon(loaded=False)
     async with daemon_socket(daemon) as path:
         session = _session(path)
         try:
-            with pytest.raises(DesktopAttachError, match="notLoaded"):
-                _ = await session.attach()
+            assert await session.attach() == "notLoaded"
             assert [method for method, _ in daemon.calls] == [
                 "initialize",
                 "initialized",
                 "thread/read",
             ]
+            assert await session.subscribe() == "idle"
         finally:
             await session.close()
+        assert daemon.calls[-1] == ("thread/unsubscribe", {"threadId": THREAD})
+
+
+def test_a_failed_thread_refuses_to_attach() -> None:
+    with pytest.raises(DesktopAttachError, match="systemError"):
+        _ = thread_status({"type": "systemError"})
 
 
 async def test_notification_scope_and_unsubscribe() -> None:

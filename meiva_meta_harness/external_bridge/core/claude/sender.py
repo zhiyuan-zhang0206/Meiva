@@ -73,8 +73,6 @@ class ClaudeSender:
     claude_home: Path
     session_id: str
     resume_options: Callable[[], ClaudeResumeOptions]
-    explicit_transcript: Path | None = None
-    explicit_cwd: Path | None = None
     pid_alive: Callable[[int], bool] | None = None
     clock: Callable[[], float] | None = None
     run_turn: ResumeTurnFn = _default_run_turn
@@ -106,8 +104,6 @@ class ClaudeSender:
     def _resolve_cwd(
         self, owners: tuple[ClaudeSessionRecord, ...], transcript: Path | None
     ) -> Path | None:
-        if self.explicit_cwd is not None:
-            return self.explicit_cwd
         if self._record is not None and self._record.last_cwd is not None:
             return self._record.last_cwd
         for owner in owners:
@@ -336,12 +332,7 @@ class ClaudeSender:
         owners = live_session_owners(
             self.session_id, claude_home=self.claude_home, pid_alive=self.pid_alive
         )
-        transcript = find_claude_transcript(
-            self.session_id,
-            claude_home=self.claude_home,
-            cwd=self.explicit_cwd or next((o.cwd for o in owners if o.cwd is not None), None),
-            explicit_path=self.explicit_transcript,
-        )
+        transcript = find_claude_transcript(self.session_id, claude_home=self.claude_home)
         has_transcript = transcript is not None and transcript.is_file()
         record = self._ensure_record(transcript if has_transcript else None)
         turn_running = self._turn_running()

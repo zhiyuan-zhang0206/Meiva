@@ -19,7 +19,7 @@ from base.api_contracts.external_bridge.wire import (
 from base.api_contracts.harness.values import AttachedRunStatus
 from meiva_meta_harness.external_bridge.core.antigravity_record import AntigravityRecord
 from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender
-from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient
+from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
 from meiva_meta_harness.external_bridge.core.state import BridgeState, open_state
 
 _BINDING = BridgeBinding(
@@ -232,11 +232,7 @@ async def test_antigravity_upgrade_backfills_usage_and_tracks_live_model_switche
     host = _EventHost(watermark=10)
     async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http:
         bridge = BridgeClient(
-            "https://host.example/bridge/v1",
-            _BINDING,
-            lambda: "fixture-daemon",
-            "fixture-pairing",
-            http,
+            BridgeHost("https://host.example/bridge/v1", lambda: "fixture-daemon", http), _BINDING
         )
         _, first_payloads = await _publish_once(bridge, state, record, host)
         assert not any(isinstance(p, BridgeProjection) for p in first_payloads)

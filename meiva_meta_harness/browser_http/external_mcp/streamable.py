@@ -55,11 +55,12 @@ class McpSessions:
 async def rpc_response(
     request: Request,
     service: McpService,
-    sessions: McpSessions,
+    sessions: McpSessions | None,
     principal: SurfacePrincipal,
 ) -> Response:
+    """Answer one JSON-RPC message; a surface without `sessions` is stateless."""
     owner = (principal.client_id, principal.agent_uuid)
-    session_id = sessions.current(request, owner)
+    session_id = None if sessions is None else sessions.current(request, owner)
     raw = await request.body()
     try:
         parsed = object_of(json.loads, raw.decode("utf-8"))
@@ -84,6 +85,6 @@ async def rpc_response(
     )
     if reply is None:
         return Response(status_code=202, headers=session_headers(session_id))
-    if parsed.get("method") == "initialize" and session_id is None:
+    if parsed.get("method") == "initialize" and session_id is None and sessions is not None:
         session_id = sessions.initialize(owner)
     return JSONResponse(reply, headers=session_headers(session_id))

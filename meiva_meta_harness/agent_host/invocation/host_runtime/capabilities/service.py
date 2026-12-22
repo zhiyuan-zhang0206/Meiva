@@ -194,9 +194,6 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
     async def has_mcp_inbox(self, agent_uuid: str) -> bool:
         return await self._self.has_mcp_inbox(agent_uuid)
 
-    async def apply_claim_label(self, agent: UUID, label: str) -> None:
-        await self._self.apply_claim_label(agent, label)
-
     async def set_label(self, query: SetLabelQuery, caller: ExternalCaller) -> SetLabelResult:
         return await self._self.set_label(query, caller)
 

@@ -22,7 +22,6 @@ from base.api_contracts.external_bridge.wire import (
     BRIDGE_ATTACHMENT_READ,
     BRIDGE_EVENTS,
     BRIDGE_PULL,
-    PAIRING_HEADER,
     BridgeAttachmentWindow,
     BridgeBinding,
     BridgeEvent,
@@ -66,7 +65,7 @@ _SCOPE = BridgeBinding(
     provider="antigravity",
     native_session_id="fixture-cascade",
 )
-_AUTH = {"Authorization": "Bearer daemon-token", PAIRING_HEADER: "daemon-pairing"}
+_AUTH = {"Authorization": "Bearer machine-token"}
 
 
 class _NoWake:
@@ -79,16 +78,13 @@ class _Grant:
     loop: asyncio.AbstractEventLoop
     checked: asyncio.Event = field(default_factory=asyncio.Event)
 
-    def authenticate(self, token: str) -> str:
+    def authenticate(self, token: str) -> None:
         if f"Bearer {token}" != _AUTH["Authorization"]:
-            raise BridgeRequestError(401, "unauthorized", "Invalid Bridge daemon token")
-        return "daemon-id"
+            raise BridgeRequestError(401, "unauthorized", "Invalid local Meiva token")
 
-    def authorize(self, binding: BridgeBinding, daemon: str, pairing: str) -> None:
+    def authorize(self, binding: BridgeBinding) -> None:
         if (
-            daemon != "daemon-id"
-            or pairing != "daemon-pairing"
-            or binding.agent_uuid != _SCOPE.agent_uuid
+            binding.agent_uuid != _SCOPE.agent_uuid
             or binding.binding_id != _SCOPE.binding_id
             or binding.generation != _SCOPE.generation
             or binding.provider != _SCOPE.provider
@@ -109,7 +105,9 @@ def _fixture(path: Path) -> tuple[httpx.AsyncClient, HostLocalWrites]:
     hub = EventHub(clock=lambda: datetime(2026, 12, 20, tzinfo=UTC))
     app = FastAPI()
     app.include_router(
-        create_bridge_router(HostBridgeProtocol(writes, grant.authenticate, grant.authorize), hub)
+        create_bridge_router(
+            HostBridgeProtocol(writes, grant.authenticate, grant.authorize, lambda: [_SCOPE]), hub
+        )
     )
     client = httpx.AsyncClient(
         base_url="http://host", transport=httpx.ASGITransport(app=app), headers=_AUTH

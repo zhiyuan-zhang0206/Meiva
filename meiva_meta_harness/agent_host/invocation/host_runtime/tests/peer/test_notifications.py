@@ -269,7 +269,8 @@ def _self_capability(world: _World, *, alias_for: Callable[[UUID], int | None]) 
         questions=HostQuestions(world.writes, fixed_now),
         steps=None,
         record_free_check=lambda _conn: None,
-        local_authorize=lambda _client, _agent: None,
+        bridge_inbox=None,
+        require_claimed=lambda _agent: None,
     )
     return SelfCapability(
         access,
@@ -592,7 +593,7 @@ async def test_self_display_to_user_and_attached_publications_become_unread(
         DisplayToUserQuery(
             caller=str(AGENT), content="Attached **reply**", operation_key="explicit-1"
         ),
-        ExternalCaller(str(AGENT), local_client_id="fixture-bridge-client"),
+        ExternalCaller(str(AGENT), local=True),
     )
     (unread,) = (await _snapshot(world)).notifications
     assert unread.body == "Attached reply"

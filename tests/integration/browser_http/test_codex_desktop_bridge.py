@@ -76,7 +76,6 @@ def _assert_reconciled_user(
 async def test_explicit_claim_and_peer_ownership_precede_subscription(tmp_path: Path) -> None:
     host, fake = host_fixture(tmp_path), FakeDaemon()
     async with host.client, daemon_socket(fake) as socket:
-        credentials = await host.provision()
         bogus = BridgeBinding(
             agent_uuid=ROOT,
             binding_id="a" * 32,
@@ -84,18 +83,17 @@ async def test_explicit_claim_and_peer_ownership_precede_subscription(tmp_path: 
             provider="codex",
             native_session_id=THREAD,
         )
-        await host.sender(bogus, socket, credentials).run()
+        await host.sender(bogus, socket).run()
         assert not fake.calls and not host.peers
         assert host.identity.active_binding(ROOT) is None
         assert not host.projections(bogus)
-        binding = await host.claim(*credentials)
-        assert binding.state == "pending_bridge"
-        wrong_user = host.sender(binding, socket, credentials, correct_uid=False)
+        binding = host.bind()
+        wrong_user = host.sender(binding, socket, correct_uid=False)
         with pytest.raises(DesktopAttachError, match="peer does not match"):
             async with _driver(wrong_user):
                 pytest.fail("Wrong peer must never attach")
         assert not fake.calls
-        sender = host.sender(binding, socket, credentials)
+        sender = host.sender(binding, socket)
         async with _driver(sender):
             assert [method for method, _ in fake.calls] == [
                 "initialize",
@@ -111,10 +109,9 @@ async def test_explicit_claim_and_peer_ownership_precede_subscription(tmp_path: 
 async def test_idle_start_streams_and_acks_one_bridge_turn(tmp_path: Path) -> None:
     host, fake = host_fixture(tmp_path), FakeDaemon()
     async with host.client, daemon_socket(fake) as socket:
-        credentials = await host.provision()
-        binding = await host.claim(*credentials)
+        binding = host.bind()
         inbox = host.inbox("BRIDGE-START-1")
-        sender = host.sender(binding, socket, credentials)
+        sender = host.sender(binding, socket)
         async with _driver(sender) as driver:
             await sender.cycle(driver)
             await sender.cycle(driver)
@@ -144,12 +141,50 @@ async def test_idle_start_streams_and_acks_one_bridge_turn(tmp_path: Path) -> No
         )
 
 
+async def test_a_message_opens_a_closed_thread_and_an_empty_inbox_does_not(
+    tmp_path: Path,
+) -> None:
+    host, fake = host_fixture(tmp_path), FakeDaemon(loaded=False)
+    async with host.client, daemon_socket(fake) as socket:
+        _ = await fake.start("Asked before closing")
+        await fake.finish("Answered before closing")
+        binding = host.bind()
+        sender = host.sender(binding, socket)
+        async with _driver(sender) as driver:
+            await sender.cycle(driver)
+            assert not fake.loaded
+            assert driver.status == "idle"
+            assert [row.item.payload for row in host.projections(binding)] == [
+                "Asked before closing",
+                "Answered before closing",
+            ]
+            inbox = host.inbox("WAKE-1")
+            await sender.cycle(driver)
+        assert fake.loaded
+        (key,) = fake.requested_keys
+        assert host.acks() == [(inbox, "codex", key)]
+
+
+async def test_a_closed_thread_is_followed_once_the_user_opens_it(tmp_path: Path) -> None:
+    host, fake = host_fixture(tmp_path), FakeDaemon(loaded=False)
+    async with host.client, daemon_socket(fake) as socket:
+        binding = host.bind()
+        sender = host.sender(binding, socket)
+        async with _driver(sender) as driver:
+            await sender.cycle(driver)
+            fake.loaded = True
+            await sender.cycle(driver)
+            _ = await fake.start("Typed in the app")
+            _ = await driver.session.read_status()
+            await sender.cycle(driver)
+        assert [row.item.payload for row in host.projections(binding)] == ["Typed in the app"]
+
+
 async def test_busy_queue_and_explicit_steer_preserve_native_origin(tmp_path: Path) -> None:
     host, fake = host_fixture(tmp_path), FakeDaemon(auto_finish=False)
     async with host.client, daemon_socket(fake) as socket:
-        credentials = await host.provision()
-        binding = await host.claim(*credentials)
-        sender = host.sender(binding, socket, credentials)
+        binding = host.bind()
+        sender = host.sender(binding, socket)
         async with _driver(sender) as driver:
             turn = await fake.start("DESKTOP-HUMAN-1")
             _ = await driver.session.read_status()
@@ -191,11 +226,10 @@ async def test_stale_steer_stays_pending_after_explicit_refusal(
 ) -> None:
     host, fake = host_fixture(tmp_path), FakeDaemon(steer_race=steer_race)
     async with host.client, daemon_socket(fake) as socket:
-        credentials = await host.provision()
-        binding = await host.claim(*credentials)
+        binding = host.bind()
         _ = await fake.start("DESKTOP-HUMAN-1")
         inbox = host.inbox("BRIDGE-STEER-1", InboxDelivery.STEER)
-        sender = host.sender(binding, socket, credentials)
+        sender = host.sender(binding, socket)
         async with _driver(sender) as driver:
             await sender.cycle(driver)
             await sender.cycle(driver)
@@ -215,9 +249,8 @@ async def test_disconnect_replays_only_tail_and_dropped_host_ack_is_idempotent(
         await fake.finish("Before consent reply")
         _ = await fake.start("Tail anchor")
         await fake.finish("Tail anchor reply")
-        credentials = await host.provision()
-        binding = await host.claim(*credentials)
-        sender = host.sender(binding, socket, credentials)
+        binding = host.bind()
+        sender = host.sender(binding, socket)
         inbox = host.inbox("BRIDGE-START-1")
         async with _driver(sender) as driver:
             host.wire.drop_ack = True
@@ -229,7 +262,7 @@ async def test_disconnect_replays_only_tail_and_dropped_host_ack_is_idempotent(
         await fake.finish("Bridge completed offline")
         _ = await fake.start("DESKTOP-OFFLINE-1")
         await fake.finish("Desktop completed offline")
-        sender = host.sender(binding, socket, credentials)
+        sender = host.sender(binding, socket)
         async with _driver(sender) as driver:
             await sender.cycle(driver)
         rows = host.projections(binding)
@@ -267,14 +300,13 @@ async def test_uncertain_admission_requires_exact_history_key(
 ) -> None:
     host, fake = host_fixture(tmp_path), FakeDaemon(drop_reply=True, omit_key=not has_key)
     async with host.client, daemon_socket(fake) as socket:
-        credentials = await host.provision()
-        binding = await host.claim(*credentials)
-        sender = host.sender(binding, socket, credentials)
+        binding = host.bind()
+        sender = host.sender(binding, socket)
         inbox = host.inbox("BRIDGE-START-1")
         async with _driver(sender) as driver:
             with pytest.raises(TransportClosedError, match="admission is uncertain"):
                 await sender.cycle(driver)
-        sender = host.sender(binding, socket, credentials)
+        sender = host.sender(binding, socket)
         async with _driver(sender) as driver:
             await sender.cycle(driver)
             await sender.cycle(driver)
@@ -288,9 +320,8 @@ async def test_uncertain_admission_requires_exact_history_key(
 async def test_revoke_unsubscribes_and_drops_cross_thread_events(tmp_path: Path) -> None:
     host, fake = host_fixture(tmp_path), FakeDaemon()
     async with host.client, daemon_socket(fake) as socket:
-        credentials = await host.provision()
-        binding = await host.claim(*credentials)
-        sender = host.sender(binding, socket, credentials)
+        binding = host.bind()
+        sender = host.sender(binding, socket)
         async with asyncio.TaskGroup() as tasks:
             running = tasks.create_task(sender.run())
             async with asyncio.timeout(4):
@@ -312,7 +343,7 @@ async def test_revoke_unsubscribes_and_drops_cross_thread_events(tmp_path: Path)
             await asyncio.wait_for(running, 4)
         assert ("thread/unsubscribe", {"threadId": THREAD}) in fake.calls
         assert not fake.subscribers
-        with pytest.raises(httpx.HTTPStatusError, match="409"):
+        with pytest.raises(httpx.HTTPStatusError, match="403"):
             _ = await sender.bridge.pull(0)
         _ = await fake.start("Desktop after revoke")
         await fake.finish("Still usable")

@@ -10,7 +10,8 @@ from meiva_meta_harness.agent_host.invocation.host_authority.tests.hosting_fixtu
 )
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.record_free import (
-    RecordFreeInbox,
+    ClientInbox,
+    require_record_free,
 )
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
@@ -66,7 +67,7 @@ def test_record_free_inbox_renders_delivery_immediately(tmp_path: Path) -> None:
     writes = _record_free_writes(tmp_path.resolve())
     queued = _accept(writes, "queued", InboxDelivery.QUEUE)
     steered = _accept(writes, "steered", InboxDelivery.STEER)
-    inbox = RecordFreeInbox(writes, lambda _agent: (None, None))
+    inbox = ClientInbox(writes, lambda _agent: (None, None), require_record_free)
     messages = inbox.pull(AGENT, unread_only=True, after_id=0, limit=50)
     assert [(message["id"], message["delivery"]) for message in messages] == [
         (queued, "queue"),

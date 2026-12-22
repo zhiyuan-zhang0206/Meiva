@@ -1,56 +1,35 @@
-"""Control-plane requests and results for Local Bridge admission."""
+"""Requests and results of a native session claiming its Meiva identity."""
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import Field, StringConstraints
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.external_bridge.wire import BindingId, BridgeBinding, BridgeWire, NativeKey
+from base.api_contracts.external_bridge.wire import BindingId, BridgeBinding, BridgeWire
 from base.api_contracts.web.submissions import RequiredLabel
 
-type BindingState = Literal["pending_bridge", "active", "revoked"]
-type Identifier = Annotated[str, StringConstraints(min_length=1, max_length=256)]
-
-
-class ProvisionBridgeClient(BridgeWire):
-    agent_uuid: Identifier
-
-
-class BridgeClientCredentials(BaseModel):
-    client_id: str
-    agent_uuid: str
-    model_token: str = Field(repr=False)
-    daemon_token: str = Field(repr=False)
-
-
-class IssueBridgeGrant(BridgeWire):
-    client_id: Identifier
-    provider: Annotated[Harness, Field(strict=False)]
-    native_session_id: NativeKey
-
-
-class BridgeGrant(BaseModel):
-    claim_grant: str = Field(repr=False)
-    pairing: str = Field(repr=False)
-    expires_at: float
+type BridgeProvider = Literal["claude_code", "codex", "antigravity"]
+type NativeSessionId = Annotated[
+    str, StringConstraints(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+]
 
 
 class BridgeClaim(BridgeWire):
-    agent_uuid: Identifier
-    provider: Annotated[Harness, Field(strict=False)]
-    native_session_id: NativeKey
-    claim_grant: Identifier = Field(repr=False)
-    operation_key: Identifier
-    label: RequiredLabel
-
-
-def _unset(value: object) -> bool:
-    return value is None
+    provider: BridgeProvider = Field(description="The harness this session runs in.")
+    native_session_id: NativeSessionId = Field(
+        description=(
+            "This session's own ID, a lowercase UUID: $CLAUDE_CODE_SESSION_ID in Claude Code, "
+            "$CODEX_THREAD_ID in Codex, the conversation (Cascade) ID in Antigravity. "
+            "Read it from the environment; never invent one."
+        )
+    )
+    label: RequiredLabel = Field(
+        description="A short role label for the fleet directory, used when the Agent is created."
+    )
 
 
 class BridgeClaimResult(BridgeBinding):
-    state: BindingState
-    workspace: str | None = Field(default=None, exclude_if=_unset)
+    agent_alias: int | None
+    workspace: str
 
 
 class RevokeBridgeBinding(BridgeWire):

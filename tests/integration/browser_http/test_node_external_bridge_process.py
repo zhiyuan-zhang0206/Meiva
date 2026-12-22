@@ -1,4 +1,4 @@
-"""Process test for a standalone Bridge and a Host without provider records."""
+"""One Cascade joins a running Host through the local MCP and is served by the machine's Bridge."""
 
 from __future__ import annotations
 
@@ -6,39 +6,26 @@ import asyncio
 import json
 import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from functools import partial
 from pathlib import Path
 from typing import BinaryIO
+from uuid import UUID
 
 import httpx
 from pydantic import TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.agent_host.invocation.host_authority.authority_store import (
-    AgentAuthorityStore,
-)
+from base.lm.harness.antigravity.transcript import app_record_root, record_paths
+from meiva_meta_harness.agent_host.invocation.host_runtime.config import read_local_token
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_contracts import (
     BridgeClaimResult,
-    BridgeClientCredentials,
-    BridgeGrant,
 )
-from meiva_meta_harness.browser_http.contracts.routes import (
-    BRIDGE_ADMIN_CLIENTS,
-    BRIDGE_ADMIN_GRANTS,
-    MCP_LOCAL,
-)
-from meiva_meta_harness.domain.inbox.host_write import (
-    InboundRequest,
-    OperationKey,
-    OriginPrincipal,
-    request_digest,
-)
-from meiva_meta_harness.domain.inbox.sqlite_store import insert_inbound
-from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
+from meiva_meta_harness.browser_http.contracts.routes import MCP_LOCAL
+from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
+from meiva_meta_harness.host.host_bootstrap import local_mcp_token_file
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
@@ -49,12 +36,11 @@ from tests.integration.browser_http.node_fixture import (
     save_node_config,
     serve_fixture,
     start_host,
+    user_key,
 )
 
 _OBJ = TypeAdapter(dict[str, object])
-_CASCADE = "fixture-cascade"
-_AGENT = str(AGENT)
-_TIMELINE = f"/api/agents/{AGENT}/timeline?order=desc"
+_CASCADE = "00000000-0000-4000-a000-00000000f027"
 type Reply = tuple[int, dict[str, object]]
 type Handler = Callable[[str, dict[str, str], dict[str, object]], Awaitable[Reply]]
 
@@ -140,31 +126,14 @@ def _register_endpoint(home: Path, port: int, ticket: str) -> None:
 
 
 async def _start_bridge(
-    home: Path,
-    host_url: str,
-    record: Path,
-    binding: BridgeClaimResult,
-    env: dict[str, str],
-    output: BinaryIO,
+    home: Path, host_home: Path, host_url: str, env: dict[str, str], output: BinaryIO
 ) -> asyncio.subprocess.Process:
     return await asyncio.create_subprocess_exec(
         str(Path(sys.executable).with_name("meiva-external-bridge")),
         "--bridge-url",
         f"{host_url}/bridge/v1",
         "--token-file",
-        str(home / "token"),
-        "--pairing-file",
-        str(home / "pairing"),
-        "--agent-uuid",
-        _AGENT,
-        "--binding-id",
-        binding.binding_id,
-        "--generation",
-        str(binding.generation),
-        "--session-id",
-        _CASCADE,
-        "--transcript-path",
-        str(record),
+        str(local_mcp_token_file(host_home)),
         "--state-dir",
         str(home / "sender"),
         env={**env, "MEIVA_CONFIG_FETCH": "skip"},
@@ -175,44 +144,34 @@ async def _start_bridge(
 
 
 def _stage_record(home: Path) -> Path:
-    record = home / _CASCADE / ".system_generated" / "logs" / "transcript_full.jsonl"
+    record, _ = record_paths(app_record_root(home), _CASCADE)
     record.parent.mkdir(parents=True)
     record.touch()
     return record
 
 
-def _stage_bound_host(home: Path, port: int) -> tuple[Path, Path, int]:
+def _stage_host(home: Path, port: int, peer_port: int) -> Path:
+    """A Host that can create Agents and has none of the session's identity configured."""
     home.mkdir()
-    config = configure_node(home, port)
+    config = configure_node(home, port, sdk_peer_port=peer_port)
     document = read_node_document(home, config)
-    (agent,) = TypeAdapter(list[dict[str, object]]).validate_python(document["agents"])
-    agent["harness"] = Harness.ANTIGRAVITY.value
-    document.update(agents=[agent], antigravity="/usr/bin/false")
+    workspaces = home.with_name("workspaces")
+    workspaces.mkdir(mode=0o700)
+    document.update(
+        antigravity="/usr/bin/false",
+        workspace_root=str(workspaces),
+        agent_numbering=AgentNumbering("a" * 64, 100, (("mini", 0),)).wire_fields(),
+    )
     save_node_config(home, config, document)
-    database = home / "state" / "agents" / _AGENT / "agent.db"
-    database.parent.mkdir(parents=True)
-    AGENT_DB.ensure(database, darwin=False, timeout_s=2)
-    with AGENT_DB.write(database, darwin=False, timeout_s=2) as conn:
-        AgentAuthorityStore(CLUSTER, AGENT, "mini").initialize(conn)
-        _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
-        request = InboundRequest(
-            AGENT,
-            OriginPrincipal(f"user:{CLUSTER}"),
-            OperationKey("bridge-contract"),
-            "chat",
-            "Pending before Bridge start",
-            delivery=InboxDelivery.STEER,
-        )
-        inbox_id = insert_inbound(conn, request, digest=request_digest(request)).inbox_id
-    return config, database, inbox_id
+    return config
 
 
 async def _local_call(
-    client: httpx.AsyncClient, model_token: str, name: str, arguments: dict[str, object]
+    client: httpx.AsyncClient, token: str, name: str, arguments: dict[str, object]
 ) -> dict[str, object]:
     response = await client.post(
         MCP_LOCAL,
-        headers={"Authorization": f"Bearer {model_token}"},
+        headers={"Authorization": f"Bearer {token}"},
         json={
             "jsonrpc": "2.0",
             "id": 1,
@@ -226,56 +185,62 @@ async def _local_call(
     return _OBJ.validate_python(result["structuredContent"])
 
 
-async def _provision(
-    client: httpx.AsyncClient, bridge_home: Path, host_home: Path
-) -> tuple[BridgeClaimResult, str]:
-    response = await client.post(BRIDGE_ADMIN_CLIENTS, json={"agent_uuid": _AGENT})
-    _ = response.raise_for_status()
-    creds = BridgeClientCredentials.model_validate_json(response.content)
-    native = {"provider": "antigravity", "native_session_id": _CASCADE}
-    response = await client.post(BRIDGE_ADMIN_GRANTS, json={"client_id": creds.client_id, **native})
-    _ = response.raise_for_status()
-    grant = BridgeGrant.model_validate_json(response.content)
+async def _claim(client: httpx.AsyncClient, token: str) -> BridgeClaimResult:
     claim = await _local_call(
         client,
-        creds.model_token,
+        token,
         "claim_identity",
-        {
-            "agent_uuid": _AGENT,
-            **native,
-            "claim_grant": grant.claim_grant,
-            "operation_key": "process-test-claim",
-            "label": "Process Bridge",
+        {"provider": "antigravity", "native_session_id": _CASCADE, "label": "Process Bridge"},
+    )
+    return BridgeClaimResult.model_validate_json(json.dumps(claim))
+
+
+async def _send(client: httpx.AsyncClient, agent: UUID, content: str) -> None:
+    response = await client.post(
+        f"/api/agents/{agent}/inbox",
+        json={
+            "operation_key": user_key(content),
+            "content": content,
+            "delivery": InboxDelivery.STEER.value,
         },
     )
-    binding = BridgeClaimResult.model_validate_json(json.dumps(claim))
-    assert binding.state == "pending_bridge"
-    assert binding.workspace == str((host_home / "workspace").resolve())
-    _ = (bridge_home / "token").write_text(creds.daemon_token)
-    _ = (bridge_home / "pairing").write_text(grant.pairing)
-    return binding, creds.model_token
+    assert response.is_success, response.text
 
 
-def _has_delivered_projection(response: httpx.Response, inbox_id: int) -> bool:
+def _shows_exchange(response: httpx.Response, message: str, replies: int) -> bool:
+    """The message completed, and every reply of the Cascade reached the timeline."""
     if response.status_code != 200:
         return False
     timeline = TimelinePageV4.model_validate_json(response.content)
-    rows = list(timeline.items)
     return (
         timeline.run_status == "idle"
-        and any(row.inbox_id == inbox_id and row.status.value == "completed" for row in rows)
-        and any(row.payload == "Bridge-pushed reply" for row in rows)
+        and any(
+            message in row.payload and row.inbox_id is not None and row.status.value == "completed"
+            for row in timeline.items
+        )
+        and sum(row.payload == "Bridge-pushed reply" for row in timeline.items) == replies
     )
 
 
-async def test_standalone_bridge_delivers_and_projects_without_host_provider_io(
-    tmp_path: Path,
-) -> None:
+def _admissions(home: Path, claimed: BridgeClaimResult) -> list[str]:
+    database = home / "state" / "agents" / str(claimed.agent_uuid) / "agent.db"
+    with AGENT_DB.write(database, darwin=False, timeout_s=2) as conn:
+        rows = object_of(
+            conn.execute(
+                "SELECT r.native_key FROM host_client_inbox_ack AS a "
+                "JOIN host_client_admission AS r USING(inbox_id) "
+                "WHERE a.binding_id = ? AND a.generation = ? ORDER BY inbox_id",
+                (claimed.binding_id, claimed.generation),
+            ).fetchall
+        )
+    return [key for (key,) in TypeAdapter(list[tuple[str]]).validate_python(rows)]
+
+
+async def test_a_session_joins_and_is_served_by_the_machine_bridge(tmp_path: Path) -> None:
     bridge_home, host_home = tmp_path / "bridge", tmp_path / "host"
-    record = _stage_record(bridge_home)
-    provider = _App(record, "fixture-ticket")
-    host_port, gateway_port = lease_fixture_ports(2)
-    config, database, inbox_id = _stage_bound_host(host_home, host_port)
+    provider = _App(_stage_record(bridge_home), "fixture-ticket")
+    host_port, gateway_port, peer_port = lease_fixture_ports(3)
+    config = _stage_host(host_home, host_port, peer_port)
     url = f"http://127.0.0.1:{gateway_port}"
 
     async def start(env: dict[str, str], output: BinaryIO) -> asyncio.subprocess.Process:
@@ -287,47 +252,42 @@ async def test_standalone_bridge_delivers_and_projects_without_host_provider_io(
             browser_port=gateway_port,
         )
 
+    def serve_host() -> AbstractAsyncContextManager[asyncio.subprocess.Process]:
+        return serve_fixture(host_home, "host-start.log", start)
+
+    # The Bridge starts before the Host has minted its token and before any session has claimed.
+    start_bridge = partial(_start_bridge, bridge_home, host_home, url)
     async with (
-        serve_fixture(host_home, "host-start.log", start),
         _serve(provider.rpc) as port,
         httpx.AsyncClient(base_url=url, headers={"Authorization": f"Bearer {HOST_TOKEN}"}) as host,
+        serve_fixture(bridge_home, "bridge.log", start_bridge) as bridge,
     ):
-        _ = await get_when(host, "/healthz", lambda response: response.status_code == 200)
-        binding, model_token = await _provision(host, bridge_home, host_home)
         _register_endpoint(bridge_home, port, provider.ticket)
-        start_bridge = partial(_start_bridge, bridge_home, url, record, binding)
-        async with serve_fixture(bridge_home, "bridge.log", start_bridge):
-            _ = await get_when(
-                host, _TIMELINE, lambda resp: _has_delivered_projection(resp, inbox_id)
+        async with serve_host():
+            _ = await get_when(host, "/healthz", lambda response: response.status_code == 200)
+            token = read_local_token(local_mcp_token_file(host_home), home=host_home)
+            claimed = await _claim(host, token)
+            assert claimed == await _claim(host, token)
+            assert claimed.workspace == str(
+                (tmp_path / "workspaces" / str(claimed.agent_uuid)).resolve()
             )
-            published = await _local_call(
+            timeline = f"/api/agents/{claimed.agent_uuid}/timeline?order=desc"
+            await _send(host, claimed.agent_uuid, "First message")
+            _ = await get_when(host, timeline, lambda page: _shows_exchange(page, "First", 1))
+
+        # A Host restart needs no new claim, token or Bridge.
+        async with serve_host():
+            _ = await get_when(host, "/healthz", lambda response: response.status_code == 200)
+            assert await _claim(host, token) == claimed
+            await _send(host, claimed.agent_uuid, "Second message")
+            _ = await get_when(host, timeline, lambda page: _shows_exchange(page, "Second", 2))
+            shown = await _local_call(
                 host,
-                model_token,
+                token,
                 "display_to_user",
-                {
-                    "caller": _AGENT,
-                    "content": "Explicit local publication",
-                    "operation_key": "local-display",
-                },
+                {"caller": str(claimed.agent_uuid), "content": "Explicit local publication"},
             )
-            assert published["content"] == "Explicit local publication"
-        record.unlink()
-        assert _has_delivered_projection(await host.get(_TIMELINE), inbox_id)
-    (key,) = provider.sent
-    with AGENT_DB.write(database, darwin=False, timeout_s=2) as conn:
-        assert object_of(
-            conn.execute(
-                "SELECT a.binding_id, a.generation, r.native_key "
-                "FROM host_client_inbox_ack AS a JOIN host_client_admission AS r USING(inbox_id) "
-                "WHERE inbox_id = ?",
-                (inbox_id,),
-            ).fetchone
-        ) == (binding.binding_id, binding.generation, key)
-        assert (
-            conn.execute(
-                "SELECT 1 FROM host_bridge_event WHERE binding_id = ? "
-                "AND json_extract(arp_event, '$.event.type') = 'input_in_context'",
-                (binding.binding_id,),
-            ).fetchone()
-            is not None
-        )
+            assert shown["content"] == "Explicit local publication"
+        assert bridge.returncode is None
+    assert _admissions(host_home, claimed) == provider.sent
+    assert len(provider.sent) == 2

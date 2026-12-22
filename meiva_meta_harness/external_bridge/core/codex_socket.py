@@ -25,14 +25,10 @@ def discover_codex_daemon_socket(*, home_dir: Path, environ: Mapping[str, str]) 
         info = candidate.stat()
     except OSError as error:
         raise FileNotFoundError(
-            f"Codex daemon control socket not found at {candidate}; "
-            "start Codex Desktop/daemon or pass --daemon-socket"
+            f"Codex daemon control socket not found at {candidate}; start the ChatGPT desktop app"
         ) from error
     if not stat_mod.S_ISSOCK(info.st_mode):
-        raise FileNotFoundError(
-            f"Codex daemon control path is not a Unix socket: {candidate}; "
-            "pass --daemon-socket to override"
-        )
+        raise FileNotFoundError(f"Codex daemon control path is not a Unix socket: {candidate}")
     return candidate
 
 

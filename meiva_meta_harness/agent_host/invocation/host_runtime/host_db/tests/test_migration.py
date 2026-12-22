@@ -54,8 +54,7 @@ EXPECTED_HOST_TABLES = frozenset(
         "agent_message_outbox",
         "mcp_event_subscriptions",
         "mcp_inbox_observations",
-        "bridge_clients",
-        "bridge_claim_grants",
+        "local_mcp_tokens",
         "bridge_bindings",
     }
 )
@@ -112,7 +111,7 @@ def test_fresh_host_db_installs_target_schema_with_private_permissions(tmp_path:
 
     with host_db_connection(host_db, read_only=True) as conn:
         _assert_wal_and_busy_timeout(conn)
-        assert conn.execute("PRAGMA user_version").fetchone() == (3,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (4,)
         assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         tables, indexes = _schema_objects(conn)
         assert tables == EXPECTED_HOST_TABLES
@@ -192,7 +191,7 @@ def test_host_writes_do_not_create_tables_after_ensure(tmp_path: Path) -> None:
 
     with host_db_connection(host_db, read_only=True) as conn:
         assert _schema_objects(conn) == before
-        assert conn.execute("PRAGMA user_version").fetchone() == (3,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (4,)
         assert conn.execute("SELECT COUNT(*) FROM agent_message_outbox").fetchone() == (1,)
 
 

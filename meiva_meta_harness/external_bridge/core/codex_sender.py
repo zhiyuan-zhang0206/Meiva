@@ -126,6 +126,9 @@ class CodexSender:
         cursor = 0
         while True:
             page = await self.bridge.pull(cursor, limit=1)
+            if page.items and not driver.session.subscribed:
+                # A closed thread is loaded only here, for a message that needs it.
+                await driver.subscribe()
             for item in page.items:
                 if item.inbox_id <= cursor:
                     raise ValueError("Bridge Inbox page is out of order")
@@ -141,6 +144,8 @@ class CodexSender:
         driver.drain()
         if driver.session.failure is not None:
             raise TransportClosedError(driver.session.failure)
+        if not driver.session.subscribed and await driver.session.read_status() != "notLoaded":
+            await driver.subscribe()
         driver.publish_status()
         await self._flush()
         await self._sweep(driver)

@@ -13,7 +13,6 @@ from base.lm.harness.antigravity.config import (
 from base.lm.harness.antigravity.rpc import (
     AntigravityServer,
     antigravity_rpc,
-    antigravity_server_from_environment,
     discover_antigravity_server,
     discover_process_antigravity_server,
 )
@@ -36,7 +35,6 @@ __all__ = [
     "SessionTotals",
     "TransportClosedError",
     "antigravity_rpc",
-    "antigravity_server_from_environment",
     "antigravity_usage_command",
     "discover_antigravity_server",
     "discover_process_antigravity_server",

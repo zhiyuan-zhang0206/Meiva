@@ -476,6 +476,31 @@ class HostLocalWrites:
                 initialize=self._authority(agent).initialize,
             )
 
+    def create_bridge_home(self, agent: UUID) -> None:
+        """Create the database of an Agent whose turns run in its attached native session."""
+
+        def initialize(conn: Connection) -> None:
+            self._authority(agent).initialize(conn)
+            _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
+
+        database = self._agent_database(agent)
+        database.parent.mkdir(mode=0o700)
+        with self.node.commit_gate:
+            ensure_database(
+                database,
+                AGENT_DB,
+                darwin=self.node.darwin,
+                timeout_s=self.node.timeout_s,
+                initialize=initialize,
+            )
+
+    def has_bridge_home(self, agent: UUID) -> bool:
+        database = self._agent_database(agent)
+        if not database.is_file():
+            return False
+        with AGENT_DB.read(database, timeout_s=self.node.timeout_s) as conn:
+            return bridge_home(conn)
+
     def accept(self, request: InboundRequest) -> DeliveryResult:
         with self._local_agent_transaction(request.agent) as (conn, _):
             result = self.stage_inbound(conn, request, target=request.agent)

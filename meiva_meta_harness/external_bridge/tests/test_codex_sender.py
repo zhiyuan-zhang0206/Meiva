@@ -28,7 +28,7 @@ from base.lm.harness.codex.daemon_transport import DaemonAppServer
 from base.lm.harness.codex.desktop import DesktopSession
 from base.lm.harness.codex.frames import JsonRpcError, TransportClosedError
 from base.lm.harness.codex.tests.fake_daemon import THREAD, FakeDaemon, daemon_socket
-from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient
+from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
 from meiva_meta_harness.external_bridge.core.codex_driver import CodexDriver
 from meiva_meta_harness.external_bridge.core.codex_sender import CodexSender
 from meiva_meta_harness.external_bridge.core.codex_socket import connect_codex_socket
@@ -91,7 +91,9 @@ async def test_codex_sender_holds_in_context_until_item_completed(tmp_path: Path
         daemon_socket(fake) as sock,
         httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http,
     ):
-        bridge = BridgeClient("https://host.test/bridge/v1", _BINDING, lambda: "t", "p", http)
+        bridge = BridgeClient(
+            BridgeHost("https://host.test/bridge/v1", lambda: "t", http), _BINDING
+        )
         state = open_codex_state(tmp_path / "codex.db", _BINDING, darwin=False)
         sender = CodexSender(bridge, state, lambda wake: _session(sock, wake), clock=lambda: 100.0)
         driver = CodexDriver(sender.session(asyncio.Event()), state, clock=lambda: 100.0)
@@ -121,7 +123,9 @@ async def test_codex_sender_stale_steer_and_uncertain_recovery(tmp_path: Path) -
         daemon_socket(fake) as sock,
         httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http,
     ):
-        bridge = BridgeClient("https://host.test/bridge/v1", _BINDING, lambda: "t", "p", http)
+        bridge = BridgeClient(
+            BridgeHost("https://host.test/bridge/v1", lambda: "t", http), _BINDING
+        )
         state = open_codex_state(tmp_path / "codex-stale.db", _BINDING, darwin=False)
         sender = CodexSender(bridge, state, lambda wake: _session(sock, wake))
         driver = CodexDriver(sender.session(asyncio.Event()), state)
@@ -148,7 +152,9 @@ async def test_codex_sender_stale_steer_and_uncertain_recovery(tmp_path: Path) -
         daemon_socket(drop_fake) as sock,
         httpx.AsyncClient(transport=httpx.MockTransport(drop_host.handle)) as http,
     ):
-        bridge = BridgeClient("https://host.test/bridge/v1", _BINDING, lambda: "t", "p", http)
+        bridge = BridgeClient(
+            BridgeHost("https://host.test/bridge/v1", lambda: "t", http), _BINDING
+        )
         state = open_codex_state(tmp_path / "codex-drop.db", _BINDING, darwin=False)
         sender = CodexSender(bridge, state, lambda wake: _session(sock, wake))
         driver = CodexDriver(sender.session(asyncio.Event()), state)

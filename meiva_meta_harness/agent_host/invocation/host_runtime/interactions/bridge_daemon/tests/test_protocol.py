@@ -17,13 +17,14 @@ from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
 from base.api_contracts.external_bridge.wire import (
     BRIDGE_ACK,
+    BRIDGE_BINDINGS,
     BRIDGE_EVENTS,
     BRIDGE_HINTS,
     BRIDGE_PULL,
-    PAIRING_HEADER,
     BridgeArp,
     BridgeBackgroundItem,
     BridgeBinding,
+    BridgeBindings,
     BridgeEvent,
     BridgeHint,
     BridgePage,
@@ -64,7 +65,7 @@ _SCOPE = BridgeBinding(
     provider="antigravity",
     native_session_id="fixture-cascade",
 )
-_AUTH = {"Authorization": "Bearer daemon-token", PAIRING_HEADER: "daemon-pairing"}
+_AUTH = {"Authorization": "Bearer machine-token"}
 
 
 class _NoWake:
@@ -79,18 +80,15 @@ class _Grant:
     calls: int = 0
     generation: int = 1
 
-    def authenticate(self, token: str) -> str:
+    def authenticate(self, token: str) -> None:
         if f"Bearer {token}" != _AUTH["Authorization"]:
-            raise BridgeRequestError(401, "unauthorized", "Invalid Bridge daemon token")
-        return "daemon-id"
+            raise BridgeRequestError(401, "unauthorized", "Invalid local Meiva token")
 
-    def authorize(self, binding: BridgeBinding, daemon: str, pairing: str) -> None:
+    def authorize(self, binding: BridgeBinding) -> None:
         if binding.generation != self.generation:
             raise BridgeRequestError(409, "generation_conflict", "Stale generation")
         if (
-            daemon != "daemon-id"
-            or pairing != "daemon-pairing"
-            or binding.agent_uuid != _SCOPE.agent_uuid
+            binding.agent_uuid != _SCOPE.agent_uuid
             or binding.binding_id != _SCOPE.binding_id
             or binding.provider != _SCOPE.provider
             or binding.native_session_id != _SCOPE.native_session_id
@@ -116,7 +114,13 @@ def _fixture(
     app = FastAPI()
     app.include_router(
         create_bridge_router(
-            HostBridgeProtocol(writes, grant.authenticate, grant.authorize, background=background),
+            HostBridgeProtocol(
+                writes,
+                grant.authenticate,
+                grant.authorize,
+                lambda: [_SCOPE],
+                background=background,
+            ),
             hub,
         )
     )
@@ -176,38 +180,41 @@ async def _events(client: httpx.AsyncClient, *events: BridgeEvent) -> httpx.Resp
     )
 
 
-async def test_daemon_enforces_schema_auth_and_generation(tmp_path: Path) -> None:
-    client, _writes, _hub, _grant = _fixture(tmp_path)
-    scope = _SCOPE.model_dump(mode="json")
+@pytest.mark.parametrize(
+    "override, status",
+    [
+        ({"cursor": "1"}, 400),
+        ({"limit": 101}, 400),
+        ({"extra": True}, 400),
+        ({"generation": True}, 400),
+        ({"generation": 2}, 409),
+        ({"agent_uuid": "00000000-0000-4000-a000-00000000f022"}, 400),
+        ({"agent_uuid": "00000000-0000-7000-a000-00000000f022"}, 403),
+        ({"native_session_id": "other"}, 403),
+    ],
+)
+async def test_pull_enforces_schema_binding_and_generation(
+    tmp_path: Path, override: dict[str, object], status: int
+) -> None:
+    client, *_ = _fixture(tmp_path)
     async with client:
-        assert (await _post(client, BRIDGE_PULL, {"cursor": "1"})).status_code == 400
-        assert (await _post(client, BRIDGE_PULL, {"limit": 101})).status_code == 400
-        assert (await _post(client, BRIDGE_PULL, {"extra": True})).status_code == 400
-        assert (await _post(client, BRIDGE_PULL, {"generation": True})).status_code == 400
-        assert (await _post(client, BRIDGE_PULL, {"generation": 2})).status_code == 409
-        assert (
-            await _post(client, BRIDGE_PULL, {"agent_uuid": "0190a000-0000-4232-8f8f-0798ebb90c0e"})
-        ).status_code == 400
-        assert (
-            await _post(client, BRIDGE_PULL, {"agent_uuid": "0190a000-0000-772c-82a6-a415f48c80ed"})
-        ).status_code == 403
-        duplicate_auth = [*_AUTH.items(), ("Authorization", "Bearer second")]
-        assert (
-            await client.post(BRIDGE_PULL, json=scope, headers=duplicate_auth)
-        ).status_code == 400
-        assert (await _post(client, BRIDGE_PULL, {"native_session_id": "other"})).status_code == 403
-        assert (
-            await client.post(BRIDGE_ACK, json=scope, headers={"Authorization": ""})
-        ).status_code == 401
-        assert (
-            await client.post(BRIDGE_PULL, json=scope, headers={"Authorization": "Bearer model"})
-        ).status_code == 401
-        assert (
-            await client.post(BRIDGE_PULL, json=scope, headers={PAIRING_HEADER: ""})
-        ).status_code == 403
-        assert (
-            await client.get(BRIDGE_HINTS, params={**scope, "unexpected": "bad"})
-        ).status_code == 400
+        assert (await _post(client, BRIDGE_PULL, override)).status_code == status
+
+
+async def test_every_route_requires_the_machine_token(tmp_path: Path) -> None:
+    client, *_ = _fixture(tmp_path)
+    scope = _SCOPE.model_dump(mode="json")
+    wrong = {"Authorization": "Bearer model"}
+    async with client:
+        twice = [*_AUTH.items(), ("Authorization", "Bearer second")]
+        assert (await client.post(BRIDGE_PULL, json=scope, headers=twice)).status_code == 400
+        for path, headers in ((BRIDGE_ACK, {"Authorization": ""}), (BRIDGE_PULL, wrong)):
+            assert (await client.post(path, json=scope, headers=headers)).status_code == 401
+        assert (await client.get(BRIDGE_BINDINGS, headers=wrong)).status_code == 401
+        feed = await client.get(BRIDGE_BINDINGS)
+        assert BridgeBindings.model_validate_json(feed.content).bindings == [_SCOPE]
+        bad = await client.get(BRIDGE_HINTS, params={**scope, "unexpected": "bad"})
+        assert bad.status_code == 400
 
 
 async def test_pull_rescans_pending_and_ack_commits_receipt_atomically(tmp_path: Path) -> None:
@@ -443,7 +450,7 @@ async def test_bridge_status_updates_and_expires_background_store(tmp_path: Path
         assert store.pending_for(AGENT, now=100.0) == ()
 
 
-async def test_bridge_status_clears_background_on_unavailable_and_new_binding(
+async def test_bridge_status_clears_background_on_unavailable_and_revocation(
     tmp_path: Path,
 ) -> None:
     store = BridgeBackgroundStore()
@@ -457,9 +464,8 @@ async def test_bridge_status_clears_background_on_unavailable_and_new_binding(
         ).status_code == 200
         assert store.pending_for(AGENT, now=100.0) == ()
         assert (await _events(client, _event(3, running))).status_code == 200
-        store.clear(AGENT, keep=(_SCOPE.binding_id, _SCOPE.generation))
         assert len(store.pending_for(AGENT, now=100.0)) == 3
-        store.clear(AGENT, keep=("b" * 32, 1))
+        store.clear(AGENT)
         assert store.pending_for(AGENT, now=100.0) == ()
 
 

@@ -41,7 +41,6 @@ from base.api_contracts.host.self_capability import (
     SetStepsQuery,
     StepsResult,
 )
-from base.api_contracts.web.submissions import REQUIRED_LABEL_ADAPTER
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import write_label
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError, OperationKey
@@ -95,7 +94,8 @@ class SelfAccess:
     questions: SelfQuestions | None
     steps: SelfSteps | None
     record_free_check: QuestionClaim
-    local_authorize: Callable[[str, UUID], None] | None = None
+    bridge_inbox: SelfInbox | None = None
+    require_claimed: Callable[[UUID], None] | None = None
     pull_observed: Callable[[str, UUID, Sequence[int]], Awaitable[None]] | None = None
     publish_reply: Callable[[str, dict[str, object]], Awaitable[None]] | None = None
     notify: Callable[[UUID], None] | None = None
@@ -152,31 +152,24 @@ class SelfCapability:
         return caller.caller
 
     async def _authorization(self, caller: ExternalCaller, agent: UUID) -> QuestionClaim:
-        client = caller.local_client_id
-        if client is None:
+        if not caller.local:
             if not await self.has_mcp_inbox(str(agent)):
                 raise ValueError("This caller's own tools are available through its own runtime.")
             return self._access.record_free_check
-        authorize = self._access.local_authorize
-        if authorize is None:
-            raise PermissionError("Local Bridged Agent authorization is unavailable")
+        require = self._access.require_claimed
+        if require is None:
+            raise PermissionError("Claimed sessions are unavailable on this host")
 
         def check(_conn: Connection) -> None:
-            authorize(client, agent)
+            require(agent)
 
         return check
 
-    async def apply_claim_label(self, agent: UUID, label: str) -> None:
-        checked = REQUIRED_LABEL_ADAPTER.validate_python(label)
-
-        def update() -> None:
-            with self._access.writes.local_turn_transaction(agent, write=True) as (conn, state):
-                if not state.writable:
-                    raise NotCurrentHostError("Labels require the current writable Home")
-                _ = write_label(conn, checked)
-
-        await asyncio.to_thread(update)
-        self._notify(agent)
+    def _inbox(self, caller: ExternalCaller) -> SelfInbox:
+        inbox = self._access.bridge_inbox if caller.local else self._access.inbox
+        if inbox is None:
+            raise RuntimeError("This host has no ordinary inbox")
+        return inbox
 
     async def set_label(self, query: SetLabelQuery, caller: ExternalCaller) -> SetLabelResult:
         caller_uuid = self._caller(caller)
@@ -198,11 +191,8 @@ class SelfCapability:
 
     async def get_inbox(self, query: GetInboxQuery, caller: ExternalCaller) -> InboxPageResult:
         caller_uuid = self._caller(caller)
-        host_inbox = self._access.inbox
-        if host_inbox is None:
-            raise RuntimeError("This host has no ordinary inbox")
         items = await asyncio.to_thread(
-            host_inbox.pull,
+            self._inbox(caller).pull,
             UUID(caller_uuid),
             unread_only=query.unread_only,
             after_id=query.after_id,
@@ -221,10 +211,7 @@ class SelfCapability:
 
     async def ack_inbox(self, query: AckInboxQuery, caller: ExternalCaller) -> InboxAckResult:
         caller_uuid = self._caller(caller)
-        host_inbox = self._access.inbox
-        if host_inbox is None:
-            raise RuntimeError("This host has no ordinary inbox")
-        acked = await asyncio.to_thread(host_inbox.ack, UUID(caller_uuid), query.inbox_ids)
+        acked = await asyncio.to_thread(self._inbox(caller).ack, UUID(caller_uuid), query.inbox_ids)
         if acked:
             self._notify(UUID(caller_uuid))
         return InboxAckResult(agent_uuid=caller_uuid, acked=acked)

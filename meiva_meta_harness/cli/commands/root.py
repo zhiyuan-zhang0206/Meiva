@@ -21,7 +21,7 @@ from meiva_meta_harness.host_root.install import (
 )
 
 
-def _runner(runtime: CommandRuntime) -> SubprocessRunner:
+def deploy_runner(runtime: CommandRuntime) -> SubprocessRunner:
     def run(
         args: Sequence[str],
         env: dict[str, str] | None,
@@ -49,7 +49,7 @@ def cmd_root_install(
     python_bin: Path | None = None,
     allow_non_aqua: bool = False,
 ) -> int:
-    run = _runner(runtime)
+    run = deploy_runner(runtime)
     try:
         config = load_root_config(runtime.host_home, user_home=runtime.session.user_home)
         supervisor = select_deployment(
@@ -101,7 +101,7 @@ def _probe_http_status(host: str, port: int, host_home: Path) -> RootStatusReply
 
 
 def cmd_root_status(runtime: CommandRuntime, *, as_json: bool = False) -> int:
-    run = _runner(runtime)
+    run = deploy_runner(runtime)
     try:
         config = load_root_config(runtime.host_home, user_home=runtime.session.user_home)
         supervisor = select_deployment(
@@ -147,7 +147,7 @@ def cmd_root_status(runtime: CommandRuntime, *, as_json: bool = False) -> int:
 
 
 def cmd_root_uninstall(runtime: CommandRuntime) -> int:
-    run = _runner(runtime)
+    run = deploy_runner(runtime)
     try:
         config = load_root_config(runtime.host_home, user_home=runtime.session.user_home)
         supervisor = select_deployment(
@@ -169,4 +169,4 @@ def cmd_root_uninstall(runtime: CommandRuntime) -> int:
     return 0
 
 
-__all__ = ["cmd_root_install", "cmd_root_status", "cmd_root_uninstall"]
+__all__ = ["cmd_root_install", "cmd_root_status", "cmd_root_uninstall", "deploy_runner"]

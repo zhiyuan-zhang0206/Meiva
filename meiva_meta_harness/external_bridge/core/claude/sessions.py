@@ -11,7 +11,6 @@ from pathlib import Path
 from base.api_contracts.harness.values import AttachedRunStatus
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.lm.harness.claude.transcript.window import transcript_path as resolve_claude_transcript
 from base.lm.harness.session.transcript.record_file import (
     BLOCK_BYTES,
     MAX_BLOCK_BYTES,
@@ -56,18 +55,8 @@ def claude_home_dir(home_dir: Path, environ: Mapping[str, str]) -> Path:
     return home_dir / ".claude"
 
 
-def find_claude_transcript(
-    session_id: str,
-    *,
-    claude_home: Path,
-    cwd: Path | None = None,
-    explicit_path: Path | None = None,
-) -> Path | None:
+def find_claude_transcript(session_id: str, *, claude_home: Path) -> Path | None:
     validated = validate_session_id(session_id)
-    if explicit_path is not None:
-        return explicit_path
-    if cwd is not None:
-        return resolve_claude_transcript(claude_home, cwd, validated)
     projects = claude_home / "projects"
     if not projects.is_dir():
         return None

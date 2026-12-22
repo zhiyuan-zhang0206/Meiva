@@ -12,12 +12,17 @@ from base.lm.harness.antigravity.transcript.parse import (
     parse_rows,
     wire_id,
 )
-from base.lm.harness.antigravity.transcript.paths import cli_record_root, record_paths
+from base.lm.harness.antigravity.transcript.paths import (
+    app_record_root,
+    cli_record_root,
+    record_paths,
+)
 
 __all__ = [
     "AgyLedgerTurn",
     "ParseState",
     "agy_ledger",
+    "app_record_root",
     "cli_record_root",
     "parse_row",
     "parse_rows",

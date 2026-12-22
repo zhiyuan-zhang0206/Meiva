@@ -1,0 +1,119 @@
+"""A claimed native session is one Agent that every later boot opens as attached."""
+
+import asyncio
+from contextlib import nullcontext
+from datetime import UTC, datetime
+from functools import partial
+from pathlib import Path
+from sqlite3 import Connection
+from uuid import UUID
+
+import pytest
+
+from base.api_contracts.agent_contract import Harness
+from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
+    BirthRequest,
+    ManagedBirthService,
+    ManagedBirthState,
+    prepare_managed_birth,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
+    AgentConfig,
+    AgentNumbering,
+    read_config,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_contracts import (
+    BridgeClaim,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_identity import (
+    BridgeIdentityStore,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.provision import provision
+from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
+    birth_fixture,
+    birth_writer,
+    fixture_registry,
+)
+
+_DISCARDED = UUID("0190a000-0000-7000-8000-000000000004")
+_CLAIMED = UUID("0190a000-0000-7000-8000-000000000003")
+_SESSION = BridgeClaim(
+    provider="codex",
+    native_session_id="00000000-0000-4000-a000-00000000f027",
+    label="Reviewer",
+)
+
+
+def _boot(request: BirthRequest, workspaces: Path) -> ManagedBirthState:
+    config = read_config(request.config, home=request.home).model_copy(
+        update={
+            "agent_numbering": AgentNumbering("a" * 64, 100, (("mini", 0),)),
+            "codex": Path("/usr/bin/false").resolve(),
+            "workspace_root": workspaces,
+            "enable_sdk": True,
+        }
+    )
+    state = prepare_managed_birth(
+        config, registry=fixture_registry(request.home), meiva_home=request.home
+    )
+    assert state is not None
+    return state
+
+
+async def _ignore(_entry: AgentConfig) -> None:
+    pass
+
+
+def _births(request: BirthRequest, state: ManagedBirthState) -> ManagedBirthService:
+    writes = birth_writer(request, state.config)
+    provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
+    allocated = iter((_DISCARDED, _CLAIMED))
+    return ManagedBirthService(
+        state,
+        writes,
+        provisioned.aliases,
+        lambda: datetime(2026, 12, 22, tzinfo=UTC),
+        lambda: next(allocated),
+        _ignore,
+        asyncio.Event(),
+    )
+
+
+async def test_a_claimed_session_gets_one_agent_that_reopens_attached(tmp_path: Path) -> None:
+    request, _ = birth_fixture(tmp_path)
+    workspaces = tmp_path / "child-workspaces"
+    workspaces.mkdir(mode=0o700)
+    state = _boot(request, workspaces)
+    store = BridgeIdentityStore(state.registry.database, False, lambda: "seed", nullcontext())
+
+    def claimed() -> UUID | None:
+        held = store.claimed(_SESSION)
+        return None if held is None else held.agent_uuid
+
+    def fail(_conn: Connection, _agent: UUID) -> None:
+        raise RuntimeError("fixture binding failure")
+
+    claim = partial(
+        _births(request, state).claim_session,
+        harness=Harness.CODEX,
+        label=_SESSION.label,
+        claimed=claimed,
+    )
+    with pytest.raises(RuntimeError, match="fixture binding failure"):
+        _ = await claim(bind=fail)
+    assert claimed() is None and not list(workspaces.iterdir())
+
+    def bind(conn: Connection, agent: UUID) -> None:
+        store.bind(conn, agent, _SESSION)
+
+    assert await asyncio.gather(claim(bind=bind), claim(bind=bind)) == [
+        (_CLAIMED, True),
+        (_CLAIMED, False),
+    ]
+
+    restarted = _boot(request, workspaces).config
+    provisioned = provision(
+        birth_writer(request, restarted), restarted, home=request.home, user_home=request.home
+    )
+    assert _CLAIMED in provisioned.local_agents
+    assert provisioned.attached_agents == {_CLAIMED}

@@ -14,6 +14,7 @@ from base.lm.harness.codex.desktop import (
     DesktopPage,
     DesktopSession,
     DesktopTurn,
+    ThreadStatus,
     thread_status,
     validated_reasoning_effort,
 )
@@ -224,11 +225,18 @@ class CodexDriver:
                 self._last_model = model_pair
 
     async def attach(self) -> None:
-        status = await self.session.attach()
+        await self._catch_up(await self.session.attach())
+
+    async def subscribe(self) -> None:
+        await self._catch_up(await self.session.subscribe())
+
+    async def _catch_up(self, status: ThreadStatus) -> None:
         self._sync_session_metadata()
         await self.read_tail()
         self.sync_rollout_usage()
-        self.status = "running" if status == "active" or self.active_turn else "idle"
+        # A closed thread runs nothing, even when its last turn never recorded an end.
+        running = status == "active" or (status == "idle" and self.active_turn is not None)
+        self.set_status(busy=running)
         self.drain()
 
     async def read_tail(self) -> None:

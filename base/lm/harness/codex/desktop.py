@@ -29,7 +29,8 @@ from .requests import (
 )
 from .transport import AppServerTransport
 
-type ThreadStatus = Literal["idle", "active"]
+# `notLoaded` is a closed thread: its history is readable, and `thread/resume` loads it.
+type ThreadStatus = Literal["idle", "active", "notLoaded"]
 type TurnStatus = Literal["inProgress", "completed", "interrupted", "failed"]
 type Frame = tuple[str, JsonObject]
 
@@ -103,8 +104,10 @@ def thread_status(raw: object) -> ThreadStatus:
             return "idle"
         case "active":
             return "active"
-        case "notLoaded" | "systemError" as status:
-            raise DesktopAttachError(f"Selected thread is {status} on this daemon")
+        case "notLoaded":
+            return "notLoaded"
+        case "systemError":
+            raise DesktopAttachError("Selected thread is in systemError on this daemon")
         case _:
             raise ValueError("Unknown Codex thread status")
 
@@ -219,17 +222,23 @@ class DesktopSession:
             await self.transport.request("thread/read", {"threadId": self.thread_id})
         )
 
-    def _attach_request(self) -> tuple[str, JsonObject]:
-        return "thread/resume", {"threadId": self.thread_id, "excludeTurns": True}
+    async def subscribe(self) -> ThreadStatus:
+        """Follow the thread's events; the daemon loads a closed thread to do so."""
+        self.subscribed = True
+        return self._status(
+            await self.transport.request(
+                "thread/resume", {"threadId": self.thread_id, "excludeTurns": True}
+            )
+        )
 
     async def attach(self) -> ThreadStatus:
+        """Connect and follow an open thread. A closed one is left closed."""
         try:
             await self.transport.start()
             _ = await self.transport.request(*initialize_request())
             await self.transport.notify(INITIALIZED)
-            _ = await self.read_status()
-            self.subscribed = True
-            return self._status(await self.transport.request(*self._attach_request()))
+            status = await self.read_status()
+            return status if status == "notLoaded" else await self.subscribe()
         except (OSError, JsonRpcError, TimeoutError, TransportClosedError) as error:
             raise DesktopAttachError(f"Cannot attach the selected Codex thread: {error}") from error
 

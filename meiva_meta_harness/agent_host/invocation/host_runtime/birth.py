@@ -297,6 +297,7 @@ def prepare_managed_birth(
 # on the event loop, it deadlocks the host: the next coroutine that takes the gate blocks the
 # loop, and only the loop can resume the holder.
 type BirthCallerScope = Callable[[], AbstractContextManager[None]]
+type BindSession = Callable[[Connection, UUID], None]
 
 
 class ManagedBirthService:
@@ -466,7 +467,7 @@ class ManagedBirthService:
         profile: ChatBirthConfig,
         parent: UUID | None,
         spawner: UUID | None,
-        model: str,
+        model: str | None,
         reasoning_effort: str | None,
         label: str | None,
         display_to_user: bool,
@@ -547,22 +548,45 @@ class ManagedBirthService:
             display_to_user=True,
         )
 
-    def _commit_prepared(self, prepared: PreparedBirth) -> tuple[AgentConfig, int]:
+    def _prepare_bridge_agent(self, harness: Harness, label: str) -> PreparedBirth:
+        profile = next(
+            (choice for choice in self._require_active_profiles() if choice.harness is harness),
+            None,
+        )
+        if profile is None:
+            raise ValueError(f"{harness.value} is not configured on this host")
+        return self._prepare_entry(
+            profile=profile,
+            parent=None,
+            spawner=None,
+            model=None,
+            reasoning_effort=None,
+            label=label,
+            display_to_user=True,
+        )
+
+    def _commit_prepared(
+        self, prepared: PreparedBirth, bind: BindSession | None = None
+    ) -> tuple[AgentConfig, int]:
         numbers = self._numbers
         facts = prepared.entry.managed_birth
         if numbers is None or facts is None or facts.alias is None:
             raise PeerContractError("Managed child has no Agent number")
+        if bind is not None:
+            # The marked database exists before the Agent does, so no crash can leave a bound
+            # Agent that the next boot would launch as a managed one.
+            self._writes.create_bridge_home(prepared.agent)
         with self._state.registry.write() as conn:
             alias = numbers.allocate(conn, prepared.agent)
             if alias != facts.alias or alias != prepared.alias:
                 raise PeerContractError("Agent number allocation differs from the prepared birth")
             self._state.registry.register_in(conn, prepared.entry, prepared.kind)
+            if bind is not None:
+                bind(conn, prepared.agent)
         return prepared.entry, alias
 
-    async def _run_serialized_birth(
-        self, commit: Callable[[], Awaitable[tuple[AgentConfig, int]]]
-    ) -> tuple[AgentConfig, int]:
-        async def outcome() -> tuple[AgentConfig, int] | Exception:
+    async def _run_serialized_birth[T](self, commit: Callable[[], Awaitable[T]]) -> T:
+        async def outcome() -> T | Exception:
             try:
                 return await commit()
             except Exception as exc:
@@ -583,12 +607,15 @@ class ManagedBirthService:
             return result
 
     def _birth_in_scope(
-        self, prepare: Callable[[], PreparedBirth], scope: BirthCallerScope
+        self,
+        prepare: Callable[[], PreparedBirth],
+        scope: BirthCallerScope,
+        bind: BindSession | None,
     ) -> tuple[AgentConfig, int]:
         with scope():
             prepared = prepare()
             try:
-                return self._commit_prepared(prepared)
+                return self._commit_prepared(prepared, bind)
             except BaseException:
                 _discard_birth_workspace(prepared.workspace)
                 raise
@@ -597,8 +624,9 @@ class ManagedBirthService:
         self,
         prepare: Callable[[], PreparedBirth],
         scope: BirthCallerScope,
+        bind: BindSession | None = None,
     ) -> tuple[AgentConfig, int]:
-        entry, alias = await asyncio.to_thread(self._birth_in_scope, prepare, scope)
+        entry, alias = await asyncio.to_thread(self._birth_in_scope, prepare, scope, bind)
         if entry.agent not in self._entries:
             await self._register(entry)
             self._entries[entry.agent] = entry
@@ -657,6 +685,29 @@ class ManagedBirthService:
                 ),
                 nullcontext,
             )
+
+        return await self._run_serialized_birth(commit)
+
+    async def claim_session(
+        self,
+        *,
+        harness: Harness,
+        label: str,
+        claimed: Callable[[], UUID | None],
+        bind: BindSession,
+    ) -> tuple[UUID, bool]:
+        """The Agent of a native session and whether this claim created it.
+
+        Births are serialized, so concurrent claims of one session reach one Agent.
+        """
+
+        async def commit() -> tuple[UUID, bool]:
+            if (held := await asyncio.to_thread(claimed)) is not None:
+                return held, False
+            entry, _ = await self._commit_prepared_birth(
+                lambda: self._prepare_bridge_agent(harness, label), nullcontext, bind
+            )
+            return entry.agent, True
 
         return await self._run_serialized_birth(commit)
 

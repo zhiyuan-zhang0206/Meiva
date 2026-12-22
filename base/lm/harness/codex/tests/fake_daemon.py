@@ -66,8 +66,8 @@ class FakeDaemon:
             assert params == {"threadId": THREAD}
             return {"thread": self.thread()}
         if method == "thread/resume":
-            assert self.loaded
             assert params == {"threadId": THREAD, "excludeTurns": True}
+            self.loaded = True
             self.subscribers.add(ws)
             return {"thread": self.thread(), "approvalPolicy": "on-request"}
         if method == "thread/turns/list":

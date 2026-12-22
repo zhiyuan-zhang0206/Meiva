@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
@@ -18,7 +18,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     fresh_agent,
     prepare_managed_birth,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig, HostConfig
+from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
+    AgentConfig,
+    HostConfig,
+    read_local_token,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import ensure_host_db
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_identity import (
     BridgeIdentityStore,
@@ -56,6 +60,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers i
 )
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
+from meiva_meta_harness.agent_host.lifecycle.local_token import ensure_local_mcp_token
 from meiva_meta_harness.browser_http.bridge.protocol import bridge_hint_key
 from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
@@ -69,7 +74,7 @@ _PEERS = ("agent:", "machine-schedule:")
 class ClientInboxSignals:
     hub: EventHub
     loop: asyncio.AbstractEventLoop
-    bridged_agents: frozenset[UUID] = frozenset()
+    bridged_agents: set[UUID] = field(default_factory=set[UUID])
     cloud_agents: frozenset[UUID] = frozenset()
     cloud_delivery: Callable[[UUID, int], None] | None = None
 
@@ -108,6 +113,11 @@ class PreparedHost:
     balance_db: HostBalanceHandles
     harness_configs: dict[UUID, HostHarnessConfig]
     make_settings: Callable[[AgentConfig], HostHarnessConfig]
+
+
+def _admit_local_token(identity: BridgeIdentityStore, home: Path) -> None:
+    path = ensure_local_mcp_token(home, identity.mint_secret)
+    identity.accept_token(read_local_token(path, home=home))
 
 
 async def prepare_host(
@@ -188,20 +198,15 @@ async def prepare_host(
         home,
     )
     active.update(provisioned.local_agents)
-    signals.bridged_agents = provisioned.attached_agents
+    signals.bridged_agents.update(provisioned.attached_agents)
     signals.cloud_agents = provisioned.record_free_agents
     identity = BridgeIdentityStore(
         await asyncio.to_thread(ensure_host_db, home / "state", darwin=process.darwin),
         process.darwin,
-        process.clock.now,
         mint_secret,
         writes.node.commit_gate,
-        {
-            entry.agent: entry.harness
-            for entry in config.agents
-            if entry.agent in provisioned.attached_agents
-        },
     )
+    await asyncio.to_thread(_admit_local_token, identity, home)
     clients = PreparedClients(
         identity, signals, AttachedRunStatusReader(writes, identity.active_binding)
     )

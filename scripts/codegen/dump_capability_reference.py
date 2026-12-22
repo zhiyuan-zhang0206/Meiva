@@ -56,8 +56,8 @@ The table lists every operation once, sorted by family and operation name. It is
 for which operations exist, who may call them, through which surface, and which strict contracts
 they use. An SDK socket call may answer with its listed response contract or with `HostSDKRefusal`.
 User host-local routes accept `POST` with a JSON request body and answer with status, JSON body
-and content type (`JSONAnswer`). The Local router also exposes `claim_identity` for binding its
-provisioned Agent to the selected native session.
+and content type (`JSONAnswer`). The Local router also exposes `claim_identity`, which creates
+the calling session's Agent and binds it to that session.
 
 | Operation | Family | Caller / principal | Grant | Surfaces | Placement | Request / response contracts | Summary |
 |---|---|---|---|---|---|---|---|

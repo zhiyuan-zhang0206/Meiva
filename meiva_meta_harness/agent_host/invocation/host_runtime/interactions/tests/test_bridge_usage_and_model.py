@@ -11,7 +11,6 @@ from fastapi import FastAPI
 
 from base.api_contracts.external_bridge.wire import (
     BRIDGE_EVENTS,
-    PAIRING_HEADER,
     BridgeBinding,
     BridgeEvent,
     BridgePayload,
@@ -40,7 +39,7 @@ _SCOPE = BridgeBinding(
     provider="antigravity",
     native_session_id="fixture-cascade",
 )
-_AUTH = {"Authorization": "Bearer daemon-token", PAIRING_HEADER: "daemon-pairing"}
+_AUTH = {"Authorization": "Bearer machine-token"}
 
 
 class _NoWake:
@@ -48,17 +47,14 @@ class _NoWake:
         del agent
 
 
-def _authenticate(token: str) -> str:
+def _authenticate(token: str) -> None:
     if f"Bearer {token}" != _AUTH["Authorization"]:
-        raise BridgeRequestError(401, "unauthorized", "Invalid Bridge daemon token")
-    return "daemon-id"
+        raise BridgeRequestError(401, "unauthorized", "Invalid local Meiva token")
 
 
-def _authorize(binding: BridgeBinding, daemon: str, pairing: str) -> None:
+def _authorize(binding: BridgeBinding) -> None:
     if (
-        daemon != "daemon-id"
-        or pairing != "daemon-pairing"
-        or binding.agent_uuid != _SCOPE.agent_uuid
+        binding.agent_uuid != _SCOPE.agent_uuid
         or binding.binding_id != _SCOPE.binding_id
         or binding.generation != _SCOPE.generation
         or binding.provider != _SCOPE.provider
@@ -87,6 +83,7 @@ def _fixture(
                 writes,
                 _authenticate,
                 _authorize,
+                lambda: [_SCOPE],
                 on_model_observed=on_model_observed,
             ),
             hub,

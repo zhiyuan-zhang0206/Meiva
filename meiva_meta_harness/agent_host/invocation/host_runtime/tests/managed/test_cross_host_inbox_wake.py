@@ -20,7 +20,6 @@ from base.api_contracts.conversation.ask import AnswerQuestions, AskBatch
 from base.api_contracts.external_bridge.wire import (
     BRIDGE_ACK,
     BRIDGE_PULL,
-    PAIRING_HEADER,
     AdmissionReceipt,
     BridgeAck,
     BridgeAckResult,
@@ -194,7 +193,9 @@ def make_bridge(
     )
     app = FastAPI()
     if attached:
-        app.include_router(create_bridge_router(HostBridgeProtocol(writes, _daemon, _pairing), hub))
+        app.include_router(
+            create_bridge_router(HostBridgeProtocol(writes, _daemon, _bound, lambda: [_SCOPE]), hub)
+        )
     app.include_router(
         create_external_mcp_router(
             auth,
@@ -212,7 +213,6 @@ def make_bridge(
 
 
 _DAEMON_TOKEN = "fixture-daemon-token"  # noqa: S105
-_PAIRING = "isolated-client-pairing-capability"
 _SCOPE = BridgeBinding(
     agent_uuid=AGENT,
     binding_id="a" * 32,
@@ -251,18 +251,13 @@ def oauth_token(bridge: HostExternalMcpBridge, *, wakeable: bool = False) -> str
     return token
 
 
-def _daemon(token: str) -> str:
+def _daemon(token: str) -> None:
     if token != _DAEMON_TOKEN:
-        raise BridgeRequestError(401, "invalid_daemon_token", "Fixture daemon unavailable")
-    return "fixture-daemon"
+        raise BridgeRequestError(401, "invalid_token", "Fixture token refused")
 
 
-def _pairing(binding: BridgeBinding, client: str, pairing: str) -> None:
-    if (
-        binding.model_dump(include=set(BridgeBinding.model_fields)) != _SCOPE.model_dump()
-        or client != "fixture-daemon"
-        or pairing != _PAIRING
-    ):
+def _bound(binding: BridgeBinding) -> None:
+    if binding.model_dump(include=set(BridgeBinding.model_fields)) != _SCOPE.model_dump():
         raise BridgeRequestError(403, "binding_denied", "Fixture Bridge binding unavailable")
 
 
@@ -347,7 +342,7 @@ async def test_attached_home_round_trip_and_scoped_ack(tmp_path: Path) -> None:
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
         base_url="https://test",
-        headers={"Authorization": f"Bearer {_DAEMON_TOKEN}", PAIRING_HEADER: _PAIRING},
+        headers={"Authorization": f"Bearer {_DAEMON_TOKEN}"},
     ) as daemon:
         await _assert_daemon_inbox_round_trip(daemon)
 
@@ -360,7 +355,7 @@ async def test_attached_home_round_trip_and_scoped_ack(tmp_path: Path) -> None:
 
 async def _assert_daemon_inbox_round_trip(daemon: httpx.AsyncClient) -> None:
     pull = _SCOPE.model_dump(mode="json")
-    unknown = await daemon.post(BRIDGE_PULL, json=pull, headers={PAIRING_HEADER: "wrong"})
+    unknown = await daemon.post(BRIDGE_PULL, json={**pull, "binding_id": "b" * 32})
     assert unknown.status_code == 403
     page = await daemon.post(BRIDGE_PULL, json=pull)
     assert page.status_code == 200, page.text
@@ -544,7 +539,7 @@ async def test_bridge_question_answer_hints_once(tmp_path: Path) -> None:
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=_app),
         base_url="https://test",
-        headers={"Authorization": f"Bearer {_DAEMON_TOKEN}", PAIRING_HEADER: _PAIRING},
+        headers={"Authorization": f"Bearer {_DAEMON_TOKEN}"},
     ) as daemon:
         page = await daemon.post(BRIDGE_PULL, json=_SCOPE.model_dump(mode="json"))
     assert page.status_code == 200, page.text

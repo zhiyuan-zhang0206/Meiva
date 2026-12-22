@@ -18,8 +18,10 @@ class CloudMcpPrincipal:
 
 @dataclass(frozen=True, slots=True)
 class LocalMcpPrincipal:
-    client_id: str
-    agent_uuid: str
+    """Any model session on this machine; `caller` names the Agent it claimed."""
+
+    client_id: str = field(default="local_mcp", init=False)
+    agent_uuid: None = field(default=None, init=False)
 
 
 @dataclass(frozen=True, slots=True)

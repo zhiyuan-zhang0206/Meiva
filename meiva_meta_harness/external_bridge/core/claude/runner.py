@@ -27,16 +27,7 @@ def validate_claude_effort(effort: str | None) -> str | None:
     return cleaned
 
 
-def resolve_claude_binary(
-    explicit: Path | None,
-    *,
-    home_dir: Path,
-    environ: Mapping[str, str],
-) -> Path:
-    if explicit is not None:
-        if not explicit.is_file():
-            raise FileNotFoundError(f"Claude CLI binary not found: {explicit}")
-        return explicit.resolve()
+def resolve_claude_binary(*, home_dir: Path, environ: Mapping[str, str]) -> Path:
     found = shutil.which("claude", path=environ.get("PATH"))
     if found is not None:
         return Path(found).resolve()
@@ -46,18 +37,11 @@ def resolve_claude_binary(
     raise FileNotFoundError("Claude CLI binary ('claude') not found on PATH or ~/.local/bin")
 
 
-def build_resume_argv(
-    cli_path: str,
-    session_id: str,
-    *,
-    model: str | None = None,
-    reasoning_effort: str | None = None,
-    permission_mode: str | None = None,
-) -> tuple[str, ...]:
+def build_resume_argv(cli_path: str, session_id: str) -> tuple[str, ...]:
     """Build official `--print --resume=<id> stream-json` argv without overriding session defaults."""
     if not session_id.strip():
         raise ValueError("session_id must be non-empty")
-    argv = [
+    return (
         cli_path,
         "--print",
         "--output-format",
@@ -67,15 +51,7 @@ def build_resume_argv(
         "--verbose",
         "--replay-user-messages",
         f"--resume={session_id}",
-    ]
-    if model is not None and model.strip():
-        argv.extend(("--model", model.strip()))
-    effort = validate_claude_effort(reasoning_effort)
-    if effort is not None:
-        argv.extend(("--effort", effort))
-    if permission_mode is not None and permission_mode.strip():
-        argv.extend(("--permission-mode", permission_mode.strip()))
-    return tuple(argv)
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,9 +59,6 @@ class ClaudeResumeOptions:
     cli_path: Path
     session_id: str
     environ: Mapping[str, str]
-    model: str | None = None
-    reasoning_effort: str | None = None
-    permission_mode: str | None = None
     max_buffer_size: int = MAX_FRAME_BYTES
 
 
@@ -121,13 +94,7 @@ async def run_resume_turn(
     transport_factory: ResumeTransportFactory = ClaudeSubprocessTransport,
 ) -> None:
     """Spawn `claude --resume=<id> stream-json`, deliver one input, and wait for EOF."""
-    argv = build_resume_argv(
-        str(options.cli_path),
-        options.session_id,
-        model=options.model,
-        reasoning_effort=options.reasoning_effort,
-        permission_mode=options.permission_mode,
-    )
+    argv = build_resume_argv(str(options.cli_path), options.session_id)
     env = build_child_env(options.environ, cwd=cwd)
     transport = transport_factory(
         argv,

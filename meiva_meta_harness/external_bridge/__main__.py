@@ -4,7 +4,6 @@ import logging
 import os
 import sys
 import time
-from pathlib import Path
 
 from base.native_process.os_platform import Platform
 from base.paths.home import user_home
@@ -16,11 +15,12 @@ def main() -> int:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
     )
+    # httpx logs every request at INFO, and each claimed session polls every few seconds.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     platform = Platform.current()
     ctx = BridgeCliContext(
         environ=dict(os.environ),
         home_dir=user_home(),
-        python_executable=Path(platform.executable),
         darwin=platform.system == "darwin",
         uid=os.geteuid(),
         clock=time.time,

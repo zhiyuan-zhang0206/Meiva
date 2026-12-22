@@ -51,15 +51,16 @@ def check_aqua_gui_session(
     platform: str,
     environ: Mapping[str, str],
     run_subprocess: SubprocessRunner,
+    command: str = "meiva root install",
 ) -> None:
     """Fail closed on macOS when installing outside an Aqua GUI session (e.g., over SSH)."""
     if platform != "darwin":
         return
     if environ.get("SSH_CONNECTION") or environ.get("SSH_TTY"):
         raise RuntimeError(
-            "Refusing to install meiva-root from an SSH session: SSH runs in macOS "
+            f"Refusing `{command}` from an SSH session: SSH runs in macOS "
             "Background domain, which breaks Aqua GUI session and TCC attribution. "
-            "Run `meiva root install` from Terminal inside the logged-in GUI session."
+            "Run it from Terminal inside the logged-in GUI session."
         )
     code, output = run_subprocess(
         ["launchctl", "managername"], None, operation=DeployOperation.PREFLIGHT
@@ -67,9 +68,9 @@ def check_aqua_gui_session(
     manager = output.strip()
     if code != 0 or manager != "Aqua":
         raise RuntimeError(
-            f"Refusing to install meiva-root outside the macOS Aqua GUI session "
+            f"Refusing `{command}` outside the macOS Aqua GUI session "
             f"(launchctl managername={manager or 'unavailable'!r}, exit={code}). "
-            "Run `meiva root install` from Terminal inside the logged-in GUI session."
+            "Run it from Terminal inside the logged-in GUI session."
         )
 
 

@@ -513,7 +513,7 @@ def test_operation_table_rejects_mcp_caller_rule_drift() -> None:
             _ = OperationTable((OperationBinding(key="drift", description="drift", mcp=binding),))
 
 
-def test_local_mcp_registry_excludes_cloud_inbox_tools(tmp_path: Path) -> None:
+def test_only_the_local_mcp_registry_claims_identities(tmp_path: Path) -> None:
     host = capability_host(tmp_path)
 
     async def claim(_args: object, _context: McpToolContext) -> dict[str, object]:
@@ -522,9 +522,9 @@ def test_local_mcp_registry_excludes_cloud_inbox_tools(tmp_path: Path) -> None:
     claim_tool = McpTool("claim_identity", {"name": "claim_identity"}, claim)
     local_names = {tool.name for tool in local_mcp_tools(host.service, claim_tool)}
     cloud_names = {tool.name for tool in mcp_tools(host.service)}
-    assert {"claim_identity", "display_to_user", "send_message"}.issubset(local_names)
-    assert local_names.isdisjoint({"get_inbox", "ack_inbox"})
-    assert {"get_inbox", "ack_inbox", "display_to_user", "send_message"}.issubset(cloud_names)
+    shared = {"get_inbox", "ack_inbox", "display_to_user", "send_message"}
+    assert (shared | {"claim_identity"}).issubset(local_names)
+    assert shared.issubset(cloud_names)
     assert "claim_identity" not in cloud_names
 
 

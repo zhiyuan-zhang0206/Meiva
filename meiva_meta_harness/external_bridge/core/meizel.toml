@@ -1,4 +1,4 @@
-exports = ["bridge_attachments.py", "claude", "codex_driver.py", "codex_projection.py", "codex_rollout_usage.py", "codex_sender.py", "codex_socket.py", "codex_state.py", "inline_media.py", "antigravity_record.py", "antigravity_session.py", "attached_sender.py", "bridge_client.py", "state.py"]
+exports = ["bridge_attachments.py", "claude", "codex_driver.py", "codex_projection.py", "codex_rollout_usage.py", "codex_sender.py", "codex_socket.py", "codex_state.py", "follow.py", "inbox_wait.py", "inline_media.py", "antigravity_record.py", "antigravity_session.py", "attached_sender.py", "bridge_client.py", "state.py"]
 
 [uses]
 "antigravity_record.py" = ["antigravity_input_hold.py", "inline_media.py", "state.py"]
@@ -10,3 +10,4 @@ exports = ["bridge_attachments.py", "claude", "codex_driver.py", "codex_projecti
 "codex_projection.py" = ["codex_state.py", "inline_media.py"]
 "codex_sender.py" = ["bridge_attachments.py", "bridge_client.py", "codex_driver.py", "codex_state.py"]
 "codex_state.py" = ["state.py"]
+"inbox_wait.py" = ["bridge_client.py"]

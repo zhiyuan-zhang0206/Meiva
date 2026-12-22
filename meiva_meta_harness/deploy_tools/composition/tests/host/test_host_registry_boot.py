@@ -3,8 +3,6 @@ import os
 import sys
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
-from itertools import count
 from pathlib import Path
 from uuid import UUID
 
@@ -16,7 +14,6 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
 from base.api_contracts.external_bridge.wire import (
     BRIDGE_EVENTS,
-    PAIRING_HEADER,
     BridgeBinding,
     BridgeEvent,
     BridgeEvents,
@@ -30,12 +27,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     NodeConfig,
     read_config,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import host_db_connection
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_contracts import (
     BridgeClaim,
-    BridgeClientCredentials,
-    BridgeGrant,
-    IssueBridgeGrant,
-    ProvisionBridgeClient,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_identity import (
     BridgeIdentityStore,
@@ -47,7 +41,7 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
     fixture_registry,
 )
 from meiva_meta_harness.deploy_tools.composition.tests.host.registry_fixture import seeded_home
-from meiva_meta_harness.host.host_bootstrap import meiva_token_file
+from meiva_meta_harness.host.host_bootstrap import local_mcp_token_file, meiva_token_file
 
 _TOKEN = "fixture-only-local-token-bbbbbbbbbbbbbbbb"  # noqa: S105
 _HOST = "meiva_meta_harness.deploy_tools.composition.host_runtime"
@@ -244,49 +238,31 @@ async def _timeline_run_status(client: httpx.AsyncClient, agent: UUID) -> Attach
     return status
 
 
-def _stage_bridge(
-    writes: HostLocalWrites,
-    agent: UUID,
-) -> tuple[BridgeBinding, BridgeClientCredentials, BridgeGrant]:
+def _stage_bridge(writes: HostLocalWrites, agent: UUID) -> BridgeBinding:
     with writes.local_turn_transaction(agent, write=True) as (conn, _):
         _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
-    sequence = count()
     store = BridgeIdentityStore(
-        writes.node.host_db,
-        False,
-        lambda: datetime(2026, 12, 13, tzinfo=UTC),
-        lambda: f"fixture-{next(sequence):032d}",
-        writes.node.commit_gate,
-        {agent: Harness.ANTIGRAVITY},
+        writes.node.host_db, False, lambda: "fixture", writes.node.commit_gate
     )
-    credentials = store.provision(ProvisionBridgeClient(agent_uuid=str(agent)))
-    grant = store.issue(
-        IssueBridgeGrant(
-            client_id=credentials.client_id,
-            provider=Harness.ANTIGRAVITY,
-            native_session_id="fixture-cascade",
+    with host_db_connection(writes.node.host_db) as conn:
+        store.bind(
+            conn,
+            agent,
+            BridgeClaim(
+                provider="antigravity",
+                native_session_id="00000000-0000-4000-a000-00000000f027",
+                label="Bridge Worker",
+            ),
         )
-    )
-    claim = store.claim(
-        credentials.client_id,
-        BridgeClaim(
-            agent_uuid=str(agent),
-            provider=Harness.ANTIGRAVITY,
-            native_session_id="fixture-cascade",
-            claim_grant=grant.claim_grant,
-            operation_key="fixture-claim",
-            label="Bridge Worker",
-        ),
-    )
-    binding = BridgeBinding.model_validate(claim.model_dump(exclude={"state"}))
-    return binding, credentials, grant
+    binding = store.active_binding(agent)
+    assert binding is not None
+    return binding
 
 
 async def _push_status(
     client: httpx.AsyncClient,
     binding: BridgeBinding,
-    credentials: BridgeClientCredentials,
-    grant: BridgeGrant,
+    token: str,
     status: AttachedRunStatus,
     seq: int,
 ) -> None:
@@ -309,10 +285,7 @@ async def _push_status(
     reply = await client.post(
         BRIDGE_EVENTS,
         json=body.model_dump(mode="json"),
-        headers={
-            "Authorization": f"Bearer {credentials.daemon_token}",
-            PAIRING_HEADER: grant.pairing,
-        },
+        headers={"Authorization": f"Bearer {token}"},
     )
     assert reply.status_code == 200, reply.text
 
@@ -337,8 +310,9 @@ async def test_attached_home_serves_bridge_status_projection(
     writes = birth_writer(request, config)
     (writes.node.agent_state_dir / str(attached.agent)).mkdir()
     writes.activate(attached.agent)
-    binding, credentials, grant = _stage_bridge(writes, attached.agent)
+    binding = _stage_bridge(writes, attached.agent)
     async with _host(home, request.config, host_port, "host.log", browser=browser_port) as client:
+        token = local_mcp_token_file(home).read_text().strip()
         assert await _agent_status(client, attached.agent) == "unavailable"
         statuses: tuple[tuple[AttachedRunStatus, str], ...] = (
             ("running", "running"),
@@ -346,6 +320,6 @@ async def test_attached_home_serves_bridge_status_projection(
             ("unavailable", "unavailable"),
         )
         for seq, (status, agent_status) in enumerate(statuses, start=1):
-            await _push_status(client, binding, credentials, grant, status, seq)
+            await _push_status(client, binding, token, status, seq)
             assert await _timeline_run_status(client, attached.agent) == status
             assert await _agent_status(client, attached.agent) == agent_status

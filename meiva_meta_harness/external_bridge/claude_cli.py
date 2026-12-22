@@ -1,4 +1,4 @@
-"""Wire a standalone Claude Code External Bridge (Option B) to its selected session."""
+"""Serve one claimed Claude Code session: project its transcript and deliver its Inbox."""
 
 from __future__ import annotations
 
@@ -16,55 +16,30 @@ from .core.state import open_state
 
 @dataclass(frozen=True, slots=True)
 class ClaudeEndpoint:
-    session_id: str
     home_dir: Path
     environ: Mapping[str, str]
     darwin: bool
-    transcript_path: Path | None = None
-    cwd: Path | None = None
-    claude_bin: Path | None = None
-    model: str | None = None
-    reasoning_effort: str | None = None
-    permission_mode: str | None = None
-
-    def __post_init__(self) -> None:
-        _ = validate_session_id(self.session_id)
+    clock: Callable[[], float]
 
 
-async def run_claude(
-    bridge: BridgeClient,
-    endpoint: ClaudeEndpoint,
-    state_dir: Path,
-    *,
-    clock: Callable[[], float] | None = None,
-) -> None:
+async def run_claude(bridge: BridgeClient, endpoint: ClaudeEndpoint, state_dir: Path) -> None:
     binding = bridge.binding
-    state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    session_id = validate_session_id(binding.native_session_id)
     path = state_dir / f"claude-{binding.binding_id}.{binding.generation}.db"
-    claude_home = claude_home_dir(endpoint.home_dir, endpoint.environ)
 
     def resume_options() -> ClaudeResumeOptions:
-        cli_path = resolve_claude_binary(
-            endpoint.claude_bin, home_dir=endpoint.home_dir, environ=endpoint.environ
-        )
         return ClaudeResumeOptions(
-            cli_path=cli_path,
-            session_id=endpoint.session_id,
+            cli_path=resolve_claude_binary(home_dir=endpoint.home_dir, environ=endpoint.environ),
+            session_id=session_id,
             environ=endpoint.environ,
-            model=endpoint.model,
-            reasoning_effort=endpoint.reasoning_effort,
-            permission_mode=endpoint.permission_mode,
         )
 
     with sender_lock(path.with_suffix(".lock")):
-        state = open_state(path, binding, darwin=endpoint.darwin)
         await ClaudeSender(
             bridge,
-            state,
-            claude_home,
-            endpoint.session_id,
+            open_state(path, binding, darwin=endpoint.darwin),
+            claude_home_dir(endpoint.home_dir, endpoint.environ),
+            session_id,
             resume_options,
-            explicit_transcript=endpoint.transcript_path,
-            explicit_cwd=endpoint.cwd,
-            clock=clock,
+            clock=endpoint.clock,
         ).run()

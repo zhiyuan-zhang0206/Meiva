@@ -1,5 +1,5 @@
-exports = ["firewall.py", "fleet.py", "harness.py", "logs.py", "permissions.py", "root.py"]
+exports = ["bridge.py", "firewall.py", "fleet.py", "harness.py", "logs.py", "permissions.py", "root.py"]
 
 [uses]
-"__init__.py" = ["computer.py", "firewall.py", "fleet.py", "harness.py", "host.py", "logs.py", "management.py", "permissions.py", "root.py"]
+"__init__.py" = ["bridge.py", "computer.py", "firewall.py", "fleet.py", "harness.py", "host.py", "logs.py", "management.py", "permissions.py", "root.py"]
 "tests" = ["__init__.py"]
