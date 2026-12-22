@@ -20,6 +20,14 @@ from base import paths
 from base.api_contracts.harness.values import NoteTag
 from base.clock.tests.fakes import system_clock
 from base.host.env.tests.configuration import defaults, fixture_slices
+from base.lm.decision_types import (
+    Decision,
+    DecisionModelSpec,
+    DecisionRequestError,
+    DecisionResult,
+    Question,
+    YesNo,
+)
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
@@ -43,14 +51,6 @@ from meiva_harness.input_composer.recall.skill_recall import (
     TRUE_IF,
 )
 from meiva_harness.lm.catalog import ModelCatalog
-from meiva_harness.lm.provider_api import (
-    Decision,
-    DecisionModelSpec,
-    DecisionRequestError,
-    DecisionResult,
-    Question,
-    YesNo,
-)
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.builtin_skills import builtin_identifiers
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys
@@ -113,18 +113,21 @@ def _catalog(binding: _Scorer, *, spec: DecisionModelSpec | None = None) -> Mode
     # meiva:note
     # The real catalog with the default decision provider swapped for the scripted binding.
     real = build_model_catalog(home=meiva_home())
-    provider = real.decision_provider_of(_MODEL)
+    provider = real.decisions.provider_of(_MODEL)
     assert provider is not None
 
     def build(_ctx: object) -> _Scorer:
         return binding
 
     swapped = replace(provider, build=build)
-    models = {**real.decision_models, **({_MODEL: spec} if spec is not None else {})}
+    models = {**real.decisions.models, **({_MODEL: spec} if spec is not None else {})}
     return replace(
         real,
-        decision_models=models,
-        decision_providers={**real.decision_providers, provider.prefix: swapped},
+        decisions=replace(
+            real.decisions,
+            models=models,
+            providers={**real.decisions.providers, provider.prefix: swapped},
+        ),
     )
 
 

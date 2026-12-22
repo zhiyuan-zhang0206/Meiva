@@ -1,4 +1,0 @@
-exports = ["support.py"]
-
-[uses]
-"test_decide_call.py" = ["support.py"]

@@ -13,8 +13,8 @@ import meiva
 loaded_with_meiva = set(sys.modules)
 
 ABSOLUTE = (
-    "meiva_harness.lm.decision.call",
-    "meiva_harness.lm.catalog.decide.http",
+    "base.lm.decision.call",
+    "base.lm.decision.http",
     "services.",
     "agent.",
     "langchain",

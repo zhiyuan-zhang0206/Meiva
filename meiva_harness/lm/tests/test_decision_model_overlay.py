@@ -10,11 +10,11 @@ _DEFAULT_SKILL_RECALL_MODEL = setting_str("skill_recall_model")
 def test_the_default_skill_recall_model_is_a_registered_decision_model(
     model_catalog: ModelCatalog,
 ) -> None:
-    assert _DEFAULT_SKILL_RECALL_MODEL in model_catalog.decision_models
+    assert _DEFAULT_SKILL_RECALL_MODEL in model_catalog.decisions.models
     validate_config_overlay(
         {"skill_recall_model": _DEFAULT_SKILL_RECALL_MODEL},
         models=model_catalog.models,
-        decision_models=model_catalog.decision_models,
+        decision_models=model_catalog.decisions.models,
     )
 
 
@@ -23,7 +23,7 @@ def test_a_chat_model_is_not_a_decision_model(model_catalog: ModelCatalog) -> No
         validate_config_overlay(
             {"skill_recall_model": "deepseek-flash"},
             models=model_catalog.models,
-            decision_models=model_catalog.decision_models,
+            decision_models=model_catalog.decisions.models,
         )
 
     assert "skill_recall_model" in str(exc.value)
@@ -35,7 +35,7 @@ def test_an_unknown_id_is_rejected(model_catalog: ModelCatalog) -> None:
         validate_config_overlay(
             {"skill_recall_model": "jev-0.0"},
             models=model_catalog.models,
-            decision_models=model_catalog.decision_models,
+            decision_models=model_catalog.decisions.models,
         )
 
 
@@ -68,7 +68,7 @@ def test_the_numeric_fields_are_range_checked(
         validate_config_overlay(
             {field: value},
             models=model_catalog.models,
-            decision_models=model_catalog.decision_models,
+            decision_models=model_catalog.decisions.models,
         )
 
 
@@ -85,7 +85,7 @@ def test_sane_values_are_admitted(model_catalog: ModelCatalog, field: str, value
     validate_config_overlay(
         {field: value},
         models=model_catalog.models,
-        decision_models=model_catalog.decision_models,
+        decision_models=model_catalog.decisions.models,
     )
 
 

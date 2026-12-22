@@ -17,6 +17,13 @@ from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.capabilities import RecallCandidate
 from base.api_contracts.agent_contract import Harness
 from base.host.env.tests.configuration import defaults, fixture_slices
+from base.lm.decision_types import (
+    Decision,
+    DecisionBuildContext,
+    DecisionRequestError,
+    DecisionResult,
+    Question,
+)
 from base.log.tests.log_records import LogRecords
 from meiva_harness.agent.messages import InboundTimes, inbound_message
 from meiva_harness.input_composer.recall.skill_recall import (
@@ -27,13 +34,6 @@ from meiva_harness.input_composer.recall.skill_recall import (
 from meiva_harness.input_composer.skill_context import external_skill_recall
 from meiva_harness.input_composer.startup import ComposerSettings
 from meiva_harness.lm.catalog import ModelCatalog
-from meiva_harness.lm.provider_api import (
-    Decision,
-    DecisionBuildContext,
-    DecisionRequestError,
-    DecisionResult,
-    Question,
-)
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys
 
 _MODEL = "gemini-decision-2"
@@ -71,7 +71,7 @@ class _Binding:
 
 
 def _catalog(model_catalog: ModelCatalog, binding: _Binding) -> ModelCatalog:
-    provider = model_catalog.decision_provider_of(_MODEL)
+    provider = model_catalog.decisions.provider_of(_MODEL)
     assert provider is not None
 
     def build(ctx: DecisionBuildContext) -> _Binding:
@@ -80,10 +80,13 @@ def _catalog(model_catalog: ModelCatalog, binding: _Binding) -> ModelCatalog:
 
     return replace(
         model_catalog,
-        decision_providers={
-            **model_catalog.decision_providers,
-            provider.prefix: replace(provider, build=build),
-        },
+        decisions=replace(
+            model_catalog.decisions,
+            providers={
+                **model_catalog.decisions.providers,
+                provider.prefix: replace(provider, build=build),
+            },
+        ),
     )
 
 

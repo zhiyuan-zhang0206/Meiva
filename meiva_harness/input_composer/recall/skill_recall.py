@@ -53,12 +53,12 @@ from base.agents.prompt.recall.skill_questions import skill_questions as skill_q
 from base.api_contracts.agent_contract import DEFAULT_HARNESS
 from base.api_contracts.harness.values import NoteTag
 from base.host.env.agent_slices import AgentSlices
+from base.lm.decision.call import check_decision_size, decide
 from base.lm.decision_types import Decision, DecisionError, DecisionInputTooLargeError, YesNo
 from base.lm.provider_keys import ProviderKeys
 from base.log import logger
 from meiva_harness.input_composer.message import harness_note_message
 from meiva_harness.lm.catalog import ModelCatalog
-from meiva_harness.lm.decision.call import check_decision_size, decide
 
 from .conversation_query import build_conversation_query
 
@@ -115,7 +115,7 @@ async def _score_batches(
     created_at: datetime,
 ) -> dict[str, Decision]:
     batch_questions = [skill_questions(batch) for batch in batches]
-    spec = catalog.decision_models.get(model)
+    spec = catalog.decisions.models.get(model)
     if spec is not None:
         for questions in batch_questions:
             check_decision_size(model, spec, state, questions)
@@ -125,7 +125,7 @@ async def _score_batches(
             model,
             state,
             questions,
-            catalog=catalog,
+            catalog=catalog.decisions,
             keys=keys,
             usage_kind="skill_recall",
             for_agent_id=agent_id,
@@ -177,7 +177,7 @@ async def recall_skills(
     if not query or not candidates:
         return None
     by_identifier = {c.identifier: c for c in candidates}
-    spec = catalog.decision_models.get(settings.skill_recall_model)
+    spec = catalog.decisions.models.get(settings.skill_recall_model)
     batches = candidate_batches(candidates, spec.max_questions if spec is not None else None)
     try:
         decisions = await _score_batches(
@@ -269,7 +269,7 @@ async def peer_gate_passes(
                 settings.skill_recall_model,
                 peer_gate_state(stripped, settings.skill_recall_peer_gate_max_chars),
                 {"work": PEER_GATE_WORK},
-                catalog=catalog,
+                catalog=catalog.decisions,
                 keys=keys,
                 usage_kind="skill_recall_peer_gate",
                 for_agent_id=agent_id,

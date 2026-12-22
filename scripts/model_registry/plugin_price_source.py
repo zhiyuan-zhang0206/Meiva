@@ -8,7 +8,7 @@
 # not chat models, but their prices land in the same ``PriceBook`` that bills their calls and
 # the archive carries their ids, so a decision declaration left out would freeze its rates
 # silently. Every declaration in the unit participates, not just one named ``PROVIDER``:
-# ``lm_openai`` declares ``DECISION_PROVIDER`` beside it.
+# ``base/lm/decision/providers/typesafe`` declares one per vendor.
 #
 # The unit is the provider package, not one file. A declaration may name a literal another
 # module of the same package assigns (``models=MODELS``, ``with_fast_variants(PROVIDER,
@@ -69,14 +69,19 @@ class ProviderManifest(NamedTuple):
 
 
 # meiva:note
-# The provider contract a provider source imports its contribution types from:
-# ``meiva_harness/lm/provider_api.py`` is the plugin-facing module and
-# ``meiva_harness/lm/catalog/provider_contract.py`` owns the dataclasses. A declaration is recognized by
+# The provider contract a provider source imports its contribution types from. Chat:
+# ``meiva_harness/lm/provider_api.py`` is the provider-facing module and
+# ``meiva_harness/lm/catalog/provider_contract.py`` owns the dataclasses. Decision models:
+# ``base/lm/decision/provider.py``. A declaration is recognized by
 # that origin; a class name proves nothing about where it came from. The same modules also export
 # value types a provider uses inside a declaration (a decision model's `DecisionModelSpec`), so only
 # the two contribution types, which carry `models=` and `pricing=`, count as declarations.
 _CONTRACT_MODULES = frozenset(
-    {"meiva_harness.lm.provider_api", "meiva_harness.lm.catalog.provider_contract"}
+    {
+        "meiva_harness.lm.provider_api",
+        "meiva_harness.lm.catalog.provider_contract",
+        "base.lm.decision.provider",
+    }
 )
 _CONTRIBUTION_SYMBOLS = frozenset({"ProviderContribution", "DecisionProviderContribution"})
 

@@ -5,7 +5,7 @@
 # which model an agent runs on — no routing or provider-selected fallback
 # (``meiva_harness/docs/lm/model-providers.md``,
 # ``docs/decisions/engineering/design/simplification/2026-07-29-no-runtime-model-routing.md``). A ``provider.py`` registers nothing: it
-# exposes module-level ``PROVIDERS`` (``DECISION_PROVIDERS`` for decision models), each a
+# exposes a module-level ``PROVIDERS`` tuple, each a
 # ``ProviderContribution`` (the binding, the model rows and the prices). The process's model
 # catalog (``meiva_harness/lm/catalog/__init__.py``) is built by ``meiva_harness/lm/providers/registry.py``, which lists
 # every built-in provider and installs each declaration into the catalog builder once per
@@ -53,29 +53,11 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from base.api_contracts.harness.model.model_catalog import ReferenceTps
-from base.lm.decision_types import FALSE as FALSE
-from base.lm.decision_types import TRUE as TRUE
-from base.lm.decision_types import Choice as Choice
-from base.lm.decision_types import Decision as Decision
-from base.lm.decision_types import DecisionBinding as DecisionBinding
-from base.lm.decision_types import DecisionBuildContext as DecisionBuildContext
-from base.lm.decision_types import DecisionInputTooLargeError as DecisionInputTooLargeError
-from base.lm.decision_types import DecisionModelSpec as DecisionModelSpec
-from base.lm.decision_types import DecisionRequestError as DecisionRequestError
-from base.lm.decision_types import DecisionResponseError as DecisionResponseError
-from base.lm.decision_types import DecisionResult as DecisionResult
-from base.lm.decision_types import Question as Question
-from base.lm.decision_types import Score as Score
-from base.lm.decision_types import YesNo as YesNo
+from base.lm.decision.provider import ProviderRegistrationError as ProviderRegistrationError
 from base.lm.provider_keys import ProviderKeys as ProviderKeys
-from meiva_harness.lm.catalog.decide import systemone as systemone
-from meiva_harness.lm.catalog.decide.http import post_json as post_json
 from meiva_harness.lm.catalog.provider_contract import PROVIDER_API_VERSION as PROVIDER_API_VERSION
 from meiva_harness.lm.catalog.provider_contract import AttachPolicy as AttachPolicy
 from meiva_harness.lm.catalog.provider_contract import BuildContext as BuildContext
-from meiva_harness.lm.catalog.provider_contract import (
-    DecisionProviderContribution as DecisionProviderContribution,
-)
 from meiva_harness.lm.catalog.provider_contract import InferenceSpeed as InferenceSpeed
 from meiva_harness.lm.catalog.provider_contract import PricePeriod as PricePeriod
 from meiva_harness.lm.catalog.provider_contract import PriceRates as PriceRates
@@ -83,9 +65,6 @@ from meiva_harness.lm.catalog.provider_contract import PriceTier as PriceTier
 from meiva_harness.lm.catalog.provider_contract import PriceWindow as PriceWindow
 from meiva_harness.lm.catalog.provider_contract import ProviderBinding as ProviderBinding
 from meiva_harness.lm.catalog.provider_contract import ProviderContribution as ProviderContribution
-from meiva_harness.lm.catalog.provider_contract import (
-    ProviderRegistrationError as ProviderRegistrationError,
-)
 from meiva_harness.lm.catalog.provider_contract import ThinkingConfig as ThinkingConfig
 
 

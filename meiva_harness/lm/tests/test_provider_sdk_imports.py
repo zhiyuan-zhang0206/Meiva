@@ -18,11 +18,11 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 _OWNERS = Path(__file__).resolve().parents[1] / "compat" / "provider_sdks"
 
 # meiva:note
-# The directories whose runtime modules reach a provider SDK: `base/lm`, which holds the providers. A
-# site outside them is caught by nothing here, so its directory joins this list when provider code
+# The directories whose runtime modules reach a provider: the chat providers' package and the
+# decision providers'. A site outside them is caught by nothing here, so its directory joins this list when provider code
 # moves. Tests are out of scope: they run in one process that has already imported what it asserts
 # on, and the child above is the one that exercises a cold process.
-_SCANNED = ("base/lm",)
+_SCANNED = ("meiva_harness/lm", "base/lm")
 
 # meiva:note
 # The packages whose submodule a race can hand to a thread half-built. A root import of the same
@@ -47,7 +47,7 @@ def _guarded_nodes(tree: ast.Module) -> set[int]:
 
 
 def _submodule_import(node: ast.AST) -> tuple[str, int] | None:
-    if isinstance(node, ast.ImportFrom) and node.module is not None:
+    if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module is not None:
         found = next((name for name in _SDKS if node.module.startswith(f"{name}.")), None)
         return None if found is None else (node.module, node.lineno)
     if isinstance(node, ast.Import):

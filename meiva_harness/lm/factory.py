@@ -29,7 +29,7 @@ ChatOpenAI subclass folding `reasoning_content` deltas into canonical
 (`langchain-zhipuai` unmaintained; `langchain_zhipu` needs `langchain<0.3.0`;
 MiMo has none at all; Alibaba ships a `dashscope` SDK that is not a LangChain
 client and its own docs drive the OpenAI-compatible endpoint with the OpenAI SDK).
-Their bindings live in the corresponding `base/lm/providers/<vendor>/` packages.
+Their bindings live in the corresponding `meiva_harness/lm/providers/<vendor>/` packages.
 
 **deepseek-* goes through ChatAnthropic, not langchain-deepseek**:
 langchain-deepseek 1.0.1 on the thinking + tool calls + streaming path
@@ -42,7 +42,7 @@ the Anthropic Messages protocol instead (thinking in `content[type=thinking]`
 blocks with signature, echoed transparently) — ChatAnthropic handles it out
 of the box, bypassing the broken reasoning_content roundtrip entirely.
 
-Adding a provider means adding a `base/lm/providers/<vendor>/provider.py` and listing it in
+Adding a provider means adding a `meiva_harness/lm/providers/<vendor>/provider.py` and listing it in
 `meiva_harness/lm/providers/registry.py` (`meiva_harness/docs/lm/model-providers.md`; contract in
 `meiva_harness/lm/provider_api.py`).
 
@@ -264,10 +264,10 @@ def validate_model_launch(
 
 def _reject_decision_model(model: str, *, catalog: ModelCatalog) -> None:
     """A decision model answers typed questions; it is not a chat model on any path."""
-    if model in catalog.decision_models:
+    if model in catalog.decisions.models:
         raise ValueError(
             f"{model!r} is a decision model, not a chat model — it cannot be used as an agent "
-            "or chat model; call meiva_harness.lm.decision.call.decide() instead"
+            "or chat model; call base.lm.decision.call.decide() instead"
         )
 
 

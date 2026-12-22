@@ -25,8 +25,6 @@ from meiva_harness.lm.provider_api import (
     ProviderContribution,
 )
 
-from .decision import DECISION_PROVIDER
-
 _GEMINI_EFFORT_LEVELS = ("minimal", "low", "medium", "high")
 
 
@@ -485,4 +483,3 @@ PROVIDER = ProviderContribution(
 
 
 PROVIDERS = (PROVIDER,)
-DECISION_PROVIDERS = (DECISION_PROVIDER,)

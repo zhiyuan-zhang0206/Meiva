@@ -59,7 +59,7 @@ def _direct_usage(fact: Fact) -> bool:
         return True
     if fact.dst != _USAGE + "__init__.py":
         return False
-    return bool({"log_usage_fields", "log_usage_from_message"}.intersection(fact.names))
+    return "log_usage_from_message" in fact.names
 
 
 def _execution_boundary(fact: Fact) -> str | None:

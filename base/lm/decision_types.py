@@ -3,7 +3,7 @@
 A decision model answers a fixed set of questions about a piece of text with a probability
 distribution and never generates text. It is deliberately separate from chat models: it has no
 ``ModelSpec``, no ``build_chat_model`` path and no spawn-dropdown entry. Providers implement
-``DecisionBinding``; callers use ``meiva_harness.lm.decision.call.decide``.
+``DecisionBinding``; callers use ``base.lm.decision.call.decide``.
 """
 
 from __future__ import annotations

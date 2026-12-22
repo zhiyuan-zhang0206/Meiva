@@ -11,11 +11,9 @@ The prefix map is flat: a duplicate prefix, or one that nests inside another (``
 ``foo-bar-``), fails fast, as does a duplicate model id or stop vocabulary key — two claimants
 have no precedence order to resolve them.
 
-Decision models (``base/lm/catalog/decide``) live in parallel tables, ``decision_models`` and
-``decision_providers``, installed by the same builder. They never appear in ``models``, so no
-chat path (spawn validation, ``build_chat_model``, the model dropdown) can reach them. Prefix
-collisions are checked across both kinds, except that one provider may hold a chat prefix and a
-decision prefix of the same vendor.
+Decision models are a separate value, ``decisions`` (``base/lm/decision``). They never appear in
+``models``, so no chat path (spawn validation, ``build_chat_model``, the model dropdown) can reach
+them. A chat prefix may overlap a decision prefix only of the same vendor.
 """
 
 from __future__ import annotations
@@ -28,14 +26,14 @@ from types import MappingProxyType
 from base.api_contracts.harness.model.model_catalog import ModelSpec, validate_models, validate_spec
 from base.api_contracts.harness.model.operations import ModelFacts
 from base.api_contracts.usage import UsageLedger
-from base.lm.decision_types import DecisionModelSpec
-from base.lm.pricing import ModelPrice, PriceBook, plugin_model_price
-from meiva_harness.lm.catalog.provider_contract import (
-    DecisionProviderContribution,
-    ProviderBinding,
-    ProviderContribution,
+from base.lm.decision.catalog import DecisionCatalog
+from base.lm.decision.provider import (
     ProviderRegistrationError,
+    prefixes_overlap,
+    require_prefix_form,
 )
+from base.lm.pricing import ModelPrice, PriceBook, plugin_model_price
+from meiva_harness.lm.catalog.provider_contract import ProviderBinding, ProviderContribution
 from meiva_harness.lm.compat.stop import StopSpec
 
 
@@ -50,14 +48,8 @@ class ModelCatalog:
     usage_ledger: Callable[[], UsageLedger | None] | None = field(
         default=None, kw_only=True, repr=False, compare=False
     )
-    decision_models: Mapping[str, DecisionModelSpec] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
-    """Decision-model rows, keyed by id. Disjoint from ``models`` by construction."""
-    decision_providers: Mapping[str, DecisionProviderContribution] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
-    """Decision providers keyed by their id prefix."""
+    decisions: DecisionCatalog
+    """The decision models. Disjoint from ``models`` by construction."""
 
     @property
     def vision_prefixes(self) -> Mapping[str, bool]:
@@ -119,7 +111,7 @@ class ModelCatalog:
         for binding in self.bindings.values():
             names.append(binding.key_env)
             names.extend(binding.extra_key_envs)
-        names.extend(provider.key_env for provider in self.decision_providers.values())
+        names.extend(self.decisions.key_envs)
         return tuple(dict.fromkeys(names))
 
     def provider_key_of(self, model: str) -> str | None:
@@ -130,37 +122,23 @@ class ModelCatalog:
                 return binding.provider_key or prefix.rstrip("-")
         return None
 
-    def decision_provider_of(self, model: str) -> DecisionProviderContribution | None:
-        """The decision provider owning ``model`` by prefix, or None."""
-        for prefix, provider in self.decision_providers.items():
-            if model.startswith(prefix):
-                return provider
-        return None
-
 
 def _check_prefix(
-    prefix: str,
     plugin: str,
+    binding: ProviderBinding,
     existing_prefixes: Iterable[str],
-    other_kind_owners: Mapping[str, str],
+    decisions: DecisionCatalog,
 ) -> None:
-    """Reject a malformed, duplicate or nested prefix.
-
-    ``existing_prefixes`` are the same kind's prefixes (any owner);
-    ``other_kind_owners`` maps the other kind's prefixes to their plugins, and only another
-    plugin's prefix conflicts.
-    """
-    if not prefix or not prefix.endswith("-"):
-        raise ProviderRegistrationError(
-            f"provider {plugin!r}: prefix {prefix!r} must end with '-' "
-            "(e.g. 'foo-'); dispatch is model.startswith(prefix)"
-        )
-    for existing, owner in other_kind_owners.items():
-        if owner != plugin and (prefix.startswith(existing) or existing.startswith(prefix)):
+    """Reject a malformed, duplicate or nested prefix, and one that overlaps the decision prefix
+    of another vendor."""
+    prefix = binding.prefix
+    require_prefix_form(prefix, plugin)
+    for existing, provider in decisions.providers.items():
+        if provider.display_name != binding.display_name and prefixes_overlap(prefix, existing):
             raise ProviderRegistrationError(
-                f"provider {plugin!r}: prefix {prefix!r} collides with prefix "
-                f"{existing!r} of plugin {owner!r} (chat and decision providers share one "
-                "prefix namespace across plugins)"
+                f"provider {plugin!r}: prefix {prefix!r} collides with decision prefix "
+                f"{existing!r} of {provider.display_name!r} (chat and decision providers share "
+                "one prefix namespace across vendors)"
             )
     for existing in existing_prefixes:
         if prefix == existing:
@@ -169,7 +147,7 @@ def _check_prefix(
                 "by another plugin — the prefix map is flat and a "
                 "collision is an error, not a precedence order"
             )
-        if prefix.startswith(existing) or existing.startswith(prefix):
+        if prefixes_overlap(prefix, existing):
             raise ProviderRegistrationError(
                 f"provider {plugin!r}: prefix {prefix!r} nests inside "
                 f"existing prefix {existing!r} — nested prefixes are an ordered "
@@ -180,15 +158,12 @@ def _check_prefix(
 class CatalogBuilder:
     """Accumulates provider declarations; `build()` validates and freezes them."""
 
-    def __init__(self, archive: Mapping[str, ModelPrice]) -> None:
+    def __init__(self, archive: Mapping[str, ModelPrice], decisions: DecisionCatalog) -> None:
         self._models: dict[str, ModelSpec] = {}
         self._bindings: dict[str, ProviderBinding] = {}
         self._stops: dict[str, StopSpec] = {}
         self._plugin_prices: dict[str, ModelPrice] = {}
-        self._decision_models: dict[str, DecisionModelSpec] = {}
-        self._decision_providers: dict[str, DecisionProviderContribution] = {}
-        self._chat_prefix_owner: dict[str, str] = {}
-        self._decision_prefix_owner: dict[str, str] = {}
+        self._decisions = decisions
         self._archive = archive
 
     @property
@@ -209,7 +184,7 @@ class CatalogBuilder:
         binding = contribution.binding
         models = contribution.models
         pricing = contribution.pricing
-        _check_prefix(binding.prefix, plugin, self._bindings, self._decision_prefix_owner)
+        _check_prefix(plugin, binding, self._bindings, self._decisions)
         self._validate_model_declarations(plugin, contribution)
         prices = PriceBook(self._archive, self._plugin_prices)
         for model_id, spec in models.items():
@@ -247,49 +222,6 @@ class CatalogBuilder:
         if stop_spec is not None:
             self._stops[stop_spec.provider_key] = stop_spec
         self._bindings[binding.prefix] = binding
-        self._chat_prefix_owner[binding.prefix] = plugin
-
-    def install_decision(self, plugin: str, contribution: DecisionProviderContribution) -> None:
-        """Install one declared decision provider; a contract violation raises
-        `ProviderRegistrationError` and leaves the builder unchanged."""
-        prefix = contribution.prefix
-        _check_prefix(prefix, plugin, self._decision_providers, self._chat_prefix_owner)
-        if set(contribution.pricing) != set(contribution.models):
-            raise ProviderRegistrationError(
-                f"decision plugin {plugin!r}: every decision model needs exactly one price; "
-                f"models {sorted(contribution.models)!r}, priced {sorted(contribution.pricing)!r}"
-            )
-        for model_id in contribution.models:
-            if not model_id.startswith(prefix):
-                raise ProviderRegistrationError(
-                    f"decision plugin {plugin!r}: model id {model_id!r} must start with "
-                    f"the provider prefix {prefix!r}"
-                )
-            if model_id in self._decision_models:
-                raise ProviderRegistrationError(
-                    f"decision model id {model_id!r} is already registered by an earlier plugin"
-                )
-            if model_id in self._models:
-                raise ProviderRegistrationError(
-                    f"decision plugin {plugin!r}: model id {model_id!r} is also a chat model id — "
-                    "decision ids are separate so usage pricing and chat dispatch stay unambiguous"
-                )
-        try:
-            new_prices = {
-                model_id: plugin_model_price(model_id, price, plugin=plugin)
-                for model_id, price in contribution.pricing.items()
-            }
-        except ValueError as exc:
-            raise ProviderRegistrationError(str(exc)) from exc
-        clashing = new_prices.keys() & self._plugin_prices.keys()
-        if clashing:
-            raise ProviderRegistrationError(
-                f"decision plugin {plugin!r}: prices for {sorted(clashing)!r} already declared"
-            )
-        self._decision_models.update(contribution.models)
-        self._plugin_prices.update(new_prices)
-        self._decision_providers[prefix] = contribution
-        self._decision_prefix_owner[prefix] = plugin
 
     def _validate_model_declarations(self, plugin: str, contribution: ProviderContribution) -> None:
         """Reject declaration ownership collisions before changing the builder."""
@@ -321,7 +253,7 @@ class CatalogBuilder:
                     f"model id {model_id!r} is already registered by an earlier plugin — "
                     "model ids are flat and a duplicate is an error"
                 )
-            if model_id in self._decision_models:
+            if model_id in self._decisions.models:
                 raise ProviderRegistrationError(
                     f"model id {model_id!r} is already a decision model id — "
                     "chat and decision ids are disjoint"
@@ -344,8 +276,7 @@ class CatalogBuilder:
             bindings=MappingProxyType(dict(self._bindings)),
             stops=MappingProxyType(dict(self._stops)),
             prices=prices,
-            decision_models=MappingProxyType(dict(self._decision_models)),
-            decision_providers=MappingProxyType(dict(self._decision_providers)),
+            decisions=self._decisions,
         )
 
 

@@ -21,7 +21,6 @@ if TYPE_CHECKING:
 
 from base.api_contracts.harness.model.model_catalog import ModelSpec
 from base.host.env.agent_env import ModelOverrides, PromptCacheTtl
-from base.lm.decision_types import DecisionBinding, DecisionBuildContext, DecisionModelSpec
 from base.lm.pricing.catalog import (
     PricePeriod as PricePeriod,
 )
@@ -135,16 +134,6 @@ class ProviderBinding:
     receipts fail before accounting. Providers without Fast IDs need none."""
 
 
-class ProviderRegistrationError(ValueError):
-    """A provider installation (`CatalogBuilder.install`) violated the provider-registration contract — a
-    duplicate or nested prefix, a model/binding mismatch, an unpriced spawnable
-    model, malformed price data.
-
-    The loader propagates this error and arbitrary module-load errors.
-    A failed catalog build never installs a partial catalog.
-    """
-
-
 @dataclass(frozen=True)
 class ProviderContribution:
     """What one provider declares: the dispatch binding, the chat-model rows it owns and
@@ -154,24 +143,3 @@ class ProviderContribution:
     binding: ProviderBinding
     models: Mapping[str, ModelSpec]
     pricing: Mapping[str, PriceRates]
-
-
-# meiva:note
-# What one decision-model provider declares, parallel to ``ProviderContribution``.
-#
-# Decision models never enter the chat catalog: no ``ModelSpec``, no ``build_chat_model``
-# dispatch, no spawn dropdown. ``prefix`` owns the ids in ``models`` and is checked for
-# collisions against chat prefixes of other plugins as well as other decision prefixes; a
-# plugin may contribute both a chat provider and a decision provider under the same vendor
-# prefix. ``build(ctx)`` is a pure function of ``ctx`` that raises immediately when the key
-# named by ``key_env`` is missing (``ctx.keys.require``), unless ``requires_key=False``
-# declares an optional credential while retaining its secret-delivery channel.
-@dataclass(frozen=True)
-class DecisionProviderContribution:
-    prefix: str
-    display_name: str
-    key_env: str
-    build: Callable[[DecisionBuildContext], DecisionBinding]
-    models: Mapping[str, DecisionModelSpec]
-    pricing: Mapping[str, PriceRates]
-    requires_key: bool = True

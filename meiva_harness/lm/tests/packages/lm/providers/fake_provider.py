@@ -5,6 +5,7 @@ from __future__ import annotations
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
 from base.api_contracts.harness.model.model_catalog import ModelSpec, ModelTuning
+from base.lm.decision.catalog import DecisionCatalog
 from base.lm.pricing.archive import load_archive
 from meiva_harness.lm.catalog import CatalogBuilder, ModelCatalog
 from meiva_harness.lm.compat.stop import StopSpec
@@ -70,7 +71,7 @@ def fake_provider(
 
 def install_all(*contributions: ProviderContribution, owner: str = "test") -> CatalogBuilder:
     """A fresh builder with every declaration installed (installation errors propagate)."""
-    builder = CatalogBuilder(load_archive())
+    builder = CatalogBuilder(load_archive(), DecisionCatalog.of(()))
     for index, contribution in enumerate(contributions):
         builder.install(f"{owner}{index}", contribution)
     return builder

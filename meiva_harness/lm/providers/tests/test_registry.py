@@ -34,7 +34,7 @@ def test_catalog_resolves_exactly_the_builtin_prefixes(tmp_path: Path) -> None:
     catalog = build_model_catalog(home=tmp_path)
 
     assert set(catalog.bindings) == _CHAT_PREFIXES
-    assert set(catalog.decision_providers) == _DECISION_PREFIXES
+    assert set(catalog.decisions.providers) == _DECISION_PREFIXES
     for prefix in _CHAT_PREFIXES:
         assert any(model.startswith(prefix) for model in catalog.models), prefix
 
@@ -47,7 +47,7 @@ def test_catalogs_are_independent_values(tmp_path: Path) -> None:
 
 def test_local_decision_models_come_from_the_home_config_image(tmp_path: Path) -> None:
     model = "local-decision-laya-abc123"
-    assert model not in build_model_catalog(home=tmp_path).decision_models
+    assert model not in build_model_catalog(home=tmp_path).decisions.models
     image = tmp_path / "configs" / "lm_typesafe" / "config.json"
     image.parent.mkdir(parents=True)
     image.write_text(
@@ -67,7 +67,7 @@ def test_local_decision_models_come_from_the_home_config_image(tmp_path: Path) -
         )
     )
 
-    assert model in build_model_catalog(home=tmp_path).decision_models
+    assert model in build_model_catalog(home=tmp_path).decisions.models
 
 
 def test_an_invalid_local_decision_config_refuses_the_catalog(tmp_path: Path) -> None:
@@ -78,4 +78,4 @@ def test_an_invalid_local_decision_config_refuses_the_catalog(tmp_path: Path) ->
     with pytest.raises(ValueError, match="LocalDecisionConfig"):
         build_model_catalog(home=tmp_path)
     image.write_text("{}")
-    assert "jev-1.13.0" in build_model_catalog(home=tmp_path).decision_models
+    assert "jev-1.13.0" in build_model_catalog(home=tmp_path).decisions.models

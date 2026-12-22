@@ -1,0 +1,5 @@
+exports = ["support.py"]
+
+[uses]
+"test_catalog.py" = ["support.py"]
+"test_decide_call.py" = ["support.py"]

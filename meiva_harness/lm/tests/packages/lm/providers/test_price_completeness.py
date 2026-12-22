@@ -58,7 +58,7 @@ def test_every_priced_chat_model_declares_the_write_classes_its_vendor_reports()
     prices = model_catalog.prices
     every_price = {**prices.archive, **prices.plugin}
     assert len(every_price) > 50
-    assert completeness_failures(every_price, skip=frozenset(model_catalog.decision_models)) == []
+    assert completeness_failures(every_price, skip=frozenset(model_catalog.decisions.models)) == []
 
 
 def test_a_model_missing_a_reportable_class_fails() -> None:

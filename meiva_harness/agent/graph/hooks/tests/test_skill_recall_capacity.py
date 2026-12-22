@@ -17,11 +17,7 @@ from base.agents.prompt.capabilities import RecallCandidate
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.tests.configuration import defaults, fixture_slices
-from base.log.tests.log_records import LogRecords
-from base.paths import meiva_home
-from meiva_harness.agent.messages import InboundTimes, inbound_message
-from meiva_harness.input_composer.recall.skill_recall import recall_skills
-from meiva_harness.lm.provider_api import (
+from base.lm.decision_types import (
     Decision,
     DecisionBinding,
     DecisionBuildContext,
@@ -30,6 +26,10 @@ from meiva_harness.lm.provider_api import (
     DecisionResult,
     Question,
 )
+from base.log.tests.log_records import LogRecords
+from base.paths import meiva_home
+from meiva_harness.agent.messages import InboundTimes, inbound_message
+from meiva_harness.input_composer.recall.skill_recall import recall_skills
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys
 
@@ -42,7 +42,7 @@ async def test_liquid_provider_parallel_batches_over_128_skills_and_bills_each_b
     loguru_records: LogRecords,
 ) -> None:
     catalog = build_model_catalog(home=meiva_home())
-    provider = catalog.decision_provider_of(_LIQUID_MODEL)
+    provider = catalog.decisions.provider_of(_LIQUID_MODEL)
     assert provider is not None
     original_build = provider.build
     batch_sizes: list[int] = []
@@ -74,10 +74,13 @@ async def test_liquid_provider_parallel_batches_over_128_skills_and_bills_each_b
 
     catalog = replace(
         catalog,
-        decision_providers={
-            **catalog.decision_providers,
-            provider.prefix: replace(provider, build=build),
-        },
+        decisions=replace(
+            catalog.decisions,
+            providers={
+                **catalog.decisions.providers,
+                provider.prefix: replace(provider, build=build),
+            },
+        ),
     )
     candidates = [RecallCandidate(f"skill{n}", "Synthetic skill", f"skill{n}") for n in range(150)]
     result = await recall_skills(
@@ -118,7 +121,7 @@ async def test_default_provider_token_capacity_safely_skips_recall_without_http(
     count: int, loguru_records: LogRecords
 ) -> None:
     catalog = build_model_catalog(home=meiva_home())
-    provider = catalog.decision_provider_of(_DEFAULT_MODEL)
+    provider = catalog.decisions.provider_of(_DEFAULT_MODEL)
     assert provider is not None
     original_build = provider.build
     builds: list[str] = []
@@ -134,14 +137,17 @@ async def test_default_provider_token_capacity_safely_skips_recall_without_http(
 
     catalog = replace(
         catalog,
-        decision_models={
-            **catalog.decision_models,
-            _DEFAULT_MODEL: DecisionModelSpec(context_window=60, max_questions=128),
-        },
-        decision_providers={
-            **catalog.decision_providers,
-            provider.prefix: replace(provider, build=build),
-        },
+        decisions=replace(
+            catalog.decisions,
+            models={
+                **catalog.decisions.models,
+                _DEFAULT_MODEL: DecisionModelSpec(context_window=60, max_questions=128),
+            },
+            providers={
+                **catalog.decisions.providers,
+                provider.prefix: replace(provider, build=build),
+            },
+        ),
     )
     result = await recall_skills(
         [
@@ -170,7 +176,7 @@ async def test_default_provider_token_capacity_safely_skips_recall_without_http(
 
 async def test_parallel_batches_run_concurrently_in_fixed_order_and_merge_scores() -> None:
     base_catalog = build_model_catalog(home=meiva_home())
-    provider = base_catalog.decision_provider_of(_DEFAULT_MODEL)
+    provider = base_catalog.decisions.provider_of(_DEFAULT_MODEL)
     assert provider is not None
 
     in_flight = 0
@@ -213,14 +219,17 @@ async def test_parallel_batches_run_concurrently_in_fixed_order_and_merge_scores
 
     catalog = replace(
         base_catalog,
-        decision_models={
-            **base_catalog.decision_models,
-            _DEFAULT_MODEL: DecisionModelSpec(context_window=65_536, max_questions=2),
-        },
-        decision_providers={
-            **base_catalog.decision_providers,
-            provider.prefix: replace(provider, build=build),
-        },
+        decisions=replace(
+            base_catalog.decisions,
+            models={
+                **base_catalog.decisions.models,
+                _DEFAULT_MODEL: DecisionModelSpec(context_window=65_536, max_questions=2),
+            },
+            providers={
+                **base_catalog.decisions.providers,
+                provider.prefix: replace(provider, build=build),
+            },
+        ),
     )
     candidates = [
         RecallCandidate(name, f"{name} desc", name)
@@ -255,7 +264,7 @@ async def test_a_failing_batch_cancels_siblings_and_skips_cleanly(
     loguru_records: LogRecords,
 ) -> None:
     base_catalog = build_model_catalog(home=meiva_home())
-    provider = base_catalog.decision_provider_of(_DEFAULT_MODEL)
+    provider = base_catalog.decisions.provider_of(_DEFAULT_MODEL)
     assert provider is not None
 
     calls = 0
@@ -282,14 +291,17 @@ async def test_a_failing_batch_cancels_siblings_and_skips_cleanly(
 
     catalog = replace(
         base_catalog,
-        decision_models={
-            **base_catalog.decision_models,
-            _DEFAULT_MODEL: DecisionModelSpec(context_window=65_536, max_questions=2),
-        },
-        decision_providers={
-            **base_catalog.decision_providers,
-            provider.prefix: replace(provider, build=build),
-        },
+        decisions=replace(
+            base_catalog.decisions,
+            models={
+                **base_catalog.decisions.models,
+                _DEFAULT_MODEL: DecisionModelSpec(context_window=65_536, max_questions=2),
+            },
+            providers={
+                **base_catalog.decisions.providers,
+                provider.prefix: replace(provider, build=build),
+            },
+        ),
     )
     candidates = [
         RecallCandidate(name, f"{name} desc", name) for name in ("alpha", "beta", "gamma", "delta")
@@ -322,7 +334,7 @@ async def test_multi_batch_over_max_request_tokens_makes_zero_http_and_returns_n
     loguru_records: LogRecords,
 ) -> None:
     catalog = build_model_catalog(home=meiva_home())
-    provider = catalog.decision_provider_of(_DEFAULT_MODEL)
+    provider = catalog.decisions.provider_of(_DEFAULT_MODEL)
     assert provider is not None
     original_build = provider.build
     builds: list[str] = []
@@ -341,18 +353,21 @@ async def test_multi_batch_over_max_request_tokens_makes_zero_http_and_returns_n
     ] + [RecallCandidate(f"skill{n}", "x" * 4_000, f"skill{n}") for n in range(128, 150)]
     catalog = replace(
         catalog,
-        decision_models={
-            **catalog.decision_models,
-            _DEFAULT_MODEL: DecisionModelSpec(
-                context_window=18_000,
-                max_request_tokens=20_000,
-                max_questions=128,
-            ),
-        },
-        decision_providers={
-            **catalog.decision_providers,
-            provider.prefix: replace(provider, build=build),
-        },
+        decisions=replace(
+            catalog.decisions,
+            models={
+                **catalog.decisions.models,
+                _DEFAULT_MODEL: DecisionModelSpec(
+                    context_window=18_000,
+                    max_request_tokens=20_000,
+                    max_questions=128,
+                ),
+            },
+            providers={
+                **catalog.decisions.providers,
+                provider.prefix: replace(provider, build=build),
+            },
+        ),
     )
 
     result = await recall_skills(
@@ -384,7 +399,7 @@ async def test_multi_batch_over_max_request_tokens_makes_zero_http_and_returns_n
 
 async def test_external_cancellation_propagates_and_cancels_all_parallel_batches() -> None:
     base_catalog = build_model_catalog(home=meiva_home())
-    provider = base_catalog.decision_provider_of(_DEFAULT_MODEL)
+    provider = base_catalog.decisions.provider_of(_DEFAULT_MODEL)
     assert provider is not None
 
     all_started = asyncio.Event()
@@ -412,14 +427,17 @@ async def test_external_cancellation_propagates_and_cancels_all_parallel_batches
 
     catalog = replace(
         base_catalog,
-        decision_models={
-            **base_catalog.decision_models,
-            _DEFAULT_MODEL: DecisionModelSpec(context_window=65_536, max_questions=2),
-        },
-        decision_providers={
-            **base_catalog.decision_providers,
-            provider.prefix: replace(provider, build=build),
-        },
+        decisions=replace(
+            base_catalog.decisions,
+            models={
+                **base_catalog.decisions.models,
+                _DEFAULT_MODEL: DecisionModelSpec(context_window=65_536, max_questions=2),
+            },
+            providers={
+                **base_catalog.decisions.providers,
+                provider.prefix: replace(provider, build=build),
+            },
+        ),
     )
     candidates = [
         RecallCandidate(name, f"{name} desc", name) for name in ("alpha", "beta", "gamma", "delta")
@@ -455,7 +473,7 @@ async def test_external_cancellation_propagates_and_cancels_all_parallel_batches
 
 async def test_concurrent_decision_error_does_not_mask_runtime_error_and_preserves_cause() -> None:
     base_catalog = build_model_catalog(home=meiva_home())
-    provider = base_catalog.decision_provider_of(_DEFAULT_MODEL)
+    provider = base_catalog.decisions.provider_of(_DEFAULT_MODEL)
     assert provider is not None
 
     both_started = asyncio.Event()
@@ -483,14 +501,17 @@ async def test_concurrent_decision_error_does_not_mask_runtime_error_and_preserv
 
     catalog = replace(
         base_catalog,
-        decision_models={
-            **base_catalog.decision_models,
-            _DEFAULT_MODEL: DecisionModelSpec(context_window=65_536, max_questions=2),
-        },
-        decision_providers={
-            **base_catalog.decision_providers,
-            provider.prefix: replace(provider, build=build),
-        },
+        decisions=replace(
+            base_catalog.decisions,
+            models={
+                **base_catalog.decisions.models,
+                _DEFAULT_MODEL: DecisionModelSpec(context_window=65_536, max_questions=2),
+            },
+            providers={
+                **base_catalog.decisions.providers,
+                provider.prefix: replace(provider, build=build),
+            },
+        ),
     )
     candidates = [
         RecallCandidate(name, f"{name} desc", name) for name in ("alpha", "beta", "gamma", "delta")

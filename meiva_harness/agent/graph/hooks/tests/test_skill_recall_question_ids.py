@@ -17,12 +17,12 @@ from base.agents.prompt.skill_selection import SkillView
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.tests.configuration import defaults, fixture_slices
+from base.lm.decision_types import DecisionBinding, DecisionBuildContext
 from base.log.tests.log_records import LogRecords
 from base.packages.skills.tree import Skill
 from meiva_harness.agent.messages import InboundTimes, inbound_message
 from meiva_harness.input_composer.recall.skill_recall import recall_skills
 from meiva_harness.lm.catalog import ModelCatalog
-from meiva_harness.lm.provider_api import DecisionBinding, DecisionBuildContext
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys
 
 _GEMINI_QUESTION_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -62,7 +62,7 @@ async def test_liquid_provider_recalls_colon_and_over_64_char_subskills(
     )
     assert len(_LONG_IDENTIFIER) > 64
 
-    provider = model_catalog.decision_provider_of("liquid-d1.2-ultra")
+    provider = model_catalog.decisions.provider_of("liquid-d1.2-ultra")
     assert provider is not None
     original_build = provider.build
     wire_keys_seen: list[list[str]] = []
@@ -93,10 +93,13 @@ async def test_liquid_provider_recalls_colon_and_over_64_char_subskills(
 
     catalog = replace(
         model_catalog,
-        decision_providers={
-            **model_catalog.decision_providers,
-            provider.prefix: replace(provider, build=build),
-        },
+        decisions=replace(
+            model_catalog.decisions,
+            providers={
+                **model_catalog.decisions.providers,
+                provider.prefix: replace(provider, build=build),
+            },
+        ),
     )
 
     result = await recall_skills(
@@ -141,7 +144,7 @@ async def test_gemini_provider_recalls_colon_and_over_64_char_subskills_without_
     )
     assert len(_LONG_IDENTIFIER) > 64
 
-    provider = model_catalog.decision_provider_of("gemini-decision-2")
+    provider = model_catalog.decisions.provider_of("gemini-decision-2")
     assert provider is not None
     original_build = provider.build
     wire_keys_seen: list[list[str]] = []
@@ -196,10 +199,13 @@ async def test_gemini_provider_recalls_colon_and_over_64_char_subskills_without_
 
     catalog = replace(
         model_catalog,
-        decision_providers={
-            **model_catalog.decision_providers,
-            provider.prefix: replace(provider, build=build),
-        },
+        decisions=replace(
+            model_catalog.decisions,
+            providers={
+                **model_catalog.decisions.providers,
+                provider.prefix: replace(provider, build=build),
+            },
+        ),
     )
 
     result = await recall_skills(

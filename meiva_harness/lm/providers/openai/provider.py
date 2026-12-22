@@ -24,17 +24,11 @@ from base.api_contracts.harness.model.reasoning_effort import validate_effort
 from meiva_harness.lm.compat.stop import StopCategory, StopSpec
 from meiva_harness.lm.provider_api import (
     BuildContext,
-    DecisionBinding,
-    DecisionBuildContext,
-    DecisionModelSpec,
-    DecisionProviderContribution,
     InferenceSpeed,
-    PriceRates,
     ProviderBinding,
     ProviderContribution,
     with_fast_variants,
 )
-from meiva_harness.lm.providers.openai.decision import DecisionsBinding
 from meiva_harness.lm.providers.openai.fast_prices import FAST_PRICES, FAST_TPS
 from meiva_harness.lm.providers.openai.models import EFFORT_LEVELS, MODELS
 from meiva_harness.lm.providers.openai.prices import PRICES
@@ -131,41 +125,5 @@ PROVIDER = ProviderContribution(
 )
 
 
-def build_decision(ctx: DecisionBuildContext) -> DecisionBinding:
-    """The Decisions API client; fails at once when ``OPENAI_API_KEY`` is missing."""
-    return DecisionsBinding(ctx, ctx.keys.require("OPENAI_API_KEY"))
-
-
-# Decision ids are separate from chat ids: the same wire model (gpt-6-luna) is priced
-# differently here (input only), so usage pricing and chat dispatch need distinct ids.
-DECISION_PROVIDER = DecisionProviderContribution(
-    prefix="gpt-",
-    display_name="OpenAI",
-    key_env="OPENAI_API_KEY",
-    build=build_decision,
-    models={
-        # Text and images; ``decide()`` sends text only. The Decisions guide documents no
-        # context window; the 272K input ceiling is the chat model's base price tier, kept
-        # so a call never crosses into the long-context multiplier the guide mentions.
-        "gpt-6-luna-decisions": DecisionModelSpec(
-            context_window=272_000, media_types=frozenset({"image"})
-        ),
-    },
-    pricing={
-        # $0.10 per million input tokens; output, cache reads and cache writes are not charged,
-        # so cached input is priced like any input.
-        "gpt-6-luna-decisions": PriceRates(
-            cache_miss=0.10,
-            cache_hit=0.10,
-            output=0.0,
-            source_url="https://developers.openai.com/api/docs/guides/decisions",
-            source_checked_at="2026-10-11",
-            vendor="openai",
-        ),
-    },
-)
-
-
-# Standard and independently priced Fast inference services, and the Decisions API.
+# Standard and independently priced Fast inference services.
 PROVIDERS = (with_fast_variants(PROVIDER, FAST_PRICES, reference_tps=FAST_TPS),)
-DECISION_PROVIDERS = (DECISION_PROVIDER,)

@@ -25,10 +25,11 @@ def _can_recall(source: str, settings: ComposerSettings) -> bool:
         or (origin == "agent" and config.skill_recall_peer_messages)
     ):
         return False
-    provider = settings.catalog.decision_provider_of(config.skill_recall_model)
-    return provider is not None and (
-        not provider.requires_key or settings.keys.present(provider.key_env)
-    )
+    decisions = settings.catalog.decisions
+    if config.skill_recall_model not in decisions.models:
+        return False
+    provider = decisions.provider_of(config.skill_recall_model)
+    return not provider.requires_key or settings.keys.present(provider.key_env)
 
 
 async def external_skill_recall(

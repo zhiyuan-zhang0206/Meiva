@@ -1,0 +1,4 @@
+exports = ["provider.py"]
+
+[uses]
+"provider.py" = ["protocol.py"]

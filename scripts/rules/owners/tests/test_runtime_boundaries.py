@@ -90,7 +90,7 @@ _TABLE = decisions.decision_table(allowances.parse(_POLICY)[0])
         (
             _EXTERNAL + "harness_activity.py",
             _USAGE + "__init__.py",
-            ("log_usage_fields",),
+            ("log_usage_from_message",),
             "base/lm/usage",
         ),
         (

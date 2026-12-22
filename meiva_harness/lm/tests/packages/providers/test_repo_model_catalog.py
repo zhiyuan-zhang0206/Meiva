@@ -330,8 +330,8 @@ def test_docs_state_the_actual_plugin_catalog_size(*, model_catalog: ModelCatalo
     # meiva:note
     # The two docs that state the roster size have no other consumer, so they are the check.
     repo_root = Path(__file__).resolve().parents[5]
-    plugin_prices = len(model_catalog.prices.plugin)
-    mappings = len(model_catalog.models) + len(model_catalog.decision_models)
+    plugin_prices = len(model_catalog.prices.plugin) + len(model_catalog.decisions.prices.plugin)
+    mappings = len(model_catalog.models) + len(model_catalog.decisions.models)
     assert plugin_prices == mappings
     documented = (
         ("base/lm/pricing/docs/pricing.md", r"all (\d+) repository plugin prices"),

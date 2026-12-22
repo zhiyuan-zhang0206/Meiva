@@ -91,29 +91,6 @@ class UsageOptions:
 _DEFAULT_USAGE_OPTIONS = UsageOptions()
 
 
-@dataclass(frozen=True, slots=True)
-class UsageFields:
-    tok_in: int
-    tok_out: int = 0
-    tok_cached: int | None = None
-    cache_write_5m: int = 0
-    cache_write_1h: int = 0
-    cache_write_30m: int = 0
-    tok_reasoning: int = 0
-    latency_ms: float | None = None
-    source: str | None = None
-    for_agent_id: int | None = None
-    calls: int = 1
-    complete: bool = True
-    call_id: str | None = None
-    parent_call_id: str | None = None
-    # meiva:note
-    # True when a multi-step batch caller (`log_turn_usage`) has already warned once for this turn's unpriced model so
-    # an external turn with hundreds of steps emits one warning while still recording every step's unpriced usage event
-    # and billing span.
-    unpriced_already_reported: bool = False
-
-
 def log_usage_from_message(
     msg: AIMessage,
     model: str,
@@ -190,41 +167,6 @@ def log_usage_from_message(
     return logged
 
 
-def log_usage_fields(
-    model: str,
-    fields: UsageFields,
-    *,
-    usage_kind: str,
-    catalog: ModelCatalog,
-    now: datetime,
-) -> tuple[int, float]:
-    # meiva:note
-    # Log raw provider usage; absent cache metering stays absent, including on decisions.
-    return _log_usage(
-        _UsageEvent(
-            model=model,
-            in_total=fields.tok_in,
-            out_total=fields.tok_out,
-            cache_read=fields.tok_cached,
-            cache_write_5m=fields.cache_write_5m,
-            cache_write_1h=fields.cache_write_1h,
-            cache_write_30m=fields.cache_write_30m,
-            reasoning=fields.tok_reasoning,
-            latency_ms=fields.latency_ms,
-            usage_kind=usage_kind,
-            source=fields.source,
-            for_agent_id=fields.for_agent_id,
-            calls=fields.calls,
-            complete=fields.complete,
-            call_id=fields.call_id,
-            parent_call_id=fields.parent_call_id,
-            unpriced_already_reported=fields.unpriced_already_reported,
-            catalog=catalog,
-            now=now,
-        ),
-    )
-
-
 def _accountable(msg: AIMessage) -> bool:
     return isinstance(msg, AIMessage) and message_addl_kwargs(msg).get("meiva_usage") is None
 
@@ -292,12 +234,9 @@ class _UsageEvent:
     cache_write_1h: int = 0
     cache_write_30m: int = 0
     attribution: str | None = None
-    calls: int = 1
     complete: bool = True
     call_id: str | None = None
     provider_request_id: str | None = None
-    parent_call_id: str | None = None
-    unpriced_already_reported: bool = False
 
 
 def _log_usage(
@@ -353,18 +292,17 @@ def _log_usage(
 def _usage_snapshot(event: _UsageEvent, priced: CostQuote | None) -> dict[str, float]:
     if priced is not None:
         return _price_snapshot(priced)
-    if not event.unpriced_already_reported:
-        cause, missing = _unpriced_cause(event)
-        logger.warning(
-            "[llm usage] model {model!r} is unpriced ({cause}{missing_text}); declare the rate in "
-            "base/lm/pricing/pricing_catalog_archive.json and the provider price registry, and the "
-            "ledger reprices this call at its own time on the next maintenance pass",
-            event="llm_usage_unpriced",
-            model=event.model,
-            cause=cause,
-            missing_classes=missing,
-            missing_text=f": {missing}" if missing else "",
-        )
+    cause, missing = _unpriced_cause(event)
+    logger.warning(
+        "[llm usage] model {model!r} is unpriced ({cause}{missing_text}); declare the rate in "
+        "base/lm/pricing/pricing_catalog_archive.json and the provider price registry, and the "
+        "ledger reprices this call at its own time on the next maintenance pass",
+        event="llm_usage_unpriced",
+        model=event.model,
+        cause=cause,
+        missing_classes=missing,
+        missing_text=f": {missing}" if missing else "",
+    )
     return {"unpriced": 1}
 
 
@@ -443,7 +381,7 @@ def _emit_usage_observation(
         "[llm usage] in={in_total}" + cache_text + "  "
         "out={out_total} reason={reasoning}{reason_pct}",
         event="llm_usage",
-        calls=event.calls,
+        calls=1,
         reason_pct=reason_pct,
         latency_ms=event.latency_ms,
         decode_ms=event.decode_ms,
@@ -487,7 +425,7 @@ def _ledger_entry(
         requested_model=event.requested_model,
         provider=vendor,
         provider_request_id=event.provider_request_id,
-        calls=event.calls,
+        calls=1,
         complete=event.complete,
         tokens_in=event.in_total,
         tokens_out=event.out_total,
@@ -503,17 +441,14 @@ def _ledger_entry(
 
 
 # meiva:note
-# The `llm_usage` fields a call carries only when it has them: the model it asked for, the source that stands for a
-# shared text caller or an external harness (with the transport provenance), and the call a sub-agent's spend
-# belongs to.
+# The `llm_usage` fields a call carries only when it has them: the model it asked for and the
+# source that stands for a shared text caller or an external harness (with the transport provenance).
 def _optional_fields(event: _UsageEvent) -> dict[str, object]:
     fields: dict[str, object] = {}
     if event.requested_model is not None:
         fields["requested_model"] = event.requested_model
     if event.source is not None:
         fields.update(source=event.source, transport_source="system")
-    if event.parent_call_id is not None:
-        fields["parent_call_id"] = event.parent_call_id
     return fields
 
 
@@ -541,7 +476,4 @@ def vendor_of_model(model: str, *, catalog: ModelCatalog) -> str | None:
     for prefix, binding in catalog.bindings.items():
         if model.startswith(prefix):
             return binding.display_name.lower()
-    for prefix, provider in catalog.decision_providers.items():
-        if model.startswith(prefix):
-            return provider.display_name.lower()
     return None

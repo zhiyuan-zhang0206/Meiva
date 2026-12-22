@@ -1,6 +1,6 @@
 # meiva:note
 # Provider wire/auth/error contracts and skill_recall consumer integration over GeminiServer.
-# meiva:link meiva_harness/docs/lm/decision-models.md
+# meiva:link base/lm/decision/docs/decision-models.md
 
 from __future__ import annotations
 
@@ -22,6 +22,13 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults
+from base.lm.decision.call import validate_decisions
+from base.lm.decision.providers.google.provider import (
+    DECISION_PROVIDER,
+    MODEL,
+    MODEL_V1,
+    GeminiDecisionBinding,
+)
 from base.lm.decision_types import (
     Choice,
     DecisionBinding,
@@ -38,13 +45,6 @@ from base.packages.skills.tree import Skill
 from meiva_harness.agent.messages import InboundTimes, inbound_message
 from meiva_harness.input_composer.recall.skill_recall import recall_skills
 from meiva_harness.lm.catalog import ModelCatalog
-from meiva_harness.lm.decision.call import validate_decisions
-from meiva_harness.lm.providers.google.decision import (
-    DECISION_PROVIDER,
-    MODEL,
-    MODEL_V1,
-    GeminiDecisionBinding,
-)
 from meiva_harness.lm.providers.google.tests.gemini_server import GeminiServer
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys
 
@@ -310,9 +310,9 @@ def test_key_is_required_before_any_call() -> None:
 
 def test_decision_is_registered_separately_from_chat(model_catalog: ModelCatalog) -> None:
     for model_id in (MODEL, MODEL_V1):
-        assert model_id in model_catalog.decision_models
+        assert model_id in model_catalog.decisions.models
         assert model_id not in model_catalog.models
-        provider = model_catalog.decision_provider_of(model_id)
+        provider = model_catalog.decisions.provider_of(model_id)
         assert provider is not None
         assert provider.key_env == "GEMINI_API_KEY"
 
@@ -381,7 +381,7 @@ async def test_recall_skills_scores_colon_and_long_subskills_over_gemini_server(
         },
         input_tokens=190,
     )
-    provider = model_catalog.decision_provider_of(MODEL)
+    provider = model_catalog.decisions.provider_of(MODEL)
     assert provider is not None
     original_build = provider.build
 
@@ -390,10 +390,13 @@ async def test_recall_skills_scores_colon_and_long_subskills_over_gemini_server(
 
     catalog = replace(
         model_catalog,
-        decision_providers={
-            **model_catalog.decision_providers,
-            provider.prefix: replace(provider, build=build_over_server),
-        },
+        decisions=replace(
+            model_catalog.decisions,
+            providers={
+                **model_catalog.decisions.providers,
+                provider.prefix: replace(provider, build=build_over_server),
+            },
+        ),
     )
 
     recalled = await recall_skills(

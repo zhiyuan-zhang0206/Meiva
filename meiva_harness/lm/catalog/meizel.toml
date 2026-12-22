@@ -1,4 +1,4 @@
-exports = ["decide", "provider_contract.py"]
+exports = ["provider_contract.py"]
 
 [uses]
 "__init__.py" = ["provider_contract.py"]

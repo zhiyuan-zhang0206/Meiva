@@ -13,6 +13,7 @@ from langchain_core.messages import AIMessage
 from base.api_contracts.harness.model.model_catalog import ModelSpec, ModelTuning
 from base.host.env.agent_slices import ModelOverrides
 from base.lm import pricing
+from base.lm.decision.catalog import DecisionCatalog
 from base.lm.pricing.archive import load_archive
 from base.paths import meiva_home
 from meiva_harness.lm import provider_api
@@ -99,12 +100,17 @@ _REPO_MODEL_VENDORS = {
 }
 
 
+def _plugin_prices(model_catalog: ModelCatalog) -> dict[str, pricing.ModelPrice]:
+    """Every price a provider declares, chat and decision."""
+    return {**model_catalog.prices.plugin, **model_catalog.decisions.prices.plugin}
+
+
 def test_repo_model_vendor_vocabulary_is_complete(model_catalog: ModelCatalog) -> None:
-    assert {*model_catalog.models, *model_catalog.decision_models} == _REPO_MODEL_VENDORS.keys()
+    assert {*model_catalog.models, *model_catalog.decisions.models} == _REPO_MODEL_VENDORS.keys()
     # meiva:note
-    # The archive rows no provider overrides. A model retired from a provider keeps its
+    # The archive rows no chat provider overrides. A model retired from a provider keeps its
     # row here: price history survives the ModelSpec.
-    assert set(model_catalog.prices.archive) == {
+    assert model_catalog.prices.archive.keys() - model_catalog.decisions.models.keys() == {
         "gemini-embedding-2",
         "deepseek-v4-pro",
         "deepseek-v4-flash",
@@ -112,8 +118,7 @@ def test_repo_model_vendor_vocabulary_is_complete(model_catalog: ModelCatalog) -
         "mimo-v2.5-pro",
     }
     assert {
-        model: pricing.model_vendor(model, prices=model_catalog.prices)
-        for model in model_catalog.prices.plugin
+        model: price.vendor for model, price in _plugin_prices(model_catalog).items()
     } == _REPO_MODEL_VENDORS
 
 
@@ -121,7 +126,7 @@ def test_repo_plugin_prices_equal_archive_at_frozen_instant(
     model_catalog: ModelCatalog,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    plugin_prices = dict(model_catalog.prices.plugin)
+    plugin_prices = _plugin_prices(model_catalog)
     archive_raw = json.loads(
         (
             Path(__file__).resolve().parents[5] / "base/lm/pricing/pricing_catalog_archive.json"
@@ -150,7 +155,7 @@ def _install(
     pricing: dict[str, PriceRates],
     builder: CatalogBuilder | None = None,
 ) -> CatalogBuilder:
-    builder = builder or CatalogBuilder(load_archive())
+    builder = builder or CatalogBuilder(load_archive(), DecisionCatalog.of(()))
     builder.install("test", ProviderContribution(binding, models, pricing))
     return builder
 
@@ -566,7 +571,7 @@ def test_model_validation_failure_leaves_the_builder_retryable() -> None:
         source_checked_at="2026-08-22",
     )
     invalid = ModelSpec(provider="testp", spawnable=True)
-    builder = CatalogBuilder(load_archive())
+    builder = CatalogBuilder(load_archive(), DecisionCatalog.of(()))
 
     with pytest.raises(provider_api.ProviderRegistrationError, match="missing registry facts"):
         _install(binding, models={"testp-1": invalid}, pricing={"testp-1": price}, builder=builder)
