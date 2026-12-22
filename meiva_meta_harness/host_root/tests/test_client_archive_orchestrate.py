@@ -328,15 +328,6 @@ def test_root_control_client_streaming_and_errors(tmp_path: Path) -> None:
             include_bridges=False,
         ).ok
         assert client.activate(target, RootActivateRequest(release_id=archive.release_id)).ok
-        assert client.activate(
-            target, RootActivateRequest(release_id=archive.release_id, prune=False)
-        ).ok
-
-    activate_bodies = [
-        _JSON_DICT.validate_json(b) for _m, u, _h, b in seen if ROOT_ACTIVATE_PATH in u
-    ]
-    assert "prune" not in activate_bodies[0]
-    assert activate_bodies[1]["prune"] is False
 
     def err_handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == ROOT_STATUS_PATH:
@@ -514,7 +505,7 @@ def test_fleet_update_aborts_on_stage_failure_and_supports_stage_only(tmp_path: 
     events: list[tuple[str, str]] = []
     with httpx.Client(transport=_fake_fleet_transport(events, stage_fail={"studio"})) as http:
         client = RootControlClient(client=http)
-        res = fleet_update(targets, client, archive=archive, stop_first=True)
+        res = fleet_update(targets, client, archive=archive)
         assert not res.ok
         assert res.aborted_before_activate is True
         assert all(p == ROOT_STAGE_PATH for _, p in events)
@@ -525,23 +516,6 @@ def test_fleet_update_aborts_on_stage_failure_and_supports_stage_only(tmp_path: 
         res = fleet_update(targets, client, archive=archive, stage_only=True)
         assert res.ok
         assert all(p == ROOT_STAGE_PATH for _, p in events)
-
-
-def test_fleet_update_stop_first_ordering(tmp_path: Path) -> None:
-    targets = _targets()
-    archive = _dummy_archive(tmp_path)
-    events: list[tuple[str, str]] = []
-    with httpx.Client(transport=_fake_fleet_transport(events)) as http:
-        client = RootControlClient(client=http)
-        res = fleet_update(targets, client, archive=archive, stop_first=True, prune=False)
-        assert res.ok
-    stage_indices = [i for i, (_, p) in enumerate(events) if p == ROOT_STAGE_PATH]
-    stop_indices = [i for i, (_, p) in enumerate(events) if p == ROOT_STOP_PATH]
-    act_indices = [i for i, (_, p) in enumerate(events) if p == ROOT_ACTIVATE_PATH]
-    assert max(stage_indices) < min(stop_indices)
-    assert max(stop_indices) < min(act_indices)
-    assert [events[i][0] for i in stop_indices][-1] == "mini"
-    assert [events[i][0] for i in act_indices][-1] == "mini"
 
 
 def test_fleet_update_skips_local_on_remote_failures(tmp_path: Path) -> None:
@@ -557,11 +531,3 @@ def test_fleet_update_skips_local_on_remote_failures(tmp_path: Path) -> None:
         assert by_node["air"].status == "activate_failed"
         assert by_node["mini"].status == "skipped"
         assert ("mini", ROOT_ACTIVATE_PATH) not in events
-
-    events.clear()
-    with httpx.Client(transport=_fake_fleet_transport(events, stop_fail={"studio"})) as http:
-        client = RootControlClient(client=http)
-        res = fleet_update(targets, client, archive=archive, stop_first=True)
-        assert not res.ok
-        assert res.aborted_before_activate is True
-        assert all(p != ROOT_ACTIVATE_PATH for _, p in events)

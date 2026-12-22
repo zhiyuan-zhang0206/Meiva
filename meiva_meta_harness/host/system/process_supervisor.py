@@ -13,8 +13,6 @@ or replace at its installed path.
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -62,13 +60,6 @@ class UnitSpec:
     mode: int = 0o600
 
 
-PhaseScope = Callable[[str], AbstractContextManager[object]]
-
-
-def no_phase(_name: str) -> AbstractContextManager[object]:
-    return nullcontext()
-
-
 class ProcessSupervisor(Protocol):
     """The lifecycle operations `host_deploy` needs from the platform's service manager."""
 
@@ -87,7 +78,6 @@ class ProcessSupervisor(Protocol):
         service: ServiceRef,
         *,
         unit_path: Path | None = None,
-        phase: PhaseScope = no_phase,
     ) -> None:
         """Ensure `service` is loaded and running, without restarting a running process."""
         ...
@@ -102,7 +92,6 @@ class ProcessSupervisor(Protocol):
         *,
         timeout_s: float,
         unit_path: Path | None = None,
-        phase: PhaseScope = no_phase,
     ) -> None:
         """Gracefully restart `service`, bootstrapping from `unit_path` when it is not loaded."""
         ...
@@ -113,7 +102,6 @@ class ProcessSupervisor(Protocol):
         *,
         unit_path: Path,
         timeout_s: float,
-        phase: PhaseScope = no_phase,
     ) -> int | None:
         """Unload `service`, wait for its old process, load `unit_path`, and return the old pid."""
         ...

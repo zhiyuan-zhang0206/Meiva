@@ -25,6 +25,7 @@ def _configure(runtime: CommandRuntime) -> None:
     home.mkdir(parents=True)
     config = {
         "node": "mini",
+        "cluster": "main",
         "deploy": {
             "python_bin": "/opt/toolchain/bin/python3.12",
             "uv_bin": "/opt/toolchain/bin/uv",

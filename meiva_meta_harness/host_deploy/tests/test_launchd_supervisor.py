@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 import stat
 from collections.abc import Callable, Sequence
-from contextlib import AbstractContextManager
 from pathlib import Path
 
 import pytest
@@ -59,20 +58,6 @@ class _Ticker:
         self.value += seconds
 
 
-def _phase_scope(phases: list[str]) -> Callable[[str], AbstractContextManager[object]]:
-    class _Phase:
-        def __init__(self, name: str) -> None:
-            phases.append(name)
-
-        def __enter__(self) -> None:
-            return None
-
-        def __exit__(self, *_args: object) -> None:
-            return None
-
-    return _Phase
-
-
 def test_parse_launchctl_outputs() -> None:
     running = "gui/501/meiva.host.mini = {\n\tstate = running\n\tpid = 4242\n}\n"
     assert parse_launchctl_pid(running) == 4242
@@ -115,7 +100,6 @@ def test_launchd_supervisor_install_and_status_command_lines(tmp_path: Path) -> 
 
 def test_launchd_supervisor_restart_command_lines() -> None:
     ticker = _Ticker()
-    phases: list[str] = []
 
     restart_cmds = _Commands(
         (0, "\tstate = running\n\tpid = 123\n"),
@@ -125,7 +109,7 @@ def test_launchd_supervisor_restart_command_lines() -> None:
         (0, ""),
     )
     LaunchdSupervisor(restart_cmds, ticker.sleep, ticker.monotonic).restart(
-        _SERVICE, timeout_s=30.0, phase=_phase_scope(phases)
+        _SERVICE, timeout_s=30.0
     )
     assert restart_cmds.calls == [
         ["launchctl", "print", _TARGET],
@@ -134,7 +118,6 @@ def test_launchd_supervisor_restart_command_lines() -> None:
         ["launchctl", "print", _TARGET],
         ["launchctl", "kickstart", _TARGET],
     ]
-    assert phases == ["bootout", "bootstrap"]
     respawn = _Commands(
         (0, "\tstate = running\n\tpid = 1\n"),
         (0, ""),
@@ -160,16 +143,14 @@ def test_launchd_supervisor_start_bootstraps_kickstarts_or_keeps_running(
 ) -> None:
     ticker = _Ticker()
     unit_path = tmp_path / "meiva.host.mini.plist"
-    phases: list[str] = []
     bootstrap_cmds = _Commands((113, ""), (0, ""))
     LaunchdSupervisor(bootstrap_cmds, ticker.sleep, ticker.monotonic).start(
-        _SERVICE, unit_path=unit_path, phase=_phase_scope(phases)
+        _SERVICE, unit_path=unit_path
     )
     assert bootstrap_cmds.calls == [
         ["launchctl", "print", _TARGET],
         ["launchctl", "bootstrap", "gui/501", str(unit_path)],
     ]
-    assert phases == ["bootstrap"]
 
     stopped_cmds = _Commands((0, "\tstate = not running\n"), (0, ""))
     LaunchdSupervisor(stopped_cmds, ticker.sleep, ticker.monotonic).start(_SERVICE)

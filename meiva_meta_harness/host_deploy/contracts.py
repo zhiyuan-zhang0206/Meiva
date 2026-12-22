@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Protocol
@@ -38,8 +38,6 @@ class SubprocessRunner(Protocol):
 
 UrlProbe = Callable[[str, float], bool]
 HealthProbe = Callable[[str, float], tuple[bool, str | None]]
-DetachedSpawner = Callable[[Sequence[str], Path], int]
-PathLookup = Callable[[str], str | None]
 DiskFreeLookup = Callable[[Path], int]
 
 
@@ -163,20 +161,3 @@ def validate_release_id(release_id: str) -> str:
     if not _SHA_RE.fullmatch(release_id) or ".." in release_id:
         raise ValueError(f"Invalid release_id: {release_id!r}")
     return release_id
-
-
-def format_release_id(
-    prefix: str,
-    *,
-    release_id: str | None = None,
-    sha: str | None = None,
-    now: datetime,
-) -> str:
-    if release_id is not None:
-        return validate_release_id(release_id)
-    if sha is not None:
-        cleaned = sha.strip()
-        if not _SHA_RE.fullmatch(cleaned) or ".." in cleaned:
-            raise ValueError(f"Invalid sha for release_id: {sha!r}")
-        return cleaned if cleaned.startswith(prefix) else f"{prefix}{cleaned}"
-    return now.astimezone(UTC).strftime(f"{prefix}%Y%m%d-%H%M%SZ")

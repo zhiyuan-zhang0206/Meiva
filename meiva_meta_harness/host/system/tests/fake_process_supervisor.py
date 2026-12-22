@@ -16,12 +16,10 @@ from typing import Literal
 
 from base.host.atomic_io import write_bytes_atomic
 from meiva_meta_harness.host.system.process_supervisor import (
-    PhaseScope,
     ProcessStatus,
     ServiceRef,
     ServiceState,
     UnitSpec,
-    no_phase,
 )
 
 SupervisorAction = Literal["install", "start", "stop", "restart", "reload", "remove"]
@@ -117,7 +115,6 @@ class FakeProcessSupervisor:
         service: ServiceRef,
         *,
         unit_path: Path | None = None,
-        phase: PhaseScope = no_phase,
     ) -> None:
         status = self.current(service)
         old_pid = status.pid
@@ -125,8 +122,7 @@ class FakeProcessSupervisor:
             status.state in (ServiceState.NOT_LOADED, ServiceState.UNKNOWN)
             and unit_path is not None
         ) or old_pid is None:
-            with phase("bootstrap"):
-                _ = self._start(service, unit_path)
+            _ = self._start(service, unit_path)
         self.calls.append(
             SupervisorCall(
                 "start",
@@ -149,7 +145,6 @@ class FakeProcessSupervisor:
         *,
         timeout_s: float,
         unit_path: Path | None = None,
-        phase: PhaseScope = no_phase,
     ) -> None:
         del timeout_s
         status = self.current(service)
@@ -158,13 +153,10 @@ class FakeProcessSupervisor:
             status.state in (ServiceState.NOT_LOADED, ServiceState.UNKNOWN)
             and unit_path is not None
         ) or old_pid is None:
-            with phase("bootstrap"):
-                _ = self._start(service, unit_path)
+            _ = self._start(service, unit_path)
         else:
-            with phase("bootout"):
-                self._states[service] = ProcessStatus(ServiceState.STOPPED)
-            with phase("bootstrap"):
-                _ = self._start(service, unit_path)
+            self._states[service] = ProcessStatus(ServiceState.STOPPED)
+            _ = self._start(service, unit_path)
         self.calls.append(
             SupervisorCall(
                 "restart",
@@ -181,14 +173,11 @@ class FakeProcessSupervisor:
         *,
         unit_path: Path,
         timeout_s: float,
-        phase: PhaseScope = no_phase,
     ) -> int | None:
         del timeout_s
         old_pid = self.current(service).pid
-        with phase("bootout"):
-            self._states[service] = ProcessStatus(ServiceState.NOT_LOADED)
-        with phase("bootstrap"):
-            _ = self._start(service, unit_path)
+        self._states[service] = ProcessStatus(ServiceState.NOT_LOADED)
+        _ = self._start(service, unit_path)
         self.calls.append(
             SupervisorCall(
                 "reload",

@@ -9,11 +9,9 @@ from __future__ import annotations
 from pathlib import Path
 
 from meiva_meta_harness.host.system.process_supervisor import (
-    PhaseScope,
     ProcessStatus,
     ServiceRef,
     UnitSpec,
-    no_phase,
 )
 
 SYSTEMD_NOT_IMPLEMENTED = (
@@ -40,9 +38,8 @@ class SystemdSupervisor:
         service: ServiceRef,
         *,
         unit_path: Path | None = None,
-        phase: PhaseScope = no_phase,
     ) -> None:
-        del service, unit_path, phase
+        del service, unit_path
         raise NotImplementedError(SYSTEMD_NOT_IMPLEMENTED)
 
     def stop(self, service: ServiceRef, *, timeout_s: float) -> None:
@@ -55,9 +52,8 @@ class SystemdSupervisor:
         *,
         timeout_s: float,
         unit_path: Path | None = None,
-        phase: PhaseScope = no_phase,
     ) -> None:
-        del service, timeout_s, unit_path, phase
+        del service, timeout_s, unit_path
         raise NotImplementedError(SYSTEMD_NOT_IMPLEMENTED)
 
     def reload(
@@ -66,9 +62,8 @@ class SystemdSupervisor:
         *,
         unit_path: Path,
         timeout_s: float,
-        phase: PhaseScope = no_phase,
     ) -> int | None:
-        del service, unit_path, timeout_s, phase
+        del service, unit_path, timeout_s
         raise NotImplementedError(SYSTEMD_NOT_IMPLEMENTED)
 
     def status(self, service: ServiceRef) -> ProcessStatus:

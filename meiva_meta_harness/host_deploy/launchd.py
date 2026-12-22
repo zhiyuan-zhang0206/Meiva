@@ -11,13 +11,11 @@ from typing import Final, Literal
 
 from base.host.system.launchd import write_launchd_plist
 from meiva_meta_harness.host.system.process_supervisor import (
-    PhaseScope,
     ProcessStatus,
     ProcessSupervisor,
     ServiceRef,
     ServiceState,
     UnitSpec,
-    no_phase,
 )
 
 from .contracts import Monotonic, Sleep, SubprocessRunner, UrlProbe
@@ -149,13 +147,11 @@ class LaunchdSupervisor:
         service: ServiceRef,
         *,
         unit_path: Path | None = None,
-        phase: PhaseScope = no_phase,
     ) -> None:
         self._graceful_restart(
             service,
             unit_path=unit_path,
             graceful_timeout_s=0.0,
-            phase=phase,
             restart_running=False,
         )
 
@@ -182,13 +178,11 @@ class LaunchdSupervisor:
         *,
         timeout_s: float,
         unit_path: Path | None = None,
-        phase: PhaseScope = no_phase,
     ) -> None:
         self._graceful_restart(
             service,
             unit_path=unit_path,
             graceful_timeout_s=timeout_s,
-            phase=phase,
             restart_running=True,
         )
 
@@ -198,7 +192,6 @@ class LaunchdSupervisor:
         *,
         unit_path: Path,
         timeout_s: float,
-        phase: PhaseScope = no_phase,
     ) -> int | None:
         """Boot the job out, wait for its process to exit, and bootstrap it again from `unit_path`.
 
@@ -208,30 +201,27 @@ class LaunchdSupervisor:
         """
         domain = _domain(service)
         target = _target(service)
-        with phase("bootout"):
-            old_pid = self._query_pid(service)
-            _ = self.run_subprocess(["launchctl", "bootout", target], None)
-            deadline = self.monotonic() + max(0.0, timeout_s)
-            while (
-                old_pid is not None
-                and self.run_subprocess(["kill", "-0", str(old_pid)], None)[0] == 0
-            ):
-                if self.monotonic() >= deadline:
-                    raise TimeoutError(f"{target} (pid={old_pid}) still runs after bootout")
-                self.sleep(_DEFAULT_POLL_S)
-        with phase("bootstrap"):
-            output = ""
-            for attempt in range(10):
-                code, output = self.run_subprocess(
-                    ["launchctl", "bootstrap", domain, str(unit_path)], None
-                )
-                if code == 0:
-                    break
-                if attempt < 9:
-                    self.sleep(1.0)
-            else:
-                raise RuntimeError(f"launchctl bootstrap failed for {target}: {output.strip()}")
-            _ = self.run_subprocess(["launchctl", "kickstart", target], None)
+        old_pid = self._query_pid(service)
+        _ = self.run_subprocess(["launchctl", "bootout", target], None)
+        deadline = self.monotonic() + max(0.0, timeout_s)
+        while (
+            old_pid is not None and self.run_subprocess(["kill", "-0", str(old_pid)], None)[0] == 0
+        ):
+            if self.monotonic() >= deadline:
+                raise TimeoutError(f"{target} (pid={old_pid}) still runs after bootout")
+            self.sleep(_DEFAULT_POLL_S)
+        output = ""
+        for attempt in range(10):
+            code, output = self.run_subprocess(
+                ["launchctl", "bootstrap", domain, str(unit_path)], None
+            )
+            if code == 0:
+                break
+            if attempt < 9:
+                self.sleep(1.0)
+        else:
+            raise RuntimeError(f"launchctl bootstrap failed for {target}: {output.strip()}")
+        _ = self.run_subprocess(["launchctl", "kickstart", target], None)
         return old_pid
 
     def status(self, service: ServiceRef) -> ProcessStatus:
@@ -264,42 +254,35 @@ class LaunchdSupervisor:
         *,
         unit_path: Path | None,
         graceful_timeout_s: float,
-        phase: PhaseScope,
         restart_running: bool,
     ) -> None:
         target = _target(service)
         code, output = self.run_subprocess(["launchctl", "print", target], None)
         if code != 0 and unit_path is not None:
-            with phase("bootstrap"):
-                self._bootstrap_job(target, unit_path)
+            self._bootstrap_job(target, unit_path)
             return
         old_pid = parse_launchctl_pid(output) if code == 0 else None
         if old_pid is None:
-            with phase("bootstrap"):
-                self._run_kickstart(target, kill=False)
+            self._run_kickstart(target, kill=False)
             return
         if not restart_running:
             return
-        with phase("bootout"):
-            kill_code, kill_output = self.run_subprocess(
-                ["launchctl", "kill", "SIGTERM", target], None
+        kill_code, kill_output = self.run_subprocess(["launchctl", "kill", "SIGTERM", target], None)
+        if kill_code != 0:
+            _log.warning(
+                "launchctl kill SIGTERM failed for %s (exit=%d): %s",
+                target,
+                kill_code,
+                kill_output.strip(),
             )
-            if kill_code != 0:
-                _log.warning(
-                    "launchctl kill SIGTERM failed for %s (exit=%d): %s",
-                    target,
-                    kill_code,
-                    kill_output.strip(),
-                )
-            outcome = self._await_service_exit(
-                service,
-                old_pid,
-                graceful_timeout_s=graceful_timeout_s,
-            )
+        outcome = self._await_service_exit(
+            service,
+            old_pid,
+            graceful_timeout_s=graceful_timeout_s,
+        )
         if outcome == "restarted":
             return
-        with phase("bootstrap"):
-            self._run_kickstart(target, kill=outcome == "kickstart_kill")
+        self._run_kickstart(target, kill=outcome == "kickstart_kill")
 
     def _await_service_exit(
         self,

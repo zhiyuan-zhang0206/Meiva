@@ -26,7 +26,6 @@ from base.host.env.process_lifecycle import (
     StopRequest,
     StopSpec,
     StopTarget,
-    TimeoutPolicy,
     UnitPolicy,
     deploy_timeout_s,
     fd_limit,
@@ -60,7 +59,6 @@ def test_the_closed_kind_set_has_no_fork_and_one_recipe_each() -> None:
     assert not any("fork" in kind.value for kind in ProcessKind)
     assert ProcessKind.EXTERNAL_CLI in _all_plans_kinds()
     assert ProcessKind.TOOL in _all_plans_kinds()
-    assert ProcessKind.DEPLOY_DETACHED in _all_plans_kinds()
     assert ProcessKind.CHROME in _all_plans_kinds()
     assert ProcessKind.BROWSER_COMPANION in _all_plans_kinds()
     assert ProcessKind.SSH_TUNNEL in _all_plans_kinds()
@@ -114,7 +112,6 @@ def test_own_session_kinds_and_host_turn_children() -> None:
     assert (ProcessKind.EXEC_CHILD, None) in own
     assert (ProcessKind.SCHEDULE, None) in own
     assert (ProcessKind.CHROME, None) in own
-    assert (ProcessKind.DEPLOY_DETACHED, None) in own
     assert (ProcessKind.HELPER_CHILD, None) in own
     assert (ProcessKind.EXTERNAL_CLI, "antigravity") in own
     assert (ProcessKind.MEIVA_HARNESS, None) not in own
@@ -290,6 +287,5 @@ def test_deploy_timeouts_are_owner_constants_and_fail_fast_for_unknown_operation
     assert DEPLOY_TIMEOUTS[DeployOperation.GIT] == 300.0
     assert DEPLOY_TIMEOUTS[DeployOperation.UV_PNPM] == 1800.0
     assert deploy_timeout_s("preflight") == 60.0
-    assert lifecycle_for(ProcessKind.DEPLOY_DETACHED).timeout is TimeoutPolicy.NONE
     with pytest.raises(ValueError, match="unknown deploy operation"):
         _ = deploy_timeout_s("bogus")

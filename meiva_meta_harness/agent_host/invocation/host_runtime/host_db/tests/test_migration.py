@@ -45,7 +45,6 @@ from meiva_meta_harness.domain.peer_contract.trust import (
     AgentNumbering,
     PeerContractError,
 )
-from meiva_meta_harness.host_deploy import read_active_agent_ids
 
 _SCHEMA_ROWS = TypeAdapter(list[tuple[str, str]])
 _ENTRY_ROWS = TypeAdapter(list[tuple[str, str]])
@@ -285,8 +284,6 @@ def test_wrong_version_host_db_fails_owner_readers_without_modification(
         pytest.fail("write accepted a mismatched host.db version")
     with pytest.raises(SchemaVersionError):
         _ = read_stored_registry(host_db)
-    with pytest.raises(SchemaVersionError):
-        _ = read_active_agent_ids(tmp_path)
 
     assert host_db.read_bytes() == before
 

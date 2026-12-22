@@ -17,13 +17,38 @@ def _positive_timeout(raw: str) -> float:
     return value
 
 
+def _targets(args: argparse.Namespace) -> tuple[list[str] | None, bool]:
+    hosts: list[str] | None = getattr(args, "hosts", None)
+    return hosts, bool(getattr(args, "all_hosts", False))
+
+
+def _add_target_flags(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_mutually_exclusive_group()
+    _ = group.add_argument(
+        "--hosts",
+        action="append",
+        default=None,
+        help="target host name(s) from host.json, comma-separated or repeatable (default: this host)",
+    )
+    _ = group.add_argument(
+        "--all",
+        action="store_true",
+        dest="all_hosts",
+        default=False,
+        help="target every host in host.json",
+    )
+
+
 def _h_start(args: argparse.Namespace) -> int:
     from meiva_meta_harness.cli.commands.host_lifecycle import cmd_host_start
     from meiva_meta_harness.cli.database.runtime import runtime_of
 
     timeout_s: float | None = getattr(args, "timeout_s", None)
+    hosts, all_hosts = _targets(args)
     return cmd_host_start(
         runtime_of(args),
+        hosts=hosts,
+        all_hosts=all_hosts,
         timeout_s=timeout_s,
         skip_bridges=bool(getattr(args, "skip_bridges", False)),
         as_json=bool(getattr(args, "as_json", False)),
@@ -35,8 +60,11 @@ def _h_stop(args: argparse.Namespace) -> int:
     from meiva_meta_harness.cli.database.runtime import runtime_of
 
     timeout_s: float | None = getattr(args, "timeout_s", None)
+    hosts, all_hosts = _targets(args)
     return cmd_host_stop(
         runtime_of(args),
+        hosts=hosts,
+        all_hosts=all_hosts,
         timeout_s=timeout_s,
         force=bool(getattr(args, "force", False)),
         skip_bridges=bool(getattr(args, "skip_bridges", False)),
@@ -50,15 +78,16 @@ def _h_update(args: argparse.Namespace) -> int:
 
     repo: Path | None = getattr(args, "repo", None)
     timeout_s: float | None = getattr(args, "timeout_s", None)
+    hosts, all_hosts = _targets(args)
     return cmd_host_update(
         runtime_of(args),
+        hosts=hosts,
+        all_hosts=all_hosts,
         repo=repo,
         ref=str(getattr(args, "ref", "HEAD")),
         stage_only=bool(getattr(args, "stage_only", False)),
-        stop_first=bool(getattr(args, "stop_first", False)),
         force=bool(getattr(args, "force", False)),
         skip_bridges=bool(getattr(args, "skip_bridges", False)),
-        no_prune=bool(getattr(args, "no_prune", False)),
         timeout_s=timeout_s,
         as_json=bool(getattr(args, "as_json", False)),
     )
@@ -67,7 +96,7 @@ def _h_update(args: argparse.Namespace) -> int:
 def add_host_lifecycle_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     start = sub.add_parser(
         "start",
-        help="start this host's services via meiva-root and check health",
+        help="start services via meiva-root and check health",
     )
     _ = start.add_argument(
         "--timeout-s",
@@ -82,11 +111,12 @@ def add_host_lifecycle_parsers(sub: argparse._SubParsersAction[argparse.Argument
         help="leave external bridge units stopped",
     )
     _ = start.add_argument("--json", action="store_true", dest="as_json", default=False)
+    _add_target_flags(start)
     start.set_defaults(func=_h_start)
 
     stop = sub.add_parser(
         "stop",
-        help="stop this host's services via meiva-root while leaving meiva-root running",
+        help="stop services via meiva-root while leaving meiva-root running",
     )
     _ = stop.add_argument(
         "--timeout-s",
@@ -107,11 +137,12 @@ def add_host_lifecycle_parsers(sub: argparse._SubParsersAction[argparse.Argument
         help="leave external bridge units running",
     )
     _ = stop.add_argument("--json", action="store_true", dest="as_json", default=False)
+    _add_target_flags(stop)
     stop.set_defaults(func=_h_stop)
 
     update = sub.add_parser(
         "update",
-        help="pack a git commit, stage it on local meiva-root, and activate it (no SSH)",
+        help="pack one commit, stage it on every target, then activate remotes before local (no SSH)",
     )
     _ = update.add_argument(
         "--repo",
@@ -131,12 +162,6 @@ def add_host_lifecycle_parsers(sub: argparse._SubParsersAction[argparse.Argument
         help="upload and stage the release without activating it",
     )
     _ = update.add_argument(
-        "--stop-first",
-        action="store_true",
-        default=False,
-        help="stop services via meiva-root before activating the staged release",
-    )
-    _ = update.add_argument(
         "--force",
         action="store_true",
         default=False,
@@ -149,16 +174,11 @@ def add_host_lifecycle_parsers(sub: argparse._SubParsersAction[argparse.Argument
         help="skip staging and reloading external bridge units",
     )
     _ = update.add_argument(
-        "--no-prune",
-        action="store_true",
-        default=False,
-        help="skip pruning superseded host and bridge releases after activation",
-    )
-    _ = update.add_argument(
         "--timeout-s",
         type=_positive_timeout,
         default=None,
         help="health probe timeout in seconds after activation",
     )
     _ = update.add_argument("--json", action="store_true", dest="as_json", default=False)
+    _add_target_flags(update)
     update.set_defaults(func=_h_update)

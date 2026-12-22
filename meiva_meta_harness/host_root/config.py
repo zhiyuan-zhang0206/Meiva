@@ -2,20 +2,16 @@
 
 from __future__ import annotations
 
-import json
 import os
 import stat
-from dataclasses import dataclass
-from ipaddress import ip_address, ip_network
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.untyped import object_of
-from base.host.net.predicates import admits_plaintext_peer
-from meiva_meta_harness.host.host_bootstrap import DEFAULT_HOST_PORT, meiva_token_file
+from meiva_meta_harness.fleet.config import read_fleet_bootstrap
+from meiva_meta_harness.host.host_bootstrap import meiva_token_file
 from meiva_meta_harness.host_deploy import (
     LocalDeployConfig,
-    read_deploy_host_inputs,
     resolve_host_config_path,
     validate_node_name,
 )
@@ -40,6 +36,7 @@ class RootConfig:
     credentials_file: Path | None
     memory_search_uri: str | None
     meiva_harness_executable: Path | None
+    peer_endpoints: Mapping[str, str] = field(default_factory=dict[str, str])
 
 
 def validate_host_name(raw: str) -> str:
@@ -57,114 +54,37 @@ def root_systemd_unit_name(node: str) -> str:
     return f"meiva-root-{validate_node_name(node)}.service"
 
 
-def _parse_port(value: object, *, field: str, config_path: Path) -> int:
-    if type(value) is not int or not 1 <= value <= 65535:
-        raise ValueError(f"{config_path} {field} must be an integer port in 1..65535")
-    return value
-
-
-def _parse_peer_bind(
-    doc: dict[str, object], *, config_path: Path, root_port: int
-) -> tuple[str, int | None]:
-    peer = doc.get("peer")
-    if peer is None:
-        return "127.0.0.1", None
-    if not is_object_dict(peer):
-        raise ValueError(f"{config_path} peer must be a JSON object")
-    peer_port: int | None = None
-    if "port" in peer and peer["port"] is not None:
-        peer_port = _parse_port(peer["port"], field="peer.port", config_path=config_path)
-        if root_port == peer_port:
-            raise ValueError(f"deploy.root_port ({root_port}) must differ from peer.port")
-    raw_host = peer.get("host", "127.0.0.1")
-    if not isinstance(raw_host, str) or not raw_host.strip():
-        raise ValueError(f"{config_path} peer.host must be a non-empty IP literal")
-    address = ip_address(raw_host.strip())
-    raw_net = peer.get("protected_peer_network")
-    network = None
-    if raw_net is not None:
-        if not isinstance(raw_net, str) or not raw_net.strip():
-            raise ValueError(f"{config_path} peer.protected_peer_network must be a CIDR string")
-        network = ip_network(raw_net.strip(), strict=False)
-    if not admits_plaintext_peer(address, network):
-        raise ValueError(
-            f"{config_path} peer.host {raw_host!r} is neither loopback nor inside protected_peer_network"
-        )
-    return raw_host.strip(), peer_port
-
-
-def _parse_harness_executable(doc: dict[str, object], *, config_path: Path) -> Path | None:
-    raw = doc.get("meiva_harness_executable")
-    if raw is None:
-        return None
-    if not isinstance(raw, str) or not raw.strip():
-        raise ValueError(f"{config_path} meiva_harness_executable must be an absolute path")
-    path = Path(raw)
-    if not path.is_absolute():
-        raise ValueError(f"{config_path} meiva_harness_executable must be an absolute path")
-    return path
-
-
-def _validate_distinct_ports(
-    root_port: int,
-    *,
-    local_port: int,
-    browser_port: int,
-    web_port: int,
-    peer_port: int | None,
-) -> None:
-    conflicts = [
-        ("port", local_port),
-        ("deploy.browser_port", browser_port),
-        ("deploy.web_port", web_port),
-    ]
-    if peer_port is not None:
-        conflicts.append(("peer.port", peer_port))
-    for name, port in conflicts:
-        if root_port == port:
-            raise ValueError(f"deploy.root_port ({root_port}) must be distinct from {name}")
-
-
 def load_root_config(host_home: Path, *, user_home: Path) -> RootConfig:
-    """Load and validate `meiva-root` configuration from `<host_home>/host.json`."""
+    """Load `meiva-root` configuration from the Host bootstrap in `<host_home>/host.json`."""
     resolved_host = host_home.resolve()
     resolved_user = user_home.resolve()
     config_path = resolve_host_config_path(resolved_host)
     if not config_path.is_file():
         raise ValueError(f"Host config does not exist: {config_path}")
-    parsed = object_of(json.loads, config_path.read_text(encoding="utf-8"))
-    if not is_object_dict(parsed):
-        raise ValueError(f"{config_path} is not a JSON object")
-    inputs = read_deploy_host_inputs(config_path, home=resolved_host)
-    node = validate_node_name(inputs.node)
-    local_port = _parse_port(
-        parsed.get("port", DEFAULT_HOST_PORT), field="port", config_path=config_path
-    )
-    deploy = inputs.deploy
-    bind_host, peer_port = _parse_peer_bind(
-        parsed, config_path=config_path, root_port=deploy.root_port
-    )
-    _validate_distinct_ports(
-        deploy.root_port,
-        local_port=local_port,
-        browser_port=deploy.browser_port,
-        web_port=deploy.web_port,
-        peer_port=peer_port,
-    )
+    bootstrap = read_fleet_bootstrap(config_path, home=resolved_host)
+    deploy = bootstrap.deploy
+    if deploy is None:
+        raise ValueError(f"{config_path} has no deploy section")
+    for name, port in (("browser_port", deploy.browser_port), ("web_port", deploy.web_port)):
+        if deploy.root_port == port:
+            raise ValueError(f"deploy.root_port ({port}) must be distinct from deploy.{name}")
+    peer = bootstrap.peer
+    credentials = bootstrap.credentials_file
     return RootConfig(
-        node=node,
+        node=validate_node_name(bootstrap.node),
         host_home=resolved_host,
         user_home=resolved_user,
         meiva_home=deploy.meiva_home_for(user_home=resolved_user).resolve(),
         config_path=config_path,
         agents_dir=resolved_user / "Library" / "LaunchAgents",
-        local_port=local_port,
-        bind_host=bind_host,
+        local_port=bootstrap.port,
+        bind_host="127.0.0.1" if peer is None else peer.host,
         root_port=deploy.root_port,
         deploy=deploy,
-        credentials_file=inputs.credentials_file,
-        memory_search_uri=inputs.memory_search_uri,
-        meiva_harness_executable=_parse_harness_executable(parsed, config_path=config_path),
+        credentials_file=None if credentials is None else (resolved_host / credentials).resolve(),
+        memory_search_uri=bootstrap.memory_search_uri,
+        meiva_harness_executable=bootstrap.meiva_harness_executable,
+        peer_endpoints={} if peer is None else peer.endpoints,
     )
 
 

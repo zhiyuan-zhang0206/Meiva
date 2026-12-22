@@ -66,7 +66,6 @@ class ProcessKind(StrEnum):
     HOST = "host"
     DEPLOY = "deploy"
     DEPLOY_CHILD = "deploy_child"
-    DEPLOY_DETACHED = "deploy_detached"
     MEIVA_HARNESS = "meiva_harness"
     EXEC_CHILD = "exec_child"
     SDK_PROCESS = "sdk_process"
@@ -509,16 +508,6 @@ def _normalized_table() -> dict[tuple[ProcessKind, str | None], Lifecycle]:
             _stop(_SIGTERM, STOP_DEFAULT_GRACE_S, StopTarget.OBSERVED_TREE),
             HostDeath.UNIT_GROUP,
             _Options(stdio=StdioTarget.PIPE),
-        ),
-        (ProcessKind.DEPLOY_DETACHED, None): _lifecycle(
-            RestartOwner.NOBODY,
-            Group.OWN_SESSION,
-            _stop(_SIGTERM, STOP_DEFAULT_GRACE_S, StopTarget.GROUP),
-            HostDeath.KEEP,
-            _Options(
-                timeout=TimeoutPolicy.NONE,
-                stdio=StdioTarget.LOG_FILE,
-            ),
         ),
         (ProcessKind.MEIVA_HARNESS, None): _lifecycle(
             RestartOwner.NOBODY,

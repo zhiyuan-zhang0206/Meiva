@@ -363,43 +363,6 @@ def _stage_abort_result(
     )
 
 
-def _stop_first_phase(
-    targets: Sequence[RootTarget],
-    client: RootControlClient,
-    *,
-    archive: ReleaseArchive,
-    include_bridges: bool,
-    force: bool,
-    drain_timeout_s: float,
-    health_timeout_s: float,
-    web_health_timeout_s: float,
-) -> FleetOperationResult | None:
-    stop_req = RootLifecycleRequest(
-        include_bridges=include_bridges,
-        drain_timeout_s=0.0 if force else drain_timeout_s,
-        health_timeout_s=health_timeout_s,
-        web_health_timeout_s=web_health_timeout_s,
-    )
-    stop_results = _run_remote_then_local(
-        targets,
-        lambda target: _lifecycle_one(target, client, stop_req, action="stop"),
-        skip_reason="skipped local stop because a remote host failed",
-    )
-    if all(item.ok for item in stop_results):
-        return None
-    ordered = _order_like(targets, stop_results)
-    failed_nodes = [item.node for item in ordered if not item.ok]
-    return FleetOperationResult(
-        action="update",
-        ok=False,
-        hosts=ordered,
-        release_id=archive.release_id,
-        sha=archive.sha,
-        aborted_before_activate=True,
-        summary=f"aborted before activate: --stop-first failed on {', '.join(failed_nodes)}",
-    )
-
-
 def _activate_phase(
     targets: Sequence[RootTarget],
     client: RootControlClient,
@@ -436,15 +399,13 @@ def fleet_update(
     *,
     archive: ReleaseArchive,
     stage_only: bool = False,
-    stop_first: bool = False,
     force: bool = False,
     include_bridges: bool = True,
-    prune: bool = True,
     drain_timeout_s: float = 120.0,
     health_timeout_s: float = 180.0,
     web_health_timeout_s: float = 30.0,
 ) -> FleetOperationResult:
-    """Stage across all targets fail-closed, optionally stop, then activate remotes before local."""
+    """Stage across all targets fail-closed, then activate remotes before local."""
     stage_results = _run_parallel(
         targets,
         lambda target: _stage_one(
@@ -468,25 +429,10 @@ def fleet_update(
             summary=f"staged {archive.release_id} on {len(ordered)} host(s)",
         )
 
-    if stop_first:
-        aborted = _stop_first_phase(
-            targets,
-            client,
-            archive=archive,
-            include_bridges=include_bridges,
-            force=force,
-            drain_timeout_s=drain_timeout_s,
-            health_timeout_s=health_timeout_s,
-            web_health_timeout_s=web_health_timeout_s,
-        )
-        if aborted is not None:
-            return aborted
-
     activate_req = RootActivateRequest(
         release_id=archive.release_id,
         include_bridges=include_bridges,
         force=force,
-        prune=prune,
         drain_timeout_s=0.0 if force else drain_timeout_s,
         health_timeout_s=health_timeout_s,
         web_health_timeout_s=web_health_timeout_s,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import shutil
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 from base.api_contracts.host.root import (
@@ -467,10 +467,6 @@ def _load_staged_release(
     return release_id, record.commit, bridges, bridge_python
 
 
-def _noop_prune(_keep_releases: int, _layout: HostLayout) -> dict[str, list[str]]:
-    return {"releases": [], "shared_pools": []}
-
-
 def _run_host_activation(
     spec: ActivateSpec,
     effects: RootEffects,
@@ -508,8 +504,7 @@ def activate_release(
             effective_force=effective_force,
             uid=effects.uid,
         )
-        host_effects = effects if req.prune else replace(effects, prune=_noop_prune)
-        restarted_services = _run_host_activation(spec, host_effects)
+        restarted_services = _run_host_activation(spec, effects)
         if bridges:
             restarted_bridges = _activate_bridges(
                 bridges,
@@ -517,12 +512,11 @@ def activate_release(
                 timeout_s=req.health_timeout_s,
                 effects=effects,
             )
-            if req.prune:
-                _prune_old_bridge_releases(
-                    config,
-                    current_release=_link_name(layout.current_link),
-                    previous_release=_link_name(layout.previous_link),
-                )
+            _prune_old_bridge_releases(
+                config,
+                current_release=_link_name(layout.current_link),
+                previous_release=_link_name(layout.previous_link),
+            )
         _maybe_remove_staging(layout, release_id)
     except Exception as exc:
         return RootActivateReply(

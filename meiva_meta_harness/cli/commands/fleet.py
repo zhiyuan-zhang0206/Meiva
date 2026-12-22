@@ -1,32 +1,15 @@
-"""Zero-SSH `meiva fleet status|stop|start|update` commands over `meiva-root` HTTP."""
+"""`meiva fleet status` over `meiva-root` HTTP, and the output shared with the lifecycle verbs."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Sequence
 from contextlib import AbstractContextManager, nullcontext
-from pathlib import Path
 
-from base.api_contracts.host.root import RootLifecycleRequest
 from meiva_meta_harness.cli.database.runtime import CommandRuntime
-from meiva_meta_harness.host_root.archive import (
-    ArchiveGitRunner,
-    build_release_archive,
-    default_archive_git,
-)
 from meiva_meta_harness.host_root.client import RootControlClient
-from meiva_meta_harness.host_root.orchestrate import (
-    FleetOperationResult,
-    fleet_start,
-    fleet_status,
-    fleet_stop,
-    fleet_update,
-)
-from meiva_meta_harness.host_root.targets import (
-    RootTarget,
-    parse_host_selector,
-    resolve_fleet_root_targets,
-)
+from meiva_meta_harness.host_root.orchestrate import FleetOperationResult, fleet_status
+from meiva_meta_harness.host_root.targets import parse_host_selector, resolve_fleet_root_targets
 
 
 def client_context(
@@ -34,29 +17,6 @@ def client_context(
 ) -> AbstractContextManager[RootControlClient]:
     """Use an injected client without closing it, or open and close a fresh one."""
     return RootControlClient() if root_client is None else nullcontext(root_client)
-
-
-def build_lifecycle_request(
-    *,
-    timeout_s: float | None,
-    force: bool = False,
-    skip_bridges: bool = False,
-    is_stop: bool = False,
-) -> RootLifecycleRequest:
-    """Build a `RootLifecycleRequest` from CLI flags."""
-    if is_stop:
-        drain = 0.0 if force else (120.0 if timeout_s is None else timeout_s)
-        return RootLifecycleRequest(
-            include_bridges=not skip_bridges,
-            drain_timeout_s=drain,
-        )
-    health = 180.0 if timeout_s is None else timeout_s
-    web_health = 30.0 if timeout_s is None else timeout_s
-    return RootLifecycleRequest(
-        include_bridges=not skip_bridges,
-        health_timeout_s=health,
-        web_health_timeout_s=web_health,
-    )
 
 
 def format_operation_result(result: FleetOperationResult, *, as_json: bool) -> str:
@@ -93,62 +53,6 @@ def emit_error(
     return 1
 
 
-def _resolve_targets(
-    runtime: CommandRuntime, hosts: Sequence[str] | None
-) -> tuple[RootTarget, ...]:
-    parsed_hosts = parse_host_selector(hosts)
-    return resolve_fleet_root_targets(
-        runtime.host_home,
-        user_home=runtime.session.user_home,
-        hosts=parsed_hosts,
-    )
-
-
-def run_update_for_targets(
-    runtime: CommandRuntime,
-    targets: Sequence[RootTarget],
-    *,
-    label: str,
-    repo: Path | None = None,
-    ref: str = "HEAD",
-    stage_only: bool = False,
-    stop_first: bool = False,
-    force: bool = False,
-    skip_bridges: bool = False,
-    no_prune: bool = False,
-    timeout_s: float | None = None,
-    as_json: bool = False,
-    root_client: RootControlClient | None = None,
-    run_git: ArchiveGitRunner = default_archive_git,
-) -> int:
-    repo_path = runtime.checkout if repo is None else repo
-    try:
-        with runtime.scratch.make(prefix="meiva-release-") as scratch_dir:
-            archive = build_release_archive(
-                repo_path,
-                ref,
-                scratch_dir / "release.tar.gz",
-                run_git=run_git,
-            )
-            with client_context(root_client) as client:
-                result = fleet_update(
-                    targets,
-                    client,
-                    archive=archive,
-                    stage_only=stage_only,
-                    stop_first=stop_first,
-                    force=force,
-                    include_bridges=not skip_bridges,
-                    prune=not no_prune,
-                    health_timeout_s=180.0 if timeout_s is None else timeout_s,
-                    web_health_timeout_s=30.0 if timeout_s is None else timeout_s,
-                )
-    except (OSError, RuntimeError, ValueError) as exc:
-        return emit_error(runtime, label=label, exc=exc, as_json=as_json)
-    print(format_operation_result(result, as_json=as_json), file=runtime.terminal.stdout)
-    return 0 if result.ok else 1
-
-
 def cmd_fleet_status(
     runtime: CommandRuntime,
     *,
@@ -157,7 +61,11 @@ def cmd_fleet_status(
     root_client: RootControlClient | None = None,
 ) -> int:
     try:
-        targets = _resolve_targets(runtime, hosts)
+        targets = resolve_fleet_root_targets(
+            runtime.host_home,
+            user_home=runtime.session.user_home,
+            hosts=parse_host_selector(hosts),
+        )
         with client_context(root_client) as client:
             result = fleet_status(targets, client)
     except (OSError, RuntimeError, ValueError) as exc:
@@ -166,95 +74,9 @@ def cmd_fleet_status(
     return 0 if result.ok else 1
 
 
-def cmd_fleet_stop(
-    runtime: CommandRuntime,
-    *,
-    hosts: Sequence[str] | None = None,
-    force: bool = False,
-    timeout_s: float | None = None,
-    skip_bridges: bool = False,
-    as_json: bool = False,
-    root_client: RootControlClient | None = None,
-) -> int:
-    try:
-        targets = _resolve_targets(runtime, hosts)
-        req = build_lifecycle_request(
-            timeout_s=timeout_s, force=force, skip_bridges=skip_bridges, is_stop=True
-        )
-        with client_context(root_client) as client:
-            result = fleet_stop(targets, client, req)
-    except (OSError, RuntimeError, ValueError) as exc:
-        return emit_error(runtime, label="meiva fleet stop", exc=exc, as_json=as_json)
-    print(format_operation_result(result, as_json=as_json), file=runtime.terminal.stdout)
-    return 0 if result.ok else 1
-
-
-def cmd_fleet_start(
-    runtime: CommandRuntime,
-    *,
-    hosts: Sequence[str] | None = None,
-    timeout_s: float | None = None,
-    skip_bridges: bool = False,
-    as_json: bool = False,
-    root_client: RootControlClient | None = None,
-) -> int:
-    try:
-        targets = _resolve_targets(runtime, hosts)
-        req = build_lifecycle_request(timeout_s=timeout_s, skip_bridges=skip_bridges)
-        with client_context(root_client) as client:
-            result = fleet_start(targets, client, req)
-    except (OSError, RuntimeError, ValueError) as exc:
-        return emit_error(runtime, label="meiva fleet start", exc=exc, as_json=as_json)
-    print(format_operation_result(result, as_json=as_json), file=runtime.terminal.stdout)
-    return 0 if result.ok else 1
-
-
-def cmd_fleet_update(
-    runtime: CommandRuntime,
-    *,
-    repo: Path | None = None,
-    ref: str = "HEAD",
-    hosts: Sequence[str] | None = None,
-    stage_only: bool = False,
-    stop_first: bool = False,
-    force: bool = False,
-    skip_bridges: bool = False,
-    no_prune: bool = False,
-    timeout_s: float | None = None,
-    as_json: bool = False,
-    root_client: RootControlClient | None = None,
-    run_git: ArchiveGitRunner = default_archive_git,
-) -> int:
-    try:
-        targets = _resolve_targets(runtime, hosts)
-    except (OSError, RuntimeError, ValueError) as exc:
-        return emit_error(runtime, label="meiva fleet update", exc=exc, as_json=as_json)
-    return run_update_for_targets(
-        runtime,
-        targets,
-        label="meiva fleet update",
-        repo=repo,
-        ref=ref,
-        stage_only=stage_only,
-        stop_first=stop_first,
-        force=force,
-        skip_bridges=skip_bridges,
-        no_prune=no_prune,
-        timeout_s=timeout_s,
-        as_json=as_json,
-        root_client=root_client,
-        run_git=run_git,
-    )
-
-
 __all__ = [
-    "build_lifecycle_request",
     "client_context",
-    "cmd_fleet_start",
     "cmd_fleet_status",
-    "cmd_fleet_stop",
-    "cmd_fleet_update",
     "emit_error",
     "format_operation_result",
-    "run_update_for_targets",
 ]

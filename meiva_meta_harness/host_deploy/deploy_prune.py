@@ -6,14 +6,14 @@ only after the ``active`` status is durable. A failure here never changes the ac
 
 from __future__ import annotations
 
+import json
 import logging
 import shutil
 from collections.abc import Callable
 from pathlib import Path
 
 from .contracts import HostLayout
-from .deploy_timings import StageRecorder, merge_into_status
-from .fs_ops import prune_releases
+from .fs_ops import prune_releases, read_deploy_status, write_text_atomic
 from .shared_pools import prune_shared_pools
 
 _log = logging.getLogger(__name__)
@@ -49,30 +49,20 @@ def run_post_active_prune(
     keep_releases: int,
     layout: HostLayout,
     *,
-    recorder: StageRecorder,
     status_path: Path,
     prune: PruneFn = prune_superseded,
 ) -> None:
-    """Prune, then record ``prune_s`` and what was removed in the status document and events."""
+    """Prune, then record what was removed in the status document."""
     summary: dict[str, list[str]] = {}
     status = "ok"
     try:
-        with recorder.stage("prune") as meta:
-            summary = prune(keep_releases, layout)
-            meta.update({f"{k}_removed": len(v) for k, v in summary.items()})
+        summary = prune(keep_releases, layout)
     except Exception:
         status = "failed"
         _log.warning("Post-activation prune failed for %s", release_id, exc_info=True)
-    stages = [s for s in recorder.stages() if s["name"] == "prune"]
-    duration = stages[-1]["duration_s"] if stages else None
     try:
-        merge_into_status(
-            status_path,
-            recorder.stages(),
-            extra={
-                "prune_pending": False,
-                "prune": {"status": status, "prune_s": duration, "removed": summary},
-            },
-        )
+        doc = read_deploy_status(status_path) or {}
+        doc.update(prune_pending=False, prune={"status": status, "removed": summary})
+        write_text_atomic(status_path, json.dumps(doc, indent=2) + "\n")
     except OSError:
         _log.warning("Could not record prune result for %s", release_id, exc_info=True)

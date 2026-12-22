@@ -1,11 +1,9 @@
-exports = ["__init__.py", "cli.py", "composition", "contracts.py", "deploy_report.py", "harness_deploy.py", "node_deploy.py", "owner_only.py", "plist.py"]
+exports = ["__init__.py", "cli.py", "composition", "plist.py"]
 
 [uses]
 "__main__.py" = ["cli.py"]
-"cli.py" = ["contracts.py", "deploy_report.py", "fs_ops.py", "harness_deploy.py", "node_deploy.py", "plist.py"]
-"deploy_report.py" = ["contracts.py"]
+"cli.py" = ["plist.py"]
 
 [roots]
 "__main__.py" = { kinds = ["argv"], why = "the `__main__` guard reads argv[1:] once and hands it to main" }
-"cli.py" = { kinds = ["argv", "environ", "home", "pid"], why = "deployment command reads its arguments and environment and resolves account and Host homes" }
-"node_deploy.py" = { kinds = ["clock", "environ", "home", "pid", "platform"], why = "host deployer helpers read UTC timestamps for release IDs and timeouts, resolve default home paths, choose the platform supervisor, and run detached activation/launchctl commands" }
+"cli.py" = { kinds = ["argv", "environ", "home", "pid"], why = "the staged preflight reads its arguments and environment and resolves account and Host homes" }

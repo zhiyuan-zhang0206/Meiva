@@ -332,7 +332,6 @@ PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] =
             meiva_home_env=MEIVA_HOME_ENV,
         ),
         _process_lifecycle.ProcessKind.DEPLOY_CHILD: _DEPLOY_CHILD_RECIPE,
-        _process_lifecycle.ProcessKind.DEPLOY_DETACHED: _DEPLOY_CHILD_RECIPE,
         _process_lifecycle.ProcessKind.MEIVA_HARNESS: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNCHANGED,

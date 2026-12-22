@@ -180,9 +180,9 @@ def test_run_bounded_timeout_kills_the_whole_tree_and_keeps_partial_output(
     assert _wait_dead(grandchild_pid)
 
 
-def test_detached_deploy_owns_its_session_and_logs_output(tmp_path: Path) -> None:
-    log = tmp_path / "deploy" / "child.log"
-    proc = spawn_logged(ProcessKind.DEPLOY_DETACHED, _argv("session"), log, env={})
+def test_spawn_logged_owns_its_session_and_logs_output(tmp_path: Path) -> None:
+    log = tmp_path / "browser" / "child.log"
+    proc = spawn_logged(ProcessKind.CHROME, _argv("session"), log, env={})
     try:
         assert proc.wait(timeout=10) == 0
         pid, pgid, sid = (int(value) for value in log.read_text().split())

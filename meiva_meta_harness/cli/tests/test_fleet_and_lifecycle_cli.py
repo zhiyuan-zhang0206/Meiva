@@ -26,10 +26,7 @@ from base.api_contracts.host.root import (
     RootStatusReply,
 )
 from meiva_meta_harness.cli.commands.fleet import (
-    cmd_fleet_start,
     cmd_fleet_status,
-    cmd_fleet_stop,
-    cmd_fleet_update,
 )
 from meiva_meta_harness.cli.commands.host_lifecycle import (
     cmd_host_start,
@@ -91,8 +88,7 @@ _JSON_DICT = TypeAdapter(dict[str, object])
 
 class _FleetParsedArgs(argparse.Namespace):
     hosts: list[str]
-    no_prune: bool
-    stop_first: bool
+    all_hosts: bool
     as_json: bool
 
 
@@ -197,36 +193,25 @@ def test_unified_and_fleet_parser_contracts() -> None:
         "--repo",
         "--ref",
         "--stage-only",
-        "--stop-first",
         "--force",
         "--skip-bridges",
-        "--no-prune",
         "--timeout-s",
         "--json",
     } <= opts[("meiva", "update")]
-    for sub in ("status", "stop", "start", "update"):
-        assert {"--hosts", "--json"} <= opts[("meiva", "fleet", sub)]
+    for verb in ("start", "stop", "update"):
+        assert {"--hosts", "--all"} <= opts[("meiva", verb)]
+    assert {"--hosts", "--json"} <= opts[("meiva", "fleet", "status")]
 
     parser = build_parser()
     parsed = _FleetParsedArgs()
     _ = parser.parse_args(
-        [
-            "fleet",
-            "update",
-            "--hosts",
-            "mini,air",
-            "--hosts",
-            "air",
-            "--no-prune",
-            "--stop-first",
-            "--json",
-        ],
-        namespace=parsed,
+        ["update", "--hosts", "mini,air", "--hosts", "air", "--json"], namespace=parsed
     )
     assert parsed.hosts == ["mini,air", "air"]
-    assert parsed.no_prune is True
-    assert parsed.stop_first is True
+    assert parsed.all_hosts is False
     assert parsed.as_json is True
+    with pytest.raises(SystemExit):
+        _ = parser.parse_args(["update", "--all", "--hosts", "air"])
 
     for bad in ("0", "-5", "nan", "inf"):
         with pytest.raises(SystemExit) as exited:
@@ -264,16 +249,16 @@ def test_local_update_command(command_runtime: CommandRuntime, tmp_path: Path) -
             rt,
             repo=repo,
             ref="HEAD",
-            stop_first=True,
-            no_prune=True,
             as_json=True,
             root_client=client,
         )
         assert rc == 0
-        assert [c[1] for c in calls] == [ROOT_STAGE_PATH, ROOT_STOP_PATH, ROOT_ACTIVATE_PATH]
+        assert [(c[0], c[1]) for c in calls] == [
+            ("mini", ROOT_STAGE_PATH),
+            ("mini", ROOT_ACTIVATE_PATH),
+        ]
         assert calls[-1][2] is not None
         assert calls[-1][2]["release_id"] == f"rel-{sha[:10]}"
-        assert calls[-1][2]["prune"] is False
 
 
 def test_fleet_status_stop_start_cli(command_runtime: CommandRuntime, tmp_path: Path) -> None:
@@ -289,10 +274,10 @@ def test_fleet_status_stop_start_cli(command_runtime: CommandRuntime, tmp_path: 
     with httpx.Client(transport=_mock_transport(calls, host_healthy=True)) as http:
         client = RootControlClient(client=http)
         assert cmd_fleet_status(rt, root_client=client) == 0
-        assert cmd_fleet_stop(rt, root_client=client) == 0
+        assert cmd_host_stop(rt, all_hosts=True, root_client=client) == 0
         stop_nodes = [n for n, p, _ in calls if p == ROOT_STOP_PATH]
         assert stop_nodes == ["air", "mini"]
-        assert cmd_fleet_start(rt, root_client=client) == 0
+        assert cmd_host_start(rt, all_hosts=True, root_client=client) == 0
 
 
 def test_fleet_update_cli_stage_abort_and_remote_before_local(
@@ -305,16 +290,13 @@ def test_fleet_update_cli_stage_abort_and_remote_before_local(
 
     with httpx.Client(transport=_mock_transport(calls, stage_fail={"air"})) as http:
         client = RootControlClient(client=http)
-        assert cmd_fleet_update(rt, repo=repo, ref="HEAD", as_json=True, root_client=client) == 1
+        assert cmd_host_update(rt, repo=repo, all_hosts=True, as_json=True, root_client=client) == 1
         assert all(p == ROOT_STAGE_PATH for _, p, _ in calls)
 
     calls.clear()
     with httpx.Client(transport=_mock_transport(calls)) as http:
         client = RootControlClient(client=http)
-        assert (
-            cmd_fleet_update(rt, repo=repo, ref="HEAD", hosts=("mini,air",), root_client=client)
-            == 0
-        )
+        assert cmd_host_update(rt, repo=repo, hosts=("mini,air",), root_client=client) == 0
         act_nodes = [n for n, p, _ in calls if p == ROOT_ACTIVATE_PATH]
         assert act_nodes == ["air", "mini"]
 

@@ -155,6 +155,7 @@ def test_load_root_config_bind_and_port_checks(tmp_path: Path) -> None:
         "host": "10.10.20.30",
         "port": 18442,
         "protected_peer_network": "10.0.0.0/8",
+        "endpoints": {},
     }
     _write_host_json(host_home, tailnet_payload)
     cfg = load_root_config(host_home, user_home=user_home)
@@ -162,13 +163,13 @@ def test_load_root_config_bind_and_port_checks(tmp_path: Path) -> None:
     assert cfg.root_port == 19283
 
     public_payload = _base_payload(tmp_path)
-    public_payload["peer"] = {"host": "8.8.8.8", "port": 18442}
+    public_payload["peer"] = {"host": "8.8.8.8", "port": 18442, "endpoints": {}}
     _write_host_json(host_home, public_payload)
-    with pytest.raises(ValueError, match="neither loopback nor inside protected_peer_network"):
+    with pytest.raises(ValueError, match="must bind to loopback or its protected peer network"):
         _ = load_root_config(host_home, user_home=user_home)
 
     collide_peer = _base_payload(tmp_path, root_port=18442)
-    collide_peer["peer"] = {"host": "127.0.0.1", "port": 18442}
+    collide_peer["peer"] = {"host": "127.0.0.1", "port": 18442, "endpoints": {}}
     _write_host_json(host_home, collide_peer)
     with pytest.raises(ValueError, match=r"peer\.port"):
         _ = load_root_config(host_home, user_home=user_home)

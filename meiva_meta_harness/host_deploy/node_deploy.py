@@ -2,47 +2,20 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
-from urllib.parse import urlsplit
 
 import httpx
 
-from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.process_lifecycle import DeployOperation, ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
-from meiva.support.credentials import relative_credentials_path
-from meiva_meta_harness.host.host_bootstrap import DEFAULT_HOST_PORT, meiva_token_file
-from meiva_meta_harness.host.system.process_supervisor import ProcessSupervisor
+from meiva_meta_harness.host.host_bootstrap import meiva_token_file
 
-from .config import DEFAULT_EXTRA_PATH, LocalDeployConfig
-from .contracts import (
-    Clock,
-    DeployResult,
-    DetachedSpawner,
-    HostLayout,
-    Monotonic,
-    PruneResult,
-    Sleep,
-    SubprocessRunner,
-    UrlProbe,
-    format_release_id,
-)
-from .fs_ops import (
-    default_probe_url,
-    default_run_subprocess,
-    default_spawn_detached,
-    prune_releases,
-    read_symlink_target,
-    write_deploy_status,
-)
-from .meiva_entry import write_release_entry
-from .plist import web_plist_label
-from .shared_pools import install_unit_venv, install_web_output
+from .config import LocalDeployConfig
+from .contracts import HostLayout, SubprocessRunner
 
 PREFLIGHT_SCRIPT: Final[str] = (
     "import pathlib, sys; "
@@ -51,46 +24,6 @@ PREFLIGHT_SCRIPT: Final[str] = (
     "import meiva_meta_harness.browser_http.external_mcp.router; "
     "read_bootstrap_config(pathlib.Path(sys.argv[2]), home=pathlib.Path(sys.argv[1]))"
 )
-
-
-# The Agent registry tables belong to the host.db schema owner; this package cannot import
-# host_runtime, and `test_host_registry.py` checks that both read the same Agents.
-_REGISTRY_MARKER_SQL: Final[str] = (
-    "SELECT 1 FROM host_registry_documents WHERE name = 'registry_import'"
-)
-_REGISTRY_ACTIVE_SQL: Final[str] = (
-    "SELECT agent_uuid FROM host_agent_registry"
-    " WHERE kind IN ('configured', 'managed') AND status = 'active' ORDER BY position"
-)
-
-
-class AgentRegistryMissingError(RuntimeError):
-    """The home's host.db has no seeded Agent registry."""
-
-
-def read_active_agent_ids(home: Path) -> tuple[str, ...]:
-    """The active local Agents from the seeded host.db registry."""
-    from meiva_meta_harness.storage.schemas.host import HOST_DB
-
-    database = home / "state" / "host.db"
-    if database.is_file():
-        with HOST_DB.read(database, timeout_s=2.0) as conn:
-            if conn.execute(_REGISTRY_MARKER_SQL).fetchone() is not None:
-                rows = object_of(conn.execute(_REGISTRY_ACTIVE_SQL).fetchall)
-                return tuple(_text_column(row) for row in _rows(rows))
-    raise AgentRegistryMissingError(f"{database} has no Agent registry; seed the host registry")
-
-
-def _rows(rows: object) -> list[object]:
-    if not is_object_list(rows):
-        raise TypeError("host_agent_registry returned no row list")
-    return rows
-
-
-def _text_column(row: object) -> str:
-    if isinstance(row, tuple) and row and isinstance(row[0], str):
-        return row[0]
-    raise TypeError(f"host_agent_registry returned an invalid agent_uuid row: {row!r}")
 
 
 def run_backend_preflight(
@@ -204,126 +137,6 @@ def run_host_preflight(
         raise RuntimeError(f"host preflight failed: {lines[-1] if lines else f'exit={code}'}")
 
 
-@dataclass(slots=True)
-class CoreHostDeployer:
-    home: Path
-    config_path: Path
-    user_home: Path
-    supervisor: ProcessSupervisor
-    clock: Clock
-    monotonic: Monotonic
-    sleep: Sleep
-    uid: int
-    run_subprocess: SubprocessRunner = default_run_subprocess
-    probe_url: UrlProbe = default_probe_url
-    spawn_detached: DetachedSpawner = default_spawn_detached
-    path_env: str = DEFAULT_EXTRA_PATH
-
-    @property
-    def releases_dir(self) -> Path:
-        return self.home / "releases"
-
-    @property
-    def current_link(self) -> Path:
-        return self.home / "current"
-
-    @property
-    def previous_link(self) -> Path:
-        return self.home / "previous"
-
-    def _status_path(self, release_id: str) -> Path:
-        return self.home / "state" / "deploy-runs" / f"{release_id}.json"
-
-    def _write_status(self, result: DeployResult) -> None:
-        write_deploy_status(self._status_path(result.release_id), result, now=self.clock())
-
-    def stage(
-        self,
-        source: Path,
-        *,
-        release_id: str | None = None,
-        sha: str | None = None,
-    ) -> DeployResult:
-        src = source.resolve(strict=True)
-        chosen_id = format_release_id("rel-", release_id=release_id, sha=sha, now=self.clock())
-        release_dir = self.releases_dir / chosen_id
-        layout = HostLayout(self.home)
-        inputs = read_deploy_host_inputs(self.config_path, home=self.home)
-        config = inputs.deploy
-        meiva_home = config.meiva_home_for(user_home=self.user_home)
-        release_dir.mkdir(parents=True, mode=0o700)
-        try:
-            _ = install_unit_venv(
-                source=src,
-                release_dir=release_dir,
-                unit="meiva-meta-harness",
-                config=config,
-                homes=ProcessHomes(self.user_home, self.home, meiva_home),
-                run=self.run_subprocess,
-                expected_sha=sha,
-            )
-            _ = write_release_entry(release_dir)
-            agents = self.user_home / "Library/LaunchAgents"
-            web_enabled = (
-                config.web_label is not None
-                or (agents / f"{web_plist_label(inputs.node)}.plist").is_file()
-            )
-            if web_enabled:
-                install_web_output(src, release_dir)
-            preflight_home = release_dir / ".preflight-meiva-home"
-            try:
-                run_backend_preflight(
-                    venv_python=release_dir / ".venv/bin/python",
-                    release_dir=release_dir,
-                    home=self.home,
-                    config_path=self.config_path,
-                    user_home=self.user_home,
-                    meiva_home=preflight_home,
-                    path_env=self.path_env,
-                    run_subprocess=self.run_subprocess,
-                    network=config.env,
-                )
-                run_host_preflight(
-                    venv_python=release_dir / ".venv/bin/python",
-                    release_dir=release_dir,
-                    home=self.home,
-                    user_home=self.user_home,
-                    meiva_home=preflight_home,
-                    out=host_plist_path(layout, chosen_id),
-                    path_env=self.path_env,
-                    run_subprocess=self.run_subprocess,
-                    network=config.env,
-                )
-            finally:
-                shutil.rmtree(preflight_home, ignore_errors=True)
-        except Exception:
-            shutil.rmtree(release_dir, ignore_errors=True)
-            raise
-
-        result = DeployResult(
-            release_id=chosen_id,
-            status="staged",
-            current_target=str(target)
-            if (target := read_symlink_target(self.current_link))
-            else None,
-            previous_target=str(prev)
-            if (prev := read_symlink_target(self.previous_link))
-            else None,
-            message=f"Staged release {chosen_id} and passed preflight",
-        )
-        self._write_status(result)
-        return result
-
-    def prune(self, *, keep: int = 5, dry_run: bool = False) -> PruneResult:
-        return prune_releases(
-            self.releases_dir,
-            current_link=self.current_link,
-            previous_link=self.previous_link,
-            keep=keep,
-            dry_run=dry_run,
-        )
-
-
 HttpPost = Callable[[str, Mapping[str, object], str | None, float], tuple[int, dict[str, object]]]
 
 
@@ -343,110 +156,6 @@ def default_http_post(
     except ValueError:
         return response.status_code, {}
     return response.status_code, parsed if is_object_dict(parsed) else {}
-
-
-def _configured_document(config_path: Path) -> dict[str, object] | None:
-    if not config_path.is_file():
-        return None
-    try:
-        parsed = object_of(json.loads, config_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise ValueError(f"Cannot read host config {config_path}: {exc}") from None
-    if not is_object_dict(parsed):
-        raise ValueError(f"{config_path} is not a JSON object")
-    return parsed
-
-
-def read_configured_credentials_file(config_path: Path, *, home: Path) -> str | None:
-    """The absolute credentials file named by `host.json` `credentials_file`, or None."""
-    doc = _configured_document(config_path)
-    if doc is None:
-        return None
-    configured = doc.get("credentials_file")
-    if configured is None:
-        return None
-    if not isinstance(configured, str) or not configured:
-        raise ValueError(f"{config_path} credentials_file must be a relative path string")
-    return str((home / relative_credentials_path(Path(configured))).resolve())
-
-
-def read_configured_deploy(config_path: Path) -> LocalDeployConfig | None:
-    """The validated deploy section of a host config, or None when it names none."""
-    doc = _configured_document(config_path)
-    if doc is None:
-        return None
-    deploy = doc.get("deploy")
-    if deploy is None:
-        return None
-    if not is_object_dict(deploy):
-        raise ValueError(f"{config_path} deploy must be a JSON object")
-    return LocalDeployConfig.model_validate_json(json.dumps(deploy))
-
-
-def read_configured_node(config_path: Path) -> str | None:
-    """The node name in a host config, or None when the file does not name one."""
-    doc = _configured_document(config_path)
-    if doc is None:
-        return None
-    node = doc.get("node")
-    if node is None:
-        return None
-    if not isinstance(node, str) or not node:
-        raise ValueError(f"{config_path} node must be a non-empty string")
-    return node
-
-
-@dataclass(frozen=True, slots=True)
-class DeployHostInputs:
-    """The typed host values the deploy tooling reads from `host.json`."""
-
-    node: str
-    deploy: LocalDeployConfig
-    credentials_file: Path | None
-    memory_search_uri: str | None
-
-
-def read_deploy_host_inputs(config_path: Path, *, home: Path) -> DeployHostInputs:
-    """Read and validate the deploy owner inputs from one host.json; malformed input fails."""
-    doc = _configured_document(config_path)
-    if doc is None:
-        raise ValueError(f"Host config does not exist: {config_path}")
-    node = read_configured_node(config_path)
-    if node is None:
-        raise ValueError(f"{config_path} has no node name")
-    deploy = read_configured_deploy(config_path)
-    if deploy is None:
-        raise ValueError(f"{config_path} has no deploy section")
-    credentials = read_configured_credentials_file(config_path, home=home)
-    memory_search_uri = doc.get("memory_search_uri")
-    if memory_search_uri is not None:
-        if not isinstance(memory_search_uri, str) or not memory_search_uri.strip():
-            raise ValueError(f"{config_path} memory_search_uri must be a non-empty URL string")
-        memory_search_uri = memory_search_uri.strip().rstrip("/")
-        parsed = urlsplit(memory_search_uri)
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            raise ValueError(f"{config_path} memory_search_uri must be an http(s) URL")
-    return DeployHostInputs(
-        node=node,
-        deploy=deploy,
-        credentials_file=None if credentials is None else Path(credentials),
-        memory_search_uri=memory_search_uri,
-    )
-
-
-def running_host_local_endpoint(config_path: Path) -> tuple[int, Path]:
-    """The running host's local listener port and unified `meiva.token` path.
-
-    The bootstrap names `port` only to differ from `DEFAULT_HOST_PORT`. A malformed `port`
-    raises instead of guessing.
-    """
-    doc = object_of(json.loads, config_path.read_text(encoding="utf-8"))
-    if not is_object_dict(doc):
-        raise ValueError(f"{config_path} is not a JSON object")
-    port = doc.get("port", DEFAULT_HOST_PORT)
-    if type(port) is not int or not 0 < port < 65536:
-        raise ValueError(f"{config_path} has an invalid local listener port")
-    return port, meiva_token_file(config_path.parent)
 
 
 def read_local_token(config_path: Path) -> str | None:

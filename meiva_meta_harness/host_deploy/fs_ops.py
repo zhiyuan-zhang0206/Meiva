@@ -14,7 +14,7 @@ import httpx
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.env.lifecycle import child_environment, run_bounded, spawn_logged
+from base.host.env.lifecycle import child_environment, run_bounded
 from base.host.env.process_lifecycle import DeployOperation, ProcessKind, deploy_timeout_s
 from meiva_meta_harness.host.git.gitenv import git_env
 
@@ -58,15 +58,6 @@ def write_text_atomic(path: Path, text: str, *, mode: int = 0o644) -> None:
     write_bytes_atomic(path, text.encode("utf-8"), mode=mode)
 
 
-# Keys a later status write keeps from the earlier document unless it supplies its own: the
-# timing record must survive the terminal status overwrite.
-CARRIED_STATUS_KEYS: tuple[str, ...] = (
-    "stages",
-    "timings",
-    "prune",
-)
-
-
 def write_deploy_status(
     status_path: Path,
     result: DeployResult,
@@ -82,11 +73,6 @@ def write_deploy_status(
         "message": result.message,
         "updated_at": now.astimezone(UTC).isoformat().replace("+00:00", "Z"),
     }
-    prior = read_deploy_status(status_path)
-    if prior is not None:
-        for key in CARRIED_STATUS_KEYS:
-            if key in prior:
-                payload[key] = prior[key]
     if extra:
         payload.update(extra)
     write_text_atomic(status_path, json.dumps(payload, indent=2) + "\n")
@@ -160,11 +146,6 @@ def default_health_probe(url: str, timeout_s: float = 2.0) -> tuple[bool, str | 
         if isinstance(sha, str) and sha:
             return True, sha
     return True, None
-
-
-def default_spawn_detached(args: Sequence[str], log_path: Path) -> int:
-    kind = ProcessKind.DEPLOY_DETACHED
-    return spawn_logged(kind, args, log_path, env=child_environment(kind)).pid
 
 
 def default_disk_free_bytes(path: Path) -> int:

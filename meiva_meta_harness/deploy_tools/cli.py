@@ -1,3 +1,8 @@
+"""`python -m meiva_meta_harness.deploy_tools host preflight`, run by staging.
+
+The command name and flags are the contract with the release that stages this one.
+"""
+
 from __future__ import annotations
 
 import argparse
@@ -5,258 +10,44 @@ import json
 import os
 import sys
 from collections.abc import Sequence
-from dataclasses import asdict
 from pathlib import Path
 
 from base.paths.home import user_home as resolve_user_home
 from base.paths.host_home import host_home
-from meiva_meta_harness.deploy_tools.contracts import (
-    DeployResult,
-    HostLayout,
-    PruneResult,
-)
-from meiva_meta_harness.deploy_tools.deploy_report import inspect_release
-from meiva_meta_harness.deploy_tools.fs_ops import read_symlink_target
-from meiva_meta_harness.deploy_tools.harness_deploy import install_harness
-from meiva_meta_harness.deploy_tools.node_deploy import (
-    NodeDeployer,
-    activate_prepared_release,
-    build_default_deployer,
-)
 from meiva_meta_harness.deploy_tools.plist import run_host_preflight
 
 
-def _emit_deploy_result(res: DeployResult) -> None:
-    _ = sys.stdout.write(json.dumps(asdict(res), indent=2) + "\n")
+class _CliArgs(argparse.Namespace):
+    home: Path
+    out: Path
 
 
-def _emit_prune_result(res: PruneResult) -> None:
-    _ = sys.stdout.write(json.dumps(asdict(res), indent=2) + "\n")
-
-
-def _add_host_flags(sub: argparse.ArgumentParser, default_home: Path) -> None:
-    _ = sub.add_argument("--home", "--host-home", dest="home", type=Path, default=default_home)
-    _ = sub.add_argument("--config", type=Path, default=None)
-    _ = sub.add_argument("--user-home", type=Path, default=None)
-    _ = sub.add_argument("--port", type=int, default=None)
-
-
-def _register_host_commands(
-    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
-    default_home: Path,
-) -> None:
-    host_parser = subparsers.add_parser("host", help="Stage or activate agent-host.")
-    host_sub = host_parser.add_subparsers(dest="subcommand", required=True)
-
-    stage = host_sub.add_parser("stage")
-    _add_host_flags(stage, default_home)
-    _ = stage.add_argument("--source", type=Path, required=True)
-    _ = stage.add_argument("--release", default=None)
-    _ = stage.add_argument("--sha", default=None)
-
-    activate = host_sub.add_parser("activate")
-    _add_host_flags(activate, default_home)
-    _ = activate.add_argument("--release", required=True)
-    _ = activate.add_argument("--drain-timeout-s", type=float, default=120.0)
-    _ = activate.add_argument("--health-timeout-s", type=float, default=30.0)
-    _ = activate.add_argument("--force", action="store_true")
-    _ = activate.add_argument("--detached", action="store_true")
-
-    preflight = host_sub.add_parser(
+def main(argv: Sequence[str]) -> int:
+    user_home = resolve_user_home().resolve()
+    parser = argparse.ArgumentParser(description="Staged-release checks for a host deploy.")
+    host = parser.add_subparsers(dest="command", required=True).add_parser("host")
+    preflight = host.add_subparsers(dest="subcommand", required=True).add_parser(
         "preflight",
         help="Derive and validate the host plist inside the staged release during prepare.",
     )
     _ = preflight.add_argument(
-        "--home", "--host-home", dest="home", type=Path, default=default_home
+        "--home",
+        "--host-home",
+        dest="home",
+        type=Path,
+        default=host_home(os.environ, user_home=user_home),
     )
     _ = preflight.add_argument("--out", type=Path, required=True)
-
-    prune = host_sub.add_parser("prune")
-    _add_host_flags(prune, default_home)
-    _ = prune.add_argument("--keep", type=int, default=5)
-    mode = prune.add_mutually_exclusive_group()
-    _ = mode.add_argument("--apply", action="store_true", default=False)
-    _ = mode.add_argument("--dry-run", action="store_false", dest="apply")
-
-
-def _register_status(
-    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
-    default_home: Path,
-) -> None:
-    status = subparsers.add_parser("status", help="Inspect unified host layout.")
-    _ = status.add_argument("--host-home", "--home", dest="home", type=Path, default=default_home)
-
-
-def _register_inspect_command(
-    subparsers: argparse._SubParsersAction[argparse.ArgumentParser], default_home: Path
-) -> None:
-    inspect = subparsers.add_parser(
-        "inspect", help="Show the per-stage timing breakdown recorded for a release."
-    )
-    _ = inspect.add_argument("release_id")
-    _ = inspect.add_argument("--host-home", "--home", dest="home", type=Path, default=default_home)
-    _ = inspect.add_argument("--json", action="store_true", dest="as_json", default=False)
-
-
-class _CliArgs(argparse.Namespace):
-    command: str
-    subcommand: str
-    home: Path
-    config: Path | None
-    user_home: Path | None
-    launch_agents_dir: Path | None
-    port: int | None
-    source: Path
-    release: str | None
-    sha: str | None
-    harness_sha: str
-    drain_timeout_s: float
-    health_timeout_s: float
-    force: bool
-    detached: bool
-    keep: int
-    apply: bool
-    release_id: str
-    as_json: bool
-    out: Path
-
-
-def _run_host_command(args: _CliArgs, user_home: Path, argv: Sequence[str]) -> int:
-    if args.subcommand == "preflight":
-        try:
-            report = run_host_preflight(args.home, args.out, user_home=user_home, uid=os.geteuid())
-        except (ValueError, RuntimeError) as exc:
-            # Prepare reports the last line as its failure.
-            _ = sys.stderr.write(f"{exc}\n")
-            return 1
-        _ = sys.stdout.write(json.dumps(report, indent=2) + "\n")
-        return 0
-    deployer = build_default_deployer(
-        home=args.home,
-        config=args.config,
-        user_home=user_home if args.user_home is None else args.user_home,
-    )
-    if args.subcommand == "prune":
-        _emit_prune_result(deployer.prune(keep=args.keep, dry_run=not args.apply))
-        return 0
-    if args.subcommand == "stage":
-        res = deployer.stage(
-            args.source,
-            release_id=args.release,
-            sha=args.sha,
-        )
-    else:
-        return _switch_host_release(args, deployer, argv)
-    _emit_deploy_result(res)
-    return 0
-
-
-def _switch_host_release(args: _CliArgs, deployer: NodeDeployer, argv: Sequence[str]) -> int:
-    if args.release is None:
-        raise ValueError("--release is required")
-    release_id = args.release
-
-    detached_command = None
-    if args.detached:
-        detached_command = [
-            str(deployer.releases_dir / release_id / ".venv/bin/python"),
-            "-I",
-            "-B",
-            "-m",
-            "meiva_meta_harness.deploy_tools",
-            *(arg for arg in argv if arg != "--detached"),
-        ]
-    try:
-        result = activate_prepared_release(
-            deployer,
-            release_id,
-            drain_timeout_s=args.drain_timeout_s,
-            health_timeout_s=args.health_timeout_s,
-            force=args.force,
-            detached_command=detached_command,
-            port=args.port,
-        )
-    except NotImplementedError as exc:
-        _ = sys.stderr.write(f"{exc}\n")
-        return 1
-    _emit_deploy_result(result)
-    return int(result.status == "failed")
-
-
-def _run_status_command(host_home: Path) -> int:
-    layout = HostLayout(host_home.resolve())
-    releases = (
-        sorted(p.name for p in layout.releases_dir.iterdir() if p.is_dir())
-        if layout.releases_dir.is_dir()
-        else []
-    )
-    pools = layout.host_home / "shared"
-    payload = {
-        "host_home": str(layout.host_home),
-        "node_entry_installed": layout.node_entry_script.is_file(),
-        "web_entry_installed": layout.web_entry_script.is_file(),
-        "current": str(cur) if (cur := read_symlink_target(layout.current_link)) else None,
-        "previous": str(prev) if (prev := read_symlink_target(layout.previous_link)) else None,
-        "releases": releases,
-        "shared_pools": {
-            kind: sorted(p.name for p in (pools / kind).iterdir())
-            if (pools / kind).is_dir()
-            else []
-            for kind in ("node_modules", "web-builds")
-        },
-    }
-    _ = sys.stdout.write(json.dumps(payload, indent=2) + "\n")
-    return 0
-
-
-def _run_inspect_command(args: _CliArgs) -> int:
-    inspected = inspect_release(args.home, args.release_id)
-    if inspected is None:
-        _ = sys.stderr.write(f"No deploy record for {args.release_id} under {args.home}\n")
-        return 1
-    text, doc = inspected
-    _ = sys.stdout.write((json.dumps(doc, indent=2) if args.as_json else text) + "\n")
-    return 0
-
-
-def main(argv: Sequence[str]) -> int:
-    resolved_user_home = resolve_user_home().resolve()
-    default_home = host_home(os.environ, user_home=resolved_user_home)
-    parser = argparse.ArgumentParser(
-        description="Unified host layout, self-update, and LaunchAgent tooling."
-    )
-    subparsers = parser.add_subparsers(dest="command", required=True)
-    _register_host_commands(subparsers, default_home)
-    harness = subparsers.add_parser("harness", help="Install the independent Meiva Harness.")
-    install = harness.add_subparsers(dest="subcommand", required=True).add_parser("install")
-    _ = install.add_argument("--source", type=Path, required=True)
-    _ = install.add_argument("--sha", dest="harness_sha", required=True)
-    _ = install.add_argument("--host-home", dest="home", type=Path, required=True)
-    _register_status(subparsers, default_home)
-    _register_inspect_command(subparsers, default_home)
-
     args = _CliArgs()
     _ = parser.parse_args(list(argv), namespace=args)
-
-    if args.command == "harness":
-        from meiva_meta_harness.host_deploy import default_run_subprocess
-
-        result = install_harness(
-            source=args.source,
-            sha=args.harness_sha,
-            host_home=args.home,
-            user_home=resolved_user_home,
-            run=default_run_subprocess,
-        )
-        _ = sys.stdout.write(f"{result}\n")
-        return 0
-    if args.command == "status":
-        return _run_status_command(args.home)
-    if args.command == "inspect":
-        return _run_inspect_command(args)
-    if args.command == "host":
-        return _run_host_command(args, resolved_user_home, argv)
-    raise ValueError(f"unknown command {args.command}")
+    try:
+        report = run_host_preflight(args.home, args.out, user_home=user_home, uid=os.geteuid())
+    except (ValueError, RuntimeError) as exc:
+        # Prepare reports the last line as its failure.
+        _ = sys.stderr.write(f"{exc}\n")
+        return 1
+    _ = sys.stdout.write(json.dumps(report, indent=2) + "\n")
+    return 0
 
 
 if __name__ == "__main__":

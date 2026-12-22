@@ -2,20 +2,18 @@ from __future__ import annotations
 
 import json
 import plistlib
-import re
 import threading
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-import pytest
 from pydantic import TypeAdapter
 
 from base.host.env.process_lifecycle import DeployOperation
 from base.native_process.loaded_commit import RELEASE_RECORD
 from meiva_meta_harness.host.net.peer_exchange import HostQuiesceReply
 from meiva_meta_harness.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
-from meiva_meta_harness.host_deploy import deploy_prune, deploy_timings
+from meiva_meta_harness.host_deploy import deploy_prune
 from meiva_meta_harness.host_deploy.config import HostUnitConfig, LocalDeployConfig
 from meiva_meta_harness.host_deploy.contracts import (
     ActivateSpec,
@@ -29,15 +27,9 @@ from meiva_meta_harness.host_deploy.deploy_inputs import (
     tree_digest,
     write_input_marker,
 )
-from meiva_meta_harness.host_deploy.deploy_timings import (
-    StageRecorder,
-    merge_into_status,
-    summarize_timings,
-)
 from meiva_meta_harness.host_deploy.fs_ops import (
     atomic_symlink,
     read_deploy_status,
-    write_deploy_status,
 )
 from meiva_meta_harness.host_deploy.plist import sidecar_plist_label
 from meiva_meta_harness.host_deploy.updater import run_transient_update
@@ -60,95 +52,6 @@ class _Ticker:
         with self._lock:
             self.value += 1.0
             return self.value
-
-
-def _recorder(tmp_path: Path, *, leg: str = "activate") -> StageRecorder:
-    return StageRecorder(
-        release_id="rel-x",
-        leg=leg,
-        clock=lambda: _NOW,
-        monotonic=_Ticker(),
-        status_path=tmp_path / "state" / "deploy-runs" / "rel-x.json",
-    )
-
-
-def _stages_of(doc: dict[str, object]) -> list[dict[str, object]]:
-    return TypeAdapter(list[dict[str, object]]).validate_python(doc["stages"])
-
-
-def test_stage_recorder_records_events_status_and_failures(tmp_path: Path) -> None:
-    rec = _recorder(tmp_path)
-    with rec.stage("extract", component="web") as meta:
-        meta["files"] = 3
-    with rec.stage("web_validate") as meta:
-        meta["status"] = "skipped"
-    with pytest.raises(RuntimeError, match="boom"), rec.stage("uv_sync"):
-        raise RuntimeError("boom")
-    rec.add("bundle_fetch", duration_s=2.5, component="backend")
-
-    stages = rec.stages()
-    assert [s["name"] for s in stages] == ["extract", "web_validate", "uv_sync", "bundle_fetch"]
-    first = stages[0]
-    assert first["status"] == "ok" and first["duration_s"] == 1.0
-    assert first["meta"] == {"component": "web", "files": 3}
-    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z", str(first["started_at"]))
-    assert str(first["ended_at"]).endswith("Z")
-    assert stages[1]["status"] == "skipped"
-    assert stages[2]["status"] == "failed"
-    assert stages[2]["meta"] == {"error": "boom"}
-    assert stages[3]["duration_s"] == 2.5
-
-
-def test_stage_recorder_flushes_status_and_events(tmp_path: Path) -> None:
-    status_path = tmp_path / "state" / "deploy-runs" / "rel-x.json"
-    rec = _recorder(tmp_path)
-    with rec.stage("extract"):
-        pass
-    rec.add("bundle_fetch", duration_s=2.5)
-    rec.flush(extra={"ok": False})
-    doc = read_deploy_status(status_path)
-    assert doc is not None
-    assert [s["name"] for s in _stages_of(doc)] == ["extract", "bundle_fetch"]
-    assert TypeAdapter(dict[str, float]).validate_python(doc["timings"])["extract_s"] == 1.0
-
-    events = [
-        _OBJ.validate_json(line)
-        for line in deploy_timings.events_path_for(status_path).read_text().splitlines()
-    ]
-    assert [e["event"] for e in events] == ["stage_start", "stage_end", "stage_end"]
-    assert {e["release_id"] for e in events} == {"rel-x"}
-
-
-def test_status_overwrite_keeps_timings(tmp_path: Path) -> None:
-    status_path = tmp_path / "state" / "deploy-runs" / "rel-x.json"
-    rec = _recorder(tmp_path)
-    with rec.stage("extract"):
-        pass
-    rec.flush(extra={"prune": {"status": "ok"}})
-    result = DeployResult("rel-x", "active", None, None, "ok")
-    write_deploy_status(status_path, result, now=_NOW, extra={"ok": True})
-    doc = read_deploy_status(status_path)
-    assert doc is not None
-    assert doc["status"] == "active" and doc["prune"] == {"status": "ok"}
-    assert [s["name"] for s in _stages_of(doc)] == ["extract"]
-
-    # An explicit value in ``extra`` wins over the carried one.
-    write_deploy_status(status_path, result, now=_NOW, extra={"prune": {"status": "failed"}})
-    again = read_deploy_status(status_path)
-    assert again is not None and again["prune"] == {"status": "failed"}
-
-
-def test_merge_into_status_replaces_same_stage_and_sums_timings(tmp_path: Path) -> None:
-    status_path = tmp_path / "rel-x.json"
-    rec = _recorder(tmp_path)
-    rec.add("bundle_fetch", duration_s=1.0, component="backend")
-    rec.add("bundle_fetch", duration_s=2.0, component="web")
-    merge_into_status(status_path, rec.stages())
-    merge_into_status(status_path, rec.stages())
-    doc = read_deploy_status(status_path)
-    assert doc is not None
-    assert len(_stages_of(doc)) == 2
-    assert summarize_timings(rec.stages()) == {"bundle_fetch_s": 3.0}
 
 
 def test_input_digests_ignore_mtime_and_build_outputs(tmp_path: Path) -> None:
@@ -289,7 +192,6 @@ def test_status_is_active_before_prune_runs_and_prune_is_recorded_async(tmp_path
         assert doc is not None
         observed["status_at_prune_start"] = doc["status"]
         observed["pending"] = doc["prune_pending"]
-        observed["stage_names"] = {x["name"] for x in _stages_of(doc)}
         return deploy_prune.prune_superseded(keep, lay)
 
     supervisor = FakeProcessSupervisor()
@@ -308,9 +210,6 @@ def test_status_is_active_before_prune_runs_and_prune_is_recorded_async(tmp_path
     # The controller-visible terminal status landed before any prune work began.
     assert observed["status_at_prune_start"] == "active"
     assert observed["pending"] is True
-    assert {"bootstrap", "healthz", "web_ready"} <= set(
-        TypeAdapter(set[str]).validate_python(observed["stage_names"])
-    )
     _assert_prune_recorded(layout, status_path)
 
 
@@ -319,15 +218,10 @@ def _assert_prune_recorded(layout: HostLayout, status_path: Path) -> None:
     assert doc is not None
     assert doc["prune_pending"] is False
     prune = TypeAdapter(dict[str, object]).validate_python(doc["prune"])
-    assert prune["status"] == "ok" and isinstance(prune["prune_s"], float)
-    prune_stage = next(s for s in _stages_of(doc) if s["name"] == "prune")
-    assert prune_stage["status"] == "ok"
-    assert "prune_s" in TypeAdapter(dict[str, float]).validate_python(doc["timings"])
+    assert prune["status"] == "ok"
     assert not (layout.releases_dir / "rel-old").exists()  # old release really pruned
     pools = {p.name for p in (layout.host_home / "shared" / "node_modules").iterdir()}
     assert pools == {"live-web-deps"}  # unreferenced pool entries are collected
-    events = deploy_timings.events_path_for(status_path).read_text()
-    assert '"name": "prune"' in events
 
 
 def test_prune_failure_never_changes_the_active_outcome(tmp_path: Path) -> None:
@@ -354,17 +248,10 @@ def test_prune_failure_never_changes_the_active_outcome(tmp_path: Path) -> None:
     assert TypeAdapter(dict[str, object]).validate_python(doc["prune"])["status"] == "failed"
 
 
-def _quiesce_reply(
-    *, ready_at: str | None = None, quiesce_started_at: str | None = None
-) -> dict[str, object]:
-    return HostQuiesceReply(
-        ok=True,
-        quiescing=True,
-        drained=True,
-        running_turns=0,
-        ready_at=ready_at or "2026-12-16T12:00:01.500000+00:00",
-        quiesce_started_at=quiesce_started_at,
-    ).model_dump(mode="json")
+def _quiesce_reply() -> dict[str, object]:
+    return HostQuiesceReply(ok=True, quiescing=True, drained=True, running_turns=0).model_dump(
+        mode="json"
+    )
 
 
 def _activate(
@@ -521,18 +408,12 @@ def test_stale_web_fails_the_update_even_if_http_would_return_200(tmp_path: Path
     assert _reloaded_labels(supervisor) == ["meiva.host.mini", "meiva.web.mini"]
 
 
-def test_host_change_quiesces_and_reports_internal_downtime(tmp_path: Path) -> None:
+def test_host_change_quiesces_before_the_host_reload(tmp_path: Path) -> None:
     posts: list[tuple[str, dict[str, object]]] = []
-    res, supervisor, doc, _layout = _activate(tmp_path, posts=posts)
+    res, supervisor, _doc, _layout = _activate(tmp_path, posts=posts)
     assert res.status == "active"
     assert "meiva.host.mini" in _reloaded_labels(supervisor)
-    assert posts[0] == ("http://127.0.0.1:18281/host-local/quiesce", {"timeout_s": 120.0})
-    assert posts[1][1] == {"status_only": True}
-    assert doc["host_downtime_internal_s"] == 1.5
-    assert isinstance(doc["host_downtime_external_s"], float)
-    assert doc["host_downtime_external_s"] > 0.0
-    names = [s["name"] for s in _stages_of(doc)]
-    assert "quiesce" in names
+    assert posts == [("http://127.0.0.1:18281/host-local/quiesce", {"timeout_s": 120.0})]
 
 
 def test_failure_after_quiesce_before_host_reload_reports_left_quiesced(tmp_path: Path) -> None:
@@ -567,13 +448,3 @@ def test_failed_web_readiness_leaves_the_tree_on_the_new_release(tmp_path: Path)
     assert (layout.releases_dir / "rel-old").is_dir() and (
         layout.releases_dir / "rel-prev"
     ).is_dir()
-
-
-def test_iso_timestamps_from_quiesce_endpoint_give_internal_downtime(tmp_path: Path) -> None:
-    body = _quiesce_reply(
-        quiesce_started_at="2026-12-16T12:00:00Z",
-        ready_at="2026-12-16T12:00:02.500000+00:00",
-    )
-    res, _calls, doc, _layout = _activate(tmp_path, post_body=body)
-    assert res.status == "active"
-    assert doc["host_downtime_internal_s"] == 2.5

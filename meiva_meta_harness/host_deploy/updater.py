@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from datetime import datetime
 from importlib.resources import files
 from pathlib import Path
 from typing import Literal, overload
@@ -39,7 +38,6 @@ from .contracts import (
     UrlProbe,
 )
 from .deploy_prune import PruneFn, prune_superseded, run_post_active_prune
-from .deploy_timings import StageRecorder
 from .fs_ops import (
     atomic_symlink,
     default_health_probe,
@@ -126,20 +124,6 @@ def select_deployment(
     return SystemdSupervisor()
 
 
-def _parse_ts(value: object) -> float | None:
-    """Epoch seconds from an ISO-8601 string or a number; None when unparseable."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int | float):
-        return float(value)
-    if isinstance(value, str):
-        try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
-        except ValueError:
-            return None
-    return None
-
-
 class _Activation:
     """One activation attempt; the instance holds the injected effects shared by every step."""
 
@@ -155,7 +139,6 @@ class _Activation:
         probe_health: HealthProbe,
         probe_url: UrlProbe,
         http_post: HttpPost,
-        recorder: StageRecorder,
         status_path: Path,
     ) -> None:
         self.spec = spec
@@ -163,9 +146,8 @@ class _Activation:
         self.clock, self.monotonic, self.sleep = clock, monotonic, sleep
         self.run, self.probe_health, self.probe_url = run_subprocess, probe_health, probe_url
         self.supervisor = supervisor
-        self.http_post, self.recorder = http_post, recorder
+        self.http_post = http_post
         self.status_path = status_path
-        self.quiesce_started_at: float | None = None
         # True while the host was asked to stop admitting turns and was not reloaded yet.
         self.quiesced = False
         # The host plist to reload the host from (bootout and bootstrap) instead of a signal restart.
@@ -252,7 +234,6 @@ class _Activation:
         spec = self.spec
         token = read_local_token(Path(spec.config_path))
         url = f"http://127.0.0.1:{spec.port}{HOST_QUIESCE_PATH}"
-        started = self.clock().timestamp()
         request = HostQuiesceRequest(timeout_s=spec.drain_timeout_s)
         status, body = self.http_post(
             url,
@@ -272,28 +253,6 @@ class _Activation:
             raise RuntimeError("host quiesce reply does not match its contract") from exc
         if not reply.ok or not reply.quiescing:
             raise RuntimeError("host did not enter quiesce")
-        self.quiesce_started_at = _parse_ts(reply.quiesce_started_at) or started
-
-    def _ready_at(self) -> float | None:
-        spec = self.spec
-        token = read_local_token(Path(spec.config_path))
-        request = HostQuiesceRequest(status_only=True)
-        try:
-            status, body = self.http_post(
-                f"http://127.0.0.1:{spec.port}{HOST_QUIESCE_PATH}",
-                request.model_dump(mode="json", exclude_defaults=True),
-                token,
-                5.0,
-            )
-        except OSError:
-            return None
-        if status != 200:
-            return None
-        try:
-            reply = HostQuiesceReply.model_validate(body)
-        except ValidationError:
-            return None
-        return _parse_ts(reply.ready_at)
 
     def host_healthy(self, expected_sha: str | None) -> bool:
         """One probe of the host's local and browser `/healthz`, at `expected_sha` when given."""
@@ -335,7 +294,6 @@ class _Activation:
             ServiceRef(label, self.spec.uid),
             unit_path=self.agents_dir() / f"{label}.plist",
             timeout_s=_RELOAD_EXIT_TIMEOUT_S,
-            phase=self.recorder.stage,
         )
 
     def wait_sidecar(self, label: str) -> bool:
@@ -347,45 +305,27 @@ class _Activation:
             self.sleep(0.25)
         return True
 
-    def verify(self, installed: dict[str, str], release: Path) -> dict[str, float | None]:
+    def verify(self, installed: dict[str, str], release: Path) -> None:
         """Restart the installed services and check each one."""
-        metrics: dict[str, float | None] = {
-            "host_downtime_external_s": 0.0,
-            "host_downtime_internal_s": 0.0,
-        }
         for kind, label in installed.items():
-            started = self.monotonic()
             self.restarted.append(kind)
             self.restart(label)
             if kind == "host":
                 self.quiesced = False
-                with self.recorder.stage("healthz") as meta:
-                    if not self.wait_host_healthy(self.spec.commit_sha):
-                        meta["status"] = "failed"
-                        raise RuntimeError("host health probe failed")
-                metrics["host_downtime_external_s"] = round(self.monotonic() - started, 3)
-                ready = self._ready_at()
-                began = self.quiesce_started_at
-                metrics["host_downtime_internal_s"] = (
-                    round(ready - began, 3) if ready is not None and began is not None else None
-                )
+                if not self.wait_host_healthy(self.spec.commit_sha):
+                    raise RuntimeError("host health probe failed")
             elif kind == "web":
-                with self.recorder.stage("web_ready") as meta:
-                    meta.update({"port": self.spec.web_port, "release": release.name})
-                    if not self.wait_web_ready(label, release):
-                        meta["status"] = "failed"
-                        raise RuntimeError(
-                            f"web did not serve /login from {release.name} with HTTP 200"
-                        )
+                if not self.wait_web_ready(label, release):
+                    raise RuntimeError(
+                        f"web did not serve /login from {release.name} with HTTP 200"
+                    )
             elif not self.wait_sidecar(label):
                 raise RuntimeError(f"sidecar {kind} is not running after restart")
-        return metrics
 
     def stop_admitting(self) -> None:
         """Quiesce the host unless forced."""
         if not self.spec.force:
-            with self.recorder.stage("quiesce"):
-                self.quiesce()
+            self.quiesce()
             self.quiesced = True
 
     def point_cli_entry(self) -> None:
@@ -412,7 +352,7 @@ class _Activation:
         atomic_symlink(layout.current_link, release_dir)
         self.point_cli_entry()
         self.install_units(units)
-        extra.update(self.verify(installed, release_dir))
+        self.verify(installed, release_dir)
         extra["restarted_services"] = list(self.restarted)
         return self.result("active", f"Activated release {spec.release_id}"), extra
 
@@ -445,13 +385,6 @@ def run_transient_update(
 ) -> DeployResult:
     layout = HostLayout(Path(spec.host_home).resolve())
     status_path = layout.deploy_runs_dir / f"{spec.release_id}.json"
-    recorder = StageRecorder(
-        release_id=spec.release_id,
-        leg="activate",
-        clock=clock,
-        monotonic=monotonic,
-        status_path=status_path,
-    )
     with file_lock(layout.activation_lock):
         cur, prev = (
             read_symlink_target(layout.current_link),
@@ -480,7 +413,6 @@ def run_transient_update(
             probe_health=probe_health,
             probe_url=probe_url,
             http_post=http_post,
-            recorder=recorder,
             status_path=status_path,
         )
         try:
@@ -494,7 +426,6 @@ def run_transient_update(
                 "quiesced": activation.quiesced,
             }
         ok = result.status == "active"
-        recorder.flush()
         write_deploy_status(
             status_path,
             result,
@@ -506,7 +437,6 @@ def run_transient_update(
                 spec.release_id,
                 spec.keep_releases,
                 activation.layout,
-                recorder=recorder,
                 status_path=status_path,
                 prune=prune,
             )

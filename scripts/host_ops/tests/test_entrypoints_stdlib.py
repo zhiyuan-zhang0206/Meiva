@@ -12,6 +12,7 @@ import pytest
 from pydantic import BaseModel
 
 from meiva_meta_harness.entrypoints import node_entry, web_entry
+from meiva_meta_harness.entrypoints.node_entry import build_entry_env, resolve_entry_target
 
 _DEPLOY = Path(web_entry.__file__).resolve().parent
 _NODE_ENTRY = Path(node_entry.__file__).resolve()
@@ -292,3 +293,41 @@ def test_web_entry_keeps_the_recipe_environment_and_adds_the_release_fact(
         "rel-" + "a" * 40,
         str(tmp_path / "meiva"),
     ]
+
+
+def test_node_entry_dynamic_symlink(tmp_path: Path) -> None:
+    home = tmp_path / "host"
+    config = home / "host.json"
+    home.mkdir()
+    _ = config.write_text("{}", encoding="utf-8")
+
+    rel_dir = home / "releases" / "v1"
+    rel_dir.mkdir(parents=True)
+    (rel_dir / ".venv/bin").mkdir(parents=True)
+    (rel_dir / ".venv/pyvenv.cfg").touch()
+    (rel_dir / ".venv/bin/python").touch()
+    (home / "current").symlink_to(rel_dir)
+
+    py_bin, cmd, resolved_src = resolve_entry_target(
+        home, config=config, extra_args=("--browser-port", "8280")
+    )
+    assert py_bin.resolve() == (rel_dir / ".venv/bin/python").resolve()
+    assert resolved_src == rel_dir.resolve()
+    assert cmd[1:8] == [
+        "-I",
+        "-B",
+        "-X",
+        "utf8",
+        "-m",
+        "meiva_meta_harness.deploy_tools.composition.host_runtime",
+        "--home",
+    ]
+    assert cmd[-2:] == ["--browser-port", "8280"]
+    env = build_entry_env(
+        {"PATH": "/usr/bin", "MEIVA_HOME": str(tmp_path / "meiva")},
+        home=home,
+    )
+    assert "PYTHONPATH" not in env
+    assert env["MEIVA_NODE_HOME"] == str(home.resolve())
+    assert env["MEIVA_HOME"] == str(tmp_path / "meiva")
+    assert "MEIVA_HOME" not in build_entry_env({}, home=home)

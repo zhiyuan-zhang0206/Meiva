@@ -289,12 +289,11 @@ class RootControlClient:
             if timeout_s is None
             else timeout_s
         )
-        exclude: set[str] | None = {"prune"} if req.prune else None
         response = self._send(
             target,
             "POST",
             ROOT_ACTIVATE_PATH,
-            json_body=req.model_dump(mode="json", exclude=exclude),
+            json_body=req.model_dump(mode="json"),
             timeout_s=effective_timeout,
         )
         return _parse_reply(

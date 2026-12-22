@@ -5,11 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from meiva_meta_harness.host.host_bootstrap import DEFAULT_HOST_PORT, meiva_token_file
 from meiva_meta_harness.host_deploy.config import HostUnitConfig, LocalDeployConfig
-from meiva_meta_harness.host_deploy.node_deploy import (
-    running_host_local_endpoint,
-)
 
 
 def test_local_deploy_config_optional_defaults_and_strict() -> None:
@@ -66,21 +62,6 @@ def test_local_deploy_config_optional_defaults_and_strict() -> None:
                 browser_session_db=Path("/Users/mini/.meiva/host/state/sessions.sqlite3")
             ),
         )
-
-
-def test_running_host_endpoint_reads_the_bootstrap(tmp_path: Path) -> None:
-    config = tmp_path / "host.json"
-    _ = config.write_text('{"node": "mini", "peer": {"port": 18442}}', encoding="utf-8")
-    assert running_host_local_endpoint(config) == (
-        DEFAULT_HOST_PORT,
-        meiva_token_file(tmp_path),
-    )
-    _ = config.write_text(json.dumps({"port": 18290}), encoding="utf-8")
-    assert running_host_local_endpoint(config) == (18290, meiva_token_file(tmp_path))
-    for bad in ('"18290"', "true", "0"):
-        _ = config.write_text(f'{{"port": {bad}}}', encoding="utf-8")
-        with pytest.raises(ValueError, match="invalid local listener port"):
-            _ = running_host_local_endpoint(config)
 
 
 def test_deploy_config_proxy_is_typed_closed_and_host_origins_validate() -> None:

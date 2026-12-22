@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
-
-from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.untyped import object_of
 
 from .config import RootConfig, load_root_config, read_bearer_token, validate_host_name
 
@@ -58,8 +54,8 @@ def _root_url(host: str, port: int) -> str:
     return str(httpx.URL(scheme="http", host=host, port=port)).rstrip("/")
 
 
-def _peer_root_url(node: str, raw_endpoint: object, *, root_port: int, config_path: Path) -> str:
-    if not isinstance(raw_endpoint, str) or not raw_endpoint.strip():
+def _peer_root_url(node: str, raw_endpoint: str, *, root_port: int, config_path: Path) -> str:
+    if not raw_endpoint.strip():
         raise ValueError(f"{config_path} peer.endpoints[{node!r}] must be a non-empty URL string")
     parsed = httpx.URL(raw_endpoint.strip())
     if parsed.scheme not in {"http", "https"} or not parsed.host:
@@ -88,21 +84,8 @@ def resolve_local_root_target(host_home: Path, *, user_home: Path) -> RootTarget
 
 
 def _read_peer_endpoints(config: RootConfig) -> dict[str, str]:
-    parsed = object_of(json.loads, config.config_path.read_text(encoding="utf-8"))
-    if not is_object_dict(parsed):
-        raise ValueError(f"{config.config_path} is not a JSON object")
-    peer = parsed.get("peer")
-    if peer is None:
-        return {}
-    if not is_object_dict(peer):
-        raise ValueError(f"{config.config_path} peer must be a JSON object")
-    raw_endpoints = peer.get("endpoints")
-    if raw_endpoints is None:
-        return {}
-    if not is_object_dict(raw_endpoints):
-        raise ValueError(f"{config.config_path} peer.endpoints must be a JSON object")
     resolved: dict[str, str] = {}
-    for raw_name, raw_url in raw_endpoints.items():
+    for raw_name, raw_url in config.peer_endpoints.items():
         node = validate_host_name(raw_name)
         if node == config.node:
             continue

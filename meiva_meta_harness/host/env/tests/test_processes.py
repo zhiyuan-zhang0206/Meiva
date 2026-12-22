@@ -85,7 +85,6 @@ _FACT_TEMPLATES: dict[ProcessKind, dict[str, str]] = {
     ProcessKind.HOST: {"MEIVA_MACHINE_NAME": "mini"},
     ProcessKind.DEPLOY: {},
     ProcessKind.DEPLOY_CHILD: {},
-    ProcessKind.DEPLOY_DETACHED: {},
     ProcessKind.MEIVA_HARNESS: {"MEIVA_MACHINE_NAME": "mini", "TZ": "UTC"},
     ProcessKind.EXEC_CHILD: {
         "MEIVA_PROCESS_PROFILE": "agent",

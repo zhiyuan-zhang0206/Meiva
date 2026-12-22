@@ -43,7 +43,6 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
 from meiva_meta_harness.deploy_tools.composition.tests.host.registry_fixture import seeded_home
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
-from meiva_meta_harness.host_deploy import AgentRegistryMissingError, read_active_agent_ids
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
 _OBJECT = TypeAdapter(dict[str, object])
@@ -201,20 +200,6 @@ def test_offline_birth_writes_only_host_db(tmp_path: Path) -> None:
         user_home=request.home,
     ).local_agents
     assert _OFFLINE in active
-
-
-def test_deployer_reads_the_active_agents_from_the_registry(tmp_path: Path) -> None:
-    request, legacy = seeded_home(tmp_path, agents=4, routes=2, active=2)
-    expected = tuple(str(entry.agent) for entry in legacy.agents if entry.activate)
-    assert len(expected) == 3
-    assert read_active_agent_ids(request.home) == expected
-    registry = fixture_registry(request.home)
-    _ = configure_birth(request, allocate_agent=lambda: _OFFLINE, registry=registry)
-    assert read_active_agent_ids(request.home) == (*expected, str(_OFFLINE))
-
-    (request.home / "state" / "host.db").unlink()
-    with pytest.raises(AgentRegistryMissingError, match="has no Agent registry"):
-        _ = read_active_agent_ids(request.home)
 
 
 def _managed_state(request: BirthRequest, tmp_path: Path) -> HostConfig:
