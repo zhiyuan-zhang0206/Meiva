@@ -137,6 +137,13 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
   // A message that newly joins the queue opens a collapsed dock on Pending. Ids already seen never
   // reopen it, so a manual collapse holds, and an open panel is never switched away. This runs ahead
   // of the question transitions so that a question arriving in the same frame keeps the selection.
+  // A dock it opened closes again once the queue drains, unless the user has since used the toggle
+  // or a tab, or a question has opened it in its own right.
+  const [openedForPending, setOpenedForPending] = useState(false);
+  if (openedForPending && pendingReady && queuedPending.length === 0) {
+    setOpenedForPending(false);
+    setExpanded(false);
+  }
   const [seenPending, setSeenPending] = useState<ReadonlySet<number> | null>(null);
   if (pendingReady) {
     const unseen = queuedPending.filter((item) => !seenPending?.has(item.id));
@@ -145,6 +152,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
       if (seenPending !== null && !expanded) {
         setSelectedTab("pending");
         setExpanded(true);
+        setOpenedForPending(true);
       }
     }
   }
@@ -154,7 +162,10 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
     setPrevQuestionCount(questions.length);
     if (prevQuestionCount === 0 && questions.length > 0) {
       setSelectedTab("questions");
-      if (!questionsCollapsed) setExpanded(true);
+      if (!questionsCollapsed) {
+        setExpanded(true);
+        setOpenedForPending(false);
+      }
     }
   }
 
@@ -164,6 +175,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
     if (!prevQuestionsFailed && questionsFailed) {
       setSelectedTab("questions");
       setExpanded(true);
+      setOpenedForPending(false);
     }
   }
 
@@ -202,6 +214,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
   const handleToggle = () => {
     const nextExpanded = !expanded;
     setExpanded(nextExpanded);
+    setOpenedForPending(false);
     if (activeTab === "questions" && questions.length > 0) {
       syncQuestionDisclosure(nextExpanded);
     }
@@ -214,6 +227,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
     }
     setSelectedTab(tab);
     setExpanded(true);
+    setOpenedForPending(false);
   };
 
   const showQuestionActions = expanded && activeTab === "questions" && questions.length > 0 && canAnswerQuestions;

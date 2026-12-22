@@ -562,6 +562,48 @@ describe("UnifiedComposerDock pending arrivals", () => {
     expect(dockState()).toBe("open");
   });
 
+  it("collapses again once the queue drains, with other tabs still present", () => {
+    const update = mount({ steps: makeSteps() });
+    update({ pendingMessages: queued(1, 2) });
+    update({ pendingMessages: queued(2) });
+    expect(dockState()).toBe("open");
+    update({ pendingMessages: [] });
+    expect(dockState()).toBe("closed");
+  });
+
+  it("stays open after a drain when the user switched tabs", () => {
+    const update = mount();
+    update({ pendingMessages: queued(1) });
+    fireEvent.click(screen.getByTestId("dock-tab-running"));
+    update({ pendingMessages: [] });
+    expect(dockState()).toBe("open");
+  });
+
+  it("stays open after a drain when the user had opened it", () => {
+    const update = mount();
+    toggle();
+    update({ pendingMessages: queued(1) });
+    update({ pendingMessages: [] });
+    expect(dockState()).toBe("open");
+  });
+
+  it("stays open after a drain when the user reopened it", () => {
+    const update = mount();
+    update({ pendingMessages: queued(1) });
+    toggle();
+    toggle();
+    update({ pendingMessages: [] });
+    expect(dockState()).toBe("open");
+  });
+
+  it("stays open after a drain when a question has opened it", () => {
+    const update = mount();
+    update({ pendingMessages: queued(1) });
+    update({ pendingMessages: queued(1), questions: [makeQuestion(1)] });
+    update({ pendingMessages: [], questions: [makeQuestion(1)] });
+    expect(dockState()).toBe("open");
+  });
+
   it("keeps an open Questions tab selected", () => {
     const update = mount({ questions: [makeQuestion(1)] });
     expect(selected()).toBe("dock-tab-questions");
