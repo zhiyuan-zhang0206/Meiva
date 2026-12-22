@@ -458,6 +458,7 @@ function HomeContent({
                   questionFeedback={resumed.questionFeedback}
                   preservedDraftIds={resumed.inFlightQuestionIds}
                   steps={resumed.steps}
+                  working={timelineWorking}
                   shells={resumed.inspector?.shells}
                   descendants={activeDescendants}
                   schedules={dockSchedules}

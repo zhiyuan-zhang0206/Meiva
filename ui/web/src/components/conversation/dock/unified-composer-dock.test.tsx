@@ -238,7 +238,7 @@ describe("UnifiedComposerDock", () => {
     expect(screen.getByTestId("composer-dock").getAttribute("data-composer-dock")).toBe("closed");
   });
 
-  it("shows Steps multi-line objective with no Goal prefix, no truncate, tight padding, and static indicators", async () => {
+  it("shows Steps multi-line objective with no Goal prefix, no truncate, tight padding, and a single working ring", async () => {
     const goal = "Inspect the change and verify every detail across a very long multi-line objective statement";
     renderDock({
       steps: makeSteps({
@@ -259,7 +259,7 @@ describe("UnifiedComposerDock", () => {
 
     const list = screen.getByTestId("agent-steps-list");
     expect(list.getAttribute("data-scrollable")).toBe("true");
-    expect(list.querySelectorAll("[data-testid=working-ring]")).toHaveLength(0);
+    expect(list.querySelectorAll("[data-testid=working-ring]")).toHaveLength(1);
     expect(list.querySelectorAll("[title]")).toHaveLength(0);
 
     const viewport = screen.getByTestId("agent-steps-viewport");
@@ -279,18 +279,29 @@ describe("UnifiedComposerDock", () => {
     }
   });
 
-  it("marks pending steps with two vertical pause bars and the in-progress step with a centre dot", () => {
+  it("marks pending steps with two vertical pause bars and the in-progress step with the working ring", () => {
     renderDock({ steps: makeSteps() });
     fireEvent.click(screen.getByTestId("dock-tab-steps"));
     const list = screen.getByTestId("agent-steps-list");
-    const active = list.querySelector('[data-step-status="in_progress"] svg');
-    expect(active?.classList.contains("lucide-circle-dot")).toBe(true);
+    const active = list.querySelector('[data-step-status="in_progress"]');
+    expect(active?.querySelector("[data-testid=working-ring]")?.classList.contains("text-muted-foreground")).toBe(true);
+    expect(active?.querySelector("svg")).toBeNull();
     const row = list.querySelector('[data-step-status="pending"]');
     const icon = row?.querySelector("svg");
     expect(icon?.classList.contains("lucide-circle-pause")).toBe(true);
     const bars = [...(icon?.querySelectorAll("line") ?? [])];
     expect(bars).toHaveLength(2);
     expect(bars.every((bar) => bar.getAttribute("x1") === bar.getAttribute("x2"))).toBe(true);
+  });
+
+  it.each([
+    { working: true, still: null },
+    { working: false, still: "true" },
+  ])("turns the in-progress ring only while the agent runs (working=$working)", ({ working, still }) => {
+    renderDock({ steps: makeSteps(), working });
+    fireEvent.click(screen.getByTestId("dock-tab-steps"));
+    const row = screen.getByTestId("agent-steps-list").querySelector('[data-step-status="in_progress"]');
+    expect(row?.querySelector("[data-testid=working-ring]")?.getAttribute("data-still")).toBe(still);
   });
 
   it("scrolls Steps inside the shared ScrollArea without native overflow classes", () => {

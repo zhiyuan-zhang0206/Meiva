@@ -1,10 +1,11 @@
 "use client";
 
-import { Bot, CheckCircle2, CircleDot, CirclePause, FileText, MinusCircle } from "lucide-react";
+import { Bot, CheckCircle2, CirclePause, FileText, MinusCircle } from "lucide-react";
 import { useEffect, useRef } from "react";
 
 import { QuotePreview } from "../quote-preview";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { WorkingRing } from "@/components/ui/working-ring";
 import type { DockDescendant } from "@/lib/agents/live-tree";
 import { useHostFileUrl } from "@/lib/context/host-file-url";
 import type {
@@ -38,12 +39,12 @@ export function userPending(items: readonly PendingChatMessage[]): PendingChatMe
   return items.filter((it) => it.sender === "user" || Boolean(it.files?.length));
 }
 
-function StepStatusIcon({ status }: { status: StepItem["status"] }) {
+function StepStatusIcon({ status, working }: { status: StepItem["status"]; working: boolean }) {
   switch (status) {
     case "done":
       return <CheckCircle2 aria-hidden className="size-3.5 shrink-0 text-muted-foreground/70" />;
     case "in_progress":
-      return <CircleDot aria-hidden className="size-3.5 shrink-0 text-foreground" />;
+      return <WorkingRing still={!working} className="text-muted-foreground" />;
     case "skipped":
       return <MinusCircle aria-hidden className="size-3.5 shrink-0 text-muted-foreground/50" />;
     case "pending":
@@ -54,9 +55,11 @@ function StepStatusIcon({ status }: { status: StepItem["status"] }) {
 export function StepsDockPanel({
   snapshot,
   expanded,
+  working,
 }: {
   snapshot: AgentStepsSnapshot;
   expanded: boolean;
+  working: boolean;
 }) {
   const activeRowRef = useRef<HTMLLIElement>(null);
   const steps = snapshot.steps;
@@ -89,7 +92,7 @@ export function StepsDockPanel({
           data-step-status={step.status}
           className={cn("min-h-7 items-center gap-2 py-1 text-[13px] leading-[18px]", FLEX)}
         >
-          <StepStatusIcon status={step.status} />
+          <StepStatusIcon status={step.status} working={working} />
           <span
             className={cn(
               "truncate",

@@ -611,6 +611,10 @@
   }
 }
 
+.working-ring[data-still] {
+  animation: none;
+}
+
 @keyframes working-ring-turn {
   to { transform: rotate(360deg); }
 }

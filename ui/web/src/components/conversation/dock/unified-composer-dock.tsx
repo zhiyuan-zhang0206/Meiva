@@ -69,6 +69,8 @@ export interface UnifiedComposerDockProps<T extends QuestionDisplay = QuestionDi
   readonly questionFeedback?: QuestionSubmitFeedback;
   readonly preservedDraftIds?: readonly number[];
   readonly steps?: AgentStepsSnapshot;
+  /** The agent is running now; the timeline shows its Working header. */
+  readonly working?: boolean;
   readonly shells?: readonly LiveShell[];
   readonly descendants?: readonly DockDescendant[];
   readonly schedules?: readonly InspectorScheduleInfo[];
@@ -91,6 +93,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
   questionFeedback,
   preservedDraftIds,
   steps,
+  working = false,
   shells = NO_SHELLS,
   descendants = NO_DESCENDANTS,
   schedules = NO_SCHEDULES,
@@ -273,7 +276,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
             </div>
           )}
           {expanded && activeTab === "steps" && (
-            <StepsDockPanel snapshot={steps ?? EMPTY_STEPS} expanded={expanded} />
+            <StepsDockPanel snapshot={steps ?? EMPTY_STEPS} expanded={expanded} working={working} />
           )}
           {expanded && activeTab === "running" && (
             <RunningDockPanel shells={shells} descendants={descendants} onSelectAgent={onSelectAgent} />
