@@ -108,7 +108,6 @@ _FACT_TEMPLATES: dict[ProcessKind, dict[str, str]] = {
     ProcessKind.PERMISSIONS_HELPER: {
         "MEIVA_PERMISSIONS_HELPER_SOCKET": "{root}/helper.sock",
     },
-    ProcessKind.MCP_DAEMON: {},
     ProcessKind.MCP_WRAPPER: {},
     ProcessKind.HELPER_CHILD: {},
     ProcessKind.MCP_CHILD: {},

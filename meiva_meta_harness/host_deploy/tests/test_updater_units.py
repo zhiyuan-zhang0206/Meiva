@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import plistlib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
@@ -18,9 +18,14 @@ from meiva_meta_harness.host.system.process_supervisor import (
     ServiceState,
 )
 from meiva_meta_harness.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
-from meiva_meta_harness.host_deploy.config import HostUnitConfig, LocalDeployConfig
+from meiva_meta_harness.host_deploy.config import (
+    HostUnitConfig,
+    LocalDeployConfig,
+    SidecarsConfig,
+)
 from meiva_meta_harness.host_deploy.contracts import ActivateSpec, DeployResult, HostLayout
 from meiva_meta_harness.host_deploy.fs_ops import atomic_symlink
+from meiva_meta_harness.host_deploy.plist import SIDECAR_MODULES, sidecar_plist_label
 from meiva_meta_harness.host_deploy.updater import run_transient_update
 
 _NOW = datetime(2026, 12, 18, 12, 0, 0, tzinfo=UTC)
@@ -29,6 +34,10 @@ _OLD, _NEW = "1" * 40, "2" * 40
 _HOST = "meiva.host.mini"
 _BRIDGE = "meiva.bridge.antigravity.18"
 _ENTRY_SOURCE = Path("meiva_meta_harness") / "entrypoints"
+
+
+def _source_of(kind: str) -> str:
+    return f"{SIDECAR_MODULES[kind].replace('.', '/')}.py"
 
 
 def _release(layout: HostLayout, release_id: str, commit: str) -> Path:
@@ -48,13 +57,20 @@ def _activate(
     *,
     healthy: bool,
     pruned: list[str] | None = None,
+    sidecars: Mapping[str, object] | None = None,
+    installed: Sequence[str] = (),
+    contained: Sequence[str] = (),
 ) -> tuple[HostLayout, Path, FakeProcessSupervisor, DeployResult]:
     home, user_home = tmp_path / "host", tmp_path / "user"
     agents = user_home / "Library" / "LaunchAgents"
     agents.mkdir(parents=True)
     layout = HostLayout(home)
     _ = _release(layout, "rel-old", _OLD)
-    _ = _release(layout, "rel-new", _NEW)
+    release = _release(layout, "rel-new", _NEW)
+    for kind in contained:
+        module = release / ".venv/lib/python3.12/site-packages" / _source_of(kind)
+        module.parent.mkdir(parents=True, exist_ok=True)
+        module.touch()
     atomic_symlink(layout.current_link, layout.releases_dir / "rel-old")
     layout.bin_dir.mkdir(parents=True)
     _ = (layout.bin_dir / "node_entry.py").write_text("# installed\n", encoding="utf-8")
@@ -69,6 +85,7 @@ def _activate(
         browser_port=8280,
         web_port=8290,
         host=HostUnitConfig(browser_session_db=home / "state" / "sessions.sqlite3"),
+        sidecars=SidecarsConfig.model_validate_json(json.dumps(dict(sidecars or {}))),
     )
     spec = ActivateSpec(
         release_id="rel-new",
@@ -90,10 +107,14 @@ def _activate(
     )
     bridge = ServiceRef(_BRIDGE, 501)
     _ = (agents / f"{_BRIDGE}.plist").write_bytes(b"<independent bridge definition/>")
+    services = [ServiceRef(sidecar_plist_label("mini", kind), 501) for kind in installed]
+    for service in services:
+        _ = (agents / f"{service.label}.plist").write_bytes(b"<old plist/>")
     supervisor = FakeProcessSupervisor(
         initial={
             ServiceRef(_HOST, 501): ProcessStatus(ServiceState.RUNNING, 100),
             bridge: ProcessStatus(ServiceState.RUNNING, 101),
+            **{service: ProcessStatus(ServiceState.RUNNING, 200) for service in services},
         }
     )
     mono = [0.0]
@@ -187,3 +208,61 @@ def test_activation_leaves_independent_bridge_running(tmp_path: Path) -> None:
     assert (
         host_plist.with_name(f"{_BRIDGE}.plist").read_bytes() == b"<independent bridge definition/>"
     )
+
+
+_DEFAULT_SIDECARS = ("browser", "computer-mcp", "mcp-daemon", "pty-sessions")
+
+
+def _state(supervisor: FakeProcessSupervisor, kind: str) -> ServiceState:
+    return supervisor.status(ServiceRef(sidecar_plist_label("mini", kind), 501)).state
+
+
+def _installed(host_plist: Path) -> set[str]:
+    return {path.stem for path in host_plist.parent.glob("*.plist")}
+
+
+def test_a_first_update_installs_and_starts_every_default_sidecar(tmp_path: Path) -> None:
+    _, plist, supervisor, result = _activate(tmp_path, healthy=True, contained=_DEFAULT_SIDECARS)
+    assert result.status == "active"
+    labels = {sidecar_plist_label("mini", kind) for kind in _DEFAULT_SIDECARS}
+    assert _installed(plist) == {_HOST, _BRIDGE, *labels}
+    assert {_state(supervisor, kind) for kind in _DEFAULT_SIDECARS} == {ServiceState.RUNNING}
+
+
+# meiva:note
+# `host.json` decides both ways: a sidecar set to `null`, or whose section is gone when it has no default, is stopped and its unit file removed. Only the exact labels of this host's own sidecars are touched.
+def test_a_sidecar_without_configuration_is_stopped_and_removed(tmp_path: Path) -> None:
+    layout, plist, supervisor, result = _activate(
+        tmp_path,
+        healthy=True,
+        sidecars={"mcp-daemon": None},
+        installed=("mcp-daemon", "memory-search"),
+        contained=tuple(SIDECAR_MODULES),
+    )
+    assert result.status == "active"
+    kept = {sidecar_plist_label("mini", kind) for kind in ("browser", "computer-mcp")}
+    assert _installed(plist) == {
+        _HOST,
+        _BRIDGE,
+        *kept,
+        sidecar_plist_label("mini", "pty-sessions"),
+    }
+    assert _state(supervisor, "mcp-daemon") is ServiceState.NOT_LOADED
+    assert _state(supervisor, "memory-search") is ServiceState.NOT_LOADED
+    assert supervisor.status(ServiceRef(_BRIDGE, 501)).pid == 101
+    doc = json.loads((layout.deploy_runs_dir / "rel-new.json").read_text(encoding="utf-8"))
+    assert doc["removed_services"] == ["mcp-daemon", "memory-search"]
+
+
+# meiva:note
+# Going back to a release from before a sidecar existed: its unit would start a module that is not there, over and over.
+def test_a_release_without_a_sidecars_module_has_that_sidecar_removed(tmp_path: Path) -> None:
+    _, plist, supervisor, result = _activate(
+        tmp_path,
+        healthy=True,
+        installed=("browser", "mcp-daemon"),
+        contained=("browser",),
+    )
+    assert result.status == "active"
+    assert _installed(plist) == {_HOST, _BRIDGE, sidecar_plist_label("mini", "browser")}
+    assert _state(supervisor, "mcp-daemon") is ServiceState.NOT_LOADED

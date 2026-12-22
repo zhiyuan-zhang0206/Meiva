@@ -22,6 +22,7 @@ from meiva.mcps.tests._mcps_helpers import (
     tool_wire,
 )
 from meiva.mcps.tests._mcps_helpers import machine_config as machine_config
+from meiva.mcps.tests.line_streams import short_dir as short_dir
 from meiva.mcps.tests.stub_daemon import (
     CLOSE,
     Respond,
@@ -395,7 +396,9 @@ def test_tool_signature_shows_real_params_for_mcp_tool(stub_daemon: Start) -> No
     assert "**kwargs" not in rendered
 
 
-def test_missing_daemon_never_starts_a_local_server(machine_config: Path, tmp_path: Path) -> None:
+def test_missing_daemon_never_starts_a_local_server(
+    machine_config: Path, tmp_path: Path, short_dir: Path
+) -> None:
     marker = tmp_path / "local-server-started"
     machine_config.write_text(
         json.dumps(
@@ -409,9 +412,9 @@ def test_missing_daemon_never_starts_a_local_server(machine_config: Path, tmp_pa
             }
         )
     )
-    clients = local_mcp_clients(tmp_path / "absent.sock", 0.1)
+    clients = local_mcp_clients(short_dir / "absent.sock", 0.1)
     try:
-        with pytest.raises(mcps_mod.MCPConnectError, match="MCP daemon unavailable"):
+        with pytest.raises(mcps_mod.MCPConnectError, match="the MCP daemon is not running"):
             call_raw(tool_source(clients, timeout_seconds=0.1), "effect", "run")
         assert not marker.exists()
     finally:

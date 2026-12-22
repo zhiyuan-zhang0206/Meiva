@@ -145,15 +145,24 @@ class MemorySearchSidecarConfig(SidecarDeployConfig):
 
 
 class SidecarsConfig(_Strict):
+    """The sidecars a host runs: each one that has a value here.
+
+    `null` turns off one that is on by default. The memory sidecars are off by default, since each
+    needs its own launch values.
+    """
+
     model_config = ConfigDict(
         extra="forbid", strict=True, populate_by_name=True, serialize_by_alias=True
     )
 
-    browser: SidecarDeployConfig = Field(default_factory=SidecarDeployConfig)
-    computer_mcp: SidecarDeployConfig = Field(
+    browser: SidecarDeployConfig | None = Field(default_factory=SidecarDeployConfig)
+    computer_mcp: SidecarDeployConfig | None = Field(
         default_factory=SidecarDeployConfig, alias="computer-mcp"
     )
-    pty_sessions: SidecarDeployConfig = Field(
+    mcp_daemon: SidecarDeployConfig | None = Field(
+        default_factory=SidecarDeployConfig, alias="mcp-daemon"
+    )
+    pty_sessions: SidecarDeployConfig | None = Field(
         default_factory=SidecarDeployConfig, alias="pty-sessions"
     )
     memory_indexer: MemoryIndexerSidecarConfig | None = Field(default=None, alias="memory-indexer")

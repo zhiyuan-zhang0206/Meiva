@@ -1,7 +1,7 @@
 """In-process Unix socket client to the per-machine MCP daemon.
 
-The agent process talks to the shared MCP daemon (ops roster session
-"mcp-daemon") over a JSON-line Unix socket — one connection per agent, with
+The agent process talks to the shared MCP daemon (the Host's `mcp-daemon`
+sidecar) over a JSON-line Unix socket — one connection per agent, with
 the agent's identity riding on every request so gated servers can enforce
 per-agent governance. When the daemon is absent, SDK calls fail explicitly without starting servers.
 
@@ -84,7 +84,15 @@ class RemoteMCPClient:
                 self._sock = None
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         sock.settimeout(timeout_seconds)
-        sock.connect(self._socket_path)
+        try:
+            sock.connect(self._socket_path)
+        except (FileNotFoundError, ConnectionRefusedError) as exc:
+            sock.close()
+            raise MCPConnectError(
+                f"the MCP daemon is not running: nothing listens on {self._socket_path}. On macOS"
+                " the Host runs it as its mcp-daemon sidecar (deploy.sidecars in host.json);"
+                " elsewhere start `python -m meiva_meta_harness.entrypoints.mcp_daemon`"
+            ) from exc
         self._sock = sock
         return sock
 
@@ -136,7 +144,9 @@ class RemoteMCPClient:
                     ) from e
                 raise
             if not resp.get("ok"):
-                raise MCPCallError(resp.get("error", "Unknown error"))
+                raise MCPCallError(
+                    f"MCP server {params['server']!r} failed: {resp.get('error', 'Unknown error')}"
+                )
             return resp.get("result")
 
     def _read_response(

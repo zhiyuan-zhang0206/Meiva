@@ -78,7 +78,6 @@ class ProcessKind(StrEnum):
     SIDECAR = "sidecar"
     PERMISSIONS_HELPER = "permissions_helper"
     HELPER_CHILD = "helper_child"
-    MCP_DAEMON = "mcp_daemon"
     MCP_WRAPPER = "mcp_wrapper"
     MCP_CHILD = "mcp_child"
     CHROME = "chrome"
@@ -93,6 +92,7 @@ class ProcessKind(StrEnum):
 class SidecarKind(StrEnum):
     BROWSER = "browser"
     COMPUTER_MCP = "computer-mcp"
+    MCP_DAEMON = "mcp-daemon"
     PTY_SESSIONS = "pty-sessions"
     MEMORY_INDEXER = "memory-indexer"
     MEMORY_SEARCH = "memory-search"
@@ -168,7 +168,6 @@ class DurableRecord(StrEnum):
     SCHEDULE_RUN_PGID = "schedule_run_pgid"
     PTY_LEDGER = "pty_ledger"
     HELPER_CHILD_TABLE = "helper_child_table"
-    MCP_SOCKET_GUARD = "mcp_socket_guard"
     PER_AGENT_PROCESS_ROW = "per_agent_process_row"
     PROFILE_TOKEN = "profile_token"  # noqa: S105
 
@@ -572,13 +571,6 @@ def _normalized_table() -> dict[tuple[ProcessKind, str | None], Lifecycle]:
                 durable_record=DurableRecord.HELPER_CHILD_TABLE,
                 stdio=StdioTarget.LOG_FILE,
             ),
-        ),
-        (ProcessKind.MCP_DAEMON, None): _lifecycle(
-            RestartOwner.EXTERNAL,
-            Group.EXTERNAL,
-            _stop(_SIGTERM, STOP_DEFAULT_GRACE_S, StopTarget.PID),
-            HostDeath.REAP_AT_NEXT_START,
-            _Options(durable_record=DurableRecord.MCP_SOCKET_GUARD),
         ),
         (ProcessKind.MCP_WRAPPER, None): _lifecycle(
             RestartOwner.NOBODY,

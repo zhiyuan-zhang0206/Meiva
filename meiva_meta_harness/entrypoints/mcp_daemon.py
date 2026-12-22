@@ -3,7 +3,7 @@
 import os
 
 from base.clock import SYSTEM_TIMERS
-from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.process_lifecycle import ProcessKind, SidecarKind
 from base.host.env.processes import ProcessHomes, process_environment
 from base.host.system.hostport import Host
 from base.paths.home import user_home
@@ -15,7 +15,9 @@ from meiva_meta_harness.entrypoints.mcp_server_entry import BrowserRequest, serv
 
 def main() -> None:
     homes = ProcessHomes.from_environment(os.environ, user_home=user_home())
-    env = process_environment(ProcessKind.MCP_DAEMON, environ=os.environ, homes=homes)
+    env = process_environment(
+        ProcessKind.SIDECAR, environ=os.environ, homes=homes, sidecar=SidecarKind.MCP_DAEMON
+    )
     routes = browser_routes(
         home=homes.meiva_home, timers=SYSTEM_TIMERS, host=Host.system(environ=env)
     )

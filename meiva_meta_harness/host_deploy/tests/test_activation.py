@@ -4,6 +4,7 @@ import json
 import plistlib
 import threading
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -14,7 +15,11 @@ from base.native_process.loaded_commit import RELEASE_RECORD
 from meiva_meta_harness.host.net.peer_exchange import HostQuiesceReply
 from meiva_meta_harness.host.system.tests.fake_process_supervisor import FakeProcessSupervisor
 from meiva_meta_harness.host_deploy import deploy_prune
-from meiva_meta_harness.host_deploy.config import HostUnitConfig, LocalDeployConfig
+from meiva_meta_harness.host_deploy.config import (
+    HostUnitConfig,
+    LocalDeployConfig,
+    SidecarsConfig,
+)
 from meiva_meta_harness.host_deploy.contracts import (
     ActivateSpec,
     DeployResult,
@@ -31,7 +36,7 @@ from meiva_meta_harness.host_deploy.fs_ops import (
     atomic_symlink,
     read_deploy_status,
 )
-from meiva_meta_harness.host_deploy.plist import sidecar_plist_label
+from meiva_meta_harness.host_deploy.plist import SIDECAR_MODULES, sidecar_plist_label
 from meiva_meta_harness.host_deploy.updater import run_transient_update
 
 _NODE_JSON = '{"node":"mini"}'
@@ -83,7 +88,10 @@ def test_input_digests_ignore_mtime_and_build_outputs(tmp_path: Path) -> None:
 
 def _seed_release(layout: HostLayout, rel: str, commit: str, *, pool: str | None = None) -> None:
     release = layout.releases_dir / rel
-    release.mkdir(parents=True)
+    for module in SIDECAR_MODULES.values():
+        source = release / ".venv/lib/python3.12/site-packages" / f"{module.replace('.', '/')}.py"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.touch()
     _ = (release / RELEASE_RECORD).write_text(
         json.dumps({"commit": commit, "code_version": 1, "committed_at": "2026-12-16T00:00:00Z"}),
         encoding="utf-8",
@@ -148,6 +156,16 @@ def _spec(tmp_path: Path, *, force: bool = True) -> ActivateSpec:
         web_health_timeout_s=0.5,
         deploy=deploy,
     )
+
+
+_DEFAULT_SIDECARS = ("browser", "computer-mcp", "mcp-daemon", "pty-sessions")
+_DEFAULT_SIDECAR_LABELS = tuple(sidecar_plist_label("mini", kind) for kind in _DEFAULT_SIDECARS)
+
+
+def _with_sidecars(spec: ActivateSpec, sidecars: dict[str, object]) -> ActivateSpec:
+    assert spec.deploy is not None
+    config = SidecarsConfig.model_validate_json(json.dumps(sidecars))
+    return replace(spec, deploy=spec.deploy.model_copy(update={"sidecars": config}))
 
 
 def _activate_env(tmp_path: Path) -> HostLayout:
@@ -341,27 +359,22 @@ def test_update_renders_and_installs_sidecar_specs_before_restart(
     assert "meiva_meta_harness.desktop.browser.daemon" in args
     assert args[-2:] == ["--machine-name", "mini"]
     installed = {call.service.label for call in supervisor.calls if call.action == "install"}
-    assert installed == {
-        "meiva.host.mini",
-        "meiva.web.mini",
-        browser_label,
-    }
+    assert installed == {"meiva.host.mini", "meiva.web.mini", *_DEFAULT_SIDECAR_LABELS}
     assert _reloaded_labels(supervisor) == [
         "meiva.host.mini",
         "meiva.web.mini",
-        browser_label,
+        *_DEFAULT_SIDECAR_LABELS,
     ]
-    assert doc["restarted_services"] == ["host", "web", "browser"]
+    assert doc["restarted_services"] == ["host", "web", *_DEFAULT_SIDECARS]
 
 
 def test_update_fails_before_any_change_when_a_sidecar_spec_cannot_be_built(
     tmp_path: Path,
 ) -> None:
     layout = _activate_env(tmp_path)
-    spec = _spec(tmp_path)
-    memory_label = sidecar_plist_label("mini", "memory-search")
-    memory_plist = Path(str(spec.launch_agents_dir)) / f"{memory_label}.plist"
-    _ = memory_plist.write_bytes(plistlib.dumps({"Label": memory_label}))
+    spec = _with_sidecars(
+        _spec(tmp_path), {"memory-indexer": {"memory_dir": str(tmp_path / "memory")}}
+    )
     supervisor = FakeProcessSupervisor()
     res = run_transient_update(
         spec,
@@ -376,7 +389,7 @@ def test_update_fails_before_any_change_when_a_sidecar_spec_cannot_be_built(
     )
     doc = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
     assert res.status == "failed" and doc is not None and doc["ok"] is False
-    assert "memory-search sidecar spec requires" in res.message
+    assert "memory-indexer sidecar spec requires host.json credentials_file" in res.message
     assert layout.current_link.resolve() == layout.releases_dir / "rel-prev"
     assert layout.previous_link.resolve() == layout.releases_dir / "rel-old"
     assert doc["restarted_services"] == [] and doc["failed_service"] is None
@@ -387,11 +400,11 @@ def test_every_activation_restarts_every_release_service(tmp_path: Path) -> None
     posts: list[tuple[str, dict[str, object]]] = []
     res, supervisor, doc, layout = _activate(tmp_path, posts=posts)
     assert res.status == "active"
-    assert doc["restarted_services"] == ["host", "web", "browser"]
+    assert doc["restarted_services"] == ["host", "web", *_DEFAULT_SIDECARS]
     assert _reloaded_labels(supervisor) == [
         "meiva.host.mini",
         "meiva.web.mini",
-        "meiva.host.mini.sidecar.browser",
+        *_DEFAULT_SIDECAR_LABELS,
     ]
     assert posts[0][0] == "http://127.0.0.1:18281/host-local/quiesce"
     assert layout.current_link.resolve() == layout.releases_dir / "rel-new"

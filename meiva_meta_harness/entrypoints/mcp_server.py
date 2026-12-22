@@ -49,7 +49,7 @@ from base.host.boundary.fields import (
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.port_table import FIXED_PORTS
-from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.process_lifecycle import ProcessKind, SidecarKind
 from base.host.env.processes import FORBIDDEN_ENV_NAMES, ProcessHomes, process_environment
 from base.host.remote_hosts import has_remote_hosts
 from base.host.system.hostport import Host
@@ -548,8 +548,16 @@ async def run_daemon(
 
     daemon = DaemonWide(config=config, browser_factory=browser_factory)
 
+    connections: set[asyncio.Task[None]] = set()
+
     async def _serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        await handle_connection(reader, writer, daemon)
+        connection = asyncio.current_task()
+        assert connection is not None  # noqa: S101 -- the server runs this in a task
+        connections.add(connection)
+        try:
+            await handle_connection(reader, writer, daemon)
+        finally:
+            connections.discard(connection)
 
     server = await asyncio.start_unix_server(_serve, path=socket_path)
     # The inode WE bound: an exit cleanup must not unlink a later occupant's
@@ -567,10 +575,14 @@ async def run_daemon(
         finally:
             logger.info("MCP daemon shutting down...")
             server.close()
+            # An agent keeps its connection open for as long as it lives, so end
+            # the connections instead of waiting for them; each one cleans its
+            # own buckets on the way out. The daemon-wide shared buckets outlive
+            # every connection and are released only here.
+            for connection in connections:
+                connection.cancel()
+            await asyncio.gather(*connections, return_exceptions=True)
             await server.wait_closed()
-            # Per-connection buckets are cleaned by handle_connection as each
-            # client disconnects; the daemon-wide shared buckets outlive every
-            # connection and are released only here.
             await daemon.shared.close()
             unlink_own_socket(socket_path, self_ino)
 
@@ -579,7 +591,9 @@ async def run_daemon(
 # The daemon's composition root: the host facts it reads once, as the value every later function takes. The home is the one this process runs for, the project root is the checkout this code runs from, the browser listens on the fixed port of the port table and the connect timeout is the module constant; no `.env` is read.
 def daemon_config_from_process() -> DaemonConfig:
     homes = ProcessHomes.from_environment(os.environ, user_home=user_home())
-    daemon_env = process_environment(ProcessKind.MCP_DAEMON, environ=os.environ, homes=homes)
+    daemon_env = process_environment(
+        ProcessKind.SIDECAR, environ=os.environ, homes=homes, sidecar=SidecarKind.MCP_DAEMON
+    )
     return DaemonConfig(
         connect_timeout_seconds=MCP_CONNECT_TIMEOUT_SECONDS,
         display_available=display_available(host=Host.system(environ=daemon_env)),
@@ -592,7 +606,7 @@ def daemon_config_from_process() -> DaemonConfig:
 
 
 # meiva:note
-# Entry point: python -m meiva_meta_harness.entrypoints.mcp_server [socket_path]. No argument binds the shared per-machine socket (normal operation, launched outside this repo); one argument binds that path (tests, migration); two or more fail fast. It refuses to start over a LIVE socket, since unlinking and rebinding turns the serving daemon into a ghost while another instance still holds the path: `_guards.socket_is_live` dials the socket and sends a ping, so a live occupant makes a stray launch exit instead of stealing the socket.
+# Entry point: python -m meiva_meta_harness.entrypoints.mcp_server [socket_path]. No argument binds the shared per-machine socket (normal operation: the Host's `mcp-daemon` sidecar); one argument binds that path (tests, migration); two or more fail fast. It refuses to start over a LIVE socket, since unlinking and rebinding turns the serving daemon into a ghost while another instance still holds the path: `_guards.socket_is_live` dials the socket and sends a ping, so a live occupant makes a stray launch exit instead of stealing the socket.
 def main(*, browser_factory: BrowserFactory | None = None) -> None:
     config = daemon_config_from_process()
     socket_path = socket_for_args(sys.argv[1:], str(mcp_daemon_shared_socket(config.home)))

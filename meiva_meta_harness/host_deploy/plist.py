@@ -38,6 +38,7 @@ def host_plist_label(node_name: str) -> str:
 SIDECAR_MODULES: Final[dict[str, str]] = {
     "browser": "meiva_meta_harness.desktop.browser.daemon",
     "computer-mcp": "meiva_meta_harness.desktop.computer.mcp_daemon",
+    "mcp-daemon": "meiva_meta_harness.entrypoints.mcp_daemon",
     "memory-indexer": "meiva_meta_harness.derived.memory_indexer.daemon",
     "memory-search": "meiva_meta_harness.derived.memory_search.daemon",
     "pty-sessions": "meiva_meta_harness.pty_sessions.daemon",
@@ -139,12 +140,13 @@ def make_unit_context(
 
 
 def selected_unit_kinds(context: UnitSpecContext) -> tuple[str, ...]:
-    """The units one host runs: host, effective web and every installed managed sidecar."""
+    """The units one host runs: host, effective web and every configured sidecar."""
     kinds = ["host"]
     if context.web_label is not None:
         kinds.append("web")
     if context.node.strip():
-        kinds.extend(installed_sidecar_kinds(context.agents_dir, context.node))
+        configs = _sidecar_configs(context.deploy)
+        kinds.extend(kind for kind in SIDECAR_MODULES if configs[kind] is not None)
     return tuple(kinds)
 
 
@@ -203,16 +205,20 @@ def _node(context: UnitSpecContext, *, what: str) -> str:
     return validate_node_name(node)
 
 
-def _sidecar_config(context: UnitSpecContext, kind: str) -> SidecarDeployConfig:
-    sidecars = context.deploy.sidecars
-    configs: dict[str, SidecarDeployConfig | None] = {
+def _sidecar_configs(deploy: LocalDeployConfig) -> dict[str, SidecarDeployConfig | None]:
+    sidecars = deploy.sidecars
+    return {
         "browser": sidecars.browser,
         "computer-mcp": sidecars.computer_mcp,
+        "mcp-daemon": sidecars.mcp_daemon,
         "pty-sessions": sidecars.pty_sessions,
         "memory-indexer": sidecars.memory_indexer,
         "memory-search": sidecars.memory_search,
     }
-    config = configs[kind]
+
+
+def _sidecar_config(context: UnitSpecContext, kind: str) -> SidecarDeployConfig:
+    config = _sidecar_configs(context.deploy)[kind]
     if config is None:
         raise ValueError(f"{kind} sidecar spec requires deploy.sidecars.{kind}")
     return config
@@ -317,7 +323,7 @@ def _sidecar_args(context: UnitSpecContext, kind: str) -> list[str]:
     node = _node(context, what=f"{kind} sidecar spec")
     if kind in {"browser", "computer-mcp"}:
         return ["--machine-name", node]
-    if kind == "pty-sessions":
+    if kind in {"mcp-daemon", "pty-sessions"}:
         return []
     if kind == "memory-indexer":
         if not isinstance(config, MemoryIndexerSidecarConfig):

@@ -647,3 +647,33 @@ async def test_workspace_documents_allow_local_reads_without_a_peer(
         assert _VALUES.validate_json(reply.content)["content"] == "local working document"
         rows = _ROWS.validate_python((await client.get(_LIVE_AGENTS)).json()["agents"])
         assert [row["agent"] for row in rows] == [str(AGENT)]
+
+
+# meiva:note
+# Another host's viewer keeps a conversation stream open for as long as the chat is on screen; the host that serves it must still exit on SIGTERM, within the 10 seconds `serve_fixture` also allows.
+async def test_a_host_stops_while_a_peer_watches_a_conversation(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    source, target = tmp_path.resolve() / "source", tmp_path.resolve() / "target"
+    source.mkdir()
+    target.mkdir()
+    origin_port, host_port, origin_peer, host_peer = tuple(
+        unused_tcp_port_factory() for _ in range(4)
+    )
+    _, host = configure_user_relay(
+        source, target, origin_port, host_port, origin_peer, host_peer, host_peer
+    )
+    async with (
+        serve_fixture(target, "host.log", partial(start_host, target, host)) as process,
+        httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{host_peer}",
+            headers={"Authorization": f"Bearer {HOST_TOKEN}"},
+            trust_env=False,
+        ) as peer,
+    ):
+        _ = await get_when(peer, "/healthz", lambda r: r.status_code == 200)
+        watch = {"ingress": "air", "agent": str(AGENT)}
+        async with peer.stream("POST", "/host-local/user-peer-stream", json=watch) as stream:
+            assert stream.status_code == 200
+            process.terminate()
+            assert await asyncio.wait_for(process.wait(), 10) == 0

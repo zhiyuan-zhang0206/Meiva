@@ -8,7 +8,7 @@ from pathlib import Path
 
 from base.clock import Timers
 from base.paths import mcp_daemon_shared_socket
-from meiva.mcps.config import MCPConnectError, ToolInfo
+from meiva.mcps.config import ToolInfo
 
 from ._remote import RemoteMCPClient, connect_remote
 
@@ -44,9 +44,7 @@ class McpClients:
         )
 
     def remote(self) -> RemoteMCPClient:
-        """Require a daemon socket; never spawn an alternative tool runtime."""
-        if not self.socket_path.exists():
-            raise MCPConnectError("MCP daemon unavailable; start the machine's mcp-daemon service")
+        """The one daemon client of this context; it never starts a server of its own."""
         with self._lock:
             if self._remote is None:
                 self._remote = connect_remote(str(self.socket_path), timers=self.timers)

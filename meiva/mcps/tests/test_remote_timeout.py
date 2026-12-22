@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from meiva.mcps._tools import call_raw, list_tools
-from meiva.mcps.config import MCPCallError, MCPConnectError, ToolInfo
+from meiva.mcps.config import MCPCallError, ToolInfo
 from meiva.mcps.tests._mcps_helpers import local_mcp_clients, stored_tools, tool_source
 from meiva.mcps.tests.stub_daemon import Respond, StubDaemon, ok_line
 from meiva.mcps.tests.stub_daemon import stub_daemon as stub_daemon
@@ -57,17 +57,3 @@ def test_a_larger_timeout_lets_the_same_call_finish(stub_daemon: Start) -> None:
     result = {"content": [{"type": "text", "text": "ok"}], "isError": False}
     client = local_mcp_clients(Path(stub_daemon(slow(0.2, result)).path))
     assert call_raw(tool_source(client, timeout_seconds=5.0), "srv", "tool_x") == result
-
-
-def test_a_missing_daemon_socket_is_a_connect_error_not_a_hang(tmp_path: Path) -> None:
-    client = local_mcp_clients(tmp_path / "absent.sock")
-    with pytest.raises(MCPConnectError, match="unavailable"):
-        list_tools(tool_source(client, timeout_seconds=0.1), "srv")
-
-
-def test_a_socket_nobody_listens_on_is_a_transport_error_not_a_hang(tmp_path: Path) -> None:
-    stale = tmp_path / "stale.sock"
-    stale.touch()
-    client = local_mcp_clients(stale)
-    with pytest.raises(OSError):
-        list_tools(tool_source(client, timeout_seconds=0.1), "srv")

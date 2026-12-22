@@ -82,7 +82,7 @@ def test_host_preflight_renders_the_host_plist_from_the_typed_deploy_owner(tmp_p
     _write_config(home, _deploy(tmp_path), credentials_file=None)
     out = tmp_path / "staged.plist"
     report = run_host_preflight(home, out, user_home=user_home, uid=os.geteuid())
-    assert report["units"] == ["host"]
+    assert report["units"] == ["host", "browser", "computer-mcp", "mcp-daemon", "pty-sessions"]
     parsed = _OBJ.validate_python(plistlib.loads(out.read_bytes()))
     assert parsed["Label"] == _HOST
     assert (parsed["KeepAlive"], parsed["RunAtLoad"], parsed["ThrottleInterval"]) == (
@@ -129,37 +129,41 @@ def test_host_preflight_requires_credentials_file_and_renders_conditional_switch
     tmp_path: Path,
 ) -> None:
     home, user_home = tmp_path / "host", tmp_path / "user"
-    agents = user_home / "Library" / "LaunchAgents"
-    agents.mkdir(parents=True)
     home.mkdir()
     _write_config(home, _deploy(tmp_path, embedding=True))
-    for kind in ("memory-indexer", "memory-search"):
-        _ = (agents / f"meiva.host.mini.sidecar.{kind}.plist").write_text(
-            "<plist/>", encoding="utf-8"
-        )
     out = tmp_path / "staged.plist"
     with pytest.raises(ValueError, match=r"credentials file named by host\.json does not exist"):
         _ = run_host_preflight(home, out, user_home=user_home, uid=os.geteuid())
 
     _credentials(home, text="GEMINI_API_KEY=secret\n")
     report = run_host_preflight(home, out, user_home=user_home, uid=os.geteuid())
-    assert report["units"] == ["host", "memory-indexer", "memory-search"]
+    assert report["units"] == [
+        "host",
+        "browser",
+        "computer-mcp",
+        "mcp-daemon",
+        "memory-indexer",
+        "memory-search",
+        "pty-sessions",
+    ]
 
 
-def test_host_preflight_rejects_missing_sidecar_values_and_interpreter(tmp_path: Path) -> None:
+def test_host_preflight_leaves_out_a_sidecar_set_to_null(tmp_path: Path) -> None:
+    home = tmp_path / "host"
+    home.mkdir()
+    deploy = _deploy(tmp_path)
+    off = deploy.sidecars.model_copy(update={"mcp_daemon": None})
+    _write_config(home, deploy.model_copy(update={"sidecars": off}), credentials_file=None)
+    report = run_host_preflight(
+        home, tmp_path / "staged.plist", user_home=tmp_path / "user", uid=os.geteuid()
+    )
+    assert report["units"] == ["host", "browser", "computer-mcp", "pty-sessions"]
+
+
+def test_host_preflight_rejects_a_missing_interpreter(tmp_path: Path) -> None:
     home, user_home = tmp_path / "host", tmp_path / "user"
-    agents = user_home / "Library" / "LaunchAgents"
-    agents.mkdir(parents=True)
     home.mkdir()
     _credentials(home)
-    _write_config(home, _deploy(tmp_path))
-    _ = (agents / "meiva.host.mini.sidecar.memory-search.plist").write_text(
-        "<plist/>", encoding="utf-8"
-    )
-    with pytest.raises(ValueError, match=r"deploy\.sidecars\.memory-search"):
-        _ = run_host_preflight(
-            home, tmp_path / "staged.plist", user_home=user_home, uid=os.geteuid()
-        )
 
     missing = tmp_path / "missing-python"
     document = _deploy(tmp_path).model_dump(mode="json")
@@ -176,7 +180,6 @@ def test_host_preflight_rejects_missing_sidecar_values_and_interpreter(tmp_path:
         ),
         encoding="utf-8",
     )
-    _ = (agents / "meiva.host.mini.sidecar.memory-search.plist").unlink()
     with pytest.raises(ValueError, match="not an executable file"):
         _ = run_host_preflight(
             home, tmp_path / "staged.plist", user_home=user_home, uid=os.geteuid()

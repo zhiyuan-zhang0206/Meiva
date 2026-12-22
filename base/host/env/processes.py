@@ -432,13 +432,6 @@ PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] =
             host_home_env=HOST_HOME_ENV,
             meiva_home_env=MEIVA_HOME_ENV,
         ),
-        _process_lifecycle.ProcessKind.MCP_DAEMON: ProcessRecipe(
-            os_keys=_BASE,
-            path_mode=PathMode.UNCHANGED,
-            host_home_env=HOST_HOME_ENV,
-            meiva_home_env=MEIVA_HOME_ENV,
-            credential_source=CredentialSourceKind.HOST_FILE,
-        ),
         _process_lifecycle.ProcessKind.MCP_WRAPPER: ProcessRecipe(
             os_keys=_BASE,
             path_mode=PathMode.UNCHANGED,

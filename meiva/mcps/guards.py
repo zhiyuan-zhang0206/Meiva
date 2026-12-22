@@ -13,7 +13,7 @@ from loguru import logger
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.env.process_lifecycle import ProcessKind, stop_plan
+from base.host.env.process_lifecycle import ProcessKind, SidecarKind, stop_plan
 from meiva.mcps.startup import ProcessFacts, is_daemon_cmdline, stale_daemon_pids
 
 
@@ -68,7 +68,7 @@ def reap_stale_daemons(*, root: str, home: str, me: int) -> int:
         if facts is not None:
             seen[facts.pid] = (facts, proc)
     pids = stale_daemon_pids((f for f, _ in seen.values()), me=me, home=home, root=root)
-    kill_signal = stop_plan(ProcessKind.MCP_DAEMON).kill_signal
+    kill_signal = stop_plan(ProcessKind.SIDECAR, sidecar=SidecarKind.MCP_DAEMON).kill_signal
     reaped = 0
     for pid in pids:
         try:

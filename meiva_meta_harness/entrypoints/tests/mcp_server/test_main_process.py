@@ -11,6 +11,8 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
+import psutil
+
 from base.clock import SYSTEM_TIMERS
 from meiva.mcps.clients import McpClients
 from meiva.mcps.guards import socket_is_live
@@ -18,6 +20,7 @@ from meiva.mcps.tests.line_streams import leftover_socket
 from meiva.mcps.tests.line_streams import short_dir as short_dir
 from meiva_meta_harness.entrypoints.tests.mcp_server.daemon_support import (
     fixture_entry,
+    started_pids,
     write_servers,
 )
 
@@ -116,6 +119,27 @@ def test_a_launch_over_a_dead_socket_file_takes_it_over(short_dir: Path) -> None
         wait_until_live(str(path), proc)
         proc.send_signal(signal.SIGTERM)
         assert proc.wait(timeout=15) == 0
+
+
+# meiva:note
+# Agents keep their connection open for as long as they live, so a stop must not wait for them to leave: launchd would kill the daemon after its exit timeout and the children would stay behind.
+def test_the_daemon_stops_while_an_agent_is_still_connected(short_dir: Path) -> None:
+    home = short_dir / "h"
+    home.mkdir()
+    spawn_log = short_dir / "spawns.log"
+    write_servers(home, {"fs": fixture_entry(fixture_spawn_log=spawn_log)})
+    clients = McpClients.for_home(home, 30.0, timers=SYSTEM_TIMERS)
+    with running_daemon(home, short_dir) as proc:
+        wait_until_live(str(clients.socket_path), proc)
+        try:
+            _ = clients.list_tools("fs", timeout_seconds=30.0, agent_id=None)
+            [child] = started_pids(spawn_log)
+            proc.send_signal(signal.SIGTERM)
+            assert proc.wait(timeout=15) == 0
+        finally:
+            clients.close()
+    assert not psutil.pid_exists(child)
+    assert not clients.socket_path.exists()
 
 
 # meiva:note

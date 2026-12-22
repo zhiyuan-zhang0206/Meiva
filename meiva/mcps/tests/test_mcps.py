@@ -1,6 +1,7 @@
 # meiva:note
 # meiva.mcps unit tests: config parsing, namespace dispatch, tool invocation and the disk cache. Tool calls run over a real stub daemon socket (`stub_daemon.py`); the machine config lives in the test's own home, next to whatever the repo bundles.
 import json
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -22,6 +23,8 @@ from meiva.mcps.tests._mcps_helpers import (
     tool_wire,
 )
 from meiva.mcps.tests._mcps_helpers import machine_config as machine_config
+from meiva.mcps.tests.line_streams import leftover_socket
+from meiva.mcps.tests.line_streams import short_dir as short_dir
 from meiva.mcps.tests.stub_daemon import Respond, StubDaemon, error_line
 from meiva.mcps.tests.stub_daemon import stub_daemon as stub_daemon
 from meiva.sdk_surface.tests.agent_binding import BindAgent
@@ -392,16 +395,20 @@ def test_cached_tools_accepts_an_entry_exactly_at_its_ttl() -> None:
     ]
 
 
-def test_remote_none_without_daemon(tmp_path: Path) -> None:
-    with pytest.raises(mcps_mod.MCPConnectError, match="unavailable"):
-        local_mcp_clients(tmp_path / "absent.sock").remote()
-
-
-def test_the_daemon_calls_fail_the_same_way_without_a_daemon(tmp_path: Path) -> None:
-    clients = local_mcp_clients(tmp_path / "absent.sock")
-    with pytest.raises(mcps_mod.MCPConnectError, match="unavailable"):
+# meiva:note
+# No socket file, and a socket file its daemon left behind, both read as "the daemon is not running", for listing and for calling.
+@pytest.mark.parametrize("left_behind", [False, True])
+def test_a_call_without_a_daemon_says_the_daemon_is_not_running(
+    short_dir: Path, left_behind: bool
+) -> None:
+    path = short_dir / "d.sock"
+    if left_behind:
+        _ = leftover_socket(path)
+    clients = local_mcp_clients(path)
+    not_running = re.escape(f"the MCP daemon is not running: nothing listens on {path}")
+    with pytest.raises(mcps_mod.MCPConnectError, match=not_running):
         clients.list_tools("fs", timeout_seconds=1.0, agent_id=None)
-    with pytest.raises(mcps_mod.MCPConnectError, match="unavailable"):
+    with pytest.raises(mcps_mod.MCPConnectError, match=not_running):
         clients.call_tool("fs", "t", {}, timeout_seconds=1.0, agent_id=None)
 
 
@@ -456,13 +463,20 @@ def test_list_tools_falls_back_to_cache_when_no_daemon_listens(tmp_path: Path) -
         assert list_tools(tool_source(client, cache=cache), "fs") == cached
 
 
-def test_list_tools_without_a_cache_raises_the_connect_or_transport_error(tmp_path: Path) -> None:
-    stale = tmp_path / "stale.sock"
-    stale.touch()
-    with pytest.raises(mcps_mod.MCPConnectError, match="unavailable"):
-        list_tools(tool_source(local_mcp_clients(tmp_path / "absent.sock")), "fs")
-    with pytest.raises(OSError):
-        list_tools(tool_source(local_mcp_clients(stale)), "fs")
+def test_list_tools_without_a_cache_raises_the_connect_error(short_dir: Path) -> None:
+    with pytest.raises(mcps_mod.MCPConnectError, match="daemon is not running"):
+        list_tools(tool_source(local_mcp_clients(short_dir / "absent.sock")), "fs")
+
+
+# meiva:note
+# A server that fails is told apart from a daemon that is down: the error names the server.
+def test_a_failing_server_is_named_and_not_reported_as_a_missing_daemon(stub_daemon: Start) -> None:
+    daemon = stub_daemon(lambda request: [error_line(request, "FileNotFoundError: npx")])
+    clients = local_mcp_clients(Path(daemon.path))
+    with pytest.raises(
+        mcps_mod.MCPCallError, match=r"^MCP server 'fs' failed: FileNotFoundError: npx$"
+    ):
+        clients.list_tools("fs", timeout_seconds=5.0, agent_id=None)
 
 
 def test_call_raw_propagates_tool_error_from_remote(stub_daemon: Start) -> None:

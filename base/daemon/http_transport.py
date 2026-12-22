@@ -377,24 +377,35 @@ async def _exchange(
         response = _json_response(400, {"error": str(exc)})
         reusable = False
     if isinstance(response.body, IteratorBody):
-        await _send_iterator(reader, writer, response, response.body)
+        await _send_iterator(reader, writer, response, response.body, serving=served.serving)
         return False
     return await _send(writer, response, keep_alive=reusable) and reusable
 
 
+async def _stopped(serving: Callable[[], bool]) -> None:
+    while serving():
+        await asyncio.sleep(_POLL_S)
+
+
+# meiva:note
+# A stream has no end of its own, so it also ends when the server stops: closing the server waits for every open connection, and one viewer would keep the process from exiting.
 async def _send_iterator(
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
     response: _Response,
     body: IteratorBody,
+    *,
+    serving: Callable[[], bool],
 ) -> None:
     try:
         async with asyncio.TaskGroup() as tasks:
             disconnect = tasks.create_task(reader.read(1))
             send = tasks.create_task(_send(writer, response, keep_alive=False))
-            _ = await asyncio.wait((disconnect, send), return_when=asyncio.FIRST_COMPLETED)
-            _ = disconnect.cancel()
-            _ = send.cancel()
+            stopped = tasks.create_task(_stopped(serving))
+            running = (disconnect, send, stopped)
+            _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+            for task in running:
+                _ = task.cancel()
     except* (ConnectionError, TimeoutError) as error:
         _log.debug("Stream connection ended: %s", error)
     finally:

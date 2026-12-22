@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping
 from importlib.resources import files
 from pathlib import Path
 from typing import Literal, overload
@@ -60,10 +60,11 @@ from .node_deploy import (
 from .plist import (
     SIDECAR_MODULES,
     UnitSpecContext,
-    discover_installed_services,
+    installed_sidecar_kinds,
     make_unit_context,
     render_unit_spec,
     selected_unit_kinds,
+    sidecar_plist_label,
 )
 from .release_build import ImmutableOciRelease
 
@@ -124,6 +125,13 @@ def select_deployment(
     return SystemdSupervisor()
 
 
+def _contains_module(release: Path, module: str) -> bool:
+    source = Path(*module.split(".")).with_suffix(".py")
+    return any(
+        (site / source).is_file() for site in release.glob(".venv/lib/python*/site-packages")
+    )
+
+
 class _Activation:
     """One activation attempt; the instance holds the injected effects shared by every step."""
 
@@ -150,8 +158,6 @@ class _Activation:
         self.status_path = status_path
         # True while the host was asked to stop admitting turns and was not reloaded yet.
         self.quiesced = False
-        # The host plist to reload the host from (bootout and bootstrap) instead of a signal restart.
-        self.host_plist: Path | None = None
         # The kinds of the services restarted so far; a failed update reports them as plain data.
         self.restarted: list[str] = []
 
@@ -161,32 +167,12 @@ class _Activation:
             return Path(spec.launch_agents_dir)
         return Path(spec.user_home) / "Library" / "LaunchAgents"
 
-    def installed(self) -> dict[str, str]:
-        spec = self.spec
-        discovered = (
-            discover_installed_services(
-                self.agents_dir(),
-                spec.node_name,
-                host_label=spec.host_label,
-                web_label=spec.web_label,
-            )
-            if spec.node_name
-            else {}
-        )
-        web_label = spec.web_label if spec.web_label is not None else discovered.get("web")
-        return {
-            "host": spec.host_label,
-            **({"web": web_label} if web_label is not None else {}),
-            **{kind: discovered[kind] for kind in SIDECAR_MODULES if kind in discovered},
-        }
-
     def _replace(self, path: Path, data: bytes, *, mode: int) -> None:
         if path.is_file() and path.read_bytes() == data:
             return
         write_bytes_atomic(path, data, mode=mode)
 
-    def _unit_context(self, installed: dict[str, str]) -> UnitSpecContext:
-        del installed
+    def _unit_context(self) -> UnitSpecContext:
         spec = self.spec
         deploy = spec.deploy
         if deploy is None:
@@ -214,12 +200,33 @@ class _Activation:
             memory_search_uri=spec.memory_search_uri,
         )
 
-    def _rendered_units(self, installed: dict[str, str]) -> tuple[UnitSpec, ...]:
-        context = self._unit_context(installed)
-        kinds = selected_unit_kinds(context)
-        return tuple(render_unit_spec(kind, context, uid=self.spec.uid) for kind in kinds)
+    def _rendered_units(self, release: Path) -> dict[str, UnitSpec]:
+        """The units this host runs on `release`, by kind.
 
-    def install_units(self, units: Sequence[UnitSpec]) -> None:
+        A sidecar that `release` does not contain is left out: going back to an older release
+        would otherwise leave launchd restarting a module that is not there.
+        """
+        context = self._unit_context()
+        return {
+            kind: render_unit_spec(kind, context, uid=self.spec.uid)
+            for kind in selected_unit_kinds(context)
+            if kind not in SIDECAR_MODULES or _contains_module(release, SIDECAR_MODULES[kind])
+        }
+
+    def remove_other_sidecars(self, units: Mapping[str, UnitSpec]) -> list[str]:
+        """Stop and remove every sidecar of this host that is installed and not in `units`."""
+        removed: list[str] = []
+        for kind in installed_sidecar_kinds(self.agents_dir(), self.spec.node_name):
+            if kind in units:
+                continue
+            label = sidecar_plist_label(self.spec.node_name, kind)
+            service = ServiceRef(label, self.spec.uid)
+            self.supervisor.stop(service, timeout_s=_RELOAD_EXIT_TIMEOUT_S)
+            self.supervisor.remove(service, unit_path=self.agents_dir() / f"{label}.plist")
+            removed.append(kind)
+        return removed
+
+    def install_units(self, units: Iterable[UnitSpec]) -> None:
         """Install the release's entrypoints and every rendered unit spec."""
         resources = files("meiva_meta_harness.entrypoints")
         for name in ("node_entry.py", "web_entry.py"):
@@ -305,9 +312,10 @@ class _Activation:
             self.sleep(0.25)
         return True
 
-    def verify(self, installed: dict[str, str], release: Path) -> None:
-        """Restart the installed services and check each one."""
-        for kind, label in installed.items():
+    def verify(self, units: Mapping[str, UnitSpec], release: Path) -> None:
+        """Restart the installed units and check each one."""
+        for kind, unit in units.items():
+            label = unit.service.label
             self.restarted.append(kind)
             self.restart(label)
             if kind == "host":
@@ -341,18 +349,15 @@ class _Activation:
         if not release_dir.is_dir():
             raise FileNotFoundError(f"Staged release not found: {release_dir}")
         prior = read_symlink_target(layout.current_link)
-        installed = self.installed()
-        if "host" in installed:
-            self.host_plist = self.agents_dir() / f"{spec.host_label}.plist"
-        units = self._rendered_units(installed)
-        extra: dict[str, object] = {"host_plist_reloaded": self.host_plist is not None}
+        units = self._rendered_units(release_dir)
         self.stop_admitting()
         if prior is not None and prior != release_dir:
             atomic_symlink(layout.previous_link, prior)
         atomic_symlink(layout.current_link, release_dir)
         self.point_cli_entry()
-        self.install_units(units)
-        self.verify(installed, release_dir)
+        self.install_units(units.values())
+        extra: dict[str, object] = {"removed_services": self.remove_other_sidecars(units)}
+        self.verify(units, release_dir)
         extra["restarted_services"] = list(self.restarted)
         return self.result("active", f"Activated release {spec.release_id}"), extra
 

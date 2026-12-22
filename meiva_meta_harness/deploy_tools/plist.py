@@ -106,6 +106,9 @@ def _validate_sidecar(kind: str, argv: list[str], context: UnitSpecContext, *, u
         from meiva_meta_harness.desktop.computer.mcp_daemon import parse_args as parse_computer_args
 
         _parse_or_fail(kind, lambda: parse_computer_args(args))
+    elif kind == "mcp-daemon":
+        if args:
+            raise ValueError(f"mcp-daemon unit takes no arguments, got {args}")
     elif kind == "pty-sessions":
         from meiva_meta_harness.pty_sessions.daemon import parse_args as parse_pty_args
 
