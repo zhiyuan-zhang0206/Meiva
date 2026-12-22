@@ -8,7 +8,8 @@ answers.
 
 The choice lives in the history and nowhere else. A reply that reports dropped blocks is marked;
 later requests over a history holding the mark send `drop_block` from the start; compaction removes
-the mark together with the invalid blocks, and the conversation is strict again.
+the mark together with the invalid blocks, and the conversation is strict again. The llm node reads
+the same mark to tell the agent and the timeline, once per history.
 
 https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/fix-bound-to-a-different-conversation
 """
@@ -18,32 +19,27 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from langchain_core.language_models import LanguageModelInput
-from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage
+from langchain_core.messages import AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatResult
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.log import logger
 from meiva_harness.lm.compat.anthropic_thinking import ImageDownscaler, ThinkingTokensChatAnthropic
 from meiva_harness.lm.compat.provider_sdks.anthropic_sdk import anthropic
+from meiva_harness.lm.reasoning import DROPPED_THINKING_KEY, dropped_thinking_model
 
 _BINDING_BETA = "thinking-binding-controls-2026-08-01"
 # meiva:note
 # The only part of the error Anthropic says to match on: every 400 shares the type
 # `invalid_request_error`, and the rest of the sentence may be reworded.
 _MISMATCH_ERROR = "The block is bound to a different conversation"
-# meiva:note
-# `response_metadata` key on an AI reply; the value is the model that accepted `drop_block`.
-_MARK = "thinking_prefix_drop_block"
 
 
 def _history_needs_drop_block(messages: Sequence[BaseMessage], model: str) -> bool:
     # meiva:note
     # Another model's mark is ignored: not every claude model is known to accept the field, and a
     # model that needs it gets there through the 400.
-    return any(
-        isinstance(message, AIMessage) and message.response_metadata.get(_MARK) == model  # pyright: ignore[reportUnknownMemberType]
-        for message in messages
-    )
+    return any(dropped_thinking_model(message) == model for message in messages)
 
 
 def _mark_dropped_blocks(
@@ -56,7 +52,7 @@ def _mark_dropped_blocks(
         and getattr(entry, "reason", None) == "prefix_binding_mismatch"
         for entry in input_transformations
     ):
-        response_metadata[_MARK] = model
+        response_metadata[DROPPED_THINKING_KEY] = model
 
 
 def _accepts_drop_block(payload: dict[str, object]) -> bool:

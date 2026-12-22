@@ -24,9 +24,23 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from langchain_core.messages import UsageMetadata
+from langchain_core.messages import AIMessage, BaseMessage, UsageMetadata
 
 from meiva_harness.lm.content import ContentBlock, content_blocks
+
+# meiva:note
+# `response_metadata` key on an AI reply whose provider dropped earlier thinking from the request it
+# answered; the value is the model that did. The mark lives in the history, so compaction ends it.
+DROPPED_THINKING_KEY = "thinking_prefix_drop_block"
+
+
+def dropped_thinking_model(message: BaseMessage) -> str | None:
+    """The model that answered `message` without the history's earlier thinking, if any."""
+    if not isinstance(message, AIMessage):
+        return None
+    metadata: dict[str, object] = message.response_metadata  # pyright: ignore[reportUnknownMemberType]
+    model = metadata.get(DROPPED_THINKING_KEY)
+    return model if isinstance(model, str) else None
 
 
 # meiva:note

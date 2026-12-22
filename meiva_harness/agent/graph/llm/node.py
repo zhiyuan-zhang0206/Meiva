@@ -12,6 +12,7 @@ from langchain_core.messages import (
     AIMessage,
     AIMessageChunk,
     BaseMessage,
+    HumanMessage,
 )
 from langchain_core.runnables import RunnableConfig
 from langgraph.errors import GraphBubbleUp
@@ -43,11 +44,13 @@ from meiva_harness.agent.llm.errors import (
 )
 from meiva_harness.agent.llm.usage import log_llm_usage
 from meiva_harness.agent.nodes import BEFORE_TURN, CLAIM, EXEC
+from meiva_harness.input_composer.message import harness_note_message
 from meiva_harness.input_composer.reply_visibility import (
     has_invalid_reply_visibility,
     reply_visibility_note,
 )
 from meiva_harness.lm.catalog import ModelCatalog, require_model_catalog
+from meiva_harness.lm.reasoning import dropped_thinking_model
 from meiva_harness.messages.kwargs import read_meiva_kwargs
 
 from ._backoff import WAIT_JITTER_SPAN_S, Attempt, RetryPolicy, assess_failure, budget_spent
@@ -287,6 +290,32 @@ def _is_reply_correction(messages: Sequence[BaseMessage]) -> bool:
     return False
 
 
+# meiva:note
+# The first reply the provider gave without the history's earlier thinking says so in the history
+# and the timeline; the replies after it carry the same mark and add nothing. The recovery itself is
+# the provider's (`lm/providers/anthropic/prefix_recovery.py`).
+def _dropped_thinking_notes(
+    history: Sequence[BaseMessage], reply: AIMessage, ctx: MeivaContext
+) -> list[HumanMessage]:
+    if dropped_thinking_model(reply) is None or any(map(dropped_thinking_model, history)):
+        return []
+    now = ctx.require_clock().now()
+    return [
+        harness_note_message(
+            content=(
+                "The model provider refused this conversation because content before your earlier "
+                "thinking had changed. The request was sent again and answered without that "
+                "thinking. Every message and tool result is still here; rebuild any reasoning you "
+                "still need from them."
+            ),
+            tag=NoteTag.THINKING_DROPPED,
+            picked_up_at=now,
+            created_at=now,
+            inputs=ctx.timestamp_policy(),
+        )
+    ]
+
+
 async def _llm_node_impl(
     state: _state.AgentState,
     runtime: Runtime[MeivaContext],
@@ -365,18 +394,19 @@ async def _llm_node_impl(
         now=ctx.require_clock().now(),
     )
 
+    notes = _dropped_thinking_notes(state.messages, final_msg, ctx)
     if not final_msg.tool_calls:
         if has_invalid_reply_visibility(final_msg) and not _is_reply_correction(state.messages):
             note = reply_visibility_note(
                 ctx.require_clock().now(), inputs=runtime.context.timestamp_policy()
             )
             return Command[LlmGoto](
-                update={"messages": [final_msg, note], "halted": False},
+                update={"messages": [final_msg, *notes, note], "halted": False},
                 goto=BEFORE_TURN,
             )
         logger.info("[halt] {body}", event="halt", body="no tool_call (idle)", agent_id=agent_id)
         return Command[LlmGoto](
-            update={"messages": [final_msg], "halted": True},
+            update={"messages": [final_msg, *notes], "halted": True},
             goto=CLAIM,
         )
     logger.info(
@@ -385,4 +415,8 @@ async def _llm_node_impl(
         body=code_from_args(final_msg.tool_calls[0]["args"], source="llm final_msg tool_call"),
         agent_id=agent_id,
     )
-    return Command[LlmGoto](update={"messages": [final_msg]}, goto=EXEC)
+    # meiva:note
+    # A note may not separate a tool call from its result, so exec appends it after the results.
+    return Command[LlmGoto](
+        update={"messages": [final_msg], "pending_exec_notes": notes}, goto=EXEC
+    )

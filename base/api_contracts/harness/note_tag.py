@@ -14,6 +14,7 @@ class NoteTag(StrEnum):
     COMPACT_REMINDER = "compact_reminder"
     COMPACT_FAILED = "compact_failed"
     HISTORY_DUMP = "history_dump"
+    THINKING_DROPPED = "thinking_dropped"
     # meiva:note
     # Retained for historical checkpoints; no runtime hook emits this note.
     SILENT_IDLE_CONTINUE = "silent_idle_continue"

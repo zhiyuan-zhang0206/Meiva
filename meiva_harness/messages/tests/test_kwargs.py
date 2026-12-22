@@ -31,6 +31,7 @@ def test_note_tag_value_set() -> None:
         "compact_reminder",
         "compact_failed",
         "history_dump",
+        "thinking_dropped",
         "silent_idle_continue",
         "turn_lost",
         "memory",
