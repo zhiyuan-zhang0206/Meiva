@@ -52,6 +52,7 @@ pub fn is_valid_agent(value: &str) -> bool {
 }
 
 /// Build the exact pending-click payload from native notification metadata.
+#[cfg(any(target_os = "macos", target_os = "android", test))]
 pub fn pending_click(tag: &str, agent: &str) -> Option<PendingClick> {
     if !is_valid_tag(tag) || !is_valid_agent(agent) {
         return None;
