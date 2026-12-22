@@ -110,7 +110,7 @@ def _entry_harness_config(
         credentials_uid=None if credentials_path is None else credentials_uid,
         llm_override="",
         sdk_disable=disabled_sdk,
-        birth_label=entry.birth_label(),
+        birth_label=entry.label,
     )
 
 

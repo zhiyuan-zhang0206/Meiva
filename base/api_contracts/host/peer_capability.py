@@ -12,11 +12,11 @@ from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery
 from base.api_contracts.harness.values import AgentRunStatus
 from base.api_contracts.host.agent_roster import AgentDirectoryRow
 from base.api_contracts.host.caller_identity import CallerAgent
-from base.api_contracts.runtime_event import LegacyAgentAlias
+from base.api_contracts.runtime_event import AgentAlias
 from base.api_contracts.web.submissions import RequiredLabel as SpawnLabel
 
 
-def _clean_target(value: LegacyAgentAlias | str) -> LegacyAgentAlias | str:
+def _clean_target(value: AgentAlias | str) -> AgentAlias | str:
     if isinstance(value, str):
         stripped = value.strip()
         if not stripped:
@@ -31,7 +31,7 @@ def _agent_harness(value: object) -> object:
     return value
 
 
-type AgentTarget = Annotated[LegacyAgentAlias | str, AfterValidator(_clean_target)]
+type AgentTarget = Annotated[AgentAlias | str, AfterValidator(_clean_target)]
 type AgentHarness = Annotated[Harness, BeforeValidator(_agent_harness)]
 type SpawnPrompt = Annotated[str, Field(min_length=1, max_length=16_384)]
 type SpawnModel = Annotated[str, Field(pattern=r"\S")]
@@ -113,14 +113,14 @@ class AgentMessageRow(AgentDirectoryRow):
 
 class SendMessageResult(_Strict):
     uuid: str
-    alias: LegacyAgentAlias | None
+    alias: AgentAlias | None
     label: str | None
     delivered: Literal[True]
     inbox_id: int | None
 
 
 class SpawnAgentResult(_Strict):
-    alias: LegacyAgentAlias
+    alias: AgentAlias
     uuid: str | None
     harness: AgentHarness | None
     model: SpawnModel
@@ -129,7 +129,7 @@ class SpawnAgentResult(_Strict):
 
 class InterruptAgentResult(_Strict):
     uuid: str
-    alias: LegacyAgentAlias | None
+    alias: AgentAlias | None
     label: str | None
     interrupted: bool
     inbox_id: int | None

@@ -22,6 +22,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
     recorded_schedule_engine,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import ensure_host_db
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import AgentNumbers
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
     append_events,
 )
@@ -37,10 +38,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk_socket i
     serve_host_sdk,
 )
 from meiva_meta_harness.browser_http.external_mcp import EventHub
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import (
-    LegacyAliasEntry,
-    index_legacy_aliases,
-)
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 
 
@@ -94,7 +91,6 @@ async def _request(process: asyncio.subprocess.Process, action: bytes) -> str:
 async def test_sdk_status_reads_current_bridge_projection(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
-    aliases = index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),))
     binding = BridgeBinding(
         agent_uuid=AGENT,
         binding_id="a" * 32,
@@ -106,6 +102,8 @@ async def test_sdk_status_reads_current_bridge_projection(tmp_path: Path) -> Non
         _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
     now = datetime(2026, 12, 13, tzinfo=UTC)
     db = ensure_host_db(home / "state")
+    numbers = AgentNumbers.load(db, darwin=False, timeout_s=2)
+    numbers.learn(AGENT, 42)
     bridge = HostExternalMcpBridge(
         host_db_path=db,
         schedule_engine=recorded_schedule_engine(db, home, lambda: now),
@@ -117,14 +115,15 @@ async def test_sdk_status_reads_current_bridge_projection(tmp_path: Path) -> Non
         hub=EventHub(clock=lambda: now),
         writes=writes,
         provider_roster={AGENT: Harness.ANTIGRAVITY},
-        aliases=aliases,
+        entries={},
+        numbers=numbers,
         delivery=RecordedTurns(),
         projection=ProjectionReader(writes, now=lambda: now),
         attached_run_status=AttachedRunStatusReader(writes, lambda _agent: binding),
     )
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
-        sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None, aliases=aliases)
+        sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
         sdk.register_external_bridge(bridge)
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_tool_process(path))

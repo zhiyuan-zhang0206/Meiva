@@ -8,14 +8,14 @@ from typing import Annotated, Literal, Self
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from base.api_contracts.host.caller_identity import CallerAgent
-from base.api_contracts.runtime_event import MAX_SEQ, LegacyAgentAlias
+from base.api_contracts.runtime_event import MAX_SEQ, AgentAlias
 
 type ScheduleTriggerKind = Literal["at", "cron", "every"]
 type ScheduleOperation = Literal["cancel", "enable", "disable", "run_now"]
 type ScheduleId = Annotated[int, Field(gt=0, le=MAX_SEQ)]
 
 
-def _clean_target(value: LegacyAgentAlias | str) -> LegacyAgentAlias | str:
+def _clean_target(value: AgentAlias | str) -> AgentAlias | str:
     if isinstance(value, str):
         stripped = value.strip()
         if not stripped:
@@ -24,7 +24,7 @@ def _clean_target(value: LegacyAgentAlias | str) -> LegacyAgentAlias | str:
     return value
 
 
-type ScheduleTarget = Annotated[LegacyAgentAlias | str, AfterValidator(_clean_target)]
+type ScheduleTarget = Annotated[AgentAlias | str, AfterValidator(_clean_target)]
 
 
 class ListSchedulesQuery(BaseModel):
@@ -101,9 +101,9 @@ class CapabilityScheduleRow(BaseModel):
     description: str | None
     trigger_kind: ScheduleTriggerKind
     target_agent_uuid: str | None
-    target_alias: LegacyAgentAlias | None
+    target_alias: AgentAlias | None
     creator_agent_uuid: str | None
-    creator_alias: LegacyAgentAlias | None
+    creator_alias: AgentAlias | None
     message: str | None
     run_at: str | None
     cron_expr: str | None

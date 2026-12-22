@@ -19,7 +19,7 @@ from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from .node_fixture import (
     HOST_TOKEN,
     get_when,
-    legacy_alias_entries,
+    learn_numbers,
     read_node_document,
     save_node_config,
     serve_fixture,
@@ -59,8 +59,8 @@ def _seed_rows(database: Path, *, alias: int, machine: str = "mini") -> None:
             )
 
 
-def _add_migrated_worker(
-    config: Path, *, node: str, agent: UUID = OTHER_AGENT, parent_alias: int = 42
+def _add_hidden_worker(
+    config: Path, *, node: str, agent: UUID = OTHER_AGENT, parent: UUID = AGENT
 ) -> None:
     workspace = config.parent / str(agent)
     workspace.mkdir()
@@ -73,17 +73,13 @@ def _add_migrated_worker(
             "host_node": node,
             "activate": True,
             "workspace": str(workspace),
-            "directory_facts": {
-                "spawner": f"agent:{parent_alias}",
-                "display_to_user": False,
-                "label": "Migrated checks",
-                "last_active_at": _DUE.isoformat(),
-            },
+            "parent": str(parent),
+            "display_to_user": False,
+            "label": "Hidden checks",
         },
     ]
-    aliases = ((42, AGENT), (43, OTHER_AGENT), (44, _GRANDCHILD))
-    value["legacy_aliases"] = legacy_alias_entries(aliases)
     save_node_config(config.parent, config, value)
+    learn_numbers(config.parent, {AGENT: 42, OTHER_AGENT: 43, _GRANDCHILD: 44})
 
 
 @pytest.mark.parametrize("worker_node", ["mini", "air"])
@@ -105,9 +101,9 @@ async def test_live_roster_shows_current_agent_schedule_metadata(
         host_peer,
         host_peer,
     )
-    _add_migrated_worker({"mini": host, "air": ingress}[worker_node], node=worker_node)
+    _add_hidden_worker({"mini": host, "air": ingress}[worker_node], node=worker_node)
     if worker_node == "mini":
-        _add_migrated_worker(ingress, node="air", agent=_GRANDCHILD, parent_alias=43)
+        _add_hidden_worker(ingress, node="air", agent=_GRANDCHILD, parent=OTHER_AGENT)
     async with (
         serve_fixture(
             source, "ingress.log", partial(start_host, source, ingress, browser_port=gateway_port)
@@ -215,8 +211,8 @@ async def _assert_worker_schedule(
             "harness": "claude_code",
             "has_live_background": False,
             "has_live_schedule": not nested,
-            "label": "Migrated checks",
-            "last_active_at": "2099-12-13T17:00:00Z",
+            "label": "Hidden checks",
+            "last_active_at": None,
             "liveness": "active",
             "model": None,
             "node": worker_node,

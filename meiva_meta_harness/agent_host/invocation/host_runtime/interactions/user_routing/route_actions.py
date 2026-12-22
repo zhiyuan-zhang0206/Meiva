@@ -27,7 +27,6 @@ from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
 from meiva_meta_harness.browser_http.contracts.commands import CommandsResponse
 from meiva_meta_harness.browser_http.contracts.receipts import QuestionAnswerReceipt
 from meiva_meta_harness.domain.inbox.host_write import OperationKey, OriginPrincipal
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 
 from ...capabilities.user.capability import FilesAction, user_payload
@@ -71,7 +70,7 @@ class UserRouteActions:
     steps: HostSteps | None
     commands: HostCommands | None
     agents: Mapping[UUID, Harness]
-    aliases: LegacyAgentAliases | None
+    alias_for: Callable[[UUID], int | None]
     workspaces: Mapping[UUID, Path]
     linked_files: LinkedFilePolicy | None
     delivery: UserDelivery
@@ -189,7 +188,6 @@ class UserRouteActions:
         self, action: FilesAction, query: BaseModel, agent: UUID, authorize: HostScopeCheck
     ) -> JSONAnswer:
         _ = self.require_agent(agent)
-        alias = None if self.aliases is None else self.aliases.by_agent.get(agent)
         files = UserFiles(
             self.writes,
             self.local_principal,
@@ -197,7 +195,7 @@ class UserRouteActions:
             self.workspaces.get(agent),
             authorize,
             self.linked_files,
-            alias,
+            self.alias_for(agent),
             partial(self._timeline_changed, agent),
         )
         return await files.respond(action, user_payload(query))

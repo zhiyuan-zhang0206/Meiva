@@ -102,7 +102,7 @@ class PeerCalls(Protocol):
 
     async def spawn_remote_external(
         self, spawner: UUID, target_host: str, request: SpawnAgent
-    ) -> int: ...
+    ) -> tuple[int, UUID]: ...
 
 
 class PeerBirths(Protocol):
@@ -120,8 +120,6 @@ class PeerBirths(Protocol):
     async def create_external_child(
         self, request: SpawnAgent, *, spawner: UUID
     ) -> tuple[int, UUID]: ...
-
-    def lookup(self, alias: int) -> UUID | None: ...
 
 
 class PeerDelivery(Protocol):
@@ -505,12 +503,11 @@ async def spawn_external_agent(
             }
         )
     if agent_calls is not None:
-        alias = await agent_calls.spawn_remote_external(spawner_uuid, target_host, request)
-        child_uuid = await asyncio.to_thread(births.lookup, alias)
+        alias, child = await agent_calls.spawn_remote_external(spawner_uuid, target_host, request)
         return SpawnAgentResult.model_validate(
             {
                 "alias": alias,
-                "uuid": None if child_uuid is None else str(child_uuid),
+                "uuid": str(child),
                 "harness": request.harness,
                 "model": request.model,
                 "machine": target_host,

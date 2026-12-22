@@ -336,15 +336,13 @@ async def test_ls_on_one_host_lists_every_peer_agent_with_or_without_a_number(
         assert out.splitlines()[1:] == [f"42\t{AGENT}\tmini\tclaude_code\tyes\t-"]
 
 
-@pytest.mark.parametrize("legacy_aliases", [False, True], ids=["signed-birth", "original-alias"])
+@pytest.mark.parametrize("numbered", [False, True], ids=["numberless", "numbered"])
 async def test_user_live_agents_reports_the_full_capabilities_without_grants(
-    tmp_path: Path, unused_tcp_port_factory: Callable[[], int], legacy_aliases: bool
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int], numbered: bool
 ) -> None:
     home = tmp_path.resolve()
     user_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
-    config = configure_node(
-        home, user_port, legacy_aliases=legacy_aliases, birth=not legacy_aliases
-    )
+    config = configure_node(home, user_port, numbered=numbered)
     async with (
         serve_fixture(
             home, "host.log", partial(start_host, home, config, browser_port=gateway_port)
@@ -357,10 +355,10 @@ async def test_user_live_agents_reports_the_full_capabilities_without_grants(
         client.headers["Authorization"] = f"Bearer {HOST_TOKEN}"
         _assert_live(
             await get_when(client, _LIVE_AGENTS, lambda response: response.status_code == 200),
-            alias="42" if legacy_aliases else None,
+            alias="42" if numbered else None,
         )
         assert (await client.get("/api/chat/agents")).status_code == 404
-        if not legacy_aliases:
+        if not numbered:
             assert (await client.get("/api/agents/42/timeline")).status_code == 404
         rejected = await _scoped_send(client, "before-admission", "")
         assert rejected.status_code == 422

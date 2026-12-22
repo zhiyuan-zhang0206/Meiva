@@ -3,6 +3,7 @@ from typing import Annotated
 from pydantic import UUID7, BaseModel, ConfigDict, Field
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime_event import AgentAlias
 from base.api_contracts.web.submissions import RequiredLabel
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_call_contracts import (
     Interrupt,
@@ -15,7 +16,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_call
     Token,
     TurnSnapshot,
 )
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAlias
 
 AGENT_CALL = "agent.sdk.call"
 # A call or spawn of the sending node itself, for a caller that is no Agent (an external MCP
@@ -49,7 +49,7 @@ class AgentCallReply(_Wire):
 
 class RemoteSpawnCall(_Wire):
     nonce: Token
-    parent_alias: LegacyAgentAlias | None = None
+    parent_alias: AgentAlias | None = None
     prompt: Annotated[str, Field(min_length=1, max_length=16_384)] | None = None
     label: RequiredLabel
     harness: Harness | None = None
@@ -61,4 +61,4 @@ class RemoteSpawnCall(_Wire):
 class RemoteSpawnReply(_Wire):
     attempt: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
     agent: UUID7
-    alias: LegacyAgentAlias
+    alias: AgentAlias

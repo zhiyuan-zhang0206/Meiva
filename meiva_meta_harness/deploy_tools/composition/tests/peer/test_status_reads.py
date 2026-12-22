@@ -106,6 +106,10 @@ def _nonce_factory() -> Callable[[], str]:
     return lambda: f"operation-{next(sequence)}"
 
 
+def _learns_no_number(agent: UUID, number: int) -> None:
+    raise AssertionError(f"unexpected Agent number {number} for {agent}")
+
+
 async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> AttachedRunStatus | None:
     return None
 
@@ -131,6 +135,7 @@ async def _wire(
         _nonce_factory(),
         receiver,
         projection=ProjectionReader(host, now=_now),
+        learn_number=_learns_no_number,
         read_attached_status=read_attached_status,
     )
     route = ("POST", AGENT_MESSAGE_PEER_PATH)
@@ -181,6 +186,7 @@ async def test_peer_status_read_uses_injected_attached_status(
             AgentMessageDelivery(ingress, locator=_AirHostsTarget()),
             exchange,
             projection=ProjectionReader(ingress, now=_now),
+            learn_number=_learns_no_number,
             read_attached_status=_no_attached_status,
         )
         result = await calls.call(AGENT, OTHER_AGENT, ReadAgentStatus(target=42), require_claim)
@@ -224,6 +230,7 @@ async def test_peer_status_reads_durable_bridge_projection(
             AgentMessageDelivery(ingress, locator=_AirHostsTarget()),
             exchange,
             projection=ProjectionReader(ingress, now=_now),
+            learn_number=_learns_no_number,
             read_attached_status=_no_attached_status,
         )
         result = await calls.call(AGENT, OTHER_AGENT, ReadAgentStatus(target=42), require_claim)
@@ -296,6 +303,7 @@ async def test_read_peer_status_maps_failed_remote_status_to_unavailable(
         AgentMessageDelivery(ingress, locator=_AirHostsTarget()),
         exchange,
         projection=ProjectionReader(ingress, now=_now),
+        learn_number=_learns_no_number,
         read_attached_status=_no_attached_status,
     )
     assert (

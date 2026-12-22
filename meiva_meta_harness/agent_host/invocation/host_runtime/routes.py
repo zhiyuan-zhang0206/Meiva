@@ -40,9 +40,9 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
     LabelledAgent,
-    agent_alias,
     birth_displays,
     labelled_agent,
+    no_number,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     ChatViewSubmission,
@@ -54,9 +54,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat 
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     LiveScheduleWork,
     WorkerIdentity,
-    directory_worker,
     has_enabled_schedule,
-    managed_worker,
+    worker_identity,
 )
 from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
 from meiva_meta_harness.browser_http.contracts.receipts import (
@@ -76,7 +75,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     PrincipalNotAuthorizedError,
 )
 from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 from meiva_meta_harness.domain.upload_delivery.host_attachments import AttachmentConflictError
@@ -107,7 +105,7 @@ from .capabilities.user.contracts import (
     user_receipt,
 )
 from .capabilities.user.table import USER_SCOPED_PATH, UserBinding
-from .config import HostConfig, ManagedBirthFacts
+from .config import HostConfig
 from .history import HistoryUnavailableError
 from .interactions.bridge_daemon.events import read_projected_status
 from .interactions.mcp_ops.attached_status import ActiveBridgeBinding
@@ -190,10 +188,7 @@ class LocalRoutes(UserRouteActions):
     agents: Mapping[UUID, Harness]
     local_principal: OriginPrincipal
     inactive_agents: frozenset[UUID] = frozenset()
-    aliases: LegacyAgentAliases | None = None
-    managed_births: Mapping[UUID, ManagedBirthFacts] = field(
-        default_factory=dict[UUID, ManagedBirthFacts]
-    )
+    alias_for: Callable[[UUID], int | None] = no_number
     lookup_number: Callable[[int], Awaitable[UUID | None]] | None = None
     watch: ConversationStreams | None = None
     workspaces: Mapping[UUID, Path] = field(default_factory=dict[UUID, Path])
@@ -206,7 +201,7 @@ class LocalRoutes(UserRouteActions):
     on_user_send: Callable[[UUID], None] | None = None
     commands: HostCommands | None = None
     labels: UserLabels = field(default_factory=UserLabels)
-    birth_displays: Callable[[UUID], bool] = field(default_factory=lambda: birth_displays((), {}))
+    birth_displays: Callable[[UUID], bool] = field(default_factory=lambda: birth_displays({}))
     runtime: RouteHandler | None = None
     active_bridge_binding: ActiveBridgeBinding | None = None
     schedule_work: LiveScheduleWork | None = None
@@ -578,7 +573,6 @@ class LocalRoutes(UserRouteActions):
                 if harness is None:
                     archived.append(str(agent))
                 else:
-                    alias = agent_alias(agent, self.aliases, self.managed_births)
                     model = self.models.get(agent)
                     agents.append(
                         {
@@ -586,7 +580,7 @@ class LocalRoutes(UserRouteActions):
                             "harness": harness.value,
                             "node": self.writes.node.local_node,
                             "display_to_user": self.birth_displays(agent),
-                            "alias": alias,
+                            "alias": self.alias_for(agent),
                             "label": label,
                             **({"host_model": model.model_dump()} if model else {}),
                         }
@@ -613,9 +607,7 @@ class LocalRoutes(UserRouteActions):
         return 200, snapshot.model_dump_json().encode(), "application/json"
 
     async def agent_by_alias(self, alias: int) -> UUID | None:
-        if self.lookup_number is not None:
-            return await self.lookup_number(alias)
-        return None if self.aliases is None else self.aliases.by_alias.get(alias)
+        return None if self.lookup_number is None else await self.lookup_number(alias)
 
     async def read_timeline(self, body: bytes) -> JSONAnswer:
         return await self._query_timeline(UserTimelinePage.model_validate_json(body))
@@ -738,19 +730,10 @@ async def _no_runtime(_raw: bytes) -> JSONAnswer:
 
 
 def user_worker_identities(
-    config: HostConfig,
-    aliases: LegacyAgentAliases | None,
-    roster: Mapping[UUID, Harness],
+    config: HostConfig, roster: Mapping[UUID, Harness]
 ) -> dict[UUID, WorkerIdentity]:
-    workers: dict[UUID, WorkerIdentity] = {}
-    for entry in config.agents:
-        if entry.agent not in roster:
-            continue
-        worker: WorkerIdentity | None = None
-        if entry.managed_birth is not None:
-            worker = managed_worker(entry.managed_birth, entry.model)
-        elif entry.directory_facts is not None and aliases is not None:
-            worker = directory_worker(entry, entry.directory_facts, aliases)
-        if worker is not None:
-            workers[entry.agent] = worker
-    return workers
+    return {
+        entry.agent: worker
+        for entry in config.agents
+        if entry.agent in roster and (worker := worker_identity(entry)) is not None
+    }

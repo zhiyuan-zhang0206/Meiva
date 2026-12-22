@@ -513,8 +513,7 @@ async def test_external_spawn_records_the_spawner(tmp_path: Path) -> None:
 async def test_external_spawn_remote_result_uuid_and_refusals(tmp_path: Path) -> None:
     births = RecordedBirths(machines={None: "mini", "air": "air"})
     child_uuid = UUID("0190a000-0000-7000-8000-000000000888")
-    calls = RecordedCalls(spawn_alias=601)
-    births.lookup_aliases[601] = child_uuid
+    calls = RecordedCalls(spawn_alias=601, spawn_agent=child_uuid)
     caller = ExternalCaller(str(ROOT))
     host = capability_host(tmp_path / "remote", peer=RecordedPeer(births=births, calls=calls))
     query = SpawnAgentQuery(caller=str(ROOT), model="m", label="remote-worker", machine="air")
@@ -530,14 +529,6 @@ async def test_external_spawn_remote_result_uuid_and_refusals(tmp_path: Path) ->
     assert calls.spawned_external[-1][1] == "air"
     assert calls.spawned_external[-1][2].machine == "air"
 
-    missing_uuid = capability_host(
-        tmp_path / "missing-uuid",
-        peer=RecordedPeer(
-            births=RecordedBirths(machines={None: "mini", "air": "air"}),
-            calls=RecordedCalls(spawn_alias=602),
-        ),
-    )
-    assert (await missing_uuid.service.spawn_agent(query, caller)).uuid is None
     with pytest.raises(PermissionError, match="verified caller"):
         _ = await host.service.spawn_agent(query, ExternalCaller(None))
     no_births = capability_host(tmp_path / "no-births-external")

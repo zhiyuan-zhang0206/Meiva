@@ -3,7 +3,6 @@ from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from functools import partial
 from itertools import count
 from pathlib import Path
 from threading import Lock
@@ -47,6 +46,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     NodeConfig,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import ensure_host_db
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import (
+    AgentNumbers,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import HostLocalAPI
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
@@ -78,11 +80,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.turn_calls
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     UserActivity,
     WorkerIdentity,
-    managed_worker,
+    worker_identity,
 )
 from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.fleet.agents.agent_calls import AgentPeerCalls
@@ -91,7 +92,6 @@ from meiva_meta_harness.fleet.agents.agent_message_http import (
     AgentMessagePeerExchange,
     agent_message_peer_route,
 )
-from meiva_meta_harness.fleet.aliases import RemoteAliases
 from meiva_meta_harness.fleet.user.directory import PeerDirectory
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
 from meiva_meta_harness.fleet.user.user_wire import (
@@ -115,16 +115,24 @@ async def _no_attached_status(_agent: UUID, _authorize: HostScopeCheck) -> Attac
     return None
 
 
+def fixture_numbers(state_dir: Path, *known: tuple[UUID, int]) -> AgentNumbers:
+    numbers = AgentNumbers.load(ensure_host_db(state_dir), darwin=False, timeout_s=2)
+    for agent, number in known:
+        numbers.learn(agent, number)
+    return numbers
+
+
 def capability_bridge(
     *,
     state_dir: Path,
     local_node: str,
     writes: HostLocalWrites,
     provider_roster: Mapping[UUID, Harness],
-    aliases: LegacyAgentAliases | None,
     turns: TurnCancelPort,
     clock: Callable[[], datetime],
     allocate_uuid: Callable[[], UUID],
+    numbers: AgentNumbers | None = None,
+    entries: Mapping[UUID, AgentConfig] | None = None,
     birth_service: ManagedBirthService | None = None,
     agent_calls: AgentPeerCalls | None = None,
     send_schedule_message: Callable[[UUID, str, str], None] | None = None,
@@ -146,7 +154,8 @@ def capability_bridge(
         hub=EventHub(clock=clock),
         writes=writes,
         provider_roster=provider_roster,
-        aliases=aliases,
+        entries={} if entries is None else entries,
+        numbers=fixture_numbers(state_dir) if numbers is None else numbers,
         delivery=turns,
         attached_run_status=AttachedRunStatusReader(writes, lambda _agent: None),
         birth_service=birth_service,
@@ -248,6 +257,7 @@ class PeerNodeFixture:
     known: set[OriginPrincipal]
     active: set[UUID]
     calls: AgentPeerCalls
+    numbers: AgentNumbers
     now_box: list[datetime]
     directory: ReadPeerDirectory
 
@@ -349,7 +359,10 @@ async def _start_peer_node(
         name,
         *((entry.agent, entry.host_node) for entry in (*state.config.agents, *state.config.routes)),
     )
-    provisioned = provision(writes, state.config, home=home, user_home=home)
+    numbers = fixture_numbers(home / "state")
+    if include_parent:
+        numbers.learn(AGENT, CROSS_PARENT_ALIAS)
+    provisioned = provision(writes, state.config, numbers=numbers, home=home, user_home=home)
     active.update(provisioned.local_agents)
     roster: dict[UUID, Harness] = {
         entry.agent: entry.harness for entry in state.config.agents if entry.agent in active
@@ -357,53 +370,44 @@ async def _start_peer_node(
     identities: dict[UUID, WorkerIdentity] = {}
 
     async def register(entry: AgentConfig) -> None:
-        assert entry.managed_birth is not None
-        worker = managed_worker(entry.managed_birth, entry.model)
+        worker = worker_identity(entry)
         assert worker is not None
         _activate_hosted(writes, entry)
         roster[entry.agent] = entry.harness
         identities[entry.agent] = worker
         known.add(OriginPrincipal(f"agent:{entry.agent}"))
-        if entry.managed_birth.parent is not None:
-            known.add(OriginPrincipal(f"agent:{entry.managed_birth.parent}"))
+        known.add(OriginPrincipal(f"agent:{worker.parent}"))
         active.add(entry.agent)
 
     now_box = [now]
     ids = iter(allocated_ids)
-    remote_aliases = RemoteAliases()
     birth = ManagedBirthService(
         state,
         writes,
-        provisioned.aliases,
+        numbers,
         lambda: now_box[0],
         lambda: next(ids),
         register,
         asyncio.Event(),
         active=active,
         peer_nodes=frozenset({peer_name}),
-        historical_numbers=remote_aliases,
     )
     directory = PeerDirectory(exchange, name, frozenset({peer_name}))
     delivery = AgentMessageDelivery(writes, locator=directory)
 
     turns = RecordedTurns()
-    aliases = (
-        LegacyAgentAliases({CROSS_PARENT_ALIAS: AGENT}, {AGENT: CROSS_PARENT_ALIAS})
-        if include_parent
-        else LegacyAgentAliases({}, {})
-    )
     activity = UserActivity(
         writes,
         roster,
-        aliases.by_agent.get,
+        numbers.number,
         lambda _agent: (),
         {},
         identities,
         running_turn_id=turns.running_turn_id,
     )
 
-    def on_remote_child(agent: UUID, alias: int) -> None:
-        remote_aliases.remember(birth, agent, alias)
+    def learn_number(agent: UUID, alias: int) -> None:
+        numbers.learn(agent, alias)
         known.add(OriginPrincipal(f"agent:{agent}"))
 
     idle_delivery = DeliveryService(
@@ -418,9 +422,9 @@ async def _start_peer_node(
         _peer_nonces(),
         delivery,
         exchange=exchange,
-        remote_birth=partial(remote_aliases.receive_birth, birth),
+        remote_birth=birth.create_remote_child,
         external_birth=birth.create_external_child,
-        on_remote_child=on_remote_child,
+        learn_number=learn_number,
         read_attached_status=_no_attached_status,
         projection=ProjectionReader(writes, now=lambda: now_box[0]),
     )
@@ -432,7 +436,7 @@ async def _start_peer_node(
         return tuple(
             RosterAgent(
                 agent=agent,
-                alias=birth.number(agent),
+                alias=numbers.number(agent),
                 harness=roster[agent].value,
                 node=name,
                 label=None,
@@ -485,6 +489,7 @@ async def _start_peer_node(
         known,
         active,
         calls,
+        numbers,
         now_box,
         directory,
     )

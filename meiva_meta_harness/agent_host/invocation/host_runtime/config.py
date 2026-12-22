@@ -12,7 +12,6 @@ from uuid import UUID
 
 from pydantic import (
     UUID7,
-    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
@@ -33,11 +32,6 @@ from base.api_contracts.identity import parse_agent_uuid
 from base.api_contracts.runtime_event import MAX_SEQ
 from meiva.support.credentials import relative_credentials_path
 from meiva_meta_harness.agent_host.invocation.host_local import ExternalHarnessHandoff
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import (
-    LegacyAgentAlias,
-    LegacyAliasEntry,
-    index_legacy_aliases,
-)
 from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.host_deploy import LocalDeployConfig
 
@@ -79,27 +73,6 @@ class RouteConfig(StrictJSON):
 class MeivaHarnessProfile(StrictJSON):
     thread_id: InboxID
     delivery: Literal["prefix"]
-    label: Annotated[str, Field(min_length=1, max_length=256)] | None = None
-
-
-class DirectoryFacts(StrictJSON):
-    label: str | None
-    spawner: str
-    display_to_user: bool
-    last_active_at: AwareDatetime
-    original_machine: str | None = None
-
-
-class ManagedBirthFacts(StrictJSON):
-    parent: UUID7 | None = None
-    spawner: UUID7 | None = None
-    alias: LegacyAgentAlias | None = None
-    label: str | None = None
-    display_to_user: bool = True
-
-    def lineage_parent(self) -> UUID | None:
-        """The caller who spawned the Agent."""
-        return self.parent if self.parent is not None else self.spawner
 
 
 class ChatBirthConfig(StrictJSON):
@@ -125,32 +98,21 @@ class _ConfiguredRoute(RouteConfig):
 
 
 class AgentConfig(_ConfiguredRoute):
+    """One local Agent. `parent` is the caller that created it, on any host; `label` and
+    `display_to_user` are what it was born with, and the user's own label or view overrides them."""
+
     harness: Literal[Harness.MEIVA, Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY] = (
         Harness.CLAUDE_CODE
     )
     record_free: bool = False
+    parent: UUID7 | None = None
+    label: str | None = None
+    display_to_user: bool = True
     meiva_harness: MeivaHarnessProfile | None = None
     meiva_harness_fallback: MeivaHarnessProfile | None = None
     model: Annotated[str, Field(min_length=1)] | None = None
     reasoning_effort: str | None = None
     external_handoff: ExternalHarnessHandoff | None = None
-    directory_facts: DirectoryFacts | None = None
-    managed_birth: ManagedBirthFacts | None = None
-
-    def birth_label(self) -> str | None:
-        """The label the Agent was born or configured with; a user label overrides it."""
-        if self.managed_birth is not None and self.managed_birth.label:
-            return self.managed_birth.label
-        if self.directory_facts is not None and self.directory_facts.label:
-            return self.directory_facts.label
-        return None if self.meiva_harness is None else self.meiva_harness.label
-
-    def birth_display_to_user(self) -> bool:
-        """Whether the Agent was born to be shown to the user; a directory import keeps the
-        flag the legacy directory recorded (its smoke tests and probes were born hidden)."""
-        if self.managed_birth is not None:
-            return self.managed_birth.display_to_user
-        return self.directory_facts is None or self.directory_facts.display_to_user
 
     @field_validator("reasoning_effort")
     @classmethod
@@ -287,16 +249,6 @@ class HostConfig(NodeConfig):
     agent_numbering: AgentNumbering | None = None
     agents: list[AgentConfig] = Field(default_factory=list)
     routes: list[RouteConfig] = Field(default_factory=list)
-    legacy_aliases: list[LegacyAliasEntry] | None = None
-
-    @field_validator("legacy_aliases")
-    @classmethod
-    def _validate_legacy_aliases(
-        cls, value: list[LegacyAliasEntry] | None
-    ) -> list[LegacyAliasEntry] | None:
-        if value is not None:
-            _ = index_legacy_aliases(value)
-        return value
 
     @field_validator("agent_numbering", mode="before")
     @classmethod

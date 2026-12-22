@@ -2,62 +2,163 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Mapping
 from sqlite3 import Connection
 from typing import Final
 
+from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter
+
 from base.db.sqlite.schema import SqliteSchema
+from base.host.boundary.untyped import object_of
 from meiva_meta_harness.storage.schemas.shared import AGENT_MESSAGE_OUTBOX_DDL, SCHEDULES_DDL
 
-_LOCAL_TOKENS_DDL: Final[str] = """
-CREATE TABLE local_mcp_tokens (
-    token_digest TEXT PRIMARY KEY
+_REGISTRY_DDL: Final[str] = """
+CREATE TABLE host_agent_registry (
+    agent_uuid TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('configured', 'managed', 'route')),
+    status TEXT NOT NULL CHECK (status IN ('active', 'inactive', 'remote')),
+    parent_uuid TEXT,
+    harness TEXT,
+    model TEXT,
+    reasoning_effort TEXT,
+    workspace_path TEXT,
+    display_to_user INTEGER NOT NULL CHECK (display_to_user IN (0, 1)),
+    entry_json TEXT NOT NULL,
+    position INTEGER NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    host_node TEXT
 ) STRICT
 """
-_BINDINGS_DDL: Final[str] = """
-CREATE TABLE bridge_bindings (
-    binding_id TEXT PRIMARY KEY CHECK (length(binding_id) = 32),
-    agent_uuid TEXT NOT NULL,
-    provider TEXT NOT NULL,
-    native_session_id TEXT NOT NULL,
-    generation INTEGER NOT NULL CHECK (generation > 0),
-    state TEXT NOT NULL CHECK (state IN ('active', 'revoked')),
-    UNIQUE(agent_uuid, generation)
-) STRICT
-"""
-_BINDING_INDEXES: Final[tuple[str, ...]] = (
-    "CREATE UNIQUE INDEX bridge_bindings_current ON bridge_bindings(agent_uuid) "
-    "WHERE state <> 'revoked'",
-    "CREATE UNIQUE INDEX bridge_native_current ON bridge_bindings(provider, native_session_id) "
-    "WHERE state <> 'revoked'",
-)
-_BRIDGE_DDL: Final[str] = "".join(
-    f"{statement.strip()};\n" for statement in (_LOCAL_TOKENS_DDL, _BINDINGS_DDL, *_BINDING_INDEXES)
+_REGISTRY_INDEX: Final[str] = (
+    "CREATE INDEX idx_host_agent_registry_kind ON host_agent_registry(kind, position)"
 )
 
 
-def _self_claimed_bindings(conn: Connection) -> None:
-    """Keep every binding and accepted model token; drop per-Agent clients, grants and pairing.
+class _ImportedNumber(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
 
-    A binding keeps its ID and generation because the Bridge names its local state by them.
-    """
-    _ = conn.execute(_LOCAL_TOKENS_DDL)
-    _ = conn.execute(
-        "INSERT INTO local_mcp_tokens SELECT DISTINCT c.model_token_digest FROM bridge_clients c "
-        "JOIN bridge_bindings b ON b.client_id = c.client_id WHERE b.state <> 'revoked'"
+    alias: int
+    agent: str
+
+
+class _DirectoryFacts(BaseModel):
+    """What the retired Agent directory recorded; `spawner` names the parent by its number."""
+
+    model_config = ConfigDict(extra="ignore", strict=True)
+
+    label: str | None
+    spawner: str
+    display_to_user: bool
+
+    def parent(self, agents: Mapping[int, str]) -> str | None:
+        kind, _, number = self.spawner.partition(":")
+        return agents[int(number)] if kind == "agent" else None
+
+
+class _ManagedBirth(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    parent: str | None = None
+    spawner: str | None = None
+    alias: int
+    label: str | None = None
+    display_to_user: bool = True
+
+
+_NUMBERS = TypeAdapter(list[tuple[str, int]])
+_IMPORTED = TypeAdapter(list[_ImportedNumber])
+_TEXT_ROWS = TypeAdapter(list[tuple[str, str]])
+_ENTRY = TypeAdapter(dict[str, JsonValue])
+
+
+def _merge_numbers(conn: Connection) -> dict[str, int]:
+    """Put the imported and the peers' Agent numbers into the one number table."""
+    rows = _NUMBERS.validate_python(
+        object_of(conn.execute("SELECT agent, alias FROM host_agent_numbers").fetchall)
     )
-    _ = conn.execute("DROP INDEX bridge_bindings_current")
-    _ = conn.execute("DROP INDEX bridge_native_current")
-    _ = conn.execute("ALTER TABLE bridge_bindings RENAME TO bridge_bindings_v3")
-    _ = conn.execute(_BINDINGS_DDL)
-    _ = conn.execute(
-        "INSERT INTO bridge_bindings SELECT binding_id, agent_uuid, provider, native_session_id, "
-        "generation, CASE state WHEN 'revoked' THEN 'revoked' ELSE 'active' END "
-        "FROM bridge_bindings_v3"
+    numbers = dict(rows)
+    documents = _TEXT_ROWS.validate_python(
+        object_of(
+            conn.execute(
+                "SELECT name, body_json FROM host_registry_documents WHERE name = 'legacy_aliases'"
+            ).fetchall
+        )
     )
-    for table in ("bridge_bindings_v3", "bridge_claim_grants", "bridge_clients"):
-        _ = conn.execute(f"DROP TABLE {table}")
-    for index in _BINDING_INDEXES:
-        _ = conn.execute(index)
+    known = [
+        (item.agent, item.alias) for _, body in documents for item in _IMPORTED.validate_json(body)
+    ]
+    known += _NUMBERS.validate_python(
+        object_of(conn.execute("SELECT agent, alias FROM host_remote_agent_numbers").fetchall)
+    )
+    for agent, number in known:
+        if numbers.setdefault(agent, number) != number:
+            raise ValueError(f"Agent {agent} has two numbers: {numbers[agent]} and {number}")
+    held = {agent for agent, _ in rows}
+    # The table's UNIQUE number refuses two Agents under one number.
+    _ = conn.executemany(
+        "INSERT INTO host_agent_numbers (agent, alias) VALUES (?, ?)",
+        [(agent, number) for agent, number in numbers.items() if agent not in held],
+    )
+    return numbers
+
+
+def _current_entry(
+    agent: str, body: str, numbers: Mapping[str, int], agents: Mapping[int, str]
+) -> dict[str, JsonValue]:
+    """An Agent entry that names its parent, label and visibility itself."""
+    entry = _ENTRY.validate_json(body)
+    managed, directory = entry.pop("managed_birth", None), entry.pop("directory_facts", None)
+    if managed is not None:
+        born = _ManagedBirth.model_validate(managed)
+        if numbers.get(agent) != born.alias:
+            raise ValueError(f"Agent {agent} was born as {born.alias} but holds another number")
+        entry["parent"] = born.parent or born.spawner
+        entry["label"] = born.label or None
+        entry["display_to_user"] = born.display_to_user
+    elif directory is not None:
+        facts = _DirectoryFacts.model_validate(directory)
+        entry["parent"] = facts.parent(agents)
+        entry["label"] = facts.label or None
+        entry["display_to_user"] = facts.display_to_user
+    return entry
+
+
+def _one_number_table(conn: Connection) -> None:
+    """Keep one record of Agent numbers and one shape of Agent entry."""
+    numbers = _merge_numbers(conn)
+    agents = {number: agent for agent, number in numbers.items()}
+    rows = _TEXT_ROWS.validate_python(
+        object_of(
+            conn.execute(
+                "SELECT agent_uuid, entry_json FROM host_agent_registry WHERE kind <> 'route'"
+            ).fetchall
+        )
+    )
+    entries = {agent: _current_entry(agent, body, numbers, agents) for agent, body in rows}
+    _ = conn.execute("DROP INDEX idx_host_agent_registry_kind")
+    _ = conn.execute("ALTER TABLE host_agent_registry RENAME TO host_agent_registry_v4")
+    _ = conn.execute(_REGISTRY_DDL)
+    _ = conn.execute("INSERT INTO host_agent_registry SELECT * FROM host_agent_registry_v4")
+    _ = conn.execute("DROP TABLE host_agent_registry_v4")
+    _ = conn.execute(_REGISTRY_INDEX)
+    for agent, entry in entries.items():
+        _ = conn.execute(
+            "UPDATE host_agent_registry SET parent_uuid = ?, display_to_user = ?, entry_json = ? "
+            "WHERE agent_uuid = ?",
+            (
+                entry.get("parent"),
+                int(entry.get("display_to_user") is not False),
+                json.dumps(entry, ensure_ascii=False, separators=(",", ":")),
+                agent,
+            ),
+        )
+    _ = conn.execute("DROP TABLE host_remote_agent_numbers")
+    _ = conn.execute(
+        "DELETE FROM host_registry_documents "
+        "WHERE name IN ('legacy_aliases', 'archived_agent_parents')"
+    )
 
 
 _DDL: Final[str] = f"""
@@ -112,24 +213,26 @@ CREATE TABLE mcp_oauth_tokens (
     created_at TEXT NOT NULL
 ) STRICT;
 
-{_BRIDGE_DDL}
-CREATE TABLE host_agent_registry (
-    agent_uuid TEXT PRIMARY KEY,
-    kind TEXT NOT NULL CHECK (kind IN ('configured', 'managed', 'route')),
-    status TEXT NOT NULL CHECK (status IN ('active', 'inactive', 'directory', 'remote')),
-    parent_uuid TEXT,
-    harness TEXT,
-    model TEXT,
-    reasoning_effort TEXT,
-    workspace_path TEXT,
-    display_to_user INTEGER NOT NULL CHECK (display_to_user IN (0, 1)),
-    entry_json TEXT NOT NULL,
-    position INTEGER NOT NULL UNIQUE,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    host_node TEXT
+CREATE TABLE local_mcp_tokens (
+    token_digest TEXT PRIMARY KEY
 ) STRICT;
-CREATE INDEX idx_host_agent_registry_kind ON host_agent_registry(kind, position);
+
+CREATE TABLE bridge_bindings (
+    binding_id TEXT PRIMARY KEY CHECK (length(binding_id) = 32),
+    agent_uuid TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    native_session_id TEXT NOT NULL,
+    generation INTEGER NOT NULL CHECK (generation > 0),
+    state TEXT NOT NULL CHECK (state IN ('active', 'revoked')),
+    UNIQUE(agent_uuid, generation)
+) STRICT;
+CREATE UNIQUE INDEX bridge_bindings_current ON bridge_bindings(agent_uuid)
+    WHERE state <> 'revoked';
+CREATE UNIQUE INDEX bridge_native_current ON bridge_bindings(provider, native_session_id)
+    WHERE state <> 'revoked';
+
+{_REGISTRY_DDL.strip()};
+{_REGISTRY_INDEX};
 
 CREATE TABLE host_registry_documents (
     name TEXT PRIMARY KEY,
@@ -157,11 +260,6 @@ CREATE TABLE host_agent_number_head (
 
 CREATE TABLE host_agent_numbers (
     agent TEXT UNIQUE NOT NULL,
-    alias INTEGER UNIQUE NOT NULL CHECK (alias > 0)
-) STRICT;
-
-CREATE TABLE host_remote_agent_numbers (
-    agent TEXT PRIMARY KEY,
     alias INTEGER UNIQUE NOT NULL CHECK (alias > 0)
 ) STRICT;
 
@@ -194,5 +292,5 @@ CREATE TABLE mcp_inbox_observations (
 """
 
 HOST_DB: Final[SqliteSchema] = SqliteSchema(
-    version=4, ddl=_DDL, migrations=((3, 4, _self_claimed_bindings),)
+    version=5, ddl=_DDL, migrations=((4, 5, _one_number_table),)
 )

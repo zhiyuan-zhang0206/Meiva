@@ -1,4 +1,4 @@
-exports = ["version_3.py"]
+exports = ["version_4.py"]
 
 [uses]
-"test_bridge_identity.py" = ["version_3.py"]
+"test_migration.py" = ["version_4.py"]

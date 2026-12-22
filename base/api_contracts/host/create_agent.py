@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from pydantic import UUID7, BaseModel, BeforeValidator, ConfigDict, Field
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.runtime_event import LegacyAgentAlias, UnavailableHosts
+from base.api_contracts.runtime_event import AgentAlias, UnavailableHosts
 from base.api_contracts.web.submissions import LabelText
 
 
@@ -90,7 +90,7 @@ class CreateAgentResult(_Strict):
     """Created Agent identity returned after durable registration and activation."""
 
     agent: UUID7
-    alias: LegacyAgentAlias
+    alias: AgentAlias
     node: Annotated[str, Field(min_length=1, max_length=128)]
     harness: CreateAgentHarness
     model: Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]

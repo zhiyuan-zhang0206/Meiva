@@ -13,6 +13,7 @@ from uuid import UUID
 
 from base.agents.messages.reply_intent import normalize_last_message_text
 from base.api_contracts.conversation.open_question import PendingQuestion
+from base.api_contracts.runtime_event import AgentAlias
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.questions import (
@@ -33,7 +34,6 @@ from meiva_meta_harness.browser_http.notification_wire import (
 )
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAlias
 from meiva_meta_harness.domain.to_user.delivery.preview import unread_preview
 from meiva_meta_harness.domain.to_user.delivery.read_state import read_state
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import latest_publication_seq
@@ -104,7 +104,7 @@ _LOCAL_SCOPE: HostScopeCheck = _local_scope
 @dataclass(frozen=True, slots=True)
 class _VisibleAgent:
     agent: UUID
-    alias: LegacyAgentAlias | None
+    alias: AgentAlias | None
     display: str
     unread_seq: int | None
     questions: tuple[PendingQuestion, ...]
@@ -122,7 +122,7 @@ class HostNotifications:
     local_agents: Callable[[], Iterable[UUID]]
     birth_displays: Callable[[UUID], bool]
     birth_labels: Callable[[UUID], str | None]
-    alias_for: Callable[[UUID], LegacyAgentAlias | None]
+    alias_for: Callable[[UUID], AgentAlias | None]
     projection: ProjectionReader
     remote_snapshots: RemoteSnapshotReader | None = None
     monotonic: Callable[[], float] = time.monotonic

@@ -102,7 +102,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OperationKeyConflictError,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
@@ -140,7 +139,11 @@ async def _no_attached_status(_agent: UUID, _authorize: object) -> AttachedRunSt
     return None
 
 
-def _sdk_bridge(node: PeerNodeFixture, aliases: LegacyAgentAliases) -> HostExternalMcpBridge:
+def _learns_no_number(agent: UUID, number: int) -> None:
+    raise AssertionError(f"unexpected Agent number {number} for {agent}")
+
+
+def _sdk_bridge(node: PeerNodeFixture) -> HostExternalMcpBridge:
     db = ensure_host_db(node.home / "state")
     return HostExternalMcpBridge(
         host_db_path=db,
@@ -153,7 +156,8 @@ def _sdk_bridge(node: PeerNodeFixture, aliases: LegacyAgentAliases) -> HostExter
         hub=EventHub(clock=lambda: node.now_box[0]),
         writes=node.writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE},
-        aliases=aliases,
+        entries={},
+        numbers=node.numbers,
         delivery=node.turns,
         projection=ProjectionReader(node.writes, now=lambda: node.now_box[0]),
         attached_run_status=AttachedRunStatusReader(node.writes, lambda _agent: None),
@@ -215,6 +219,7 @@ async def _wire(
         _nonce_factory(),
         receiver,
         projection=projection,
+        learn_number=_learns_no_number,
         read_attached_status=read_attached_status,
     )
     route = ("POST", AGENT_MESSAGE_PEER_PATH)
@@ -286,6 +291,7 @@ async def test_agent_peer_interrupt_replay_leaves_a_new_harness_turn_running(
                 _nonce_factory(),
                 AgentMessageDelivery(ingress, locator=_AirHostsTarget()),
                 exchange,
+                learn_number=_learns_no_number,
                 read_attached_status=_no_attached_status,
             )
             status = ReadAgentStatus(target=42)
@@ -358,11 +364,11 @@ async def test_cross_machine_spawn_creates_a_distinct_child_per_call(tmp_path: P
         first = await mini.calls.spawn_remote(AGENT, _PARENT_ALIAS, "air", request, require_claim)
         second = await mini.calls.spawn_remote(AGENT, _PARENT_ALIAS, "air", request, require_claim)
         assert first > 1000 and second > 1000 and first != second
-        assert mini.birth.lookup(first) == _CHILD_ONE
-        assert air.birth.lookup(first) == _CHILD_ONE
-        assert mini.birth.lookup(second) == _CHILD_TWO
-        assert air.birth.lookup(second) == _CHILD_TWO
-        assert air.birth.lookup(_PARENT_ALIAS) == AGENT
+        assert mini.numbers.agent(first) == _CHILD_ONE
+        assert air.numbers.agent(first) == _CHILD_ONE
+        assert mini.numbers.agent(second) == _CHILD_TWO
+        assert air.numbers.agent(second) == _CHILD_TWO
+        assert air.numbers.agent(_PARENT_ALIAS) == AGENT
         for child in (_CHILD_ONE, _CHILD_TWO):
             with air.writes.local_turn_transaction(child, write=False) as (conn, _state):
                 facts = read_inbound_facts(conn, child, after_id=0, limit=10)
@@ -386,11 +392,13 @@ async def test_a_node_call_reaches_a_remote_agent_without_borrowing_a_local_one(
         request = SpawnAgent(
             prompt="External task", label="External Worker", model="child-model", machine="air"
         )
-        alias = await mini.calls.spawn_remote_external(_EXTERNAL_SPAWNER, "air", request)
-        duplicate = await mini.calls.spawn_remote_external(_EXTERNAL_SPAWNER, "air", request)
-        assert duplicate != alias
-        assert air.birth.lookup(alias) == _CHILD_ONE
-        assert air.birth.lookup(duplicate) == _CHILD_TWO
+        alias, first = await mini.calls.spawn_remote_external(_EXTERNAL_SPAWNER, "air", request)
+        duplicate, second = await mini.calls.spawn_remote_external(
+            _EXTERNAL_SPAWNER, "air", request
+        )
+        assert duplicate != alias and (first, second) == (_CHILD_ONE, _CHILD_TWO)
+        assert air.numbers.agent(alias) == _CHILD_ONE
+        assert air.numbers.agent(duplicate) == _CHILD_TWO
         for child in (_CHILD_ONE, _CHILD_TWO):
             with air.writes.local_turn_transaction(child, write=False) as (conn, _state):
                 facts = read_inbound_facts(conn, child, after_id=0, limit=10)
@@ -513,17 +521,15 @@ async def test_host_sdk_enforces_local_and_target_permits_and_unknown_machine(
     tmp_path: Path,
 ) -> None:
     async with _two_node_cluster(tmp_path) as (mini, air), AsyncExitStack() as stack:
-        aliases = LegacyAgentAliases({_PARENT_ALIAS: AGENT}, {AGENT: _PARENT_ALIAS})
         sdk_server = HostSDKServer(
             host_sdk_socket_path(mini.home, stack),
             Path(sys.executable),
             os.getppid(),
             mini.writes,
             mini.delivery,
-            aliases=aliases,
         )
         sdk_server.register_managed_births(mini.birth)
-        sdk_server.register_external_bridge(_sdk_bridge(mini, aliases))
+        sdk_server.register_external_bridge(_sdk_bridge(mini))
         sdk = await stack.enter_async_context(serve_host_sdk(sdk_server, euid=os.geteuid()))
         client = HostSDKClient(sdk.path)
         with sdk.register_harness_process(AGENT, mini.home, os.getpid(), disabled=()):
@@ -585,6 +591,7 @@ async def test_agent_call_names_its_home(
         _nonce_factory(),
         AgentMessageDelivery(host),
         projection=ProjectionReader(host, now=_now),
+        learn_number=_learns_no_number,
         read_attached_status=_no_attached_status,
     )
     handler = agent_message_peer_route(
@@ -625,6 +632,7 @@ async def test_a_not_home_answer_refreshes_the_directory_once(tmp_path: Path) ->
             AgentMessageDelivery(ingress, locator=locator),
             exchange,
             projection=ProjectionReader(ingress, now=_now),
+            learn_number=_learns_no_number,
             read_attached_status=_no_attached_status,
         )
         status = ReadAgentStatus(target=42)

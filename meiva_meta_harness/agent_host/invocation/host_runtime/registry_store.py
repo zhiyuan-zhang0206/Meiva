@@ -13,9 +13,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal
-from uuid import UUID
 
-from pydantic import UUID7, TypeAdapter
+from pydantic import TypeAdapter
 
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.storage.schemas.host import HOST_DB
@@ -24,7 +23,7 @@ type RegistryKind = Literal["configured", "managed", "route"]
 type RegistryStatus = Literal["active", "inactive", "remote"]
 
 REGISTRY_KINDS: Final[tuple[RegistryKind, ...]] = ("configured", "managed", "route")
-REGISTRY_DOCUMENTS: Final[tuple[str, ...]] = ("agent_numbering", "legacy_aliases")
+REGISTRY_DOCUMENTS: Final[tuple[str, ...]] = ("agent_numbering",)
 # Existing host databases carry this internal document from the legacy host.json roster import;
 # a fresh node writes it when its registry is seeded. Its presence marks a seeded registry.
 _IMPORT_MARKER: Final[str] = "registry_import"
@@ -101,19 +100,6 @@ def read_registry(conn: sqlite3.Connection) -> StoredRegistry | None:
     return StoredRegistry(
         {kind: tuple(items) for kind, items in entries.items()}, dict(documents), marker
     )
-
-
-def read_archived_parents(database: Path, *, timeout_s: float) -> dict[UUID, UUID]:
-    """Read original edges for legacy Agents omitted from the live registry import."""
-    with HOST_DB.read(database, timeout_s=timeout_s) as conn:
-        row = object_of(
-            conn.execute(
-                "SELECT body_json FROM host_registry_documents WHERE name = 'archived_agent_parents'"
-            ).fetchone
-        )
-    if row is None:
-        return {}
-    return TypeAdapter(dict[UUID7, UUID7]).validate_json(_TEXT.validate_python(row)[0])
 
 
 def import_marker(conn: sqlite3.Connection) -> str | None:

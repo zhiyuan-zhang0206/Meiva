@@ -419,7 +419,7 @@ BORN_CHAIN = OperationBinding(
 IDENTITY = OperationBinding(
     key="identity",
     family="self",
-    description="Read the calling agent's verified UUID, workspace and legacy alias.",
+    description="Read the calling agent's verified UUID, workspace and Agent number.",
     sdk=sdk_binding(
         IdentifyCaller,
         result=CallerIdentity,

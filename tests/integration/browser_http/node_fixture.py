@@ -15,7 +15,7 @@ from typing import BinaryIO, cast
 from uuid import UUID
 
 import httpx
-from pydantic import JsonValue, TypeAdapter
+from pydantic import TypeAdapter
 
 from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
 from base.host.env.port_lease import lease_ports
@@ -27,6 +27,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     RouteConfig,
     load_registry_config,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import AgentNumbers
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_json import HOST_BOOTSTRAP_FIELDS
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
@@ -36,6 +37,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registr
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import (
     REGISTRY_DOCUMENTS,
     RegistryRow,
+    registry_database,
     replace_documents,
     upsert_rows,
 )
@@ -84,8 +86,7 @@ def configure_node(
     *,
     activate: bool = True,
     sdk_peer_port: int | None = None,
-    legacy_aliases: bool = False,
-    birth: bool = False,
+    numbered: bool = False,
 ) -> Path:
     workspace = home / "workspace"
     provider_home = home / ".claude"
@@ -94,7 +95,6 @@ def configure_node(
     token_file = meiva_token_file(home)
     _ = token_file.write_text(HOST_TOKEN, encoding="ascii")
     token_file.chmod(0o600)
-    del birth
     config = home / "host-config.json"
     sdk_scope, sdk_agents = _sdk_config(home, sdk_peer_port)
     agents_raw: list[dict[str, object]] = [
@@ -114,11 +114,17 @@ def configure_node(
         "poll_s": 0.05,
         **sdk_scope,
     }
-    if legacy_aliases:
-        document["legacy_aliases"] = legacy_alias_entries(((42, AGENT), (43, OTHER_AGENT)))
     document["agents"] = agents_raw
     save_node_config(home, config, document, seed=True)
+    if numbered:
+        learn_numbers(home, {AGENT: 42, OTHER_AGENT: 43})
     return config
+
+
+def learn_numbers(home: Path, numbers: Mapping[UUID, int]) -> None:
+    known = AgentNumbers(registry_database(home.resolve()), darwin=False, timeout_s=5)
+    for agent, number in numbers.items():
+        known.learn(agent, number)
 
 
 def save_node_config(
@@ -126,7 +132,7 @@ def save_node_config(
 ) -> None:
     """Write the closed host bootstrap and keep the test home's host.db registry in step."""
     bootstrap = {key: value for key, value in document.items() if key in HOST_BOOTSTRAP_FIELDS}
-    registry_keys = {"agents", "routes", "legacy_aliases", "agent_numbering"}
+    registry_keys = {"agents", "routes", "agent_numbering"}
     unknown = set(document) - set(HOST_BOOTSTRAP_FIELDS) - registry_keys
     if unknown:
         raise ValueError(f"unknown host.json fixture keys: {sorted(unknown)}")
@@ -212,13 +218,6 @@ def write_cluster_token(home: Path) -> Path:
     _ = path.write_text(HOST_TOKEN, encoding="ascii")
     path.chmod(0o600)
     return path
-
-
-def legacy_alias_entries(entries: tuple[tuple[int, UUID], ...]) -> list[JsonValue]:
-    result: list[JsonValue] = []
-    for alias, agent in entries:
-        result.append({"alias": alias, "agent": str(agent)})
-    return result
 
 
 def _sdk_config(home: Path, port: int | None) -> tuple[dict[str, object], list[dict[str, object]]]:

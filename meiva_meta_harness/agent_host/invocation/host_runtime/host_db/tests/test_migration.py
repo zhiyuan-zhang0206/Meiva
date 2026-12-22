@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 import stat
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
 import pytest
+from pydantic import JsonValue, TypeAdapter
 
 from base.db.sqlite.schema import SchemaVersionError
 from base.host.boundary.untyped import object_of, object_sequence
@@ -23,7 +26,11 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import (
     record_attention_focus,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import (
+    AgentNumbers,
     AgentNumberStore,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version_4 import (
+    downgrade_to_version_4,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import (
     read_stored_registry,
@@ -34,9 +41,15 @@ from meiva_meta_harness.agent_host.invocation.host_schedules.store import (
     insert_schedule,
 )
 from meiva_meta_harness.domain.inbox.host_write import OperationKey, OriginPrincipal
-from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
+from meiva_meta_harness.domain.peer_contract.trust import (
+    AgentNumberConflictError,
+    AgentNumbering,
+    PeerContractError,
+)
 from meiva_meta_harness.host_deploy import read_active_agent_ids
 
+_SCHEMA_ROWS = TypeAdapter(list[tuple[str, str]])
+_ENTRY_ROWS = TypeAdapter(list[tuple[str, str | None, int, str]])
 EXPECTED_HOST_TABLES = frozenset(
     {
         "subscription_balances",
@@ -50,7 +63,6 @@ EXPECTED_HOST_TABLES = frozenset(
         "schedule_runs",
         "host_agent_number_head",
         "host_agent_numbers",
-        "host_remote_agent_numbers",
         "agent_message_outbox",
         "mcp_event_subscriptions",
         "mcp_inbox_observations",
@@ -111,7 +123,7 @@ def test_fresh_host_db_installs_target_schema_with_private_permissions(tmp_path:
 
     with host_db_connection(host_db, read_only=True) as conn:
         _assert_wal_and_busy_timeout(conn)
-        assert conn.execute("PRAGMA user_version").fetchone() == (4,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (5,)
         assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         tables, indexes = _schema_objects(conn)
         assert tables == EXPECTED_HOST_TABLES
@@ -191,7 +203,7 @@ def test_host_writes_do_not_create_tables_after_ensure(tmp_path: Path) -> None:
 
     with host_db_connection(host_db, read_only=True) as conn:
         assert _schema_objects(conn) == before
-        assert conn.execute("PRAGMA user_version").fetchone() == (4,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (5,)
         assert conn.execute("SELECT COUNT(*) FROM agent_message_outbox").fetchone() == (1,)
 
 
@@ -251,7 +263,7 @@ def test_oauth_wakeability_and_inbox_observations_are_independent(tmp_path: Path
         ).fetchall() == [(1, first, second), (2, None, second)]
 
 
-@pytest.mark.parametrize("version", [0, 1, 2, 7])
+@pytest.mark.parametrize("version", [0, 1, 2, 3, 7])
 def test_wrong_version_host_db_fails_owner_readers_without_modification(
     tmp_path: Path, version: int
 ) -> None:
@@ -278,3 +290,174 @@ def test_wrong_version_host_db_fails_owner_readers_without_modification(
         _ = read_active_agent_ids(tmp_path)
 
     assert host_db.read_bytes() == before
+
+
+_ROOT = "0190a000-0000-7000-8000-000000000011"
+_IMPORTED = "0190a000-0000-7000-8000-000000000012"
+_BORN = "0190a000-0000-7000-8000-000000000013"
+_ADOPTED = "0190a000-0000-7000-8000-000000000014"
+_REMOTE = "0190a000-0000-7000-8000-000000000015"
+
+
+def _facts(spawner: str, label: str, *, shown: bool) -> dict[str, JsonValue]:
+    return {
+        "label": label,
+        "spawner": spawner,
+        "display_to_user": shown,
+        "last_active_at": "2026-12-13T08:08:30Z",
+        "original_machine": "mini",
+    }
+
+
+def _version_4_host(
+    state_dir: Path, *, imported: list[tuple[int, str]], remote: list[tuple[str, int]]
+) -> Path:
+    """Two imported Agents, one born to an Agent, one born to an external caller, one route."""
+    host_db = ensure_host_db(state_dir)
+    downgrade_to_version_4(host_db)
+    entries: list[tuple[str, str, dict[str, JsonValue]]] = [
+        (_ROOT, "configured", {"directory_facts": _facts("user", "", shown=True)}),
+        (_IMPORTED, "configured", {"directory_facts": _facts("agent:228", "Output", shown=False)}),
+        (
+            _BORN,
+            "managed",
+            {"managed_birth": {"parent": _IMPORTED, "alias": 9709, "label": "born"}},
+        ),
+        (
+            _ADOPTED,
+            "managed",
+            {"managed_birth": {"spawner": _ROOT, "alias": 9725, "display_to_user": False}},
+        ),
+        (_REMOTE, "route", {"host_node": "air"}),
+    ]
+    with closing(sqlite3.connect(host_db)) as conn, conn:
+        _ = conn.execute(
+            "UPDATE host_registry_documents SET body_json = ? WHERE name = 'legacy_aliases'",
+            (json.dumps([{"alias": alias, "agent": agent} for alias, agent in imported]),),
+        )
+        _ = conn.execute(
+            "INSERT INTO host_registry_documents VALUES ('archived_agent_parents', '{}', '')"
+        )
+        _ = conn.executemany("INSERT INTO host_remote_agent_numbers VALUES (?, ?)", remote)
+        _ = conn.executemany(
+            "INSERT INTO host_agent_numbers VALUES (?, ?)", [(_BORN, 9709), (_ADOPTED, 9725)]
+        )
+        _ = conn.executemany(
+            "INSERT INTO host_agent_registry (agent_uuid, kind, status, display_to_user, "
+            "entry_json, position, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?, '', '')",
+            [
+                (
+                    agent,
+                    kind,
+                    "remote" if kind == "route" else "active",
+                    json.dumps({"agent": agent, "host_node": "mini"} | facts),
+                    position,
+                )
+                for position, (agent, kind, facts) in enumerate(entries)
+            ],
+        )
+    return host_db
+
+
+def _schema_sql(host_db: Path) -> dict[str, str]:
+    with closing(sqlite3.connect(host_db)) as conn:
+        rows = _SCHEMA_ROWS.validate_python(
+            object_of(
+                conn.execute(
+                    "SELECT name, sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name"
+                ).fetchall
+            )
+        )
+    return {name: " ".join(sql.replace('"', "").split()) for name, sql in rows}
+
+
+def test_version_4_agents_keep_their_number_parent_label_and_visibility(tmp_path: Path) -> None:
+    state_dir = tmp_path / "state"
+    host_db = _version_4_host(
+        state_dir,
+        imported=[(228, _ROOT), (2697, _IMPORTED), (9709, _BORN)],
+        remote=[(_REMOTE, 9710), (_ROOT, 228)],
+    )
+
+    assert ensure_host_db(state_dir) == host_db
+
+    numbers = AgentNumbers.load(host_db, darwin=False, timeout_s=2)
+    expected = {_ROOT: 228, _IMPORTED: 2697, _BORN: 9709, _ADOPTED: 9725, _REMOTE: 9710}
+    assert {agent: numbers.number(UUID(agent)) for agent in expected} == expected
+    assert {number: str(numbers.agent(number)) for number in expected.values()} == {
+        number: agent for agent, number in expected.items()
+    }
+    with host_db_connection(host_db, read_only=True) as conn:
+        rows = _ENTRY_ROWS.validate_python(
+            object_of(
+                conn.execute(
+                    "SELECT agent_uuid, parent_uuid, display_to_user, entry_json "
+                    "FROM host_agent_registry ORDER BY position"
+                ).fetchall
+            )
+        )
+        assert (
+            object_of(
+                conn.execute(
+                    "SELECT name FROM host_registry_documents "
+                    "WHERE name IN ('legacy_aliases', 'archived_agent_parents')"
+                ).fetchall
+            )
+            == []
+        )
+    here = {"host_node": "mini"}
+    assert [(agent, parent, shown, json.loads(entry)) for agent, parent, shown, entry in rows] == [
+        (_ROOT, None, 1, here | _named(_ROOT, None, None, shown=True)),
+        (_IMPORTED, _ROOT, 0, here | _named(_IMPORTED, _ROOT, "Output", shown=False)),
+        (_BORN, _IMPORTED, 1, here | _named(_BORN, _IMPORTED, "born", shown=True)),
+        (_ADOPTED, _ROOT, 0, here | _named(_ADOPTED, _ROOT, None, shown=False)),
+        (_REMOTE, None, 1, {"agent": _REMOTE, "host_node": "air"}),
+    ]
+    assert _schema_sql(host_db) == _schema_sql(ensure_host_db(tmp_path / "fresh"))
+
+
+def _named(agent: str, parent: str | None, label: str | None, *, shown: bool) -> dict[str, object]:
+    return {"agent": agent, "parent": parent, "label": label, "display_to_user": shown}
+
+
+@pytest.mark.parametrize(
+    ("imported", "remote", "refusal"),
+    [
+        pytest.param([(228, _ROOT)], [(_ROOT, 229)], ValueError, id="one-agent-two-numbers"),
+        pytest.param([(228, _ROOT), (9709, _REMOTE)], [], sqlite3.IntegrityError, id="one-number"),
+        pytest.param([(228, _ROOT), (77, _BORN)], [], ValueError, id="birth-under-another-number"),
+    ],
+)
+def test_version_4_numbers_that_disagree_stop_the_migration(
+    tmp_path: Path,
+    imported: list[tuple[int, str]],
+    remote: list[tuple[str, int]],
+    refusal: type[Exception],
+) -> None:
+    state_dir = tmp_path / "state"
+    host_db = _version_4_host(state_dir, imported=imported, remote=remote)
+    before = _dump(host_db)
+    with pytest.raises(refusal):
+        _ = ensure_host_db(state_dir)
+    assert _dump(host_db) == before
+
+
+def _dump(host_db: Path) -> list[str]:
+    with closing(sqlite3.connect(host_db)) as conn:
+        return [*conn.iterdump(), str(object_of(conn.execute("PRAGMA user_version").fetchone))]
+
+
+def test_a_learned_number_is_kept_and_a_different_one_is_refused(tmp_path: Path) -> None:
+    host_db = ensure_host_db(tmp_path / "state")
+    numbers = AgentNumbers.load(host_db, darwin=False, timeout_s=2)
+    root, other = UUID(_ROOT), UUID(_REMOTE)
+    assert (numbers.number(root), numbers.agent(228)) == (None, None)
+    numbers.learn(root, 228)
+    numbers.learn(root, 228)
+    for agent, number in ((root, 229), (other, 228)):
+        with pytest.raises(AgentNumberConflictError):
+            numbers.learn(agent, number)
+    with pytest.raises(PeerContractError):
+        numbers.learn(other, 0)
+    reloaded = AgentNumbers.load(host_db, darwin=False, timeout_s=2)
+    assert (reloaded.number(root), reloaded.agent(228), reloaded.number(other)) == (228, root, None)

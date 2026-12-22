@@ -84,7 +84,6 @@ class RemoteBirthHandler(Protocol):
     async def __call__(
         self,
         parent: UUID,
-        parent_alias: int | None,
         request: SpawnAgent,
         scope: Callable[[], AbstractContextManager[None]],
     ) -> tuple[UUID, int]: ...
@@ -103,7 +102,7 @@ class AgentPeerCalls:
     exchange: PeerMessageExchange | None = None
     remote_birth: RemoteBirthHandler | None = None
     external_birth: ExternalBirthHandler | None = None
-    on_remote_child: Callable[[UUID, int], None] | None = None
+    learn_number: Callable[[UUID, int], None] = field(kw_only=True)
     read_attached_status: ReadAttachedStatus = field(kw_only=True)
     read_active: Callable[[UUID], Awaitable[bool]] | None = field(default=None, kw_only=True)
     projection: ProjectionReader | None = None
@@ -291,12 +290,13 @@ class AgentPeerCalls:
         request: SpawnAgent,
         authorize_source: _SourceClaim,
     ) -> int:
-        """Spawn a child of `source` on another member."""
-        return await self._spawn(source, source_alias, target_host, request, authorize_source)
+        """Spawn a child of `source` on another member; return its number."""
+        alias, _ = await self._spawn(source, source_alias, target_host, request, authorize_source)
+        return alias
 
     async def spawn_remote_external(
         self, spawner: UUID, target_host: str, request: SpawnAgent
-    ) -> int:
+    ) -> tuple[int, UUID]:
         """Spawn an Agent on another member for the external MCP identity `spawner`."""
         return await self._spawn(None, None, target_host, request, _no_claim, spawner=spawner)
 
@@ -309,7 +309,7 @@ class AgentPeerCalls:
         authorize_source: _SourceClaim,
         *,
         spawner: UUID | None = None,
-    ) -> int:
+    ) -> tuple[int, UUID]:
         local = self.writes.node.local_node
         if target_node == local:
             raise ValueError("Remote spawn requires a distinct target node")
@@ -355,9 +355,8 @@ class AgentPeerCalls:
         verified = RemoteSpawnReply.model_validate_json(reply.body)
         if verified.attempt != packet.attempt_digest or verified.agent != reply.agent:
             raise PeerContractError("Remote spawn reply does not match the request")
-        if self.on_remote_child is not None:
-            self.on_remote_child(verified.agent, verified.alias)
-        return verified.alias
+        await asyncio.to_thread(self.learn_number, verified.agent, verified.alias)
+        return verified.alias, verified.agent
 
     def peer_handler(self) -> tuple[frozenset[str], PeerMessageExchange]:
         return frozenset({AGENT_CALL, AGENT_CALL_NODE, AGENT_SPAWN, AGENT_SPAWN_NODE}), self.receive
@@ -415,6 +414,7 @@ class AgentPeerCalls:
         remote_birth = self.remote_birth
         if remote_birth is None:
             raise NotCurrentHostError("Remote spawn is unavailable on this node")
-        return await remote_birth(
-            parse_agent_uuid(packet.agent), call.parent_alias, request, nullcontext
-        )
+        parent = parse_agent_uuid(packet.agent)
+        if call.parent_alias is not None:
+            await asyncio.to_thread(self.learn_number, parent, call.parent_alias)
+        return await remote_birth(parent, request, nullcontext)

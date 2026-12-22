@@ -1,7 +1,7 @@
 exports = ["birth.py", "capabilities", "config.py", "history", "host_db", "host_json.py", "host_local_api.py", "interactions", "notifications", "provider_settings.py", "provision.py", "quiesce.py", "registry", "registry_store.py", "routes.py", "sdk", "serve", "tests", "user_views"]
 
 [uses]
-"host_local_api.py" = ["config.py", "registry_store.py", "user_views"]
+"host_local_api.py" = ["config.py", "user_views"]
 "user_views" = ["config.py"]
 "birth.py" = ["config.py", "host_db", "provider_settings.py", "registry", "registry_store.py"]
 "capabilities" = ["config.py", "host_db", "user_views"]
@@ -11,7 +11,7 @@ exports = ["birth.py", "capabilities", "config.py", "history", "host_db", "host_
 "interactions" = ["birth.py", "capabilities", "config.py", "history", "host_db", "user_views"]
 "notifications" = ["interactions", "user_views"]
 "provider_settings.py" = ["config.py", "host_db"]
-"provision.py" = ["config.py", "history"]
+"provision.py" = ["config.py", "history", "host_db"]
 "registry" = ["config.py", "host_db", "registry_store.py"]
 "routes.py" = ["capabilities", "config.py", "history", "interactions", "notifications", "user_views"]
 "sdk" = ["birth.py", "capabilities", "interactions", "user_views"]

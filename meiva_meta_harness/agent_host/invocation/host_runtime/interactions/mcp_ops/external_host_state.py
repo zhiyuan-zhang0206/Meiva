@@ -1,61 +1,18 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager, suppress
 from datetime import datetime
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
 from base.api_contracts.host.self_capability import canonical_agent_uuid
-from base.api_contracts.identity import try_parse_agent_alias
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
-    AmbiguousAgentAliasError,
-)
 from meiva_meta_harness.browser_http.external_mcp import EventHub, SubscriptionTarget, WebhookEvent
-from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 
-from ...birth import ManagedBirthService
-from ...config import AgentConfig, ManagedBirthFacts
 from ...host_db import mcp_subscriptions
-
-
-def resolve_local_agent(
-    target: int | str,
-    *,
-    provider_roster: Mapping[UUID, Harness],
-    aliases: LegacyAgentAliases | None,
-    birth_service: ManagedBirthService | None,
-    managed_births: Mapping[UUID, ManagedBirthFacts],
-    writes: HostLocalWrites,
-) -> UUID | None:
-    if isinstance(target, str):
-        with suppress(ValueError):
-            parsed = UUID(target)
-            if parsed in provider_roster:
-                return parsed
-            with suppress(NotCurrentHostError):
-                if writes.read_route_snapshot(parsed).host_node == writes.node.local_node:
-                    return parsed
-            return None
-    alias = try_parse_agent_alias(target)
-    if alias is None or alias > 2**63 - 1:
-        return None
-    candidates = {uid for uid, birth in managed_births.items() if birth.alias == alias}
-    if aliases is not None and (found := aliases.by_alias.get(alias)) is not None:
-        candidates.add(found)
-    if (
-        birth_service is not None
-        and (found := birth_service.lookup(alias)) is not None
-        and found in provider_roster
-    ):
-        candidates.add(found)
-    if len(candidates) > 1:
-        raise AmbiguousAgentAliasError(alias, sorted(map(str, candidates)))
-    return next(iter(candidates), None)
+from ...host_db.agent_numbers import AgentNumbers
 
 
 class HostScheduleSubscriptionMixin:
@@ -66,10 +23,10 @@ class HostScheduleSubscriptionMixin:
     hub: EventHub
     loop: asyncio.AbstractEventLoop | None
     writes: HostLocalWrites
+    numbers: AgentNumbers
 
     def open_db(self, *, read_only: bool = False) -> AbstractContextManager[Connection]: ...
     def now_iso(self) -> str: ...
-    def _cluster_alias_for(self, agent: UUID) -> int | None: ...
 
     async def create_subscription(
         self,
@@ -104,7 +61,7 @@ class HostScheduleSubscriptionMixin:
             return {
                 "id": sub.id,
                 "agent_uuid": sub.agent_uuid,
-                "agent_alias": self._cluster_alias_for(UUID(target_uuid)),
+                "agent_alias": self.numbers.number(UUID(target_uuid)),
                 "expires_at": sub.expires_at,
                 "created_at": sub.created_at,
             }
@@ -181,16 +138,3 @@ class HostScheduleSubscriptionMixin:
             )
         else:
             self.hub.nudge(agent_uuid)
-
-
-def configured_agent_maps(
-    configs: Sequence[AgentConfig],
-) -> tuple[dict[UUID, bool], dict[UUID, str | None]]:
-    display: dict[UUID, bool] = {}
-    models: dict[UUID, str | None] = {}
-    for entry in configs:
-        display[entry.agent] = (
-            True if entry.directory_facts is None else entry.directory_facts.display_to_user
-        )
-        models[entry.agent] = entry.model
-    return display, models

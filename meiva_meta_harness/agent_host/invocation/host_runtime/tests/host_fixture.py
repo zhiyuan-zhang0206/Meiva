@@ -21,6 +21,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     HostLocalWrites,
     PreviousTurn,
 )
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import AgentNumbers
 from meiva_meta_harness.agent_host.invocation.host_runtime.sdk.host_sdk import HostSDKServer
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_driver import HostDrivers
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
@@ -40,6 +41,13 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import HostInboundFact, read_inbound_fact
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
+
+
+def agent_numbers(writes: HostLocalWrites, *known: tuple[UUID, int]) -> AgentNumbers:
+    numbers = AgentNumbers.load(writes.node.host_db, darwin=False, timeout_s=2)
+    for agent, number in known:
+        numbers.learn(agent, number)
+    return numbers
 
 
 def register_harness_process(

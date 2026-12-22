@@ -32,17 +32,16 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registr
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.seed import seed_registry
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import (
     RegistryConflictError,
-    read_archived_parents,
     read_stored_registry,
     replace_documents,
     upsert_rows,
 )
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     birth_writer,
+    fixture_numbers,
     fixture_registry,
 )
 from meiva_meta_harness.deploy_tools.composition.tests.host.registry_fixture import seeded_home
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import index_legacy_aliases
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.domain.peer_contract.trust import AgentNumbering
 from meiva_meta_harness.host_deploy import AgentRegistryMissingError, read_active_agent_ids
@@ -53,46 +52,21 @@ _CHILD = UUID("0190a000-0000-7000-8000-000000000007")
 _OFFLINE = UUID("0190a000-0000-7000-8000-000000000008")
 
 
-def _aliases(config: HostConfig) -> dict[int, UUID]:
-    entries = config.legacy_aliases
-    assert entries is not None
-    return dict(index_legacy_aliases(entries).by_alias)
-
-
 def _write_bootstrap(path: Path, config: HostConfig) -> None:
     bootstrap = config.model_dump_json(include=set(NodeConfig.model_fields))
     _ = path.write_text(bootstrap, encoding="utf-8")
 
 
-def test_archived_lineage_is_outside_the_registry_documents_read_by_older_hosts(
-    tmp_path: Path,
-) -> None:
-    request, legacy = seeded_home(tmp_path, agents=2, routes=1)
-    registry = fixture_registry(request.home)
-    parents = {str(_CHILD): str(legacy.agents[0].agent)}
-    assert read_archived_parents(registry.database, timeout_s=2) == {}
-    with registry.write() as conn:
-        _ = conn.execute(
-            "INSERT INTO host_registry_documents (name, body_json, updated_at) VALUES (?, ?, ?)",
-            ("archived_agent_parents", json.dumps(parents), registry.recorded_at()),
-        )
-
-    assert read_config(request.config, home=request.home) == legacy
-    assert read_archived_parents(registry.database, timeout_s=2) == {_CHILD: legacy.agents[0].agent}
-
-
-def test_a_thousand_agent_home_keeps_roster_and_aliases_without_the_roster_in_host_json(
+def test_a_thousand_agent_home_keeps_the_roster_out_of_host_json(
     tmp_path: Path,
 ) -> None:
     request, legacy = seeded_home(tmp_path, agents=1000, routes=2000)
     assert request.config.stat().st_size < 2048
     assert (
-        not {"agents", "routes", "agent_numbering", "legacy_aliases"}
+        not {"agents", "routes", "agent_numbering"}
         & _OBJECT.validate_json(request.config.read_bytes()).keys()
     )
-    migrated = read_config(request.config, home=request.home)
-    assert migrated == legacy
-    assert _aliases(migrated) == _aliases(legacy)
+    assert read_config(request.config, home=request.home) == legacy
 
 
 def test_seed_registry_prepares_a_fresh_node(tmp_path: Path) -> None:
@@ -150,7 +124,6 @@ def test_seed_registry_accepts_a_fresh_node_seed_document(tmp_path: Path) -> Non
                 ],
                 "routes": [],
                 "agent_numbering": AgentNumbering("a" * 64, 100, (("mini", 0),)).wire_fields(),
-                "legacy_aliases": [{"alias": 42, "agent": str(_OFFLINE)}],
             }
         ),
         encoding="utf-8",
@@ -159,7 +132,6 @@ def test_seed_registry_accepts_a_fresh_node_seed_document(tmp_path: Path) -> Non
     node = read_config(config, home=home)
     assert [entry.agent for entry in node.agents] == [_OFFLINE]
     assert node.agent_numbering == AgentNumbering("a" * 64, 100, (("mini", 0),))
-    assert _aliases(node) == {42: _OFFLINE}
 
 
 def test_seed_registry_rejects_unknown_seed_keys(tmp_path: Path) -> None:
@@ -223,7 +195,11 @@ def test_offline_birth_writes_only_host_db(tmp_path: Path) -> None:
     assert config.agents[:-1] == legacy.agents
     assert config.agents[-1].agent == receipt.route.agent == _OFFLINE
     active = provision(
-        birth_writer(request, config), config, home=request.home, user_home=request.home
+        birth_writer(request, config),
+        config,
+        numbers=fixture_numbers(request.home / "state"),
+        home=request.home,
+        user_home=request.home,
     ).local_agents
     assert _OFFLINE in active
 
@@ -250,7 +226,6 @@ def _managed_state(request: BirthRequest, tmp_path: Path) -> HostConfig:
     config = read_config(request.config, home=request.home).model_copy(
         update={
             "agent_numbering": numbering,
-            "legacy_aliases": None,
             "claude": executable,
             "workspace_root": workspace,
             "enable_sdk": True,
@@ -263,7 +238,6 @@ def _managed_state(request: BirthRequest, tmp_path: Path) -> HostConfig:
             conn,
             {
                 "agent_numbering": TypeAdapter(object).dump_json(numbering.wire_fields()).decode(),
-                "legacy_aliases": None,
             },
             recorded_at=registry.recorded_at(),
         )
@@ -282,7 +256,8 @@ async def test_managed_birth_writes_only_host_db(
     state = prepare_managed_birth(config, registry=registry, meiva_home=request.home)
     assert state is not None
     writes = birth_writer(request, state.config)
-    provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
+    numbers = fixture_numbers(request.home / "state")
+    _ = provision(writes, state.config, numbers=numbers, home=request.home, user_home=request.home)
     registered: list[AgentConfig] = []
 
     async def register(entry: AgentConfig) -> None:
@@ -291,7 +266,7 @@ async def test_managed_birth_writes_only_host_db(
     birth = ManagedBirthService(
         state,
         writes,
-        provisioned.aliases,
+        numbers,
         lambda: datetime(2026, 12, 17, tzinfo=UTC),
         lambda: _CHILD,
         register,
@@ -305,8 +280,8 @@ async def test_managed_birth_writes_only_host_db(
     assert request.config.read_bytes() == bootstrap
     assert not (request.home / "state" / "births").exists()
     assert registry.managed_children() == (child,)
-    facts = child.managed_birth
-    assert facts is not None and facts.alias == alias
+    assert (child.parent, child.label) == (parent, "child")
+    assert fixture_numbers(request.home / "state").agent(alias) == _CHILD
 
     child.workspace.rmdir()
     resumed = prepare_managed_birth(config, registry=registry, meiva_home=request.home)
@@ -314,6 +289,7 @@ async def test_managed_birth_writes_only_host_db(
     resumed_agents = provision(
         writes,
         resumed.config,
+        numbers=numbers,
         home=request.home,
         user_home=request.home,
     ).local_agents
@@ -332,7 +308,8 @@ async def test_managed_birth_commits_registry_and_number_together(
     state = prepare_managed_birth(config, registry=registry, meiva_home=request.home)
     assert state is not None
     writes = birth_writer(request, state.config)
-    provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
+    numbers = fixture_numbers(request.home / "state")
+    _ = provision(writes, state.config, numbers=numbers, home=request.home, user_home=request.home)
     registered: list[AgentConfig] = []
 
     async def register(entry: AgentConfig) -> None:
@@ -341,7 +318,7 @@ async def test_managed_birth_commits_registry_and_number_together(
     birth = ManagedBirthService(
         state,
         writes,
-        provisioned.aliases,
+        numbers,
         lambda: datetime(2026, 12, 17, tzinfo=UTC),
         lambda: _CHILD,
         register,
@@ -361,7 +338,9 @@ async def test_managed_birth_commits_registry_and_number_together(
         assert conn.execute(
             "SELECT kind FROM host_agent_registry WHERE agent_uuid = ?", (str(_CHILD),)
         ).fetchone() == ("route",)
-        assert conn.execute("SELECT COUNT(*) FROM host_agent_numbers").fetchone() == (0,)
+        assert conn.execute(
+            "SELECT COUNT(*) FROM host_agent_numbers WHERE agent = ?", (str(_CHILD),)
+        ).fetchone() == (0,)
         assert conn.execute(
             "SELECT next_ordinal FROM host_agent_number_head WHERE singleton = 1"
         ).fetchone() == (0,)
@@ -374,12 +353,11 @@ async def test_managed_birth_commits_registry_and_number_together(
     assert alias == 101
     (child,) = registered
     assert child.agent == _CHILD
-    assert child.managed_birth is not None and child.managed_birth.alias == alias
+    assert numbers.number(_CHILD) == alias
     with HOST_DB.read(registry.database, timeout_s=2) as conn:
-        assert conn.execute("SELECT agent, alias FROM host_agent_numbers").fetchone() == (
-            str(_CHILD),
-            alias,
-        )
+        assert conn.execute(
+            "SELECT alias FROM host_agent_numbers WHERE agent = ?", (str(_CHILD),)
+        ).fetchone() == (alias,)
         assert conn.execute(
             "SELECT next_ordinal FROM host_agent_number_head WHERE singleton = 1"
         ).fetchone() == (1,)

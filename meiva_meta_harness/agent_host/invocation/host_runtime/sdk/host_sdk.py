@@ -42,7 +42,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OperationKeyConflictError,
     PrincipalNotAuthorizedError,
 )
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.peer_contract.trust import (
     AgentNumberConflictError,
 )
@@ -89,14 +88,12 @@ class HostSDKServer:
         owner_pid: int,
         writes: HostLocalWrites,
         delivery: AgentMessageDelivery | None,
-        aliases: LegacyAgentAliases | None = None,
     ) -> None:
         self.path = path
         self.interpreter = interpreter
         self._owner = OwnedProcess.capture(psutil.Process(owner_pid))
         self._writes = writes
         self._delivery = delivery
-        self._aliases = aliases
         self._slots: ScheduleSlots | None = None
         self._births: ManagedBirthService | None = None
         self._external_bridge: HostExternalMcpBridge | None = None
@@ -234,12 +231,6 @@ class HostSDKServer:
                 return launch
         raise UnverifiedCallerError("Peer has no live SDK registration")
 
-    def _agent_number(self, agent: UUID) -> int | None:
-        imported = None if self._aliases is None else self._aliases.by_agent.get(agent)
-        if imported is not None or self._births is None:
-            return imported
-        return self._births.number(agent)
-
     async def _capability(
         self,
         launch: LaunchSession | ScheduleProcess,
@@ -262,7 +253,7 @@ class HostSDKServer:
                 authorize_source=self._claim_authorizer(launch, peer),
                 spawn_scope=partial(self._birth_scope, launch, peer),
                 workspace=launch.workspace,
-                alias_for=self._agent_number,
+                alias_for=None if bridge is None else bridge.numbers.number,
             )
         else:
             caller = ScheduleProcessCaller(

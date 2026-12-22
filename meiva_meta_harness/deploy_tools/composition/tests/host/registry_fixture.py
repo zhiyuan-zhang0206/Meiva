@@ -1,8 +1,6 @@
 from pathlib import Path
 from uuid import UUID
 
-from pydantic import TypeAdapter
-
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import BirthRequest
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
@@ -14,26 +12,16 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registr
     agent_row,
     route_row,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import (
-    replace_documents,
-    upsert_rows,
-)
+from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import upsert_rows
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     birth_fixture,
     fixture_registry,
 )
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAliasEntry
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
-
-_ALIASES = TypeAdapter(list[LegacyAliasEntry])
 
 
 def bulk_agent(index: int) -> UUID:
     return UUID(f"0191a000-0000-7000-8000-{index:012x}")
-
-
-def alias_entries(entries: tuple[tuple[int, UUID], ...]) -> list[LegacyAliasEntry]:
-    return [LegacyAliasEntry(alias=alias, agent=agent) for alias, agent in entries]
 
 
 def seeded_home(
@@ -62,8 +50,6 @@ def seeded_home(
         RouteConfig(agent=agent, host_node="air")
         for agent in (UUID(f"0192a000-0000-7000-8000-{index:012x}") for index in range(routes))
     ]
-    aliases = ((42, AGENT), *((1000 + index, bulk_agent(index)) for index in range(agents)))
-    alias_entries_ = alias_entries(aliases)
     registry = fixture_registry(request.home)
     with registry.write() as conn:
         rows = [
@@ -72,17 +58,18 @@ def seeded_home(
         ]
         if rows:
             _ = upsert_rows(conn, rows, recorded_at=registry.recorded_at())
-        replace_documents(
-            conn,
-            {"legacy_aliases": _ALIASES.dump_json(alias_entries_).decode()},
-            recorded_at=registry.recorded_at(),
+        _ = conn.executemany(
+            "INSERT INTO host_agent_numbers (agent, alias) VALUES (?, ?)",
+            [
+                (str(AGENT), 42),
+                *((str(bulk_agent(index)), 1000 + index) for index in range(agents)),
+            ],
         )
     expected = HostConfig.model_validate(
         {
             **base.model_dump(exclude_unset=True),
             "agents": configured,
             "routes": remote,
-            "legacy_aliases": alias_entries_,
         }
     )
     assert request.config.stat().st_size < 2048

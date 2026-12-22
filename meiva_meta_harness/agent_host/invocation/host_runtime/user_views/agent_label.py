@@ -5,10 +5,9 @@
 # Every reader takes the label from `effective_label` on the owning host: the roster, and through
 # `shown_labels` the Agent's own ID note, `list_agents` and timeline sender names. Peers see it
 # through the roster rows and agent summaries that host serves.
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from sqlite3 import Connection
-from typing import Protocol
 from uuid import UUID
 
 from base.api_contracts.web.submissions import LabelText
@@ -18,12 +17,8 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     RosterCache,
     SenderLookup,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
-    AgentConfig,
-    ManagedBirthFacts,
-)
+from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig
 from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,44 +42,27 @@ def effective_label(conn: Connection, birth: str | None) -> str | None:
     return birth if override is None else override.label
 
 
-def birth_labels(
-    agents: Iterable[AgentConfig], births: Mapping[UUID, ManagedBirthFacts]
-) -> Callable[[UUID], str | None]:
-    """The birth label of each Agent: configured at start, or born since (`births` grows)."""
-    configured = {entry.agent: entry for entry in agents}
+def birth_labels(entries: Mapping[UUID, AgentConfig]) -> Callable[[UUID], str | None]:
+    """The birth label of each local Agent (`entries` grows with births)."""
 
     def label(agent: UUID) -> str | None:
-        if (facts := births.get(agent)) is not None and facts.label:
-            return facts.label
-        return None if (entry := configured.get(agent)) is None else entry.birth_label()
+        return None if (entry := entries.get(agent)) is None else entry.label
 
     return label
 
 
-def birth_displays(
-    agents: Iterable[AgentConfig], births: Mapping[UUID, ManagedBirthFacts]
-) -> Callable[[UUID], bool]:
-    """Whether each Agent was born to be shown to the user (`births` grows)."""
-    configured = {entry.agent: entry for entry in agents}
+def birth_displays(entries: Mapping[UUID, AgentConfig]) -> Callable[[UUID], bool]:
+    """Whether each local Agent was born to be shown to the user (`entries` grows with births)."""
 
     def displayed(agent: UUID) -> bool:
-        if (facts := births.get(agent)) is not None:
-            return facts.display_to_user
-        return (entry := configured.get(agent)) is None or entry.birth_display_to_user()
+        return (entry := entries.get(agent)) is None or entry.display_to_user
 
     return displayed
 
 
-def agent_alias(
-    agent: UUID,
-    aliases: LegacyAgentAliases | None,
-    managed_births: Mapping[UUID, ManagedBirthFacts],
-) -> int | None:
-    """The Agent's current number: a managed birth's number overrides the imported aliases."""
-    birth = managed_births.get(agent)
-    if birth is not None:
-        return birth.alias
-    return None if aliases is None else aliases.by_agent.get(agent)
+def no_number(_agent: UUID) -> int | None:
+    """The number lookup of a view built without the Host's numbers."""
+    return None
 
 
 def display_name(agent: UUID, alias: int | None, label: str | None) -> str:
@@ -155,38 +133,10 @@ def write_label(conn: Connection, text: LabelText) -> str | None:
     return label
 
 
-class AgentNumberReader(Protocol):
-    def number(self, agent: UUID) -> int | None: ...
-
-
-def _fallback_external_sender(
-    agent: UUID,
-    label: str | None,
-    alias: int | None,
-    external_lookup: SenderLookup | None,
-) -> tuple[str | None, int | None]:
-    if external_lookup is None or (label and alias is not None):
-        return label, alias
-    ext_label, ext_alias = external_lookup(agent)
-    return (label if label else ext_label, alias if alias is not None else ext_alias)
-
-
 def timeline_sender_lookup(
-    shown_label: Callable[[UUID], str | None],
-    births: Mapping[UUID, ManagedBirthFacts],
-    aliases: LegacyAgentAliases | None,
-    numbers: AgentNumberReader | None,
-    *,
-    external_lookup: SenderLookup | None = None,
+    shown_label: Callable[[UUID], str | None], number: Callable[[UUID], int | None]
 ) -> SenderLookup:
     def lookup(agent: UUID) -> tuple[str | None, int | None]:
-        birth = births.get(agent)
-        label = shown_label(agent)
-        alias = None if birth is None else birth.alias
-        if alias is None and aliases is not None:
-            alias = aliases.by_agent.get(agent)
-        if alias is None and numbers is not None:
-            alias = numbers.number(agent)
-        return _fallback_external_sender(agent, label, alias, external_lookup)
+        return shown_label(agent), number(agent)
 
     return lookup

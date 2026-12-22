@@ -1,6 +1,4 @@
 import sqlite3
-from contextlib import closing
-from hashlib import sha256
 from itertools import count
 from pathlib import Path
 from threading import Lock
@@ -10,7 +8,6 @@ import pytest
 from pydantic import ValidationError
 
 from base.api_contracts.external_bridge.wire import BridgeBinding
-from base.host.boundary.untyped import object_sequence
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import (
     ensure_host_db,
     host_db_connection,
@@ -21,9 +18,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_contra
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_identity import (
     BridgeIdentityError,
     BridgeIdentityStore,
-)
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version_3 import (
-    V3_BRIDGE_TABLES,
 )
 
 _AGENT = UUID("0190a000-0000-7000-8000-00000000f00b")
@@ -109,57 +103,3 @@ def test_only_an_accepted_token_is_admitted(tmp_path: Path) -> None:
 def test_claim_rejects_what_does_not_name_a_session(bad: dict[str, str]) -> None:
     with pytest.raises(ValidationError):
         _ = BridgeClaim.model_validate({**_claim().model_dump(), **bad})
-
-
-def _bridge_schema(database: Path) -> list[object]:
-    with closing(sqlite3.connect(database)) as conn:
-        return list(
-            object_sequence(
-                conn.execute(
-                    "SELECT name, replace(replace(sql, char(10), ''), ' ', '') FROM sqlite_schema "
-                    "WHERE tbl_name IN ('bridge_bindings', 'local_mcp_tokens') AND sql NOT NULL "
-                    "ORDER BY name"
-                ).fetchall()
-            )
-        )
-
-
-def test_version_3_keeps_live_bindings_and_their_model_tokens(tmp_path: Path) -> None:
-    state = tmp_path / "state"
-    state.mkdir()
-    live, retired, unused = (sha256(name.encode()).hexdigest() for name in ("live", "old", "idle"))
-    binding, gone = "a" * 32, "b" * 32
-    with closing(sqlite3.connect(state / "host.db")) as conn, conn:
-        _ = conn.executescript(V3_BRIDGE_TABLES)
-        _ = conn.executemany(
-            "INSERT INTO bridge_clients VALUES (?, ?, ?, ?)",
-            [
-                ("live", str(_AGENT), live, "d1"),
-                ("retired", str(_OTHER), retired, "d2"),
-                ("unused", str(_OTHER), unused, "d3"),
-            ],
-        )
-        _ = conn.execute(
-            "INSERT INTO bridge_claim_grants VALUES ('g', 'live', ?, 'antigravity', ?, ?, 0)",
-            (str(_AGENT), _SESSION, b"p" * 32),
-        )
-        _ = conn.executemany(
-            "INSERT INTO bridge_bindings VALUES (?, ?, ?, 'antigravity', ?, 1, ?, ?, 'op', ?)",
-            [
-                (binding, "live", str(_AGENT), _SESSION, b"p" * 32, "g", "active"),
-                (gone, "retired", str(_OTHER), _SESSION, b"p" * 32, None, "revoked"),
-            ],
-        )
-
-    store = _store(state)
-    kept = store.active_binding(_AGENT)
-    assert kept is not None
-    assert (kept.binding_id, kept.generation, kept.provider, kept.native_session_id) == (
-        binding,
-        1,
-        "antigravity",
-        _SESSION,
-    )
-    assert store.active_bindings() == [kept]
-    assert [store.admits(name) for name in ("live", "old", "idle")] == [True, False, False]
-    assert _bridge_schema(store.host_db) == _bridge_schema(ensure_host_db(tmp_path / "fresh"))

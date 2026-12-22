@@ -513,7 +513,7 @@ async def test_user_cli_alias_uuid_replay_and_gateway_failure(
 ) -> None:
     home = tmp_path.resolve()
     host_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
-    config = configure_node(home, host_port, legacy_aliases=True)
+    config = configure_node(home, host_port, numbered=True)
     gateway_url = f"http://127.0.0.1:{gateway_port}"
     user_file = home / "user.json"
     user: dict[str, object] = {
@@ -783,7 +783,7 @@ async def test_harness_tool_sdk_uses_the_local_agent_authority(
 
 async def _probe_harness_sdk(home: Path, unused_tcp_port_factory: Callable[[], int]) -> None:
     host_port, gateway_port, peer_port = (unused_tcp_port_factory() for _ in range(3))
-    config = configure_node(home, host_port, sdk_peer_port=peer_port, legacy_aliases=True)
+    config = configure_node(home, host_port, sdk_peer_port=peer_port, numbered=True)
     async with (
         serve_fixture(
             home, "host.log", partial(start_host, home, config, browser_port=gateway_port)

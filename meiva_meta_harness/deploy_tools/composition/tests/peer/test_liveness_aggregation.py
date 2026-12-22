@@ -64,7 +64,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roste
     visible_roster,
 )
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.peer_contract.tests.ids import CLUSTER
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
 
@@ -110,13 +109,10 @@ async def test_depth4_transitive_bubbling_across_visible_child(tmp_path: Path) -
         _CHILD_2697: Harness.ANTIGRAVITY,
         _HIDDEN_H1: Harness.ANTIGRAVITY,
     }
-    aliases = LegacyAgentAliases(
-        {228: _ROOT_228, 2697: _CHILD_2697, 9001: _HIDDEN_H1},
-        {_ROOT_228: 228, _CHILD_2697: 2697, _HIDDEN_H1: 9001},
-    )
+    numbers = {_ROOT_228: 228, _CHILD_2697: 2697, _HIDDEN_H1: 9001}
     identities = {
-        _CHILD_2697: WorkerIdentity(_ROOT_228, 2697, "Child 2697", True, "m"),
-        _HIDDEN_H1: WorkerIdentity(_CHILD_2697, 9001, "Hidden H1", False, "m"),
+        _CHILD_2697: WorkerIdentity(_ROOT_228, "Child 2697", True, "m"),
+        _HIDDEN_H1: WorkerIdentity(_CHILD_2697, "Hidden H1", False, "m"),
     }
     harness_work: dict[UUID, tuple[BackgroundItem, ...]] = {
         _HIDDEN_H1: (
@@ -134,7 +130,7 @@ async def test_depth4_transitive_bubbling_across_visible_child(tmp_path: Path) -
     activity = UserActivity(
         writes,
         roster,
-        aliases.by_agent.get,
+        numbers.get,
         lambda agent: harness_work.get(agent, ()),
         {},
         identities,
@@ -249,7 +245,7 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
     activity = UserActivity(
         writes,
         {_ROOT_228: Harness.ANTIGRAVITY},
-        LegacyAgentAliases({228: _ROOT_228}, {_ROOT_228: 228}).by_agent.get,
+        {_ROOT_228: 228}.get,
         schedule_work,
         {},
         {},

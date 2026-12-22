@@ -67,6 +67,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registr
     HostRegistry,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
+from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import agent_numbers
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.session_fixture import (
     FixtureSession,
     FixtureSessionDriver,
@@ -91,7 +92,6 @@ from meiva_meta_harness.deploy_tools.composition.host_runtime import (
     apply_external_runtime_overrides,
 )
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal, machine_schedule_principal
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
@@ -188,7 +188,9 @@ def setup_bridge_app(
         "mini",
         *((entry.agent, entry.host_node) for entry in state.config.agents),
     )
-    provisioned = provision(writes, state.config, home=home, user_home=user_home)
+    numbers = agent_numbers(writes, (AGENT, 405))
+    entries = {entry.agent: entry for entry in state.config.agents}
+    provisioned = provision(writes, state.config, numbers=numbers, home=home, user_home=user_home)
     active.update(provisioned.local_agents)
     roster: dict[UUID, Harness] = {AGENT: Harness.CLAUDE_CODE, **(extra_roster or {})}
     registered: list[AgentConfig] = []
@@ -202,6 +204,7 @@ def setup_bridge_app(
         active.add(entry.agent)
         if workspaces is not None:
             workspaces[entry.agent] = entry.workspace
+        entries[entry.agent] = entry
         registered.append(entry)
 
     uuids = iter(UUID(f"01900000-0000-7000-8000-{i:012d}") for i in range(500, 580))
@@ -209,7 +212,7 @@ def setup_bridge_app(
     birth = ManagedBirthService(
         state,
         writes,
-        provisioned.aliases,
+        numbers,
         lambda: now,
         lambda: next(uuids),
         register,
@@ -251,7 +254,8 @@ def setup_bridge_app(
         hub=hub,
         writes=writes,
         provider_roster=roster,
-        aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
+        entries=entries,
+        numbers=numbers,
         delivery=turns,
         projection=ProjectionReader(writes, now=lambda: now),
         attached_run_status=AttachedRunStatusReader(writes, lambda _: None),
@@ -778,7 +782,8 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         mint_secret=lambda: "fixture-router-secret-000000000000001",
         writes=bridge.writes,
         provider_roster=bridge.provider_roster,
-        aliases=bridge.aliases,
+        entries=bridge.entries,
+        numbers=bridge.numbers,
         delivery=bridge.delivery,
         schedule_engine=bridge.schedule_engine,
         default_timezone="UTC",
@@ -870,7 +875,7 @@ async def _claim_two_sessions(
     assert first == repeated
     (entry,) = registered
     assert (first["agent_uuid"], first["workspace"]) == (str(entry.agent), str(entry.workspace))
-    assert (entry.harness, entry.birth_label()) == (Harness.CLAUDE_CODE, "Reviewer")
+    assert (entry.harness, entry.label) == (Harness.CLAUDE_CODE, "Reviewer")
     second = await _local_ok(
         client, "claim_identity", _claim("antigravity", _SESSIONS[1], "Builder")
     )

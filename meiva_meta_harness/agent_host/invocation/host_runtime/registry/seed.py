@@ -19,7 +19,6 @@ from pathlib import Path
 from pydantic import TypeAdapter
 
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAliasEntry
 
 from ..config import (
     AgentConfig,
@@ -34,8 +33,7 @@ from .host_registry import HostRegistry
 
 __all__ = ["seed_registry"]
 
-_SEED_KEYS = frozenset({"agents", "routes", "agent_numbering", "legacy_aliases"})
-_ALIASES = TypeAdapter(list[LegacyAliasEntry])
+_SEED_KEYS = frozenset({"agents", "routes", "agent_numbering"})
 
 
 def seed_registry(
@@ -83,8 +81,6 @@ def _seed_content(
     documents: dict[str, str | None] = {}
     if merged.agent_numbering is not None:
         documents["agent_numbering"] = json.dumps(merged.agent_numbering.wire_fields())
-    if merged.legacy_aliases is not None:
-        documents["legacy_aliases"] = _ALIASES.dump_json(merged.legacy_aliases).decode()
     return merged.agents, merged.routes, documents
 
 
@@ -104,7 +100,7 @@ def main() -> None:
         "--seed",
         type=Path,
         default=None,
-        help="Optional JSON file with initial agents, routes, agent_numbering and legacy_aliases",
+        help="Optional JSON file with initial agents, routes and agent_numbering",
     )
     args = _Arguments()
     _ = parser.parse_args(namespace=args)

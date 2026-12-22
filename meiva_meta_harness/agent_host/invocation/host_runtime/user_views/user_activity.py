@@ -1,7 +1,7 @@
 import asyncio
 import re
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -11,7 +11,7 @@ from sqlite3 import Error as SQLiteError
 from threading import Lock
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness, parse_spawner_agent_id
+from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_liveness import (
     DerivedLiveness,
     NodeActivityFacts,
@@ -41,11 +41,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     bridge_home,
     record_free_home,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
-    AgentConfig,
-    DirectoryFacts,
-    ManagedBirthFacts,
-)
+from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
     effective_label,
 )
@@ -55,7 +51,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view 
 from meiva_meta_harness.agent_host.invocation.host_schedules.store import read_schedules
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 
 _STATUS_ORDER = {"running": 0, "error": 1, "scheduled": 2, "stopped": 3}
 
@@ -88,60 +83,18 @@ def _worker_db_stamp(agent_state_dir: Path, agent: UUID) -> _WorkerStamp | None:
 
 @dataclass(frozen=True, slots=True)
 class WorkerIdentity:
+    """A local Agent another Agent created; its number comes from `UserActivity.alias_for`."""
+
     parent: UUID
-    alias: int | None
     label: str | None
     display_to_user: bool
     model: str | None
-    last_active_at: datetime | None = None
 
 
-def directory_worker(
-    entry: AgentConfig, facts: DirectoryFacts, aliases: LegacyAgentAliases
-) -> WorkerIdentity | None:
-    if not facts.spawner.startswith("agent:"):
+def worker_identity(entry: AgentConfig) -> WorkerIdentity | None:
+    if entry.parent is None:
         return None
-    parent_alias = parse_spawner_agent_id(facts.spawner)
-    parent = None if parent_alias is None else aliases.by_alias.get(parent_alias)
-    if parent is None or parent == entry.agent:
-        raise ValueError(f"Invalid legacy spawner for agent {entry.agent}")
-    return WorkerIdentity(
-        parent,
-        aliases.by_agent.get(entry.agent),
-        facts.label,
-        facts.display_to_user,
-        entry.model,
-        facts.last_active_at,
-    )
-
-
-def managed_worker(facts: ManagedBirthFacts, model: str | None) -> WorkerIdentity | None:
-    parent = facts.lineage_parent()
-    if parent is None:
-        return None
-    return WorkerIdentity(parent, facts.alias, facts.label, facts.display_to_user, model)
-
-
-def registry_parent_links(
-    entries: Sequence[AgentConfig], aliases: LegacyAgentAliases | None
-) -> dict[UUID, UUID]:
-    """Every configured Agent's lineage edge, whether or not the Agent is live.
-
-    An Agent that is deactivated or failed to start leaves the roster, yet its children
-    still reach their nearest listed ancestor through its edge.
-    """
-    parents: dict[UUID, UUID] = {}
-    for entry in entries:
-        if entry.managed_birth is not None:
-            parent = entry.managed_birth.lineage_parent()
-        elif entry.directory_facts is not None and aliases is not None:
-            worker = directory_worker(entry, entry.directory_facts, aliases)
-            parent = None if worker is None else worker.parent
-        else:
-            parent = None
-        if parent is not None:
-            parents[entry.agent] = parent
-    return parents
+    return WorkerIdentity(entry.parent, entry.label, entry.display_to_user, entry.model)
 
 
 @dataclass(frozen=True, slots=True)
@@ -407,7 +360,6 @@ class UserActivity:
         if worker.agent is None:
             return worker
         shells = self._platform_shell_count(worker.agent)
-        alias = None if identity.alias is None else str(identity.alias)
         reachable, working = self._foreground_state(worker.agent, attached)
         status = "running" if working else "idling"
         is_active = working or shells > 0 or worker.active_schedules_count > 0
@@ -419,13 +371,11 @@ class UserActivity:
             and worker.liveness == liveness
             and worker.active_shells_count == shells
             and worker.model == identity.model
-            and worker.alias == alias
             and worker.display_to_user == identity.display_to_user
         ):
             return worker
         return worker.model_copy(
             update={
-                "alias": alias,
                 "model": identity.model,
                 "display_to_user": identity.display_to_user,
                 "active_shells_count": shells,
@@ -442,11 +392,9 @@ class UserActivity:
         self, agent: UUID, identity: WorkerIdentity, conn: Connection
     ) -> tuple[LiveSubagent, AttachedRunStatus | None]:
         activity = read_directory_activity(conn)
-        last_active = identity.last_active_at
-        if activity is not None:
-            last_active = activity[1] if last_active is None else max(last_active, activity[1])
+        alias = self.alias_for(agent)
         node = self.writes.node.local_node
-        platform = None if identity.alias is None else _read_agent_schedules(conn)
+        platform = None if alias is None else _read_agent_schedules(conn)
         attached = (
             None if self.read_attached_in_conn is None else self.read_attached_in_conn(agent, conn)
         )
@@ -457,13 +405,13 @@ class UserActivity:
         return (
             LiveSubagent(
                 agent=agent,
-                alias=None if identity.alias is None else str(identity.alias),
+                alias=None if alias is None else str(alias),
                 label=effective_label(conn, identity.label),
                 status="running" if working else "idling",
                 harness=self.agents[agent],
                 node=node,
                 model=identity.model,
-                last_active_at=last_active,
+                last_active_at=None if activity is None else activity[1],
                 display_to_user=identity.display_to_user,
                 active_shells_count=shells,
                 active_schedules_count=schedules,

@@ -16,15 +16,12 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     bridge_home,
     record_free_home,
 )
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import (
-    LegacyAgentAliases,
-    index_legacy_aliases,
-)
 from meiva_meta_harness.domain.peer_contract.trust import PeerContractError
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 from .config import AgentConfig, HostConfig, reject_protected_state, require_external_directory
 from .history.resume import ResumeEvidenceError, verify_startup_session
+from .host_db.agent_numbers import AgentNumbers
 
 _log = logging.getLogger(__name__)
 
@@ -32,7 +29,6 @@ _log = logging.getLogger(__name__)
 @dataclass(frozen=True, slots=True)
 class ProvisionedHost:
     local_agents: frozenset[UUID]
-    aliases: LegacyAgentAliases | None = None
     attached_agents: frozenset[UUID] = frozenset()
     record_free_agents: frozenset[UUID] = frozenset()
     workspaces: Mapping[UUID, Path] = field(default_factory=dict[UUID, Path])
@@ -42,6 +38,7 @@ def provision(
     writes: HostLocalWrites,
     config: HostConfig,
     *,
+    numbers: AgentNumbers,
     home: Path,
     user_home: Path,
     prepare_agent: Callable[[AgentConfig], None] | None = None,
@@ -49,7 +46,6 @@ def provision(
     for route in config.routes:
         if route.host_node == config.node:
             raise PeerContractError("a route must name another node")
-    aliases = None if config.legacy_aliases is None else index_legacy_aliases(config.legacy_aliases)
     active: set[UUID] = set()
     attached: set[UUID] = set()
     record_free: set[UUID] = set()
@@ -69,7 +65,7 @@ def provision(
             writes,
             entry,
             config,
-            aliases=aliases,
+            numbers=numbers,
             home=home,
             user_home=user_home,
             other_workspaces=other_workspaces,
@@ -87,7 +83,6 @@ def provision(
             workspaces[entry.agent] = workspace
     return ProvisionedHost(
         frozenset(active),
-        aliases,
         frozenset(attached),
         frozenset(record_free),
         MappingProxyType(workspaces),
@@ -167,7 +162,7 @@ def _open_local_placement(
     entry: AgentConfig,
     config: HostConfig,
     *,
-    aliases: LegacyAgentAliases | None,
+    numbers: AgentNumbers,
     home: Path,
     user_home: Path,
     other_workspaces: tuple[Path, ...],
@@ -187,7 +182,7 @@ def _open_local_placement(
     with _agent_snapshot(writes, entry.agent) as conn:
         already_active = conn is not None
         try:
-            _verify_local_alias(entry, aliases)
+            _verify_agent_number(entry, numbers.number(entry.agent))
             ownership = _selected_client(conn, entry)
             if ownership is None:
                 verify_startup_session(
@@ -258,15 +253,14 @@ def _selected_client(
     return None
 
 
-def _verify_local_alias(entry: AgentConfig, aliases: LegacyAgentAliases | None) -> None:
+def _verify_agent_number(entry: AgentConfig, number: int | None) -> None:
     handoff = entry.external_handoff
-    alias = None if aliases is None else aliases.by_agent.get(entry.agent)
-    if handoff is not None and handoff.alias is not None and alias != handoff.alias:
-        raise ResumeEvidenceError("External handoff lacks its verified original alias")
-    if entry.meiva_harness is None:
+    if handoff is not None and handoff.alias is not None and number != handoff.alias:
+        raise ResumeEvidenceError("External handoff names another Agent number")
+    if entry.meiva_harness is None or number is None:
         return
-    if alias is not None and alias != entry.meiva_harness.thread_id:
-        raise ResumeEvidenceError("Meiva Harness agent lacks its verified original alias")
+    if number != entry.meiva_harness.thread_id:
+        raise ResumeEvidenceError("Meiva Harness thread differs from the Agent number")
 
 
 @contextmanager

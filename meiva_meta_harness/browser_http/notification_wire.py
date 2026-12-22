@@ -6,7 +6,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field, model_validator
 
-from base.api_contracts.runtime_event import LegacyAgentAlias, UnavailableHosts
+from base.api_contracts.runtime_event import AgentAlias, UnavailableHosts
 
 type NotificationKind = Literal["question", "unread"]
 
@@ -25,7 +25,7 @@ class Notification(_Wire):
     tag: Annotated[str, Field(min_length=1, max_length=MAX_NOTIFICATION_TAG_LENGTH)]
     kind: NotificationKind
     agent: UUID7
-    alias: LegacyAgentAlias | None
+    alias: AgentAlias | None
     subject: Annotated[str, Field(min_length=1, max_length=MAX_NOTIFICATION_SUBJECT_LENGTH)]
     body: Annotated[str, Field(max_length=MAX_NOTIFICATION_BODY_LENGTH)] | None
 

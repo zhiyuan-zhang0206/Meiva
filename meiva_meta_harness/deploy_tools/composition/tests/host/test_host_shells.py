@@ -229,7 +229,6 @@ def _wire_shell_capabilities(
             local_node="mini",
             writes=writes,
             provider_roster={AGENT: Harness.MEIVA},
-            aliases=None,
             turns=RecordedTurns(),
             clock=clock.now,
             allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000901"),
@@ -270,7 +269,6 @@ async def test_codeact_shells_lifecycle_and_active_counts(short_tmp: Path) -> No
         {
             AGENT: WorkerIdentity(
                 parent=OTHER_AGENT,
-                alias=405,
                 label="worker",
                 display_to_user=False,
                 model="claude",
@@ -577,7 +575,6 @@ async def test_socket_shell_errors_and_detached_completion_tokens_use_the_real_s
                 local_node="mini",
                 writes=writes,
                 provider_roster={AGENT: Harness.CLAUDE_CODE},
-                aliases=None,
                 turns=RecordedTurns(),
                 clock=lambda: now[0],
                 allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000994"),

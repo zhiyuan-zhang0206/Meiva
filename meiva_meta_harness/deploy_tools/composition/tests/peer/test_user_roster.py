@@ -291,7 +291,7 @@ async def test_user_activity_caches_unchanged_worker_snapshots(tmp_path: Path) -
         lambda _agent: None,
         lambda _agent: (),
         {},
-        {child: WorkerIdentity(parent, 9001, "cached-worker", False, "gemini-4-neon")},
+        {child: WorkerIdentity(parent, "cached-worker", False, "gemini-4-neon")},
         running_turn_id=lambda _agent: None,
     )
     first = await activity.children(parent)
@@ -442,7 +442,8 @@ def _hidden_worker_relay(
             local_agents=lambda: (parent, hidden),
             activity=activity,
             local_children=children,
-            workers={hidden: WorkerIdentity(parent, 77, "worker", False, None)},
+            workers={hidden: WorkerIdentity(parent, "worker", False, None)},
+            alias_for={hidden: 77}.get,
         ),
         exchange=None,
     )

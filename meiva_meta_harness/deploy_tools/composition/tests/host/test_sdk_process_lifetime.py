@@ -92,17 +92,16 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.harness_restart
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import complete_codex
 from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import ProcessSDKRegistration
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
-from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import capability_bridge
+from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
+    capability_bridge,
+    fixture_numbers,
+)
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import (
-    LegacyAliasEntry,
-    index_legacy_aliases,
-)
 from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
@@ -279,7 +278,6 @@ async def test_sdk_follows_the_provider_process_after_its_turn_settled(tmp_path:
                     AGENT: Harness.CLAUDE_CODE,
                     OTHER_AGENT: Harness.CLAUDE_CODE,
                 },
-                aliases=None,
                 turns=turns,
                 clock=lambda: _NOW,
                 allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000999"),
@@ -289,6 +287,7 @@ async def test_sdk_follows_the_provider_process_after_its_turn_settled(tmp_path:
                     lambda: "fixture-nonce",
                     delivery=delivery,
                     projection=ProjectionReader(writes, now=lambda: _NOW),
+                    learn_number=fixture_numbers(home / "state").learn,
                     read_attached_status=_no_attached_status,
                 ),
             )
@@ -323,7 +322,6 @@ async def test_sdk_refuses_the_process_once_its_agent_moved(tmp_path: Path) -> N
                 local_node="mini",
                 writes=writes,
                 provider_roster={AGENT: Harness.CLAUDE_CODE},
-                aliases=None,
                 turns=turns,
                 clock=lambda: _NOW,
                 allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000999"),
@@ -407,7 +405,6 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
                 local_node="mini",
                 writes=writes,
                 provider_roster={AGENT: origin},
-                aliases=None,
                 turns=executor,
                 clock=lambda: _NOW,
                 allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000992"),
@@ -477,7 +474,6 @@ async def test_socket_lifecycle_and_shell_rows_enforce_grants_and_principal_refu
                 local_node="mini",
                 writes=writes,
                 provider_roster={AGENT: Harness.CLAUDE_CODE},
-                aliases=None,
                 turns=executor,
                 clock=lambda: now,
                 allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000991"),
@@ -544,7 +540,6 @@ async def test_socket_lifecycle_rows_report_missing_hooks(tmp_path: Path) -> Non
                 local_node="mini",
                 writes=writes,
                 provider_roster={AGENT: Harness.CLAUDE_CODE},
-                aliases=None,
                 turns=executor,
                 clock=lambda: now,
                 allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000993"),
@@ -598,7 +593,6 @@ async def test_socket_self_timeline_rechecks_the_live_claim_after_the_read(
                 local_node="mini",
                 writes=writes,
                 provider_roster={AGENT: Harness.CLAUDE_CODE},
-                aliases=None,
                 turns=executor,
                 clock=lambda: now,
                 allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000995"),
@@ -635,7 +629,6 @@ async def test_socket_question_and_steps_writes_recheck_the_live_caller_inside_t
                 local_node="mini",
                 writes=writes,
                 provider_roster={AGENT: Harness.CLAUDE_CODE},
-                aliases=None,
                 turns=executor,
                 clock=lambda: now,
                 allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000996"),
@@ -749,7 +742,7 @@ async def test_handoff_snapshot_counts_an_inbox_before_the_first_turn(tmp_path: 
 async def test_sdk_self_rows_dispatch_questions_steps_and_identity(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes = _host(home)
-    aliases = index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),))
+    numbers = fixture_numbers(home / "state", (AGENT, 42))
     now = datetime(2026, 12, 17, tzinfo=UTC)
 
     turns = RecordedTurns()
@@ -758,7 +751,7 @@ async def test_sdk_self_rows_dispatch_questions_steps_and_identity(tmp_path: Pat
         local_node="mini",
         writes=writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE},
-        aliases=aliases,
+        numbers=numbers,
         turns=turns,
         clock=lambda: now,
         allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000017"),
@@ -775,7 +768,7 @@ async def test_sdk_self_rows_dispatch_questions_steps_and_identity(tmp_path: Pat
             lambda _conn: None,
             nullcontext,
             workspace=home,
-            alias_for=aliases.by_agent.get,
+            alias_for=numbers.number,
         )
 
     identity = await sdk_routes.dispatch(service, caller(), IdentifyCaller())

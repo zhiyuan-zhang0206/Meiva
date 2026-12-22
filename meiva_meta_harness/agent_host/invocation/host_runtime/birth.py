@@ -22,8 +22,8 @@ from base.host.atomic_io import fsync_parent
 from meiva.support.host_sdk import SpawnAgent
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import (
+    AgentNumbers,
     AgentNumberStore,
-    HistoricalAgentNumbers,
     has_durable_number_head,
 )
 from meiva_meta_harness.agent_host.lifecycle.instance import HeldInstanceLock
@@ -34,7 +34,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
     PrincipalNotAuthorizedError,
 )
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.peer_contract.trust import PeerContractError
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
@@ -42,7 +41,6 @@ from .config import (
     AgentConfig,
     ChatBirthConfig,
     HostConfig,
-    ManagedBirthFacts,
     MeivaHarnessProfile,
     RouteConfig,
     StrictJSON,
@@ -155,30 +153,32 @@ def _managed_entry(
     model: str | None,
     reasoning_effort: str | None,
     node: str,
-    facts: ManagedBirthFacts,
+    alias: int,
+    parent: UUID | None,
+    label: str | None,
+    display_to_user: bool,
 ) -> AgentConfig:
     return AgentConfig(
         agent=agent,
         workspace=workspace,
         activate=True,
         harness=profile.harness,
-        meiva_harness=_meiva_harness_profile(profile.harness, facts.alias),
+        parent=parent,
+        label=label,
+        display_to_user=display_to_user,
+        meiva_harness=_meiva_harness_profile(profile.harness, alias),
         model=model,
         reasoning_effort=(
             profile.reasoning_effort if reasoning_effort is None else reasoning_effort
         ),
         host_node=node,
-        managed_birth=facts,
     )
 
 
-def _meiva_harness_profile(harness: Harness, alias: int | None) -> MeivaHarnessProfile | None:
-    """A born Meiva Harness Agent keeps its thread under its own Agent number; its label
-    stays in the managed birth facts."""
+def _meiva_harness_profile(harness: Harness, alias: int) -> MeivaHarnessProfile | None:
+    """A born Meiva Harness Agent keeps its thread under its own Agent number."""
     if harness is not Harness.MEIVA:
         return None
-    if alias is None:
-        raise PeerContractError("A Meiva Harness birth requires an Agent number")
     return MeivaHarnessProfile(thread_id=alias, delivery="prefix")
 
 
@@ -236,9 +236,6 @@ def _managed_child_can_start(
     profiles: Mapping[Harness, ChatBirthConfig],
     entry: AgentConfig,
 ) -> bool:
-    facts = entry.managed_birth
-    if facts is None:
-        raise PeerContractError("Managed birth facts are absent")
     profile = profiles.get(entry.harness)
     if profile is None:
         raise PeerContractError("Managed child harness is not configured on this node")
@@ -272,8 +269,6 @@ def prepare_managed_birth(
     meiva_home: Path,
 ) -> ManagedBirthState | None:
     home = registry.home
-    if any(entry.managed_birth is not None for entry in config.agents):
-        raise ValueError("Managed births must belong to the private runtime state")
     if not config.enable_sdk:
         return None
     profiles = build_local_birth_profiles(config, home=home, meiva_home=meiva_home)
@@ -305,7 +300,7 @@ class ManagedBirthService:
         self,
         state: ManagedBirthState,
         writes: HostLocalWrites,
-        aliases: LegacyAgentAliases | None,
+        numbers: AgentNumbers,
         now: Callable[[], datetime],
         allocate: Callable[[], UUID],
         register: Callable[[AgentConfig], Awaitable[None]],
@@ -313,7 +308,6 @@ class ManagedBirthService:
         *,
         active: Set[UUID] | None = None,
         peer_nodes: frozenset[str] = frozenset(),
-        historical_numbers: HistoricalAgentNumbers | None = None,
     ) -> None:
         self._state, self._writes, self._now = state, writes, now
         self._allocate, self._register, self._stopping = allocate, register, stopping
@@ -321,14 +315,13 @@ class ManagedBirthService:
         self._entries = {entry.agent: entry for entry in state.config.agents}
         self._active = active
         self._peer_nodes = peer_nodes
-        self._historical_numbers = historical_numbers
+        self._numbers = numbers
         numbering = state.config.agent_numbering
-        self._numbers = (
+        self._numbering = (
             None if numbering is None else AgentNumberStore(state.config.node, numbering)
         )
-        if self._numbers is None:
-            has_managed = any(entry.managed_birth is not None for entry in state.config.agents)
-            node = self._writes.node
+        node = writes.node
+        if self._numbering is None:
             with HOST_DB.read(node.host_db, timeout_s=node.timeout_s) as conn:
                 has_head = has_durable_number_head(conn)
             if has_head:
@@ -336,53 +329,14 @@ class ManagedBirthService:
                     "Host has durable Agent numbering state in host.db but no "
                     "agent_numbering registry document"
                 )
-            if has_managed:
-                raise PeerContractError(
-                    "Host has managed children but no agent_numbering registry document"
-                )
         else:
-            self._numbers.validate_aliases(aliases)
-            with self._number_write() as conn:
-                self._numbers.initialize(conn)
-                for entry in state.config.agents:
-                    facts = entry.managed_birth
-                    if facts is not None and facts.alias != self._numbers.number(conn, entry.agent):
-                        raise PeerContractError("Managed birth has no matching Agent number")
-
-    def _number_write(self) -> AbstractContextManager[Connection]:
-        node = self._writes.node
-        return HOST_DB.write(node.host_db, darwin=node.darwin, timeout_s=node.timeout_s)
-
-    def lookup(self, alias: int) -> UUID | None:
-        if self._numbers is None:
-            return None
-        node = self._writes.node
-        with HOST_DB.read(node.host_db, timeout_s=node.timeout_s) as conn:
-            current = self._numbers.agent(conn, alias)
-            if current is None and self._historical_numbers is not None:
-                return self._historical_numbers.agent(conn, alias)
-            return current
-
-    def number(self, agent: UUID) -> int | None:
-        if self._numbers is None:
-            return None
-        node = self._writes.node
-        with HOST_DB.read(node.host_db, timeout_s=node.timeout_s) as conn:
-            current = self._numbers.number(conn, agent)
-            if current is None and self._historical_numbers is not None:
-                return self._historical_numbers.number(conn, agent)
-            return current
+            with HOST_DB.write(node.host_db, darwin=node.darwin, timeout_s=node.timeout_s) as conn:
+                self._numbering.initialize(conn)
 
     def resolve_host(self, target: str | None) -> str:
         return resolve_target_machine(
             target, local_node=self._state.config.node, peer_nodes=self._peer_nodes
         )
-
-    def write_number_binding(self, write: Callable[[Connection, AgentNumberStore], None]) -> None:
-        if self._numbers is None:
-            raise PeerContractError("Managed birth has no Agent number slot")
-        with self._number_write() as conn:
-            write(conn, self._numbers)
 
     def _is_authorized_parent(self, parent: UUID) -> bool:
         entry = self._entries.get(parent)
@@ -399,7 +353,7 @@ class ManagedBirthService:
     def _require_active_profiles(self) -> tuple[ChatBirthConfig, ...]:
         if self._stopping.is_set():
             raise RuntimeError("Host is stopping")
-        if self._numbers is None:
+        if self._numbering is None:
             raise RuntimeError(
                 "Local child birth is unavailable: host agent numbering is not configured"
             )
@@ -410,7 +364,7 @@ class ManagedBirthService:
         return self._state.profiles
 
     def _active_profiles(self) -> tuple[ChatBirthConfig, ...]:
-        if self._numbers is None or self._stopping.is_set():
+        if self._numbering is None or self._stopping.is_set():
             return ()
         return self._state.profiles
 
@@ -448,10 +402,10 @@ class ManagedBirthService:
         default_harness = None if parent_entry is None else parent_entry.harness
         return select_birth_profile(choices, request, default_harness=default_harness)
 
-    def _next_alias(self, numbers: AgentNumberStore) -> int:
+    def _next_alias(self, numbering: AgentNumberStore) -> int:
         node = self._writes.node
         with HOST_DB.read(node.host_db, timeout_s=node.timeout_s) as conn:
-            return numbers.next_alias(conn)
+            return numbering.next_alias(conn)
 
     def _meiva_harness_threads(self) -> set[int]:
         return {
@@ -466,30 +420,22 @@ class ManagedBirthService:
         *,
         profile: ChatBirthConfig,
         parent: UUID | None,
-        spawner: UUID | None,
         model: str | None,
         reasoning_effort: str | None,
         label: str | None,
         display_to_user: bool,
     ) -> PreparedBirth:
         _ = require_executable(profile.executable)
-        numbers = self._numbers
-        if numbers is None:
+        numbering = self._numbering
+        if numbering is None:
             raise PeerContractError("Managed birth has no Agent number slot")
         agent = parse_agent_uuid(self._allocate())
         workspace_root = require_external_directory(profile.workspace_root, home=self._state.home)
-        alias = self._next_alias(numbers)
+        alias = self._next_alias(numbering)
         if profile.harness is Harness.MEIVA and alias in self._meiva_harness_threads():
             raise PeerContractError("The next Agent number is already a Meiva Harness thread")
         workspace = _create_workspace(workspace_root, agent, managed=True)
         try:
-            facts = ManagedBirthFacts(
-                parent=parent,
-                spawner=spawner,
-                alias=alias,
-                label=label,
-                display_to_user=display_to_user,
-            )
             entry = _managed_entry(
                 agent=agent,
                 workspace=workspace,
@@ -497,7 +443,10 @@ class ManagedBirthService:
                 model=model,
                 reasoning_effort=reasoning_effort,
                 node=self._state.config.node,
-                facts=facts,
+                alias=alias,
+                parent=parent,
+                label=label,
+                display_to_user=display_to_user,
             )
         except BaseException:
             _discard_birth_workspace(workspace)
@@ -515,8 +464,7 @@ class ManagedBirthService:
         profile = self._select_profile(parent, request, remote=remote)
         return self._prepare_entry(
             profile=profile,
-            parent=parent,
-            spawner=spawner,
+            parent=spawner if parent is None else parent,
             model=request.model,
             reasoning_effort=request.reasoning_effort,
             label=request.label,
@@ -541,7 +489,6 @@ class ManagedBirthService:
         return self._prepare_entry(
             profile=profile,
             parent=None,
-            spawner=None,
             model=model,
             reasoning_effort=reasoning_effort,
             label=label,
@@ -558,7 +505,6 @@ class ManagedBirthService:
         return self._prepare_entry(
             profile=profile,
             parent=None,
-            spawner=None,
             model=None,
             reasoning_effort=None,
             label=label,
@@ -568,21 +514,21 @@ class ManagedBirthService:
     def _commit_prepared(
         self, prepared: PreparedBirth, bind: BindSession | None = None
     ) -> tuple[AgentConfig, int]:
-        numbers = self._numbers
-        facts = prepared.entry.managed_birth
-        if numbers is None or facts is None or facts.alias is None:
+        numbering = self._numbering
+        if numbering is None:
             raise PeerContractError("Managed child has no Agent number")
         if bind is not None:
             # The marked database exists before the Agent does, so no crash can leave a bound
             # Agent that the next boot would launch as a managed one.
             self._writes.create_bridge_home(prepared.agent)
         with self._state.registry.write() as conn:
-            alias = numbers.allocate(conn, prepared.agent)
-            if alias != facts.alias or alias != prepared.alias:
+            alias = numbering.allocate(conn, prepared.agent)
+            if alias != prepared.alias:
                 raise PeerContractError("Agent number allocation differs from the prepared birth")
             self._state.registry.register_in(conn, prepared.entry, prepared.kind)
             if bind is not None:
                 bind(conn, prepared.agent)
+        self._numbers.add(prepared.agent, alias)
         return prepared.entry, alias
 
     async def _run_serialized_birth[T](self, commit: Callable[[], Awaitable[T]]) -> T:

@@ -2,10 +2,11 @@ import asyncio
 import json
 import os
 import sys
-from collections.abc import AsyncGenerator, Callable, Iterator, Mapping
+from collections.abc import AsyncGenerator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
@@ -39,6 +40,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
     RecordedTurns,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig, HostConfig
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import AgentNumbers
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
 )
@@ -58,17 +60,13 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.live_chat 
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     capability_bridge,
+    fixture_numbers,
     fixture_registry,
 )
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
-)
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import (
-    LegacyAgentAliases,
-    LegacyAliasEntry,
-    index_legacy_aliases,
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
@@ -167,12 +165,12 @@ async def test_live_sdk_lease_refuses_writes_after_handoff_and_revokes(
         Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
     )
     delivery = AgentMessageDelivery(writes)
-    aliases = index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),))
+    numbers = fixture_numbers(home / "state", (AGENT, 42))
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, delivery)
         sdk.register_external_bridge(
-            _sdk_test_bridge(home, writes, turns, aliases, delivery=delivery)
+            _sdk_test_bridge(home, writes, turns, numbers, delivery=delivery)
         )
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_tool_process(path))
@@ -194,7 +192,7 @@ def _sdk_test_bridge(
     home: Path,
     writes: HostLocalWrites,
     turns: RecordedTurns,
-    aliases: LegacyAgentAliases,
+    numbers: AgentNumbers,
     *,
     send_schedule_message: Callable[[UUID, str, str], None] | None = None,
     steps_notify: Callable[[UUID], None] | None = None,
@@ -210,6 +208,7 @@ def _sdk_test_bridge(
         lambda: "fixture-nonce",
         delivery=delivery,
         projection=projection,
+        learn_number=numbers.learn,
         read_attached_status=_no_attached_status,
     )
     return capability_bridge(
@@ -218,7 +217,7 @@ def _sdk_test_bridge(
         local_node="mini",
         writes=writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE},
-        aliases=aliases,
+        numbers=numbers,
         turns=turns,
         clock=lambda: now,
         allocate_uuid=lambda: UUID("01900000-0000-7000-8000-000000000017"),
@@ -268,7 +267,7 @@ async def test_ordinary_agent_sdk_reads_require_registered_process_and_respect_d
     writes = _host(home)
     turns = RecordedTurns()
     turns.active_turns[AGENT] = "background-turn"
-    aliases = index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),))
+    numbers = fixture_numbers(home / "state", (AGENT, 42))
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(
@@ -277,7 +276,6 @@ async def test_ordinary_agent_sdk_reads_require_registered_process_and_respect_d
             os.getpid(),
             writes,
             None,
-            aliases=aliases,
         )
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_tool_process(path))
@@ -301,7 +299,7 @@ async def test_ordinary_agent_sdk_reads_require_registered_process_and_respect_d
             assert (await _request(caller, b"status")).endswith("unavailable")
             assert (await _request(caller, b"last")).endswith("unavailable")
         await _assert_peer_read_grants_before_bridge(sdk, home, caller)
-        bridge = _sdk_test_bridge(home, writes, turns, aliases)
+        bridge = _sdk_test_bridge(home, writes, turns, numbers)
         sdk.register_external_bridge(bridge)
         launch = sdk.tools(AGENT, configs)
         assert launch.peer_tools == (
@@ -323,21 +321,21 @@ async def test_ordinary_agent_sdk_reads_require_registered_process_and_respect_d
             assert await _request(caller, b"last") == "None"
         await _assert_peer_read_grants_with_bridge(sdk, home, caller)
         with launch.register(caller.pid):
-            await _assert_mounted_directory(bridge, caller, aliases)
+            await _assert_mounted_directory(bridge, caller)
 
 
 async def test_client_owned_directory_publishes_metadata_without_status(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes = _host(home, pending=False)
     _pair_directory_identity(writes)
-    aliases = index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),))
-    bridge = _sdk_test_bridge(home, writes, RecordedTurns(), aliases)
+    numbers = fixture_numbers(home / "state", (AGENT, 42))
+    bridge = _sdk_test_bridge(home, writes, RecordedTurns(), numbers)
     page = await bridge.capabilities.list_agents(AgentDirectoryQuery())
     assert page.agents[0].model_dump() == {"uuid": str(AGENT), "alias": 42, "label": None}
 
 
 async def _assert_mounted_directory(
-    bridge: HostExternalMcpBridge, caller: asyncio.subprocess.Process, aliases: LegacyAgentAliases
+    bridge: HostExternalMcpBridge, caller: asyncio.subprocess.Process
 ) -> None:
     await _assert_directory_socket(caller)
     _pair_directory_identity(bridge.writes)
@@ -347,7 +345,9 @@ async def _assert_mounted_directory(
     assert await _request(caller, f"alias-status:{compact}".encode()) == str(AGENT)
     assert (await _request(caller, b"alias-status:43")).endswith("unknown_alias")
     await _assert_point_collision(bridge, caller)
-    bridge.aliases = LegacyAgentAliases(aliases.by_alias, _HandoffOnRead(bridge.writes))
+    directory, node = bridge.peer_directory, bridge.writes.node
+    assert isinstance(directory, RecordedDirectory)
+    directory.on_read = partial(record_host, node.host_db, AGENT, "air", local_node=node.local_node)
     assert (await _request(caller, b"list")).endswith("unavailable")
     assert (await _request(caller, b"list")).endswith("unavailable")
     assert (await _request(caller, b"status")).endswith("unavailable")
@@ -377,25 +377,6 @@ async def _assert_point_collision(
     collision = await _request(caller, b"alias-status:42")
     assert "ambiguous" in collision and str(AGENT) in collision and str(OTHER_AGENT) in collision
     assert await _request(caller, f"alias-status:{OTHER_AGENT}".encode()) == str(OTHER_AGENT)
-
-
-class _HandoffOnRead(Mapping[UUID, int]):
-    """Move the caller during the collector's alias lookup."""
-
-    def __init__(self, writes: HostLocalWrites) -> None:
-        self.writes = writes
-
-    def __getitem__(self, agent: UUID) -> int:
-        if agent != AGENT:
-            raise KeyError(agent)
-        record_host(self.writes.node.host_db, AGENT, "air", local_node=self.writes.node.local_node)
-        return 42
-
-    def __iter__(self) -> Iterator[UUID]:
-        return iter((AGENT,))
-
-    def __len__(self) -> int:
-        return 1
 
 
 async def _assert_directory_socket(caller: asyncio.subprocess.Process) -> None:
@@ -472,11 +453,11 @@ async def test_a_schedule_process_cannot_use_agent_or_schedule_features_even_wit
 ) -> None:
     home = tmp_path.resolve()
     writes = _host(home, pending=False)
-    aliases = index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),))
+    numbers = fixture_numbers(home / "state", (AGENT, 42))
     nominal = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
 
     turns = RecordedTurns()
-    bridge = _sdk_test_bridge(home, writes, turns, aliases)
+    bridge = _sdk_test_bridge(home, writes, turns, numbers)
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(
@@ -485,7 +466,6 @@ async def test_a_schedule_process_cannot_use_agent_or_schedule_features_even_wit
             os.getpid(),
             writes,
             None,
-            aliases=aliases,
         )
         sdk.register_external_bridge(bridge)
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
@@ -514,12 +494,7 @@ async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_
     home = tmp_path.resolve()
     writes = _host(home, pending=False)
     # 43 is an agent another host runs; the node outbox delivers to it there.
-    aliases = index_legacy_aliases(
-        (
-            LegacyAliasEntry(alias=42, agent=AGENT),
-            LegacyAliasEntry(alias=43, agent=OTHER_AGENT),
-        )
-    )
+    numbers = fixture_numbers(home / "state", (AGENT, 42), (OTHER_AGENT, 43))
     nominal = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
     slots = _Slots({})
     sent: list[tuple[UUID, str, str]] = []
@@ -529,7 +504,7 @@ async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_
         home,
         writes,
         turns,
-        aliases,
+        numbers,
         send_schedule_message=lambda target, key, content: sent.append((target, key, content)),
     )
     async with AsyncExitStack() as lifetime:
@@ -540,7 +515,6 @@ async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_
             os.getpid(),
             writes,
             None,
-            aliases=aliases,
         )
         sdk.register_external_bridge(bridge)
         sdk.bind_schedules(slots)
@@ -615,12 +589,12 @@ async def test_a_schedule_process_send_without_a_sink_is_unavailable(
 ) -> None:
     home = tmp_path.resolve()
     writes = _host(home, pending=False)
-    aliases = index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),))
+    numbers = fixture_numbers(home / "state", (AGENT, 42))
     nominal = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
     slots = _Slots({})
 
     turns = RecordedTurns()
-    bridge = _sdk_test_bridge(home, writes, turns, aliases)
+    bridge = _sdk_test_bridge(home, writes, turns, numbers)
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(
@@ -629,7 +603,6 @@ async def test_a_schedule_process_send_without_a_sink_is_unavailable(
             os.getpid(),
             writes,
             None,
-            aliases=aliases,
         )
         sdk.register_external_bridge(bridge)
         sdk.bind_schedules(slots)
@@ -669,7 +642,7 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
             home,
             writes,
             turns,
-            index_legacy_aliases((LegacyAliasEntry(alias=42, agent=AGENT),)),
+            fixture_numbers(home / "state", (AGENT, 42)),
             steps_notify=watch.invalidate,
         )
         bridge.notify = watch.invalidate
@@ -782,18 +755,17 @@ async def test_spawn_without_numbering_returns_unavailable_and_logs_warning(
     async def noop_register(_entry: AgentConfig) -> None:
         return None
 
+    numbers = fixture_numbers(home / "state")
     births = ManagedBirthService(
         ManagedBirthState(config, (), fixture_registry(home)),
         writes,
-        None,
+        numbers,
         _now,
         lambda: OTHER_AGENT,
         noop_register,
         asyncio.Event(),
     )
-    bridge = _sdk_test_bridge(
-        home, writes, RecordedTurns(), LegacyAgentAliases({}, {}), births=births
-    )
+    bridge = _sdk_test_bridge(home, writes, RecordedTurns(), numbers, births=births)
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)

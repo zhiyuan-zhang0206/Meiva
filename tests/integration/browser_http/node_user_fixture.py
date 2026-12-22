@@ -25,8 +25,8 @@ def configure_user_relay(
 ) -> tuple[Path, Path]:
     """Two nodes: `air` (no agents) reaches `mini` through `proxy_port`. `mini` runs `AGENT`
     (number 42) and, with `numberless`, one more Agent that has no number."""
-    origin_config = configure_node(source, source_port, legacy_aliases=True)
-    host_config = configure_node(target, target_port, legacy_aliases=True)
+    origin_config = configure_node(source, source_port, numbered=True)
+    host_config = configure_node(target, target_port, numbered=True)
     for home, path, node, peer, endpoints in (
         (source, origin_config, "air", source_peer, {"mini": f"http://127.0.0.1:{proxy_port}"}),
         (target, host_config, "mini", target_peer, {"air": f"http://127.0.0.1:{source_peer}"}),

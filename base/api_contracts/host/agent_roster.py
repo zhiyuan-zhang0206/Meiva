@@ -11,7 +11,7 @@ from typing import Annotated
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field, ValidationError
 
-from base.api_contracts.runtime_event import LegacyAgentAlias, UnavailableHosts
+from base.api_contracts.runtime_event import AgentAlias, UnavailableHosts
 
 DEFAULT_DIRECTORY_LIMIT = 100
 type DirectorySearch = Annotated[str, Field(max_length=200)]
@@ -35,7 +35,7 @@ class AgentDirectoryRow(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     uuid: str
-    alias: LegacyAgentAlias | None
+    alias: AgentAlias | None
     label: str | None
 
 
@@ -43,7 +43,7 @@ class AgentDirectoryPage[Total: int | None](BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     agents: tuple[AgentDirectoryRow, ...]
-    next_cursor: LegacyAgentAlias | None
+    next_cursor: AgentAlias | None
     total: Total
     unavailable_hosts: UnavailableHosts
 
@@ -55,7 +55,7 @@ class RosterAgent(BaseModel):
     harness: Annotated[str, Field(min_length=1, max_length=64)]
     node: Annotated[str, Field(min_length=1, max_length=128)]
     display_to_user: bool
-    alias: LegacyAgentAlias | None
+    alias: AgentAlias | None
     label: str | None
 
 

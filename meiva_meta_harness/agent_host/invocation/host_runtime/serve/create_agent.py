@@ -46,7 +46,6 @@ class HostCreateAgentService:
             reasoning_effort=effort,
             label=cleaned_label,
         )
-        facts = entry.managed_birth
         return CreateAgentResult(
             agent=entry.agent,
             alias=alias,
@@ -54,7 +53,7 @@ class HostCreateAgentService:
             harness=entry.harness,
             model=entry.model or canonical_model,
             reasoning_effort=entry.reasoning_effort,
-            label=None if facts is None else facts.label,
+            label=entry.label,
         )
 
     async def list_options(self) -> JSONAnswer:

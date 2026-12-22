@@ -31,13 +31,12 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_labe
 )
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.peer_contract.authority import AuthorityState
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
 from ..capabilities.user.capability import UserLabels
-from ..config import AgentConfig, DirectoryFacts, ManagedBirthFacts
+from ..config import AgentConfig
 from ..interactions.user_routing.agent_ref import with_agent_refs
 from ..routes import LocalRoutes
 from ..user_views.agent_label import timeline_sender_lookup
@@ -242,22 +241,29 @@ def test_meiva_harness_children_carry_the_system_timezone_not_a_fixed_utc() -> N
     assert child_timezone_name(timezone(timedelta(hours=8))) == "UTC"
 
 
+def _born(tmp_path: Path, *, display_to_user: bool) -> AgentConfig:
+    return AgentConfig(
+        agent=AGENT,
+        host_node="mini",
+        workspace=tmp_path,
+        activate=True,
+        display_to_user=display_to_user,
+    )
+
+
 def _hidden_codex_routes(tmp_path: Path) -> LocalRoutes:
     writes = fixture_host(tmp_path)
 
-    # Production births allocate the number in the host's number store, which `lookup_number` reads.
-    worker = ManagedBirthFacts(alias=9759, display_to_user=False)
-
     async def lookup_number(alias: int) -> UUID | None:
-        return AGENT if alias == worker.alias else None
+        return AGENT if alias == 9759 else None
 
     return LocalRoutes(
         writes,
         RecordedTurns(),
         {AGENT: Harness.CODEX},
         OriginPrincipal("user:fixture"),
-        managed_births={AGENT: worker},
-        birth_displays=birth_displays((), {AGENT: worker}),
+        alias_for={AGENT: 9759}.get,
+        birth_displays=birth_displays({AGENT: _born(tmp_path, display_to_user=False)}),
         lookup_number=lookup_number,
         projection=ProjectionReader(writes, now=fixed_now),
     )
@@ -289,7 +295,7 @@ async def test_local_roster_logs_and_skips_a_row_with_an_invalid_alias(
         routes,
         writes=_seed_roster(home, len(agents), darwin=False),
         agents=dict.fromkeys(agents, Harness.CODEX),
-        aliases=LegacyAgentAliases({}, {agents[1]: 0}),
+        alias_for={agents[1]: 0}.get,
     )
     status, body, _ = await routes.build(None)["POST", "/host-local/roster"](b"{}")
     assert status == 200
@@ -301,29 +307,12 @@ async def test_local_roster_logs_and_skips_a_row_with_an_invalid_alias(
     assert "alias" in caplog.text
 
 
-def _directory_import(tmp_path: Path, *, display_to_user: bool) -> AgentConfig:
-    return AgentConfig(
-        agent=AGENT,
-        host_node="mini",
-        workspace=tmp_path,
-        activate=True,
-        directory_facts=DirectoryFacts(
-            label="Update smoke test",
-            spawner="user",
-            display_to_user=display_to_user,
-            last_active_at=fixed_now(),
-        ),
-    )
-
-
 @pytest.mark.parametrize("display_to_user", [False, True])
-async def test_roster_shows_the_visibility_a_directory_import_was_born_with(
+async def test_roster_shows_the_visibility_an_agent_was_born_with(
     tmp_path: Path, display_to_user: bool
 ) -> None:
-    routes = _hidden_codex_routes(tmp_path)
-    entry = _directory_import(tmp_path, display_to_user=display_to_user)
-    assert entry.birth_display_to_user() is display_to_user
-    routes = replace(routes, managed_births={}, birth_displays=birth_displays([entry], {}))
+    entry = _born(tmp_path, display_to_user=display_to_user)
+    routes = replace(_hidden_codex_routes(tmp_path), birth_displays=birth_displays({AGENT: entry}))
     status, body = (await routes.build(None)["POST", "/host-local/roster"](b"{}"))[:2]
     assert status == 200
     (row,) = _ROWS.validate_json(body)["agents"]
@@ -347,7 +336,7 @@ async def test_user_label_overrides_the_birth_label_in_the_roster(tmp_path: Path
     routes = replace(routes, labels=UserLabels({AGENT: "Born"}.get))
     route_map = with_agent_refs(routes.build(None), routes.agent_by_alias)
     shown = ShownLabels(routes.writes, {AGENT: "Born"}.get)
-    sender = timeline_sender_lookup(shown, {}, None, None)
+    sender = timeline_sender_lookup(shown, {AGENT: 9759}.get)
 
     async def roster_label() -> JsonValue:
         status, body = (await route_map["POST", "/host-local/roster"](b"{}"))[:2]
@@ -361,7 +350,7 @@ async def test_user_label_overrides_the_birth_label_in_the_roster(tmp_path: Path
         return status, _OBJECT.validate_json(raw)
 
     assert await roster_label() == "Born"
-    assert (shown(AGENT), sender(AGENT)[0]) == ("Born", "Born")
+    assert (shown(AGENT), sender(AGENT)) == ("Born", ("Born", 9759))
     assert await label(9759, "  Reviewer  ") == (200, {"agent": str(AGENT), "label": "Reviewer"})
     assert await roster_label() == "Reviewer"
     assert (shown(AGENT), sender(AGENT)[0]) == ("Reviewer", "Reviewer")

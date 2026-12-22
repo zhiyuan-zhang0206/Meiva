@@ -24,7 +24,7 @@ _BROWSER_ORIGIN = "http://127.0.0.1:3000"
 
 
 def _configure_consolidated_host(home: Path, control_port: int, peer_port: int) -> Path:
-    config_path = configure_node(home, control_port, legacy_aliases=True)
+    config_path = configure_node(home, control_port, numbered=True)
     data = _VALUES.validate_json(config_path.read_bytes())
     data["peer"] = {
         "host": "127.0.0.1",

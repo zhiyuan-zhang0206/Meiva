@@ -71,7 +71,7 @@ from base.api_contracts.host.peer_capability import (
     SpawnPrompt,
 )
 from base.api_contracts.host.schedule_capability import Schedule, ScheduleOperation
-from base.api_contracts.runtime_event import ConfirmedSeq, LegacyAgentAlias, Seq
+from base.api_contracts.runtime_event import AgentAlias, ConfirmedSeq, Seq
 from base.host.env.agent_env import host_sdk_socket_from
 
 
@@ -143,12 +143,12 @@ class SpawnAgent(_Wire):
 
 class SpawnAccepted(_Wire):
     result: Literal["spawned"] = "spawned"
-    alias: LegacyAgentAlias
+    alias: AgentAlias
 
 
 class SendToAgent(_Wire):
     action: Literal["send"] = "send"
-    target: UUID7 | LegacyAgentAlias
+    target: UUID7 | AgentAlias
     operation_key: str
     content: str
     delivery: StrictInboxDelivery | None = None
@@ -284,26 +284,26 @@ class ReadAgentDirectory(_Wire):
     action: Literal["read_agents"] = "read_agents"
     display_to_user: bool | None = None
     query: DirectorySearch = ""
-    before_alias: LegacyAgentAlias | None = None
+    before_alias: AgentAlias | None = None
     limit: DirectoryLimit = DEFAULT_DIRECTORY_LIMIT
 
 
 class ReadAgentStatus(_Wire):
     action: Literal["agent_status"] = "agent_status"
-    target: UUID7 | LegacyAgentAlias
+    target: UUID7 | AgentAlias
 
 
 class ReadAgentLastMessage(_Wire):
     sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
     sdk_read_limit_bytes: ClassVar[int] = HOST_SDK_READ_LIMIT
     action: Literal["agent_last_message"] = "agent_last_message"
-    target: UUID7 | LegacyAgentAlias
+    target: UUID7 | AgentAlias
 
 
 class InterruptAgent(_Wire):
     sdk_timeout_seconds: ClassVar[float] = SDK_SLOW_TIMEOUT_SECONDS
     action: Literal["agent_interrupt"] = "agent_interrupt"
-    target: UUID7 | LegacyAgentAlias
+    target: UUID7 | AgentAlias
     message: Annotated[str, Field(min_length=1, pattern=r"\S")]
     operation_key: Annotated[str, Field(min_length=1, max_length=256)] | None = None
 
@@ -368,7 +368,7 @@ class CallerIdentity(_Wire):
     result: Literal["identity"] = "identity"
     agent: UUID7
     workspace: Path
-    alias: LegacyAgentAlias | None = None
+    alias: AgentAlias | None = None
 
 
 class SendAccepted(_Wire):

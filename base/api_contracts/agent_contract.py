@@ -109,15 +109,6 @@ def harness_billing_of_source(source: str | None) -> HarnessBilling:
     return HARNESS_BILLING[harness]
 
 
-# meiva:note
-# Return the parent agent id if spawner is 'agent:<positive-int>', else None.
-def parse_spawner_agent_id(spawner: str | None) -> int | None:
-    if not spawner or not spawner.startswith("agent:"):
-        return None
-    id_str = spawner.removeprefix("agent:")
-    return int(id_str) if id_str.isdigit() and int(id_str) > 0 else None
-
-
 DEFAULT_HARNESS = Harness.MEIVA
 
 

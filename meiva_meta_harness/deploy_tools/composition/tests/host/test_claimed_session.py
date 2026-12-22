@@ -32,6 +32,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.provision import prov
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     birth_fixture,
     birth_writer,
+    fixture_numbers,
     fixture_registry,
 )
 
@@ -66,12 +67,13 @@ async def _ignore(_entry: AgentConfig) -> None:
 
 def _births(request: BirthRequest, state: ManagedBirthState) -> ManagedBirthService:
     writes = birth_writer(request, state.config)
-    provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
+    numbers = fixture_numbers(request.home / "state")
+    _ = provision(writes, state.config, numbers=numbers, home=request.home, user_home=request.home)
     allocated = iter((_DISCARDED, _CLAIMED))
     return ManagedBirthService(
         state,
         writes,
-        provisioned.aliases,
+        numbers,
         lambda: datetime(2026, 12, 22, tzinfo=UTC),
         lambda: next(allocated),
         _ignore,
@@ -113,7 +115,11 @@ async def test_a_claimed_session_gets_one_agent_that_reopens_attached(tmp_path: 
 
     restarted = _boot(request, workspaces).config
     provisioned = provision(
-        birth_writer(request, restarted), restarted, home=request.home, user_home=request.home
+        birth_writer(request, restarted),
+        restarted,
+        numbers=fixture_numbers(request.home / "state"),
+        home=request.home,
+        user_home=request.home,
     )
     assert _CLAIMED in provisioned.local_agents
     assert provisioned.attached_agents == {_CLAIMED}

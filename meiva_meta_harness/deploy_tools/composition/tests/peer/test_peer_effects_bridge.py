@@ -40,7 +40,6 @@ from meiva_meta_harness.deploy_tools.composition.tests.managed.test_external_mcp
 )
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 
 _OBJ = TypeAdapter(dict[str, object])
@@ -213,14 +212,13 @@ def _peer_bridge(
     node: PeerNodeFixture,
     *,
     provider_roster: Mapping[UUID, Harness],
-    aliases: LegacyAgentAliases | None,
 ) -> HostExternalMcpBridge:
     return capability_bridge(
         state_dir=node.home / "state",
         local_node=node.name,
         writes=node.writes,
         provider_roster=provider_roster,
-        aliases=aliases,
+        numbers=node.numbers,
         turns=node.turns,
         clock=lambda: node.now_box[0],
         allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000999"),
@@ -235,13 +233,11 @@ async def test_bridge_peer_effects_reach_a_remote_host_through_peer_calls(
 ) -> None:
     async with two_node_birth_cluster(tmp_path) as (mini, air):
         air.known.add(OriginPrincipal("external:mcp"))
-        aliases = LegacyAgentAliases({405: AGENT}, {AGENT: 405})
         mini_bridge = _peer_bridge(
             mini,
             provider_roster={AGENT: Harness.CLAUDE_CODE},
-            aliases=aliases,
         )
-        _ = _peer_bridge(air, provider_roster={}, aliases=None)
+        _ = _peer_bridge(air, provider_roster={})
         query = SpawnAgentQuery(
             caller=str(AGENT),
             model="child-model",
@@ -253,7 +249,7 @@ async def test_bridge_peer_effects_reach_a_remote_host_through_peer_calls(
         assert spawned.machine == "air"
         assert spawned.harness is None
         assert spawned.alias > 1000
-        child = air.birth.lookup(spawned.alias)
+        child = air.numbers.agent(spawned.alias)
         assert child is not None and child in air.active
         assert spawned.uuid == str(child)
         record_host(
@@ -312,7 +308,7 @@ async def test_bridge_status_and_interrupt_read_the_delivery_loop(tmp_path: Path
             local_node=mini.name,
             writes=mini.writes,
             provider_roster={AGENT: Harness.CLAUDE_CODE},
-            aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}),
+            numbers=mini.numbers,
             turns=delivery,
             clock=lambda: mini.now_box[0],
             allocate_uuid=lambda: UUID("0190a000-0000-7000-8000-000000000998"),

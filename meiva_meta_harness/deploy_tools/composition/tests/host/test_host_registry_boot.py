@@ -1,8 +1,10 @@
 import asyncio
+import json
 import os
+import sqlite3
 import sys
 from collections.abc import AsyncGenerator, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from uuid import UUID
 
@@ -34,8 +36,8 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_contra
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_identity import (
     BridgeIdentityStore,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version_3 import (
-    downgrade_to_version_3,
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version_4 import (
+    downgrade_to_version_4,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import agent_row
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import upsert_rows
@@ -164,19 +166,39 @@ async def test_seeded_home_boots_with_the_roster_and_aliases_from_host_db(
     assert request.config.read_bytes() == bootstrap
 
 
-async def test_a_host_updated_from_the_previous_release_migrates_before_it_reads(
+async def test_a_host_updated_from_the_previous_release_keeps_every_number_and_parent(
     tmp_path: Path, unused_tcp_port: int
 ) -> None:
-    request, legacy = seeded_home(tmp_path, agents=1, routes=0, active=1)
+    request, seeded = seeded_home(tmp_path, agents=2, routes=1, active=2)
+    parent, child, other = (entry.agent for entry in seeded.agents)
     _ = meiva_token_file(request.home).write_text(_TOKEN)
     meiva_token_file(request.home).chmod(0o600)
-    config = legacy.model_copy(update={"port": unused_tcp_port})
+    config = seeded.model_copy(update={"port": unused_tcp_port})
     _write_bootstrap(request.config, config)
     home = request.home.resolve()
-    downgrade_to_version_3(home / "state" / "host.db")
+    host_db = home / "state" / "host.db"
+    downgrade_to_version_4(host_db)
+    facts = {"spawner": "agent:42", "display_to_user": False, "label": "Old label"}
+    with closing(sqlite3.connect(host_db)) as conn, conn:
+        _ = conn.execute(
+            "UPDATE host_agent_registry "
+            "SET entry_json = json_set(entry_json, '$.directory_facts', json(?)) "
+            "WHERE agent_uuid = ?",
+            (json.dumps(facts), str(child)),
+        )
 
     async with _host(home, request.config, config.port, "host-updated.log") as client:
-        assert str(legacy.agents[0].agent) in await _roster(client)
+        roster = await _roster(client)
+    assert roster == {str(parent): 42, str(child): 1000, str(other): 1001}
+    entries = {entry.agent: entry for entry in read_config(request.config, home=home).agents}
+    migrated = entries[child]
+    assert (migrated.parent, migrated.display_to_user, migrated.label) == (
+        parent,
+        False,
+        "Old label",
+    )
+    async with _host(home, request.config, config.port, "host-updated-again.log") as client:
+        assert await _roster(client) == roster
 
 
 @pytest.mark.parametrize(

@@ -64,7 +64,6 @@ from meiva_meta_harness.browser_http.app import create_browser_app
 from meiva_meta_harness.browser_http.contracts.commands import CommandsResponse
 from meiva_meta_harness.browser_http.server import local_route_caller
 from meiva_meta_harness.domain.inbox.host_write import OperationKey, OriginPrincipal
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.domain.peer_contract.trust import canonical_json
 from meiva_meta_harness.domain.to_user.steps.host_store import write_agent_steps
@@ -205,7 +204,7 @@ def _build_remote_host_relay(
         {_RELAY_AGENT: harness},
         OriginPrincipal(f"user:{writes_b.node.cluster_id}"),
         projection=ProjectionReader(writes_b, now=lambda: _NOW),
-        aliases=LegacyAgentAliases({405: _RELAY_AGENT}, {_RELAY_AGENT: 405}),
+        alias_for={_RELAY_AGENT: 405}.get,
         steps=HostSteps(writes_b, lambda: _NOW),
         questions=_asked(writes_b),
         usage_activity=lambda agent, hours, authorize: usage_b.query_activity(

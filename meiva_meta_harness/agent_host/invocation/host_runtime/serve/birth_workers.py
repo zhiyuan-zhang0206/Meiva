@@ -12,7 +12,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers i
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     WorkerIdentity,
-    managed_worker,
+    worker_identity,
 )
 
 from ...agent_message_delivery import (
@@ -22,10 +22,10 @@ from ...agent_message_delivery import (
     PeerMessageExchange,
 )
 from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent
-from ..config import AgentConfig, ManagedBirthFacts
-from ..host_db.agent_numbers import HistoricalAgentNumbers
+from ..config import AgentConfig
+from ..host_db.agent_numbers import AgentNumbers
 from ..interactions.runtime_overrides import RuntimeHarnesses
-from ..provision import ProvisionedHost, ensure_placement_directory
+from ..provision import ensure_placement_directory
 from ..sdk.host_sdk import HostSDKServer
 from .delivery import DeliveryService
 from .host_process import HostProcess
@@ -46,7 +46,6 @@ class BirthWorkers:
     harness: RuntimeHarnesses
     delivery_service: DeliveryService
     roster: dict[UUID, Harness]
-    births: dict[UUID, ManagedBirthFacts]
     workers: dict[UUID, WorkerIdentity]
     workspaces: dict[UUID, Path]
     bridged: set[UUID]
@@ -88,9 +87,6 @@ class BirthWorkers:
             return
         if self.stop.is_set():
             raise RuntimeError("Host is stopping")
-        facts = entry.managed_birth
-        if facts is None:
-            raise ValueError("New Agent has no permitted managed birth")
         # A claimed session runs its own turns, so its Agent gets no provider launch settings and
         # no inbox worker here, exactly as when the Host loads it at boot.
         bridged = await asyncio.to_thread(self.writes.has_bridge_home, entry.agent)
@@ -101,8 +97,7 @@ class BirthWorkers:
             await asyncio.to_thread(self.writes.activate, entry.agent)
         self.harness.register_birth(entry, settings)
         self.roster[entry.agent] = entry.harness
-        self.births[entry.agent] = facts
-        worker = managed_worker(facts, entry.model)
+        worker = worker_identity(entry)
         if worker is not None:
             self.workers[entry.agent] = worker
         self.workspaces[entry.agent] = entry.workspace
@@ -117,10 +112,8 @@ class BirthWorkers:
 async def start_birth_service(
     managed: ManagedBirthState | None,
     sdk: HostSDKServer | None,
-    provisioned: ProvisionedHost,
+    numbers: AgentNumbers,
     workers: BirthWorkers,
-    *,
-    historical_numbers: HistoricalAgentNumbers | None = None,
 ) -> ManagedBirthService | None:
     if managed is None:
         return None
@@ -131,14 +124,13 @@ async def start_birth_service(
         ManagedBirthService,
         managed,
         workers.writes,
-        provisioned.aliases,
+        numbers,
         clock.now,
         partial(fresh_agent, clock),
         workers.register,
         workers.stop,
         active=workers.active,
         peer_nodes=workers.writes.node.known_hosts - {workers.writes.node.local_node},
-        historical_numbers=historical_numbers,
     )
     sdk.register_managed_births(service)
     return service

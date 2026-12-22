@@ -26,7 +26,7 @@ from base.api_contracts.memory_search import (
     MemoryContextBlock,
     MemorySearchPurpose,
 )
-from base.api_contracts.runtime_event import MAX_SEQ, LegacyAgentAlias
+from base.api_contracts.runtime_event import MAX_SEQ, AgentAlias
 
 # The most hits one memory search answers; `memory_recall_inject_max` is bounded by the same
 # number, so a recall request never outgrows it.
@@ -61,7 +61,7 @@ class CreateSchedule(SdkWire):
     name: Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
     trigger_kind: ScheduleTriggerKind
     message: Annotated[str, Field(min_length=1, pattern=r"\S")]
-    target: LegacyAgentAlias | None = None
+    target: AgentAlias | None = None
     run_at: AwareDatetime | None = None
     cron_expr: Annotated[str, Field(min_length=1, max_length=256)] | None = None
     interval_seconds: Annotated[int, Field(ge=30)] | None = None
@@ -80,12 +80,12 @@ class ManageSchedule(SdkWire):
 
 class ReserveScheduleCall(SdkWire):
     action: Literal["schedule_reserve"] = "schedule_reserve"
-    target: LegacyAgentAlias
+    target: AgentAlias
 
 
 class SendFromSchedule(SdkWire):
     action: Literal["schedule_send"] = "schedule_send"
-    target: LegacyAgentAlias
+    target: AgentAlias
     ordinal: ScheduleCallOrdinal
     content: str
 
@@ -140,7 +140,7 @@ class ReadBornChain(SdkWire):
 
 
 class BornAncestor(SdkWire):
-    agent_id: LegacyAgentAlias
+    agent_id: AgentAlias
     label: str | None
     host: str | None
     depth: Annotated[int, Field(ge=1)]

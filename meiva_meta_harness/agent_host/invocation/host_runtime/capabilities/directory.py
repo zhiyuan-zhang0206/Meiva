@@ -1,5 +1,4 @@
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
 from uuid import UUID
 
 from base.api_contracts.host.agent_roster import (
@@ -10,13 +9,7 @@ from base.api_contracts.host.agent_roster import (
     RosterAgent,
 )
 
-from ..config import ManagedBirthFacts
-
-
-@dataclass(frozen=True, slots=True)
-class DirectoryLabels:
-    read: Callable[[Sequence[UUID]], Mapping[UUID, str | None]]
-    configured_display: Callable[[], Mapping[UUID, bool]]
+from ..config import AgentConfig
 
 
 def _directory_match(row: AgentDirectoryRow, query: str, before_alias: int | None) -> bool:
@@ -30,19 +23,16 @@ def collect_agents_page(
     peers: tuple[RosterAgent, ...],
     unavailable_hosts: tuple[str, ...],
     provider_roster: Collection[UUID],
-    managed_births: Mapping[UUID, ManagedBirthFacts],
+    entries: Mapping[UUID, AgentConfig],
     cluster_alias_for: Callable[[UUID], int | None],
     labels: Callable[[Sequence[UUID]], Mapping[UUID, str | None]],
-    configured_display: Mapping[UUID, bool],
     query: AgentDirectoryQuery,
 ) -> AgentDirectoryPage[int]:
     shown = labels(tuple(provider_roster))
     roster = {
         str(uid): (
             AgentDirectoryRow(uuid=str(uid), alias=cluster_alias_for(uid), label=shown[uid]),
-            managed_births[uid].display_to_user
-            if uid in managed_births
-            else configured_display.get(uid, True),
+            uid not in entries or entries[uid].display_to_user,
         )
         for uid in provider_roster
     }

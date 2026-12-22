@@ -43,9 +43,6 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.callers import (
     CapabilityRouting,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.directory import (
-    DirectoryLabels,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.lifecycle_capability import (
     LifecycleAccess,
 )
@@ -60,7 +57,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.service 
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.capability import (
     UserAccess,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.config import ManagedBirthFacts
+from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import (
     ensure_host_db,
     host_db_connection,
@@ -91,6 +88,7 @@ ROOT = UUID("0190a000-0000-7000-8000-000000000001")
 CHILD = UUID("0190a000-0000-7000-8000-000000000002")
 GRANDCHILD = UUID("0190a000-0000-7000-8000-000000000003")
 REMOTE = UUID("0190a000-0000-7000-8000-000000000004")
+REMOTE_CHILD = UUID("0190a000-0000-7000-8000-000000000601")
 ALIASES = {ROOT: 405, CHILD: 406, GRANDCHILD: 407}
 
 
@@ -249,6 +247,7 @@ class RecordedCalls:
     interrupted: bool = True
     interrupt_exception: Exception | None = None
     spawn_alias: int = 601
+    spawn_agent: UUID = REMOTE_CHILD
     spawned_remote: list[tuple[UUID, int | None, str, SpawnAgent]] = field(
         default_factory=list[tuple[UUID, int | None, str, SpawnAgent]]
     )
@@ -312,9 +311,20 @@ class RecordedCalls:
 
     async def spawn_remote_external(
         self, spawner: UUID, target_host: str, request: SpawnAgent
-    ) -> int:
+    ) -> tuple[int, UUID]:
         self.spawned_external.append((spawner, target_host, request))
-        return self.spawn_alias
+        return self.spawn_alias, self.spawn_agent
+
+
+def _born(agent: UUID, parent: UUID, label: str | None) -> AgentConfig:
+    return AgentConfig(
+        agent=agent,
+        host_node="mini",
+        workspace=Path("/workspaces") / str(agent),
+        activate=True,
+        parent=parent,
+        label=label,
+    )
 
 
 def _default_external_child() -> UUID:
@@ -327,7 +337,6 @@ class RecordedBirths:
     local_alias: int = 501
     external_alias: int = 502
     external_child: UUID = field(default_factory=_default_external_child)
-    lookup_aliases: dict[int, UUID] = field(default_factory=dict[int, UUID])
     authorize_remote_exception: Exception | None = None
     children: list[tuple[UUID, SpawnAgent]] = field(default_factory=list[tuple[UUID, SpawnAgent]])
     remote_authorized: list[tuple[UUID, SpawnAgent]] = field(
@@ -365,11 +374,7 @@ class RecordedBirths:
         self, request: SpawnAgent, *, spawner: UUID
     ) -> tuple[int, UUID]:
         self.external_children.append((request, spawner))
-        self.lookup_aliases[self.external_alias] = self.external_child
         return self.external_alias, self.external_child
-
-    def lookup(self, alias: int) -> UUID | None:
-        return self.lookup_aliases.get(alias)
 
 
 @dataclass
@@ -450,8 +455,11 @@ class RecordedPeerStatus:
 @dataclass
 class RecordedDirectory:
     rows: tuple[RosterAgent, ...] = ()
+    on_read: Callable[[], None] | None = None
 
     async def snapshot(self) -> PeerRead[HostDirectorySnapshot]:
+        if self.on_read is not None:
+            self.on_read()
         return PeerRead(
             {
                 node: HostDirectorySnapshot(
@@ -588,12 +596,12 @@ def capability_host(
         default_timezone="Asia/Shanghai",
         routing=CapabilityRouting(agents.resolve, ALIASES.get),
         memory=MemoryAccess(None) if memory is None else memory,
-        births={
-            CHILD: ManagedBirthFacts(parent=ROOT, alias=406, label="lead"),
-            GRANDCHILD: ManagedBirthFacts(parent=CHILD, alias=407),
+        entries={
+            CHILD: _born(CHILD, ROOT, "lead"),
+            GRANDCHILD: _born(GRANDCHILD, CHILD, None),
         },
         provider_roster={ROOT: Harness.MEIVA, CHILD: Harness.CLAUDE_CODE},
-        directory_labels=DirectoryLabels(dict.fromkeys, dict),
+        shown_labels=dict.fromkeys,
         peer=access,
         send_schedule_message=sink.from_node if with_sender else None,
         self_access=SelfAccess(

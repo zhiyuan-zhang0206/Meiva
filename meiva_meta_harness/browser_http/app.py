@@ -19,6 +19,7 @@ from base.api_contracts.conversation.live_chat import LiveTurnID
 from base.api_contracts.conversation.timeline_v4 import MAX_TIMELINE_PAGE_LIMIT
 from base.api_contracts.harness.values import AttachmentId
 from base.api_contracts.host.create_agent import CreateAgentSubmission
+from base.api_contracts.runtime_event import AgentAlias
 from base.api_contracts.web.statistics import StatsWindowHours
 from base.api_contracts.web.submissions import (
     LabelSubmission,
@@ -52,7 +53,6 @@ from meiva_meta_harness.browser_http.contracts.routes import (
 )
 from meiva_meta_harness.browser_http.contracts.session import BrowserError
 from meiva_meta_harness.browser_http.contracts.user_capability import HostLocalAction, UserAction
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAlias
 from meiva_meta_harness.domain.upload_delivery.browser_submission import InboxSubmission
 from meiva_meta_harness.domain.upload_delivery.host_attachments import AttachmentChunk
 
@@ -66,7 +66,7 @@ from .web_proxy import install_web_proxy
 
 type CallHost = Callable[[HostLocalAction, dict[str, object]], Awaitable[Response]]
 # An agent by UUID or by its number: the host resolves the number (`interactions/user_routing/agent_ref.py`).
-type AgentRef = UUID7 | LegacyAgentAlias
+type AgentRef = UUID7 | AgentAlias
 # The Agent being opened, by alias or UUID: listed even when it is a hidden worker.
 type LiveRosterFocus = Annotated[
     str | None,

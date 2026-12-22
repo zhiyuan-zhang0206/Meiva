@@ -61,7 +61,6 @@ def test_node_config_is_only_the_closed_host_bootstrap() -> None:
         "agent_numbering",
         "agents",
         "routes",
-        "legacy_aliases",
     }
 
 

@@ -41,6 +41,7 @@ export interface components {
             action: "advance_chat_seen";
             up_to_seq: string;
         };
+        AgentAlias: number;
         AgentCost: {
             cost_usd: number;
             cost_usd_api: number;
@@ -247,7 +248,7 @@ export interface components {
         };
         CreateAgentResult: {
             agent: string;
-            alias: components["schemas"]["LegacyAgentAlias"];
+            alias: components["schemas"]["AgentAlias"];
             node: string;
             harness: components["schemas"]["CreateAgentHarness"];
             model: string;
@@ -390,7 +391,6 @@ export interface components {
             label: components["schemas"]["LabelText"];
         };
         LabelText: string;
-        LegacyAgentAlias: number;
         LiveAgentParent: {
             agent: string;
             alias?: string | null;
@@ -618,7 +618,7 @@ export interface components {
             tag: string;
             kind: components["schemas"]["NotificationKind"];
             agent: string;
-            alias: components["schemas"]["LegacyAgentAlias"] | null;
+            alias: components["schemas"]["AgentAlias"] | null;
             subject: string;
             body: string | null;
         };

@@ -101,8 +101,8 @@ def harness_config(
         observe_claude_rate_limit=_claude_observer(entry, balances),
         meiva_home=meiva_home,
         input_settings=None if input_settings is None else input_settings.for_agent(entry),
-        label=entry.birth_label(),
-        display_to_user=entry.birth_display_to_user(),
+        label=entry.label,
+        display_to_user=entry.display_to_user,
     )
 
 

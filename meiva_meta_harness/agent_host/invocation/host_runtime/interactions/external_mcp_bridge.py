@@ -6,8 +6,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping, Sequence
-from contextlib import AbstractContextManager
+from collections.abc import Awaitable, Callable, Mapping
+from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,6 +18,7 @@ from fastapi import APIRouter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.host.self_capability import INBOX_MESSAGE_EVENT_TYPE
+from base.api_contracts.identity import try_parse_agent_alias
 from base.lm.pricing import PriceBook
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, HostScopeCheck
@@ -41,33 +42,28 @@ from meiva_meta_harness.browser_http.external_mcp import (
     create_external_mcp_router,
 )
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 
 from ..birth import ManagedBirthService
 from ..capabilities.bindings import mcp_tools
 from ..capabilities.callers import CapabilityRouting
-from ..capabilities.directory import DirectoryLabels
 from ..capabilities.lifecycle_capability import LifecycleAccess
 from ..capabilities.memory import SemanticMemory
 from ..capabilities.peer import HostDeliverFn, PeerAccess, PeerCalls, PeerStatusReader, peer_row
 from ..capabilities.self_capability import SelfAccess
 from ..capabilities.service import HostCapabilityService, MemoryAccess, UnknownAgentError
 from ..capabilities.user.capability import UserAccess
-from ..config import AgentConfig, ManagedBirthFacts
+from ..config import AgentConfig
 from ..host_db import (
     ensure_host_db,
     host_db_connection,
 )
+from ..host_db.agent_numbers import AgentNumbers
 from ..host_db.bridge_identity import BridgeIdentityStore
 from .bridge_daemon.events import BridgeBackgroundStore, default_bridge_prices
 from .bridge_daemon.service import HostBridgeProtocol
 from .mcp_ops.attached_status import AttachedRunStatusReader
 from .mcp_ops.bridge_routes import bridge_credentials, bridge_routes, session_claims
-from .mcp_ops.external_host_state import (
-    HostScheduleSubscriptionMixin,
-    configured_agent_maps,
-    resolve_local_agent,
-)
+from .mcp_ops.external_host_state import HostScheduleSubscriptionMixin
 from .mcp_ops.external_oauth import HostOAuthMixin
 from .mcp_ops.record_free import ClientInbox, require_bridge, require_record_free
 from .questions import HostQuestions
@@ -84,7 +80,8 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     hub: EventHub
     writes: HostLocalWrites
     provider_roster: Mapping[UUID, Harness]
-    aliases: LegacyAgentAliases | None
+    entries: Mapping[UUID, AgentConfig]
+    numbers: AgentNumbers
     delivery: TurnCancelPort
     schedule_engine: HostScheduleEngine
     default_timezone: str | None
@@ -98,10 +95,6 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     message_outbox: PeerDelivery | None = None
     peer_status: PeerStatusReader | None = None
     peer_directory: ReadPeerDirectory | None = None
-    managed_births: Mapping[UUID, ManagedBirthFacts] = field(
-        default_factory=dict[UUID, ManagedBirthFacts]
-    )
-    configured_agents: Sequence[AgentConfig] = ()
     available_harnesses: tuple[str, ...] = ("meiva", "claude_code", "codex", "antigravity")
     memory_root: Path | None = None
     memory_search_uri: str | None = None
@@ -117,9 +110,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     labels: ShownLabels = field(init=False)
 
     def __post_init__(self) -> None:
-        self.labels = ShownLabels(
-            self.writes, birth_labels(self.configured_agents, self.managed_births)
-        )
+        self.labels = ShownLabels(self.writes, birth_labels(self.entries))
         peer = PeerAccess(
             writes=self.writes,
             turns=self.delivery,
@@ -157,18 +148,16 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             local_node=self.local_node,
             engine=self.schedule_engine,
             default_timezone=self.default_timezone,
-            routing=CapabilityRouting(self.resolve_target, self._cluster_alias_for),
+            routing=CapabilityRouting(self.resolve_target, self.numbers.number),
             memory=MemoryAccess(
                 self.memory_root,
                 self.memory_search_uri,
                 self.memory_semantic,
                 cluster_token=self.memory_cluster_token,
             ),
-            births=self.managed_births,
+            entries=self.entries,
             provider_roster=self.provider_roster,
-            directory_labels=DirectoryLabels(
-                self.labels.read, lambda: configured_agent_maps(self.configured_agents)[0]
-            ),
+            shown_labels=self.labels.read,
             peer=peer,
             send_schedule_message=self.send_schedule_message,
             self_access=self_access,
@@ -203,36 +192,31 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             agent,
             local_agents=self.provider_roster,
             labels=self.labels.read,
-            alias_for=self._cluster_alias_for,
+            alias_for=self.numbers.number,
         )
         return row.label, row.alias
 
     def resolve_target(self, target: int | str) -> UUID | None:
-        return resolve_local_agent(
-            target,
-            provider_roster=self.provider_roster,
-            aliases=self.aliases,
-            birth_service=self.birth_service,
-            managed_births=self.managed_births,
-            writes=self.writes,
-        )
+        """The Agent a number names on any Host, or the Agent a UUID names on this one."""
+        if isinstance(target, str):
+            with suppress(ValueError):
+                return self._hosted_here(UUID(target))
+        number = try_parse_agent_alias(target)
+        return None if number is None else self.numbers.agent(number)
+
+    def _hosted_here(self, agent: UUID) -> UUID | None:
+        if agent in self.provider_roster:
+            return agent
+        with suppress(NotCurrentHostError):
+            if self.writes.read_route_snapshot(agent).host_node == self.local_node:
+                return agent
+        return None
 
     async def resolve_alias(self, alias: int) -> UUID | None:
         try:
             return await self.capabilities.resolve_agent(alias)
         except UnknownAgentError:
             return None
-
-    def _cluster_alias_for(self, agent: UUID) -> int | None:
-        if self.aliases is not None and (found := self.aliases.by_agent.get(agent)) is not None:
-            return found
-        if (
-            self.birth_service is not None
-            and (found := self.birth_service.number(agent)) is not None
-        ):
-            return found
-        birth = self.managed_births.get(agent)
-        return None if birth is None else birth.alias
 
     def _read_cluster_turn_id(self, agent: UUID) -> str | None:
         return self.delivery.running_turn_id(agent)
@@ -248,7 +232,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
             event = self._mailbox().event(
                 agent,
                 inbox_id,
-                agent_alias=self._cluster_alias_for(agent),
+                agent_alias=self.numbers.number(agent),
                 created_at_fallback=self.clock().astimezone(UTC).isoformat().replace("+00:00", "Z"),
             )
         except (NotCurrentHostError, PermissionError):
@@ -271,7 +255,8 @@ def build_external_mcp_router(
     mint_secret: Callable[[], str],
     writes: HostLocalWrites,
     provider_roster: Mapping[UUID, Harness],
-    aliases: LegacyAgentAliases | None,
+    entries: Mapping[UUID, AgentConfig],
+    numbers: AgentNumbers,
     delivery: TurnCancelPort,
     schedule_engine: HostScheduleEngine,
     default_timezone: str | None,
@@ -285,8 +270,6 @@ def build_external_mcp_router(
     message_outbox: PeerDelivery | None = None,
     peer_status: PeerStatusReader | None = None,
     peer_directory: ReadPeerDirectory | None = None,
-    managed_births: Mapping[UUID, ManagedBirthFacts] | None = None,
-    configured_agents: Sequence[AgentConfig] = (),
     available_harnesses: tuple[str, ...] = ("meiva", "claude_code", "codex", "antigravity"),
     memory_root: Path | None = None,
     memory_search_uri: str | None = None,
@@ -318,7 +301,8 @@ def build_external_mcp_router(
         hub=hub,
         writes=writes,
         provider_roster=provider_roster,
-        aliases=aliases,
+        entries=entries,
+        numbers=numbers,
         delivery=delivery,
         schedule_engine=schedule_engine,
         default_timezone=default_timezone,
@@ -330,8 +314,6 @@ def build_external_mcp_router(
         message_outbox=message_outbox,
         peer_status=peer_status,
         peer_directory=peer_directory,
-        managed_births={} if managed_births is None else managed_births,
-        configured_agents=configured_agents,
         available_harnesses=available_harnesses,
         memory_root=memory_root,
         memory_search_uri=memory_search_uri,
@@ -380,7 +362,7 @@ def build_external_mcp_router(
                 claim=session_claims(
                     bridge_identity,
                     birth_service,
-                    alias_for=bridge._cluster_alias_for,
+                    alias_for=numbers.number,
                     workspaces={} if workspaces is None else workspaces,
                     notify=bridge._notify_snapshot,
                 ),

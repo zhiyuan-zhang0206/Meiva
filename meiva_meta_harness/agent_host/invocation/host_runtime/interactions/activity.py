@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
 from functools import partial
@@ -26,11 +26,10 @@ from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites,
 from meiva_meta_harness.agent_host.invocation.settlement.usage_rows import iso_utc
 from meiva_meta_harness.domain.inbox.attention.model import UserSend
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.host.net.read_snapshot import PeerRead
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
-from ..config import HostConfig, ManagedBirthFacts
+from ..config import HostConfig
 from ..host_db import (
     HostAttentionService,
     discard_prior_subscription_accounts,
@@ -42,7 +41,6 @@ from ..host_db import (
     summarize_host_attention,
     upsert_subscription_balance,
 )
-from ..user_views.agent_label import agent_alias
 from .activity_contracts import (
     ActivityRequest,
     ActivitySnapshot,
@@ -386,19 +384,6 @@ def merge_activity(
     )
 
 
-def build_usage_ledger(
-    writes: HostLocalWrites,
-    aliases: LegacyAgentAliases | None,
-    births: Mapping[UUID, ManagedBirthFacts],
-    now: Callable[[], datetime],
-) -> HostUsageLedgerService:
-    return HostUsageLedgerService(
-        writes=writes,
-        now=now,
-        lookup_alias=partial(agent_alias, aliases=aliases, managed_births=births),
-    )
-
-
 @dataclass(frozen=True, slots=True)
 class HostBalanceHandles:
     host_db: Path
@@ -411,14 +396,10 @@ class HostBalanceHandles:
 class HostUsageServices:
     activity: LocalHostActivity
     usage_ledger: HostUsageLedgerService
-    births: dict[UUID, ManagedBirthFacts]
-    aliases: LegacyAgentAliases | None = None
-
-    def agent_number(self, agent: UUID) -> int | None:
-        return agent_alias(agent, self.aliases, self.births)
+    alias_for: Callable[[UUID], int | None]
 
     def observe_user_send(self, agent: UUID) -> None:
-        if (alias := self.agent_number(agent)) is not None:
+        if (alias := self.alias_for(agent)) is not None:
             self.activity.attention.record_user_send(alias)
 
     def query_activity(
@@ -444,7 +425,7 @@ def prepare_usage_services(
     config: HostConfig,
     home: Path,
     writes: HostLocalWrites,
-    aliases: LegacyAgentAliases | None,
+    alias_for: Callable[[UUID], int | None],
     now: Callable[[], datetime],
     *,
     darwin: bool,
@@ -452,7 +433,6 @@ def prepare_usage_services(
     mint_span_id: Callable[[], str] | None = None,
     system_timezone: str | tzinfo | None = None,
 ) -> HostUsageServices:
-    births = {e.agent: facts for e in config.agents if (facts := e.managed_birth) is not None}
     attention = HostAttentionService(
         home / "turn-activity.sqlite3",
         host_db,
@@ -463,12 +443,11 @@ def prepare_usage_services(
         default_timezone=system_timezone,
     )
     attention.initialize(now() - _RETENTION)
-    usage_ledger = build_usage_ledger(writes, aliases, births, now)
+    usage_ledger = HostUsageLedgerService(writes=writes, now=now, lookup_alias=alias_for)
     return HostUsageServices(
         activity=LocalHostActivity(
             config.node, now, writes, list_agents, usage_ledger.prices, attention
         ),
         usage_ledger=usage_ledger,
-        births=births,
-        aliases=aliases,
+        alias_for=alias_for,
     )

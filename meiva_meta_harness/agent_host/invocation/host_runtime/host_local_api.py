@@ -22,9 +22,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
     RosterCache,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import HostConfig
-from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import (
-    read_archived_parents,
-)
+from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import no_number
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.contracts import (
     RosterFocus,
     ScopedUserCall,
@@ -39,7 +37,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.scope impo
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
     UserActivity,
     WorkerIdentity,
-    registry_parent_links,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roster import (
     AgentRoute,
@@ -50,7 +47,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_roste
 from meiva_meta_harness.browser_http.contracts.user_capability import UserAction
 from meiva_meta_harness.browser_http.notification_wire import NotificationSnapshot
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.peer_contract.trust import (
     canonical_json,
 )
@@ -115,6 +111,7 @@ class HostLocalAPI:
     activity: ReadActivity
     local_children: ReadWorkerObservations
     workers: Mapping[UUID, WorkerIdentity] = field(default_factory=dict[UUID, WorkerIdentity])
+    alias_for: Callable[[UUID], int | None] = no_number
     agent_rows: ReadAgentRows | None = None
     registry_parents: Mapping[UUID, UUID] = field(default_factory=dict[UUID, UUID])
     local_notifications: LocalNotificationSnapshot | None = None
@@ -213,7 +210,7 @@ class HostLocalAPI:
             identity = self.workers.get(agent)
             if identity is None or identity.display_to_user:
                 return True
-            return focus is not None and focus.matches(agent, identity.alias)
+            return focus is not None and focus.matches(agent, self.alias_for(agent))
 
         return [route for route in routes if listed(route.agent)]
 
@@ -278,20 +275,19 @@ def roster_answer(
     return 200, canonical_json(roster.model_dump(mode="json")), _JSON_CONTENT
 
 
-async def build_local_api(
+def build_local_api(
     config: HostConfig,
     writes: HostLocalWrites,
     local_agents: Callable[[], Sequence[UUID]],
     apply: ApplyUser,
     activity: UserActivity,
     *,
-    aliases: LegacyAgentAliases | None,
     agent_rows: ReadAgentRows,
     local_notifications: LocalNotificationSnapshot,
 ) -> HostLocalAPI:
-    archived = await asyncio.to_thread(
-        read_archived_parents, writes.node.host_db, timeout_s=writes.node.timeout_s
-    )
+    # An Agent that is deactivated or failed to start leaves the roster, yet its children still
+    # reach their nearest listed ancestor through its edge.
+    parents = {entry.agent: entry.parent for entry in config.agents if entry.parent is not None}
     return HostLocalAPI(
         writes,
         apply,
@@ -299,7 +295,8 @@ async def build_local_api(
         activity.read,
         activity.children,
         workers=activity.workers,
+        alias_for=activity.alias_for,
         agent_rows=agent_rows,
-        registry_parents=archived | registry_parent_links(config.agents, aliases),
+        registry_parents=parents,
         local_notifications=local_notifications,
     )

@@ -31,7 +31,7 @@ from base.api_contracts.harness.values import (
     TextQuestion,
 )
 from base.api_contracts.host.caller_identity import CallerAgent
-from base.api_contracts.runtime_event import MAX_SEQ, LegacyAgentAlias
+from base.api_contracts.runtime_event import MAX_SEQ, AgentAlias
 
 
 class _Strict(BaseModel):
@@ -49,7 +49,7 @@ class RegisterAgentQuery(_Strict):
 
 
 class RegisterAgentResult(_Strict):
-    alias: LegacyAgentAlias
+    alias: AgentAlias
     uuid: str
     label: str
 
@@ -62,7 +62,7 @@ class SetLabelQuery(_Strict):
 
 
 class SetLabelResult(_Strict):
-    agent_alias: LegacyAgentAlias | None
+    agent_alias: AgentAlias | None
     agent_uuid: str
     label: str | None
 
@@ -72,7 +72,7 @@ class HostInboxMessage(_Strict):
 
     id: int
     from_principal: str
-    from_alias: LegacyAgentAlias | None
+    from_alias: AgentAlias | None
     content: str
     created_at: str | None
     operation_key: str
@@ -109,9 +109,9 @@ class InboxMessageEvent(_Strict):
 
     inbox_id: Annotated[int, Field(gt=0, le=MAX_SEQ)]
     agent_uuid: ProvisionedAgentUuid
-    agent_alias: LegacyAgentAlias | None = None
+    agent_alias: AgentAlias | None = None
     from_principal: Annotated[str, Field(min_length=1)]
-    from_alias: LegacyAgentAlias | None = None
+    from_alias: AgentAlias | None = None
     content: str
     created_at: Annotated[str, Field(min_length=1)]
     delivery: StrictInboxDelivery = Field(
@@ -166,7 +166,7 @@ class DisplayToUserResult(_Strict):
     suggestions: list[str]
     created_at: str
     id: int | None = Field(default=None, exclude_if=_missing)
-    agent_alias: LegacyAgentAlias | None = Field(default=None, exclude_if=_missing)
+    agent_alias: AgentAlias | None = Field(default=None, exclude_if=_missing)
     inbox_id: int | None = Field(default=None, exclude_if=_missing)
     operation_key: str | None = Field(default=None, exclude_if=_missing)
     read_at: str | None = Field(default=None, exclude_if=_missing)
@@ -236,7 +236,7 @@ class AskQuery(_Strict):
 
 
 class AskQuestionsResult(_Strict):
-    agent_alias: LegacyAgentAlias | None
+    agent_alias: AgentAlias | None
     agent_uuid: str
     question_ids: list[int]
     operation_key: str | None
@@ -250,7 +250,7 @@ class CloseQuestionQuery(_Strict):
 
 
 class CloseQuestionResult(_Strict):
-    agent_alias: LegacyAgentAlias | None
+    agent_alias: AgentAlias | None
     agent_uuid: str
     question_id: int
     closed: Literal[True]
@@ -319,7 +319,7 @@ class StepResultItem(_Strict):
 
 
 class StepsResult(_Strict):
-    agent_alias: LegacyAgentAlias | None
+    agent_alias: AgentAlias | None
     agent_uuid: str
     goal: StepGoal | None
     steps: list[StepResultItem]

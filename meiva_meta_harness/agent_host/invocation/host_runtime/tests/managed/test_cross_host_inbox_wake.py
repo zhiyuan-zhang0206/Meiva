@@ -47,6 +47,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.se
     recorded_schedule_engine,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import ensure_host_db
+from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.agent_numbers import AgentNumbers
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.service import (
     HostBridgeProtocol,
 )
@@ -80,7 +81,6 @@ from meiva_meta_harness.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
-from meiva_meta_harness.domain.peer_contract.legacy_aliases import LegacyAgentAliases
 from meiva_meta_harness.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
@@ -156,6 +156,9 @@ def make_bridge(
             _ = loop.call_soon_threadsafe(hub.nudge, bridge_hint_key(agent))
 
         writes = replace(writes, hint_client=hint_client)
+    numbers = AgentNumbers.load(ensure_host_db(root / "state"), darwin=False, timeout_s=2)
+    if node == "mini":
+        numbers.learn(AGENT, 405)
     bridge = HostExternalMcpBridge(
         host_db_path=ensure_host_db(root / "state"),
         schedule_engine=recorded_schedule_engine(
@@ -169,7 +172,8 @@ def make_bridge(
         hub=hub,
         writes=writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE} if node == "mini" else {},
-        aliases=LegacyAgentAliases({405: AGENT}, {AGENT: 405}) if node == "mini" else None,
+        entries={},
+        numbers=numbers,
         delivery=DeliveryService(
             writes,
             system_clock(),

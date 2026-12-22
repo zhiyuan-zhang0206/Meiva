@@ -70,6 +70,7 @@ from base.native_process.ownership import OwnedProcess
 from meiva.support.host_sdk import AgentInterruptResult, InterruptAgent, SpawnAgent
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_directory import (
     AmbiguousAgentAliasError,
+    DirectoryUnavailableError,
     find_agent,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules import HostScheduleEngine, ScheduleRow
@@ -82,10 +83,10 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 from meiva_meta_harness.domain.peer_contract.trust import body_digest, canonical_json
 
-from ..config import ManagedBirthFacts
+from ..config import AgentConfig
 from .callers import AgentCaller, CapabilityRouting, ExternalCaller
 from .decisions import ScheduleSpec, schedule_target
-from .directory import DirectoryLabels, collect_agents_page
+from .directory import collect_agents_page
 from .lifecycle_capability import LifecycleAccess, LifecycleCapability, LifecycleOperations
 from .memory import DEFAULT_SEARCH_TIMEOUT_S, SemanticMemory, read_memory_note, search_memory
 from .peer import (
@@ -149,9 +150,9 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         default_timezone: str | None,
         routing: CapabilityRouting,
         memory: MemoryAccess,
-        births: Mapping[UUID, ManagedBirthFacts],
+        entries: Mapping[UUID, AgentConfig],
         provider_roster: Mapping[UUID, Harness],
-        directory_labels: DirectoryLabels,
+        shown_labels: Callable[[Sequence[UUID]], Mapping[UUID, str | None]],
         peer: PeerAccess,
         send_schedule_message: Callable[[UUID, str, str], None] | None = None,
         self_access: SelfAccess,
@@ -166,9 +167,9 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         self._default_timezone = default_timezone
         self._routing = routing
         self._memory = memory
-        self._births = births
+        self._entries = entries
         self._provider_roster = provider_roster
-        self._directory_labels = directory_labels
+        self._shown_labels = shown_labels
         self._peer = peer
         self._send_schedule_message = send_schedule_message
         self._self = SelfCapability(
@@ -254,10 +255,9 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             peers=peers,
             unavailable_hosts=unavailable,
             provider_roster=self._provider_roster.keys(),
-            managed_births=self._births,
+            entries=self._entries,
             cluster_alias_for=self._routing.alias_for,
-            labels=self._directory_labels.read,
-            configured_display=self._directory_labels.configured_display(),
+            labels=self._shown_labels,
             query=query,
         )
 
@@ -310,11 +310,17 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             snapshot.unavailable_hosts,
         )
 
-    async def _peer_details(self, target: int | str | UUID) -> tuple[UUID, AgentDirectoryRow, str]:
+    async def _find(
+        self, target: int | str | UUID
+    ) -> tuple[UUID, RosterAgent | None, tuple[str, ...]]:
+        """The Agent `target` names, the row of the peer that hosts it, and the silent peers.
+
+        A number this Host knows still names its Agent while that Agent's peer is unavailable.
+        """
         value = str(target) if isinstance(target, UUID) else target
-        local = await asyncio.to_thread(self._routing.resolve_target, value)
-        if local is not None and (not isinstance(value, int) and not value.isdecimal()):
-            return local, await asyncio.to_thread(self._local_row, local), self._local_node
+        known = await asyncio.to_thread(self._routing.resolve_target, value)
+        if known is not None and (not isinstance(value, int) and not value.isdecimal()):
+            return known, None, ()
         reference = try_parse_agent_alias(value)
         if reference is None:
             try:
@@ -322,19 +328,21 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
             except ValueError:
                 raise UnknownAgentError(f"Unknown agent: {target}") from None
         peers, unavailable = await self._read_directory()
-        peer = find_agent(peers, reference, unavailable if local is None else ())
-        if local is not None:
-            if peer is not None and isinstance(reference, int):
-                if peer.agent != local:
-                    raise AmbiguousAgentAliasError(reference, [str(local), str(peer.agent)])
-                return (
-                    peer.agent,
-                    AgentDirectoryRow(uuid=str(peer.agent), alias=peer.alias, label=peer.label),
-                    peer.node,
-                )
-            return local, await asyncio.to_thread(self._local_row, local), self._local_node
+        peer = find_agent(peers, reference, unavailable if known is None else ())
         if peer is None:
-            raise UnknownAgentError(f"Unknown agent: {target}")
+            if known is None:
+                raise UnknownAgentError(f"Unknown agent: {target}")
+            return known, None, unavailable
+        if known is not None and isinstance(reference, int) and peer.agent != known:
+            raise AmbiguousAgentAliasError(reference, [str(known), str(peer.agent)])
+        return peer.agent, peer, unavailable
+
+    async def _peer_details(self, target: int | str | UUID) -> tuple[UUID, AgentDirectoryRow, str]:
+        agent, peer, unavailable = await self._find(target)
+        if peer is None:
+            if unavailable and agent not in self._provider_roster:
+                raise DirectoryUnavailableError(f"Unavailable hosts: {', '.join(unavailable)}")
+            return agent, await asyncio.to_thread(self._local_row, agent), self._local_node
         return (
             peer.agent,
             AgentDirectoryRow(uuid=str(peer.agent), alias=peer.alias, label=peer.label),
@@ -345,13 +353,12 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         return peer_row(
             agent,
             local_agents=self._provider_roster.keys(),
-            labels=self._directory_labels.read,
+            labels=self._shown_labels,
             alias_for=self._routing.alias_for,
         )
 
     async def resolve_agent(self, target: int | str | UUID) -> UUID:
-        agent, _, _ = await self._peer_details(target)
-        return agent
+        return (await self._find(target))[0]
 
     async def _agent_peer_target(self, target: int | str | UUID) -> UUID:
         if isinstance(target, UUID):
@@ -775,18 +782,18 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         return await asyncio.to_thread(read_memory_note, self._memory.root, path)
 
     def born_chain(self, agent: UUID) -> tuple[BornAncestor, ...]:
-        births = self._births
-        parents = {child: facts.lineage_parent() for child, facts in births.items()}
+        entries = self._entries
+        parents = {child: entry.parent for child, entry in tuple(entries.items())}
         ancestors: list[BornAncestor] = []
         for depth, ancestor in enumerate(ancestor_path(agent, parents), start=1):
             alias = self._routing.alias_for(ancestor)
             if alias is None:
                 continue
-            facts = births.get(ancestor)
+            entry = entries.get(ancestor)
             ancestors.append(
                 BornAncestor(
                     agent_id=alias,
-                    label=None if facts is None else facts.label,
+                    label=None if entry is None else entry.label,
                     host=self._local_node if ancestor in self._provider_roster else None,
                     depth=depth,
                 )

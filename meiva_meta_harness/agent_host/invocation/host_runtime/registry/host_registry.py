@@ -35,26 +35,17 @@ type AgentKind = Literal["configured", "managed"]
 
 
 def agent_row(entry: AgentConfig, kind: AgentKind) -> RegistryRow:
-    facts = entry.managed_birth
-    if (facts is not None) != (kind == "managed"):
-        raise ValueError("Managed registry rows are exactly the Agents with managed birth facts")
-    directory = entry.directory_facts
-    visible = (
-        facts.display_to_user
-        if facts is not None
-        else (True if directory is None else directory.display_to_user)
-    )
     return RegistryRow(
         agent=str(entry.agent),
         kind=kind,
         status="active" if entry.activate else "inactive",
         entry_json=entry.model_dump_json(exclude_unset=True),
-        parent=None if facts is None or facts.parent is None else str(facts.parent),
+        parent=None if entry.parent is None else str(entry.parent),
         harness=entry.harness.value,
         model=entry.model,
         reasoning_effort=entry.reasoning_effort,
         workspace=str(entry.workspace),
-        display_to_user=visible,
+        display_to_user=entry.display_to_user,
         host_node=entry.host_node,
     )
 
